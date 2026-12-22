@@ -15,7 +15,6 @@ import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { withApiHints } from '../cli/api-errors';
 import { oneOf, optInt, optList, optString } from '../cli/args';
-import { confirmDestructive } from '../cli/confirm';
 import { matchByPrefix } from '../cli/resolve';
 import { SilentError } from '../errors';
 import {
@@ -36,6 +35,7 @@ import {
   renderTable,
   truncate,
 } from '../ui/format';
+import { endSandboxAsSeen } from './cloud-end';
 import { resolveEnvProjectId } from './env';
 
 // `ton cloud` (alias `ton sandbox`): cloud sandboxes (TON-203). Routes: docs/cloud/CONTRACT.md.
@@ -290,11 +290,14 @@ export const formatSandboxDetailText = (
   lines.push(
     `  ran:       ${formatDuration(liveRunSeconds(s, now) * 1000)} over ${s.runs || 1} run${(s.runs || 1) === 1 ? '' : 's'}   cost ${formatMicros(s.costMicros)}`
   );
-  if (s.expiresAt && !isCloudSandboxTerminal(s.state)) {
+  const pastDate = Boolean(s.used && s.keepUntil && !isCloudSandboxTerminal(s.state) && Date.parse(s.keepUntil) <= now.getTime());
+  if (pastDate) {
+    lines.push(`  deleted:   its date was ${formatUntil(s.keepUntil!, now)}; it is kept because its work may not be saved`);
+  } else if (s.expiresAt && !isCloudSandboxTerminal(s.state)) {
     const what = s.display === 'paused' ? 'deleted' : s.busy ? 'lease renews' : 'idle action';
     lines.push(`  expires:   ${formatUntil(s.expiresAt, now)} (${what})`);
   }
-  if (s.display === 'running' && s.keepUntil) lines.push(`  deleted:   ${formatUntil(s.keepUntil, now)}, unless all work is pushed before`);
+  if (s.display === 'running' && s.keepUntil && !pastDate) lines.push(`  deleted:   ${formatUntil(s.keepUntil, now)}, unless all work is pushed before`);
   if (s.pauseError) lines.push(`  pause:     can't be paused now: ${s.pauseError}`);
   if (s.workLost) {
     lines.push(`  lost:      the provider lost it${s.savedAt ? `; its work was last saved ${formatRelativeTime(s.savedAt, now)}` : ', and its work was never saved'}`);
@@ -622,13 +625,7 @@ export const runCloudCommand = async (
       case 'end': {
         if (!ref?.trim()) throw new SilentError('Usage: ton cloud kill <sbx_id|req_id|TH-n> [--yes]');
         const id = await resolveSandboxRef(client, ref, runtime, options, true);
-        await confirmDestructive(
-          runtime,
-          options,
-          `End sandbox ${id}? A running one pushes the thread's branch first and is only paused when that fails. A paused one, or one whose push failed before, is deleted with all work in it that isn't pushed. The next message starts a fresh sandbox.`,
-          `end sandbox ${id}`
-        );
-        const s = await client.killCloudSandbox(id);
+        const s = await endSandboxAsSeen(client, id, options, runtime);
         if (json) {
           writeJson(runtime, s);
           return 0;

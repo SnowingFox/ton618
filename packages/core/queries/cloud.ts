@@ -14,6 +14,9 @@ import type {
   CloudApplyResult,
   CloudConfig,
   CloudDesktopSession,
+  CloudDiskUse,
+  CloudEndSeen,
+  CloudKept,
   CloudMetricsRange,
   CloudProjectSnapshots,
   CloudSnapshot,
@@ -230,6 +233,8 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
 interface SandboxActionVars {
   id: string;
   threadId?: string;
+  /** End: what the person saw when they chose it. */
+  seen?: CloudEndSeen;
 }
 
 interface SandboxActionContext {
@@ -238,13 +243,13 @@ interface SandboxActionContext {
 }
 
 function useSandboxAction(
-  run: (api: ReturnType<typeof useApi>, id: string) => Promise<CloudSandbox>,
+  run: (api: ReturnType<typeof useApi>, id: string, seen?: CloudEndSeen) => Promise<CloudSandbox>,
   sleepEffect?: "mark" | "clear",
 ) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
-    mutationFn: ({ id }) => run(api, id),
+    mutationFn: ({ id, seen }) => run(api, id, seen),
     onMutate: (vars) => {
       const threadId = vars.threadId ?? findCachedSandboxThreadId(queryClient, vars.id);
       const wasManuallySlept = Boolean(threadId && isCloudThreadManuallySlept(threadId));
@@ -255,10 +260,13 @@ function useSandboxAction(
       }
       return { threadId, wasManuallySlept };
     },
-    onError: (_err, _vars, ctx) => {
+    onError: (_err, { id }, ctx) => {
       if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
         clearCloudThreadManuallySlept(ctx.threadId);
       }
+      // It is not what the person saw any more: show what it is now.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
+      if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
     onSuccess: (sb) => {
       if (sb.threadId && sleepEffect === "mark") {
@@ -277,7 +285,7 @@ function useSandboxAction(
 /** Owner / admin actions (never from turn tokens). */
 export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id), "mark");
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id), "clear");
-export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id), "mark");
+export const useKillCloudSandbox = () => useSandboxAction((api, id, seen) => api.killCloudSandbox(id, seen), "mark");
 
 /** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop or auto-wake. */
 export function useWakeThreadSandbox() {
@@ -431,6 +439,20 @@ export function useCloudKept() {
   return useQuery({
     queryKey: queryKeys.cloud.kept(),
     queryFn: ({ signal }) => api.getCloudKept(signal),
+  });
+}
+
+/** Operator: ends a disk that no thread uses any more. */
+export function useEndCloudLeftover() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudSandbox, Error, { id: string; seen: CloudDiskUse }>({
+    mutationFn: ({ id, seen }) => api.endCloudLeftover(id, seen),
+    onSuccess: (_sandbox, { id }) =>
+      queryClient.setQueryData<CloudKept>(queryKeys.cloud.kept(), (prev) =>
+        prev ? { ...prev, leftovers: prev.leftovers.filter((s) => s.id !== id) } : prev,
+      ),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.kept() }),
   });
 }
 

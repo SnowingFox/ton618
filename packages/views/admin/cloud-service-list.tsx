@@ -225,6 +225,11 @@ function ServiceRow({
                 )}
               </span>
             )}
+            {effectiveCaps?.pause && !effectiveCaps.keepsPaused && (
+              <span data-slot="cloud-service-deletes" className="text-[11px] break-words text-muted-foreground-1">
+                It doesn't confirm that it keeps paused sandboxes, so no new one starts on it.
+              </span>
+            )}
             {capabilityLine && (
               <span
                 data-slot="cloud-service-capabilities"

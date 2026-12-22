@@ -29,6 +29,8 @@ const running: CloudSandbox = {
   serviceName: 'default',
   requestId: REQ_RUN,
   providerRef: 'i8x2k4p0',
+  used: true,
+  useCount: 4,
   size: 'large',
   vcpu: 4,
   memoryMb: 8192,
@@ -319,7 +321,11 @@ describe('ton cloud', () => {
 
     const yes = createTestRuntime(handler);
     expect(await runCli(ton('cloud', 'kill', 'TH-12', '--yes'), '/repo', yes.runtime)).toBe(0);
-    expect(yes.requests.at(-1)).toMatchObject({ method: 'POST', path: `/api/cloud/sandboxes/${SBX_RUN}/kill` });
+    expect(yes.requests.at(-1)).toMatchObject({
+      method: 'POST',
+      path: `/api/cloud/sandboxes/${SBX_RUN}/kill`,
+      body: { ref: running.providerRef, use: 4, noSave: false },
+    });
     expect(plain(yes.output.stdout)).toContain(`Ending sandbox ${SBX_RUN} (E2B · default · ${REQ_RUN})`);
   });
 

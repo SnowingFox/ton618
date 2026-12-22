@@ -543,7 +543,7 @@ export function useDeleteBot() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<void, Error, DeleteTarget>({
-    mutationFn: ({ id, deleteSandbox }) => api.deleteBot(id, { deleteSandbox }),
+    mutationFn: ({ id, disks }) => api.deleteBot(id, { disks }),
     onSuccess: (_data, { id: botId }) => {
       useThreadStreamStore.getState().clearThread(botId);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(botId) });

@@ -1,25 +1,24 @@
 import * as React from "react";
-import { useCloudKept, type CloudLeftover, type CloudSandbox } from "@ton618/core";
-import { SettingsCard, SettingsSection, Skeleton } from "@ton618/ui";
-import { formatUntil } from "../cloud/cloud-model";
+import { useCloudKept, useEndCloudLeftover, type CloudSandbox } from "@ton618/core";
+import { Button, SettingsCard, SettingsSection, Skeleton, toast } from "@ton618/ui";
+import { cloudServiceLabel, formatUntil } from "../cloud/cloud-model";
 import { CopyableId } from "../cloud/cloud-state";
+import { endSeen } from "../cloud/end-sandbox-warning";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNow } from "./admin-shared";
 
 /**
- * What an operator should look at (TON-362): running sandboxes whose pause the service refuses, which end only at
- * their date, and those at a service that no live record owns, which the service's own retention removes.
+ * What an operator should look at (TON-362): sandboxes that can't be paused, those past their date whose work may
+ * not be saved, and those that no thread uses any more. None of them is deleted by itself.
  */
-export function CloudKeptSection(): React.JSX.Element | null {
+export function CloudKeptSection(): React.JSX.Element {
   const kept = useCloudKept();
   const now = useNow(60_000);
-  const cantPause = kept.data?.cantPause ?? [];
-  const leftovers = kept.data?.leftovers ?? [];
-  const problems = kept.data?.problems ?? [];
+  const { cantPause = [], cantSave = [], leftovers = [] } = kept.data ?? {};
   return (
     <SettingsSection
       title="Sandboxes to look at"
-      description="Running ones that can't be paused, and ones that a service has without a live record here. They may have unsaved work, so they are kept."
+      description="They may have the only copy of somebody's work, so they are kept until somebody decides."
     >
       <SettingsCard data-slot="cloud-kept">
         {kept.isLoading ? (
@@ -33,15 +32,34 @@ export function CloudKeptSection(): React.JSX.Element | null {
         ) : (
           <>
             {cantPause.map((sb) => (
-              <CantPauseRow key={sb.id} sandbox={sb} now={now} />
+              <Row
+                key={sb.id}
+                sandbox={sb}
+                what={`${sb.thread?.code || "Sandbox"} can't be paused`}
+                detail={sb.pauseError}
+                when={sb.keepUntil && `Ends ${formatUntil(sb.keepUntil, now)}`}
+              />
             ))}
-            {leftovers.map((l) => (
-              <LeftoverRow key={`${l.serviceId}:${l.providerRef}`} leftover={l} />
+            {cantSave.map((sb) => (
+              <Row
+                key={sb.id}
+                sandbox={sb}
+                what={`${sb.thread?.code || "Sandbox"} is past its date`}
+                detail={sb.stateReason === "not_pushed" && !sb.warned ? `Its owner has not seen yet that its work is not saved. ${sb.error ?? ""}` : sb.error || "Its last save has no result yet"}
+                when={sb.keepUntil && `Date was ${formatUntil(sb.keepUntil, now)}`}
+              />
             ))}
-            {problems.map((p) => (
-              <Note key={p}>{p}</Note>
+            {leftovers.map((sb) => (
+              <Row
+                key={sb.id}
+                sandbox={sb}
+                what={sb.state === "running" ? "No thread uses it, still running" : "No thread uses it, paused"}
+                detail={cloudServiceLabel(sb)}
+                when={sb.requestedAt && `Found ${formatRelativeTimeAgo(sb.requestedAt)}`}
+                action={<EndLeftover sandbox={sb} />}
+              />
             ))}
-            {cantPause.length + leftovers.length + problems.length === 0 && <Note>None.</Note>}
+            {cantPause.length + cantSave.length + leftovers.length === 0 && <Note>None.</Note>}
           </>
         )}
       </SettingsCard>
@@ -53,35 +71,55 @@ function Note({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <p className="px-4 py-3 text-caption break-words text-muted-foreground-2">{children}</p>;
 }
 
-function Row({ id, what, detail, when }: { id: string; what: string; detail: string; when: string }): React.JSX.Element {
+function Row({ sandbox: sb, what, detail, when, action }: {
+  sandbox: CloudSandbox;
+  what: string;
+  detail?: string;
+  when?: string;
+  action?: React.ReactNode;
+}): React.JSX.Element {
   return (
     <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 text-caption">
-      <CopyableId value={id} label="Sandbox ID" className="shrink-0" />
+      <CopyableId value={sb.id} label="Sandbox ID" className="shrink-0" />
       <span className="shrink-0 text-foreground/90">{what}</span>
       <span className="shrink-0 text-muted-foreground-2 tabular-nums md:order-last">{when}</span>
+      {action && <span className="shrink-0 max-md:ml-auto md:order-last">{action}</span>}
       <span className="min-w-0 break-words text-muted-foreground-2 max-md:basis-full md:flex-1">{detail}</span>
     </div>
   );
 }
 
-function CantPauseRow({ sandbox: sb, now }: { sandbox: CloudSandbox; now: number }): React.JSX.Element {
+/** Asks in place, and ends exactly the disk that was there when it asked. */
+function EndLeftover({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element {
+  const end = useEndCloudLeftover();
+  const [seen, setSeen] = React.useState<ReturnType<typeof endSeen> | null>(null);
+  if (!seen) {
+    return (
+      <Button variant="ghost" size="sm" onClick={() => setSeen(endSeen(sandbox))}>
+        End
+      </Button>
+    );
+  }
   return (
-    <Row
-      id={sb.id}
-      what={`${sb.thread?.code || "Sandbox"} can't be paused`}
-      detail={sb.pauseError ?? ""}
-      when={sb.keepUntil ? `Ends ${formatUntil(sb.keepUntil, now)}` : ""}
-    />
-  );
-}
-
-function LeftoverRow({ leftover: l }: { leftover: CloudLeftover }): React.JSX.Element {
-  return (
-    <Row
-      id={l.providerRef}
-      what={l.state === "running" ? "No live record, still running" : "No live record, paused"}
-      detail={[l.serviceName, l.sandboxId].filter(Boolean).join(" · ")}
-      when={l.startedAt ? `Started ${formatRelativeTimeAgo(l.startedAt)}` : ""}
-    />
+    <span className="inline-flex items-center gap-1.5">
+      <span className="text-muted-foreground-2">All work in it is deleted</span>
+      <Button variant="ghost" size="sm" disabled={end.isPending} onClick={() => setSeen(null)}>
+        Cancel
+      </Button>
+      <Button
+        variant="outline"
+        intent="danger"
+        size="sm"
+        disabled={end.isPending}
+        onClick={() =>
+          end.mutate(
+            { id: sandbox.id, seen: { ref: seen.ref, use: seen.use } },
+            { onSuccess: () => toast.success("Ending sandbox"), onError: (e) => toast.error(e.message), onSettled: () => setSeen(null) },
+          )
+        }
+      >
+        End sandbox
+      </Button>
+    </span>
   );
 }

@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { Ton618ApiError } from "./client-transport";
+import { disksInUse, disksQuery } from "./disks-in-use";
+
+const refused = (details: unknown) => new Ton618ApiError("no", { status: 409, code: "sandbox_has_work", details });
+
+describe("the disks a refused deletion is about (TON-362)", () => {
+  it("they go back exactly as they came", () => {
+    const disks = [{ ref: "i1", use: 3 }, { ref: "i2", use: 1 }];
+    const used = disksInUse(refused({ code: "sandbox_has_work", details: { disks } }));
+    assert.deepEqual(used, disks);
+    assert.deepEqual(disksQuery(used!), { disks: "i1:3,i2:1" });
+  });
+  it("a refusal without a list confirms nothing", () => {
+    assert.deepEqual(disksInUse(refused(undefined)), []);
+    assert.equal(disksQuery([]), undefined);
+    assert.equal(disksQuery(undefined), undefined);
+  });
+  it("any other error is not a question", () => {
+    assert.equal(disksInUse(new Ton618ApiError("no", { status: 409, code: "conflict" })), null);
+    assert.equal(disksInUse(new Error("offline")), null);
+  });
+});

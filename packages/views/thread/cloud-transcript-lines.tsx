@@ -3,10 +3,10 @@ import type { CloudSandbox, TurnRecord } from "@ton618/core";
 import { Pressable, DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
-import { formatRetention, shortRequestId } from "../cloud/cloud-model";
+import { formatRetention, isCloudSandboxLive, shortRequestId } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
 import { useOptionalNavigation } from "../navigation";
-import { SandboxNotPushedLine, SandboxWorkLostLine, isSandboxNotPushed, keptUntil } from "./sandbox-not-pushed-line";
+import { PAST_DATE, SandboxNotPushedLine, SandboxWorkLostLine, isPastDate, isSandboxNotPushed, keptUntil } from "./sandbox-not-pushed-line";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -59,6 +59,7 @@ const FAILED_REASON: Record<string, string> = {
   out_of_credits: "out of credits",
   limit_reached: "too many sandboxes running",
   kept_limit_reached: "",
+  cloud_full: "",
   cloud_unavailable: "Cloud is unavailable",
   harness_missing: "",
 };
@@ -156,7 +157,7 @@ export function SandboxIdleLine({
   retentionSeconds,
   className,
 }: {
-  sandbox: Pick<CloudSandbox, "display" | "state" | "stateReason" | "error" | "keepUntil" | "endReason" | "unavailable" | "used" | "workLost" | "savedAt" | "pauseError"> | null;
+  sandbox: CloudSandbox | null;
   /** The ended-by-retention wording uses the configured retention ("7 days"). */
   retentionSeconds?: number;
   className?: string;
@@ -174,6 +175,10 @@ export function SandboxIdleLine({
     hint = sandbox.used
       ? `its service doesn't answer, the work in it is kept${until && ` until ${until}`}`
       : "next message starts a fresh one";
+  } else if (sandbox.used && isPastDate(sandbox.keepUntil) && isCloudSandboxLive(sandbox)) {
+    mark = "paused";
+    text = "Work in the sandbox may not be saved";
+    hint = PAST_DATE.charAt(0).toLowerCase() + PAST_DATE.slice(1);
   } else if (sandbox.display === "paused") {
     mark = "paused";
     text = "Sandbox paused";

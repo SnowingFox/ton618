@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Ton618ApiError, useDeleteBot, useDeleteThread } from "@ton618/core";
+import { disksInUse, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 
 /**
@@ -8,6 +8,8 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogT
  */
 interface Question {
   what: "thread" | "captain";
+  /** How many cloud sandboxes with work would go too: a captain's integration threads have their own. */
+  sandboxes: number;
   deleteBoth: () => void;
 }
 
@@ -24,24 +26,26 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
   const remove = (id: string, onDeleted?: () => void) => {
-    const run = (deleteSandbox: boolean) =>
+    const run = (disks?: CloudDiskUse[]) =>
       mutation.mutate(
-        { id, deleteSandbox },
+        { id, disks },
         {
           onSuccess: () => {
             toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
             onDeleted?.();
           },
           onError: (err) => {
-            if (err instanceof Ton618ApiError && err.code === "sandbox_has_work") {
-              ask({ what, deleteBoth: () => run(true) });
+            const used = disksInUse(err);
+            if (used) {
+              // Asked again when something ran in between: the answer is about exactly these disks and uses.
+              ask({ what, sandboxes: used.length, deleteBoth: () => run(used) });
             } else {
               toast.error(err.message || `Couldn't delete the ${what}`);
             }
           },
         },
       );
-    run(false);
+    run();
   };
   return { remove, isPending: mutation.isPending };
 }
@@ -60,12 +64,16 @@ export function DeleteSandboxDialogHost(): React.JSX.Element {
   const last = React.useRef(current);
   if (current) last.current = current;
   const what = last.current?.what ?? "thread";
+  const many = (last.current?.sandboxes ?? 1) > 1;
   return (
     <Dialog open={current !== null} onOpenChange={(open) => !open && ask(null)}>
       <DialogContent forceBackdrop className="sm:max-w-[380px]" data-slot="delete-sandbox-dialog">
-        <DialogTitle className="pr-6">Delete the {what} and its sandbox?</DialogTitle>
+        <DialogTitle className="pr-6">Delete the {what} and its {many ? "sandboxes" : "sandbox"}?</DialogTitle>
         <DialogDescription>
-          The {what}'s cloud sandbox is deleted too, with all work in it that isn't pushed. This can't be undone.
+          {many
+            ? `${last.current?.sandboxes} cloud sandboxes of the ${what} and its threads are deleted too, with all work in them that isn't pushed.`
+            : `The ${what}'s cloud sandbox is deleted too, with all work in it that isn't pushed.`}{" "}
+          This can't be undone.
         </DialogDescription>
         <DialogFooter>
           <Button
@@ -76,7 +84,7 @@ export function DeleteSandboxDialogHost(): React.JSX.Element {
               ask(null);
             }}
           >
-            Delete both
+            {many ? "Delete all" : "Delete both"}
           </Button>
         </DialogFooter>
       </DialogContent>

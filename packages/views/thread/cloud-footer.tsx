@@ -56,7 +56,7 @@ import { Pressable,
 import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
-import { EndSandboxWarning } from "../cloud/end-sandbox-warning";
+import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { useNavigation } from "../navigation";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -338,7 +338,8 @@ function CloudOwnerMenu({
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
-  const [confirmEnd, setConfirmEnd] = React.useState(false);
+  // What the person saw when they were asked. Their answer is about that, not about what the sandbox is by then.
+  const [asked, setAsked] = React.useState<CloudSandbox | null>(null);
   const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
     !readOnly &&
@@ -367,7 +368,7 @@ function CloudOwnerMenu({
   return (
     <DropdownMenu
       onOpenChange={(o) => {
-        if (!o) setConfirmEnd(false);
+        if (!o) setAsked(null);
       }}
     >
       <DropdownMenuTrigger
@@ -437,11 +438,11 @@ function CloudOwnerMenu({
           </DropdownMenuItem>
         )}
         {(running || paused) && <DropdownMenuSeparator />}
-        {canManage && sandbox && (confirmEnd ? (
+        {canManage && sandbox && (asked ? (
           <DropdownMenuItem
             closeOnClick
             disabled={kill.isPending}
-            onClick={() => kill.mutate({ id: sandbox.id }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr })}
+            onClick={() => kill.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr })}
             className="text-destructive data-[highlighted]:text-destructive"
           >
             <Square className="size-3.5" />
@@ -450,14 +451,14 @@ function CloudOwnerMenu({
         ) : (
           <DropdownMenuItem
             closeOnClick={false}
-            onClick={() => setConfirmEnd(true)}
+            onClick={() => setAsked(sandbox)}
             className="text-destructive data-[highlighted]:text-destructive"
           >
             <Square className="size-3.5" />
             <span className="flex-1">End sandbox</span>
           </DropdownMenuItem>
         ))}
-        {canManage && confirmEnd && <EndSandboxWarning sandbox={sandbox} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
+        {canManage && asked && <EndSandboxWarning sandbox={asked} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

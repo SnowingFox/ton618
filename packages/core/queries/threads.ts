@@ -46,6 +46,7 @@ import type {
   ThreadPullRequestsResponse,
   ThreadWorktreeResult,
 } from "../protocol/targets";
+import type { CloudDiskUse } from "../protocol/cloud";
 import {
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
@@ -493,17 +494,17 @@ export function useSetThreadWorktree() {
   });
 }
 
-/** A thread or a captain to delete. `deleteSandbox`: also when its cloud sandbox has work (error `sandbox_has_work`). */
+/** A thread or a captain to delete. `disks`: the used cloud sandboxes the person decided about (error `sandbox_has_work`). */
 export interface DeleteTarget {
   id: string;
-  deleteSandbox?: boolean;
+  disks?: CloudDiskUse[];
 }
 
 export function useDeleteThread() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<void, Error, DeleteTarget>({
-    mutationFn: ({ id, deleteSandbox }) => api.deleteThread(id, { deleteSandbox }),
+    mutationFn: ({ id, disks }) => api.deleteThread(id, { disks }),
     onSuccess: (_data, { id }) => {
       discardThreadSnapshot(id);
       useThreadStreamStore.getState().clearThread(id);

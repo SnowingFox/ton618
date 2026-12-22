@@ -1,5 +1,7 @@
 import type {
   CloudAdminOverview,
+  CloudDiskUse,
+  CloudEndSeen,
   CloudKept,
   CloudApplyResult,
   CloudConfig,
@@ -108,8 +110,19 @@ export const cloudClientMethods = {
     return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/resume`, { method: "POST", body: {} });
   },
 
-  killCloudSandbox(this: Ton618ApiTransport, id: string): Promise<CloudSandbox> {
-    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: {} });
+  /** `seen`: what the person decided about. Refused with `sandbox_has_work` when that has changed. */
+  killCloudSandbox(this: Ton618ApiTransport, id: string, seen?: CloudEndSeen): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: seen ?? {} });
+  },
+
+  /** The app showed the sandbox's person that work in it is not saved. */
+  cloudSandboxWarned(this: Ton618ApiTransport, id: string): Promise<void> {
+    return this.request<void>(`/api/cloud/sandboxes/${enc(id)}/warned`, { method: "POST", body: {} });
+  },
+
+  /** Operator: ends a disk that no thread uses any more. */
+  endCloudLeftover(this: Ton618ApiTransport, id: string, seen: CloudDiskUse): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/admin/cloud/sandboxes/${enc(id)}/end`, { method: "POST", body: seen });
   },
 
   /** Extend a running sandbox: its idle timer restarts `minutes` from now (1..240, default 60). */

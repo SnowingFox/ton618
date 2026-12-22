@@ -95,6 +95,13 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
       canRetry: true,
     };
   }
+  if (code === "cloud_full") {
+    return {
+      title: "Cloud has no room right now",
+      detail: "Try again later.",
+      canRetry: true,
+    };
+  }
   if (code === "limit_reached" || status === 429) {
     return {
       title: "Running machine limit reached",
