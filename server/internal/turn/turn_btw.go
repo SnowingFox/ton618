@@ -271,7 +271,11 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		}
 		if tok != "" {
 			// The token ends with this one call: ctx is the caller's, cancelled when it returns.
-			context.AfterFunc(ctx, func() { tokens.RevokeTurnToken(context.WithoutCancel(ctx), tok) })
+			context.AfterFunc(ctx, func() {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				defer cancel()
+				tokens.RevokeTurnToken(rctx, tok)
+			})
 		}
 		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 		if cloud {

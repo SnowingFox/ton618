@@ -63,7 +63,7 @@ export const runParsedCli = async (
   } catch (error) {
     const opts = cli.options as GlobalCliOptions;
     const apiUrl = runtime.resolveApiUrl(opts);
-    const ended = turnEndedText(error, runtime.resolveToken?.(opts), apiUrl);
+    const ended = turnEndedText(error, () => runtime.resolveToken?.(opts), apiUrl);
     if (ended) {
       runtime.stderr(`${ended}\n`); // once, and no usage hint: nothing was wrong with the command
       return 1;

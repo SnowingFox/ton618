@@ -32,6 +32,30 @@ describe('ton with the token of an ended turn', () => {
     });
   }
 
+  // The flags may be unusable when a command fails: explaining the error must not fail itself.
+  for (const flag of ['--token', '--api-url']) {
+    for (const command of [['projects', 'list'], ['whoami']]) {
+      test(`ton ${command.join(' ')} ${flag} without a value: the usual error`, async () => {
+        const { exit, text } = await ask([...command, flag], TURN, plain);
+        expect(exit).toBe(1);
+        expect(text).toContain('value is missing');
+        expect(text).not.toContain('is not a function');
+      });
+    }
+  }
+
+  test('a repeated --token or --api-url: the last one counts', async () => {
+    const twice = ['projects', 'list', '--token', TURN, '--token', 'ton_sk_key'];
+    const { exit, text } = await ask(twice, TURN, plain);
+    expect(exit).toBe(1);
+    expect(text).toContain('invalid or unknown token');
+    expect(text).not.toContain(TURN_ENDED_MESSAGE);
+    expect((await ask([...twice, '--token', TURN], 'ton_sk_key', plain)).text).toContain(TURN_ENDED_MESSAGE);
+    const { runtime } = createTestRuntime(() => ({ status: 200, body: {} }));
+    const urls = { apiUrl: ['http://a.test', 'http://b.test'] } as unknown as { apiUrl: string };
+    expect(runtime.resolveApiUrl(urls)).toBe('http://b.test');
+  });
+
   test('any other token or error keeps its own message', async () => {
     expect((await ask(['projects', 'list'], 'ton_sk_key', plain)).text).toContain('invalid or unknown token');
     const denied = await ask(['projects', 'list'], TURN, { code: 'forbidden', error: 'not yours' }, 403);

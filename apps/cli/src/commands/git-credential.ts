@@ -104,7 +104,7 @@ export const runGitCredential = async (
   try {
     res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential({ repo, action: 'write' });
   } catch (err) {
-    const ended = turnEndedText(err, turnToken, runtime.resolveApiUrl());
+    const ended = turnEndedText(err, () => turnToken, runtime.resolveApiUrl());
     if (ended) {
       runtime.stderr(`ton: ${ended}\n`);
       return 1;

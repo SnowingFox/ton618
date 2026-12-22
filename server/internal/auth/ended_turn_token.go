@@ -39,10 +39,21 @@ type endedTurnTokenStore interface {
 	TurnTokenEnded(ctx context.Context, hash string, since time.Time) (bool, error)
 }
 
-func (s *Service) rememberEndedTurnToken(ctx context.Context, hash string) {
-	if st, ok := s.store.(endedTurnTokenStore); ok {
-		now := s.now()
-		_ = st.AddEndedTurnToken(ctx, hash, now, now.Add(-endedTurnTokenKept)) // only the wording depends on it
+// endedTurnTokenBudget is all the time the notes of one revocation may take.
+const endedTurnTokenBudget = 2 * time.Second
+
+// rememberEndedTurnTokens notes that these tokens ended. Only the wording of a 401 depends on it, so
+// call it after everything that takes access away; it uses its own time, not what is left of ctx.
+func (s *Service) rememberEndedTurnTokens(ctx context.Context, hashes ...string) {
+	st, ok := s.store.(endedTurnTokenStore)
+	if !ok || len(hashes) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endedTurnTokenBudget)
+	defer cancel()
+	now := s.now()
+	for _, h := range hashes {
+		_ = st.AddEndedTurnToken(ctx, h, now, now.Add(-endedTurnTokenKept))
 	}
 }
 
@@ -66,10 +77,10 @@ func (s *Service) RevokeTurnToken(ctx context.Context, token string) {
 	s.turnMu.Lock()
 	delete(s.turns, hash)
 	s.turnMu.Unlock()
-	s.rememberEndedTurnToken(ctx, hash)
 	if s.values != nil {
 		_ = s.values.DeleteValue(ctx, turnTokenKVKey+hash)
 	}
+	s.rememberEndedTurnTokens(ctx, hash)
 }
 
 // RevokeUserTurnTokens forgets the live turn tokens this instance minted for userID in
@@ -95,8 +106,6 @@ func (s *Service) RevokeUserTurnTokens(ctx context.Context, workspaceID, userID 
 			_ = s.values.DeleteValue(ctx, turnTokenKVKey+h)
 		}
 	}
-	for _, h := range hashes {
-		s.rememberEndedTurnToken(ctx, h)
-	}
+	s.rememberEndedTurnTokens(ctx, hashes...)
 	return len(hashes)
 }

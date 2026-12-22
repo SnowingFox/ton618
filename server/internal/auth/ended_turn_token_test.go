@@ -9,6 +9,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
@@ -58,5 +59,73 @@ func TestEndedTurnTokenSaysTheTurnIsOver(t *testing.T) {
 	var rows int
 	if err := store.Pool().QueryRow(ctx, `SELECT count(*) FROM ended_turn_tokens WHERE token_hash = $1`, auth.HashSecret(tok)).Scan(&rows); err != nil || rows != 0 {
 		t.Errorf("rows kept after a day: %d, %v", rows, err)
+	}
+}
+
+// slowHistory needs 250 ms to write down that a token ended, and notes how long it was given.
+type slowHistory struct {
+	*memStore
+	given chan time.Duration
+}
+
+func (*slowHistory) TurnTokenEnded(context.Context, string, time.Time) (bool, error) {
+	return false, nil
+}
+
+func (h *slowHistory) AddEndedTurnToken(ctx context.Context, _ string, _, _ time.Time) error {
+	left := time.Duration(-1) // no limit
+	if end, ok := ctx.Deadline(); ok {
+		left = time.Until(end)
+	}
+	h.given <- left
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(250 * time.Millisecond):
+		return nil
+	}
+}
+
+type observedValues struct {
+	*kv.Memory
+	deleted chan error
+}
+
+func (v *observedValues) DeleteValue(ctx context.Context, key string) error {
+	v.deleted <- ctx.Err()
+	return v.Memory.DeleteValue(ctx, key)
+}
+
+// The note that a turn is over only changes a sentence. The shared copy of the token must be gone
+// before it is written, and the note has a time limit of its own (review of #345).
+func TestEndedTokenIsRevokedBeforeItIsRemembered(t *testing.T) {
+	revokes := map[string]func(context.Context, *auth.Service, string){
+		"turn ended":     func(ctx context.Context, s *auth.Service, tok string) { s.RevokeTurnToken(ctx, tok) },
+		"member removed": func(ctx context.Context, s *auth.Service, _ string) { s.RevokeUserTurnTokens(ctx, "ws", "u") },
+	}
+	for name, revoke := range revokes {
+		t.Run(name, func(t *testing.T) {
+			h := &slowHistory{memStore: newMemStore(), given: make(chan time.Duration, 4)}
+			v := &observedValues{Memory: kv.NewMemory(), deleted: make(chan error, 4)}
+			svc := auth.NewService(h, v, config.Config{AuthMode: "jwt"}, auth.Options{})
+			issue := func() string {
+				tok, err := svc.IssueTurnTokenForUser(context.Background(), "ws", "u", "th", "turn", "", "", time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return tok
+			}
+			short, cancel := context.WithTimeout(context.Background(), 75*time.Millisecond)
+			defer cancel()
+			revoke(short, svc, issue())
+			if err := <-v.deleted; err != nil {
+				t.Errorf("no time left to revoke the shared copy: %v", err)
+			}
+			<-h.given
+			revoke(context.Background(), svc, issue())
+			if left := <-h.given; left < 0 || left > 5*time.Second {
+				t.Errorf("the note was given %v, want a short limit of its own", left)
+			}
+		})
 	}
 }

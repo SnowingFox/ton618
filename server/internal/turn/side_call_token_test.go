@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +10,19 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
+
+// limitedIssuer notes whether every revocation had a time limit.
+type limitedIssuer struct {
+	recordingIssuer
+	unlimited atomic.Bool
+}
+
+func (l *limitedIssuer) RevokeTurnToken(ctx context.Context, tok string) {
+	if _, ok := ctx.Deadline(); !ok {
+		l.unlimited.Store(true)
+	}
+	l.recordingIssuer.RevokeTurnToken(ctx, tok)
+}
 
 // TON-388: a side question or a summary gets a token of its own, which used to live on for up to
 // 15 minutes. It ends with the call, also when the caller's context goes on and the call failed.
@@ -35,7 +49,7 @@ func TestSideCallTokensEndWithTheCall(t *testing.T) {
 					BaseURL: "http://127.0.0.1:8654/gateway/official", ProviderModelID: "auto/claude-sonnet-5-5"}}
 			}
 			coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, harness.NewRegistry(nil), nil, resolver)
-			issuer := &recordingIssuer{}
+			issuer := &limitedIssuer{}
 			coord.SetTurnTokenIssuer(issuer)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -54,6 +68,9 @@ func TestSideCallTokensEndWithTheCall(t *testing.T) {
 			}
 			if issued, revoked := counts(); issued != 1 || revoked != 1 {
 				t.Fatalf("issued %d, revoked %d, want 1 and 1", issued, revoked)
+			}
+			if issuer.unlimited.Load() {
+				t.Fatal("the revocation has no time limit")
 			}
 		})
 	}
