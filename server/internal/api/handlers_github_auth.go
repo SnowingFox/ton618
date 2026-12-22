@@ -757,6 +757,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		clearMockSessionCookie(w)
 	}
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	if r.URL.Query().Get("cache") != "separate" {
+		// A page loaded before TON-383 doesn't send clear-cache itself.
+		w.Header().Set("Clear-Site-Data", `"cache"`)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "revoked": revoked})
 }
 
@@ -776,14 +780,16 @@ func (s *Server) handleClearBrowserCache(w http.ResponseWriter, r *http.Request)
 // AuthMe is GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations.
 type AuthMe struct {
 	WhoAmI
-	Name                    string               `json:"name,omitempty"`
-	Email                   string               `json:"email,omitempty"`
-	AvatarURL               string               `json:"avatarUrl,omitempty"`
-	GitHubLogin             string               `json:"githubLogin,omitempty"`
-	GitHubID                int64                `json:"githubId,omitempty"`
-	SignedIn                bool                 `json:"signedIn"` // an authenticated user session (not local owner fallback)
-	OnboardedAt             string               `json:"onboardedAt,omitempty"`
-	CSRFToken               string               `json:"csrfToken,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+	GitHubLogin string `json:"githubLogin,omitempty"`
+	GitHubID    int64  `json:"githubId,omitempty"`
+	SignedIn    bool   `json:"signedIn"` // an authenticated user session (not local owner fallback)
+	OnboardedAt string `json:"onboardedAt,omitempty"`
+	CSRFToken   string `json:"csrfToken,omitempty"`
+	// SessionExpiresInMs lets an idle page look again when its session is over (TON-383).
+	SessionExpiresInMs      int64                `json:"sessionExpiresInMs,omitempty"`
 	ActiveWorkspaceID       string               `json:"activeWorkspaceId,omitempty"`
 	Workspaces              []protocol.Workspace `json:"workspaces,omitempty"`
 	PendingInvitationsCount int                  `json:"pendingInvitationsCount"`
@@ -795,10 +801,11 @@ type AuthMe struct {
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	out := AuthMe{
-		WhoAmI:            WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
-		SignedIn:          p.Kind == auth.PrincipalUser && p.APIKeyID == "",
-		ActiveWorkspaceID: p.WorkspaceID,
-		IsMock:            p.IsMock,
+		WhoAmI:             WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
+		SignedIn:           p.Kind == auth.PrincipalUser && p.APIKeyID == "",
+		ActiveWorkspaceID:  p.WorkspaceID,
+		IsMock:             p.IsMock,
+		SessionExpiresInMs: p.SessionExpiresIn.Milliseconds(),
 	}
 	if p.SessionSID != "" && s.authSvc != nil {
 		out.CSRFToken = s.authSvc.CSRFTokenForSession(p.SessionSID)

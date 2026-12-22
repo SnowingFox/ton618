@@ -31,6 +31,7 @@ export * from "./thread-access";
 export * from "./workstreams";
 export * from "./session-isolation";
 export * from "./session-watch";
+export * from "./cache-clear";
 export * from "./issue-panel";
 export * from "./crew-replies";
 export * from "./plan-send-restore";

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as React from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { CoreProvider, createDefaultQueryClient, createMemoryStorage, queryKeys, setCoreStorageAdapter, useCore, useSessionWatch, useWorkspaceStore, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, createMemoryStorage, queryKeys, setCoreStorageAdapter, useCore, useCacheClearRetry, usePasswordLogin, useSessionWatch, useWorkspaceStore, type PlatformAdapter } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
 import { useSignOut } from "./use-sign-out";
@@ -87,6 +87,44 @@ describe("signing out (TON-383)", () => {
   });
 
   // Review of #335 (TH-2783, M1): the default mutation waits for the network, then logs out by itself.
+  // Review of #335 (TH-2783, M2): a clear that failed was forgotten, and private files stayed cached.
+  test("a cache clear that fails is remembered and tried again, on reconnect and at the next sign-in", async () => {
+    let status = 503;
+    let act = () => {};
+    let login: () => Promise<unknown> = async () => undefined;
+    const page = open(
+      "/threads",
+      (path) => (path === "/api/auth/clear-cache" ? new Response(null, { status }) : path === "/api/auth/password/login" ? json({ ok: true }) : json({ ok: true, revoked: true })),
+      () => {
+        useCacheClearRetry();
+        act = useSignOut().signOut;
+        const password = usePasswordLogin();
+        login = () => password.mutateAsync({ username: "bob", password: "x" });
+        return null;
+      },
+    );
+    const clears = () => page.calls.filter((c) => c === "/api/auth/clear-cache").length;
+    try {
+      act();
+      await tick();
+      expect(page.where.current).toStartWith("/signin");
+      expect(clears()).toBe(1);
+      globalThis.dispatchEvent(new Event("online"));
+      await tick();
+      expect(clears()).toBe(2);
+      status = 204;
+      await login();
+      await tick();
+      expect(clears()).toBe(3);
+      // Done: nothing asks again.
+      globalThis.dispatchEvent(new Event("online"));
+      await tick();
+      expect(clears()).toBe(3);
+    } finally {
+      page.root.unmount();
+    }
+  });
+
   test("offline, it says at once that it failed, and does not log out later on its own", async () => {
     const error = spyOn(toast, "error").mockImplementation(() => 1);
     onlineManager.setOnline(false);
@@ -96,6 +134,7 @@ describe("signing out (TON-383)", () => {
       act();
       await tick();
       expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]![0]).toBe("You're offline");
       expect(page.calls).toEqual(["/api/auth/logout"]);
       onlineManager.setOnline(true);
       await tick();

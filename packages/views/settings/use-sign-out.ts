@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useLogout } from "@ton618/core";
+import { isOffline, useLogout } from "@ton618/core";
 import { toast } from "@ton618/ui";
 
 const TOAST_ID = "sign-out";
@@ -28,6 +28,7 @@ export function useSignOut({ returnHere = true, onSignedOut }: { returnHere?: bo
   const signOut = () => {
     if (busy.current) return;
     busy.current = true;
+    const offline = isOffline();
     const slow = setTimeout(() => toast.loading("Logging out…", { id: TOAST_ID }), SLOW_MS);
     // A promise, not mutate() callbacks: those are dropped when the menu it came from unmounts.
     logout
@@ -39,10 +40,12 @@ export function useSignOut({ returnHere = true, onSignedOut }: { returnHere?: bo
           navigate(returnHere ? signInPath(location) : "/signin", { replace: true });
         },
         () =>
-          toast.error("Couldn't log out", {
-            id: TOAST_ID,
-            description: "The server didn't confirm that your session ended, so you may still be signed in. Try again.",
-          }),
+          offline
+            ? toast.error("You're offline", { id: TOAST_ID, description: "You're still signed in. Log out again when you're back online." })
+            : toast.error("Couldn't log out", {
+                id: TOAST_ID,
+                description: "The server didn't confirm that your session ended, so you may still be signed in. Try again.",
+              }),
       )
       .finally(() => {
         clearTimeout(slow);

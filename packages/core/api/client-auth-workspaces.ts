@@ -102,7 +102,9 @@ export interface CreateWorkspaceInviteLinkInput {
 }
 
 /** A sign-out without an answer by then is reported as failed. */
-const LOGOUT_TIMEOUT_MS = 8_000;
+const LOGOUT_TIMEOUT_MS = 5_000;
+/** Longer than Chrome was seen to take (16 s); a request that hangs is given up and tried again. */
+const CACHE_CLEAR_TIMEOUT_MS = 60_000;
 
 export const authWorkspaceClientMethods = {
   // Auth & API keys
@@ -112,8 +114,9 @@ export const authWorkspaceClientMethods = {
 
   // GitHub App & sign-in (W14)
   /** The caller with their GitHub link (401 when signed out on a remote server). */
-  authMe(this: Ton618ApiTransport, signal?: AbortSignal): Promise<AuthMe> {
-    return this.request<AuthMe>("/api/auth/me", { signal });
+  async authMe(this: Ton618ApiTransport, signal?: AbortSignal): Promise<AuthMe> {
+    const me = await this.request<AuthMe>("/api/auth/me", { signal });
+    return me?.sessionExpiresInMs ? { ...me, sessionEndsAt: Date.now() + me.sessionExpiresInMs } : me;
   },
 
   /** Where this server's desktop app and daemon come from (public, TON-190). */
@@ -128,19 +131,21 @@ export const authWorkspaceClientMethods = {
 
   /** End the caller's session (cookie or session bearer token). `revoked` says one was ended. */
   logout(this: Ton618ApiTransport): Promise<{ ok: boolean; revoked?: boolean }> {
-    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST", signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) });
+    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST", query: { cache: "separate" }, signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) });
   },
 
   /**
    * Empty this browser's HTTP cache for the server after a session ended (TON-93). Nobody may wait
-   * for it: Chrome holds the answer until the cache is empty, up to 16 s (TON-383).
+   * for it: Chrome holds the answer until the cache is empty, up to 16 s (TON-383). False when the
+   * server didn't do it; `requestCacheClear` remembers that.
    */
-  clearBrowserCache(this: Ton618ApiTransport): void {
-    void this.fetchImpl(this.buildUrl("/api/auth/clear-cache"), {
+  clearBrowserCache(this: Ton618ApiTransport): Promise<boolean> {
+    return this.fetchImpl(this.buildUrl("/api/auth/clear-cache"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       keepalive: true,
-    }).catch(() => undefined);
+      signal: AbortSignal.timeout(CACHE_CLEAR_TIMEOUT_MS),
+    }).then((res) => res.ok, () => false);
   },
 
   /** Where the caller is signed in (browsers, desktop app, CLI), most recently used first. */

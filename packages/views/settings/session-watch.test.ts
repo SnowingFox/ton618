@@ -9,9 +9,10 @@ describe("session watch", () => {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
   };
 
-  function setup(answers: Array<SessionCheck | Error>) {
+  function setup(answers: Array<SessionCheck | Error>, endsAt?: () => number | null) {
     const seen = { checks: 0, ended: 0 };
     const watch = createSessionWatch({
+      endsAt,
       check: async () => {
         const answer = answers[Math.min(seen.checks, answers.length - 1)]!;
         seen.checks += 1;
@@ -78,6 +79,39 @@ describe("session watch", () => {
     jest.advanceTimersByTime(SESSION_HINT_COOLDOWN_MS);
     await settle();
     expect(seen).toEqual({ checks: 2, ended: 1 });
+  });
+
+  // Review of #335 (TH-2783, M3): an idle tab noticed an expired session after 30 s, or never.
+  test("an idle tab asks once, just after the session's known end", async () => {
+    const end = Date.now() + 7_200;
+    const { seen } = setup(["ended"], () => end);
+    jest.advanceTimersByTime(7_100);
+    await settle();
+    expect(seen).toEqual({ checks: 0, ended: 0 });
+    jest.advanceTimersByTime(1_000);
+    await settle();
+    expect(seen).toEqual({ checks: 1, ended: 1 });
+  });
+
+  test("a session that was renewed meanwhile is not asked about before its new end", async () => {
+    let end = Date.now() + 5_000;
+    const { seen } = setup(["ended"], () => end);
+    end += 60_000;
+    jest.advanceTimersByTime(30_000);
+    await settle();
+    expect(seen.checks).toBe(0);
+    jest.advanceTimersByTime(36_000);
+    await settle();
+    expect(seen).toEqual({ checks: 1, ended: 1 });
+  });
+
+  test("an end 30 days away is no reason to ask now (setTimeout overflows after 24.8 days)", async () => {
+    const end = Date.now() + 30 * 24 * 3_600_000;
+    const { seen, watch } = setup(["ended"], () => end);
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    expect(seen.checks).toBe(0);
+    watch.stop();
   });
 
   test("a stopped watch does nothing", async () => {

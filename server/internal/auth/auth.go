@@ -50,24 +50,26 @@ const (
 
 // Principal is the resolved caller.
 type Principal struct {
-	Kind         PrincipalKind `json:"kind"`
-	WorkspaceID  string        `json:"workspaceId"`
-	UserID       string        `json:"userId,omitempty"`
-	Role         Role          `json:"role,omitempty"`
-	SessionID    string        `json:"-"` // sessions.id (for workspace switching)
-	SessionSID   string        `json:"-"` // sessions.sid (stable CSRF binding across sliding renewals)
-	ClientKind   string        `json:"-"` // web | desktop | cli
-	APIKeyID     string        `json:"apiKeyId,omitempty"`
-	Scopes       []Scope       `json:"scopes,omitempty"`
-	NodeID       string        `json:"nodeId,omitempty"`
-	NodeKind     string        `json:"nodeKind,omitempty"` // machine|device|pool
-	MachineID    string        `json:"machineId,omitempty"`
-	Generation   int64         `json:"generation,omitempty"`
-	ThreadID     string        `json:"threadId,omitempty"` // turn tokens
-	TurnID       string        `json:"turnId,omitempty"`
-	RouteID      string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
-	RouteKind    string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
-	RateLimitRPM int           `json:"rateLimitRpm,omitempty"`
+	Kind        PrincipalKind `json:"kind"`
+	WorkspaceID string        `json:"workspaceId"`
+	UserID      string        `json:"userId,omitempty"`
+	Role        Role          `json:"role,omitempty"`
+	SessionID   string        `json:"-"` // sessions.id (for workspace switching)
+	// SessionExpiresIn is how long the session still lasts if it is not used again.
+	SessionExpiresIn time.Duration `json:"-"`
+	SessionSID       string        `json:"-"` // sessions.sid (stable CSRF binding across sliding renewals)
+	ClientKind       string        `json:"-"` // web | desktop | cli
+	APIKeyID         string        `json:"apiKeyId,omitempty"`
+	Scopes           []Scope       `json:"scopes,omitempty"`
+	NodeID           string        `json:"nodeId,omitempty"`
+	NodeKind         string        `json:"nodeKind,omitempty"` // machine|device|pool
+	MachineID        string        `json:"machineId,omitempty"`
+	Generation       int64         `json:"generation,omitempty"`
+	ThreadID         string        `json:"threadId,omitempty"` // turn tokens
+	TurnID           string        `json:"turnId,omitempty"`
+	RouteID          string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
+	RouteKind        string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
+	RateLimitRPM     int           `json:"rateLimitRpm,omitempty"`
 	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
 	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
 	IsMock bool `json:"-"`

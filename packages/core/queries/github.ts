@@ -1,4 +1,5 @@
 import {
+  onlineManager,
   useMutation,
   useQuery,
   useQueryClient,
@@ -17,6 +18,7 @@ import type {
   GitHubInstallation,
   WorkspaceUser,
 } from "../protocol/auth";
+import { requestCacheClear } from "./cache-clear";
 import { queryKeys } from "./keys";
 import {
   resetClientStateForAuthChange,
@@ -160,6 +162,11 @@ export function useRevokeOtherAuthSessions() {
   });
 }
 
+/** The browser says it has no network (a server on this computer may still answer). */
+export function isOffline(): boolean {
+  return !onlineManager.isOnline() || (typeof navigator !== "undefined" && navigator.onLine === false);
+}
+
 export function useLogout() {
   const api = useApi();
   const { workspaceWs } = useCore();
@@ -169,7 +176,7 @@ export function useLogout() {
     networkMode: "always",
     mutationFn: () => api.logout(),
     onSuccess: () => {
-      api.clearBrowserCache();
+      requestCacheClear(api);
       resetClientStateForAuthChange({ queryClient, workspaceWs });
     },
   });

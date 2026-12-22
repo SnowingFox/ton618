@@ -671,3 +671,31 @@ func TestFailedLogoutKeepsTheSession(t *testing.T) {
 		t.Fatalf("second try: %d %q", rec.Code, rec.Header().Get("Set-Cookie"))
 	}
 }
+
+// TON-383: the page learns how long its session lasts, so it can look again when it is over. The
+// 90-day cap counts, also when the sliding expiry is later.
+func TestAuthMeTellsWhenTheSessionEnds(t *testing.T) {
+	f := newSessionFixture(t)
+	cookie := f.session(f.aliceWS.ID, f.alice.ID, "web")
+	left := func() time.Duration {
+		t.Helper()
+		rec := f.do(sessReq{method: http.MethodGet, path: "/api/auth/me", cookie: cookie})
+		var me struct {
+			SessionExpiresInMs int64 `json:"sessionExpiresInMs"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &me); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("me: %d %v", rec.Code, err)
+		}
+		return time.Duration(me.SessionExpiresInMs) * time.Millisecond
+	}
+	if got := left(); got < auth.SessionTTL-time.Minute || got > auth.SessionTTL {
+		t.Fatalf("fresh session: %s left", got)
+	}
+	created := f.clockNow.Add(-auth.SessionMaxLifetime + 12*time.Second)
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE sessions SET created_at = $1 WHERE user_id = $2`, created, f.alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := left(); got < 11*time.Second || got > 12*time.Second {
+		t.Fatalf("near the cap: %s left", got)
+	}
+}

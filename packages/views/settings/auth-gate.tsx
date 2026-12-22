@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { resetClientStateForAuthChange, useAuthMe, useAuthProviders, useCore, useSessionWatch } from "@ton618/core";
+import { requestCacheClear, resetClientStateForAuthChange, useAuthMe, useAuthProviders, useCacheClearRetry, useCore, useSessionWatch } from "@ton618/core";
 import { DotGridLoader, Ton618Mark } from "@ton618/ui";
 import {
   DISMISSED_INVITES_STORAGE_KEY,
@@ -95,6 +95,7 @@ export function AuthGate({
     !me.data?.onboardedAt;
 
   const { api, queryClient, workspaceWs } = useCore();
+  useCacheClearRetry();
   const hadSession = Boolean(me.data);
   const goToSignIn = React.useCallback(() => {
     // An invite link's token rides in the fragment: keep it in this tab (sessionStorage)
@@ -102,7 +103,7 @@ export function AuthGate({
     if (location.pathname === INVITE_LINK_PATH) captureInviteToken();
     if (hadSession) {
       // The session ended while this tab was in use: nothing of it may stay for the next person.
-      api.clearBrowserCache();
+      requestCacheClear(api);
       resetClientStateForAuthChange({ queryClient, workspaceWs });
     }
     navigate(signInPath(location), { replace: true });

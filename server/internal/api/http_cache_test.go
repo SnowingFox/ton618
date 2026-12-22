@@ -151,7 +151,11 @@ func TestCacheClearingIsItsOwnRequest(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec
 	}
-	out := post("/api/auth/logout", "same-origin")
+	// A page loaded before this change doesn't send the second request: its logout still clears.
+	if old := post("/api/auth/logout", "same-origin"); old.Code != http.StatusOK || old.Header().Get("Clear-Site-Data") != `"cache"` {
+		t.Fatalf("logout of an older page: %d %v", old.Code, old.Header())
+	}
+	out := post("/api/auth/logout?cache=separate", "same-origin")
 	if out.Code != http.StatusOK || out.Header().Get("Clear-Site-Data") != "" || out.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("logout: %d, Clear-Site-Data %q, Cache-Control %q", out.Code, out.Header().Get("Clear-Site-Data"), out.Header().Get("Cache-Control"))
 	}
