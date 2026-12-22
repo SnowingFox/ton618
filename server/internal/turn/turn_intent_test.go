@@ -19,6 +19,7 @@ func TestTurnIntentOnTurnAndSteer(t *testing.T) {
 		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle,
 	}
 	release := make(chan struct{})
+	started := make(chan struct{})
 	var fake *steerableFakeTurn
 	var prompts []string
 	reg := harness.NewRegistry(nil)
@@ -32,6 +33,7 @@ func TestTurnIntentOnTurnAndSteer(t *testing.T) {
 				fake.out = &harness.TurnOutcome{}
 				close(fake.done)
 			}()
+			close(started)
 			return fake
 		},
 	})
@@ -42,6 +44,7 @@ func TestTurnIntentOnTurnAndSteer(t *testing.T) {
 	if err != nil || first.Turn == nil {
 		t.Fatalf("send: %+v %v", first, err)
 	}
+	waitStarted(t, started)
 	if first.Turn.Intent != protocol.TurnIntentOutcomeNew {
 		t.Fatalf("turn intent = %q", first.Turn.Intent)
 	}
