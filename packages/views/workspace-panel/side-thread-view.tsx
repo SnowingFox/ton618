@@ -75,7 +75,7 @@ export function SideThreadView({
   } = useThreadStream(sideThreadId, { secondary: true });
   const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(sideThreadId);
   const thread = detail?.thread;
-  useFocusTurn(sideThreadId, loadEarlier, false);
+  useFocusTurn(sideThreadId, loadEarlier, { loaded: Boolean(detail) && !detailFetching, followHash: false });
   const relation = sideThreadRelation(thread, parent);
   // A side thread is read-only work on the page's thread; everything else is a thread of its own.
   const own = relation !== undefined && relation !== "side";

@@ -92,7 +92,7 @@ function ThreadPageContent({
     hasMoreTurns,
     totalTurns,
   } = useLoadEarlierTurns(threadId);
-  useFocusTurn(threadId, loadEarlier);
+  useFocusTurn(threadId, loadEarlier, { loaded: Boolean(detail) && !detailFetching });
 
   // Side views dock beside the transcript, slide over it, or go full screen on phones
   const threadLayout = useThreadLayout();

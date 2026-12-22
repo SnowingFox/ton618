@@ -327,6 +327,78 @@ describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", ()
     await page.locator('[data-turn-id="turn-cap"][data-focus-ring]').waitFor();
   }), TIMEOUT);
 
+  test("a jump to a turn waits for a slow thread, says so when the turn is gone, and ends with the page", () => run({ path: "/captains/outcomes/OUT-1" }, async ({ page, all }) => {
+    const link = page.locator('[data-slot="outcome-activity-turn"]');
+    const missing = page.getByText("The original message is no longer in this thread");
+    let answer = () => detail(all.cap);
+    await page.route(/\/api\/threads\/cap(\?|$)/, async (route) => {
+      await new Promise((done) => setTimeout(done, 950));
+      await route.fulfill({ json: answer() }).catch(() => undefined);
+    });
+    const goBack = async () => {
+      await page.goto("https://fixture.invalid/captains/outcomes/OUT-1");
+      await link.click();
+      await page.waitForURL("**/captains/cap#turn-turn-cap");
+    };
+    await goBack();
+    await page.locator('[data-turn-id="turn-cap"][data-focus-ring]').waitFor();
+    expect(await missing.count()).toBe(0);
+    // Left before the thread answered: nothing is said about it on the next page.
+    await goBack();
+    await page.goBack();
+    await link.waitFor();
+    await page.waitForTimeout(1800);
+    expect(await missing.count()).toBe(0);
+    answer = () => ({ ...detail(all.cap), turns: [], blocks: [], totalTurns: 0 });
+    await page.evaluate(() => indexedDB.databases().then((all) => Promise.all(all.map((db) => indexedDB.deleteDatabase(db.name)))));
+    await goBack();
+    await missing.waitFor();
+  }), TIMEOUT);
+
+  test("a refused answer, approval or plan is reported after its tab was left, and the answer keeps its text", () => run({}, async ({ page, chat, chip, pane, tab, all }) => {
+    const waiting = (block) => {
+      const d = detail(all["th-b"]);
+      d.turns.push({ ...d.turns[0], id: "live", userMessage: "go", status: "running", completedAt: undefined });
+      d.blocks.push({ id: "wait", turnId: "live", seq: 7, status: "pending", createdAt: at, updatedAt: at, ...block });
+      return { ...d, liveActive: true, activeTurnId: "live", latestSeq: 8, totalTurns: 2 };
+    };
+    let now;
+    await page.route(/\/api\/threads\/th-b(\?|$)/, (route) => route.fulfill({ json: now }));
+    const cases = [
+      [{ kind: "question", questionId: "q1", questions: [{ id: "one", header: "Region", prompt: "Where first?", options: [{ label: "EU" }], allowOther: true }] }, "questions/q1", async () => {
+        await pane.locator('[data-slot="composer-card"] textarea').fill("East Asia");
+        await pane.locator('[data-slot="composer-card"] textarea').press("Enter");
+      }],
+      [{ kind: "approval", approvalId: "ap1", toolName: "Bash", input: { command: "ls" } }, "approvals/ap1", () => pane.getByRole("button", { name: "Allow", exact: true }).click()],
+      [{ kind: "plan", planId: "p1", status: "proposed", title: "Add the index", markdown: "# Add the index" }, "plan", () => pane.locator('[data-slot="plan-tray"]').getByRole("button", { name: /^(Build|Approve)/ }).first().click()],
+    ];
+    for (const [block, part, decide] of cases) {
+      now = waiting(block);
+      await page.goto("https://fixture.invalid/threads/th-a");
+      await chip(chat, "th-b").click();
+      await pane.getByText("Question to Fix uploads").waitFor();
+      const refusal = Promise.withResolvers();
+      const text = `Refused ${block.kind}`;
+      const url = new RegExp(`/api/threads/th-b/${part}`);
+      await page.route(url, async (route) => {
+        await refusal.promise;
+        await route.fulfill({ status: 503, json: { code: "busy", error: text, message: text } });
+      });
+      const sent = page.waitForRequest(url);
+      await decide();
+      await sent;
+      await chip(chat, "th-c").click();
+      await pane.getByText("Question to Slow query").waitFor();
+      refusal.resolve();
+      // Plans have their own wording for a refusal.
+      await page.getByText(block.kind === "plan" ? "Couldn't apply your decision on the plan" : text).first().waitFor();
+      if (block.kind !== "question") continue;
+      await tab("th-b").getByRole("tab").click();
+      await pane.getByText("Where first?").waitFor();
+      expect(await pane.locator('[data-slot="question-tray"] input').inputValue()).toBe("East Asia");
+    }
+  }), 30_000);
+
   test("tabs survive a reload; a thread closed since then drops out without a word", () => run({}, async (app) => {
     const { page, chat, chip, pane, tabs, all, status } = app;
     for (const id of ["th-b", "gone", "th-c"]) {

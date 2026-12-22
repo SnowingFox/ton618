@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  onAnswer,
   useDecidePlan,
   type PermissionMode,
   type PlanBlock,
@@ -123,8 +124,8 @@ export function PlanTray({
       onPermissionModeChange?.(overrideMode);
     }
 
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: plan.planId,
         input: hasEdits
@@ -137,7 +138,7 @@ export function PlanTray({
               decision: "approve",
               permissionMode: overrideMode,
             },
-      },
+      }),
       {
         onSuccess: () => {
           setDialogOpen(false);
@@ -157,15 +158,15 @@ export function PlanTray({
       toast.error("Describe what should change in the plan.");
       return;
     }
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: plan.planId,
         input: {
           decision: "request_changes",
           feedback: trimmed,
         },
-      },
+      }),
       {
         onSuccess: () => {
           setDialogOpen(false);

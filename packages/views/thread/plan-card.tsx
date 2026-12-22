@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  onAnswer,
   useDecidePlan,
   type PlanBlock,
   type PlanStatus,
@@ -95,8 +96,8 @@ export function PlanCard({
     const wasEdited = hasEdits;
     runSettings.planApproved("bypassPermissions");
     exitPlanDraft(threadId);
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: block.planId,
         input: wasEdited
@@ -109,7 +110,7 @@ export function PlanCard({
               decision: "approve",
               permissionMode: "bypassPermissions",
             },
-      },
+      }),
       {
         onSuccess: () => {
           setEditing(false);
@@ -129,15 +130,15 @@ export function PlanCard({
       toast.error("Enter feedback describing the requested changes.");
       return;
     }
-    decidePlan.mutate(
-      {
+    onAnswer(
+      decidePlan.mutateAsync({
         threadId,
         planId: block.planId,
         input: {
           decision: "request_changes",
           feedback: trimmed,
         },
-      },
+      }),
       {
         onSuccess: () => {
           setEditing(false);
