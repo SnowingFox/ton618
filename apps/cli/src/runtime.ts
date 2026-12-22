@@ -90,6 +90,8 @@ export type TonCommandRuntime = {
    * for that server, or the local secret on this computer). Used to explain a 401.
    */
   hasCredential?: (options?: GlobalCliOptions) => boolean;
+  /** The token calls are sent with, if any. Only to tell what kind it is; never print it. */
+  resolveToken?: (options?: GlobalCliOptions) => string | undefined;
   cwd: string;
   env: Record<string, string | undefined>;
   stdout: (chunk: string) => void;
@@ -276,6 +278,16 @@ export const isLocalApiUrl = (apiUrl: string): boolean => {
 };
 
 /**
+ * The text of a flag as cac hands it over: `true` when its value is missing, an array when it is
+ * repeated. The last text counts, so a repeated `--token` never falls back to another credential.
+ */
+const flagText = (value: unknown): string | undefined =>
+  (Array.isArray(value) ? value : [value])
+    .filter((v): v is string => typeof v === 'string')
+    .at(-1)
+    ?.trim();
+
+/**
  * Create a runtime container with dependency injection for API client,
  * environment, clock, and output streams.
  */
@@ -292,7 +304,7 @@ export const createTonCommandRuntime = (
     overrides.resolveApiUrl ??
     ((options?: GlobalCliOptions): string => {
       const raw =
-        options?.apiUrl?.trim() ||
+        flagText(options?.apiUrl) ||
         env.TON618_API_URL?.trim() ||
         readConfig().apiUrl?.trim() ||
         DEFAULT_API_URL;
@@ -300,7 +312,7 @@ export const createTonCommandRuntime = (
     });
 
   const resolveToken = (options?: GlobalCliOptions): string | undefined => {
-    const explicit = options?.token?.trim() || env.TON618_TOKEN?.trim();
+    const explicit = flagText(options?.token) || env.TON618_TOKEN?.trim();
     if (explicit) return explicit;
     // `ton login` saved a token for one server (config.apiUrl). It is sent only to that server:
     // an agent turn pointed at another server ($TON618_API_URL, e.g. the local one while the
@@ -362,6 +374,7 @@ export const createTonCommandRuntime = (
 
   return {
     hasCredential: (options?: GlobalCliOptions) => Boolean(resolveToken(options)),
+    resolveToken,
     cwd,
     env,
     stdout: overrides.stdout ?? ((chunk: string) => {

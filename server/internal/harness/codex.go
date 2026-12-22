@@ -96,56 +96,35 @@ func codexEffectiveModelID(req TurnRequest) string {
 func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	env := BuildRouteEnv(protocol.HarnessCodex, req)
 	routeArgs := codexRouteProviderArgs(req)
-	key := WarmSessionKey{
-		Harness:   protocol.HarnessCodex,
-		SessionID: strings.TrimSpace(req.ProviderSessionID),
-		TargetID:  req.TargetID,
+	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
+	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, routeArgs...)
+	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
+		Command: "codex",
+		Args:    appArgs,
+		Cwd:     req.Cwd,
+		Env:     env,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start codex app-server: %w", err)
 	}
+	conn := newJSONRPCConn(proc)
 
-	var conn *jsonRPCConn
-	reused := false
-	if r.pool != nil && key.SessionID != "" && len(routeArgs) == 0 {
-		if warm, ok := r.pool.Acquire(key); ok {
-			if existing, ok := warm.Handle.(*jsonRPCConn); ok && existing.Alive() {
-				conn = existing
-				reused = true
-			} else {
-				_ = warm.Close()
-			}
-		}
+	initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
+	_, err = conn.Call(initCtx, "initialize", map[string]any{
+		"clientInfo": map[string]any{
+			"name":    "ton618",
+			"version": "0.2.1",
+		},
+		"capabilities": map[string]any{
+			"experimentalApi": true,
+		},
+	})
+	cancelInit()
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("codex app-server initialize: %w", err)
 	}
-
-	if conn == nil {
-		// Use background context for the persistent child process so it can survive across turns in the warm pool.
-		appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, routeArgs...)
-		proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
-			Command: "codex",
-			Args:    appArgs,
-			Cwd:     req.Cwd,
-			Env:     env,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("start codex app-server: %w", err)
-		}
-		conn = newJSONRPCConn(proc)
-
-		initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
-		_, err = conn.Call(initCtx, "initialize", map[string]any{
-			"clientInfo": map[string]any{
-				"name":    "ton618",
-				"version": "0.2.1",
-			},
-			"capabilities": map[string]any{
-				"experimentalApi": true,
-			},
-		})
-		cancelInit()
-		if err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("codex app-server initialize: %w", err)
-		}
-		_ = conn.Notify("initialized", map[string]any{})
-	}
+	_ = conn.Notify("initialized", map[string]any{})
 
 	// Resolve Codex approval & sandbox policy from req.Mode + req.PermissionMode.
 	normPerm := NormalizePermissionMode(req.PermissionMode)
@@ -209,11 +188,6 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	cancelThread()
 	if threadErr != nil {
 		_ = conn.Close()
-		if reused {
-			// Retry once with a fresh app-server before falling back to codex exec.
-			reqNoReuse := req
-			return r.startFreshAppServerTurn(ctx, execTarget, reqNoReuse, cb)
-		}
 		return nil, fmt.Errorf("codex thread setup: %w", threadErr)
 	}
 
@@ -345,19 +319,6 @@ func buildCodexUserInput(ctx context.Context, execTarget target.ExecutionTarget,
 		items = append(items, map[string]any{"type": "localImage", "path": fp})
 	}
 	return items, cleanup, nil
-}
-
-func (r *CodexRunner) startFreshAppServerTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
-	savedPool := r.pool
-	tmp := &CodexRunner{pool: nil, handshakeTimeout: r.handshakeTimeout}
-	turn, err := tmp.startAppServerTurn(ctx, execTarget, req, cb)
-	if err == nil {
-		if ct, ok := turn.(*codexAppServerTurn); ok {
-			ct.runner = r
-			_ = savedPool
-		}
-	}
-	return turn, err
 }
 
 func extractCodexThreadID(raw json.RawMessage) string {

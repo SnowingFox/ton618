@@ -1,3 +1,4 @@
+import { turnEndedText } from '../turn-ended';
 import type { CAC } from 'cac';
 import { Ton618ApiError } from '@ton618/core/api';
 import { SilentError, formatError } from '../errors';
@@ -62,6 +63,11 @@ export const runParsedCli = async (
   } catch (error) {
     const opts = cli.options as GlobalCliOptions;
     const apiUrl = runtime.resolveApiUrl(opts);
+    const ended = turnEndedText(error, () => runtime.resolveToken?.(opts), apiUrl);
+    if (ended) {
+      runtime.stderr(`${ended}\n`); // once, and no usage hint: nothing was wrong with the command
+      return 1;
+    }
     runtime.stderr(`${formatCliError(error, apiUrl)}\n`);
     const unauthorized =
       error instanceof Ton618ApiError ||

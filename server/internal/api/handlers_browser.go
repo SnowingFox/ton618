@@ -75,7 +75,7 @@ func (s *Server) authorizeBrowserHost(w http.ResponseWriter, r *http.Request) (b
 			return browserhost.Owner{}, nil, false
 		}
 		s.auditDenied(r, p, "browser host: "+err.Error())
-		writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		writeError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 		return browserhost.Owner{}, nil, false
 	}
 	p = untrustedListenerPrincipal(r, p)

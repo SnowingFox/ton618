@@ -3,6 +3,8 @@ package turn
 import (
 	"context"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // SetCheckoutRetryBackoffForTest shortens the pause before a sandbox clone or fetch retry
@@ -31,3 +33,8 @@ func (c *Coordinator) SweepQueuesAfter(ctx context.Context, gap time.Duration) {
 // SendLeftCrewUpdates and RetryTurnEnds are the other parts of a round.
 func (c *Coordinator) SendLeftCrewUpdates(ctx context.Context) { c.sendLeftCrewUpdates(ctx) }
 func (c *Coordinator) RetryTurnEnds(ctx context.Context)       { c.retryTurnEnds(ctx) }
+
+// CompleteOutOfTurnForTest is the call that summarizes a conversation.
+func (c *Coordinator) CompleteOutOfTurnForTest(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
+	return c.completeOutOfTurn(ctx, th, prompt)
+}

@@ -31,7 +31,7 @@ type WhoAmI struct {
 func (s *Server) handleWhoAmI(w http.ResponseWriter, r *http.Request) {
 	p, err := s.principal(r)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		writeError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, WhoAmI{

@@ -164,8 +164,8 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			} else if !r.localMode {
 				if errors.Is(err, auth.ErrUnauthorized) {
 					writeRelayJSON(w, http.StatusUnauthorized, map[string]any{
-						"code":    "unauthorized",
-						"error":   "unauthorized",
+						"code":    auth.UnauthorizedCode(err),
+						"error":   auth.UnauthorizedCode(err),
 						"message": err.Error(),
 					})
 					return
