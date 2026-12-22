@@ -353,6 +353,8 @@ func NewServer(deps Dependencies) *Server {
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
+		s.coordinator.SetQueuedSenderCheck(s.checkQueuedSender)
+		s.coordinator.SetOnTurnHoldChanged(s.auditTurnHold)
 		if s.drive != nil {
 			s.coordinator.SetDriveSyncer(s.drive)
 		}

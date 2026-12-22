@@ -13,8 +13,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// pauseOnClaimStore wraps queueMemStore to pause DrainThreadQueue right AFTER ClaimThreadQueuedRun
-// commits (when the DB queue is empty!) so tests can deterministically inject racing SendOrQueue /
+// pauseOnClaimStore wraps queueMemStore to pause DrainThreadQueue right AFTER NextQueuedRun
+// read the run (TON-306: it reserved the thread before) so tests can deterministically inject racing SendOrQueue /
 // StartTurn calls into the exact historical jump-ahead window (TON-306).
 type pauseOnClaimStore struct {
 	*queueMemStore
@@ -24,8 +24,8 @@ type pauseOnClaimStore struct {
 	releaseClaim chan struct{}
 }
 
-func (s *pauseOnClaimStore) ClaimThreadQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error) {
-	run, err := s.queueMemStore.ClaimThreadQueuedRun(ctx, threadID)
+func (s *pauseOnClaimStore) NextQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error) {
+	run, err := s.queueMemStore.NextQueuedRun(ctx, threadID)
 	if err != nil || len(run) == 0 {
 		return run, err
 	}
@@ -79,7 +79,7 @@ func newPausingWorkstreamEnv(t *testing.T) (*workstreamEnv, *pauseOnClaimStore) 
 	return base, ps
 }
 
-// TON-306: while DrainThreadQueue has committed ClaimThreadQueuedRun (leaving the DB queue empty)
+// TON-306: while DrainThreadQueue has read the next run
 // and has not yet launched the drained turn, a racing SendOrQueue from newcomer Cat MUST NOT jump
 // ahead of Bob's drained queued turn.
 func TestWorkstreamDrainPreventsSendOrQueueJumpAhead(t *testing.T) {
@@ -108,7 +108,7 @@ func TestWorkstreamDrainPreventsSendOrQueueJumpAhead(t *testing.T) {
 	select {
 	case <-ps.claimed:
 	case <-time.After(5 * time.Second):
-		t.Fatal("DrainThreadQueue did not reach ClaimThreadQueuedRun")
+		t.Fatal("DrainThreadQueue did not read the queued run")
 	}
 
 	// 4. Cat sends concurrently while DB queue is empty and DrainThreadQueue is mid-claim.
@@ -161,7 +161,7 @@ func TestWorkstreamDrainPreventsSendOrQueueJumpAhead(t *testing.T) {
 	}
 }
 
-// TON-306: reserving c.active[threadID] BEFORE ClaimThreadQueuedRun also blocks direct StartTurn
+// TON-306: reserving c.active[threadID] BEFORE reading the run also blocks direct StartTurn
 // callers from stealing the slot mid-drain.
 func TestWorkstreamDrainPreventsDirectStartTurnJumpAhead(t *testing.T) {
 	e, ps := newPausingWorkstreamEnv(t)
@@ -183,7 +183,7 @@ func TestWorkstreamDrainPreventsDirectStartTurnJumpAhead(t *testing.T) {
 	select {
 	case <-ps.claimed:
 	case <-time.After(5 * time.Second):
-		t.Fatal("DrainThreadQueue did not reach ClaimThreadQueuedRun")
+		t.Fatal("DrainThreadQueue did not read the queued run")
 	}
 
 	// Direct StartTurn while DrainThreadQueue is mid-claim MUST be rejected with ErrTurnAlreadyActive.

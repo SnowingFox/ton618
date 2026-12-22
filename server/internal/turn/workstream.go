@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"log"
+	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
@@ -19,16 +18,6 @@ import (
 // it answer. A turn still acts as the one person who sent it (TON-107), so a message from
 // another member while a turn runs can't steer that turn: it waits on the server, visible to
 // every member, and becomes its own turn (acting as its sender) when the running one ends.
-
-// WorkstreamQueueStore is the optional Store extension (satisfied by *db.DB) behind the queue.
-type WorkstreamQueueStore interface {
-	EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage, workspaceID string) (protocol.QueuedMessage, error)
-	ListThreadQueuedMessages(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
-	DeleteThreadQueuedMessage(ctx context.Context, threadID, id, senderUserID string) (bool, error)
-	ClaimThreadQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error)
-	RequeueThreadMessages(ctx context.Context, workspaceID string, msgs []protocol.QueuedMessage) error
-	ThreadsWithQueuedMessages(ctx context.Context) ([]string, error)
-}
 
 // BotHomeSnapshotStore is the optional Store extension (satisfied by *db.DB) that keeps a cloud
 // captain's home files across sandboxes.
@@ -60,7 +49,7 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 	}
 	if !protocol.IsWorkstream(thread) {
 		res, err := c.SendOrSteer(ctx, threadID, input)
-		return QueueResult{SendResult: res}, err
+		return QueueResult{SendResult: res, Queued: res.Queued}, err
 	}
 	if protocol.IsOwnerlessPrivateWorkstream(thread) {
 		return QueueResult{}, ErrWorkstreamNotMember
@@ -72,7 +61,7 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 	qs, ok := c.queueStore()
 	if !ok {
 		res, err := c.SendOrSteer(ctx, threadID, input)
-		return QueueResult{SendResult: res}, err
+		return QueueResult{SendResult: res, Queued: res.Queued}, err
 	}
 	sender := strings.TrimSpace(input.UserID)
 	// Record who sent it before it can be queued: an agent's CLI call carries the person's identity
@@ -103,7 +92,7 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 	}
 	res, err := c.SendOrSteer(ctx, threadID, input)
 	if err == nil {
-		return QueueResult{SendResult: res}, nil
+		return QueueResult{SendResult: res, Queued: res.Queued}, nil
 	}
 	if errors.Is(err, ErrTurnOwnerOnly) || (errors.Is(err, ErrTurnAlreadyActive) && sender != "" && c.IsTurnActive(threadID)) {
 		return c.enqueue(ctx, qs, thread, input)
@@ -146,27 +135,6 @@ func (c *Coordinator) turnActsAs(threadID, userID string) bool {
 	return m != nil && strings.TrimSpace(m.actingUser) == strings.TrimSpace(userID)
 }
 
-func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput) (QueueResult, error) {
-	q, err := qs.EnqueueThreadMessage(ctx, protocol.QueuedMessage{
-		ThreadID:     thread.ID,
-		SenderUserID: strings.TrimSpace(input.UserID),
-		Message:      input.Message,
-		Attachments:  input.Attachments,
-		Source:       input.Source,
-		Intent:       input.Intent,
-		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
-	}, thread.WorkspaceID)
-	if err != nil {
-		return QueueResult{}, err
-	}
-	c.broadcastQueue(ctx, thread)
-	// The running turn may have ended between the check and the insert: drain now.
-	if !c.IsTurnActive(thread.ID) {
-		go c.DrainThreadQueue(context.WithoutCancel(ctx), thread.ID)
-	}
-	return QueueResult{Queued: &q}, nil
-}
-
 // WithdrawQueued removes a queued message its sender no longer wants sent.
 func (c *Coordinator) WithdrawQueued(ctx context.Context, threadID, queuedID, senderUserID string) (bool, error) {
 	qs, ok := c.queueStore()
@@ -202,7 +170,8 @@ func (c *Coordinator) NotifyQueueChanged(ctx context.Context, threadID string) {
 	}
 }
 
-// QueuedMessages lists a thread's queued messages (nil when the store can't queue).
+// QueuedMessages lists a thread's queued messages (nil when the store can't queue). Held is set only
+// while turns are held.
 func (c *Coordinator) QueuedMessages(ctx context.Context, threadID string) []protocol.QueuedMessage {
 	qs, ok := c.queueStore()
 	if !ok {
@@ -211,6 +180,11 @@ func (c *Coordinator) QueuedMessages(ctx context.Context, threadID string) []pro
 	list, err := qs.ListThreadQueuedMessages(ctx, threadID)
 	if err != nil {
 		return nil
+	}
+	if slices.ContainsFunc(list, func(q protocol.QueuedMessage) bool { return q.Held }) && !c.TurnsHeld(ctx) {
+		for i := range list {
+			list[i].Held = false
+		}
 	}
 	return list
 }
@@ -234,173 +208,6 @@ func (c *Coordinator) broadcastQueue(ctx context.Context, thread protocol.Thread
 		return
 	}
 	c.broadcaster.BroadcastWorkspaceEvent(ev)
-}
-
-// drainLocks serializes queue drains and workstream SendOrQueue per thread.
-var drainLocks sync.Map // threadID -> *sync.Mutex
-
-func threadDrainLock(threadID string) *sync.Mutex {
-	muAny, _ := drainLocks.LoadOrStore(threadID, &sync.Mutex{})
-	return muAny.(*sync.Mutex)
-}
-
-// DrainThreadQueue starts the next queued run of an idle workstream as a turn acting as its
-// sender. It does nothing while a turn runs (that turn's end drains again) or when the queue is
-// empty. A run that can't start goes back to the head of the queue unless it can never run (its
-// sender left, a validation error): those are dropped so the queue never wedges.
-func (c *Coordinator) DrainThreadQueue(ctx context.Context, threadID string) {
-	qs, ok := c.queueStore()
-	if !ok {
-		return
-	}
-	mu := threadDrainLock(threadID)
-	mu.Lock()
-	defer mu.Unlock()
-	if c.peerOwnsTurn(threadID) || c.crewWakeForwardSet() {
-		return // active turn on peer, or draining (hot-reload) generation leaves the queue to the active one
-	}
-	if c.IsTurnActive(threadID) {
-		return
-	}
-	pending, err := qs.ListThreadQueuedMessages(ctx, threadID)
-	if err != nil || len(pending) == 0 {
-		return
-	}
-	// Reserve c.active[threadID] BEFORE claiming from DB so neither a newcomer SendOrQueue nor any
-	// direct StartTurn/SendOrSteer caller can jump ahead of the drained run (TON-306).
-	slot := &managedTurn{
-		threadID:  threadID,
-		cancelCtx: func() {},
-		startedAt: time.Now(),
-		done:      make(chan struct{}),
-	}
-	c.mu.Lock()
-	if c.isRetiringLocked(threadID, "") || c.active[threadID] != nil {
-		c.mu.Unlock()
-		return
-	}
-	c.active[threadID] = slot
-	c.mu.Unlock()
-	defer c.releaseSlot(slot)
-
-	thread, err := c.store.GetThread(ctx, threadID)
-	if err != nil || thread.Archived || !protocol.IsWorkstream(thread) {
-		return
-	}
-	for attempt := 0; attempt < db.MaxQueuedMessagesPerThread; attempt++ {
-		run, err := qs.ClaimThreadQueuedRun(ctx, threadID)
-		if err != nil || len(run) == 0 {
-			return
-		}
-		input := queuedRunInput(run)
-		// A message from someone who is no longer a member never runs (captain decision).
-		if fresh, err := c.store.GetThread(ctx, threadID); err == nil {
-			thread = fresh
-		}
-		if !protocol.IsWorkstreamMember(thread, input.UserID) {
-			if input.Source != nil {
-				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, false, "")
-			}
-			c.broadcastQueue(ctx, thread)
-			continue
-		}
-		_, err = c.startTurn(ctx, threadID, input, slot)
-		switch {
-		case err == nil:
-			queuedRetries.Delete(run[0].ID)
-			c.broadcastQueue(ctx, thread)
-			return
-		case queuedRunUnsendable(err):
-			// It can never start as sent (an invalid attachment, a sender who left, a device rule):
-			// drop it, say so in the log, clear any chat typing reaction / notify chat, and try the next run.
-			log.Printf("workstream %s: queued message from %s dropped: %v", threadID, input.UserID, err)
-			queuedRetries.Delete(run[0].ID)
-			if input.Source != nil {
-				c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
-			}
-			c.broadcastQueue(ctx, thread)
-		default:
-			// A turn started meanwhile, or something that may pass (database, cloud, route lookup):
-			// put the run back at the head. The running turn's end, or the sweeper, sends it. A run
-			// that keeps failing is dropped after maxQueuedRunRetries so it can't block the queue.
-			if !errors.Is(err, ErrTurnAlreadyActive) {
-				if n := noteQueuedRetry(run[0].ID); n > maxQueuedRunRetries {
-					log.Printf("workstream %s: queued message from %s dropped after %d failed starts: %v", threadID, input.UserID, n-1, err)
-					queuedRetries.Delete(run[0].ID)
-					if input.Source != nil {
-						c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, err.Error())
-					}
-					c.broadcastQueue(ctx, thread)
-					continue
-				}
-			}
-			if rqErr := qs.RequeueThreadMessages(context.WithoutCancel(ctx), thread.WorkspaceID, run); rqErr != nil {
-				log.Printf("workstream %s: requeue failed: %v", threadID, rqErr)
-				queuedRetries.Delete(run[0].ID)
-				if input.Source != nil {
-					c.notifyMessagesDropped(thread, []*protocol.MessageSource{input.Source}, true, rqErr.Error())
-				}
-			} else if !errors.Is(err, ErrTurnAlreadyActive) {
-				log.Printf("workstream %s: queued message kept for a retry: %v", threadID, err)
-			}
-			c.broadcastQueue(ctx, thread)
-			return
-		}
-	}
-}
-
-// queuedRunInput merges a queued run (one sender's consecutive messages) into one turn input.
-func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
-	head := run[0]
-	var src *protocol.MessageSource
-	if head.Source != nil {
-		cp := *head.Source
-		if cp.Kind == protocol.MessageSourceConnector && len(run) > 1 {
-			var ids []string
-			seen := make(map[string]bool, len(run))
-			for _, q := range run {
-				if q.Source == nil {
-					continue
-				}
-				if mid := strings.TrimSpace(q.Source.ExternalMessageID); mid != "" && !seen[mid] {
-					seen[mid] = true
-					ids = append(ids, mid)
-				}
-			}
-			if len(ids) > 0 {
-				cp.ExternalMessageID = ids[len(ids)-1]
-				if len(ids) > 1 {
-					cp.MergedMessageIDs = ids[:len(ids)-1]
-				}
-			}
-		}
-		src = &cp
-	}
-	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
-	parts := make([]string, 0, len(run))
-	for _, q := range run {
-		if t := strings.TrimSpace(q.Message); t != "" {
-			parts = append(parts, q.Message)
-		}
-		in.Attachments = append(in.Attachments, q.Attachments...)
-	}
-	in.Message = strings.Join(parts, "\n\n")
-	return in
-}
-
-// SweepQueuedThreads drains every workstream queue left from before a restart.
-func (c *Coordinator) SweepQueuedThreads(ctx context.Context) {
-	qs, ok := c.queueStore()
-	if !ok {
-		return
-	}
-	ids, err := qs.ThreadsWithQueuedMessages(ctx)
-	if err != nil {
-		return
-	}
-	for _, id := range ids {
-		c.DrainThreadQueue(ctx, id)
-	}
 }
 
 // peerOwnsTurn reports whether an older hot-reload generation still runs threadID's turn.
@@ -538,22 +345,6 @@ func workstreamSender(thread protocol.Thread, userID string) string {
 		return ""
 	}
 	return strings.TrimSpace(userID)
-}
-
-// RunQueueSweeper drains leftover workstream queues shortly after start and then every
-// interval, until ctx ends.
-func (c *Coordinator) RunQueueSweeper(ctx context.Context, interval time.Duration) {
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			c.SweepQueuedThreads(ctx)
-			timer.Reset(interval)
-		}
-	}
 }
 
 // WorkstreamPerson is one member of a workstream as the captain's preamble names them.
@@ -697,32 +488,4 @@ func (c *Coordinator) checkWorkstreamRewrite(ctx context.Context, thread protoco
 		}
 	}
 	return nil
-}
-
-// queuedRunUnsendable reports whether a queued run can never start as sent, so retrying it would
-// only wedge the queue: invalid input, the workstream membership rules, a device the thread may
-// not use. Typed errors only: a transient failure that mentions an attachment stays retryable.
-func queuedRunUnsendable(err error) bool {
-	switch {
-	case errors.Is(err, ErrMessageRequired), errors.Is(err, ErrInvalidInput),
-		errors.Is(err, ErrWorkstreamNotMember), errors.Is(err, ErrWorkstreamNoSender),
-		errors.Is(err, ErrWorkstreamCloudOnly), errors.Is(err, ErrSenderNotDeviceOwner),
-		errors.Is(err, ErrSideThreadHarnessLocked), errors.Is(err, ErrParentThreadUnavailable):
-		return true
-	}
-	return false
-}
-
-// maxQueuedRunRetries bounds how often one queued run is put back after a start error that
-// looked transient; past it the run is dropped, so a permanent failure (Cloud turned off, the
-// target removed) never wedges everyone behind it.
-const maxQueuedRunRetries = 5
-
-// queuedRetries counts start failures per queued message (head of a run), in memory: a restart
-// gives a run a fresh allowance, which is fine (the sweeper is slow).
-var queuedRetries sync.Map // queued message id -> *atomic.Int32
-
-func noteQueuedRetry(id string) int32 {
-	v, _ := queuedRetries.LoadOrStore(id, new(atomic.Int32))
-	return v.(*atomic.Int32).Add(1)
 }

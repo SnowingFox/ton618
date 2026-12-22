@@ -101,7 +101,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 				return s.resume(ctx, req, live)
 			}
 		}
-		return nil, err
+		return nil, heldStart(err, db.CloudSandboxRow{})
 	}
 	row = outcome.Row
 	s.emit(row)

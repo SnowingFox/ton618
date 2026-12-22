@@ -287,6 +287,7 @@ func (d *DB) FailStaleAutomationRuns(ctx context.Context, olderThan time.Time) (
 		UPDATE automation_runs r SET status = 'failed', reason = 'interrupted by a server restart', finished_at = NOW()
 		WHERE r.status IN ('queued', 'running') AND r.created_at < $1
 			AND NOT (r.trigger_kind = 'retry' AND r.status = 'queued' AND r.turn_id IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.source->>'runId' = r.id)
 			AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = r.turn_id AND t.status IN ('queued', 'running'))
 	`, olderThan)
 	if err != nil {

@@ -47,7 +47,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.cfg.MaxRunning, e.row.MaxRunning,
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 		if err != nil {
-			return nil, err
+			return nil, heldStart(err, r)
 		}
 		if outcome.RefusedCode != "" {
 			var aerr error
@@ -62,6 +62,13 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		r = outcome.Row
 		s.emit(r)
 		req.progress(protocol.SandboxStageResuming, "Resuming sandbox", &r)
+	} else if req.TurnID == "" {
+		// The provider may have paused it since we last looked: Connect would wake it.
+		done, err := s.beginStart(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	t0 := s.now()

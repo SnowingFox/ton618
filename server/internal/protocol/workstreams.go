@@ -86,6 +86,24 @@ type QueuedMessage struct {
 	Intent       TurnIntent       `json:"intent,omitempty"`
 	ReplyTo      *TurnReplyRef    `json:"replyTo,omitempty"`
 	CreatedAt    string           `json:"createdAt"`
+	// Held: it waits because an operator holds new turns (TON-386), not for another turn.
+	Held bool `json:"held,omitempty"`
+	// StartError is why it could not start after the hold. It stays until its sender withdraws it.
+	StartError string `json:"startError,omitempty"`
+	// Options are the settings a held message was sent with. Server only.
+	Options *QueuedTurnOptions `json:"-"`
+}
+
+// QueuedTurnOptions are the per-send settings of a message that waits for a hold to end.
+type QueuedTurnOptions struct {
+	Harness      HarnessID   `json:"harness,omitempty"`
+	ModelKey     string      `json:"modelKey,omitempty"`
+	RouteID      string      `json:"routeId,omitempty"`
+	Effort       EffortLevel `json:"effort,omitempty"`
+	FastMode     *bool       `json:"fastMode,omitempty"`
+	PlanMode     *bool       `json:"planMode,omitempty"`
+	PromptPrefix string      `json:"promptPrefix,omitempty"`
+	AutoWake     bool        `json:"autoWake,omitempty"`
 }
 
 // WorkstreamMember is one person in a workstream, for its Members card.

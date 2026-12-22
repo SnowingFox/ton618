@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -237,6 +238,12 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 		return step
 	}
 	t0 := s.now()
+	done, err := s.beginStart(ctx, db.CloudSandboxRow{RequestID: reqID})
+	if err != nil {
+		step.Error = err.Error()
+		return step
+	}
+	defer done()
 	size, _ := s.sizeFor(e, s.cfg.DefaultSize)
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()

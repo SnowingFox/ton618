@@ -27,6 +27,9 @@ type Store interface {
 	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, maxWorkspaceRunning int, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
 	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	GetTurnHold(ctx context.Context) (db.TurnHold, error)
+	BeginCloudStart(ctx context.Context, id string) error
+	EndCloudStart(ctx context.Context, id string) error
 	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
@@ -45,6 +48,7 @@ type Store interface {
 	ListExpiredCloudSnapshots(ctx context.Context, cutoff time.Time) ([]db.CloudSnapshotRow, error)
 	QueueCloudSnapshotBuild(ctx context.Context, snapshotID, projectID, trigger, userID string) (db.CloudSnapshotRow, bool, error)
 	StartCloudSnapshotBuild(ctx context.Context, snapshotID, buildSandboxID string, at time.Time) (bool, error)
+	RequeueCloudSnapshotBuild(ctx context.Context, snapshotID string) error
 	SetCloudSnapshotBuildSandbox(ctx context.Context, snapshotID, sandboxID string) error
 	UpdateCloudSnapshotLog(ctx context.Context, snapshotID, log string) error
 	SetCloudSnapshotBuildSteps(ctx context.Context, snapshotID string, steps []protocol.CheckoutStep, requestID string) error

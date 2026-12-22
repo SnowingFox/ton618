@@ -209,6 +209,7 @@ func (s *Service) startBuild(snapshotID string) {
 			s.mu.Unlock()
 		}()
 		for {
+			s.waitForStartHold(buildCtx)
 			if buildCtx.Err() != nil {
 				return
 			}
@@ -439,6 +440,16 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 			}
 			logs.Line(message)
 		}})
+	if errors.Is(err, ErrStartsHeld) {
+		// A hold began after the build was claimed: it goes back in the queue and runs afterwards, here or
+		// on the next server.
+		if err := s.db.RequeueCloudSnapshotBuild(context.WithoutCancel(ctx), snapshotID); err != nil {
+			s.logf("cloud: put snapshot build %s back in the queue: %v", snapshotID, err)
+			return ""
+		}
+		s.snapshotChanged(context.WithoutCancel(ctx), snapshotID, false)
+		return firstNonEmpty(snap.Trigger, "held") // run it again after the hold
+	}
 	if err != nil {
 		var ge *GateError
 		if errors.As(err, &ge) && ge.RequestID != "" {

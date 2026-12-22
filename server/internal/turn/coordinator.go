@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -59,6 +60,8 @@ type Coordinator struct {
 	pushIdentity          PushIdentitySource      // whose identity git uses (TON-371)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
+	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
+	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)
 	titleGenFn            func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate           machines.Gate
@@ -76,9 +79,14 @@ type Coordinator struct {
 	driveSync             DriveSyncer       // SetDriveSyncer: Captain Drive bidirectional sandbox sync (TON-222)
 	contextSummarizer     ContextSummarizer // SetContextSummarizer (tests); nil = the thread's harness
 
-	mu       sync.RWMutex
-	active   map[string]*managedTurn
-	retiring map[string]int // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)
+	mu     sync.RWMutex
+	active map[string]*managedTurn
+	// finishing: turns that left active and still store or report how they ended.
+	finishing   map[*managedTurn]struct{}
+	unwritten   map[string]turnEnd // turn id: its end is not in the database yet
+	retryEndsMu sync.Mutex         // one retryTurnEnds at a time
+	holdSeen    db.TurnHold        // the hold at the last sweep
+	retiring    map[string]int     // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)
 
 	// warmUsers: per thread, the user its last turn acted as (evictWarmForOtherUser).
 	warmMu    sync.Mutex
@@ -110,9 +118,12 @@ func NewCoordinator(
 		routeResolver:   routeResolver,
 		interactions:    NewInteractionBroker(),
 		active:          make(map[string]*managedTurn),
+		finishing:       make(map[*managedTurn]struct{}),
+		unwritten:       make(map[string]turnEnd),
 		reconnectNotice: reconnectNoticeDelay,
 	}
 	c.crewWaker = newCrewWakeCoalescer(defaultCrewWakeDebounce, maxConsecutiveAutoWakes, c.deliverCrewWake)
+	c.crewWaker.dropped = c.settleCrewUpdates
 	return c
 }
 
@@ -388,10 +399,11 @@ func (c *Coordinator) activeTurnNormalizer(threadID string) (*Normalizer, string
 	return nil, ""
 }
 
-// ActiveCount returns the number of turns currently running inside this coordinator process.
+// ActiveCount returns the number of turns currently running inside this coordinator process, with those
+// that are just being finished.
 func (c *Coordinator) ActiveCount() int {
 	c.mu.RLock()
-	n := len(c.active)
+	n := len(c.active) + len(c.finishing)
 	c.mu.RUnlock()
 	return n
 }
@@ -436,6 +448,10 @@ func (c *Coordinator) WaitAllIdle(ctx context.Context) error {
 				doneCh = m.done
 				break
 			}
+		}
+		for m := range c.finishing {
+			doneCh = m.done
+			break
 		}
 		c.mu.RUnlock()
 		if doneCh == nil {
@@ -494,19 +510,26 @@ func (c *Coordinator) WaitThreadIdle(ctx context.Context, threadID string) error
 	}
 }
 
-// Shutdown cancels every in-flight turn and waits up to ctx for clean teardown.
+// Shutdown cancels every in-flight turn and waits up to ctx for clean teardown, and for what the ended
+// turns still have to store. While turns are held, crew updates become queued messages here. Otherwise,
+// and when ctx ends first, they stay stored for the next server.
 func (c *Coordinator) Shutdown(ctx context.Context) {
-	if c.crewWaker != nil {
+	held := c.TurnsHeld(ctx)
+	if !held {
 		c.crewWaker.Stop()
 	}
 	c.mu.RLock()
-	turns := make([]*managedTurn, 0, len(c.active))
+	turns := make([]*managedTurn, 0, len(c.active)+len(c.finishing))
 	for _, m := range c.active {
+		turns = append(turns, m)
+	}
+	ending := len(turns)
+	for m := range c.finishing {
 		turns = append(turns, m)
 	}
 	c.mu.RUnlock()
 
-	for _, m := range turns {
+	for _, m := range turns[:ending] {
 		m.shutdown.Store(true)
 		if m.cancelCtx != nil {
 			m.cancelCtx()
@@ -519,9 +542,23 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 		select {
 		case <-m.done:
 		case <-ctx.Done():
-			return
 		}
 	}
+	c.retryTurnEnds(ctx)
+	if held {
+		flushed := make(chan struct{})
+		go func() {
+			c.crewWaker.FlushPending()
+			close(flushed)
+		}()
+		select {
+		case <-flushed:
+		case <-ctx.Done():
+		}
+	}
+	c.crewWaker.Stop()
+	c.crewWaker.Wait(ctx)
+	c.logLostUpdates()
 }
 
 // harnessTurn reads m.active under the coordinator lock (it is set by the async launch).

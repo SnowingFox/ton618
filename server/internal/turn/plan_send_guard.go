@@ -25,9 +25,9 @@ func (c *Coordinator) startPlanTurn(ctx context.Context, threadID string, input 
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return SendResult{}, ErrMessageRequired
 	}
-	rec, err := c.StartTurn(ctx, threadID, input)
+	res, err := c.StartOrHold(ctx, threadID, input)
 	if err == nil {
-		return SendResult{Turn: &rec}, nil
+		return res, nil
 	}
 	if errors.Is(err, ErrTurnAlreadyActive) {
 		return SendResult{}, ErrPlanNeedsIdle

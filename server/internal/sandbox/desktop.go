@@ -193,9 +193,14 @@ func (s *Service) ensureDesktopConn(ctx context.Context, r db.CloudSandboxRow, e
 		}
 	}
 	// Refresh from provider to obtain TrafficAccessToken (not persisted in DB).
+	done, err := s.beginStart(ctx, r)
+	if err != nil {
+		return Conn{}, err
+	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	fresh, _, _, err := drv.Connect(cctx, CallMeta{RequestID: r.RequestID}, fallback.Ref, ttl)
 	cancel()
+	done()
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			s.dropConn(r.ID)

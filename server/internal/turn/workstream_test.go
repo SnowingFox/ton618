@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -67,36 +68,63 @@ func (s *queueMemStore) DeleteThreadQueuedMessage(_ context.Context, threadID, i
 	return false, nil
 }
 
-func (s *queueMemStore) ClaimThreadQueuedRun(_ context.Context, threadID string) ([]protocol.QueuedMessage, error) {
-	s.qmu.Lock()
-	defer s.qmu.Unlock()
-	var mine []protocol.QueuedMessage
-	for _, q := range s.queue {
-		if q.ThreadID == threadID {
-			mine = append(mine, q)
-		}
-	}
-	run := db.QueuedRun(mine)
-	drop := map[string]bool{}
-	for _, q := range run {
-		drop[q.ID] = true
-	}
-	kept := s.queue[:0]
-	for _, q := range s.queue {
-		if !drop[q.ID] {
-			kept = append(kept, q)
-		}
-	}
-	s.queue = kept
-	return run, nil
+func (s *queueMemStore) NextQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error) {
+	list, _ := s.ListThreadQueuedMessages(ctx, threadID)
+	return db.QueuedRun(slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" })), nil
 }
 
-func (s *queueMemStore) RequeueThreadMessages(_ context.Context, _ string, msgs []protocol.QueuedMessage) error {
+// errRowNotFound is what the database says about a missing row.
+var errRowNotFound = db.ErrNotFound
+
+func (s *memStore) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, _ []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
+	out, err := s.CreateTurn(ctx, tr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if thr, ok := s.threads[tr.ThreadID]; ok && err == nil {
+		if settings != nil {
+			lastTurn, count := thr.LastTurnID, thr.MessageCount
+			thr = *settings
+			thr.LastTurnID, thr.MessageCount = lastTurn, count
+		}
+		thr.Status = protocol.ThreadStatusRunning
+		s.threads[tr.ThreadID] = thr
+	}
+	return out, err
+}
+
+func (s *queueMemStore) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, ids []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
+	if !s.take(ids) {
+		return protocol.TurnRecord{}, db.ErrQueuedMessageGone
+	}
+	return s.memStore.StartThreadTurn(ctx, tr, ids, settings)
+}
+
+func (s *queueMemStore) DropQueuedMessages(_ context.Context, _ string, ids []string, _ string) error {
+	s.take(ids)
+	return nil
+}
+
+func (s *queueMemStore) SetQueuedStartError(_ context.Context, _ string, ids []string, reason string) error {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
-	s.queue = append(append([]protocol.QueuedMessage{}, msgs...), s.queue...)
-	sort.SliceStable(s.queue, func(i, j int) bool { return s.queue[i].CreatedAt < s.queue[j].CreatedAt })
+	for i := range s.queue {
+		if slices.Contains(ids, s.queue[i].ID) {
+			s.queue[i].StartError, s.queue[i].Held = reason, false
+		}
+	}
 	return nil
+}
+
+// take removes the messages, all or none.
+func (s *queueMemStore) take(ids []string) bool {
+	s.qmu.Lock()
+	defer s.qmu.Unlock()
+	kept := slices.DeleteFunc(slices.Clone(s.queue), func(q protocol.QueuedMessage) bool { return slices.Contains(ids, q.ID) })
+	if len(s.queue)-len(kept) != len(ids) {
+		return false
+	}
+	s.queue = kept
+	return true
 }
 
 func (s *queueMemStore) ThreadsWithQueuedMessages(context.Context) ([]string, error) {

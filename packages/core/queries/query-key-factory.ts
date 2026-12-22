@@ -281,6 +281,7 @@ export const queryKeys = {
     audit: (q: AuditLogQuery) =>
       ["admin", "audit", q.action ?? "", q.limit ?? 0] as const,
     storage: () => ["admin", "storage"] as const,
+    turnHold: () => ["admin", "turn-hold"] as const,
   },
   bots: {
     card: (botId: string) => ["bots", botId, "card"] as const,

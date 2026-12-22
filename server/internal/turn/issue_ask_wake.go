@@ -125,7 +125,7 @@ func (c *Coordinator) NotifyIssueAskAnswer(ctx context.Context, targetThreadID s
 	if c == nil || c.store == nil {
 		return nil
 	}
-	if c.crewWaker != nil && c.crewWaker.Stopped() {
+	if c.crewWaker != nil && c.crewWaker.Stopped() && !c.TurnsHeld(ctx) { // held: it is stored
 		return nil
 	}
 	targetThreadID = strings.TrimSpace(targetThreadID)

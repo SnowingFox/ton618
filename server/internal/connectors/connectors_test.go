@@ -185,6 +185,7 @@ type sent struct {
 }
 
 type fakeSender struct {
+	held  bool // messages are stored: an operator holds new turns
 	mu    sync.Mutex
 	sends []sent
 	ch    chan sent
@@ -205,6 +206,9 @@ func (f *fakeSender) SendOrSteer(_ context.Context, threadID string, in turn.Sta
 		return turn.SendResult{}, err
 	}
 	f.ch <- got
+	if f.held {
+		return turn.SendResult{Queued: &protocol.QueuedMessage{ID: "q-1", Message: in.Message, Held: true}}, nil
+	}
 	return turn.SendResult{Turn: &protocol.TurnRecord{ID: "turn-1"}}, nil
 }
 

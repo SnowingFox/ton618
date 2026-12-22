@@ -556,7 +556,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage)
-			if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
+			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
 				Message:     msg,
 				Attachments: boundAtts,
 				UserID:      callerUserID,

@@ -589,6 +589,8 @@ type inbound struct {
 	boundGroupName string
 	// onPaused runs instead of delivery when the conversation is paused.
 	onPaused func()
+	// onHeld runs after the message was stored because an operator holds new turns (TON-386).
+	onHeld func()
 }
 
 // ErrConversationPaused is returned by deliver when the owner paused the conversation: the
@@ -732,6 +734,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			for attempt := 0; ; attempt++ {
 				qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
 				if qerr == nil {
+					in.noteHeld(qres.Queued)
 					// Only update the conversation's active ReplyToMessageID when this message
 					// started or steered the live turn; if it was queued behind another member's
 					// turn, keep the running turn's reply target intact.
@@ -757,8 +760,9 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		}
 	}
 	for attempt := 0; ; attempt++ {
-		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
-		if err == nil {
+		res, serr := m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
+		if err = serr; err == nil {
+			in.noteHeld(res.Queued)
 			if deferredUpsert {
 				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
 					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
@@ -781,22 +785,6 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		case <-time.After(m.deps.SendRetryDelay):
 		}
 	}
-}
-
-// claim marks an external message as handled; false means it was already delivered.
-func (m *Manager) claim(ctx context.Context, connectorID, externalID string) bool {
-	fresh, err := m.deps.Store.MarkConnectorMessage(ctx, connectorID, externalID)
-	if err != nil {
-		m.log.Printf("connector %s: dedupe %s: %v", connectorID, externalID, err)
-		return false
-	}
-	return fresh
-}
-
-func (m *Manager) unclaim(connectorID, externalID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = m.deps.Store.UnmarkConnectorMessage(ctx, connectorID, externalID)
 }
 
 // --- Test & reply ---

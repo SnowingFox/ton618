@@ -20,10 +20,10 @@ export {
 export {
   ChatRoomContext,
   MessageOriginMark,
-  QueuedMessages,
   useChatRoom,
   type ChatRoom,
 } from "./chat-presentation";
+export { QueuedMessages } from "./queued-messages";
 export { useWorkstreamChatRoom } from "./use-chat-room";
 export {
   formatChatTime,

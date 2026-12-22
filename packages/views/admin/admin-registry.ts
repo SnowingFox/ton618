@@ -65,6 +65,14 @@ export const ADMIN_PAGES: readonly AdminPageEntry[] = [
     keywords: ["sandbox", "e2b", "provider", "service", "request id", "failover", "health"],
   },
   {
+    slug: "updates",
+    path: "/admin/updates",
+    group: "infrastructure",
+    title: "Updates",
+    description: "Hold new turns while an update is installed, and see what still runs and what waits.",
+    keywords: ["maintenance", "hold", "resume", "deploy", "restart", "queue"],
+  },
+  {
     slug: "billing",
     path: "/admin/billing",
     group: "workspace",

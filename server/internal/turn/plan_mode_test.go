@@ -94,11 +94,11 @@ type gatedCreateTurnStore struct {
 	onCreate func()
 }
 
-func (s *gatedCreateTurnStore) CreateTurn(ctx context.Context, rec protocol.TurnRecord) (protocol.TurnRecord, error) {
+func (s *gatedCreateTurnStore) StartThreadTurn(ctx context.Context, rec protocol.TurnRecord, queued []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
 	if s.onCreate != nil {
 		s.onCreate()
 	}
-	return s.memStore.CreateTurn(ctx, rec)
+	return s.memStore.StartThreadTurn(ctx, rec, queued, settings)
 }
 
 // TON-305(3a): endPlanningTurn and EmitActionCard must read managedTurn fields under c.mu.RLock
