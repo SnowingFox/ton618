@@ -9,11 +9,11 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-func (d *DB) listTurnUsageForTurns(ctx context.Context, threadID string, turnIDs []string) ([]protocol.TurnUsage, error) {
+func listTurnUsageForTurns(ctx context.Context, q rowQuerier, threadID string, turnIDs []string) ([]protocol.TurnUsage, error) {
 	if len(turnIDs) == 0 {
 		return []protocol.TurnUsage{}, nil
 	}
-	rows, err := d.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT id, turn_id, thread_id, provider, model_key,
 			input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
 			reasoning_tokens, total_tokens, cost_usd, context_used_percent, context_used_tokens, context_window
@@ -40,9 +40,9 @@ func (d *DB) listTurnUsageForTurns(ctx context.Context, threadID string, turnIDs
 	return out, rows.Err()
 }
 
-func (d *DB) getThreadUsageSummary(ctx context.Context, threadID string, thread protocol.Thread, totalTurns int) (*protocol.ThreadUsageSummary, error) {
+func getThreadUsageSummary(ctx context.Context, q rowQuerier, threadID string, thread protocol.Thread, totalTurns int) (*protocol.ThreadUsageSummary, error) {
 	fallbackModel := strings.TrimSpace(thread.ModelKey)
-	rows, err := d.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT
 			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), $2) AS model_key,
 			COALESCE(MAX(NULLIF(TRIM(t.route_id), '')), '') AS route_id,

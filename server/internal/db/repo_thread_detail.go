@@ -36,107 +36,90 @@ func (d *DB) GetThreadDetail(ctx context.Context, threadID string) (protocol.Thr
 
 // GetThreadDetailWindow hydrates a thread with optional tail-window turn paging and
 // lazy image attachment compaction while keeping full-thread usage totals and latestSeq intact.
+//
+// The result is the thread at one moment, latestSeq included: a page that asks for the events after
+// it gets every word exactly once.
 func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts ThreadDetailOptions) (protocol.ThreadDetail, error) {
-	thread, err := d.GetThread(ctx, threadID)
+	var out protocol.ThreadDetail
+	read := func(tx pgx.Tx) (err error) {
+		out, err = threadDetailWindow(ctx, tx, threadID, opts)
+		return err
+	}
+	err := d.readAtOneMoment(ctx, read)
+	if err == nil {
+		d.keepCutShortTurns(ctx, out.Turns)
+	}
 	if err != nil {
 		return protocol.ThreadDetail{}, err
 	}
-
-	var (
-		turns       []protocol.TurnRecord
-		usages      []protocol.TurnUsage
-		steerEvents []turnSteerEvent
-		blocks      []protocol.ChatBlock
-		totalTurns  int
-		hasMore     bool
-		usageTotals *protocol.ThreadUsageSummary
-		latestSeq   int64
-	)
-
-	if opts.LimitTurns > 0 {
-		if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&totalTurns); err != nil {
-			return protocol.ThreadDetail{}, fmt.Errorf("count thread turns: %w", err)
-		}
-		turns, err = d.listTurnsTail(ctx, threadID, opts.LimitTurns)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		turnIDs := turnIDsFromRecords(turns)
-		usages, err = d.listTurnUsageForTurns(ctx, threadID, turnIDs)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		steerEvents, _ = d.listTurnSteerEventsForTurns(ctx, threadID, turnIDs)
-		blocks, err = d.listBlocksForTurns(ctx, threadID, turnIDs, true)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		hasMore = totalTurns > len(turns)
-		summary, sErr := d.getThreadUsageSummary(ctx, threadID, thread, totalTurns)
-		if sErr != nil {
-			return protocol.ThreadDetail{}, sErr
-		}
-		usageTotals = summary
-		latestSeq, err = d.getThreadLatestSeq(ctx, threadID, thread.LastSeq)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-	} else {
-		turns, err = d.ListTurns(ctx, threadID)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		totalTurns = len(turns)
-		usages, err = d.ListTurnUsage(ctx, threadID)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		steerEvents, _ = d.listTurnSteerEvents(ctx, threadID)
-		blocks, err = d.ListBlocks(ctx, threadID)
-		if err != nil {
-			return protocol.ThreadDetail{}, err
-		}
-		latestSeq = thread.LastSeq
-		for _, b := range blocks {
-			if b.Seq > latestSeq {
-				latestSeq = b.Seq
-			}
-		}
-	}
-
-	attachTurnUsageAndSteers(turns, usages, steerEvents)
-	blocks = synthesizeSteerBlocks(threadID, blocks, steerEvents)
 	if opts.CompactAttachments {
-		compactInlineAttachments(threadID, turns, blocks)
+		compactInlineAttachments(threadID, out.Turns, out.Blocks)
 	}
-
-	var tasks []protocol.BackgroundTask
 	if opts.IncludeTasks {
-		for _, b := range blocks {
+		for _, b := range out.Blocks {
 			if b.Kind == protocol.BlockKindTask && b.Task != nil {
-				tasks = append(tasks, *b.Task)
+				out.Tasks = append(out.Tasks, *b.Task)
 			}
 		}
 	}
-	btwEntries, _ := d.ListBtwEntries(ctx, threadID)
+	out.BtwEntries, _ = d.ListBtwEntries(ctx, threadID)
+	return out, nil
+}
 
-	oldestTurnIndex := 0
-	if len(turns) > 0 {
-		oldestTurnIndex = turns[0].TurnIndex
+func threadDetailWindow(ctx context.Context, q rowQuerier, threadID string, opts ThreadDetailOptions) (protocol.ThreadDetail, error) {
+	thread, err := getThread(ctx, q, threadID)
+	if err != nil {
+		return protocol.ThreadDetail{}, err
 	}
-
-	return protocol.ThreadDetail{
-		Thread:          thread,
-		Turns:           turns,
-		Blocks:          blocks,
-		Tasks:           tasks,
-		BtwEntries:      btwEntries,
-		LatestSeq:       latestSeq,
-		TotalTurns:      totalTurns,
-		HasMoreTurns:    hasMore,
-		OldestTurnIndex: oldestTurnIndex,
-		UsageTotals:     usageTotals,
-	}, nil
+	out := protocol.ThreadDetail{Thread: thread}
+	windowed := opts.LimitTurns > 0
+	if windowed {
+		if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&out.TotalTurns); err != nil {
+			return out, fmt.Errorf("count thread turns: %w", err)
+		}
+		out.Turns, err = listTurnsTail(ctx, q, threadID, opts.LimitTurns)
+	} else {
+		out.Turns, err = listTurns(ctx, q, threadID)
+		out.TotalTurns = len(out.Turns)
+	}
+	if err != nil {
+		return out, err
+	}
+	out.HasMoreTurns = out.TotalTurns > len(out.Turns)
+	if len(out.Turns) > 0 {
+		out.OldestTurnIndex = out.Turns[0].TurnIndex
+	}
+	turnIDs := turnIDsFromRecords(out.Turns)
+	usages, err := listTurnUsageForTurns(ctx, q, threadID, turnIDs)
+	if err != nil {
+		return out, err
+	}
+	steerEvents, err := listTurnSteerEventsForTurns(ctx, q, threadID, turnIDs)
+	if err != nil {
+		return out, err
+	}
+	if windowed {
+		out.Blocks, err = listBlocksForTurns(ctx, q, threadID, turnIDs, true)
+	} else {
+		out.Blocks, err = listBlocks(ctx, q, threadID)
+	}
+	if err != nil {
+		return out, err
+	}
+	if windowed {
+		if out.UsageTotals, err = getThreadUsageSummary(ctx, q, threadID, thread, out.TotalTurns); err != nil {
+			return out, err
+		}
+	}
+	if out.LatestSeq, err = getThreadLatestSeq(ctx, q, threadID, thread.LastSeq); err != nil {
+		return out, err
+	}
+	if out.Blocks, err = withUnstoredEvents(ctx, q, out.Turns, out.Blocks); err != nil {
+		return out, err
+	}
+	attachTurnUsageAndSteers(out.Turns, usages, steerEvents)
+	out.Blocks = synthesizeSteerBlocks(threadID, out.Blocks, steerEvents)
+	return out, nil
 }
 
 // ListThreadHistoryPage returns an older slice of turns (turn_index < beforeTurnIndex)
@@ -148,12 +131,30 @@ func (d *DB) ListThreadHistoryPage(ctx context.Context, threadID string, beforeT
 		limit = maxHistoryPageLimit
 	}
 
+	var out protocol.ThreadHistoryPage
+	read := func(tx pgx.Tx) (err error) {
+		out, err = threadHistoryPage(ctx, tx, threadID, beforeTurnIndex, limit, compactAttachments)
+		return err
+	}
+	err := d.readAtOneMoment(ctx, read)
+	if err == nil {
+		d.keepCutShortTurns(ctx, out.Turns)
+	}
+	return out, err
+}
+
+// readAtOneMoment runs fn on one snapshot of the database.
+func (d *DB) readAtOneMoment(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
+}
+
+func threadHistoryPage(ctx context.Context, q rowQuerier, threadID string, beforeTurnIndex, limit int, compactAttachments bool) (protocol.ThreadHistoryPage, error) {
 	var totalTurns int
-	if err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&totalTurns); err != nil {
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM turns WHERE thread_id = $1`, threadID).Scan(&totalTurns); err != nil {
 		return protocol.ThreadHistoryPage{}, fmt.Errorf("count thread turns: %w", err)
 	}
 
-	turns, err := d.listTurnsBefore(ctx, threadID, beforeTurnIndex, limit)
+	turns, err := listTurnsBefore(ctx, q, threadID, beforeTurnIndex, limit)
 	if err != nil {
 		return protocol.ThreadHistoryPage{}, err
 	}
@@ -168,13 +169,16 @@ func (d *DB) ListThreadHistoryPage(ctx context.Context, threadID string, beforeT
 	}
 
 	turnIDs := turnIDsFromRecords(turns)
-	usages, err := d.listTurnUsageForTurns(ctx, threadID, turnIDs)
+	usages, err := listTurnUsageForTurns(ctx, q, threadID, turnIDs)
 	if err != nil {
 		return protocol.ThreadHistoryPage{}, err
 	}
-	steerEvents, _ := d.listTurnSteerEventsForTurns(ctx, threadID, turnIDs)
-	blocks, err := d.listBlocksForTurns(ctx, threadID, turnIDs, false)
+	steerEvents, _ := listTurnSteerEventsForTurns(ctx, q, threadID, turnIDs)
+	blocks, err := listBlocksForTurns(ctx, q, threadID, turnIDs, false)
 	if err != nil {
+		return protocol.ThreadHistoryPage{}, err
+	}
+	if blocks, err = withUnstoredEvents(ctx, q, turns, blocks); err != nil {
 		return protocol.ThreadHistoryPage{}, err
 	}
 
@@ -186,7 +190,7 @@ func (d *DB) ListThreadHistoryPage(ctx context.Context, threadID string, beforeT
 
 	oldestTurnIndex := turns[0].TurnIndex
 	var hasMore bool
-	if err := d.pool.QueryRow(ctx, `
+	if err := q.QueryRow(ctx, `
 		SELECT EXISTS(SELECT 1 FROM turns WHERE thread_id = $1 AND turn_index < $2)
 	`, threadID, oldestTurnIndex).Scan(&hasMore); err != nil {
 		return protocol.ThreadHistoryPage{}, fmt.Errorf("check more thread turns: %w", err)
@@ -386,25 +390,11 @@ type turnSteerEvent struct {
 	createdAt   string
 }
 
-func (d *DB) listTurnSteerEvents(ctx context.Context, threadID string) ([]turnSteerEvent, error) {
-	rows, err := d.pool.Query(ctx, `
-		SELECT seq, turn_id, payload, created_at
-		FROM thread_events
-		WHERE thread_id = $1 AND event_type = 'turn_steered' AND turn_id IS NOT NULL
-		ORDER BY seq ASC
-	`, threadID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanTurnSteerEvents(rows)
-}
-
-func (d *DB) listTurnSteerEventsForTurns(ctx context.Context, threadID string, turnIDs []string) ([]turnSteerEvent, error) {
+func listTurnSteerEventsForTurns(ctx context.Context, q rowQuerier, threadID string, turnIDs []string) ([]turnSteerEvent, error) {
 	if len(turnIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := d.pool.Query(ctx, `
+	rows, err := q.Query(ctx, `
 		SELECT seq, turn_id, payload, created_at
 		FROM thread_events
 		WHERE thread_id = $1 AND event_type = 'turn_steered' AND turn_id = ANY($2)

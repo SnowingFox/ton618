@@ -2,17 +2,18 @@ package turn
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
+	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turnblocks"
 )
 
 // Normalizer turns raw harness StreamEvents into persisted, seq-stamped thread events,
-// coalesces streaming ChatBlocks in memory and flushes them cleanly to thread_blocks on boundaries,
+// keeps the turn's ChatBlocks in memory and stores them with the event they reach (turnblocks),
 // persists turn_usage & live subscription quotas, and broadcasts live frames via realtime.Hub.
 type Normalizer struct {
 	store       Store
@@ -26,17 +27,15 @@ type Normalizer struct {
 	provider    string
 	harness     string
 
-	mu                    sync.Mutex
-	blocks                map[string]*protocol.ChatBlock
-	dirty                 map[string]bool
-	activeTextBlockID     string
-	activeThinkingBlockID string
-	toolBlockByCallID     map[string]string
-	taskBlockByTaskID     map[string]string
-	planBlockByPlanID     map[string]string
-	approvalBlockByID     map[string]string
-	questionBlockByID     map[string]string
+	// emitMu keeps the turn's events in one order from the log to the blocks, the rows and the
+	// subscribers. Held across database writes; take it before mu.
+	emitMu    sync.Mutex
+	lastSeq   int64
+	unstored  int  // events since the blocks were last stored
+	turnEnded bool // the turn's last event is in the blocks
 
+	mu             sync.Mutex
+	blocks         *turnblocks.State
 	planProposed   bool
 	waitingOnTasks int
 	reconnecting   bool
@@ -54,23 +53,17 @@ func NewNormalizer(
 	providerName string,
 ) *Normalizer {
 	return &Normalizer{
-		store:             store,
-		broadcaster:       broadcaster,
-		threadID:          thread.ID,
-		turnID:            turnID,
-		targetID:          thread.TargetID,
-		nodeID:            nodeID,
-		workspaceID:       thread.WorkspaceID,
-		modelKey:          thread.ModelKey,
-		provider:          providerName,
-		harness:           string(thread.Harness),
-		blocks:            make(map[string]*protocol.ChatBlock),
-		dirty:             make(map[string]bool),
-		toolBlockByCallID: make(map[string]string),
-		taskBlockByTaskID: make(map[string]string),
-		planBlockByPlanID: make(map[string]string),
-		approvalBlockByID: make(map[string]string),
-		questionBlockByID: make(map[string]string),
+		store:       store,
+		broadcaster: broadcaster,
+		threadID:    thread.ID,
+		turnID:      turnID,
+		targetID:    thread.TargetID,
+		nodeID:      nodeID,
+		workspaceID: thread.WorkspaceID,
+		modelKey:    thread.ModelKey,
+		provider:    providerName,
+		harness:     string(thread.Harness),
+		blocks:      turnblocks.New(thread.ID),
 	}
 }
 
@@ -106,23 +99,26 @@ func (n *Normalizer) Reconnecting() bool {
 func (n *Normalizer) HasVisibleOutput() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	for _, blk := range n.blocks {
+	visible := false
+	n.blocks.Each(func(blk *protocol.ChatBlock) bool {
 		switch blk.Kind {
 		case protocol.BlockKindToolCall:
 			// The carry-over status line is ton618's, not the harness's output (TON-141).
-			if blk.ToolName != protocol.CarryoverToolName {
-				return true
-			}
+			visible = blk.ToolName != protocol.CarryoverToolName
 		case protocol.BlockKindText, protocol.BlockKindThinking,
 			protocol.BlockKindTask, protocol.BlockKindPlan:
-			return true
+			visible = true
 		}
-	}
-	return false
+		return !visible
+	})
+	return visible
 }
 
-// Emit persists ev in thread_events (assigning monotonic seq), updates materialized blocks,
-// flushes block boundaries, and broadcasts the event to thread WS subscribers.
+// maxUnstoredEvents bounds how many events a thread read has to apply to a turn's stored blocks.
+const maxUnstoredEvents = 256
+
+// Emit persists ev in thread_events (assigning monotonic seq), updates the turn's blocks, stores
+// them when one begins or ends, and broadcasts the event to thread WS subscribers.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
 	if ev.TurnID == "" {
 		ev.TurnID = n.turnID
@@ -149,7 +145,8 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 		ev.Overview = harness.ExtractPlanOverview(ev.Markdown)
 	}
 
-	// Pre-assign stable blockIDs for streaming blocks so DB blocks and WS event reduction match 1:1.
+	n.emitMu.Lock()
+	defer n.emitMu.Unlock()
 	n.mu.Lock()
 	switch ev.Type {
 	case "turn_waiting":
@@ -173,7 +170,7 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	if ev.Type == "turn_completed" || ev.Type == "turn_failed" || ev.Type == "turn_cancelled" {
 		n.reconnecting = false
 	}
-	ev = n.assignBlockIDLocked(ev)
+	ev = n.blocks.AssignBlockID(ev)
 	n.mu.Unlock()
 
 	rec, err := n.store.AppendEvent(ctx, n.threadID, ev.TurnID, ev.Type, ev)
@@ -181,9 +178,25 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 		return protocol.ThreadEventRecord{}, err
 	}
 
-	toFlush := n.applyEventToBlocks(rec)
-	for _, blk := range toFlush {
-		_, _ = n.store.UpsertBlock(ctx, blk)
+	n.mu.Lock()
+	switch ev.Type {
+	case "text_delta":
+		n.finalText.WriteString(rec.Event.Delta)
+	case "plan_proposed":
+		if ev.Status != string(protocol.PlanProceeding) {
+			n.planProposed = true
+		}
+	case "turn_completed", "turn_failed", "turn_cancelled":
+		n.turnEnded = true
+	}
+	saveNow := n.blocks.Apply(rec)
+	n.mu.Unlock()
+	first := n.lastSeq == 0
+	n.lastSeq = rec.Seq
+	n.unstored++
+	// The first event too: from then on a read knows where to start in a long thread's log.
+	if first || saveNow || n.turnEnded || n.unstored >= maxUnstoredEvents {
+		n.storeBlocks(ctx)
 	}
 
 	if n.broadcaster != nil {
@@ -201,30 +214,35 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	return rec, nil
 }
 
-// FlushDirty persists any remaining dirty streaming blocks (called at turn completion/cancellation).
+// FlushDirty ends the text and thinking that still stream and stores what is not stored yet
+// (called at turn completion/cancellation).
 func (n *Normalizer) FlushDirty(ctx context.Context) {
+	n.emitMu.Lock()
+	defer n.emitMu.Unlock()
 	n.mu.Lock()
-	var toFlush []protocol.ChatBlock
-	for id, isDirty := range n.dirty {
-		if !isDirty {
-			continue
-		}
-		if blk, ok := n.blocks[id]; ok {
-			if blk.Kind == protocol.BlockKindText || blk.Kind == protocol.BlockKindThinking {
-				f := false
-				blk.Streaming = &f
-			}
-			toFlush = append(toFlush, cloneChatBlock(blk))
-		}
-		delete(n.dirty, id)
-	}
-	n.activeTextBlockID = ""
-	n.activeThinkingBlockID = ""
+	n.blocks.EndStreaming(time.Now().UTC().Format(time.RFC3339Nano))
 	n.mu.Unlock()
+	n.storeBlocks(ctx)
+}
 
-	for _, blk := range toFlush {
-		_, _ = n.store.UpsertBlock(ctx, blk)
+// storeBlocks stores every changed block together with the last event they contain. What fails to
+// store stays changed, so the rows keep their older state and the next call stores it. Callers hold
+// emitMu.
+func (n *Normalizer) storeBlocks(ctx context.Context) {
+	n.mu.Lock()
+	changed := n.blocks.Changed()
+	n.mu.Unlock()
+	if n.unstored == 0 && len(changed) == 0 {
+		return
 	}
+	if err := n.store.StoreTurnBlocks(ctx, n.turnID, changed, n.lastSeq, n.turnEnded); err != nil {
+		log.Printf("turn %s: store transcript blocks: %v", n.turnID, err)
+		return
+	}
+	n.mu.Lock()
+	n.blocks.MarkStored()
+	n.mu.Unlock()
+	n.unstored = 0
 }
 
 // PlanProposed reports whether this turn proposed a plan that waits for a person's review (a
@@ -251,175 +269,4 @@ func (n *Normalizer) AccumulatedText() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.finalText.String()
-}
-
-func (n *Normalizer) assignBlockIDLocked(ev protocol.StreamEvent) protocol.StreamEvent {
-	switch ev.Type {
-	case "text_delta":
-		if ev.BlockID == "" {
-			if n.activeTextBlockID != "" {
-				ev.BlockID = n.activeTextBlockID
-			} else {
-				ev.BlockID = fmt.Sprintf("text-%s-%d", ev.TurnID, len(n.blocks)+1)
-			}
-		}
-	case "thinking_delta":
-		if ev.BlockID == "" {
-			if n.activeThinkingBlockID != "" {
-				ev.BlockID = n.activeThinkingBlockID
-			} else {
-				ev.BlockID = fmt.Sprintf("thinking-%s-%d", ev.TurnID, len(n.blocks)+1)
-			}
-		}
-	case "thinking_done":
-		if ev.BlockID == "" && n.activeThinkingBlockID != "" {
-			ev.BlockID = n.activeThinkingBlockID
-		}
-	case "tool_call_started", "tool_call_delta", "tool_call_completed":
-		harness.StampToolEvent(&ev)
-		if ev.BlockID == "" && ev.CallID != "" {
-			if existing, ok := n.toolBlockByCallID[ev.CallID]; ok {
-				ev.BlockID = existing
-			} else {
-				ev.BlockID = "tool-" + ev.CallID
-			}
-		}
-	case "task_started", "task_updated", "task_completed":
-		taskID := strings.TrimSpace(ev.TaskID)
-		if taskID == "" && ev.Task != nil {
-			taskID = strings.TrimSpace(ev.Task.ID)
-		}
-		if taskID == "" {
-			taskID = strings.TrimSpace(ev.CallID)
-		}
-		if taskID != "" && ev.TaskID == "" {
-			ev.TaskID = taskID
-		}
-		if ev.Task != nil {
-			if ev.Task.ID == "" {
-				ev.Task.ID = taskID
-			}
-			if ev.Task.TaskID == "" {
-				ev.Task.TaskID = ev.Task.ID
-			}
-			if ev.Kind == "" {
-				ev.Kind = ev.Task.Kind
-			}
-			if ev.Title == "" {
-				ev.Title = ev.Task.Title
-			}
-			if ev.Role == "" {
-				ev.Role = ev.Task.Role
-			}
-			if ev.Model == "" {
-				ev.Model = ev.Task.Model
-			}
-			if ev.Command == "" {
-				ev.Command = ev.Task.Command
-			}
-			if ev.LiveActivity == "" {
-				ev.LiveActivity = ev.Task.LiveActivity
-			}
-			if ev.StartedAt == "" {
-				ev.StartedAt = ev.Task.StartedAt
-			}
-		}
-		if ev.BlockID == "" && taskID != "" {
-			if existing, ok := n.taskBlockByTaskID[taskID]; ok {
-				ev.BlockID = existing
-			} else {
-				ev.BlockID = "task-" + taskID
-			}
-		}
-	case "plan_proposed", "plan_decided":
-		if ev.BlockID == "" && ev.PlanID != "" {
-			if existing, ok := n.planBlockByPlanID[ev.PlanID]; ok {
-				ev.BlockID = existing
-			} else {
-				ev.BlockID = "plan-" + ev.PlanID
-			}
-		}
-	case "approval_requested", "approval_resolved":
-		if ev.BlockID == "" && ev.ApprovalID != "" {
-			if existing, ok := n.approvalBlockByID[ev.ApprovalID]; ok {
-				ev.BlockID = existing
-			} else {
-				ev.BlockID = "approval-" + ev.ApprovalID
-			}
-		}
-	case "question_requested", "question_answered":
-		if ev.BlockID == "" && ev.QuestionID != "" {
-			if existing, ok := n.questionBlockByID[ev.QuestionID]; ok {
-				ev.BlockID = existing
-			} else {
-				ev.BlockID = "question-" + ev.QuestionID
-			}
-		}
-	case "diff_snapshot":
-		if ev.BlockID == "" {
-			ev.BlockID = fmt.Sprintf("diff-%s-%d", ev.TurnID, len(n.blocks)+1)
-		}
-	}
-	return ev
-}
-
-func (n *Normalizer) closeStreamingLocked(closeText, closeThinking bool, ts string) []protocol.ChatBlock {
-	var flush []protocol.ChatBlock
-	if closeText && n.activeTextBlockID != "" {
-		if blk, ok := n.blocks[n.activeTextBlockID]; ok {
-			f := false
-			blk.Streaming = &f
-			blk.UpdatedAt = ts
-			flush = append(flush, *blk)
-			delete(n.dirty, blk.ID)
-		}
-		n.activeTextBlockID = ""
-	}
-	if closeThinking && n.activeThinkingBlockID != "" {
-		if blk, ok := n.blocks[n.activeThinkingBlockID]; ok {
-			f := false
-			blk.Streaming = &f
-			blk.UpdatedAt = ts
-			flush = append(flush, *blk)
-			delete(n.dirty, blk.ID)
-		}
-		n.activeThinkingBlockID = ""
-	}
-	return flush
-}
-
-func cloneChatBlock(blk *protocol.ChatBlock) protocol.ChatBlock {
-	if blk == nil {
-		return protocol.ChatBlock{}
-	}
-	cp := *blk
-	if blk.Streaming != nil {
-		b := *blk.Streaming
-		cp.Streaming = &b
-	}
-	if blk.DurationMS != nil {
-		d := *blk.DurationMS
-		cp.DurationMS = &d
-	}
-	if len(blk.Input) > 0 {
-		m := make(map[string]any, len(blk.Input))
-		for k, v := range blk.Input {
-			m[k] = v
-		}
-		cp.Input = m
-	}
-	if len(blk.Diff) > 0 {
-		cp.Diff = append(json.RawMessage(nil), blk.Diff...)
-	}
-	if blk.Task != nil {
-		tCopy := *blk.Task
-		if len(blk.Task.Steps) > 0 {
-			tCopy.Steps = make([]protocol.ChatBlock, len(blk.Task.Steps))
-			for i := range blk.Task.Steps {
-				tCopy.Steps[i] = cloneChatBlock(&blk.Task.Steps[i])
-			}
-		}
-		cp.Task = &tCopy
-	}
-	return cp
 }

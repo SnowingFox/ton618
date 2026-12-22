@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"syscall"
@@ -179,15 +180,14 @@ func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string)
 	turnID := strings.TrimSpace(thread.LastTurnID)
 	shouldCancelTurn := false
 	if turnID != "" {
-		if existingTurn, getErr := c.store.GetTurn(ctx, turnID); getErr == nil {
-			if existingTurn.Status == protocol.TurnStatusRunning || existingTurn.Status == protocol.TurnStatusQueued {
-				shouldCancelTurn = true
-				_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
-			}
-		} else {
-			shouldCancelTurn = true
-			_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
+		existingTurn, getErr := c.store.GetTurn(ctx, turnID)
+		shouldCancelTurn = getErr != nil || existingTurn.Status == protocol.TurnStatusRunning || existingTurn.Status == protocol.TurnStatusQueued
+	}
+	if shouldCancelTurn {
+		if err := c.store.StoreUnstoredEvents(ctx, turnID); err != nil {
+			log.Printf("turn %s: complete the blocks of a stale turn: %v", turnID, err)
 		}
+		_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
 	}
 
 	if blocks, listErr := c.store.ListBlocks(ctx, threadID); listErr == nil {

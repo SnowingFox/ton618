@@ -137,44 +137,24 @@ func (d *DB) UpsertBlock(ctx context.Context, b protocol.ChatBlock) (protocol.Ch
 		b.ID = uuid.NewString()
 	}
 	now := time.Now().UTC()
-	if b.CreatedAt == "" {
-		b.CreatedAt = formatTS(now)
-	}
-	b.UpdatedAt = formatTS(now)
-
-	payloadJSON, err := json.Marshal(b)
+	args, err := upsertBlockArgs(&b, now, now)
 	if err != nil {
-		return protocol.ChatBlock{}, fmt.Errorf("marshal chat block: %w", err)
+		return protocol.ChatBlock{}, err
 	}
-
-	var threadID string
-	var turnID *string
-	var kind string
-	var seq int64
-	var rawPayload []byte
-	var createdAt, updatedAt time.Time
-
-	err = d.pool.QueryRow(ctx, `
-		INSERT INTO thread_blocks (id, thread_id, turn_id, kind, seq, payload, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-		ON CONFLICT (id) DO UPDATE SET
-			turn_id = COALESCE(EXCLUDED.turn_id, thread_blocks.turn_id),
-			kind = EXCLUDED.kind,
-			seq = CASE WHEN EXCLUDED.seq > 0 THEN EXCLUDED.seq ELSE thread_blocks.seq END,
-			payload = EXCLUDED.payload,
-			updated_at = EXCLUDED.updated_at
-		RETURNING thread_id, turn_id, kind, seq, payload, created_at, updated_at
-	`, b.ID, b.ThreadID, nullableString(b.TurnID), string(b.Kind), b.Seq, payloadJSON, now).Scan(
-		&threadID, &turnID, &kind, &seq, &rawPayload, &createdAt, &updatedAt,
-	)
+	out, err := scanOneBlock(d.pool.QueryRow(ctx, upsertBlockSQL+`
+		RETURNING id, thread_id, turn_id, kind, seq, payload, created_at, updated_at`, args...))
 	if err != nil {
 		return protocol.ChatBlock{}, fmt.Errorf("upsert block: %w", err)
 	}
-	return decodeChatBlock(b.ID, threadID, derefString(turnID), kind, seq, rawPayload, createdAt, updatedAt), nil
+	return out, nil
 }
 
 func (d *DB) ListBlocks(ctx context.Context, threadID string) ([]protocol.ChatBlock, error) {
-	rows, err := d.pool.Query(ctx, `
+	return listBlocks(ctx, d.pool, threadID)
+}
+
+func listBlocks(ctx context.Context, q rowQuerier, threadID string) ([]protocol.ChatBlock, error) {
+	rows, err := q.Query(ctx, `
 		SELECT id, thread_id, turn_id, kind, seq, payload, created_at, updated_at
 		FROM thread_blocks
 		WHERE thread_id = $1
@@ -205,10 +185,10 @@ func (d *DB) ListBlocksForTurn(ctx context.Context, threadID, turnID string) ([]
 	if strings.TrimSpace(threadID) == "" || strings.TrimSpace(turnID) == "" {
 		return nil, nil
 	}
-	return d.listBlocksForTurns(ctx, threadID, []string{turnID}, false)
+	return listBlocksForTurns(ctx, d.pool, threadID, []string{turnID}, false)
 }
 
-func (d *DB) listBlocksForTurns(ctx context.Context, threadID string, turnIDs []string, includeOrphans bool) ([]protocol.ChatBlock, error) {
+func listBlocksForTurns(ctx context.Context, q rowQuerier, threadID string, turnIDs []string, includeOrphans bool) ([]protocol.ChatBlock, error) {
 	if len(turnIDs) == 0 && !includeOrphans {
 		return []protocol.ChatBlock{}, nil
 	}
@@ -218,14 +198,14 @@ func (d *DB) listBlocksForTurns(ctx context.Context, threadID string, turnIDs []
 	)
 	if includeOrphans {
 		if len(turnIDs) == 0 {
-			rows, err = d.pool.Query(ctx, `
+			rows, err = q.Query(ctx, `
 				SELECT id, thread_id, turn_id, kind, seq, payload, created_at, updated_at
 				FROM thread_blocks
 				WHERE thread_id = $1 AND turn_id IS NULL
 				ORDER BY seq ASC, created_at ASC
 			`, threadID)
 		} else {
-			rows, err = d.pool.Query(ctx, `
+			rows, err = q.Query(ctx, `
 				SELECT id, thread_id, turn_id, kind, seq, payload, created_at, updated_at
 				FROM thread_blocks
 				WHERE thread_id = $1 AND (turn_id = ANY($2) OR turn_id IS NULL)
@@ -233,7 +213,7 @@ func (d *DB) listBlocksForTurns(ctx context.Context, threadID string, turnIDs []
 			`, threadID, turnIDs)
 		}
 	} else {
-		rows, err = d.pool.Query(ctx, `
+		rows, err = q.Query(ctx, `
 			SELECT id, thread_id, turn_id, kind, seq, payload, created_at, updated_at
 			FROM thread_blocks
 			WHERE thread_id = $1 AND turn_id = ANY($2)
@@ -272,13 +252,21 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 	b.Seq = seq
 	b.CreatedAt = formatTS(createdAt)
 	b.UpdatedAt = formatTS(updatedAt)
-	protocol.StampToolBlock(&b)
+	finishDecodedBlock(&b)
 	return b
 }
 
-func (d *DB) getThreadLatestSeq(ctx context.Context, threadID string, threadLastSeq int64) (int64, error) {
+// finishDecodedBlock fills what a block's reader relies on and a stored or replayed one may lack.
+func finishDecodedBlock(b *protocol.ChatBlock) {
+	protocol.StampToolBlock(b)
+	if b.Kind == protocol.BlockKindToolCall && b.Input == nil {
+		b.Input = map[string]any{} // Open pages with older web code read it unchecked.
+	}
+}
+
+func getThreadLatestSeq(ctx context.Context, q rowQuerier, threadID string, threadLastSeq int64) (int64, error) {
 	var latest int64
-	err := d.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		SELECT GREATEST(
 			$2::bigint,
 			COALESCE((SELECT seq FROM thread_blocks WHERE thread_id = $1 ORDER BY seq DESC LIMIT 1), 0),

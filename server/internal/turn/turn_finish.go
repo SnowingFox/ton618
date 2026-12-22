@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turnblocks"
 )
 
 func (c *Coordinator) finishTurn(
@@ -219,7 +220,7 @@ func (c *Coordinator) finishTurn(
 			CompletedAt: completedAt,
 			DurationMS:  &durMS,
 			Usage:       finalUsage,
-			StopReason:  planDecidedStopReason,
+			StopReason:  turnblocks.PlanDecidedStopReason,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 

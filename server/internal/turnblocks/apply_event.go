@@ -1,37 +1,38 @@
-package turn
+package turnblocks
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
 
-	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protocol.ChatBlock {
-	n.mu.Lock()
-	defer n.mu.Unlock()
+// Apply adds one event, which must be the turn's next one, and reports whether the blocks should
+// be stored now: a block began, ended or changed its status, rather than only growing.
+func (s *State) Apply(rec protocol.ThreadEventRecord) bool {
+	s.saveNow = false
+	s.apply(rec.Event, rec.Seq, rec.TS)
+	return s.saveNow
+}
 
-	ev := rec.Event
-	ts := rec.TS
-	seq := rec.Seq
-	var flush []protocol.ChatBlock
-
+func (s *State) apply(ev protocol.StreamEvent, seq int64, ts string) {
 	switch ev.Type {
 	case "text_delta":
-		flush = append(flush, n.closeStreamingLocked(false, true, ts)...)
-		n.finalText.WriteString(ev.Delta)
 		id := ev.BlockID
-		if n.activeTextBlockID != "" && n.activeTextBlockID != id {
-			flush = append(flush, n.closeStreamingLocked(true, false, ts)...)
+		if id == "" {
+			return // Not from a Normalizer, which names the block of every delta.
 		}
-		blk, exists := n.blocks[id]
+		s.closeStreaming(false, true, ts)
+		if s.activeTextBlockID != "" && s.activeTextBlockID != id {
+			s.closeStreaming(true, false, ts)
+		}
+		blk, exists := s.blocks[id]
 		tr := true
 		if !exists {
 			blk = &protocol.ChatBlock{
 				ID:        id,
-				ThreadID:  n.threadID,
+				ThreadID:  s.threadID,
 				TurnID:    ev.TurnID,
 				Kind:      protocol.BlockKindText,
 				Seq:       seq,
@@ -40,27 +41,30 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 				CreatedAt: ts,
 				UpdatedAt: ts,
 			}
-			n.blocks[id] = blk
+			s.blocks[id] = blk
 		} else {
 			blk.Content += ev.Delta
 			blk.Streaming = &tr
 			blk.UpdatedAt = ts
 		}
-		n.activeTextBlockID = id
-		n.dirty[id] = true
+		s.activeTextBlockID = id
+		s.changed[id] = true
 
 	case "thinking_delta":
-		flush = append(flush, n.closeStreamingLocked(true, false, ts)...)
 		id := ev.BlockID
-		if n.activeThinkingBlockID != "" && n.activeThinkingBlockID != id {
-			flush = append(flush, n.closeStreamingLocked(false, true, ts)...)
+		if id == "" {
+			return
 		}
-		blk, exists := n.blocks[id]
+		s.closeStreaming(true, false, ts)
+		if s.activeThinkingBlockID != "" && s.activeThinkingBlockID != id {
+			s.closeStreaming(false, true, ts)
+		}
+		blk, exists := s.blocks[id]
 		tr := true
 		if !exists {
 			blk = &protocol.ChatBlock{
 				ID:        id,
-				ThreadID:  n.threadID,
+				ThreadID:  s.threadID,
 				TurnID:    ev.TurnID,
 				Kind:      protocol.BlockKindThinking,
 				Seq:       seq,
@@ -70,7 +74,7 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 				CreatedAt: ts,
 				UpdatedAt: ts,
 			}
-			n.blocks[id] = blk
+			s.blocks[id] = blk
 		} else {
 			blk.Content += ev.Delta
 			if ev.Title != "" {
@@ -79,12 +83,12 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			blk.Streaming = &tr
 			blk.UpdatedAt = ts
 		}
-		n.activeThinkingBlockID = id
-		n.dirty[id] = true
+		s.activeThinkingBlockID = id
+		s.changed[id] = true
 
 	case "thinking_done":
 		id := ev.BlockID
-		if blk, ok := n.blocks[id]; ok {
+		if blk, ok := s.blocks[id]; ok {
 			if ev.Title != "" {
 				blk.Title = ev.Title
 			}
@@ -94,19 +98,18 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			f := false
 			blk.Streaming = &f
 			blk.UpdatedAt = ts
-			flush = append(flush, *blk)
-			delete(n.dirty, id)
+			s.save(blk)
 		}
-		if n.activeThinkingBlockID == id {
-			n.activeThinkingBlockID = ""
+		if s.activeThinkingBlockID == id {
+			s.activeThinkingBlockID = ""
 		}
 
 	case "tool_call_started":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		id := ev.BlockID
 		cat := ev.Category
 		if cat == "" {
-			cat = harness.NormalizeToolCategory(ev.ToolName)
+			cat = protocol.DescribeTool(ev.ToolName).Category
 		}
 		input := ev.Input
 		if input == nil {
@@ -118,7 +121,7 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 		}
 		blk := &protocol.ChatBlock{
 			ID:        id,
-			ThreadID:  n.threadID,
+			ThreadID:  s.threadID,
 			TurnID:    ev.TurnID,
 			Kind:      protocol.BlockKindToolCall,
 			Seq:       seq,
@@ -133,15 +136,15 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CreatedAt: ts,
 			UpdatedAt: ts,
 		}
-		n.blocks[id] = blk
-		n.toolBlockByCallID[ev.CallID] = id
-		flush = append(flush, *blk)
+		s.blocks[id] = blk
+		s.toolBlockByCallID[ev.CallID] = id
+		s.save(blk)
 
 	case "tool_call_delta":
 		id := ev.BlockID
-		blk, ok := n.blocks[id]
+		blk, ok := s.blocks[id]
 		if !ok {
-			return flush
+			return
 		}
 		if len(ev.Input) > 0 {
 			if blk.Input == nil {
@@ -166,13 +169,13 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			blk.Status = ev.Status
 		}
 		blk.UpdatedAt = ts
-		n.dirty[id] = true
+		s.changed[id] = true
 
 	case "tool_call_completed":
 		id := ev.BlockID
-		blk, ok := n.blocks[id]
+		blk, ok := s.blocks[id]
 		if !ok {
-			return flush
+			return
 		}
 		status := ev.Status
 		if status == "" {
@@ -198,24 +201,23 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			blk.Diff = append(json.RawMessage(nil), ev.Diff...)
 		}
 		blk.UpdatedAt = ts
-		flush = append(flush, cloneChatBlock(blk))
-		delete(n.dirty, id)
+		s.save(blk)
 
 	case "task_started":
-		flush = append(flush, n.applyTaskStartedLocked(ev, seq, ts)...)
+		s.applyTaskStarted(ev, seq, ts)
 
 	case "task_updated":
-		flush = append(flush, n.applyTaskUpdatedLocked(ev, seq, ts)...)
+		s.applyTaskUpdated(ev, seq, ts)
 
 	case "task_completed":
-		flush = append(flush, n.applyTaskCompletedLocked(ev, seq, ts)...)
+		s.applyTaskCompleted(ev, seq, ts)
 
 	case "diff_snapshot":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		id := ev.BlockID
 		blk := &protocol.ChatBlock{
 			ID:             id,
-			ThreadID:       n.threadID,
+			ThreadID:       s.threadID,
 			TurnID:         ev.TurnID,
 			Kind:           protocol.BlockKindDiff,
 			Seq:            seq,
@@ -225,42 +227,49 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CreatedAt:      ts,
 			UpdatedAt:      ts,
 		}
-		n.blocks[id] = blk
-		flush = append(flush, *blk)
+		s.blocks[id] = blk
+		s.save(blk)
 
 	case "plan_proposed":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		planStatus := string(protocol.PlanProposed)
 		if ev.Status == string(protocol.PlanProceeding) {
 			planStatus = ev.Status
-		} else {
-			n.planProposed = true
 		}
 		id := ev.BlockID
-		overview := ev.Overview
-		if overview == "" && ev.Markdown != "" {
-			overview = harness.ExtractPlanOverview(ev.Markdown)
-		}
 		blk := &protocol.ChatBlock{
 			ID:        id,
-			ThreadID:  n.threadID,
+			ThreadID:  s.threadID,
 			TurnID:    ev.TurnID,
 			Kind:      protocol.BlockKindPlan,
 			Seq:       seq,
 			PlanID:    ev.PlanID,
 			Title:     ev.Title,
-			Overview:  overview,
+			Overview:  ev.Overview,
 			Markdown:  ev.Markdown,
 			Status:    planStatus,
 			CreatedAt: ts,
 			UpdatedAt: ts,
 		}
-		n.blocks[id] = blk
-		n.planBlockByPlanID[ev.PlanID] = id
-		flush = append(flush, *blk)
+		s.blocks[id] = blk
+		s.planBlockByPlanID[ev.PlanID] = id
+		s.save(blk)
+
+	case "plan_decided": // Written outside the turn's Normalizer, so only a replay sees it.
+		if blk, ok := s.blocks[ev.BlockID]; ok {
+			blk.Status = ev.Status
+			if ev.Markdown != "" {
+				blk.Markdown = ev.Markdown
+			}
+			if ev.Feedback != "" {
+				blk.Feedback = ev.Feedback
+			}
+			blk.UpdatedAt = ts
+			s.save(blk)
+		}
 
 	case "turn_steered":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		txt := strings.TrimSpace(ev.SteerText)
 		if txt == "" {
 			txt = strings.TrimSpace(ev.Text)
@@ -270,9 +279,14 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			if strings.TrimSpace(ev.SteerID) != "" {
 				id = "steer-" + strings.TrimSpace(ev.SteerID)
 			}
+			var replyTo *protocol.TurnReplyRef
+			if ev.ReplyTo != nil && strings.TrimSpace(ev.ReplyTo.TurnID) != "" {
+				cp := *ev.ReplyTo
+				replyTo = &cp
+			}
 			blk := &protocol.ChatBlock{
 				ID:             id,
-				ThreadID:       n.threadID,
+				ThreadID:       s.threadID,
 				TurnID:         ev.TurnID,
 				Kind:           protocol.BlockKindSteer,
 				Seq:            seq,
@@ -283,17 +297,17 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 				Attachments:    ev.Attachments,
 				Source:         ev.Source,
 				Intent:         ev.Intent,
-				ReplyTo:        cloneTurnReplyRef(ev.ReplyTo),
+				ReplyTo:        replyTo,
 				FromPerson:     ev.FromPerson && ev.Source == nil,
 				CreatedAt:      ts,
 				UpdatedAt:      ts,
 			}
-			n.blocks[id] = blk
-			flush = append(flush, *blk)
+			s.blocks[id] = blk
+			s.save(blk)
 		}
 
 	case "approval_requested":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		id := ev.BlockID
 		input := ev.Input
 		if input == nil {
@@ -301,7 +315,7 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 		}
 		blk := &protocol.ChatBlock{
 			ID:         id,
-			ThreadID:   n.threadID,
+			ThreadID:   s.threadID,
 			TurnID:     ev.TurnID,
 			Kind:       protocol.BlockKindApproval,
 			Seq:        seq,
@@ -314,24 +328,24 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CreatedAt:  ts,
 			UpdatedAt:  ts,
 		}
-		n.blocks[id] = blk
-		n.approvalBlockByID[ev.ApprovalID] = id
-		flush = append(flush, *blk)
+		s.blocks[id] = blk
+		s.approvalBlockByID[ev.ApprovalID] = id
+		s.save(blk)
 
 	case "approval_resolved":
 		id := ev.BlockID
-		if blk, ok := n.blocks[id]; ok {
+		if blk, ok := s.blocks[id]; ok {
 			blk.Status = ev.Status
 			blk.UpdatedAt = ts
-			flush = append(flush, *blk)
+			s.save(blk)
 		}
 
 	case "question_requested":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
+		s.closeStreaming(true, true, ts)
 		id := ev.BlockID
 		blk := &protocol.ChatBlock{
 			ID:         id,
-			ThreadID:   n.threadID,
+			ThreadID:   s.threadID,
 			TurnID:     ev.TurnID,
 			Kind:       protocol.BlockKindQuestion,
 			Seq:        seq,
@@ -341,13 +355,13 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CreatedAt:  ts,
 			UpdatedAt:  ts,
 		}
-		n.blocks[id] = blk
-		n.questionBlockByID[ev.QuestionID] = id
-		flush = append(flush, *blk)
+		s.blocks[id] = blk
+		s.questionBlockByID[ev.QuestionID] = id
+		s.save(blk)
 
 	case "question_answered":
 		id := ev.BlockID
-		if blk, ok := n.blocks[id]; ok {
+		if blk, ok := s.blocks[id]; ok {
 			if ev.Status != "" {
 				blk.Status = ev.Status
 			} else {
@@ -357,20 +371,19 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 				blk.Answers = ev.Answers
 			}
 			blk.UpdatedAt = ts
-			flush = append(flush, *blk)
+			s.save(blk)
 		}
 
 	case "turn_completed":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
-		for _, blk := range n.blocks {
+		s.closeStreaming(true, true, ts)
+		for _, blk := range s.blocks {
 			switch blk.Kind {
 			case protocol.BlockKindToolCall:
 				if blk.Status == string(protocol.ToolCallRunning) {
 					blk.Status = string(protocol.ToolCallCompleted)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindTask:
 				if blk.Task != nil && (blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting) {
@@ -386,37 +399,35 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 					blk.Status = string(protocol.BackgroundTaskStopped)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindQuestion:
 				if blk.Status == string(protocol.QuestionPending) {
 					blk.Status = string(protocol.QuestionSkipped)
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
+					s.save(blk)
 				}
 			case protocol.BlockKindApproval:
 				// A planning turn ended by its plan decision (TON-92) can leave a subagent's
 				// approval request open; nothing can answer it any more.
-				if ev.StopReason == planDecidedStopReason && blk.Status == string(protocol.ApprovalPending) {
+				if ev.StopReason == PlanDecidedStopReason && blk.Status == string(protocol.ApprovalPending) {
 					blk.Status = string(protocol.ApprovalExpired)
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
+					s.save(blk)
 				}
 			}
 		}
 
 	case "turn_failed":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
-		for _, blk := range n.blocks {
+		s.closeStreaming(true, true, ts)
+		for _, blk := range s.blocks {
 			switch blk.Kind {
 			case protocol.BlockKindToolCall:
 				if blk.Status == string(protocol.ToolCallRunning) {
 					blk.Status = string(protocol.ToolCallError)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindTask:
 				if blk.Task != nil && (blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting) {
@@ -426,14 +437,13 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 					blk.Status = string(protocol.BackgroundTaskError)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindQuestion:
 				if blk.Status == string(protocol.QuestionPending) {
 					blk.Status = string(protocol.QuestionSkipped)
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
+					s.save(blk)
 				}
 			}
 		}
@@ -444,7 +454,7 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 		}
 		errBlk := &protocol.ChatBlock{
 			ID:        errID,
-			ThreadID:  n.threadID,
+			ThreadID:  s.threadID,
 			TurnID:    ev.TurnID,
 			Kind:      protocol.BlockKindError,
 			Seq:       seq,
@@ -453,20 +463,19 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 			CreatedAt: ts,
 			UpdatedAt: ts,
 		}
-		n.blocks[errID] = errBlk
-		flush = append(flush, cloneChatBlock(errBlk))
+		s.blocks[errID] = errBlk
+		s.save(errBlk)
 
 	case "turn_cancelled":
-		flush = append(flush, n.closeStreamingLocked(true, true, ts)...)
-		for _, blk := range n.blocks {
+		s.closeStreaming(true, true, ts)
+		for _, blk := range s.blocks {
 			switch blk.Kind {
 			case protocol.BlockKindToolCall:
 				if blk.Status == string(protocol.ToolCallRunning) {
 					blk.Status = string(protocol.ToolCallCancelled)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindTask:
 				if blk.Task != nil && (blk.Task.Status == protocol.BackgroundTaskRunning || blk.Task.Status == protocol.BackgroundTaskWaiting) {
@@ -476,24 +485,21 @@ func (n *Normalizer) applyEventToBlocks(rec protocol.ThreadEventRecord) []protoc
 					blk.Status = string(protocol.BackgroundTaskStopped)
 					blk.CompletedAt = ts
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
-					delete(n.dirty, blk.ID)
+					s.save(blk)
 				}
 			case protocol.BlockKindApproval:
 				if blk.Status == string(protocol.ApprovalPending) {
 					blk.Status = string(protocol.ApprovalExpired)
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
+					s.save(blk)
 				}
 			case protocol.BlockKindQuestion:
 				if blk.Status == string(protocol.QuestionPending) {
 					blk.Status = string(protocol.QuestionSkipped)
 					blk.UpdatedAt = ts
-					flush = append(flush, cloneChatBlock(blk))
+					s.save(blk)
 				}
 			}
 		}
 	}
-
-	return flush
 }
