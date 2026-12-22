@@ -44,12 +44,13 @@ export function issueAskToQuestionBlock(ask: IssueAsk): QuestionBlock {
 }
 
 /**
- * Adapts an `answered` issue activity event into a resolved `QuestionBlock` for
+ * Adapts an `answered` or `skipped` issue activity event into a resolved `QuestionBlock` for
  * `QuestionCard` (`ResolvedQuestionPill`) in the Activity timeline.
  */
 export function answeredEventToQuestionBlock(ev: IssueEvent): QuestionBlock | null {
   const answer = typeof ev.data?.answer === "string" ? ev.data.answer.trim() : "";
-  if (!answer) return null;
+  const skipped = ev.kind === "skipped";
+  if (!answer && !skipped) return null;
   const question =
     typeof ev.data?.question === "string" && ev.data.question.trim()
       ? ev.data.question.trim()
@@ -68,8 +69,8 @@ export function answeredEventToQuestionBlock(ev: IssueEvent): QuestionBlock | nu
         options: [],
       },
     ],
-    status: "answered",
-    answers: { [ISSUE_ASK_QUESTION_ID]: answer },
+    status: skipped ? "skipped" : "answered",
+    answers: skipped ? undefined : { [ISSUE_ASK_QUESTION_ID]: answer },
     createdAt: ev.createdAt,
   };
 }

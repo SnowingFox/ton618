@@ -86,7 +86,7 @@ describe("issue ask model & UI reuse", () => {
     expect(issueNeedsYouQuestion({ ...SAMPLE_ISSUE, activeAsk: undefined })).toBeNull();
   });
 
-  test("IssueAskCard renders inline QuestionTray with options, context, and no Skip button", () => {
+  test("IssueAskCard renders inline QuestionTray with options, context, and a quiet Skip", () => {
     const html = renderWithCore(<IssueAskCard issue={SAMPLE_ISSUE} ask={SAMPLE_ASK} canAnswer />);
     expect(html).toContain('data-slot="issue-ask-card"');
     expect(html).toContain('data-slot="question-tray"');
@@ -97,7 +97,9 @@ describe("issue ask model & UI reuse", () => {
     expect(html).toContain("Cloudflare R2");
     expect(html).toContain("Local disk");
     expect(html).toContain("Other…");
-    expect(html).not.toContain(">Skip<");
+    // Skip can't be undone, so it has no Esc key (TON-358).
+    expect(html).toContain(">Skip<");
+    expect(html).not.toContain("Esc");
   });
 
   test("IssueAskCard renders read-only notice when caller cannot answer", () => {
@@ -105,6 +107,7 @@ describe("issue ask model & UI reuse", () => {
       <IssueAskCard issue={SAMPLE_ISSUE} ask={SAMPLE_ASK} canAnswer={false} />,
     );
     expect(html).toContain("Ask the owner for edit access to answer");
+    expect(html).not.toContain(">Skip<");
   });
 
   test("an unversioned legacy question asks for a refresh before allowing an answer", () => {
@@ -175,6 +178,27 @@ describe("issue ask model & UI reuse", () => {
     expect(html).toContain("Cloudflare R2");
   });
 
+  test("a skipped ask stands in the activity like an answer, without one (TON-358)", () => {
+    const skipped: IssueEvent = {
+      id: "ev-3", issueId: "iss-221", kind: "skipped", actorKind: "user", actorName: "Alice",
+      data: { askId: "ask-221", question: SAMPLE_ASK.question }, createdAt: "2026-12-20T10:05:00Z",
+    };
+    expect(describeIssueEvent(skipped)).toBe("skipped “Which storage backend should staging use?”");
+    expect(describeIssueEvent({ ...skipped, data: undefined })).toBe("skipped the question");
+    for (const filter of ["all", "comments"] as const) {
+      const [entry] = groupActivity({ events: [skipped], comments: [], filter });
+      const html = renderWithCore(
+        <AnsweredAskActivityRow
+          entry={entry as Extract<NonNullable<typeof entry>, { kind: "answered" }>}
+          resolver={{ bot: null, crewById: new Map() }}
+        />,
+      );
+      expect(html).toContain(">skipped<");
+      expect(html).toContain(SAMPLE_ASK.question);
+      expect(html).not.toContain("answered</span>");
+    }
+  });
+
   test("Needs you rows in Overview and Issues page show the question text alongside the issue title", () => {
     const ctx: IssueRowContext = {
       bot: { id: "bot-1", name: "ton618" },
@@ -205,5 +229,15 @@ describe("issue ask model & UI reuse", () => {
     expect(parsed?.issueCode).toBe("TON-221");
     expect(parsed?.author).toBe("Alice");
     expect(parsed?.body).toBe("Question: Which storage backend should staging use?\nCloudflare R2");
+
+    const skip = resolveInboundMessage(
+      '[issue answer] TON-221 "Storage providers" (status: in_review) — Alice skipped your question:\n' +
+        "Question: Which storage backend should staging use?\n" +
+        "Skipped without an answer. Go ahead with your own judgement and don't ask the same thing again.\n\n" +
+        'Continue the work and update TON-221 (`ton issues comment TON-221 "..."`).',
+    );
+    expect(skip).toMatchObject({ kind: "issue_comment", issueCode: "TON-221", author: "Alice" });
+    expect(skip?.body).toContain("Skipped without an answer.");
+    expect(skip?.body).not.toContain("Continue the work");
   });
 });

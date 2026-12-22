@@ -71,8 +71,8 @@ export interface QuestionTrayProps {
   onSubmit?: (answers: QuestionAnswers, skipped: boolean) => void;
   /** External pending state paired with `onSubmit`. */
   submitting?: boolean;
-  /** Offer the Skip button / Esc skip action. Default true. */
-  allowSkip?: boolean;
+  /** Offer Skip and its Esc key; "button" drops the key where a skip can't be undone. Default true. */
+  allowSkip?: boolean | "button";
   /** Pull focus & bind document-level keys when nothing else has focus. Default true. */
   autoFocus?: boolean;
   /** Render the question without interactive answer controls (read-only viewers). */
@@ -316,7 +316,7 @@ export function QuestionTray({
       const h = handlersRef.current;
       if (event.key === "Escape") {
         // Skipping is only on purpose: focus must be inside the tray and skip must be allowed
-        if (!inTray || !allowSkip) return;
+        if (!inTray || allowSkip !== true) return;
         event.preventDefault();
         h.handleSkip();
         return;
@@ -552,8 +552,8 @@ export function QuestionTray({
                       } else if (e.key === "Escape") {
                         e.preventDefault();
                         e.stopPropagation();
-                        if (freeText) handleSkip();
-                        else closeOther();
+                        if (!freeText) closeOther();
+                        else if (allowSkip === true) handleSkip();
                       } else if (!freeText && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
                         e.preventDefault();
                         setHighlight(moveHighlight(index, e.key === "ArrowDown" ? 1 : -1, rows.length));
@@ -734,7 +734,7 @@ export function QuestionTray({
               onClick={handleSkip}
             >
               <span>Skip</span>
-              <Kbd className="hidden sm:inline-flex">Esc</Kbd>
+              {allowSkip === true && <Kbd className="hidden sm:inline-flex">Esc</Kbd>}
             </Button>
           )}
           <span className="hidden truncate text-[11.5px] text-muted-foreground-3 md:inline">{hint}</span>

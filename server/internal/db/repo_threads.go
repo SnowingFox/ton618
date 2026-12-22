@@ -312,15 +312,7 @@ func (d *DB) ListThreads(ctx context.Context, f ThreadFilter) ([]protocol.Thread
 		}
 		out = append(out, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if f.CaptainID != "" {
-		if err := d.hydrateCrewGateIDs(ctx, out); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // ListThreadIDsInDir returns ids of non-archived threads on targetID whose effective working

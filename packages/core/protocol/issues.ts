@@ -67,11 +67,11 @@ export interface AskIssueInput {
   for?: string;
 }
 
-export interface AnswerIssueAskInput {
+/** An answer, or `skipped` to give up on the question: the asker goes ahead without one. */
+export type AnswerIssueAskInput = {
   /** Exact structured ID or legacy revision from the question the person saw. */
   askId: string;
-  answer: string;
-}
+} & ({ answer: string } | { skipped: true });
 
 export interface Issue {
   id: string;
@@ -122,7 +122,8 @@ export type IssueEventKind =
   | "unlinked"
   | "commented"
   | "asked"
-  | "answered";
+  | "answered"
+  | "skipped";
 
 export type IssueActorKind = "user" | "thread" | "bot" | "system";
 

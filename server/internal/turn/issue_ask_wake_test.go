@@ -51,6 +51,27 @@ func TestResolveIssueAskAnswerWakeTarget(t *testing.T) {
 	}
 }
 
+func TestFormatIssueAskAnswerWakeMessageForSkip(t *testing.T) {
+	msg := FormatIssueAskAnswerWakeMessage(
+		protocol.Issue{Code: "TON-221", Title: "Storage providers", Status: protocol.IssueStatusInProgress},
+		protocol.IssueAsk{Question: "Which backend?", Status: protocol.IssueAskDismissed},
+		"Alice",
+	)
+	for _, want := range []string{
+		`[issue answer] TON-221 "Storage providers" (status: in_progress) — Alice skipped your question:`,
+		"Question: Which backend?",
+		"your own judgement and don't ask the same thing again",
+		"ton issues comment TON-221",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("skip wake missing %q:\n%s", want, msg)
+		}
+	}
+	if strings.Contains(msg, "answered") || strings.Contains(msg, IssueAskAnswerDataLabel) || strings.Contains(msg, "<<<") {
+		t.Errorf("skip wake must not look like an answer:\n%s", msg)
+	}
+}
+
 func TestFormatIssueAskAnswerWakeMessageQuotesUntrustedData(t *testing.T) {
 	msg := FormatIssueAskAnswerWakeMessage(
 		protocol.Issue{Code: "TON-221", Title: "Storage providers", Status: protocol.IssueStatusInProgress},

@@ -36,7 +36,7 @@ func (s *Server) mountIssueRoutes(api chi.Router) {
 
 // issueTurnMayWrite is the TurnTokenMayCall rule for /api/issues writes: agents may create,
 // update, comment, link, import, and ask on issues, but may never delete issues (except a
-// captain's own via captainTurnMayCall) or answer an issue ask (humans decide).
+// captain's own via captainTurnMayCall) or answer or skip an issue ask (humans decide).
 func issueTurnMayWrite(method string, seg []string) bool {
 	if len(seg) >= 3 && seg[2] == "answer" {
 		return false
@@ -138,6 +138,8 @@ func (s *Server) handleAskIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, updated)
 }
 
+// handleAnswerIssueAsk resolves the pending ask with `{askId, answer}`, or gives up on it with
+// `{askId, skipped: true}`. Both need the same access and lose a race with a 409.
 func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	actor := s.issueActor(r)
@@ -163,8 +165,9 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var in struct {
-		AskID  string `json:"askId"`
-		Answer string `json:"answer"`
+		AskID   string `json:"askId"`
+		Answer  string `json:"answer"`
+		Skipped bool   `json:"skipped"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -172,8 +175,9 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	res, err := s.db.AnswerIssueAsk(ctx, wsID, iss.ID, db.AnswerIssueAskInput{
-		AskID:  in.AskID,
-		Answer: in.Answer,
+		AskID:   in.AskID,
+		Answer:  in.Answer,
+		Skipped: in.Skipped,
 	})
 	if err != nil {
 		switch {

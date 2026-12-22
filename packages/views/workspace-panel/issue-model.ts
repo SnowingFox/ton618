@@ -9,6 +9,7 @@ import type {
   Thread,
   ThreadStatus,
 } from "@ton618/core";
+import { describeAskEventParts } from "./issue-ask-event-text";
 
 /* -------------------------------------------------------------------------- */
 /* Status & priority                                                          */
@@ -430,6 +431,7 @@ export type ActivityEntry =
       body: string;
     }
   | {
+      /** A question resolved by a person: `event.kind` says answered or skipped. */
       kind: "answered";
       id: string;
       actor: ActivityActor;
@@ -539,7 +541,7 @@ export function groupActivity(input: {
       });
       continue;
     }
-    if (item.ev.kind === "answered") {
+    if (item.ev.kind === "answered" || item.ev.kind === "skipped") {
       open = null;
       const actor = actorOfEvent(item.ev);
       if (filter === "agents" && !isAgentActor(actor.kind)) continue;
@@ -772,23 +774,10 @@ export function describeIssueEventParts(ev: IssueEvent): IssueEventPart[] {
       }
     case "commented":
       return [{ text: "commented" }];
-    case "asked": {
-      const q = dataString(data, "question");
-      return q ? [{ text: "asked " }, { text: `“${q}”`, emphasis: true }] : [{ text: "asked a question" }];
-    }
-    case "answered": {
-      const q = dataString(data, "question");
-      const a = dataString(data, "answer");
-      if (q && a) {
-        return [
-          { text: "answered " },
-          { text: `“${q}”`, emphasis: true },
-          { text: " → " },
-          { text: a, emphasis: true },
-        ];
-      }
-      return a ? [{ text: "answered " }, { text: a, emphasis: true }] : [{ text: "answered" }];
-    }
+    case "asked":
+    case "answered":
+    case "skipped":
+      return describeAskEventParts(ev);
     default:
       return [{ text: String(ev.kind).replace(/_/g, " ") }];
   }

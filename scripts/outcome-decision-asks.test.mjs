@@ -182,6 +182,16 @@ test.skipIf(!existsSync(chromium.executablePath()))(
         await page.keyboard.press("2");
         await waitFor(page, () => posts.length > 0);
         expect(posts).toEqual([{ askId: "ask-1", answer: "Local" }]);
+        // Skip gives up on the question (TON-358): the button only, never a stray Escape.
+        await page.reload();
+        await list.waitFor();
+        await list.focus();
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+        expect(posts).toHaveLength(1);
+        await page.locator('section[data-outcome="issue"]').getByRole("button", { name: "Skip", exact: true }).click();
+        await waitFor(page, () => posts.length > 1);
+        expect(posts[1]).toEqual({ askId: "ask-1", skipped: true });
         await page.close();
       }
 

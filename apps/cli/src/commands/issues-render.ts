@@ -229,6 +229,10 @@ export const describeIssueEvent = (
       if (q && a) return `answered ${JSON.stringify(oneLine(q, 48))} → ${oneLine(a, 60)}`;
       return a ? `answered: ${oneLine(a, 80)}` : 'answered';
     }
+    case 'skipped': {
+      const q = dataString(event, 'question');
+      return q ? `skipped: ${oneLine(q, 80)}` : 'skipped the question';
+    }
     default:
       return String(event.kind || 'event').replace(/_/g, ' ');
   }

@@ -35,6 +35,8 @@ export interface IssueAskCardProps {
  * Quiet card at the top of issue detail (below the title chips) showing the
  * active "Needs you" ask with one-click option rows and optional free-text
  * input, reusing the thread `QuestionCard` / `QuestionTray` components as-is.
+ * Skip gives up on the question: the issue goes back to its earlier status and
+ * the asker is told to decide by itself, so only the button does it, never Esc.
  */
 export function IssueAskCard({
   issue,
@@ -47,23 +49,20 @@ export function IssueAskCard({
 
   const handleSubmit = React.useCallback(
     (answers: QuestionAnswers, skipped: boolean) => {
-      if (skipped || !canAnswer || !ask.id || answerAsk.isPending) return;
-      const answer = extractAnswerFromQuestionAnswers(answers);
-      if (!answer) return;
+      if (!canAnswer || !ask.id || answerAsk.isPending) return;
+      const answer = skipped ? "" : extractAnswerFromQuestionAnswers(answers);
+      if (!skipped && !answer) return;
       answerAsk.mutate(
         {
           idOrCode: issue.id,
-          input: {
-            askId: ask.id,
-            answer,
-          },
+          input: skipped ? { askId: ask.id, skipped: true } : { askId: ask.id, answer },
         },
         {
           onSuccess: () => {
             questionFlowStore.clear(block.questionId);
           },
           onError: (err) => {
-            toast.error(err.message || "Couldn't submit answer");
+            toast.error(err.message || (skipped ? "Couldn't skip the question" : "Couldn't submit answer"));
           },
         },
       );
@@ -89,7 +88,7 @@ export function IssueAskCard({
         block={block}
         onSubmit={handleSubmit}
         submitting={answerAsk.isPending}
-        allowSkip={false}
+        allowSkip="button"
         autoFocus={false}
         readOnly={!canAnswer || !ask.id}
         readOnlyNotice={ask.id ? "Ask the owner for edit access to answer." : "Refresh this issue to load the current question."}
@@ -101,7 +100,7 @@ export function IssueAskCard({
 }
 
 /**
- * Activity timeline row for an answered issue ask, reusing the resolved half
+ * Activity timeline row for an answered or skipped issue ask, reusing the resolved half
  * of `QuestionCard` (`ResolvedQuestionPill`).
  */
 export function AnsweredAskActivityRow({
@@ -132,7 +131,7 @@ export function AnsweredAskActivityRow({
             size={16}
           />
           <ActorName who={who} className="text-foreground" />
-          <span className="shrink-0 text-muted-foreground-2">answered</span>
+          <span className="shrink-0 text-muted-foreground-2">{block?.status === "skipped" ? "skipped" : "answered"}</span>
           <span
             title={absoluteTime}
             className="shrink-0 whitespace-nowrap text-muted-foreground-3 tabular-nums"
