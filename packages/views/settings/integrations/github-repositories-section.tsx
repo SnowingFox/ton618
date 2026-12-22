@@ -27,7 +27,7 @@ export function RepositoriesSection({ data }: { data: GitHubIntegration }): Reac
   const list = repos.data ?? [];
   const visible = list.slice(0, shown);
   return (
-    <SettingsSection title="Repositories" description="What agents working for you can clone and push to">
+    <SettingsSection title="Repositories" description="What agents working for you can use, with the access you have on GitHub">
       <SettingsCard>
         <div className="flex h-10 items-center gap-2 px-3">
           <Search className="size-3.5 shrink-0 text-muted-foreground-2" />

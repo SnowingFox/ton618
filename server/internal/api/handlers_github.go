@@ -21,11 +21,14 @@ import (
 var ghSlugRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // resolveHostLocalTarget returns a local target on the node a user request names (?nodeId=),
-// for running the caller's own `gh`. TON-114: the node must be one the caller may use (their
-// workspace; a personal device only its owner's). Without a node id: the server's default
-// node in local mode, and no node at all in jwt mode, never another tenant's daemon.
+// for running the caller's own `gh`. The computer must be their own: on a shared one gh is
+// somebody else's login (TON-371). Without a node id: the server's default node in local mode,
+// and no node at all in jwt mode, never another tenant's daemon (TON-114).
 func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.ExecutionTarget, error) {
 	rt, ok := s.resolveCallerNode(r, nodeID)
+	if ok && s.db != nil {
+		ok = s.personsOwnComputer(r.Context(), protocol.ExecutionTarget{NodeID: rt.Info().ID, Kind: protocol.TargetKindLocal}, s.requestGitPerson(r))
+	}
 	if !ok {
 		return nil, fmt.Errorf("no device is online; connect GitHub in Settings → Account → Integrations → GitHub instead")
 	}
@@ -37,9 +40,10 @@ func (s *Server) resolveHostLocalTarget(r *http.Request, nodeID string) (target.
 
 // serverHostLocalTarget is the server's own host (the embedded local node) for a `gh`
 // fallback that no request names a node for. Local mode only: in jwt mode the host is the
-// operator's machine and any other node belongs to some tenant (TON-114 / TON-119).
-func (s *Server) serverHostLocalTarget() (target.ExecutionTarget, error) {
-	if s.cfg.AuthMode == "jwt" {
+// operator's machine and any other node belongs to some tenant (TON-114 / TON-119). Its login is
+// the server owner's, so it answers only for them.
+func (s *Server) serverHostLocalTarget(personID string) (target.ExecutionTarget, error) {
+	if s.cfg.AuthMode == "jwt" || (s.db != nil && personID != s.userID) {
 		return nil, fmt.Errorf("no host gh in multi-tenant mode")
 	}
 	rt, ok := s.resolveNodeRuntime("")

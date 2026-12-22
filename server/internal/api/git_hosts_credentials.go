@@ -50,6 +50,17 @@ func (s *Server) personsOwnComputer(ctx context.Context, tgt protocol.ExecutionT
 	return err != nil || n.Embedded
 }
 
+// mayUseGitLogin reports whether personID may use the Git logins of a computer (its gh): only when
+// it is their own. Everybody who may run threads on a shared computer would otherwise read its
+// owner's private repositories.
+func (s *Server) mayUseGitLogin(ctx context.Context, targetID, personID string) bool {
+	if s.db == nil {
+		return true // no database, no other people
+	}
+	tgt, err := s.db.GetTarget(ctx, targetID)
+	return err == nil && s.personsOwnComputer(ctx, tgt, personID)
+}
+
 // turnGitAccess is the coordinator's GitAccessSource.
 func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (turn.GitAccess, error) {
 	person := s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID)
