@@ -76,6 +76,26 @@ function render(
   );
 }
 
+describe("a computer added again (TON-367)", () => {
+  const again = (reason: "old_daemon" | "no_proof"): PairedDevice => ({
+    ...MAC,
+    addedAgain: { nodeId: "device-old", name: "Studio Mac", reason },
+  });
+  test("an old daemon is asked to update, and the projects have a way back", () => {
+    const html = render(<PairingConnected device={again("old_daemon")} />, FACTS);
+    expect(html).toContain('data-slot="device-added-again"');
+    expect(html).toContain("too old");
+    expect(html).toContain("Update it");
+    expect(html).toContain("Add a machine");
+  });
+  test("no proof: no update advice; a normal pairing shows nothing", () => {
+    const html = render(<PairingConnected device={again("no_proof")} />, FACTS);
+    expect(html).toContain("Add a machine");
+    expect(html).not.toContain("Update it");
+    expect(render(<PairingConnected device={MAC} />, FACTS)).not.toContain("device-added-again");
+  });
+});
+
 describe("pairing feedback (TON-196)", () => {
   test("waiting: pixel loader, the line and one help line; no ring spinner", () => {
     const html = render(<PairingWaiting help="Run the command on the machine you want to add." />);

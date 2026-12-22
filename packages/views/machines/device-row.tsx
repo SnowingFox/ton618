@@ -24,7 +24,7 @@ export function DeviceRow({ device, onOpen }: { device: PairedDevice; onOpen: ()
       name={device.name}
       status={view.label}
       online={device.online}
-      meta={ssh ? `SSH · ${platform}` : [platform, displayVersion(device.version)].filter(Boolean).join(" · ")}
+      meta={ssh ? `SSH · ${platform}` : [platform, displayVersion(device.version), device.addedAgain && (device.addedAgain.reason === "old_daemon" ? "added again, update its daemon" : "added again")].filter(Boolean).join(" · ")}
       scope={deviceScopeLabel(device)}
       onOpen={onOpen}
     />

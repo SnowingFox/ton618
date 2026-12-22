@@ -462,7 +462,7 @@ func (s *Server) handleGetSetupKeyStatus(w http.ResponseWriter, r *http.Request)
 			"status":        st.Status,
 			"nodeId":        dev.NodeID,
 			"alreadyPaired": st.Status == setupKeyStatusAlreadyPaired,
-			"device":        s.deviceForCaller(caller, dev),
+			"device":        s.deviceWithHistory(ctx, caller, dev),
 			"expiresAt":     st.ExpiresAt.Format(time.RFC3339),
 		})
 	default:

@@ -35,6 +35,12 @@ The `--key` is a single-use setup key (valid for 15 minutes) that carries your a
 
 `pair` installs a background service and returns as soon as the computer is connected: a LaunchAgent on macOS (`~/Library/LaunchAgents/ai.ton618.daemon.plist`, log in `~/Library/Logs/ton618/daemon.log`) or a systemd user unit on Linux (`ton618-daemon.service`, log in `~/.local/state/ton618/daemon.log`). It keeps running after you close the terminal, restarts if it crashes, and starts again after a reboot. On Linux it turns on lingering so the unit also runs while you're logged out; when that isn't allowed, `pair` prints the `sudo loginctl enable-linger` line an admin can run. Running `pair` again on a paired computer only makes sure the service is installed and running; `--force` pairs it again.
 
+### Pairing the same computer again
+
+A computer that pairs again with the same server keeps its device, with its projects, folders and threads. That covers `--force`, and switching to another server and back. It proves it is the same computer with the token of its earlier pairing, so it has to be the same account and the same workspace. The name of the computer is never enough.
+
+It becomes a new device, and nothing moves, when you removed the device, when the earlier pairing was unused for 30 days, after `ton618-daemon uninstall`, or when its `ton618-daemon` is older than v0.2.7. **Devices** then says it was added again. Connect its projects with [Add a machine](/docs/workspace/projects#several-machines).
+
 | Command | What it does |
 | --- | --- |
 | `ton618-daemon status` | Pairing, service, connection, version and the last update check |
@@ -112,6 +118,7 @@ ton618 keeps everything it creates on a device under `~/.ton618` (the device's o
 | Path | What |
 | --- | --- |
 | `~/.ton618/daemon.json` | The daemon's node token (mode `0600`) |
+| `~/.ton618/daemon.previous.json` | Tokens of earlier pairings, each sent only to the server it came from (mode `0600`; removed by `uninstall`) |
 | `~/.ton618/workbench/<owner>/<repo>` | Repositories ton618 cloned for projects ([details](/docs/workspace/projects#where-repositories-are-cloned)) |
 | `~/.ton618/worktrees/` | One git worktree per thread branch |
 

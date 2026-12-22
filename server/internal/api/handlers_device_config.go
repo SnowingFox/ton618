@@ -51,7 +51,7 @@ func (s *Server) handleGetDevice(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "not_found", "device not found")
 		return
 	}
-	writeJSON(w, 200, s.deviceForCaller(caller, n))
+	writeJSON(w, 200, s.deviceWithHistory(r.Context(), caller, n))
 }
 
 // pairedDevice is the PairedDevice wire shape (packages/core/protocol/machines.ts).
@@ -81,6 +81,9 @@ type pairedDevice struct {
 	// with); Update is its self-update state and the latest version (TON-198).
 	Version string              `json:"version,omitempty"`
 	Update  *pairedDeviceUpdate `json:"update,omitempty"`
+	// AddedAgain: the computer seems to have had another entry before and couldn't keep it
+	// (TON-367). Shown to its owner only.
+	AddedAgain *deviceAddedAgain `json:"addedAgain,omitempty"`
 }
 
 // pairedDeviceSSH is what an SSH host's row shows. The private key itself is never returned.
@@ -161,7 +164,9 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	out := make([]pairedDevice, 0, len(rows))
 	for _, n := range rows {
 		if s.canSeeDevice(r.Context(), caller, n) {
-			out = append(out, s.deviceForCaller(caller, n))
+			d := s.deviceForCaller(caller, n)
+			d.AddedAgain = s.addedAgain(caller, n, rows)
+			out = append(out, d)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
