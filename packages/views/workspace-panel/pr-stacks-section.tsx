@@ -38,6 +38,7 @@ import {
   type PullRequestSort,
   type PullRequestStatusGroupId,
 } from "./pr-stacks-model";
+import { SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 export interface PRStacksSectionProps {
   pullRequests: readonly PullRequestInfo[] | undefined;
@@ -319,7 +320,7 @@ function StatusGroup({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/65 px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors hover:bg-secondary/90 focus-visible:ring-2 focus-visible:ring-ring/25"
+        className={cn("flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-left text-label font-medium text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/25", SECTION_BAR_INTERACTIVE)}
       >
         <span>{label}</span>
         <span className="text-caption text-muted-foreground-2 tabular-nums">{pullRequests.length}</span>

@@ -47,6 +47,7 @@ import { listEndRow, type ListEndRow } from "./issues-list-end-model";
 import { issuesTabQuery, type IssuesTabScope } from "./issues-tab-model";
 import { readIssuesTabView, type IssuesTabViewState } from "./issues-tab-view-cache";
 import { useIssuesTabViewMemory } from "./use-issues-tab-view-memory";
+import { SECTION_BAR } from "./section-bar";
 
 export interface IssuesTabProps {
   threadId: string;
@@ -354,7 +355,7 @@ export function IssuesTab({
         <div className="flex flex-col gap-2" aria-hidden="true">
           {[3, 2].map((n, gi) => (
             <div key={gi} className="flex flex-col gap-1">
-              <div className="flex h-8 items-center rounded-lg bg-secondary/65 px-2.5">
+              <div className={cn("flex h-8 items-center rounded-lg px-2.5", SECTION_BAR)}>
                 <span className="h-3 w-20 animate-skeleton rounded-[3px] bg-muted" />
               </div>
               {Array.from({ length: n }, (_, i) => (

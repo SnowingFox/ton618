@@ -38,6 +38,8 @@ A captain can have at most **Max concurrent crew** (default and maximum 32) runn
 
 When a crew thread finishes, errors or needs input, the captain is woken (debounced by 2 seconds, at most 10 automatic wakes in a row) so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
 
+To read along, open the captain's **Overview** and click a crew thread: it opens beside the chat. Cmd-click or Ctrl-click opens it on its own page.
+
 When the crew's branch is a stacked layer, the wake also says which layers fell behind their parent (a `[stack]` line), so the captain can restack them or tell their crew to.
 
 Comments on issues wake threads too: a human comment wakes the thread it @-mentions, else the issue's assignee, else its captain. See [Issues](/docs/agent/issues#comments-and-mentions).

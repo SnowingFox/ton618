@@ -172,7 +172,7 @@ export function useThreadDocks({
     rightPanel?.kind === "crew" && rightPanel.threadId === threadId ? rightPanel : null;
   React.useEffect(() => {
     if (!crewPanel || !threadId) return;
-    getWorkspacePanelStore().openSideTab(threadId, crewPanel.crewId, panelDefaults);
+    getWorkspacePanelStore().openCrewTab(threadId, crewPanel.crewId, panelDefaults);
     openWorkspacePanel();
     closeRightPanel();
   }, [crewPanel, threadId, panelDefaults, openWorkspacePanel, closeRightPanel]);

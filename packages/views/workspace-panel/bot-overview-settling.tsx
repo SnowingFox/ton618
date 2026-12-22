@@ -1,7 +1,8 @@
 import * as React from "react";
 import { memoryQueryKeys, queryKeys, useCore } from "@ton618/core";
-import { Skeleton } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { IssueOverviewRowSkeleton } from "./issue-row";
+import { SECTION_BAR } from "./section-bar";
 
 /**
  * The captain Overview's sections each load on their own; drawn as they land, an empty one
@@ -75,7 +76,7 @@ export function BotOverviewSkeleton(): React.JSX.Element {
     <div data-slot="bot-overview-skeleton" aria-busy="true" aria-label="Loading overview" className="flex flex-col gap-3 px-3 py-3">
       {[2, 2, 3].map((rows, section) => (
         <div key={section} className="flex flex-col gap-0.5">
-          <div className="flex h-8 items-center gap-1.5 rounded-lg bg-secondary/65 pl-2.5">
+          <div className={cn("flex h-8 items-center gap-1.5 rounded-lg pl-2.5", SECTION_BAR)}>
             <Skeleton className="h-3 w-20 rounded-[3px]" />
             <Skeleton className="h-3 w-4 rounded-[3px]" />
           </div>
@@ -123,7 +124,7 @@ export function NeedsYouSectionSkeleton() {
       aria-hidden="true"
       className="flex flex-col gap-0.5"
     >
-      <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-secondary/65 pr-1 pl-2.5">
+      <div className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-lg pr-1 pl-2.5", SECTION_BAR)}>
         <Skeleton className="h-3 w-16 rounded-[3px]" />
         <Skeleton className="h-3 w-4 rounded-[3px]" />
       </div>

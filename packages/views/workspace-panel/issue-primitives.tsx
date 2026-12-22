@@ -37,6 +37,7 @@ import {
   normalizeIssueStatus,
   priorityBarCount,
 } from "./issue-model";
+import { SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 /* -------------------------------------------------------------------------- */
 /* Section header                                                             */
@@ -70,10 +71,7 @@ export function SectionHeader({
     <div
       data-slot="panel-section-header"
       data-section={rest["data-section"]}
-      className={cn(
-        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg bg-secondary/65 pr-1 transition-colors hover:bg-secondary/90",
-        className,
-      )}
+      className={cn("group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg pr-1 transition-colors", SECTION_BAR_INTERACTIVE, className)}
     >
       <Pressable
         type="button"

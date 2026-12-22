@@ -1,5 +1,5 @@
 import * as React from "react";
-import { GitFork } from "lucide-react";
+import { ArrowUpRight, GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
   useCancelTurn,
@@ -15,6 +15,7 @@ import {
 } from "@ton618/core";
 import { Pressable, cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
+import { AppLink } from "../navigation";
 import { ActivityPanel, ActivityPills, activityDockState, useActivitySummary, type ActivityTab } from "../thread/activity-tray";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { isCheckoutPreparing } from "../thread/checkout-status-model";
@@ -24,6 +25,7 @@ import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
 import { ThreadReadOnlyContext } from "../thread/thread-read-only";
 import { QueuedMessages } from "../workstreams";
+import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { useSideThreadSend } from "./use-side-thread-send";
 
 const EMPTY_MEMBERS: readonly WorkstreamMember[] = [];
@@ -152,6 +154,14 @@ export function SideThreadView({
     patchThread({ modelKey: entry.key, routeId: entry.routeId });
   };
 
+  const failure = sideThreadLoadFailure(error, stream);
+  if (error && failure) {
+    return (
+      <div data-slot="side-thread-view" data-side-thread-id={sideThreadId} className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}>
+        <SideThreadLoadError failure={failure} error={error} fullPageHref={`/threads/${sideThreadId}`} />
+      </div>
+    );
+  }
   return (
     <ThreadReadOnlyContext.Provider value={readOnly}>
       <div
@@ -159,14 +169,9 @@ export function SideThreadView({
         data-side-thread-id={sideThreadId}
         className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}
       >
-        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} crew={crew} />
+        <SideThreadDivider parent={parent} onOpenParent={onOpenParent} crew={crew} fullPageHref={crew ? `/threads/${sideThreadId}` : undefined} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
-        ) : error && !stream ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="text-label text-destructive">{crew ? "Couldn't load this crew thread" : "Couldn't load this side thread"}</p>
-            <p className="text-caption text-muted-foreground-2">{error.message}</p>
-          </div>
         ) : (stream?.turnOrder.length ?? 0) === 0 ? (
           <div
             data-slot="side-thread-empty"
@@ -303,10 +308,13 @@ export function SideThreadDivider({
   parent,
   onOpenParent,
   crew = false,
+  fullPageHref,
 }: {
   parent?: Thread;
   onOpenParent?: () => void;
   crew?: boolean;
+  /** Set for a crew thread: opens it on its own page (TON-357). */
+  fullPageHref?: string;
 }): React.JSX.Element {
   return (
     <div
@@ -331,6 +339,16 @@ export function SideThreadDivider({
         )}
       </span>
       <span aria-hidden="true" className="h-px flex-1 bg-border-1" />
+      {fullPageHref && (
+        <AppLink
+          to={fullPageHref}
+          aria-label="Open full page"
+          title="Open full page"
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground-2 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+        >
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
+        </AppLink>
+      )}
     </div>
   );
 }

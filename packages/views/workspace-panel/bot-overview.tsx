@@ -1,4 +1,6 @@
 import * as React from "react";
+import { useIsMobile } from "../composer/use-is-mobile";
+import { openCrewBeside } from "../entities/open-crew-beside";
 import { ArrowUpDown, CalendarClock, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
@@ -538,7 +540,7 @@ export function BotOverview({
   onOpenIssue,
   onOpenIssueTab,
   onOpenSubagent,
-  onNavigateThread,
+  onNavigateThread: onOpenThreadPage,
   onOpenTab,
   onOpenFlow,
   onOpenOutcome,
@@ -580,6 +582,9 @@ export function BotOverview({
   const bot = useBotIdentity(botId, thread, true);
   const crewList = React.useMemo(() => crewQuery.data ?? [], [crewQuery.data]);
   const crewLookup = React.useMemo(() => new Map(crewList.map((t) => [t.id, t])), [crewList]);
+  // The captain's own crew opens beside the chat; a phone has no pane (TON-357).
+  const isPhone = useIsMobile();
+  const onNavigateThread = (id: string) => (!isPhone && crewLookup.has(id) ? openCrewBeside(botId, id) : onOpenThreadPage?.(id));
   const crewUsage = React.useMemo(() => {
     const map = new Map<string, ThreadUsageSummary>();
     for (const t of crewUsageQuery.data ?? []) {

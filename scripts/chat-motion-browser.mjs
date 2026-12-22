@@ -16,8 +16,8 @@ export function hasChromium() {
   }
 }
 
-export async function buildFixture() {
-  const entry = path.join(ROOT, "packages/views/thread/__tests__/chat-motion.fixture.tsx");
+export async function buildFixture(fixture = "packages/views/thread/__tests__/chat-motion.fixture.tsx") {
+  const entry = path.join(ROOT, fixture);
   const out = await Bun.build({
     entrypoints: [entry],
     target: "browser",
