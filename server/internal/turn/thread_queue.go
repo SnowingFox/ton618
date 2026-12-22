@@ -231,6 +231,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 				}
 			}
 		}
+		cp.Report = queuedReport(run)
 		src = &cp
 	}
 	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}

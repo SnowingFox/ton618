@@ -315,6 +315,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/threads/{id}/messages", s.handleSendThreadMessage)
 		api.Get("/threads/{id}/turns/{turnId}/reactions", s.handleListTurnReactions)
 		api.Get("/threads/{id}/crew-replies/{callId}", s.handleGetCrewReply)
+		api.Post("/threads/{id}/for-owner", s.handleMarkTurnForOwner)
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)

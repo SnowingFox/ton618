@@ -799,6 +799,11 @@ export interface MessageSource {
   isBot?: boolean;
   /** thread: "captain" = the receiving crew's own captain (TON-349). */
   relation?: string;
+  /**
+   * thread, crew_update: whether a message of the captain's own crew is news for the owner (TON-357). Set by
+   * the server; missing when it can't tell, and on older messages.
+   */
+  report?: "done" | "routine";
   /** issue_comment */
   issueCode?: string;
   issueStatus?: string;

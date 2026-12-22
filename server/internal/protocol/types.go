@@ -71,8 +71,8 @@ const (
 	ToolKindCarryover ToolKind = "carryover"
 	// ToolKindRuntimeCLI: why the agent has no current `ton` on this computer (TON-370).
 	ToolKindRuntimeCLI ToolKind = "runtime_cli"
-	ToolKindImageView ToolKind = "image_view"
-	ToolKindSchedule  ToolKind = "schedule"
+	ToolKindImageView  ToolKind = "image_view"
+	ToolKindSchedule   ToolKind = "schedule"
 	// ToolKindActionCard: a decision card ton618 adds to a captain's turn (outcome Track goal,
 	// budget approval, completion; automation approval). Its state lives server-side; the card
 	// fetches it and its buttons call the API (TON-169).
@@ -80,7 +80,9 @@ const (
 	// ToolKindCrewReply: the record of what a captain told one of its crew threads (TON-349);
 	// hidden from steps, read by the captain chat's crew update line.
 	ToolKindCrewReply ToolKind = "crew_reply"
-	ToolKindOther     ToolKind = "other"
+	// ToolKindForOwner: the captain marked its turn as one for its owner (TON-357); hidden from steps.
+	ToolKindForOwner ToolKind = "for_owner"
+	ToolKindOther    ToolKind = "other"
 )
 
 // ToolDisplay says how the transcript shows a tool call.

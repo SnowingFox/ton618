@@ -30,6 +30,7 @@ type TurnController interface {
 	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
 	StopTask(ctx context.Context, threadID, taskID string) error
 	AskBtw(ctx context.Context, threadID, question string, attachments []protocol.TurnAttachment) (protocol.BtwAnswer, error)
+	turn.OwnerMarkPeer
 }
 
 // peerStatusResponse is returned by GET /status on a draining peer socket.
@@ -187,6 +188,7 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 	r.Post("/threads/{id}/tasks/{taskId}/stop", d.handleStopTask)
 	r.Post("/threads/{id}/btw", d.handleAskBtw)
 	r.Get("/threads/{id}/context", d.handleGetContext)
+	r.Post("/threads/{id}/for-owner", d.handleMarkForOwner)
 	r.Get("/turn-tokens/{hash}", d.handleTurnToken)
 	d.mountNodes(r)
 
@@ -374,6 +376,14 @@ func (d *DrainServer) handleCancelSteer(w http.ResponseWriter, r *http.Request) 
 	threadID := chi.URLParam(r, "id")
 	steerID := chi.URLParam(r, "steerId")
 	if err := d.ctrl.CancelSteer(r.Context(), threadID, steerID); err != nil {
+		writePeerTurnErr(w, err)
+		return
+	}
+	writePeerJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (d *DrainServer) handleMarkForOwner(w http.ResponseWriter, r *http.Request) {
+	if err := d.ctrl.MarkTurnForOwner(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("via")); err != nil {
 		writePeerTurnErr(w, err)
 		return
 	}

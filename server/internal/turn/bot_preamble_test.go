@@ -113,6 +113,12 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 	if len(got) > 8250 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
+	// What the owner sees of a crew's turn, and the way to say more (TON-357).
+	for _, want := range []string{"only when a job is done, a crew failed or all have finished", "run `ton threads for-owner`", "never progress"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("preamble missing %q", want)
+		}
+	}
 	if !strings.Contains(got, BotDriveTool) {
 		t.Errorf("preamble missing Drive tool guidance")
 	}
@@ -785,7 +791,7 @@ func TestBuildBotPreambleFlowStepsStayTrue(t *testing.T) {
 		t.Fatalf("Rules missing the flows rule:\n%s", rules)
 	}
 	want := "- Flows: check active flows before spawning work. Draw (`ton flows create`) or extend a flow before starting crew whenever a goal has 2+ steps, parallel crew or dependencies — including when follow-ups turn a single task into a multi-step batch; pass `--flow <FL-n> --step <key>` to crew (one-step asks need no flow). " +
-		"When crew report back, update their step in that same turn (status, note, `ton flows note`), then tell your owner only what changed, landed or needs their decision. " +
+		"When crew report back, update their step in that same turn (status, note, `ton flows note`). " +
 		"Keep statuses true: linked steps follow their issue/crew, so use `--status auto`, not manual pins; done or cancelled once finished or dropped; needs_you only while waiting on your owner, noting what you need; waiting on later data is todo with a note and a `ton wake`; start or finish unlinked gate steps (review, deploy) yourself. Finished flows close on their own, except ones a person reopened: close those yourself (`ton flows close`) when done. On `[flow stale]` wakes, settle each listed step."
 	if botFlowsRule != want {
 		t.Fatalf("flows rule =\n%s\nwant\n%s", botFlowsRule, want)

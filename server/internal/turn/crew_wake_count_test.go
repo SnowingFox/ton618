@@ -114,7 +114,8 @@ func TestOnlyStartedTurnsCountAsWakes(t *testing.T) {
 }
 
 // Nine wakes, then a delivery that fails: the update is not held back by the cap, it arrives with the next
-// try. The one after the tenth wake is held back, as before.
+// try. No other crew works here, so the next one is the end of a batch and passes once (TON-357). The one after
+// that is held back.
 func TestFailedDeliveryNearTheWakeCap(t *testing.T) {
 	e := newHoldEnv(t)
 	ctx := context.Background()
@@ -151,8 +152,11 @@ func TestFailedDeliveryNearTheWakeCap(t *testing.T) {
 	e.waitStarted()
 	e.endTurn(c, bot.ID)
 	report()
+	e.waitStarted()
+	e.endTurn(c, bot.ID)
+	report()
 	e.noneStarted()
-	if got := e.messages(bot.ID); len(got) != 10 || c.AutoWakes(bot.ID) != 10 {
-		t.Fatalf("%d captain turns, %d wakes, want the cap of 10", len(got), c.AutoWakes(bot.ID))
+	if got := e.messages(bot.ID); len(got) != 11 || c.AutoWakes(bot.ID) != 11 {
+		t.Fatalf("%d captain turns, %d wakes, want the cap of 10 and one end", len(got), c.AutoWakes(bot.ID))
 	}
 }

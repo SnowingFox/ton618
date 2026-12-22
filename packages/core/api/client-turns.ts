@@ -85,6 +85,8 @@ export interface CrewReplyView {
 /** Body of POST /api/threads/{id}/messages (agent-to-thread message). */
 export interface TellThreadInput {
   message: string;
+  /** From crew to its own captain: the whole job is finished, so the captain's owner hears about it (TON-357). */
+  done?: boolean;
   attachments?: TurnAttachment[];
 }
 
@@ -162,6 +164,11 @@ export const turnClientMethods = {
       `/api/threads/${enc(threadId)}/turns/${enc(turnId)}/reactions`,
       { method: "PUT", body: { emoji: emoji ?? "", messageKey: opts?.messageKey, toggle: opts?.toggle } },
     );
+  },
+
+  /** Marks the captain's own running turn as one its owner should read, whoever opened it (TON-357). */
+  markTurnForOwner(this: Ton618ApiTransport, captainId: string): Promise<void> {
+    return this.request<void>(`/api/threads/${enc(captainId)}/for-owner`, { method: "POST" });
   },
 
   /** A captain's reply to one of its crew, resolved with the caller's crew access (TON-349). */

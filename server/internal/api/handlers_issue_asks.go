@@ -151,6 +151,7 @@ func (s *Server) handleAskIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.broadcastIssueEvent("issue.updated", updated.ID, &updated)
+	s.markAskingCaptainTurn(r)
 	writeJSON(w, http.StatusCreated, updated)
 }
 

@@ -70,6 +70,7 @@ var toolTable = func() map[string]ToolInfo {
 	add(ToolCategoryOther, ToolKindSchedule, quiet, "schedulewakeup", "schedule_wakeup")
 	add(ToolCategoryOther, ToolKindActionCard, card, ActionCardToolName)
 	add(ToolCategoryOther, ToolKindCrewReply, hidden, CrewReplyToolName)
+	add(ToolCategoryOther, ToolKindForOwner, hidden, ForOwnerToolName)
 	return m
 }()
 
