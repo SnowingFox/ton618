@@ -12,6 +12,13 @@ import (
 // no other server starts on the database (refuseSecondServer in cmd/ton618-server).
 func TestLeaderSessionNoticesALostComputer(t *testing.T) {
 	f := newFixture(t)
+	var socket bool
+	if err := f.store.Pool().QueryRow(context.Background(), `SELECT inet_server_addr() IS NULL`).Scan(&socket); err != nil {
+		t.Fatal(err)
+	}
+	if socket {
+		t.Skip("the test database is reached over a file socket, where Postgres has no keepalive settings (they always read 0)")
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	f.svc.Start(ctx)

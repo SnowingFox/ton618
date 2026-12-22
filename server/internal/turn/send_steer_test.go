@@ -43,15 +43,18 @@ func TestSendOrSteerRoutesToLiveTurn(t *testing.T) {
 		Status:      protocol.ThreadStatusIdle,
 	}
 	release := make(chan struct{})
+	started := make(chan struct{})
 	var fake *inputGatedTurn
 	var starts atomic.Int32
 	reg := harness.NewRegistry(nil)
 	reg.Register(&steerableFakeRunner{
 		id: protocol.HarnessClaudeCode,
 		onTurn: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
-			starts.Add(1)
 			ft := &steerableFakeTurn{steers: map[string]string{}, consumed: map[string]bool{}, cb: cb, turnID: req.TurnID, done: make(chan struct{})}
 			fake = &inputGatedTurn{steerableFakeTurn: ft}
+			if starts.Add(1) == 1 {
+				close(started)
+			}
 			go func() {
 				<-release
 				ft.out = &harness.TurnOutcome{}
@@ -70,6 +73,7 @@ func TestSendOrSteerRoutesToLiveTurn(t *testing.T) {
 	if err != nil || first.Turn == nil || first.Steer != nil {
 		t.Fatalf("first send should start a turn: %+v err=%v", first, err)
 	}
+	waitStarted(t, started)
 	// The thread looks idle/awaiting_plan to the UI while the turn waits on subagents.
 	_ = store.UpdateThreadStatus(context.Background(), "thr-ss", protocol.ThreadStatusAwaitingPlan)
 
