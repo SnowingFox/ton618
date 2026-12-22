@@ -1,0 +1,19 @@
+# ton618: read by the zsh an agent's CLI starts. The person's own .zshenv, what their other shell
+# files export (start-codex), then this turn's own values and the agent's ton first on PATH.
+typeset -gA _ton618_own
+for _ton618_name in HOME ${=TON618_OWN_VARS}; do
+  (( ${(P)+_ton618_name} )) && _ton618_own[$_ton618_name]=${(P)_ton618_name}
+done
+_ton618_zdotdir=$ZDOTDIR
+ZDOTDIR=${TON618_USER_ZDOTDIR:-$HOME}
+[ -f "$ZDOTDIR/.zshenv" ] && . "$ZDOTDIR/.zshenv"
+[ -n "$TON618_SHELL_ENV" ] && eval "$TON618_SHELL_ENV"
+for _ton618_name in ${(k)_ton618_own}; do export "$_ton618_name=${_ton618_own[$_ton618_name]}"; done
+[ -n "$TON618_CLI_BIN" ] && export PATH="$TON618_CLI_BIN:$PATH"
+# A zsh that reads only this file keeps the folder, so the ones it starts are covered too. Login
+# and interactive shells go on with the person's own files.
+[[ -o login || -o interactive ]] || ZDOTDIR=$_ton618_zdotdir
+if (( ${+TON618_USER_BASH_ENV} )); then # set by start-codex
+  if [ -n "$TON618_USER_BASH_ENV" ]; then export BASH_ENV="$TON618_USER_BASH_ENV"; else unset BASH_ENV; fi
+fi
+unset TON618_SHELL_ENV TON618_USER_BASH_ENV _ton618_zdotdir _ton618_own _ton618_name
