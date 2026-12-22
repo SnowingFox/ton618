@@ -381,6 +381,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		affectedCrew = crewList
 	}
 
+	if !s.saveBeforeLeavingCloud(w, r, before, existing) {
+		return
+	}
 	updated, err := s.db.UpdateThread(r.Context(), existing)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
@@ -419,9 +422,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			updated.BotHome = ""
 		}
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
-			// Moved off the cloud: capture folder/overlay changes first, end sandbox (carrying pre-move
-			// checkout path for WIP push), apply to device (TON-213 + TON-217).
-			s.returnCloudThreadToDevice(r.Context(), r, before, updated)
+			// Moved off the cloud, its files saved above: end the sandbox and apply the folder's
+			// changes to the device (TON-213 + TON-217).
+			s.returnCloudThreadToDevice(r.Context(), r, updated)
 		} else if !isCloudTargetID(before.TargetID) && isCloudTargetID(updated.TargetID) {
 			// Explicit user-initiated Continue in cloud from a device (TON-213).
 			wantCarry := in.CarryLocal == nil || *in.CarryLocal

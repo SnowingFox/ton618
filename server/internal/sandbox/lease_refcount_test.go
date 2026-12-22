@@ -271,16 +271,16 @@ type countWorkSaver struct {
 	calls int
 }
 
-func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (string, string, error) {
+func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SaveResult, error) {
 	w.mu.Lock()
 	w.calls++
 	w.mu.Unlock()
-	return "ton618/wip", "abc1234", nil
+	return sandbox.SaveResult{State: protocol.CloudSaveSaved, Branch: "ton618/wip", Commit: "abc1234"}, nil
 }
 
 // TON-213 x TON-217 risk #3: POST /pause on a provider without pause falls back to Kill(..., user, CloudEndIdle).
 // When the sandbox is busy with an active turn, Pause/Kill must return db.ErrConflict BEFORE running
-// saveWorkBeforeKill so WIP commit/capture never runs against the live checkout mid-turn.
+// the save so WIP commit/capture never runs against the live checkout mid-turn.
 func TestBusyUserPauseFallbackKillNeverSavesWorkMidTurn(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, nil, "a")

@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -186,6 +187,10 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				// or hit a transient CAS version bump from a heartbeat.
 				if s.Busy(live.ID) || errors.Is(rerr, db.ErrCloudStateConflict) {
 					return nil, rerr
+				}
+				// Its files were never saved and its disk still exists: don't start over without them.
+				if cur, gerr := s.db.GetCloudSandbox(ctx, live.ID); gerr != nil || (!cur.State.Terminal() && unsaved(cur)) {
+					return nil, gateErr(protocol.CloudErrUnavailable, live, fmt.Errorf("this thread's sandbox has files that aren't saved, and it can't be reached right now: %w", rerr))
 				}
 				// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
 				s.logSandbox(live, "unusable (%v); starting a fresh sandbox", rerr)

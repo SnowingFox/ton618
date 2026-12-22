@@ -397,6 +397,7 @@ function ThreadPageContent({
                             d.onCloud ? (
                               <SandboxIdleLine
                                 sandbox={d.idleSandbox}
+                                action={d.sandboxAction}
                                 retentionSeconds={
                                   d.cloudConfig?.limits.pausedRetentionSeconds
                                 }

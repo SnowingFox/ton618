@@ -46,7 +46,7 @@ var (
 // POST /api/cloud/sandboxes/{id}/desktop/start
 func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request) {
 	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
-	row, _, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	row, caller, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
 	if !ok {
 		return
 	}
@@ -66,6 +66,9 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		err error
 	)
 	if canEdit {
+		if !s.cloudFilesForDesktop(w, r, &row, caller.userID) {
+			return
+		}
 		st, err = s.cloud.EnsureDesktop(r.Context(), row.ID, in.Width, in.Height)
 	} else {
 		// Viewers cannot start processes or resume paused sandboxes; they may attach read-only

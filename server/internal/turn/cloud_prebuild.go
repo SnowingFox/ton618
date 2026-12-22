@@ -19,18 +19,23 @@ import (
 // pushCloudBranch pushes the thread's branch at the end of a cloud turn (never the default
 // branch). Best effort: a failure is logged and recorded as an event, never fails the turn.
 func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, cwd string) {
-	if cl == nil || cl.exec == nil || strings.TrimSpace(cwd) == "" || cl.repoPath == "" {
-		return // no checkout in the sandbox (a folder project, TON-209): nothing to push
+	if cl == nil || cl.exec == nil {
+		return
 	}
 	if strings.TrimSpace(thread.ParentThreadID) != "" || cl.isSide {
 		return // side threads are strictly read-only (TON-163 / TON-217): never push or capture
 	}
-	if cl.folderMode || cl.gitImported {
+	if cl.folderMode || cl.gitImported || cl.repoPath == "" {
+		// No branch of the project to push to: keep the files on the server (TON-362). A failure
+		// leaves the sandbox marked unsaved, and it is tried again before anything ends it.
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
-			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+		if err := c.saveCloudTurn(ctx, cl, thread.ID); err != nil {
+			log.Printf("cloud: thread %s: save files at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
 		}
+		return
+	}
+	if strings.TrimSpace(cwd) == "" {
 		return
 	}
 	branch := strings.TrimSpace(thread.Branch)
@@ -57,74 +62,6 @@ git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
 		}
 		log.Printf("cloud: thread %s: push %s at the end of the turn: %s (request_id=%s)", thread.ID, branch, msg, cl.started.Row.RequestID)
 	}
-}
-
-// cloudWorkSaver commits uncommitted work as WIP on the thread's own branch and pushes it before
-// a policy kill (sandbox.WorkSaver). It never touches the default branch or another branch.
-type cloudWorkSaver struct{ c *Coordinator }
-
-func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threadID string) (string, string, error) {
-	c := w.c
-	thread, err := c.store.GetThread(ctx, threadID)
-	if err != nil {
-		return "", "", err
-	}
-	if strings.TrimSpace(thread.ParentThreadID) != "" {
-		return "", "", sandbox.ErrProtectedBranch
-	}
-	rt, ok := c.resolveNode(st.NodeID)
-	if !ok {
-		return strings.TrimSpace(thread.Branch), "", fmt.Errorf("the sandbox's agent is not connected")
-	}
-	tgt, err := rt.Target(protocol.ExecutionTarget{ID: db.CloudTargetID(thread.WorkspaceID), NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
-	if err != nil {
-		return strings.TrimSpace(thread.Branch), "", err
-	}
-	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
-	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
-	c.saveCloudDriveBeforeKill(ctx, tgt, thread)
-
-	cwd := strings.TrimSpace(sandbox.CheckoutHint(ctx))
-	if cwd == "" {
-		cwd = strings.TrimSpace(thread.WorktreePath)
-	}
-	if cwd == "" {
-		cwd = strings.TrimSpace(thread.Cwd)
-	}
-	if cwd != "" {
-		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
-			return "", "", cerr
-		}
-	}
-	branch := strings.TrimSpace(thread.Branch)
-	def := "main"
-	if thread.ProjectID != "" {
-		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
-			def = strings.TrimSpace(p.DefaultBranch)
-		}
-	}
-	if branch == "" || branch == def {
-		return branch, "", sandbox.ErrProtectedBranch
-	}
-	if cwd == "" {
-		return branch, "", errors.New("the thread has no checkout in its sandbox")
-	}
-	argv := sandbox.WIPScript(branch, def, "saved before the cloud sandbox ended")
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": thread.ID}, Timeout: 80 * time.Second})
-	if err != nil {
-		return branch, "", err
-	}
-	switch {
-	case res.ExitCode == 3:
-		return branch, "", sandbox.ErrProtectedBranch
-	case res.ExitCode != 0:
-		return branch, "", errors.New(execFailure(res))
-	}
-	out := strings.TrimSpace(res.Stdout)
-	if commit, ok := strings.CutPrefix(out, "pushed "); ok {
-		return branch, strings.TrimSpace(commit), nil
-	}
-	return branch, "", nil
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

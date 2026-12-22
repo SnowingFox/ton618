@@ -515,61 +515,6 @@ func PullFromNode(ctx context.Context, call Call, uploader *Uploader, req PullRe
 	return res, nil
 }
 
-// PushToNode streams primaryKey (and optional secondaryKey with Original=true) from blobs
-// to a connected node and runs finish (restore, overlay, or apply).
-func PushToNode(ctx context.Context, call Call, blobs blobstore.Store, primaryKey, secondaryKey string, req Request) (Response, error) {
-	req.Action = "receive"
-	req.Limits = req.Limits.Normalized()
-	start, err := call(ctx, req)
-	if err != nil {
-		return Response{}, err
-	}
-	defer func() {
-		cctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, _ = call(cctx, Request{Action: "close", ID: start.ID})
-		cancel()
-	}()
-	streamBlob := func(key string, secondary bool) error {
-		rc, err := blobs.Get(ctx, key)
-		if err != nil {
-			return err
-		}
-		defer rc.Close()
-		buf := make([]byte, FrameSize)
-		var off int64
-		for {
-			n, rerr := rc.Read(buf)
-			if n > 0 {
-				if _, werr := call(ctx, Request{
-					Action:   "write",
-					ID:       start.ID,
-					Offset:   off,
-					Original: secondary,
-					Data:     append([]byte(nil), buf[:n]...),
-				}); werr != nil {
-					return werr
-				}
-				off += int64(n)
-			}
-			if rerr == io.EOF {
-				return nil
-			}
-			if rerr != nil {
-				return rerr
-			}
-		}
-	}
-	if err := streamBlob(primaryKey, false); err != nil {
-		return Response{}, err
-	}
-	if secondaryKey != "" {
-		if err := streamBlob(secondaryKey, true); err != nil {
-			return Response{}, err
-		}
-	}
-	return call(ctx, Request{Action: "finish", ID: start.ID})
-}
-
 func safeKeySeg(s string) string {
 	if s == "" {
 		return "default"

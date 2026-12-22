@@ -230,6 +230,8 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
 interface SandboxActionVars {
   id: string;
   threadId?: string;
+  /** End it although its files can't be saved (kill). */
+  discard?: boolean;
 }
 
 interface SandboxActionContext {
@@ -238,13 +240,13 @@ interface SandboxActionContext {
 }
 
 function useSandboxAction(
-  run: (api: ReturnType<typeof useApi>, id: string) => Promise<CloudSandbox>,
+  run: (api: ReturnType<typeof useApi>, id: string, vars: SandboxActionVars) => Promise<CloudSandbox>,
   sleepEffect?: "mark" | "clear",
 ) {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
-    mutationFn: ({ id }) => run(api, id),
+    mutationFn: (vars) => run(api, vars.id, vars),
     onMutate: (vars) => {
       const threadId = vars.threadId ?? findCachedSandboxThreadId(queryClient, vars.id);
       const wasManuallySlept = Boolean(threadId && isCloudThreadManuallySlept(threadId));
@@ -277,7 +279,7 @@ function useSandboxAction(
 /** Owner / admin actions (never from turn tokens). */
 export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id), "mark");
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id), "clear");
-export const useKillCloudSandbox = () => useSandboxAction((api, id) => api.killCloudSandbox(id), "mark");
+export const useKillCloudSandbox = () => useSandboxAction((api, id, { discard }) => api.killCloudSandbox(id, discard), "mark");
 
 /** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop or auto-wake. */
 export function useWakeThreadSandbox() {

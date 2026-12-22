@@ -156,14 +156,6 @@ func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.Cl
 	return row, c, true, full, manage
 }
 
-// stateOnly strips what a thread viewer who is not the owner may not see.
-func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
-	return protocol.CloudSandbox{ID: v.ID, Kind: v.Kind, ThreadID: v.ThreadID, Thread: v.Thread, State: v.State, Display: v.Display,
-		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
-		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
-		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt}
-}
-
 // --- member routes ---
 
 // GET /api/cloud
@@ -493,9 +485,10 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			return
 		}
 		actor := sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID}
-		ctx := r.Context()
 		var out db.CloudSandboxRow
 		var err error
+		ctx, cancel := savingContext(r.Context(), action)
+		defer cancel()
 		switch action {
 		case "pause":
 			out, err = s.cloud.Pause(ctx, row.ID, actor, "user")
@@ -505,7 +498,10 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
-			out, err = s.cloud.Kill(ctx, row.ID, actor, protocol.CloudEndRequest)
+			if out, err = s.endOrDiscardSandbox(ctx, r, row.ID, actor); errors.Is(err, errBadEndRequest) {
+				writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+				return
+			}
 			if err == nil {
 				s.flushSandboxShellSessions(row.ID, "sandbox_ended")
 			}
@@ -529,7 +525,8 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			if errors.As(err, &ge) && ge.Code == protocol.CloudErrUnavailable {
 				status = http.StatusServiceUnavailable
 			}
-			writeError(w, status, "cloud_action_failed", err.Error())
+			code, msg := cloudActionError(err)
+			writeError(w, status, code, msg)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.cloud.View(out))

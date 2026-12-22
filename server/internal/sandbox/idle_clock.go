@@ -28,7 +28,7 @@ func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudS
 		}
 	}
 	if r.State == protocol.CloudSandboxRunning {
-		return r, nil
+		return s.EnsureFilesFor(ctx, r, actor.ID), nil
 	}
 	if r.State != protocol.CloudSandboxPaused {
 		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
@@ -37,6 +37,7 @@ func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudS
 	if err != nil {
 		return r, err
 	}
+	s.EnsureFiles(ctx, st, actor.ID)
 	// Not held by a turn: start the idle clock with +idleGrace() so WIP save runs before provider kill (TON-272).
 	return s.setIdleClock(ctx, st.Row.ID, false)
 }
@@ -214,6 +215,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 		}
 	}
 	if r.State == protocol.CloudSandboxRunning {
+		s.EnsureFilesFor(ctx, r, actor.ID)
 		return s.setIdleClock(ctx, r.ID, true)
 	}
 	if r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxPausing {
@@ -230,6 +232,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 	if err != nil {
 		return r, err
 	}
+	s.EnsureFiles(ctx, st, actor.ID)
 	return s.setIdleClock(ctx, st.Row.ID, !st.Resumed)
 }
 
@@ -256,6 +259,7 @@ func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Act
 					return db.CloudSandboxRow{}, werr
 				}
 				if ok {
+					s.EnsureFilesFor(ctx, waited, actor.ID)
 					return s.setIdleClock(ctx, waited.ID, true)
 				}
 			}
@@ -265,6 +269,7 @@ func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Act
 	if err != nil {
 		return db.CloudSandboxRow{}, err
 	}
+	s.EnsureFiles(ctx, st, actor.ID)
 	return s.setIdleClock(ctx, st.Row.ID, st.Reused)
 }
 

@@ -200,6 +200,38 @@ const (
 	CloudEventDesktopClosed = "desktop_closed"
 )
 
+// Files in a sandbox (cloud_sandboxes.files_state, TON-362). A turn, a shell and a desktop all
+// wait for the same restore, so none of them ever sees a folder that is still empty.
+const (
+	CloudFilesRestoring = "restoring"
+	CloudFilesReady     = "ready"
+	CloudFilesFailed    = "failed" // files_error says why; nothing opened in the sandbox
+)
+
+// How a sandbox's last save went (cloud_sandboxes.save_state). "" = used since its last save.
+// Nothing to save and could not save are different: only the second one keeps the sandbox.
+const (
+	CloudSaveSaved   = "saved"
+	CloudSaveNothing = "nothing"
+	CloudSaveFailed  = "failed"
+	// CloudSaveDiscarded: a person ended the sandbox knowing its files were not saved.
+	CloudSaveDiscarded = "discarded"
+)
+
+// Save and restore events (TON-362). CloudEventWIPPushed / CloudEventWIPFailed stay the events
+// for a pushed WIP commit and for a save that failed.
+const (
+	// CloudEventWorkSaved: files were kept on the server (data: files, bytes, secrets).
+	CloudEventWorkSaved = "work_saved"
+	// CloudEventNothingToSave: the sandbox held nothing that isn't saved already.
+	CloudEventNothingToSave = "nothing_to_save"
+	// CloudEventWorkDiscarded: a person ended the sandbox knowing its files were not saved.
+	CloudEventWorkDiscarded  = "work_discarded"
+	CloudEventFilesRestored  = "files_restored"
+	CloudEventRestoreFailed  = "restore_failed"
+	CloudPauseReasonNotSaved = "not_saved" // paused instead of ended: its files could not be saved
+)
+
 // Actor kinds on events.
 const (
 	CloudActorUser     = "user"
@@ -480,6 +512,19 @@ type CloudSandbox struct {
 	CostMicros int64  `json:"costMicros"`
 	Runs       int    `json:"runs"` // execution count (create + every resume)
 	Error      string `json:"error,omitempty"`
+	// FilesState: "" | restoring | ready | failed; FilesError says why a restore failed (TON-362).
+	FilesState string `json:"filesState,omitempty"`
+	FilesError string `json:"filesError,omitempty"`
+	// SaveState: "" | saved | nothing | failed; SaveError says why files could not be saved.
+	SaveState string `json:"saveState,omitempty"`
+	SaveError string `json:"saveError,omitempty"`
+	SavedAt   string `json:"savedAt,omitempty"`
+	// Unsaved: it is paused or ended and somebody used it after its last good save. A paused one
+	// keeps the files until ExpiresAt.
+	Unsaved bool `json:"unsaved,omitempty"`
+	// KeptUntil: files that could not be saved are deleted with the sandbox then, unless somebody
+	// works in it again.
+	KeptUntil string `json:"keptUntil,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`

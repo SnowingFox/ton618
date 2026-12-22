@@ -83,6 +83,11 @@ type cloudInjector struct {
 	gitBaseSHA  string
 	folderBrief string
 	root        string // the sandbox's empty workspace when there is no checkout
+	// TON-362: restoreOnly is a shell or desktop opening the sandbox without a turn; filesReady: this
+	// sandbox had its files before; missing: what could not be brought back (shown to people).
+	restoreOnly bool
+	filesReady  bool
+	missing     []string
 }
 
 func (in *cloudInjector) ownerThread() *protocol.Thread {
@@ -92,7 +97,7 @@ func (in *cloudInjector) ownerThread() *protocol.Thread {
 	return in.thread
 }
 
-func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
+func (in *cloudInjector) runStep(ctx context.Context, step sandbox.InjectStep, ic *sandbox.InjectContext) error {
 	c, cl, rep := in.c, in.cl, in.cl.rep
 	proj := cl.project
 	owner := in.ownerThread()
@@ -108,6 +113,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		}
 		if note := c.cloudNoCodeReason(ctx, proj, owner); note.skip != "" {
 			in.codeNote = note.brief
+			if proj != nil {
+				in.missing = append(in.missing, note.skip)
+			}
 			in.root = sandboxWorkspaceRoot(ctx, cl.exec)
 			rep.setNoCode(note.skip)
 			return skip(protocol.CheckoutStepGitFetch, "Fetch code", note.skip)
@@ -208,6 +216,8 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		return nil
 	case sandbox.StepLocalChanges:
 		return c.cloudApplyLocalChangesStep(ctx, in)
+	case sandbox.StepRestoreFiles:
+		return c.restoreCloudWorkspaceStep(ctx, in)
 	case sandbox.StepEnvInject:
 		vars := c.cloudEnvVars(ctx, proj)
 		if len(vars) == 0 {
@@ -318,7 +328,7 @@ type cloudNoCode struct{ skip, brief string }
 func (c *Coordinator) cloudNoCodeReason(ctx context.Context, proj *protocol.Project, thread *protocol.Thread) cloudNoCode {
 	if proj == nil {
 		return cloudNoCode{skip: "the thread has no project",
-			brief: "This thread has no project, so /workspace starts empty. Work there, or ask the user which repository to clone."}
+			brief: "This thread has no project, so /workspace starts empty. Work there, or ask the user which repository to clone. Files there are saved with the thread for 7 days."}
 	}
 	if strings.TrimSpace(proj.RepoURL) != "" {
 		return cloudNoCode{}
@@ -330,7 +340,7 @@ func (c *Coordinator) cloudNoCodeReason(ctx context.Context, proj *protocol.Proj
 	device := c.projectDeviceName(ctx, *proj, thread)
 	if device == "" {
 		return cloudNoCode{skip: name + " has no git remote and no folder",
-			brief: name + " is an empty project (no git remote, no folder), so /workspace starts empty. Create files there; tell the user to add a git remote to keep the work."}
+			brief: name + " is an empty project (no git remote, no folder), so /workspace starts empty. Create files there: they are saved with the thread for 7 days. Tell the user to add a git remote to keep them longer."}
 	}
 	return cloudNoCode{skip: name + " has no git remote (its folder is on " + device + ")",
 		brief: name + " has no git remote; its code is only on " + device + " (" + strings.TrimSpace(proj.Cwd) + "), so /workspace has none of it. Don't guess what the project is: tell the user, and suggest Continue on " + device + " or adding a git remote."}

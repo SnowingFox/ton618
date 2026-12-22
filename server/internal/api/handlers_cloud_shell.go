@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path"
 	"strings"
 	"sync"
 	"time"
@@ -371,18 +370,6 @@ func (t *shellSessionTracker) contains(sandboxID string, pid uint32) bool {
 	return rec != nil && !rec.closed
 }
 
-// sanitizeShellCwd cleans a requested cwd (default "/workspace", must be absolute and clean).
-func sanitizeShellCwd(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "/workspace"
-	}
-	if strings.ContainsAny(raw, "\x00\r\n") || !strings.HasPrefix(raw, "/") {
-		return "/workspace"
-	}
-	return path.Clean(raw)
-}
-
 func (s *Server) recordShellClosed(rec *shellSessionRecord, ec *int, reason string) {
 	if rec == nil || s.db == nil {
 		return
@@ -486,6 +473,12 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if canEdit {
+		if row, ok = s.cloudFilesForShell(ctx, sc, row, caller.userID); !ok {
+			return
+		}
+		cwd = shellCwdIn(row, cwd)
+	}
 	_ = writeJSONMsg(shellControlMsg{Type: "status", Stage: "connecting", Message: "Connecting to shell"})
 
 	var (
@@ -647,6 +640,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		if !canEdit || pid == 0 {
 			return
 		}
+		s.noteShellClosed(row.ID)
 		exitCodeMu.Lock()
 		termFlag := terminated
 		ec := exitCode
@@ -687,6 +681,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if canEdit && !reattached {
+		_ = writeBinary(missingFilesNotice(row))
+	}
 	// Pump envd PTY output → browser.
 	ptyExited := make(chan struct{})
 	var ptyExitOnce sync.Once

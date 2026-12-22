@@ -141,7 +141,7 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if errors.Is(cErr, errSandboxNotRunning) {
-				writeSandboxNotRunning(w)
+				writeSandboxNotRunning(w, cErr)
 				return
 			}
 			writeError(w, http.StatusBadRequest, "target_error", cErr.Error())

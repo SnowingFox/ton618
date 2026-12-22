@@ -40,9 +40,37 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
 
 Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sandbox at its timeout: 5 minutes after the last turn, with a heartbeat keeping it alive while a turn runs. `TON618_CLOUD_IDLE_ACTION=pause` keeps it instead, and the paused retention then applies.
 
-- At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
-- Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
+- At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn. A thread without a branch to push (a folder copy, carried local work, or no project code) saves its files on the server instead.
 - The next sandbox gets everything back through injection.
+
+### Saving before a sandbox ends (TON-362)
+
+Every way a sandbox ends follows one rule: idle, longest run, End, archive, move to a device, project deletion, paused retention and the provider's own timeout. **Save first. "Nothing to save" and "saved" let it end. "Could not save" keeps its disk.**
+
+What is saved:
+- **A git checkout**: uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. If the push is refused, the changed files are kept on the server instead.
+- **A folder copy or carried local work**: its change set, as before (TON-213).
+- **Everything else under the workspace**: files next to the checkout, all files of a thread with no git remote and no uploaded folder, and repositories created in the sandbox (their files, not their history). They are stored as one change set with the folder caps, ignore rules and secret deny list, for 7 days, and come back in the `restore_files` step. `GET /threads/{id}/cloud-changes` reports them as `workspace`; the ZIP has them under `workspace/`.
+
+How it went is on the sandbox:
+
+| `saveState` | Meaning | What happens to the sandbox |
+|---|---|---|
+| `saved` / `nothing` | Everything is stored, or there was nothing new | It ends (or pauses, with `TON618_CLOUD_IDLE_ACTION=pause`) |
+| `failed` (`saveError`) | Some files are only in the sandbox: no answer, over a cap, a file over the per-file cap, commits that can't be pushed | Tried 3 times, one reconcile pass apart, then **paused whatever the idle action is** (reason `not_saved`) |
+| `discarded` | A person ended it with `{discard: true}` | It ends |
+
+- `unsaved` is true on a paused or ended sandbox that was used after its last good save. The thread says so, with the reason and `expiresAt`.
+- **Bounded**: a sandbox with unsaved files is kept for the paused retention, counted from the first failed save, however often it is woken. It is woken for one more save shortly before the deadline. A service that can't pause keeps it running for at most 24 h.
+- A paused sandbox is woken and saved before anything deletes it. If its agent doesn't start, or its service is down, it is kept, and a turn fails with the reason instead of starting an empty sandbox.
+- `POST /cloud/sandboxes/{id}/kill` and moving a thread to a device answer `409 cloud_work_not_saved` when the files can't be saved. Deleting a thread deletes its files.
+- Sandboxes are created with the provider's timeout action set to pause wherever the service supports it: that timeout only fires when ton618 was not there to save first.
+
+What is not kept, by design: secret files (the count is on the event), ignored and generated directories, symlinks, and, when a branch can't be pushed, commit messages and deletions of that checkout (its changed files are kept).
+
+### Opening a sandbox without a turn
+
+Waking a sandbox for Shell, Desktop or a preview runs the same injection steps as a turn, except the harness, through the same code and lock, so a turn and a shell that race restore once. The sandbox opens once steps 2 to 4 are done; setup and startup entries go on behind it. `filesState` is `restoring`, `ready` or `failed` (`filesError`). Until it is `ready`, a shell shows "Restoring files", `desktop/start` answers `409 files_restoring`, and file routes answer `409 sandbox_not_running` with that text. After a failure they show the reason, and opening again retries. A failed restore is never saved over the stored copy.
 
 ## Model routes
 
@@ -60,6 +88,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 | 2 | `git_fetch` / `folder_sync` | Fetch \<repo\> / Upload folder | Clone (from template) or `git fetch` (from snapshot); credentials come from the `node.credential` helper (no token on disk), and a transient network failure (remote end hung up, early EOF, connection reset, timeout, 5xx) is retried once after a 2 s backoff with detail ending in "retried once" (TON-212; auth and not-found never retry; prebuild clone does the same). For non-git folder projects on explicit Continue in cloud, uploads a capped `tar.zst` in 16 MB resumable parts and unpacks under `/workspace/<folder>` with a sandbox-only git baseline (or uses a ≤7d server copy when the device is offline) (TON-213) |
 | 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
 | 3b | `local_changes` | Apply local changes | On explicit Continue in cloud for a git project, applies the device's git bundle overlay (unpushed commits + staged/unstaged/untracked ≤2 MB; never pushes temp branches to the user's remote) |
+| 3c | `restore_files` | Restore files | Puts back files saved from the thread's last sandbox that are not part of the project (TON-362). Listed only when there are some |
 | 4 | `env_inject` | Write project secrets | Project env vars and secrets go into a protected file outside the repos (`0600`, sourced by shells). Values are never shown. They are scrubbed before every snapshot, and a prebuild fails if the scrub can't be verified |
 | 5 | `harness_config` | Configure harness | Thread harness config, MCP and instructions (detail "MCP · instructions") |
 | 6 | `refresh` | Run refresh / Run setup | `initialize` from the template. From a snapshot, `refresh` runs only if the setup or lockfile inputs differ from the snapshot's (detail "skipped: inputs unchanged") |
@@ -93,7 +122,8 @@ End reasons: `request`, `retention`, `idle` (idle action = kill), `max_run`, `th
 Event types:
 - Lifecycle: `requested`, `admission_refused`, `creating`, `created`, `create_failed`, `create_attempt_failed`, `pausing`, `paused`, `pause_refused`, `resuming`, `resumed`, `killing`, `killed`, `updated`.
 - Agent and service: `agent_connected`, `agent_disconnected`, `service_unavailable`, `service_available`.
-- Turns and user actions: `turn_started`, `turn_ended`, `extended`, `wip_pushed`, `wip_failed`.
+- Turns and user actions: `turn_started`, `turn_ended`, `extended`.
+- Files (TON-362): `wip_pushed` (data: `branch`, `commit`), `work_saved` (`files`, `size_bytes`, `secrets`), `nothing_to_save`, `wip_failed` (`error`, `attempt`), `work_discarded`, `files_restored`, `restore_failed` (`error`).
 - Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
 Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`.
@@ -112,7 +142,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
 | `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/resume` | owner / admin | **no** | `CloudSandbox` |
-| `POST /cloud/sandboxes/{id}/kill` | owner / admin | **no** | `CloudSandbox` |
+| `POST /cloud/sandboxes/{id}/kill {discard?}` | owner / admin | **no** | `CloudSandbox` (409 `cloud_work_not_saved` when its files can't be saved; `discard` deletes them) |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
 | `GET /threads/{id}/cloud-usage` | thread readers | own thread | `CloudThreadUsage` (sandbox count, runs, time, cost, newest sandbox live or ended; costs only for full viewers) |
@@ -206,10 +236,10 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
 | `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
-| `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
+| `TON618_CLOUD_IDLE_ACTION` | `kill` (disposable) or `pause`. Either way files are saved first, and a sandbox that can't be saved is paused |
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
-| `TON618_CLOUD_PAUSED_RETENTION` | `168h` (only with `IDLE_ACTION=pause`) |
+| `TON618_CLOUD_PAUSED_RETENTION` | `168h` (paused sandboxes, including ones whose files couldn't be saved) |
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |

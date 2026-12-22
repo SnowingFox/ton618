@@ -538,7 +538,7 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	thread, _, gt, cwd, err := s.threadGitContext(r.Context(), id)
+	thread, _, gt, cwd, err := s.threadGitContextFor(r, id)
 	if errors.Is(err, db.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		return

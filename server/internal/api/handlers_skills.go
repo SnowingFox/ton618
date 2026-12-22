@@ -33,7 +33,7 @@ func (s *Server) handleListTargetSkills(w http.ResponseWriter, r *http.Request) 
 	if tgtCfg.Kind == protocol.TargetKindCloud {
 		rt, tgtCfg, ok = s.targetRuntimeFor(r, tgtCfg)
 		if !ok {
-			writeSandboxNotRunning(w)
+			writeSandboxNotRunning(w, s.cloudNotReadyReason(r))
 			return
 		}
 	} else if rt, ok = s.resolveNodeRuntime(tgtCfg.NodeID); !ok {

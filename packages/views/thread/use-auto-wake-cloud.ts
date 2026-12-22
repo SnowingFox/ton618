@@ -1,4 +1,5 @@
 import * as React from "react";
+import { toast } from "@ton618/ui";
 import {
   isCloudThreadManuallySlept,
   useAuthMe,
@@ -201,8 +202,23 @@ export function useThreadCloudSandbox(params: {
     sandboxStatus,
   });
 
+  // Wake it (or try the restore again) from the line that says its files are not saved or missing.
+  const wake = useWakeThreadSandbox();
+  const sandboxAction =
+    onCloud && canEdit && sandboxOwnerId && !thread?.archived
+      ? {
+          pending: wake.isPending,
+          onRun: () => {
+            if (!wake.isPending) {
+              wake.mutate({ threadId: sandboxOwnerId, source: "manual" }, { onError: (e) => toast.error(e.message) });
+            }
+          },
+        }
+      : undefined;
+
   return {
     onCloud,
+    sandboxAction,
     sandboxOwnerId,
     idleSandbox,
     cloudConfig: cloudConfigQuery.data,

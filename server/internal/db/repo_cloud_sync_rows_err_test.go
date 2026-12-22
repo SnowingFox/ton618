@@ -68,7 +68,7 @@ func TestActiveCloudSyncSnapshotChecksRowsErrOnAllThreeQueries(t *testing.T) {
 	makeCleanResponses := func() []*fakeCloudSyncRows {
 		return []*fakeCloudSyncRows{
 			{rows: [][]any{{"cloud-sync/archives/folder-1"}}},
-			{rows: [][]any{{"cloud-sync/handoffs/h-1", "cloud-sync/bases/b-1", "cloud-sync/changesets/c-1"}}},
+			{rows: [][]any{{"cloud-sync/handoffs/h-1", "cloud-sync/bases/b-1", "cloud-sync/changesets/c-1", "cloud-sync/workspaces/w-1"}}},
 			{rows: [][]any{{"up-1", "uploading", "cloud-sync/uploads/up-1/final", []byte(`[{"index":0,"blobKey":"cloud-sync/uploads/up-1/part-00000"}]`)}}},
 		}
 	}
@@ -84,6 +84,7 @@ func TestActiveCloudSyncSnapshotChecksRowsErrOnAllThreeQueries(t *testing.T) {
 		"cloud-sync/handoffs/h-1",
 		"cloud-sync/bases/b-1",
 		"cloud-sync/changesets/c-1",
+		"cloud-sync/workspaces/w-1",
 		"cloud-sync/uploads/up-1/final",
 		"cloud-sync/uploads/up-1/part-00000",
 	} {

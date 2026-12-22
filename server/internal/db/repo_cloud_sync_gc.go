@@ -101,22 +101,23 @@ func activeCloudSyncSnapshot(ctx context.Context, q cloudSyncQuerier) (CloudSync
 	}
 
 	rows, err = q.Query(ctx, `
-		SELECT handoff_blob_key, base_blob_key, changeset_blob_key
+		SELECT handoff_blob_key, base_blob_key, changeset_blob_key, workspace_blob_key
 		FROM cloud_thread_sync
-		WHERE handoff_blob_key <> '' OR base_blob_key <> '' OR changeset_blob_key <> ''
+		WHERE handoff_blob_key <> '' OR base_blob_key <> '' OR changeset_blob_key <> '' OR workspace_blob_key <> ''
 	`)
 	if err != nil {
 		return CloudSyncActiveSnapshot{}, fmt.Errorf("query cloud_thread_sync blob keys: %w", err)
 	}
 	for rows.Next() {
-		var h, b, c string
-		if err := rows.Scan(&h, &b, &c); err != nil {
+		var h, b, c, w string
+		if err := rows.Scan(&h, &b, &c, &w); err != nil {
 			rows.Close()
 			return CloudSyncActiveSnapshot{}, fmt.Errorf("scan cloud_thread_sync blob keys: %w", err)
 		}
 		addKey(h)
 		addKey(b)
 		addKey(c)
+		addKey(w)
 	}
 	err = rows.Err()
 	rows.Close()

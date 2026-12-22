@@ -8,6 +8,7 @@ import { MACHINE_STATE_COPY } from "./machine-state";
 
 export type DesktopPhase =
   | "waking"
+  | "restoring"
   | "starting"
   | "connecting"
   | "live"
@@ -27,6 +28,8 @@ export function desktopStatusMeta(phase: DesktopPhase, viewOnly: boolean): Deskt
   switch (phase) {
     case "waking":
       return { label: MACHINE_STATE_COPY.waking, loader: true, dotClass: "bg-muted-foreground-2" };
+    case "restoring":
+      return { label: MACHINE_STATE_COPY.restoring, loader: true, dotClass: "bg-muted-foreground-2" };
     case "starting":
     case "connecting":
       return {
@@ -102,6 +105,9 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
       canRetry: true,
     };
   }
+  if (code === "files_not_restored") {
+    return { title: "Couldn't restore files", detail: raw || undefined, canRetry: true };
+  }
   if (code === "sandbox_not_running" || status === 409) {
     return {
       title: "Machine isn't running",
@@ -114,6 +120,44 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
     detail: raw || "The remote desktop did not answer. Try reconnecting.",
     canRetry: true,
   };
+}
+
+/** The server is still putting the project's files into the machine: ask again (TON-362). */
+export function isFilesRestoringError(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "files_restoring";
+}
+
+/**
+ * Runs start until the project's files are in the machine: the desktop never opens on an empty
+ * folder. The server holds each request for a while, so asking again costs little.
+ */
+export async function startOnceFilesAreThere<T>(
+  start: () => Promise<T>,
+  onRestoring: () => void,
+  cancelled: () => boolean,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await start();
+    } catch (e) {
+      if (!isFilesRestoringError(e) || cancelled()) throw e;
+      onRestoring();
+    }
+  }
+}
+
+/** The one line shown until the desktop is up; null once there is something else to show. */
+export function desktopConnectingLabel(phase: DesktopPhase): string | null {
+  if (phase === "waking") return MACHINE_STATE_COPY.waking;
+  if (phase === "restoring") return MACHINE_STATE_COPY.restoring;
+  return phase === "starting" || phase === "connecting" ? MACHINE_STATE_COPY.connectingDesktop : null;
+}
+
+/** The machine this tab points at is gone (a 409/404 other than a failed restore): wake another. */
+export function isStaleMachineError(err: unknown): boolean {
+  const e = err as { status?: number; code?: string } | null;
+  if (e?.code === "files_not_restored") return false;
+  return e?.status === 409 || e?.status === 404 || e?.code === "sandbox_not_running";
 }
 
 export const DESKTOP_MAX_AUTO_RECONNECTS = 3;

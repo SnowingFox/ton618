@@ -652,6 +652,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := existing.ID
+	s.saveProjectSandboxes(r.Context(), id)
 	// The repository's cloud snapshots go with its last project (TON-212); the delete at the
 	// service is tried now and retried by the reconciler.
 	if err := s.db.DeleteProject(r.Context(), id); err != nil {

@@ -4,9 +4,16 @@ import { DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 /** Shared status copy for interactive cloud machine tabs (Shell + Desktop, UI-REVIEW A8). */
 export const MACHINE_STATE_COPY = {
   waking: "Waking machine",
+  restoring: "Restoring files",
   connectingShell: "Connecting to shell",
   connectingDesktop: "Connecting to desktop",
 } as const;
+
+/** The line for a shell `status` frame: waking, restoring files, or connecting. */
+export function shellStageLabel(stage: string | undefined): string {
+  if (stage === "waking") return MACHINE_STATE_COPY.waking;
+  return stage === "restoring" ? MACHINE_STATE_COPY.restoring : MACHINE_STATE_COPY.connectingShell;
+}
 
 export interface MachineConnectingStateProps {
   /** One calm line: "Waking machine", "Connecting to shell", "Connecting to desktop". */

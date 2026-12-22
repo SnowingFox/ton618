@@ -196,6 +196,9 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 			StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),
 			VCPU: intp(firstPositive(info.VCPU, size.VCPU)), MemoryMB: intp(firstPositive(info.MemoryMB, size.MemoryMB)), DiskMB: intp(firstPositive(info.DiskMB, size.DiskMB)),
 			StartedAt: &now, LastRunningAt: &now, ExpiresAt: timepp(&expires), BumpExecution: true, Attempts: intp(attempt), Unavailable: boolp(false)}
+		if s.filesRestorer() != nil && row.Kind == string(protocol.CloudSandboxKindThread) {
+			patch.FilesState = strp(protocol.CloudFilesRestoring) // nobody works in it before its files are there
+		}
 		data := map[string]any{"attempt": attempt, "started_from": startedFrom, "template": spec.Template, "vcpu": size.VCPU, "memory_mb": size.MemoryMB}
 		if spec.FromSnapshot != "" {
 			data["snapshot_ref"] = spec.FromSnapshot
@@ -286,9 +289,11 @@ func (s *Service) serviceTemplate(e *svcEntry) string {
 	return s.cfg.Template
 }
 
-// timeoutAction is what the provider does at the TTL for a service.
+// timeoutAction is what the provider does at the TTL. ton618 acts first (saving, then ending or
+// pausing); the provider's own timeout only fires when ton618 couldn't, so it must keep the disk
+// wherever the service can pause, whatever the idle action is. The reconciler saves it later.
 func (s *Service) timeoutAction(e *svcEntry) TimeoutAction {
-	if s.cfg.IdleAction == OnTimeoutKill || e.driver == nil || !e.driver.Capabilities().Pause {
+	if e.driver == nil || !e.driver.Capabilities().Pause {
 		return OnTimeoutKill
 	}
 	return OnTimeoutPause

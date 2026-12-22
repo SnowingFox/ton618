@@ -118,6 +118,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		patch.ExpiresAt = timepp(&expires)
 		patch.BumpExecution = true
 		patch.LastRunningAt = &now
+		patch.StateReason = strp("")
 		mode := "restore"
 		if r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause {
 			mode = "reboot"
@@ -190,7 +191,8 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 		return s.markAgent(ctx, st, false)
 	}
 	// With a memory resume the daemon is running and reconnects on its own; give it a moment.
-	if st.Resumed {
+	// After a filesystem-only pause it is gone, so don't wait for it.
+	if st.Resumed && st.Row.PauseMode != "filesystem" {
 		if s.waitAgent(ctx, nodeID, 8*time.Second) {
 			return s.markAgent(ctx, st, false)
 		}

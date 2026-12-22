@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -22,6 +23,8 @@ import (
 type machineShellTarget struct {
 	stubTarget
 	home string
+	// worktrees is where linked worktrees go (default <home>/worktrees).
+	worktrees string
 
 	mu    sync.Mutex
 	execs []target.ExecRequest
@@ -76,7 +79,7 @@ func (m *machineShellTarget) ExecOnce(ctx context.Context, req target.ExecReques
 }
 
 func (m *machineShellTarget) EnsureWorktree(ctx context.Context, repoPath, branch string) (string, error) {
-	return target.NewGitOps(m.ExecOnce, filepath.Join(m.home, "worktrees")).EnsureWorktree(ctx, repoPath, branch)
+	return target.NewGitOps(m.ExecOnce, cmp.Or(m.worktrees, filepath.Join(m.home, "worktrees"))).EnsureWorktree(ctx, repoPath, branch)
 }
 
 func (m *machineShellTarget) count(match func(target.ExecRequest) bool) int {

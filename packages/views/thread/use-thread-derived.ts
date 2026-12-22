@@ -320,7 +320,7 @@ export function useThreadDerived({
     (!turnIsStale &&
       (effectiveStatus === "running" || Boolean(rawActiveTurnId) || serverConfirmsLive));
 
-  const { onCloud, idleSandbox, cloudConfig } = useThreadCloudSandbox({
+  const { onCloud, idleSandbox, sandboxAction, cloudConfig } = useThreadCloudSandbox({
     thread,
     target,
     canEdit: access.canEdit,
@@ -434,6 +434,7 @@ export function useThreadDerived({
     isStreaming,
     onCloud,
     idleSandbox,
+    sandboxAction,
     cloudConfig,
     statusMeta,
     ownUsageTotals,

@@ -181,15 +181,16 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 }
 
 // saveCloudDriveBeforeKill pushes any unsaved files in `/workspace/.drive` to Captain Drive before
-// a policy kill/reclaim, even when the thread has no git checkout.
-func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) {
+// its sandbox ends, even when the thread has no git checkout. It reports whether the Drive has them;
+// when it doesn't (no captain, or the push failed) they are saved with the workspace.
+func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) bool {
 	syncer := c.driveSyncer()
 	if syncer == nil || tgt == nil {
-		return
+		return false
 	}
 	captainID, ok := c.driveCaptainForSync(ctx, thread)
 	if !ok {
-		return
+		return false
 	}
 	root := sandboxWorkspaceRoot(ctx, tgt)
 	if root == "" {
@@ -200,7 +201,9 @@ func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.E
 	defer cancel()
 	if pushed, err := syncer.SyncSandboxPush(syncCtx, tgt, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
 		log.Printf("cloud: thread %s: pre-reclaim drive sync %s: %v", thread.ID, captainID, err)
+		return false
 	} else if pushed > 0 {
 		log.Printf("cloud: thread %s: saved %d Drive artifact(s) to captain %s before sandbox kill", thread.ID, pushed, captainID)
 	}
+	return true
 }

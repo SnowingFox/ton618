@@ -557,40 +557,6 @@ func TestIdleActionKill(t *testing.T) {
 	}
 }
 
-func TestReclaimMissedHeartbeatProviderKillsByDefault(t *testing.T) {
-	e := newEnv(t, nil, "a")
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = e.svc.Hold(context.Background(), st, "trn_1", "trn_1")
-	e.svc.Stop() // the server died: no more heartbeats
-	for _, d := range e.drivers {
-		d.Expire(st.Row.ProviderRef)
-	}
-	time.Sleep(100 * time.Millisecond)
-	for _, d := range e.drivers {
-		if got := d.State(st.Row.ProviderRef); got != "" {
-			t.Fatalf("with onTimeout kill the provider must end the sandbox on its own, got %q", got)
-		}
-	}
-	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
-			if d, ok := e.drivers[row.ID]; ok {
-				return d, nil
-			}
-			return nil, errors.New("not a test service")
-		}},
-		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
-	if err := svc2.LoadServices(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	svc2.Reconcile(context.Background())
-	if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxKilled {
-		t.Fatalf("after restart: %s (events %v)", r.State, eventTypes(e.events(st.Row.ID)))
-	}
-}
-
 func TestAdminOverviewAndServiceCapabilitiesConfig(t *testing.T) {
 	store := openStore(t)
 	ctx := context.Background()

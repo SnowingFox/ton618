@@ -26,7 +26,7 @@ import {
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
-import { paint, summarizeEventData, type Tone } from '../ui/cloud';
+import { endSandboxPrompt, paint, summarizeEventData, type Tone } from '../ui/cloud';
 import {
   formatBytes,
   formatDuration,
@@ -50,6 +50,7 @@ export type CloudCommandOptions = GlobalCliOptions & {
   since?: string | number;
   limit?: number | string;
   yes?: boolean;
+  discard?: boolean;
   minutes?: number | string;
   follow?: boolean;
   level?: string;
@@ -625,15 +626,10 @@ export const runCloudCommand = async (
 
       case 'kill':
       case 'end': {
-        if (!ref?.trim()) throw new SilentError('Usage: ton cloud kill <sbx_id|req_id|TH-n> [--yes]');
+        if (!ref?.trim()) throw new SilentError('Usage: ton cloud kill <sbx_id|req_id|TH-n> [--discard] [--yes]');
         const id = await resolveSandboxRef(client, ref, runtime, options, true);
-        await confirmDestructive(
-          runtime,
-          options,
-          `End sandbox ${id}? Its disk is deleted; the thread and anything pushed stay, and the next message starts a fresh sandbox.`,
-          `end sandbox ${id}`
-        );
-        const s = await client.killCloudSandbox(id);
+        await confirmDestructive(runtime, options, endSandboxPrompt(id, options.discard), `end sandbox ${id}`);
+        const s = await client.killCloudSandbox(id, options.discard);
         if (json) {
           writeJson(runtime, s);
           return 0;
@@ -762,6 +758,7 @@ export const registerCloudCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('-f, --follow', 'Keep printing new log lines until the sandbox ends (logs)')
     .option('--level <level>', 'Lowest log level: debug | info | warn | error (logs)')
     .option('--branch <branch>', 'Branch whose snapshot to show the log of or rebuild (snapshot; default: the default branch)')
+    .option('--discard', 'End it even when its files can\'t be saved, and delete them (kill)')
     .option('-y, --yes', 'Skip the end confirmation (kill; required with --ai)')
     .option('--set <size>', 'Set the workspace default sandbox size: a size id, or default (size; owners and admins)')
     .action((args: string[] | undefined, options: CloudCommandOptions) =>

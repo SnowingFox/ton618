@@ -57,7 +57,7 @@ func writeTargetResolveError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errMachineAsleep):
 		writeMachineAsleep(w)
 	case errors.Is(err, errSandboxNotRunning):
-		writeSandboxNotRunning(w)
+		writeSandboxNotRunning(w, err)
 	case errors.Is(err, errNodeOffline):
 		writeError(w, http.StatusServiceUnavailable, "node_unavailable", err.Error())
 	default:
@@ -556,7 +556,7 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 	}
 
 	ctx := r.Context()
-	thread, tgtCfg, gt, cwd, err := s.threadGitContext(ctx, id)
+	thread, tgtCfg, gt, cwd, err := s.threadGitContextFor(r, id)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")

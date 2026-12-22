@@ -22,7 +22,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
-import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
+import { MACHINE_STATE_COPY, MachineConnectingState, shellStageLabel } from "./machine-state";
 import {
   SHELL_WS_CLOSE_DETACH,
   closeShellSocket,
@@ -416,10 +416,7 @@ export function ShellTab({
       switch (frame.type) {
         case "status":
           setPhase(frame.stage === "waking" ? "waking" : "connecting");
-          setStatusMessage(
-            frame.message ||
-              (frame.stage === "waking" ? MACHINE_STATE_COPY.waking : MACHINE_STATE_COPY.connectingShell),
-          );
+          setStatusMessage(frame.message || shellStageLabel(frame.stage));
           updateTooltip(false);
           break;
         case "ready": {
@@ -681,14 +678,14 @@ export function ShellTab({
             </p>
             {!readOnly && errorCode !== "access_revoked" && (
               <div className="flex items-center gap-2">
-                {!isDevice && (
+                {!isDevice && errorCode !== "files_not_restored" && (
                   <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
                     Wake machine
                   </Button>
                 )}
                 {(isDevice || (sandboxId && errorCode !== "wake_failed")) && (
                   <Button
-                    variant={isDevice ? "outline" : "ghost"}
+                    variant={isDevice || errorCode === "files_not_restored" ? "outline" : "ghost"}
                     size="sm"
                     onClick={() => void handleReconnect()}
                   >

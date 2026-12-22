@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -66,8 +67,19 @@ func (s *Service) Reconcile(ctx context.Context) {
 			}
 			known[r.ServiceID][r.ProviderRef] = true
 		}
-		s.reconcileOne(ctx, r, now)
 	}
+	// A few at a time: a sandbox whose save takes minutes must not hold up the others.
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, reconcileParallel)
+	for _, r := range rows {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			s.reconcileOne(ctx, r, now)
+		}()
+	}
+	wg.Wait()
 	s.killOrphans(ctx, known)
 	s.reconcileSnapshots(ctx, now)
 	s.pruneEventData(ctx, now)
@@ -78,6 +90,8 @@ func (s *Service) Reconcile(ctx context.Context) {
 type EventDataPruner interface {
 	PruneCloudSandboxEventDataBatch(ctx context.Context, before time.Time, limit int) (int64, error)
 }
+
+const reconcileParallel = 4
 
 const (
 	eventPruneEvery          = time.Hour
@@ -208,54 +222,34 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	switch r.State {
 	case protocol.CloudSandboxRunning:
 		busy := r.BusyHolder != "" || s.Busy(r.ID)
-		// Longest continuous run.
-		if s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun {
-			if caps.Pause && s.cfg.IdleAction == OnTimeoutPause {
-				_, _ = s.Pause(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
-			} else {
-				s.saveWorkBeforeKill(ctx, r)
-				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
-			}
+		if r.FilesState == protocol.CloudFilesRestoring && !busy && now.Sub(r.UpdatedAt) > time.Minute && !s.isRestoring(r.ID) {
+			// The turn that was setting it up was cancelled, or the server restarted.
+			s.SetFiles(ctx, r.ID, protocol.CloudFilesFailed, "", "it was interrupted")
+		}
+		reason := ""
+		switch {
+		case s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun:
+			reason = protocol.CloudEndMaxRun // longest continuous run
+		case !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt):
+			// Idle. The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618
+			// acts first, with time to save.
+			reason = protocol.CloudEndIdle
+		default:
 			return
 		}
-		// Idle: providers with a timeout action act on their own; for the others (and as a
-		// backstop when the provider missed it), apply it here.
-		// The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618 acts at
-		// ExpiresAt itself, with time to save work first.
-		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
-			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {
-				// Serialize with Ensure via lockThread so a turn cannot attach and race on the
-				// git working tree while saveWorkBeforeKill runs WIPScript. Back off immediately
-				// if a turn is currently starting on this thread.
-				unlockThread := func() {}
-				if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
-					tryCtx, tryCancel := context.WithTimeout(ctx, 100*time.Millisecond)
-					u, lerr := s.lockThread(tryCtx, r.ThreadID)
-					tryCancel()
-					if lerr != nil {
-						return
-					}
-					unlockThread = u
-				}
-				defer unlockThread()
-				if s.Busy(r.ID) {
-					return
-				}
-				s.saveWorkBeforeKill(ctx, r)
-				// Kill re-checks s.Busy(r.ID) under lockSandboxOp for CloudEndIdle so a turn
-				// starting during saveWorkBeforeKill cannot be killed mid-turn.
-				_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
-			} else {
-				_, _ = s.Pause(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, "idle")
-			}
+		// Serialized with Ensure, so a turn cannot attach and race the save on the checkout. Back
+		// off when one is starting now.
+		unlock, ok := s.tryLockThread(ctx, r.ThreadID)
+		if !ok {
+			return
 		}
+		defer unlock()
+		if reason == protocol.CloudEndIdle && s.Busy(r.ID) {
+			return
+		}
+		s.reclaim(ctx, r, reason)
 	case protocol.CloudSandboxPaused:
-		// Retention: providers with paused retention delete on their own (the Gone branch above
-		// records it); apply it here when the provider has none or the retention is shorter
-		// than its minimum.
-		if r.PausedAt != nil && now.Sub(*r.PausedAt) >= s.cfg.PausedRetention {
-			_, _ = s.Kill(ctx, r.ID, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
-		}
+		s.reconcilePaused(ctx, r, now)
 	}
 }
 

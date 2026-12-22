@@ -23,7 +23,7 @@ Aliases: `sandbox`, `sandboxes`.
 | --- | --- |
 | `ton cloud list [--state running,paused,ended,failed] [--thread TH-n] [--project <p>] [--since 7d]` | Sandboxes, newest first: state, thread, service, size, time ran, cost, request id |
 | `ton cloud show <sbx_id\|req_id\|TH-n>` | One sandbox and its lifecycle timeline, with the request id of every call |
-| `ton cloud kill <sbx_id\|req_id\|TH-n> [--yes]` | End a sandbox now; the thread and anything pushed stay, the next message starts a fresh one |
+| `ton cloud kill <sbx_id\|req_id\|TH-n> [--discard] [--yes]` | Save a sandbox's files and end it now; it is kept, paused, when they can't be saved |
 | `ton cloud extend <sbx_id\|req_id\|TH-n> [--minutes 60]` | Restart a running sandbox's idle timer (1-240 minutes) |
 | `ton cloud logs <sbx_id\|req_id\|TH-n> [-f] [--level warn]` | The sandbox's logs; -f keeps printing until it ends |
 | `ton cloud snapshot [<project>] [--branch <b>]` | A project's snapshots per branch: status, commit, last used, expiry, build log tail |
@@ -43,6 +43,7 @@ Aliases: `sandbox`, `sandboxes`.
 | `-f, --follow` | Keep printing new log lines until the sandbox ends (logs) |
 | `--level <level>` | Lowest log level: debug \| info \| warn \| error (logs) |
 | `--branch <branch>` | Branch whose snapshot to show the log of or rebuild (snapshot; default: the default branch) |
+| `--discard` | End it even when its files can't be saved, and delete them (kill) |
 | `-y, --yes` | Skip the end confirmation (kill; required with --ai) |
 | `--set <size>` | Set the workspace default sandbox size: a size id, or default (size; owners and admins) |
 

@@ -20,7 +20,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 const cloudSyncSweepInterval = time.Hour
@@ -98,33 +97,11 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 	}
 }
 
-// returnCloudThreadToDevice captures the live sandbox's latest change set synchronously before
-// ending the sandbox (skipping duplicate SaveWork in EndThread for sync-managed threads so it
-// never runs against the device's updated Cwd or races with ApplyCloudChangesToDevice), then
-// applies folder changes file-by-file to the destination device.
-func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) {
-	capturedSync := false
-	if s.coordinator != nil && s.cloud != nil && s.db != nil {
-		if live, err := s.db.GetLiveThreadSandbox(ctx, updated.ID); err == nil && live.State == protocol.CloudSandboxRunning {
-			workdir := strings.TrimSpace(before.WorktreePath)
-			if workdir == "" {
-				workdir = strings.TrimSpace(before.Cwd)
-			}
-			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			handled, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
-			cancel()
-			capturedSync = handled
-			if cerr != nil {
-				log.Printf("cloud sync: capture before move off cloud for thread %s: %v", updated.ID, cerr)
-			}
-		}
-	}
-	if capturedSync && s.cloud != nil {
-		go s.cloud.EndThreadNoSave(context.WithoutCancel(ctx), updated.ID, protocol.CloudEndMoved)
-	} else {
-		preMoveCwd := firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd))
-		s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, preMoveCwd)
-	}
+// returnCloudThreadToDevice ends the sandbox of a thread that moved to a device (its files were
+// saved before the move, saveBeforeLeavingCloud), then applies folder changes file-by-file to the
+// destination device.
+func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, updated protocol.Thread) {
+	s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndMoved)
 	if s.coordinator != nil {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, updated.Cwd); err != nil {
@@ -185,6 +162,15 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 		}
 		out.PendingApply = row.Mode == "folder" && row.ChangesetAppliedAt == nil
 	}
+	if !expired && row.WorkspaceBlobKey != "" && s.blobs != nil {
+		if ok, _ := s.blobs.Exists(r.Context(), row.WorkspaceBlobKey); ok {
+			out.HasChanges, out.Downloadable = true, true
+			out.Workspace = toProtocolSummary(row.WorkspaceSummary)
+			if row.WorkspaceAt != nil {
+				out.WorkspaceAt = row.WorkspaceAt.UTC().Format(time.RFC3339)
+			}
+		}
+	}
 	if row.ChangesetApplyResult != nil {
 		out.LastApply = row.ChangesetApplyResult
 	}
@@ -220,7 +206,7 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 		handleDBError(w, err, "no cloud changes available for this thread")
 		return
 	}
-	if row.ChangesetBlobKey == "" || (row.ExpiresAt != nil && !row.ExpiresAt.After(time.Now().UTC())) {
+	if (row.ChangesetBlobKey == "" && row.WorkspaceBlobKey == "") || (row.ExpiresAt != nil && !row.ExpiresAt.After(time.Now().UTC())) {
 		writeError(w, http.StatusNotFound, "not_found", "no cloud changes available for this thread")
 		return
 	}
@@ -261,81 +247,83 @@ func (s *Server) handleDownloadThreadCloudChanges(w http.ResponseWriter, r *http
 	}
 
 	limits := cloudsync.Policy()
-	switch row.Mode {
-	case "folder":
-		if row.BaseBlobKey == "" {
-			writeError(w, http.StatusNotFound, "not_found", "baseline folder archive is no longer available")
-			return
+	var closers []io.Closer
+	defer func() {
+		for _, c := range closers {
+			_ = c.Close()
 		}
-		origRC, err := s.blobs.Get(r.Context(), row.BaseBlobKey)
+	}()
+	// open streams a stored archive; ok = false after it wrote the error. No key = no archive.
+	open := func(key, what string) (rc io.Reader, ok bool) {
+		if key == "" {
+			return nil, true
+		}
+		f, err := s.blobs.Get(r.Context(), key)
+		if errors.Is(err, blobstore.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", what+" not found")
+			return nil, false
+		}
 		if err != nil {
-			if errors.Is(err, blobstore.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "not_found", "baseline folder archive not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read baseline archive")
-			return
+			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read "+what)
+			return nil, false
 		}
-		defer origRC.Close()
-		chgRC, err := s.blobs.Get(r.Context(), row.ChangesetBlobKey)
-		if err != nil {
-			if errors.Is(err, blobstore.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "not_found", "cloud changes not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read cloud changes")
-			return
-		}
-		defer chgRC.Close()
-
-		if format == "patch" {
-			serveSpooled("text/x-diff; charset=utf-8", "patch", "patch_failed", "failed to build patch", func(dst *os.File) error {
-				return cloudsync.Patch(dst, origRC, chgRC, limits)
-			})
-			return
-		}
-		serveSpooled("application/zip", "zip", "zip_failed", "failed to build changes archive", func(dst *os.File) error {
-			return cloudsync.Zip(dst, origRC, chgRC, limits)
-		})
-		return
-
-	case "git_overlay":
-		// ChangesetBlobKey stores the self-contained unified diff captured from the sandbox.
-		rc, err := s.blobs.Get(r.Context(), row.ChangesetBlobKey)
-		if err != nil {
-			if errors.Is(err, blobstore.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "not_found", "cloud changes not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "blob_read_failed", "failed to read cloud changes")
-			return
-		}
-		defer rc.Close()
-		if format == "patch" {
-			serveSpooled("text/x-diff; charset=utf-8", "patch", "blob_read_failed", "failed to read patch", func(dst *os.File) error {
-				_, copyErr := io.Copy(dst, io.LimitReader(rc, limits.WireLimit()))
-				return copyErr
-			})
-			return
-		}
-		serveSpooled("application/zip", "zip", "zip_failed", "failed to create zip", func(dst *os.File) error {
-			zw := zip.NewWriter(dst)
-			f, err := zw.Create("changes.patch")
-			if err != nil {
-				_ = zw.Close()
-				return err
-			}
-			if _, err := io.Copy(f, io.LimitReader(rc, limits.WireLimit())); err != nil {
-				_ = zw.Close()
-				return err
-			}
-			return zw.Close()
-		})
-		return
-
-	default:
-		writeError(w, http.StatusNotFound, "not_found", "no cloud changes available for this thread")
+		closers = append(closers, f)
+		return f, true
 	}
+	folder := row.Mode == "folder" && row.ChangesetBlobKey != ""
+	if folder && row.BaseBlobKey == "" {
+		writeError(w, http.StatusNotFound, "not_found", "baseline folder archive is no longer available")
+		return
+	}
+	var base io.Reader
+	if folder {
+		if base, ok = open(row.BaseBlobKey, "baseline folder archive"); !ok {
+			return
+		}
+	}
+	// A folder's change set, or the self-contained diff of a thread that carried git work.
+	changes, ok := open(row.ChangesetBlobKey, "cloud changes")
+	if !ok {
+		return
+	}
+	// Files saved from the sandbox outside the project (TON-362).
+	workspace, ok := open(row.WorkspaceBlobKey, "saved files")
+	if !ok {
+		return
+	}
+	if format == "patch" {
+		serveSpooled("text/x-diff; charset=utf-8", "patch", "patch_failed", "failed to build patch", func(dst *os.File) error {
+			switch {
+			case folder:
+				if err := cloudsync.Patch(dst, base, changes, limits); err != nil {
+					return err
+				}
+			case changes != nil:
+				if _, err := io.Copy(dst, io.LimitReader(changes, limits.WireLimit())); err != nil {
+					return err
+				}
+			}
+			if workspace == nil {
+				return nil
+			}
+			return cloudsync.WorkspacePatch(dst, workspace, limits)
+		})
+		return
+	}
+	serveSpooled("application/zip", "zip", "zip_failed", "failed to build changes archive", func(dst *os.File) error {
+		if folder || changes == nil {
+			return cloudsync.ZipAll(dst, base, changes, workspace, limits)
+		}
+		zw := zip.NewWriter(dst)
+		f, err := zw.Create("changes.patch")
+		if err == nil {
+			_, err = io.Copy(f, io.LimitReader(changes, limits.WireLimit()))
+		}
+		if err == nil {
+			err = cloudsync.ZipWorkspace(zw, workspace, limits)
+		}
+		return errors.Join(err, zw.Close())
+	})
 }
 
 // POST /api/threads/{id}/cloud-changes/apply

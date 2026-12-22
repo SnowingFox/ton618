@@ -7,7 +7,7 @@
 # Inspect shrinkable entries: bun run check:file-size -- --update
 # Apply shrinks to baseline:  bun run check:file-size -- --update --write
 apps/cli/src/commands/automations.ts 605
-apps/cli/src/commands/cloud.ts 690
+apps/cli/src/commands/cloud.ts 687
 apps/cli/src/commands/devices.ts 612
 apps/cli/src/commands/flows.ts 633
 apps/cli/src/commands/machines.ts 603
@@ -29,7 +29,7 @@ packages/views/admin/billing-page.tsx 758
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979
 packages/views/automations/automations-page.tsx 669
-packages/views/cloud/cloud-model.ts 667
+packages/views/cloud/cloud-model.ts 662
 packages/views/cloud/cloud-sandbox-detail.tsx 717
 packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
@@ -40,20 +40,20 @@ packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 814
 packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
-packages/views/thread/cloud-footer.tsx 662
+packages/views/thread/cloud-footer.tsx 631
 packages/views/thread/question-tray.tsx 763
 packages/views/thread/transcript-list.tsx 735
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947
 packages/views/workspace-panel/bot-overview.tsx 924
-packages/views/workspace-panel/desktop-tab.tsx 666
+packages/views/workspace-panel/desktop-tab.tsx 662
 packages/views/workspace-panel/files-tab.tsx 637
 packages/views/workspace-panel/flow-runs.tsx 908
 packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 709
 packages/views/workspace-panel/issue-primitives.tsx 836
-packages/views/workspace-panel/shell-tab.tsx 727
+packages/views/workspace-panel/shell-tab.tsx 724
 packages/views/workspace-panel/workspace-panel-store.ts 827
 packages/views/workspace-panel/workspace-panel.tsx 632
 server/cmd/ton618-daemon/pair.go 607
@@ -61,9 +61,9 @@ server/internal/api/auth_middleware.go 653
 server/internal/api/handlers_attachments.go 827
 server/internal/api/handlers_auth_providers.go 691
 server/internal/api/handlers_automations.go 956
-server/internal/api/handlers_captains.go 886
-server/internal/api/handlers_cloud.go 847
-server/internal/api/handlers_cloud_shell.go 736
+server/internal/api/handlers_captains.go 852
+server/internal/api/handlers_cloud.go 846
+server/internal/api/handlers_cloud_shell.go 735
 server/internal/api/handlers_drive.go 775
 server/internal/api/handlers_git.go 673
 server/internal/api/handlers_github_auth.go 830
@@ -76,7 +76,6 @@ server/internal/auth/service.go 868
 server/internal/automations/service.go 949
 server/internal/blobstore/migrate.go 694
 server/internal/blobstore/s3.go 798
-server/internal/cloudsync/upload.go 623
 server/internal/config/config.go 716
 server/internal/connectors/lark.go 677
 server/internal/connectors/manager.go 746
@@ -97,11 +96,11 @@ server/internal/node/daemon_client.go 954
 server/internal/sandbox/providers/e2b/envd.go 769
 server/internal/sandbox/providers/fake/fake.go 681
 server/internal/sandbox/providers/fake/vnc.go 756
-server/internal/sandbox/service_test.go 1393
+server/internal/sandbox/service_test.go 1360
 server/internal/target/target.go 604
 server/internal/telemetry/query.go 911
 server/internal/turn/bot_wake.go 808
-server/internal/turn/checkout_status.go 754
-server/internal/turn/cloud_sync.go 890
+server/internal/turn/checkout_status.go 652
+server/internal/turn/cloud_sync.go 820
 server/internal/turn/continuity.go 997
 server/internal/turn/coordinator_test.go 1565

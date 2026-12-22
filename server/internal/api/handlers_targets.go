@@ -532,7 +532,7 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
 	if !ok {
 		if tgtCfg.Kind == protocol.TargetKindCloud {
-			writeSandboxNotRunning(w)
+			writeSandboxNotRunning(w, s.cloudNotReadyReason(r))
 			return
 		}
 		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
@@ -628,7 +628,7 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
 	if !ok {
 		if tgtCfg.Kind == protocol.TargetKindCloud {
-			writeSandboxNotRunning(w)
+			writeSandboxNotRunning(w, s.cloudNotReadyReason(r))
 			return
 		}
 		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {

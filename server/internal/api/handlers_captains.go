@@ -691,6 +691,9 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		existing.IsCaptain = false
 	}
 
+	if !s.saveBeforeLeavingCloud(w, r, before, existing) {
+		return
+	}
 	updated, err := s.db.UpdateThread(ctx, existing)
 	if err != nil {
 		handleDBError(w, err, "captain not found")
@@ -707,7 +710,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
 		updated.BotHome = ""
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
-			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd)))
+			s.endCloudSandbox(ctx, updated.ID, protocol.CloudEndMoved)
 		}
 		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
 			log.Printf("captain %s: sync side thread runtime: %v", updated.ID, err)

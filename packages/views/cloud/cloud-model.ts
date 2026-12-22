@@ -7,6 +7,7 @@ import type {
   CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
+import { cloudFilesRow, notSavedError } from "./cloud-files-model";
 
 /**
  * Pure view model for Cloud (TON-204): sandbox state chips, live run time, cost, the lifecycle
@@ -24,11 +25,12 @@ export const CLOUD_STATES = {
   idle: { tone: "idle", label: "Idle" },
   sleeping: { tone: "sleeping", label: "Sleeping" },
   waking: { tone: "waking", label: "Waking" },
+  restoring: { tone: "waking", label: "Restoring files" },
 } as const;
 export type CloudStateMeta = (typeof CLOUD_STATES)[keyof typeof CLOUD_STATES];
 
 export function cloudStateMeta(
-  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable"> | null,
+  sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable" | "filesState"> | null,
   stage?: SandboxStatusStage,
 ): CloudStateMeta {
   // The active turn's stage can arrive before the new sandbox (including a service failover).
@@ -36,6 +38,7 @@ export function cloudStateMeta(
   if (stage && stage !== "failed") return CLOUD_STATES.waking;
   if (!sandbox || sandbox.unavailable) return CLOUD_STATES.sleeping;
   if (sandbox.display === "starting") return CLOUD_STATES.waking;
+  if (sandbox.display === "running" && sandbox.filesState === "restoring") return CLOUD_STATES.restoring;
   if (sandbox.display === "running") return sandbox.busy ? CLOUD_STATES.running : CLOUD_STATES.idle;
   return CLOUD_STATES.sleeping;
 }
@@ -424,7 +427,7 @@ export function cloudTimeline(
         const mode = dataString(d, "pause_mode", "pauseMode");
         const ran = secs(dataNumber(d, "run_ms", "runMs"));
         detail = join(
-          e.reason === "idle" ? "idle" : e.actorKind === "user" ? byYou : e.reason ? humanize(e.reason) : undefined,
+          e.reason === "not_saved" ? "files not saved" : e.reason === "idle" ? "idle" : e.actorKind === "user" ? byYou : e.reason ? humanize(e.reason) : undefined,
           mode === "full" ? "memory kept" : mode === "filesystem" ? "files kept" : undefined,
           ran ? `ran ${ran}` : undefined,
         );
@@ -535,27 +538,17 @@ export function cloudTimeline(
         detail = bytes ? formatBytes(bytes) : undefined;
         break;
       }
-      case "wip_pushed":
-      case "work_saved": {
-        const branch = dataString(d, "branch");
-        const commit = dataString(d, "commit");
-        label = "Saved work";
-        detail = join(branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit);
-        break;
-      }
-      case "wip_failed":
-        label = "Couldn't save work";
-        detail = join(dataString(d, "branch"), dataString(d, "error"));
-        tone = "error";
-        break;
       case "snapshot_failed":
         label = "Snapshot failed";
         detail = dataString(d, "error");
         tone = "error";
         break;
-      default:
-        label = humanize(e.type);
-        tone = "muted";
+      default: {
+        const files = cloudFilesRow(e.type, d, byYou);
+        label = files?.label ?? humanize(e.type);
+        detail = files?.detail;
+        tone = files?.tone ?? "muted";
+      }
     }
 
     const day = new Date(Date.parse(e.at)).toDateString();
@@ -805,6 +798,8 @@ export function cloudDailyPoints(
 export function runtimeSwitchError(err: unknown): { quiet: boolean; message: string } {
   const e = err as { status?: number; code?: string; message?: string } | null;
   const code = e?.code ?? "";
+  const notSaved = notSavedError(err);
+  if (notSaved) return { quiet: true, message: notSaved }; // the thread stayed in the cloud (TON-362)
   if (e?.status === 409 || code === "thread_running" || code === "turn_already_active") {
     return { quiet: true, message: "Wait for the current turn to finish, then switch." };
   }

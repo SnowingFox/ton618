@@ -207,6 +207,11 @@ export function applyMachineOrCloudWorkspaceEvent(
           prev ? { ...prev, sandbox: sb } : prev,
         );
         if (sb.threadId) {
+          // A save stores files the thread can download (TON-362).
+          const saved = queryClient.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId))?.savedAt;
+          if (sb.savedAt && sb.savedAt !== saved) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadChanges(sb.threadId) });
+          }
           // The thread's live sandbox follows the newest one (a new sandbox after an idle kill
           // replaces the ended one without a reload, TON-209). A late event about an older
           // sandbox never overwrites a newer one; its end clears only itself.

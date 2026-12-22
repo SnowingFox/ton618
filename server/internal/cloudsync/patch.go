@@ -128,9 +128,25 @@ func Patch(w io.Writer, original, changes io.Reader, l Limits) error {
 	return nil
 }
 
-// ZipStream writes a downloadable ZIP (changed files under files/, deleted.txt, changes.patch)
+func zipEntry(zw *zip.Writer, prefix string) func(entry, io.Reader) error {
+	return func(e entry, r io.Reader) error {
+		if r == nil {
+			return nil
+		}
+		h := &zip.FileHeader{Name: prefix + e.Path, Method: zip.Deflate}
+		h.SetMode(mode(e))
+		f, err := zw.CreateHeader(h)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(f, r)
+		return err
+	}
+}
+
+// zipChanges adds a change set to zw (changed files under files/, deleted.txt, changes.patch)
 // without holding the input archives in memory.
-func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
+func zipChanges(zw *zip.Writer, original, changes io.Reader, l Limits) error {
 	l = l.Normalized()
 	origRS, closeOrig, err := spoolToSeeker(original, l.WireLimit()+maxManifest)
 	if err != nil {
@@ -147,21 +163,14 @@ func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
 	if err != nil {
 		return err
 	}
-	zw := zip.NewWriter(w)
 	var deleted bytes.Buffer
+	add := zipEntry(zw, "files/")
 	_, err = unpack(chgRS, l, true, base, func(e entry, r io.Reader) error {
 		if r == nil {
 			fmt.Fprintln(&deleted, e.Path)
 			return nil
 		}
-		h := &zip.FileHeader{Name: "files/" + e.Path, Method: zip.Deflate}
-		h.SetMode(mode(e))
-		f, err := zw.CreateHeader(h)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(f, r)
-		return err
+		return add(e, r)
 	})
 	if err != nil {
 		return err
@@ -210,7 +219,7 @@ func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
 			cleanupPatch()
 		}
 	}
-	return zw.Close()
+	return nil
 }
 
 func looksBinary(b []byte) bool {

@@ -70,6 +70,18 @@ type CloudSandboxRow struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 
+	// TON-362: were the project's files restored here, did anybody use it, how did the last
+	// save go. See protocol.CloudFiles* and protocol.CloudSave*.
+	FilesState   string
+	FilesError   string
+	CheckoutPath string // the project's directory in the sandbox ("" = no project files)
+	UsedAt       *time.Time
+	SaveState    string
+	SaveError    string
+	SavedAt      *time.Time
+	SaveFailedAt *time.Time // first failure since the last good save
+	SaveAttempts int
+
 	// Joined, read-only.
 	ThreadCode  string
 	ThreadTitle string
@@ -86,6 +98,7 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.node_id, s.agent_connected_at, s.requested_at, s.started_at, s.last_running_at, s.last_active_at, s.expires_at,
 	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
 	s.created_at, s.updated_at,
+	s.files_state, s.files_error, s.checkout_path, s.used_at, s.save_state, s.save_error, s.saved_at, s.save_failed_at, s.save_attempts,
 	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
 	COALESCE(w.name, '')`
 
@@ -111,6 +124,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
 		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
 		&s.CreatedAt, &s.UpdatedAt,
+		&s.FilesState, &s.FilesError, &s.CheckoutPath, &s.UsedAt, &s.SaveState, &s.SaveError, &s.SavedAt, &s.SaveFailedAt, &s.SaveAttempts,
 		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
@@ -210,6 +224,15 @@ type CloudSandboxPatch struct {
 	EndedAt          *time.Time
 	EndReason        *string
 	Error            *string
+	FilesState       *string
+	FilesError       *string
+	CheckoutPath     *string
+	UsedAt           *time.Time
+	SaveState        *string
+	SaveError        *string
+	SavedAt          *time.Time
+	SaveFailedAt     **time.Time
+	SaveAttempts     *int
 }
 
 // TransitionCloudSandbox moves a sandbox from its current state (checked against
@@ -270,6 +293,17 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 	str("node_id", patch.NodeID)
 	str("end_reason", patch.EndReason)
 	str("error", patch.Error)
+	str("files_state", patch.FilesState)
+	str("files_error", patch.FilesError)
+	str("checkout_path", patch.CheckoutPath)
+	str("save_state", patch.SaveState)
+	str("save_error", patch.SaveError)
+	if patch.SaveAttempts != nil {
+		add("save_attempts", *patch.SaveAttempts)
+	}
+	if patch.SaveFailedAt != nil {
+		add("save_failed_at", *patch.SaveFailedAt)
+	}
 	if patch.AccessToken != nil {
 		enc, plain, err := d.sealString(*patch.AccessToken, cloudSandboxAAD(id))
 		if err != nil {
@@ -310,6 +344,8 @@ func (d *DB) TransitionCloudSandbox(ctx context.Context, id string, expectVersio
 	tm("last_running_at", patch.LastRunningAt)
 	tm("last_active_at", patch.LastActiveAt)
 	tm("ended_at", patch.EndedAt)
+	tm("used_at", patch.UsedAt)
+	tm("saved_at", patch.SavedAt)
 	if patch.ExpiresAt != nil {
 		add("expires_at", *patch.ExpiresAt)
 	}

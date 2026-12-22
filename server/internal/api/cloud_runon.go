@@ -57,24 +57,36 @@ func (s *Server) turnMayUseCloud(ctx context.Context, p auth.Principal) bool {
 
 // endCloudSandbox ends a thread's live sandbox (it moved to a device, was archived or deleted).
 func (s *Server) endCloudSandbox(ctx context.Context, threadID, reason string) {
-	s.endCloudSandboxWithCwd(ctx, threadID, reason, "")
-}
-
-// endCloudSandboxWithCwd ends a thread's live sandbox, carrying a pre-move sandbox checkout hint
-// so pre-kill WIP commit/push can still run after UpdateThread cleared Cwd/WorktreePath.
-func (s *Server) endCloudSandboxWithCwd(ctx context.Context, threadID, reason, checkoutHint string) {
 	if s.cloud == nil {
 		return
 	}
-	endCtx := sandbox.WithCheckoutHint(context.WithoutCancel(ctx), checkoutHint)
-	// In the background: a moved or archived thread's work is saved (commit + push) first, and
-	// the request that ended it doesn't wait on that.
-	go s.cloud.EndThread(endCtx, threadID, reason)
+	// In the background: an archived thread's work is saved first, and the request that ended it
+	// doesn't wait on that. A sandbox that can't be saved is kept, paused, and the thread says so.
+	go s.cloud.EndThread(context.WithoutCancel(ctx), threadID, reason)
 }
 
 // errSandboxNotRunning: a cloud thread's sandbox is paused, ended or not started; target routes
 // answer without resuming it (a message resumes or starts one).
 var errSandboxNotRunning = errors.New("this thread's cloud sandbox is not running; send a message to start it")
+
+// cloudNotReady is errSandboxNotRunning for a running sandbox whose files are still being restored,
+// or couldn't be: browsing it would show an empty folder as if it were the project.
+type cloudNotReady struct{ msg string }
+
+func (e cloudNotReady) Error() string        { return e.msg }
+func (e cloudNotReady) Is(target error) bool { return target == errSandboxNotRunning }
+
+func cloudReady(row db.CloudSandboxRow) error {
+	switch {
+	case row.State != protocol.CloudSandboxRunning:
+		return errSandboxNotRunning
+	case row.FilesState == protocol.CloudFilesRestoring:
+		return cloudNotReady{"Restoring files. Try again in a moment."}
+	case row.FilesState == protocol.CloudFilesFailed:
+		return cloudNotReady{(&sandbox.FilesError{Reason: row.FilesError}).Error()}
+	}
+	return nil
+}
 
 // cloudExecTarget resolves a cloud thread's live, running sandbox to its agent's target.
 func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionTarget, threadID string) (protocol.ExecutionTarget, target.ExecutionTarget, error) {
@@ -82,8 +94,11 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 		return tgtCfg, nil, errSandboxNotRunning
 	}
 	row, err := s.db.GetLiveThreadSandbox(ctx, threadID)
-	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+	if err != nil || row.WorkspaceID != tgtCfg.WorkspaceID {
 		return tgtCfg, nil, errSandboxNotRunning
+	}
+	if err := cloudReady(row); err != nil {
+		return tgtCfg, nil, err
 	}
 	nodeID := sandbox.NodeIDFor(row.ID)
 	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
@@ -122,8 +137,21 @@ func (s *Server) execTargetForThread(ctx context.Context, t protocol.Thread) (pr
 	return s.execTargetFor(ctx, t.TargetID)
 }
 
-func writeSandboxNotRunning(w http.ResponseWriter) {
-	writeError(w, http.StatusConflict, "sandbox_not_running", errSandboxNotRunning.Error())
+func writeSandboxNotRunning(w http.ResponseWriter, err error) {
+	if err == nil {
+		err = errSandboxNotRunning
+	}
+	writeError(w, http.StatusConflict, "sandbox_not_running", err.Error())
+}
+
+// cloudNotReadyReason says why targetRuntimeFor found no sandbox for a cloud target request.
+func (s *Server) cloudNotReadyReason(r *http.Request) error {
+	if id := cloudThreadOf(s.withCloudThread(r)); id != "" {
+		if row, err := s.db.GetLiveThreadSandbox(r.Context(), id); err == nil {
+			return cloudReady(row)
+		}
+	}
+	return errSandboxNotRunning
 }
 
 // cloudThreadKey carries the thread a target route on the cloud target is for (?threadId=).
@@ -164,6 +192,7 @@ func (s *Server) withCloudThread(r *http.Request) context.Context {
 				}
 				ownerID = parent.ID
 			}
+			s.noteCloudUse(r, ownerID)
 			return context.WithValue(ctx, cloudThreadKey{}, ownerID)
 		}
 		return ctx
@@ -189,6 +218,7 @@ func (s *Server) withCloudThread(r *http.Request) context.Context {
 	}
 	for _, th := range threads {
 		if allowed(th) {
+			s.noteCloudUse(r, th.ID)
 			return context.WithValue(ctx, cloudThreadKey{}, th.ID)
 		}
 	}
@@ -352,7 +382,7 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 		return nil, tgtCfg, false
 	}
 	row, err := s.db.GetLiveThreadSandbox(r.Context(), threadID)
-	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+	if err != nil || cloudReady(row) != nil || row.WorkspaceID != tgtCfg.WorkspaceID {
 		return nil, tgtCfg, false
 	}
 	nodeID := sandbox.NodeIDFor(row.ID)

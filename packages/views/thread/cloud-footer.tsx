@@ -13,7 +13,6 @@ import {
   Pause,
   Play,
   Server,
-  Square,
   TimerReset,
 } from "lucide-react";
 import {
@@ -21,7 +20,6 @@ import {
   useApi,
   useCloudConfig,
   useExtendCloudSandbox,
-  useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
   useProjects,
@@ -57,6 +55,7 @@ import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudState
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
 import { useNavigation } from "../navigation";
+import { EndSandboxItem } from "./cloud-end-sandbox-item";
 import { useThreadReadOnly } from "./thread-read-only";
 
 /** The footer and its popover share one status. Details live in Cloud history. */
@@ -336,8 +335,6 @@ function CloudOwnerMenu({
   const pause = usePauseCloudSandbox();
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
-  const kill = useKillCloudSandbox();
-  const [confirmEnd, setConfirmEnd] = React.useState(false);
   const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
     !readOnly &&
@@ -364,11 +361,7 @@ function CloudOwnerMenu({
     }
   };
   return (
-    <DropdownMenu
-      onOpenChange={(o) => {
-        if (!o) setConfirmEnd(false);
-      }}
-    >
+    <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Pressable
@@ -436,31 +429,7 @@ function CloudOwnerMenu({
           </DropdownMenuItem>
         )}
         {(running || paused) && <DropdownMenuSeparator />}
-        {canManage && sandbox && (confirmEnd ? (
-          <DropdownMenuItem
-            closeOnClick
-            disabled={kill.isPending}
-            onClick={() => kill.mutate({ id: sandbox.id }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr })}
-            className="text-destructive data-[highlighted]:text-destructive"
-          >
-            <Square className="size-3.5" />
-            <span className="flex-1">Confirm: end sandbox</span>
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            closeOnClick={false}
-            onClick={() => setConfirmEnd(true)}
-            className="text-destructive data-[highlighted]:text-destructive"
-          >
-            <Square className="size-3.5" />
-            <span className="flex-1">End sandbox</span>
-          </DropdownMenuItem>
-        ))}
-        {canManage && confirmEnd && (
-          <p className="px-2 pt-0.5 pb-1.5 text-micro text-muted-foreground-2">
-            Its disk is deleted; pushed work is safe. The next message starts a fresh sandbox.
-          </p>
-        )}
+        {canManage && sandbox && <EndSandboxItem key={sandbox.id} sandboxId={sandbox.id} onError={onErr} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -516,7 +485,7 @@ function MoveToDeviceView({
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
         {isFolderProject
           ? "The next message runs on the device. Cloud changes apply back to your folder (conflicts are saved as .cloud files), then the sandbox ends."
-          : "The next message runs on the device. Uncommitted work is saved before the sandbox ends."}
+          : "The next message runs on the device. The sandbox's files are saved before it ends."}
       </p>
       <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5">
         {targetsQuery.isLoading ? (

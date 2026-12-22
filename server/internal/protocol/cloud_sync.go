@@ -40,6 +40,10 @@ type ThreadCloudChanges struct {
 	Summary               *CloudSyncSummary `json:"summary,omitempty"`
 	LastApply             *CloudApplyResult `json:"lastApply,omitempty"`
 	ExpiresAt             string            `json:"expiresAt,omitempty"`
+	// Files saved from the sandbox's workspace outside the project (TON-362); part of the same
+	// download, under workspace/ in the ZIP.
+	Workspace   *CloudSyncSummary `json:"workspace,omitempty"`
+	WorkspaceAt string            `json:"workspaceAt,omitempty"`
 }
 
 // CloudFolderCopyInfo is returned by GET /api/projects/{id}/cloud-folder-copy.

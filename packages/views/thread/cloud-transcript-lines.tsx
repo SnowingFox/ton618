@@ -3,6 +3,7 @@ import type { CloudSandbox, TurnRecord } from "@ton618/core";
 import { Pressable, DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
+import { formatKeptUntil } from "../cloud/cloud-files-model";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
 import { SetupErrorLine } from "./setup-environment-block";
@@ -142,20 +143,86 @@ function QuietAction({ onClick, children }: { onClick: () => void; children: Rea
 
 /**
  * The quiet line under the last turn once the thread's sandbox is idle:
- * "◐ Sandbox paused · resumes on next message", or after it ended
- * "○ Sandbox ended after 7 days idle · next message starts a fresh one".
+ * "◐ Sandbox paused · kept until Dec 29, 14:02 · resumes on next message", or after it ended
+ * "○ Sandbox ended · the next message starts a fresh one with your saved files".
+ *
+ * Files that could not be saved, or not be restored, are an error line instead (TON-362): what
+ * happened, why, and how to get them back.
  */
 export function SandboxIdleLine({
   sandbox,
   retentionSeconds,
   className,
+  action,
 }: {
-  sandbox: Pick<CloudSandbox, "display" | "state" | "endReason" | "unavailable"> | null;
+  sandbox: Pick<
+    CloudSandbox,
+    | "display"
+    | "state"
+    | "endReason"
+    | "unavailable"
+    | "unsaved"
+    | "saveState"
+    | "saveError"
+    | "keptUntil"
+    | "expiresAt"
+    | "filesState"
+    | "filesError"
+  > | null;
   /** The ended-by-retention wording uses the configured retention ("7 days"). */
   retentionSeconds?: number;
   className?: string;
+  /** Wake (files not saved) or Try again (files not restored). */
+  action?: { onRun: () => void; pending?: boolean };
 }): React.JSX.Element | null {
   if (!sandbox) return null;
+  const until = sandbox.display === "paused" ? formatKeptUntil(sandbox.expiresAt) : "";
+  const run = action && (
+    <QuietAction onClick={action.onRun}>
+      {action.pending ? "Waking…" : sandbox.filesState === "failed" ? "Try again" : "Wake it to get them"}
+    </QuietAction>
+  );
+  // Opening the thread wakes a paused sandbox: the notice stays until its files are saved.
+  const awake = sandbox.display === "running" && sandbox.saveState === "failed";
+  if (awake || (sandbox.unsaved && sandbox.display !== "failed")) {
+    const kept = awake || sandbox.display === "paused";
+    const keptUntil = formatKeptUntil(sandbox.keptUntil) || until;
+    return (
+      <div data-slot="sandbox-not-saved" data-kept={kept ? "true" : "false"} className={className}>
+        <SetupErrorLine
+          title={
+            kept
+              ? "Files in the sandbox aren't saved"
+              : sandbox.saveState === "failed"
+                ? "Files in the ended sandbox were not saved"
+                : "The sandbox ended before its last changes were saved"
+          }
+          reason={shortReason(sandbox.saveError)}
+          fullMessage={sandbox.saveError}
+          action={kept && !awake ? run : undefined}
+        />
+        {kept && keptUntil && (
+          <p className="pl-3 text-[13px] leading-[18px] text-muted-foreground-2">
+            {awake
+              ? `They are in the running sandbox, which keeps them until ${keptUntil}. Copy them out in its shell, or ask for them in a message.`
+              : `The sandbox is paused and keeps them until ${keptUntil}. The next message, or opening its shell, brings them back.`}
+          </p>
+        )}
+      </div>
+    );
+  }
+  if (sandbox.display === "running" && sandbox.filesState === "failed") {
+    return (
+      <div data-slot="sandbox-not-restored" className={className}>
+        <SetupErrorLine
+          title="Couldn't restore files in the sandbox"
+          reason={/^couldn't restore files$/i.test(sandbox.filesError ?? "") ? undefined : shortReason(sandbox.filesError)}
+          fullMessage={sandbox.filesError}
+          action={run}
+        />
+      </div>
+    );
+  }
   let mark: "paused" | "ended" | null = null;
   let text = "";
   let hint = "";
@@ -166,17 +233,17 @@ export function SandboxIdleLine({
   } else if (sandbox.display === "paused") {
     mark = "paused";
     text = "Sandbox paused";
-    hint = "resumes on next message";
+    hint = until ? `kept until ${until} · resumes on next message` : "resumes on next message";
   } else if (sandbox.state === "killed") {
-    // Sandboxes are disposable (E2B default: kill at the idle timeout); the next message starts
-    // a fresh one from the snapshot and gets the work back through injection.
+    // Sandboxes are disposable; the next message starts a fresh one and gets the work back through
+    // injection.
     mark = "ended";
     const retention = formatRetention(retentionSeconds);
     text =
       sandbox.endReason === "retention"
         ? `Sandbox ended after ${retention || "its retention"} paused`
         : "Sandbox ended";
-    hint = "the next message starts a fresh one from the snapshot";
+    hint = "the next message starts a fresh one with your saved files";
   }
   if (!mark) return null;
   return (

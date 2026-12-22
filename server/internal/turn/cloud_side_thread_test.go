@@ -550,8 +550,8 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 		t.Fatalf("cross-workspace side thread: err=%v, want ErrParentThreadUnavailable", err)
 	}
 
-	// Pre-kill WIP save defense-in-depth: even if a legacy sandbox row were keyed to a side thread,
-	// cloudWorkSaver refuses with ErrProtectedBranch and never runs a WIP commit/push.
+	// Defense in depth: even if a legacy sandbox row were keyed to a side thread, ending it never
+	// runs a WIP commit/push.
 	legacySideSt, err := e.svc.Ensure(ctx, sandbox.StartRequest{
 		WorkspaceID: e.wsID, OwnerUserID: "u1", ThreadID: "th-side", Kind: protocol.CloudSandboxKindThread,
 	})
@@ -572,16 +572,12 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListCloudSandboxEvents: %v", err)
 	}
-	sawRefused := false
 	for _, ev := range events {
-		if ev.Type == protocol.CloudEventWIPPushed {
-			t.Fatalf("side thread must never emit wip_pushed: %+v", ev)
-		}
-		if ev.Type == protocol.CloudEventWIPFailed {
-			sawRefused = true
+		if ev.Type == protocol.CloudEventWIPPushed || ev.Type == protocol.CloudEventWIPFailed {
+			t.Fatalf("side thread must never save work: %+v", ev)
 		}
 	}
-	if !sawRefused {
-		t.Fatalf("expected wip_failed (protected branch refusal) event for legacy side sandbox, got %+v", events)
+	if got, _ := e.pg.GetCloudSandbox(ctx, legacySideSt.Row.ID); got.State != protocol.CloudSandboxKilled {
+		t.Fatalf("legacy side sandbox state = %s, want killed", got.State)
 	}
 }

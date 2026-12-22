@@ -43,7 +43,7 @@ func TestInjectionRunsInOrder(t *testing.T) {
 		Report: func(r sandbox.StepReport) { reported = append(reported, r.ID) }}); err != nil {
 		t.Fatalf("a non-git step failing must warn, not fail the start: %v", err)
 	}
-	want := []sandbox.InjectStep{sandbox.StepGitFetch, sandbox.StepGitCheckout, sandbox.StepLocalChanges, sandbox.StepEnvInject, sandbox.StepHarnessConfig, sandbox.StepRefresh, sandbox.StepStartup}
+	want := []sandbox.InjectStep{sandbox.StepGitFetch, sandbox.StepGitCheckout, sandbox.StepLocalChanges, sandbox.StepRestoreFiles, sandbox.StepEnvInject, sandbox.StepHarnessConfig, sandbox.StepRefresh, sandbox.StepStartup}
 	if len(inj.steps) != len(want) {
 		t.Fatalf("steps %v, want %v", inj.steps, want)
 	}
@@ -73,11 +73,17 @@ type saver struct {
 	err    error
 }
 
-func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (string, string, error) {
+func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (sandbox.SaveResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
-	return s.branch, s.commit, s.err
+	if s.err != nil {
+		return sandbox.SaveResult{}, s.err
+	}
+	if s.commit == "" {
+		return sandbox.SaveResult{State: protocol.CloudSaveNothing}, nil
+	}
+	return sandbox.SaveResult{State: protocol.CloudSaveSaved, Branch: s.branch, Commit: s.commit}, nil
 }
 
 func TestWIPPushedBeforeIdleKill(t *testing.T) {
@@ -125,6 +131,7 @@ func TestWIPPushedBeforePolicyKill(t *testing.T) {
 	}
 	// Policy kill path: expires_at passed, provider still running (its TTL is long).
 	ctx := context.Background()
+	e.svc.MarkUsed(ctx, st.Row.ID)
 	past := time.Now().Add(-time.Minute)
 	if _, err := e.store.TransitionCloudSandbox(ctx, st.Row.ID, -1, "", db.CloudSandboxPatch{ExpiresAt: &[]*time.Time{&past}[0]}, nil); err != nil {
 		t.Fatal(err)
@@ -146,15 +153,6 @@ func TestWIPPushedBeforePolicyKill(t *testing.T) {
 	}
 	if wipAt == 0 || killAt == 0 || wipAt > killAt {
 		t.Fatalf("wip_pushed must precede killing: %v", eventTypes(evs))
-	}
-	// A failing save is recorded and never blocks the kill.
-	e2 := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "b")
-	e2.svc.SetWorkSaver(&saver{branch: "main", err: sandbox.ErrProtectedBranch})
-	st2, _ := e2.ensure()
-	_, _ = e2.store.TransitionCloudSandbox(ctx, st2.Row.ID, -1, "", db.CloudSandboxPatch{ExpiresAt: &[]*time.Time{&past}[0]}, nil)
-	e2.waitState(st2.Row.ID, protocol.CloudSandboxKilled, 3*time.Second)
-	if !hasEvent(e2.events(st2.Row.ID), protocol.CloudEventWIPFailed, nil) {
-		t.Fatal("wip_failed event when the save is refused")
 	}
 }
 
@@ -182,8 +180,7 @@ func TestWIPScriptProtectsBranches(t *testing.T) {
 	run(work, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
 	run(work, "git", "push", "-q", "origin", "HEAD:refs/heads/main")
 	script := func(expect, def string) (string, int) {
-		argv := sandbox.WIPScript(expect, def, "unsaved work from a cloud sandbox")
-		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd := exec.Command("/bin/bash", "-c", sandbox.WIPScript(expect, def, "unsaved work from a cloud sandbox"))
 		cmd.Dir = work
 		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_TERMINAL_PROMPT=0")
 		out, err := cmd.CombinedOutput()

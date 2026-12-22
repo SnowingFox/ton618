@@ -86,7 +86,8 @@ func (c *Coordinator) prepareCloudLaunch(
 	c.mu.Lock()
 	l.m.runNode = cl.tgtCfg.NodeID
 	c.mu.Unlock()
-	if isSide && c.cloudSideCanAttach(ctx, cl, owner) {
+	filesReady := c.cloudFilesReady(ctx, cl)
+	if isSide && filesReady && c.cloudSideCanAttach(ctx, cl, owner) {
 		// Main sandbox is already running with its workspace ready: attach directly in the
 		// parent's live cwd without re-running git fetch/checkout/env/setup/startup or mutating
 		// the parent thread.
@@ -143,7 +144,8 @@ func (c *Coordinator) prepareCloudLaunch(
 		if !isSide {
 			ownerPtr = thread
 		}
-		inj := &cloudInjector{c: c, cl: cl, thread: thread, owner: ownerPtr, isSide: isSide, freshCheckout: fallbackInject, l: *l, res: res}
+		inj := &cloudInjector{c: c, cl: cl, thread: thread, owner: ownerPtr, isSide: isSide,
+			freshCheckout: fallbackInject || !filesReady, filesReady: filesReady, l: *l, res: res}
 		injStart := time.Now()
 		ierr := c.cloudServiceMust().Inject(ctx, inj, &sandbox.InjectContext{Started: cl.started, ThreadID: owner.ID, TurnID: l.turnRecord.ID, Snapshot: cl.started.Snapshot})
 		res.addSpan("cloud.inject", injStart, ierr, map[string]any{"sandboxId": cl.started.Row.ID, "requestId": cl.started.Row.RequestID})
@@ -167,22 +169,7 @@ func (c *Coordinator) prepareCloudLaunch(
 		cl.repoPath, cl.worktree, cl.root = inj.repoPath, inj.worktree, inj.root
 		cl.codeNote = inj.codeNote
 		cl.folderMode, cl.gitImported, cl.gitBaseSHA, cl.folderBrief = inj.folderMode, inj.gitImported, inj.gitBaseSHA, inj.folderBrief
-		// Persist the sandbox paths on the sandbox owner so nothing (git status, files, the
-		// next turn) reads a device path for a cloud thread: Cwd is the checkout root (or
-		// the empty workspace), the worktree stays in WorktreePath only (a linked worktree
-		// keeps Cwd at the repo root).
 		root := firstNonEmptyStr(strings.TrimSpace(cl.repoPath), strings.TrimSpace(cl.root), protocol.MachineWorkspaceRoot)
-		if strings.TrimSpace(ownerPtr.Cwd) != root || (inj.worktree == "" && strings.TrimSpace(ownerPtr.WorktreePath) != "") {
-			if latest, err := c.store.GetThread(ctx, ownerPtr.ID); err == nil {
-				latest.Cwd = root
-				if inj.worktree == "" {
-					latest.WorktreePath = ""
-				}
-				if updated, err := c.store.UpdateThread(ctx, latest); err == nil {
-					*ownerPtr = updated
-				}
-			}
-		}
 		if isSide {
 			if strings.TrimSpace(thread.Cwd) != root || strings.TrimSpace(thread.WorktreePath) != strings.TrimSpace(inj.worktree) {
 				if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {

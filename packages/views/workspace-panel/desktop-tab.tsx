@@ -45,6 +45,9 @@ import {
   classifyDesktopError,
   desktopReconnectDelayMs,
   desktopStatusMeta,
+  desktopConnectingLabel,
+  isStaleMachineError,
+  startOnceFilesAreThere,
   handleInboundRemoteClipboard,
   shouldResizeDesktop,
   type DesktopErrorView,
@@ -340,28 +343,23 @@ export function DesktopTab({
 
         // Start on-demand desktop stack inside the machine (idempotent). If the machine just ended
         // between check and start (409/404), editors automatically wake a replacement once.
-        setPhase("starting");
+        const startDesktop = (id: string) =>
+          startOnceFilesAreThere(
+            () => startRef.current({ id, width: paneGeom?.width, height: paneGeom?.height }),
+            () => setPhase("restoring"),
+            () => cancelled,
+          );
+        setPhase(sandbox?.filesState === "restoring" ? "restoring" : "starting");
         let session;
         try {
-          session = await startRef.current({
-            id: targetSandboxId,
-            width: paneGeom?.width,
-            height: paneGeom?.height,
-          });
+          session = await startDesktop(targetSandboxId);
         } catch (startErr) {
-          const se = startErr as { status?: number; code?: string } | null;
-          const staleMachine =
-            se?.status === 409 || se?.status === 404 || se?.code === "sandbox_not_running";
-          if (staleMachine && canEdit) {
+          if (isStaleMachineError(startErr) && canEdit) {
             const wokenId = await wakeFresh();
             if (!wokenId || cancelled) return;
             targetSandboxId = wokenId;
             setPhase("starting");
-            session = await startRef.current({
-              id: targetSandboxId,
-              width: paneGeom?.width,
-              height: paneGeom?.height,
-            });
+            session = await startDesktop(targetSandboxId);
           } else {
             throw startErr;
           }
@@ -559,9 +557,7 @@ export function DesktopTab({
 
   const status = desktopStatusMeta(phase, effectiveViewOnly);
   const showCanvas = phase === "live" || phase === "reconnecting";
-  const showConnecting = phase === "waking" || phase === "starting" || phase === "connecting";
-  const connectingLabel =
-    phase === "waking" ? MACHINE_STATE_COPY.waking : MACHINE_STATE_COPY.connectingDesktop;
+  const connectingLabel = desktopConnectingLabel(phase);
 
   return (
     <div
@@ -584,7 +580,7 @@ export function DesktopTab({
       />
 
       {/* Shared waking / connecting overlay (UI-REVIEW A8: loader + one line, no icon tile, no "sandbox") */}
-      {showConnecting && (
+      {connectingLabel && (
         <MachineConnectingState
           label={connectingLabel}
           dataSlot="desktop-connecting"

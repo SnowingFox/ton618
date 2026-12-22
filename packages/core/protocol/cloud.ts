@@ -84,7 +84,15 @@ export type CloudSandboxEventType =
   | "shell_opened"
   | "shell_closed"
   | "desktop_opened"
-  | "desktop_closed";
+  | "desktop_closed"
+  /** Saving and restoring files (TON-362). */
+  | "wip_pushed"
+  | "wip_failed"
+  | "work_saved"
+  | "nothing_to_save"
+  | "work_discarded"
+  | "files_restored"
+  | "restore_failed";
 
 export type CloudActorKind = "user" | "system" | "policy" | "provider" | "turn";
 
@@ -368,6 +376,17 @@ export interface CloudSandbox {
   /** Executions: create + every resume. */
   runs: number;
   error?: string;
+  /** The project's files in it (TON-362): a shell or desktop waits for "ready"; filesError says why not. */
+  filesState?: "restoring" | "ready" | "failed" | "";
+  filesError?: string;
+  /** How its last save went: "nothing" (nothing to save) and "failed" (could not save) differ. */
+  saveState?: "saved" | "nothing" | "failed" | "discarded" | "";
+  saveError?: string;
+  savedAt?: string;
+  /** Paused or ended with files that were never saved. Paused keeps them until expiresAt. */
+  unsaved?: boolean;
+  /** Files that could not be saved are deleted with the sandbox then, unless somebody works in it again. */
+  keptUntil?: string;
   /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */
   setupSteps?: import("./targets").CheckoutStep[];
 }
@@ -650,6 +669,9 @@ export interface ThreadCloudChanges {
   summary?: CloudSyncSummary;
   lastApply?: CloudApplyResult;
   expiresAt?: string;
+  /** Files saved from the sandbox outside the project (TON-362), part of the same download. */
+  workspace?: CloudSyncSummary;
+  workspaceAt?: string;
 }
 
 /** GET /api/projects/{id}/cloud-folder-copy (TON-213). */

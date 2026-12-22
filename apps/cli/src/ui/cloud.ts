@@ -156,3 +156,9 @@ export const formatSeverity = (
   severity: TelemetryEvent['severity'],
   colorize: boolean
 ): string => paint(severity ?? 'info', severityTone(severity), colorize);
+
+/** The question before `ton cloud kill`: files are saved first unless --discard. */
+export const endSandboxPrompt = (id: string, discard = false): string =>
+  discard
+    ? `End sandbox ${id} and delete its files without saving them?`
+    : `End sandbox ${id}? Its files are saved first, then its disk is deleted; the next message starts a fresh sandbox with them.`;

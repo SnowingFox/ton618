@@ -165,7 +165,9 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, p
 		return
 	}
 
-	if !forceRetire && e != nil && e.driver != nil && e.driver.Capabilities().Pause && providerRef != "" {
+	// Files that exist only on its disk: never delete it for an agent that didn't start.
+	keep := unsaved(r)
+	if (!forceRetire || keep) && e != nil && e.driver != nil && e.driver.Capabilities().Pause && providerRef != "" {
 		pctx, pcancel := context.WithTimeout(cleanupCtx, 15*time.Second)
 		pr, pres, perr := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, providerRef)
 		pcancel()
@@ -187,7 +189,7 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, p
 				if cur.State == protocol.CloudSandboxRunning {
 					s.meter(cleanupCtx, cur, now)
 				}
-				exp := now.Add(s.cfg.PausedRetention)
+				exp := s.keepUntil(cur, now)
 				_, terr := s.transition(cleanupCtx, cur, protocol.CloudSandboxPaused,
 					db.CloudSandboxPatch{
 						PauseMode:        strp(pr.Mode),
@@ -215,5 +217,11 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, p
 		}
 	}
 
+	if keep {
+		// It couldn't be paused either. Its provider pauses it at the timeout, and the reconciler
+		// tries the save again.
+		s.logSandbox(r, "failed resume (%s): kept for its unsaved files", detail)
+		return
+	}
 	s.retireFailedBootstrap(r, e, providerRef, detail)
 }

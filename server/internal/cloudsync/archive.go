@@ -2,6 +2,8 @@ package cloudsync
 
 import (
 	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -80,6 +82,23 @@ func pack(ctx context.Context, dir string, base manifest, l Limits, s *Summary, 
 		return err
 	}
 	return z.Close()
+}
+
+// EmptyArchive is the archive of an empty folder: the baseline of files that were never uploaded.
+func EmptyArchive() ([]byte, error) {
+	var buf bytes.Buffer
+	z, err := zstd.NewWriter(&buf, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	tw := tar.NewWriter(z)
+	if err = tw.WriteHeader(&tar.Header{Name: "manifest.json", Mode: 0600, Size: 2}); err == nil {
+		_, err = tw.Write([]byte("[]"))
+	}
+	if err = errors.Join(err, tw.Close(), z.Close()); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // unpack validates every header, path, size bound, baseline precondition, and per-file sha256.
@@ -486,5 +505,43 @@ func applyFile(root, stage *os.Root, e entry, out *Applied) error {
 // Zip writes a downloadable ZIP of verified cloud changes: changed/added files under files/,
 // deleted paths in deleted.txt (when any), and a unified diff in changes.patch.
 func Zip(w io.Writer, original, changes io.Reader, l Limits) error {
-	return ZipStream(w, original, changes, l)
+	return ZipAll(w, original, changes, nil, l)
+}
+
+// ZipAll is Zip plus saved workspace files under workspace/. original and changes are nil when
+// only workspace files were saved.
+func ZipAll(w io.Writer, original, changes, workspace io.Reader, l Limits) error {
+	zw := zip.NewWriter(w)
+	if original != nil && changes != nil {
+		if err := zipChanges(zw, original, changes, l); err != nil {
+			return err
+		}
+	}
+	if err := ZipWorkspace(zw, workspace, l); err != nil {
+		return err
+	}
+	return zw.Close()
+}
+
+// ZipWorkspace adds saved workspace files to zw under workspace/ (nil = none).
+func ZipWorkspace(zw *zip.Writer, workspace io.Reader, l Limits) error {
+	if workspace == nil {
+		return nil
+	}
+	_, err := unpack(workspace, l, true, nil, zipEntry(zw, "workspace/"))
+	return err
+}
+
+// ZipStream is Zip: it never holds the input archives in memory.
+func ZipStream(w io.Writer, original, changes io.Reader, l Limits) error {
+	return Zip(w, original, changes, l)
+}
+
+// WorkspacePatch writes saved workspace files as a unified diff that adds them.
+func WorkspacePatch(w io.Writer, workspace io.Reader, l Limits) error {
+	empty, err := EmptyArchive()
+	if err != nil {
+		return err
+	}
+	return Patch(w, bytes.NewReader(empty), workspace, l)
 }

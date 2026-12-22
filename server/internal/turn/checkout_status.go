@@ -32,6 +32,8 @@ type checkoutReporter struct {
 	// previewWorktree lists a pending Create worktree step while a fresh clone runs: only when
 	// the thread's branch isn't the one the clone checks out (previewsWorktree).
 	previewWorktree bool
+	// quiet keeps the steps in memory only: a restore without a turn (TON-362).
+	quiet bool
 
 	mu  sync.Mutex
 	cur *protocol.ThreadCheckoutStatus
@@ -328,6 +330,9 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 		r.persistedPh, r.persistedAt = snap.Phase, now
 	}
 	r.mu.Unlock()
+	if r.quiet {
+		return
+	}
 
 	if persist {
 		if store, ok := r.c.store.(CheckoutStore); ok {

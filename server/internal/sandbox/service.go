@@ -178,6 +178,8 @@ type Service struct {
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
+	restorer       FilesRestorer
+	restoring      map[string]bool // sandbox ids whose files are being restored in the background
 
 	stop         chan struct{}
 	loopCtx      context.Context
@@ -203,7 +205,7 @@ func New(o Options) *Service {
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{},
-		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
+		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{}, restoring: map[string]bool{},
 		stop: make(chan struct{}), loopCtx: loopCtx, loopCancel: loopCancel}
 }
 
@@ -271,6 +273,11 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
 		Unavailable: r.Unavailable,
+		FilesState:  r.FilesState, FilesError: r.FilesError, SaveState: r.SaveState, SaveError: r.SaveError, SavedAt: rfcPtr(r.SavedAt),
+		Unsaved: unsaved(r) && (r.State.Terminal() || r.State.Display() == protocol.CloudDisplayPaused),
+	}
+	if unsaved(r) && r.SaveFailedAt != nil && !r.State.Terminal() {
+		v.KeptUntil = rfc(r.SaveFailedAt.Add(s.cfg.PausedRetention))
 	}
 	if v.ServiceName == "" && e != nil {
 		v.ServiceName = e.row.Name

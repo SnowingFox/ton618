@@ -464,6 +464,7 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 		}
 		tctx, cancel := context.WithTimeout(ctx, touchTimeout)
 		_ = s.cloud.TouchInteractive(tctx, sandboxID)
+		s.cloud.MarkUsed(tctx, sandboxID) // an editor's shell or desktop is open
 		cancel()
 	}
 	go func() {

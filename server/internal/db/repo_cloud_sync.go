@@ -362,6 +362,13 @@ type CloudThreadSyncRow struct {
 	PendingReturnTargetID   string
 	UpdatedAt               time.Time
 	ExpiresAt               *time.Time
+	// Files under the sandbox's workspace outside the project checkout (TON-362). Read-only
+	// here: UpsertCloudThreadSync never writes them, SaveCloudWorkspace does.
+	WorkspaceBlobKey string
+	WorkspaceSHA256  string
+	WorkspaceBytes   int64
+	WorkspaceSummary cloudsync.Summary
+	WorkspaceAt      *time.Time
 }
 
 const threadSyncSelectCols = `thread_id, workspace_id, COALESCE(project_id, ''), mode, git_imported,
@@ -370,11 +377,12 @@ const threadSyncSelectCols = `thread_id, workspace_id, COALESCE(project_id, ''),
 	folder_copy_id, folder_name, base_blob_key, base_sha256, base_summary, base_uploaded_at,
 	base_source_target_id, base_source_device_name, base_source_path,
 	changeset_blob_key, changeset_sha256, changeset_bytes, changeset_summary, changeset_at,
-	changeset_applied_at, changeset_apply_result, pending_return_target_id, updated_at, expires_at`
+	changeset_applied_at, changeset_apply_result, pending_return_target_id, updated_at, expires_at,
+	workspace_blob_key, workspace_sha256, workspace_bytes, workspace_summary, workspace_at`
 
 func scanCloudThreadSync(row pgx.Row) (CloudThreadSyncRow, error) {
 	var r CloudThreadSyncRow
-	var hSumRaw, bSumRaw, cSumRaw, applyRaw []byte
+	var hSumRaw, bSumRaw, cSumRaw, applyRaw, wSumRaw []byte
 	err := row.Scan(
 		&r.ThreadID, &r.WorkspaceID, &r.ProjectID, &r.Mode, &r.GitImported,
 		&r.HandoffPending, &r.HandoffRequestedBy, &r.HandoffSourceTargetID, &r.HandoffSourceDeviceName,
@@ -383,6 +391,7 @@ func scanCloudThreadSync(row pgx.Row) (CloudThreadSyncRow, error) {
 		&r.BaseSourceTargetID, &r.BaseSourceDeviceName, &r.BaseSourcePath,
 		&r.ChangesetBlobKey, &r.ChangesetSHA256, &r.ChangesetBytes, &cSumRaw, &r.ChangesetAt,
 		&r.ChangesetAppliedAt, &applyRaw, &r.PendingReturnTargetID, &r.UpdatedAt, &r.ExpiresAt,
+		&r.WorkspaceBlobKey, &r.WorkspaceSHA256, &r.WorkspaceBytes, &wSumRaw, &r.WorkspaceAt,
 	)
 	if err != nil {
 		return CloudThreadSyncRow{}, mapNotFound(err)
@@ -395,6 +404,9 @@ func scanCloudThreadSync(row pgx.Row) (CloudThreadSyncRow, error) {
 	}
 	if len(cSumRaw) > 0 {
 		_ = json.Unmarshal(cSumRaw, &r.ChangesetSummary)
+	}
+	if len(wSumRaw) > 0 {
+		_ = json.Unmarshal(wSumRaw, &r.WorkspaceSummary)
 	}
 	if len(applyRaw) > 0 && string(applyRaw) != "{}" && string(applyRaw) != "null" {
 		var ar protocol.CloudApplyResult
@@ -479,6 +491,47 @@ func (d *DB) UpsertCloudThreadSync(ctx context.Context, r CloudThreadSyncRow) (C
 		r.ChangesetAppliedAt, applyRaw, r.PendingReturnTargetID, r.ExpiresAt))
 }
 
+// CloudWorkspaceSave is what SaveCloudWorkspace stores: the files under a sandbox's workspace
+// that are outside the project checkout. An empty BlobKey records that there are none left.
+type CloudWorkspaceSave struct {
+	ThreadID, WorkspaceID, ProjectID string
+	BlobKey, SHA256                  string
+	Bytes                            int64
+	Summary                          cloudsync.Summary
+	At                               time.Time
+	ExpiresAt                        time.Time
+}
+
+// SaveCloudWorkspace writes only the workspace columns (and the shared expiry) of a thread's sync
+// row, so it never races a concurrent write of the folder or git state next to it.
+func (d *DB) SaveCloudWorkspace(ctx context.Context, w CloudWorkspaceSave) (CloudThreadSyncRow, error) {
+	sum, err := json.Marshal(w.Summary)
+	if err != nil {
+		return CloudThreadSyncRow{}, err
+	}
+	return scanCloudThreadSync(d.pool.QueryRow(ctx, `
+		INSERT INTO cloud_thread_sync (thread_id, workspace_id, project_id, workspace_blob_key, workspace_sha256,
+			workspace_bytes, workspace_summary, workspace_at, updated_at, expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW(),$9)
+		ON CONFLICT (thread_id) DO UPDATE SET
+			workspace_blob_key = EXCLUDED.workspace_blob_key,
+			workspace_sha256 = EXCLUDED.workspace_sha256,
+			workspace_bytes = EXCLUDED.workspace_bytes,
+			workspace_summary = EXCLUDED.workspace_summary,
+			workspace_at = EXCLUDED.workspace_at,
+			updated_at = NOW(),
+			expires_at = GREATEST(cloud_thread_sync.expires_at, EXCLUDED.expires_at)
+		RETURNING `+threadSyncSelectCols, w.ThreadID, w.WorkspaceID, nullableString(w.ProjectID), w.BlobKey, w.SHA256,
+		w.Bytes, sum, w.At.UTC(), w.ExpiresAt.UTC()))
+}
+
+// TouchCloudThreadSync keeps a thread's saved files for ttl from now (they were just restored).
+func (d *DB) TouchCloudThreadSync(ctx context.Context, threadID string, ttl time.Duration) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_thread_sync SET expires_at = GREATEST(expires_at, $2), updated_at = NOW()
+		WHERE thread_id = $1 AND expires_at IS NOT NULL`, threadID, time.Now().UTC().Add(ttl))
+	return err
+}
+
 // --- Retention sweep (7-day expiry & orphan blob GC) ---
 
 // DeleteExpiredCloudSync deletes expired folder copies, upload sessions, and clears expired
@@ -503,6 +556,7 @@ func (d *DB) DeleteExpiredCloudSync(ctx context.Context, cutoff time.Time) (copi
 		SET handoff_blob_key = '', handoff_sha256 = '',
 		    base_blob_key = '', base_sha256 = '',
 		    changeset_blob_key = '', changeset_sha256 = '', changeset_bytes = 0,
+		    workspace_blob_key = '', workspace_sha256 = '', workspace_bytes = 0,
 		    expires_at = NULL, updated_at = NOW()
 		WHERE expires_at IS NOT NULL AND expires_at <= $1
 	`, cutoff)

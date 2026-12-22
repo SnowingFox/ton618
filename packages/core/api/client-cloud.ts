@@ -107,8 +107,12 @@ export const cloudClientMethods = {
     return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/resume`, { method: "POST", body: {} });
   },
 
-  killCloudSandbox(this: Ton618ApiTransport, id: string): Promise<CloudSandbox> {
-    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: {} });
+  /**
+   * End a sandbox after saving its files. Files that can't be saved keep it (409
+   * cloud_work_not_saved) unless `discard` deletes them.
+   */
+  killCloudSandbox(this: Ton618ApiTransport, id: string, discard = false): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: discard ? { discard } : {} });
   },
 
   /** Extend a running sandbox: its idle timer restarts `minutes` from now (1..240, default 60). */

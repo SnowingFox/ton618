@@ -62,6 +62,11 @@ func (r *multiNodeResolver) GetNode(id string) (node.NodeRuntime, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if strings.HasPrefix(id, "sandbox-") && r.sandbox != nil {
+		if sb, ok := r.sandbox.(*syncNodeRuntime); ok {
+			own := *sb
+			own.id = id // like real sandboxes: a node of its own each
+			return &own, true
+		}
 		return r.sandbox, true
 	}
 	rt, ok := r.nodes[id]

@@ -315,6 +315,7 @@ const (
 	CheckoutStepGitCheckout    = "git_checkout"    // "Switch to <branch>" (detail "new from main" when created)
 	CheckoutStepFolderSync     = "folder_sync"     // "Upload folder" (non-git folder copy into /workspace/<folder>)
 	CheckoutStepLocalChanges   = "local_changes"   // "Apply local changes" (git bundle overlay from device)
+	CheckoutStepRestoreFiles   = "restore_files"   // "Restore files" (files saved from the last sandbox, TON-362)
 	CheckoutStepApplyBack      = "cloud_changes_applied" // "Cloud changes applied" (on Continue on device)
 	CheckoutStepEnvInject      = "env_inject"      // "Write project secrets" (values never shown)
 	CheckoutStepHarnessConfig  = "harness_config"  // "Configure harness" (detail "MCP · instructions")

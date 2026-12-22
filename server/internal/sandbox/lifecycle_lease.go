@@ -146,6 +146,9 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 		}
 		go l.heartbeat(cur.RequestID)
 	}
+	if turnID != "" && !sideThread {
+		s.markUsedLocked(ctx, st.Row.ID)
+	}
 	if turnID != "" {
 		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventTurnStarted, ActorKind: protocol.CloudActorTurn, TurnID: turnID})
 	}
