@@ -169,6 +169,55 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(a.posts.turns[1].message === a.posts.turns[0].message).toBe(true);
   }), 25_000);
 
+  test("two cards that do not fit into storage together: the one that is lost says so at once", onPage(async (a) => {
+    await a.box.fill("compare");
+    for (const text of ["a", "b"]) await a.paste(a.box, text.repeat(600_000));
+    await until(async () => (await a.chips.count()) === 2);
+    const size = "Clipboard (1 line)\n586 KB";
+    expect(await a.chips.allInnerTexts()).toEqual([size, `${size} · Lost on reload`]);
+    // Without the first card there is room for the second.
+    await a.chips.first().getByRole("button", { name: /^Remove/ }).click();
+    expect(await a.chips.allInnerTexts()).toEqual([size]);
+    await a.paste(a.box, "a".repeat(600_000));
+    await until(async () => (await a.chips.count()) === 2);
+    const before = await a.chips.allInnerTexts();
+    await a.reload();
+    const lost = (texts, words) => texts.map((s) => s.includes(words));
+    expect(lost(await a.chips.allInnerTexts(), "Not kept")).toEqual(lost(before, "Lost on reload"));
+  }), 25_000);
+
+  test("a draft the browser refuses to save says so, and no other tab offers the half of it", onPage(async (a) => {
+    const notice = (t) => t.page.getByText("This draft can't be saved in this browser");
+    await a.box.fill("Please summarize this log");
+    await a.reload();
+    expect([await a.box.inputValue(), await notice(a).count()]).toEqual(["Please summarize this log", 0]);
+    // The browser's storage is full, but for less than the paste needs.
+    await a.page.evaluate(() => {
+      try {
+        for (let n = 0; ; n += 1) localStorage.setItem(`other-${n}`, "x".repeat(100_000));
+      } catch {
+        // full
+      }
+    });
+    await a.paste(a.box, "z".repeat(150_000));
+    await notice(a).waitFor();
+    const b = await a.tab();
+    expect([await b.box.inputValue(), await b.chips.count(), await notice(b).count()]).toEqual(["", 0, 0]);
+    // This tab still has all of it. Once the draft fits again, it is saved again.
+    expect([await a.box.inputValue(), await a.chips.count()]).toEqual(["Please summarize this log", 1]);
+    await a.chips.getByRole("button", { name: /^Remove/ }).click();
+    await notice(a).waitFor({ state: "detached" });
+    await a.reload();
+    expect(await a.box.inputValue()).toBe("Please summarize this log");
+    await a.box.press("End"); // a reload leaves the caret in front
+    await a.paste(a.box, "z".repeat(150_000));
+    await notice(a).waitFor();
+    await a.send();
+    await until(() => a.posts.turns.length === 1);
+    expect(a.posts.turns[0].message).toBe(`Please summarize this log\n\n${"z".repeat(150_000)}`);
+    expect(await notice(a).count()).toBe(0);
+  }), 25_000);
+
   test("the new-thread palette takes a paste, and keeps what is written while it starts", onPage(async (t) => {
     const palette = t.page.locator('[data-slot="new-thread-palette"]');
     const input = palette.locator("textarea");

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
 import { personStorage, registerPersonStore } from "../platform/person-storage";
 import type { EffortLevel, HarnessId } from "../protocol/blocks";
 import type { FavoriteModelSlot } from "../protocol/models";
@@ -11,11 +11,13 @@ import {
   type TurnAttachment,
   type TurnReplyRef,
 } from "../protocol/targets";
+import { saveDrafts } from "./draft-saving";
 import {
   MAX_STORED_DRAFT_CHARS,
   NO_PASTED,
   joinMessages,
   movePasted,
+  notStorable,
   putInFront,
   storable,
   type Draft,
@@ -149,6 +151,11 @@ function isSameFavorite(a: FavoriteModelSlot, b: FavoriteModelSlot): boolean {
 }
 
 type Drafts = Pick<ComposerState, "draftsByThread" | "pastedByThread">;
+/** What is saved: everything but the attachments, quotes and what belongs to one visit. */
+type SavedComposer = Omit<
+  ComposerState,
+  "attachmentsByThread" | "replyToByThread" | "attachments" | "planMode" | "selectedBranch"
+>;
 
 export function draftAt(state: Drafts, threadId: string): Draft {
   return {
@@ -166,6 +173,15 @@ function withDraft(state: Drafts, key: string, { text, pasted }: Draft): Drafts 
   return { draftsByThread: { ...others, [key]: text }, pastedByThread };
 }
 
+/** The cards of a draft that a reload does not find: together with all other drafts they are too large. */
+export function lostOnReload(state: Drafts, threadId: string): string[] {
+  const { pasted } = draftAt(state, threadId);
+  if (pasted.length === 0) return [];
+  const drafts = Object.keys(state.draftsByThread).map((key) => draftAt(state, key));
+  const missing = notStorable(drafts, MAX_STORED_DRAFT_CHARS);
+  return pasted.filter((part) => missing.has(part)).map((part) => part.id);
+}
+
 /** The drafts as a reload finds them. */
 export function storedDrafts(state: Drafts): Drafts {
   const keys = Object.keys(state.draftsByThread);
@@ -175,6 +191,11 @@ export function storedDrafts(state: Drafts): Drafts {
     pastedByThread: {},
   });
 }
+
+const composerStorage: PersistStorage<SavedComposer> = {
+  ...createJSONStorage<SavedComposer>(() => personStorage)!,
+  setItem: saveDrafts,
+};
 
 export const useComposerStore = create<ComposerStore>()(
   persist(
@@ -395,13 +416,13 @@ export const useComposerStore = create<ComposerStore>()(
       version: 4,
       // v4: permission picker removed from the composer toolbar; always default to Skip permissions.
       migrate: (persisted, version) => {
-        const state = (persisted ?? {}) as Partial<ComposerState>;
+        const state = (persisted ?? {}) as SavedComposer;
         if (version < 4) {
           return { ...state, permissionMode: DEFAULT_PERMISSION_MODE };
         }
         return state;
       },
-      storage: createJSONStorage(() => personStorage),
+      storage: composerStorage,
       merge: (persisted, current) => {
         const saved = { draftsByThread: {}, pastedByThread: {}, ...(persisted as Partial<ComposerState> | undefined) };
         // Typed while the server could not say yet who this is (it was away): behind the saved draft, as typed.

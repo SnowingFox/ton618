@@ -154,6 +154,9 @@ describe("a draft with pasted parts (TON-220)", () => {
     assert.deepEqual([plain?.text, last], ["typed", drafts[2]]);
     assert.equal(isIncomplete(old?.pasted), true);
     assert.equal(isIncomplete(last?.pasted), false);
+    // What was typed is kept, however long it is.
+    const long = typed("t".repeat(200));
+    assert.deepEqual(storable([long], 100), [long]);
     // Stored again, moved and edited it still says so.
     assert.deepEqual(storable([old!], 100), [old]);
     assert.equal(isIncomplete(typeInDraft(old!, "old question").pasted), true);

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ClipboardList, X } from "lucide-react";
-import { MAX_STORED_DRAFT_CHARS, type PastedCard } from "@ton618/core";
+import type { PastedCard } from "@ton618/core";
 import {
   Button,
   EdgeFadeScrollArea,
@@ -17,15 +17,27 @@ interface PastedCardActions {
   onRemove: (id: string) => void;
 }
 
+/** A pasted text, and whether a reload would lose it: there is no room to store it. */
+type ShownCard = PastedCard & { lostOnReload: boolean };
+
+/** Stands above the text box while the browser refuses to save what is in it. */
+export function UnsavedDraftNote(): React.JSX.Element {
+  return (
+    <p role="status" className="w-full text-caption text-muted-foreground-1">
+      This draft can't be saved in this browser
+    </p>
+  );
+}
+
 /** The large pastes of a composer, drawn like its file cards, in the same row (TON-220). */
 export function PastedCards({
   cards,
   ...actions
-}: PastedCardActions & { cards: readonly PastedCard[] }): React.JSX.Element {
+}: PastedCardActions & { cards: readonly ShownCard[] }): React.JSX.Element {
   return (
     <>
-      {cards.map(({ id, text, lost }) => (
-        <PastedTextCard key={id} id={id} text={text} lost={lost} {...actions} />
+      {cards.map(({ id, text, lost, lostOnReload }) => (
+        <PastedTextCard key={id} id={id} text={text} lost={lost} lostOnReload={lostOnReload} {...actions} />
       ))}
     </>
   );
@@ -35,12 +47,12 @@ const PastedTextCard = React.memo(function PastedTextCard({
   id,
   text,
   lost,
+  lostOnReload,
   onShowAsText,
   onRemove,
-}: PastedCardActions & Pick<PastedCard, "id" | "text" | "lost">): React.JSX.Element {
+}: PastedCardActions & Pick<ShownCard, "id" | "text" | "lost" | "lostOnReload">): React.JSX.Element {
   const label = React.useMemo(() => (lost ? "Clipboard" : pasteLabel(text)), [text, lost]);
   const size = React.useMemo(() => pasteSizeLabel(text), [text]);
-  const tooLargeToStore = text.length > MAX_STORED_DRAFT_CHARS;
   const face = (
     <>
       <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted/65">
@@ -55,7 +67,7 @@ const PastedTextCard = React.memo(function PastedTextCard({
           {label}
         </span>
         <span className="block truncate text-[11.5px] leading-[15px] tabular-nums text-muted-foreground">
-          {lost ? "Not kept. Paste it again" : tooLargeToStore ? `${size} · Lost on reload` : size}
+          {lost ? "Not kept. Paste it again" : lostOnReload ? `${size} · Lost on reload` : size}
         </span>
       </span>
     </>

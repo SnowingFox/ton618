@@ -235,29 +235,30 @@ export function putInFront(restored: Draft, current: Draft): Draft {
 }
 
 /**
- * Drafts as they are stored. Typed text is always kept. Pasted texts are kept as long as all of it
- * fits into `limit` characters, the last ones first; any other is replaced by words that say how
- * much is missing.
+ * The pasted texts that are not stored. Typed text is always kept, whatever its size. Pasted texts are
+ * kept as long as all of it fits into `limit` characters, those of the last drafts first.
  */
-export function storable(drafts: readonly Draft[], limit: number): Draft[] {
+export function notStorable(drafts: readonly Draft[], limit: number): ReadonlySet<PastedPart> {
   const pastedChars = (d: Draft) => d.pasted.reduce((sum, part) => sum + part.length, 0);
   let left = drafts.reduce((room, d) => room - d.text.length + pastedChars(d), limit);
-  return [...drafts]
-    .reverse()
-    .map((draft) => {
-      const { typed, cards } = boxOf(draft);
-      let whole = true;
-      const kept = cards.map((card) => {
-        if (card.lost || card.text.length <= left) {
-          left -= card.text.length;
-          return card;
-        }
-        whole = false;
-        return { ...card, text: lostText(card.text.length), lost: fingerprint(card.text) };
-      });
-      return whole ? draft : draftFrom(typed, kept);
-    })
-    .reverse();
+  const out = new Set<PastedPart>();
+  for (const part of [...drafts].reverse().flatMap((draft) => draft.pasted)) {
+    if (part.lost || part.length <= left) left -= part.length;
+    else out.add(part);
+  }
+  return out;
+}
+
+/** Drafts as they are stored: words that say how much is missing stand for a text that is not. */
+export function storable(drafts: readonly Draft[], limit: number): Draft[] {
+  const missing = notStorable(drafts, limit);
+  return drafts.map((draft) => {
+    if (!draft.pasted.some((part) => missing.has(part))) return draft;
+    const { typed, cards } = boxOf(draft);
+    return draftFrom(typed, cards.map((card, i) =>
+      missing.has(draft.pasted[i]!) ? { ...card, text: lostText(card.text.length), lost: fingerprint(card.text) } : card,
+    ));
+  });
 }
 
 /**

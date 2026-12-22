@@ -49,7 +49,7 @@ import {
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
-import { PastedCards } from "./pasted-card";
+import { PastedCards, UnsavedDraftNote } from "./pasted-card";
 import { SlashMenu } from "./slash-menu";
 import { useComposerMenus } from "./use-composer-menus";
 import { inOrder, usePastedDraft } from "./use-pasted-draft";
@@ -618,6 +618,7 @@ export function ComposerCard({
           className="contents"
         />
         <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
+        {pasted.unsaved && <UnsavedDraftNote />}
       </div>
 
       <ComposerEditorSurface

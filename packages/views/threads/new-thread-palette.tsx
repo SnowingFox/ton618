@@ -34,7 +34,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
-import { PastedCards } from "../composer/pasted-card";
+import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
@@ -252,6 +252,7 @@ function NewThreadPaletteBody({
 
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3 empty:hidden">
         <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
+        {pasted.unsaved && <UnsavedDraftNote />}
       </div>
 
       <Textarea

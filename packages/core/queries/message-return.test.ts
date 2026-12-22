@@ -13,6 +13,11 @@ import { resetClientStateForAuthChange } from "./session-isolation";
 const P = "    a\n    b\n    c\n    d\n    e";
 const QUEUE_KEY = "ton618.thread-interactions";
 const draft = (id: string) => draftAt(useComposerStore.getState(), id);
+/** What a reload does: nothing is left in memory. */
+const reload = () => {
+  closePersonStorage();
+  openPersonStorage("u-1", "u-1");
+};
 const write = (id: string, typed: string, pasted: string) => {
   useComposerStore.getState().setDraft(id, typed);
   useComposerStore.getState().editDraft(id, (d) => pasteInDraft(d, typed.length, pasted));
@@ -27,25 +32,25 @@ describe("drafts and messages with pasted text (TON-220)", () => {
   });
   afterEach(() => closePersonStorage());
 
-  it("a draft is stored whole and comes back with its card; too much text is marked as missing", async () => {
+  it("a draft is stored whole and comes back with its card; too much text is marked as missing", () => {
     write("t1", "Why?", P);
     write("t2", "Big", "x".repeat(1_100_000));
     const stored = personStorage.getItem(COMPOSER_STORAGE_KEY)!;
     assert.ok(stored.length < 10_000);
     assert.equal(draft("t2").text.length, 1_100_003);
-    await useComposerStore.persist.rehydrate();
+    reload();
     assert.equal(messageOf(draft("t1")).text, `Why?\n\n${P}`);
     assert.equal(draft("t1").pasted.length, 1);
     assert.equal(isIncomplete(draft("t2").pasted), true);
     assert.match(draft("t2").text, /^Big\[A pasted text of 1,100,000 characters was not kept\]$/);
   });
 
-  it("when room runs out, the draft written last keeps its pasted text", async () => {
+  it("when room runs out, the draft written last keeps its pasted text", () => {
     write("home", "", "o".repeat(10));
     write("t1", "old", "x".repeat(600_000));
     useComposerStore.getState().setDraft("home", "");
     write("home", "new", "y".repeat(600_000));
-    await useComposerStore.persist.rehydrate();
+    reload();
     assert.deepEqual([isIncomplete(draft("home").pasted), isIncomplete(draft("t1").pasted)], [false, true]);
   });
 
@@ -103,7 +108,7 @@ describe("drafts and messages with pasted text (TON-220)", () => {
   it("a card pasted before the server said who this is comes behind the saved draft", () => {
     write("t1", "saved", P);
     closePersonStorage();
-    write("t1", "meanwhile", P);
+    write("t1", "meanwhile", P); // the server is away
     openPersonStorage("u-1", "u-1");
     assert.equal(messageOf(draft("t1")).text, `saved\n\n${P}\n\nmeanwhile\n\n${P}`);
     assert.equal(draft("t1").pasted.length, 2);
