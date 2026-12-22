@@ -57,6 +57,8 @@ type AnswerIssueAskInput struct {
 	AskID   string
 	Answer  string
 	Skipped bool
+	// Submission is the claimed submission this belongs to ("" for a single answer).
+	Submission string
 }
 
 // AnswerIssueAskResult returns the updated issue alongside the resolved ask metadata.
@@ -449,6 +451,11 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 		}
 	}
 
+	if in.Submission != "" {
+		if err := addSubmissionAskTx(ctx, tx, in.Submission, resolvedAsk); err != nil {
+			return AnswerIssueAskResult{}, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return AnswerIssueAskResult{}, fmt.Errorf("commit answer issue ask tx: %w", err)
 	}

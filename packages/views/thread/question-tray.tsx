@@ -49,6 +49,7 @@ import {
   updateDraft,
   useQuestionFlow,
   type ComposerQuestionRouting,
+  type QuestionDraft,
   type QuestionFlowState,
   type QuestionLike,
   type QuestionRow,
@@ -93,6 +94,10 @@ export interface QuestionTrayProps {
   readOnly?: boolean;
   /** Quiet footer notice shown when `readOnly` is true. */
   readOnlyNotice?: string;
+  /** The one thing left to do while `readOnly`, beside the notice. */
+  readOnlyAction?: { label: string; onAction: () => void };
+  /** The person changed a question here. Changes made to the shared flow from outside don't count. */
+  onDraftChange?: (questionId: string, draft: QuestionDraft, before: QuestionDraft) => void;
   /** Optional leading icon in the single-question header. */
   headerIcon?: React.ReactNode;
   /** Optional muted right-side metadata in the header. */
@@ -131,6 +136,8 @@ export function QuestionTray({
   autoFocus = true,
   readOnly = false,
   readOnlyNotice,
+  readOnlyAction,
+  onDraftChange,
   headerIcon,
   headerExtra,
   children,
@@ -242,7 +249,11 @@ export function QuestionTray({
   const submitFlow = (from: QuestionFlowState) => submitAnswers(questionSubmission(questions, from.drafts, harness));
   const skipAll = () => submitAnswers({ answers: {}, skipped: questions.map((q) => q.id) });
 
-  const commitFlow = (next: QuestionFlowState) => setFlow(next);
+  const commitFlow = (next: QuestionFlowState) => {
+    setFlow(next);
+    const after = question && (next.drafts[question.id] ?? EMPTY_DRAFT);
+    if (question && after && after !== draft) onDraftChange?.(question.id, after, draft);
+  };
 
   const continueFrom = (current: QuestionFlowState) => {
     if (questions.length <= 1) {
@@ -671,7 +682,14 @@ export function QuestionTray({
 
   const footer = showFooter ? (
     readOnly ? (
-      <p className="mt-2 px-0.5 text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
+      <div className="mt-2 flex items-center justify-between gap-3 px-0.5">
+        <p className="text-[12px] text-muted-foreground-2">{readOnlyNotice}</p>
+        {readOnlyAction && (
+          <Button type="button" variant="primary" size="sm" className="px-3 md:px-3" disabled={pending} onClick={readOnlyAction.onAction}>
+            {readOnlyAction.label}
+          </Button>
+        )}
+      </div>
     ) : (
       <div className="mt-2.5 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

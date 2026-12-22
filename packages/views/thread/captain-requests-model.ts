@@ -17,6 +17,12 @@ export interface CaptainRequest {
   note?: string;
 }
 
+/** More open requests than this are not listed; what is missing from a full list may still be open. */
+export const CAPTAIN_REQUESTS_LIMIT = 250;
+
+export const requestKey = (issueId: string, askId: string) => `${issueId}:${askId}`;
+export const askIdOfKey = (key: string) => key.slice(key.indexOf(":") + 1);
+
 /** An issue set to needs_you without a question asks its title. The id matches the server's. */
 function askOf(issue: Issue): IssueAsk {
   return issue.activeAsk ?? {
@@ -34,7 +40,7 @@ export function captainRequests(issues: readonly Issue[]): CaptainRequest[] {
     .map((issue) => ({ issue, ask: askOf(issue) }))
     .filter(({ ask }) => ask.status === "pending" && Boolean(ask.id?.trim()))
     .map(({ issue, ask }) => {
-      const key = `${issue.id}:${ask.id}`;
+      const key = requestKey(issue.id, ask.id!);
       return {
         key,
         issue,

@@ -151,19 +151,36 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 	}
 
 	results := make([]issueAnswerResult, len(in.Items))
-	resolved := make([]turn.ResolvedIssueAsk, 0, len(in.Items))
+	var own []protocol.IssueAsk
 	for i, item := range in.Items {
 		item.IssueID, item.AskID = strings.TrimSpace(item.IssueID), strings.TrimSpace(item.AskID)
 		var ask *protocol.IssueAsk
-		if results[i], ask = s.submitIssueAnswer(r, actor, item); ask != nil {
-			resolved = append(resolved, turn.ResolvedIssueAsk{Issue: *results[i].Issue, Ask: *ask})
+		if results[i], ask = s.submitIssueAnswer(r, actor, key, item); ask != nil {
+			own = append(own, *ask)
 		}
 	}
-	if err := s.storeIssueAnswerResults(ctx, key, results); err != nil {
+	// The wake is built from what the submission closed, also under an owner that went away before.
+	asks, err := s.finishIssueAnswerSubmission(ctx, key, results)
+	if err != nil {
 		log.Printf("issues: store the results of a submission of %d answers: %v", len(results), err)
+		asks = own
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
-	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, resolved)
+	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, withResultIssues(asks, results))
+}
+
+// withResultIssues pairs each closed question with its issue after the answer.
+func withResultIssues(asks []protocol.IssueAsk, results []issueAnswerResult) []turn.ResolvedIssueAsk {
+	resolved := make([]turn.ResolvedIssueAsk, 0, len(asks))
+	for _, ask := range asks {
+		i := slices.IndexFunc(results, func(r issueAnswerResult) bool {
+			return r.AskID == ask.ID && r.Issue != nil && r.Issue.ID == ask.IssueID
+		})
+		if i >= 0 {
+			resolved = append(resolved, turn.ResolvedIssueAsk{Issue: *results[i].Issue, Ask: ask})
+		}
+	}
+	return resolved
 }
 
 // issueAnswerSubmissionKey includes the person and the answers, so an id alone never gives anybody a
@@ -195,15 +212,16 @@ func (s *Server) awaitIssueAnswerSubmission(ctx, browser context.Context, key st
 	}
 }
 
-// storeIssueAnswerResults keeps what happened to each question, without copying the issues.
-func (s *Server) storeIssueAnswerResults(ctx context.Context, key string, results []issueAnswerResult) error {
+// finishIssueAnswerSubmission keeps what happened to each question, without copying the issues, and
+// returns every question the submission closed.
+func (s *Server) finishIssueAnswerSubmission(ctx context.Context, key string, results []issueAnswerResult) ([]protocol.IssueAsk, error) {
 	bare := slices.Clone(results)
 	for i := range bare {
 		bare[i].Issue = nil
 	}
 	raw, err := json.Marshal(bare)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return s.db.FinishIssueAnswerSubmission(ctx, key, raw)
 }
@@ -223,7 +241,7 @@ func (s *Server) withCurrentIssues(r *http.Request, results []issueAnswerResult)
 }
 
 // submitIssueAnswer resolves one item. ask is set only when this call closed the question.
-func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, item issueAnswerItem) (out issueAnswerResult, ask *protocol.IssueAsk) {
+func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, submission string, item issueAnswerItem) (out issueAnswerResult, ask *protocol.IssueAsk) {
 	ctx := r.Context()
 	out = issueAnswerResult{IssueID: item.IssueID, AskID: item.AskID, Status: issueAnswerFailed}
 	fail := func(refusal *issueAskRefusal) (issueAnswerResult, *protocol.IssueAsk) {
@@ -238,7 +256,7 @@ func (s *Server) submitIssueAnswer(r *http.Request, actor db.IssueActor, item is
 	if refusal != nil {
 		return fail(refusal)
 	}
-	res, refusal := s.resolveIssueAsk(ctx, actor, iss, db.AnswerIssueAskInput{AskID: item.AskID, Answer: item.Answer, Skipped: item.Skipped})
+	res, refusal := s.resolveIssueAsk(ctx, actor, iss, db.AnswerIssueAskInput{AskID: item.AskID, Answer: item.Answer, Skipped: item.Skipped, Submission: submission})
 	if refusal == nil {
 		out.Status = issueAnswerSent
 		show(res.Issue)

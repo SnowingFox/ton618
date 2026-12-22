@@ -15,6 +15,8 @@ const issue = (n, question, options, askId = `ask-${n}`) => ({
 const three = () => [issue(1, "Which backend?", ["R2", "Local disk"]), issue(2, "Who gets the notes?", ["Everyone", "Beta"]), issue(3, "Which organisation?", [])];
 const done = (it) => ({ ...it, status: "in_progress", activeAsk: undefined });
 
+const stored = (page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("needs-you")).sort());
+
 async function build() {
   const out = await Bun.build({
     entrypoints: [resolve(import.meta.dir, "../packages/views/thread/__tests__/captain-requests.fixture.tsx")],
@@ -25,17 +27,20 @@ async function build() {
 }
 
 async function mount(browser, script, state) {
-  const page = await browser.newPage();
+  const page = await browser.newPage(); // of a browser: a profile of its own; of a context: one more tab
   page.setDefaultTimeout(4000);
-  const app = { page, posts: [], errors: [] };
+  const app = { page, posts: [], ids: [], errors: [] };
   page.on("pageerror", (e) => app.errors.push(e.message));
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div><script type="module" src="/fixture.js"></script>' });
     if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (url.pathname === "/api/issues/answers") {
-      app.posts.push(route.request().postDataJSON().items);
-      return route.fulfill({ json: { results: await state.reply(app.posts.at(-1)) } });
+      const body = route.request().postDataJSON();
+      app.posts.push(body.items);
+      app.ids.push(body.submissionId);
+      const results = await state.reply(body.items);
+      return results ? route.fulfill({ json: { results } }) : route.fulfill({ status: 502, body: "bad gateway" });
     }
     if (url.pathname === "/api/issues") {
       expect(url.searchParams.get("answerable")).toBe("true");
@@ -161,9 +166,98 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
       answer([{ issueId: "i2", askId: "ask-2", status: "sent", issue: done(b) }, { issueId: "i3", askId: "ask-3", status: "sent", issue: done(c) }]);
       await page.getByLabel("Needs you, 1 open question").waitFor();
       expect(posts).toEqual([[{ issueId: "i2", askId: "ask-2", skipped: true }, { issueId: "i3", askId: "ask-3", answer: "acme" }]]);
-      expect(await page.evaluate(() => localStorage.getItem("ton618.captain-request-drafts"))).toBeNull();
+      expect(await stored(page)).toEqual([]);
       expect(errors).toEqual([]);
       await page.close();
+    }
+
+    // ── No reply at all: the same submission is the only thing left to send, also after a reload ──
+    {
+      const [a, b, c] = three();
+      const state = { open: [a, b, c], reply: () => null };
+      const { page, pill, tray, chip, submit, posts, ids, errors } = await mount(browser, script, state);
+      await pill.click();
+      await tray.getByRole("option", { name: /Local disk/ }).click();
+      await tray.getByText("Who gets the notes?").waitFor();
+      await chip("TON-3").click();
+      await tray.getByLabel("Your answer").fill("acme");
+      await chip("Submit").click();
+      await submit().click();
+      const again = tray.getByRole("button", { name: "Send again" });
+      await again.waitFor();
+      await page.reload();
+      await pill.click();
+      await tray.getByText("Your answers may not have been sent").waitFor();
+      expect(await tray.getByRole("button", { name: /Next|Submit|Skip/ }).count()).toBe(0);
+      await tray.getByRole("option", { name: /R2/ }).click(); // nothing can be changed under it
+      state.open = [b];
+      const both = [a, b, c];
+      state.reply = async (items) => items.map(({ issueId, askId }) => ({ issueId, askId, status: "sent", issue: done(both.find((it) => it.id === issueId)) }));
+      await again.click();
+      await page.getByLabel("Needs you, 1 open question").waitFor();
+      expect([new Set(ids).size, posts.length]).toEqual([1, 3]);
+      expect(posts[2]).toEqual([{ issueId: "i1", askId: "ask-1", answer: "Local disk" }, { issueId: "i3", askId: "ask-3", answer: "acme" }]);
+      await pill.click();
+      expect(await tray.getByText("may not have been sent").count()).toBe(0);
+      expect([await stored(page), errors]).toEqual([[], []]);
+      await page.close();
+    }
+
+    // ── Its questions closed meanwhile: the submission stays until the server answers for it ──
+    {
+      const [a, , c] = three();
+      const state = { open: [a], reply: () => null };
+      const { page, pill, tray, refresh, ids, errors } = await mount(browser, script, state);
+      await pill.click();
+      await tray.getByRole("option", { name: /Local disk/ }).click(); // a lone question is sent at once
+      await tray.getByRole("button", { name: "Send again" }).waitFor();
+      state.open = [];
+      await refresh();
+      await tray.getByText("This question is closed now, so check the issue").waitFor();
+      const left = await stored(page);
+      expect([left.length, left[0].startsWith("needs-you-submission:cap:")]).toEqual([1, true]);
+      // Also the next page still knows it.
+      state.open = [c];
+      state.reply = async () => [{ issueId: "i1", askId: "ask-1", status: "sent", issue: done(a) }];
+      await page.reload();
+      await pill.click();
+      await tray.getByRole("button", { name: "Send again" }).click();
+      await tray.waitFor({ state: "detached" });
+      await pill.click();
+      expect(await tray.getByLabel("Your answer").isEnabled()).toBe(true);
+      expect([await stored(page), new Set(ids).size, errors]).toEqual([[], 1, []]);
+      await page.close();
+    }
+
+    // ── Two tabs: each writes only what its person types, also when a question changes under them ──
+    {
+      const context = await browser.newContext();
+      const state = { open: [issue(1, "Where?", []), issue(2, "Who?", [])] };
+      const [a, b] = [await mount(context, script, state), await mount(context, script, state)];
+      const field = (app) => app.tray.getByLabel("Your answer");
+      await a.pill.click();
+      await b.pill.click();
+      await b.chip("TON-2").click();
+      for (let i = 1; i <= 15; i++) await Promise.all([field(a).fill(`left ${i}`), field(b).fill(`right ${i}`)]);
+      const drafts = await Promise.all(["ask-1", "ask-2"].map((id) => a.page.evaluate((key) => JSON.parse(localStorage.getItem(key)).otherText, `needs-you:${id}`)));
+      expect(drafts).toEqual(["left 15", "right 15"]);
+
+      // The first question is replaced. A answers the new one, then B hears about it and types nothing.
+      state.open = [issue(1, "Which region?", [], "ask-new"), state.open[1]];
+      await a.refresh();
+      await a.tray.getByText("Which region?").waitFor();
+      expect(await field(a).inputValue()).toBe("left 15");
+      expect(await stored(a.page)).toEqual(["needs-you:ask-2"]); // a suggestion is not stored
+      await field(a).fill("eu-west");
+      await b.refresh();
+      await b.chip("TON-1").click();
+      await b.tray.getByText("Which region?").waitFor();
+      expect(await field(b).inputValue()).toBe("eu-west");
+      await a.page.reload();
+      await a.pill.click();
+      expect(await field(a).inputValue()).toBe("eu-west");
+      expect([a.posts, b.posts, a.errors, b.errors]).toEqual([[], [], [], []]);
+      await context.close();
     }
   } finally {
     await browser.close();

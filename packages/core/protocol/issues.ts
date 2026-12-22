@@ -76,6 +76,12 @@ export type AnswerIssueAskInput = {
 /** One question of a submission that answers several (TON-387). */
 export type IssueAnswerItem = AnswerIssueAskInput & { issueId: string };
 
+/** Every copy of one submission has the same id and gets the first one's result. */
+export interface IssueAnswerSubmission {
+  id: string;
+  items: IssueAnswerItem[];
+}
+
 export interface IssueAnswerResult {
   issueId: string;
   askId: string;

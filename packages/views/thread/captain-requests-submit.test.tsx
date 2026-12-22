@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   CoreProvider, createDefaultQueryClient, createMemoryStorage, getCoreStorageAdapter, queryKeys, setCoreStorageAdapter,
-  useSubmitIssueAnswers, useWorkspaceStore, type Issue, type IssueAnswerItem, type IssueAnswerResult, type PlatformAdapter,
+  isSubmissionRefused, useSubmitIssueAnswers, useWorkspaceStore, type Issue, type IssueAnswerItem, type IssueAnswerResult, type PlatformAdapter,
 } from "@ton618/core";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
 
@@ -36,10 +36,10 @@ function mount(replies: Array<() => Response | Error>) {
     if (reply instanceof Error) throw reply;
     return reply;
   }) as typeof fetch;
-  let submit!: (send?: IssueAnswerItem[]) => Promise<IssueAnswerResult[]>;
+  let submit!: () => Promise<IssueAnswerResult[]>;
   function Tray() {
     const mutation = useSubmitIssueAnswers();
-    submit = (send = items) => mutation.mutateAsync(send);
+    submit = () => mutation.mutateAsync({ id: "one", items });
     return null;
   }
   const root = mountHeadless(<CoreProvider platform={platform} queryClient={client} autoConnectWorkspaceEvents={false}><Tray /></CoreProvider>);
@@ -55,7 +55,7 @@ describe("sending several answers (TON-387)", () => {
   test("one request with every item, and each issue is updated from its own result", async () => {
     const app = mount([sent]);
     expect((await app.submit()).map((r) => r.status)).toEqual(["sent", "taken"]);
-    expect(app.bodies.map((b) => b.items)).toEqual([items]);
+    expect(app.bodies).toEqual([{ submissionId: "one", items }]);
     expect(app.statuses()).toEqual(["in_progress", "done"]);
     app.root.unmount();
   });
@@ -64,24 +64,23 @@ describe("sending several answers (TON-387)", () => {
     for (const lost of [() => new TypeError("Failed to fetch"), () => new Response("bad gateway", { status: 502 })]) {
       const app = mount([lost, sent]);
       expect((await app.submit()).map((r) => r.status)).toEqual(["sent", "taken"]);
-      expect(app.bodies.map((b) => b.items)).toEqual([items, items]);
-      expect(app.bodies[0]!.submissionId).toBeTruthy();
-      expect(app.bodies[1]!.submissionId).toBe(app.bodies[0]!.submissionId);
+      expect(app.bodies).toEqual([{ submissionId: "one", items }, { submissionId: "one", items }]);
       app.root.unmount();
     }
   });
 
-  test("Submit after no reply at all is still the same submission; other answers or a reply start a new one", async () => {
-    const broken = () => new TypeError("Failed to fetch");
-    const app = mount([broken, broken, sent, sent, broken, broken, sent]);
-    await expect(app.submit()).rejects.toThrow("Failed to fetch");
-    await app.submit();
-    await app.submit();
-    await expect(app.submit()).rejects.toThrow("Failed to fetch");
-    await app.submit(items.slice(0, 1));
-    const ids = app.bodies.map((b) => b.submissionId);
-    expect(ids.map((id) => ids.indexOf(id))).toEqual([0, 0, 0, 3, 4, 4, 6]);
-    app.root.unmount();
+  test("only a refusal of the first request says that nothing was sent", async () => {
+    const refuse = () => Response.json({ code: "forbidden", message: "read-only key" }, { status: 403 });
+    for (const [replies, refused] of [
+      [[refuse], true],
+      [[() => new TypeError("Failed to fetch"), refuse], false],
+      [[() => new Response("<html>", { status: 200 }), () => new Response("", { status: 503 })], false],
+    ] as const) {
+      const app = mount([...replies]);
+      const error = await app.submit().catch((e: unknown) => e);
+      expect([isSubmissionRefused(error), app.bodies.length]).toEqual([refused, replies.length]);
+      app.root.unmount();
+    }
   });
 
   test("a refusal is not repeated", async () => {

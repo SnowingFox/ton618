@@ -1,14 +1,14 @@
 import * as React from "react";
 import { useIssues } from "@ton618/core";
 import { NumberRoll, Pressable } from "@ton618/ui";
-import { captainRequests, type CaptainRequest } from "./captain-requests-model";
+import { CAPTAIN_REQUESTS_LIMIT, captainRequests, type CaptainRequest } from "./captain-requests-model";
 
 /**
  * The open requests on this captain's issues and its crew's that the viewer can answer (TON-387), or
  * undefined until they are loaded. The server decides who can, question by question.
  */
 export function useCaptainRequests(captainId: string | undefined): CaptainRequest[] | undefined {
-  const query = useIssues({ captainId, answerable: true, limit: 250 }, { enabled: Boolean(captainId) });
+  const query = useIssues({ captainId, answerable: true, limit: CAPTAIN_REQUESTS_LIMIT }, { enabled: Boolean(captainId) });
   return React.useMemo(() => (captainId && query.data ? captainRequests(query.data) : undefined), [captainId, query.data]);
 }
 

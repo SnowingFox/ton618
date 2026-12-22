@@ -1,91 +1,87 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   createDefaultQueryClient, createMemoryStorage, getCoreStorageAdapter, resetClientStateForAuthChange,
-  setCoreStorageAdapter, useWorkspaceStore,
+  setCoreStorageAdapter, useWorkspaceStore, type IssueAnswerItem,
 } from "@ton618/core";
-import { CAPTAIN_REQUEST_DRAFTS_KEY, readRequestDrafts, restoreRequestFlow, saveChangedDrafts } from "./captain-requests-drafts";
-import { captainRequestsBlockId } from "./captain-requests-model";
+import {
+  REQUEST_DRAFT_PREFIX, dropForgottenDrafts, dropRequestDraft, readRequestDraft, saveRequestDraft,
+} from "./captain-requests-drafts";
+import { forgetSubmission, startSubmission, unknownSubmissions } from "./captain-requests-submission";
 import { EMPTY_DRAFT, INITIAL_FLOW, questionFlowStore, setOtherText, updateDraft, type QuestionDraft } from "./question-model";
 
 const original = getCoreStorageAdapter();
 const typed = (text: string): QuestionDraft => setOtherText({ ...EMPTY_DRAFT, otherOpen: true }, text);
-const stored = () => getCoreStorageAdapter().getItem(CAPTAIN_REQUEST_DRAFTS_KEY);
-const type = (captain: string, key: string, text: string) =>
-  questionFlowStore.set(captainRequestsBlockId(captain), (flow) => updateDraft(flow, key, () => typed(text)));
+const keys = () => getCoreStorageAdapter().keys().sort();
 
-beforeEach(() => {
-  questionFlowStore.clearAll();
-  setCoreStorageAdapter(createMemoryStorage());
-});
+beforeEach(() => setCoreStorageAdapter(createMemoryStorage()));
 afterEach(() => {
   questionFlowStore.clearAll();
   useWorkspaceStore.getState().clear();
   setCoreStorageAdapter(original);
 });
 
-/** What a reload does to this tab: the storage stays, the memory goes. */
-function reload(): void {
-  const text = stored();
-  questionFlowStore.clearAll();
-  if (text !== null) getCoreStorageAdapter().setItem(CAPTAIN_REQUEST_DRAFTS_KEY, text);
-}
-
 describe("half-written answers of a captain chat (TON-387)", () => {
-  test("every question keeps its own text over a reload, per captain", () => {
-    type("atlas", "i1:a", "Use R2");
-    type("atlas", "i2:b", "Beta first");
-    type("vega", "i3:c", "Later");
-    reload();
-    restoreRequestFlow("atlas");
-    const { drafts, step } = questionFlowStore.get(captainRequestsBlockId("atlas"));
-    expect(Object.entries(drafts).map(([key, d]) => [key, d.otherText])).toEqual([["i1:a", "Use R2"], ["i2:b", "Beta first"]]);
-    expect(step).toBe(0);
-    expect(readRequestDrafts("vega")["i3:c"]?.otherText).toBe("Later");
+  test("every ask has its own key, written alone", () => {
+    saveRequestDraft("atlas", "a", typed("Use R2"), EMPTY_DRAFT);
+    saveRequestDraft("atlas", "b", { ...EMPTY_DRAFT, skipped: true }, EMPTY_DRAFT);
+    expect(keys()).toEqual(["needs-you:a", "needs-you:b"]);
+    expect([readRequestDraft("a")?.otherText, readRequestDraft("b")?.skipped]).toEqual(["Use R2", true]);
+    dropRequestDraft("a");
+    expect(keys()).toEqual(["needs-you:b"]);
   });
 
-  test("a restore never overwrites what this tab holds", () => {
-    saveChangedDrafts("atlas", {}, { "i1:a": typed("old") });
-    type("atlas", "i1:a", "new");
-    restoreRequestFlow("atlas");
-    expect(questionFlowStore.get(captainRequestsBlockId("atlas")).drafts["i1:a"]?.otherText).toBe("new");
+  test("only clearing one's own text removes what is stored", () => {
+    saveRequestDraft("atlas", "a", typed("from another tab"), EMPTY_DRAFT);
+    saveRequestDraft("atlas", "a", { ...EMPTY_DRAFT, otherOpen: true }, EMPTY_DRAFT); // just opened the field
+    expect(readRequestDraft("a")?.otherText).toBe("from another tab");
+    saveRequestDraft("atlas", "a", typed(""), typed("m"));
+    expect(keys()).toEqual([]);
   });
 
-  test("another tab's drafts stay when this tab writes or clears its own", () => {
-    type("atlas", "i2:b", "Beta first");
-    saveChangedDrafts("atlas", {}, { "i3:c": typed("from another tab") });
-    type("atlas", "i2:b", "Beta, then all");
-    questionFlowStore.set(captainRequestsBlockId("atlas"), (flow) => ({ ...flow, step: 1 }));
-    expect(readRequestDrafts("atlas")).toMatchObject({ "i2:b": { otherText: "Beta, then all" }, "i3:c": { otherText: "from another tab" } });
-    questionFlowStore.set(captainRequestsBlockId("atlas"), (flow) => ({ ...flow, drafts: {} }));
-    expect(Object.keys(readRequestDrafts("atlas"))).toEqual(["i3:c"]);
-  });
-
-  test("sent answers leave nothing behind, and other questions are never stored", () => {
-    type("atlas", "i1:a", "Use R2");
-    questionFlowStore.set(captainRequestsBlockId("atlas"), (flow) => ({ ...flow, drafts: {} }));
-    questionFlowStore.set("an-agents-question", (flow) => updateDraft(flow, "token", () => typed("s3cret")));
-    expect(stored()).toBeNull();
-  });
-
-  test("signing out removes the drafts from the browser and from the open tab", () => {
-    type("atlas", "i1:a", "private words");
-    expect(stored()).toContain("private words");
-    resetClientStateForAuthChange({ queryClient: createDefaultQueryClient() });
-    expect(stored()).toBeNull();
-    restoreRequestFlow("atlas");
-    expect(questionFlowStore.get(captainRequestsBlockId("atlas"))).toBe(INITIAL_FLOW);
-  });
-
-  test("broken storage reads as no drafts", () => {
-    for (const text of ["{", "[]", '{"atlas|i1:a":7}', '{"atlas|i1:a":null,"atlas|i1:b":{"selected":[4]}}']) {
-      getCoreStorageAdapter().setItem(CAPTAIN_REQUEST_DRAFTS_KEY, text);
-      expect(readRequestDrafts("atlas")).toEqual({});
+  test("broken storage reads as no draft", () => {
+    for (const text of ["{", "[]", "7", "null", '{"selected":[4]}']) {
+      getCoreStorageAdapter().setItem(`${REQUEST_DRAFT_PREFIX}a`, text);
+      expect(readRequestDraft("a")).toBeNull();
     }
   });
 
-  test("the draft left alone the longest goes first when there are too many", () => {
-    for (let i = 0; i < 501; i++) saveChangedDrafts("atlas", {}, { [`q${i}`]: typed(`t${i}`) });
-    const drafts = readRequestDrafts("atlas");
-    expect([Object.keys(drafts).length, "q0" in drafts, drafts.q500?.otherText]).toEqual([500, false, "t500"]);
+  test("a draft of an ask that closed unseen goes after a day, and only for this captain", () => {
+    for (const ask of ["open", "closed", "fresh"]) saveRequestDraft("atlas", ask, typed(ask), EMPTY_DRAFT);
+    saveRequestDraft("vega", "other", typed("other"), EMPTY_DRAFT);
+    const storage = getCoreStorageAdapter();
+    for (const ask of ["open", "closed", "other"]) {
+      const key = REQUEST_DRAFT_PREFIX + ask;
+      storage.setItem(key, JSON.stringify({ ...JSON.parse(storage.getItem(key)!), at: Date.now() - 25 * 60 * 60 * 1000 }));
+    }
+    dropForgottenDrafts("atlas", new Set(["open"]));
+    expect(keys()).toEqual(["needs-you:fresh", "needs-you:open", "needs-you:other"]);
   });
+});
+
+describe("submissions without an answer from the server (TON-387)", () => {
+  const items: IssueAnswerItem[] = [{ issueId: "i1", askId: "a", answer: "Yes" }, { issueId: "i2", askId: "legacy:2026:c", skipped: true }];
+
+  test("the id and the exact answers stay until they are forgotten, per captain", () => {
+    const one = startSubmission("atlas", items);
+    const two = startSubmission("atlas", items.slice(0, 1));
+    startSubmission("vega", items);
+    expect(one.id).not.toBe(two.id);
+    expect(unknownSubmissions("atlas")).toHaveLength(2);
+    forgetSubmission("atlas", two.id);
+    expect(unknownSubmissions("atlas")).toEqual([one]);
+  });
+
+  test("broken entries are no submission", () => {
+    for (const [id, text] of [["x", "{"], ["y", "[]"], ["z", '[{"answer":"Yes"}]']]) getCoreStorageAdapter().setItem(`needs-you-submission:atlas:${id}`, text!);
+    expect(unknownSubmissions("atlas")).toEqual([]);
+  });
+});
+
+test("signing out removes drafts and submissions, and what the open tab holds", () => {
+  saveRequestDraft("atlas", "a", typed("private words"), EMPTY_DRAFT);
+  startSubmission("atlas", [{ issueId: "i1", askId: "a", answer: "private words" }]);
+  questionFlowStore.set("captain-requests:atlas", (flow) => updateDraft(flow, "i1:a", () => typed("private words")));
+  resetClientStateForAuthChange({ queryClient: createDefaultQueryClient() });
+  expect(keys().filter((key) => key.startsWith("needs-you"))).toEqual([]);
+  expect(questionFlowStore.get("captain-requests:atlas")).toBe(INITIAL_FLOW);
 });

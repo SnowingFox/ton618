@@ -474,6 +474,65 @@ func TestRepeatedSubmissionWakesOnce(t *testing.T) {
 	}
 }
 
+// A server that stopped half way leaves answers nobody was told about: the next owner of the same
+// submission tells all of them once, and nothing that was answered outside of it.
+func TestTakenOverSubmissionTellsEverything(t *testing.T) {
+	f := newIssueAnswersFixture(t)
+	ctx := context.Background()
+	day, colour, status, earlier := f.ask("Day", "Which day?", "", "", "Monday"), f.ask("Colour", "Which colour?", "", ""), f.ask("Status only", "x", "", ""), f.ask("Earlier", "Which hour?", "", "")
+	needsYou, todo := protocol.IssueStatusNeedsYou, protocol.IssueStatusTodo
+	for _, st := range []*protocol.IssueStatus{&todo, &needsYou} {
+		if _, err := f.store.UpdateIssueFields(ctx, f.ws, status.ID, db.IssuePatch{Status: st}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.store.AddIssueComment(ctx, protocol.IssueComment{IssueID: status.ID, AuthorKind: "bot", AuthorID: f.captain.ID, Body: "Is the name fine?"}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := f.store.GetIssue(ctx, f.ws, status.ID)
+	if err != nil || status.ActiveAsk == nil {
+		t.Fatal(status.ActiveAsk, err)
+	}
+	f.wantStatuses(f.submit(f.alice, answerOf(earlier, "Noon")), issueAnswerSent)
+	f.wake()
+
+	items := []issueAnswerItem{answerOf(day, "Monday"), answerOf(status, "Yes, keep it"), answerOf(earlier, "Noon"), answerOf(colour, "Indigo")}
+	actor := db.IssueActor{Kind: protocol.IssueActorUser, ID: f.captain.CreatedByUserID, Name: "Alice"}
+	key := issueAnswerSubmissionKey(f.ws, actor.ID, "stopped", items)
+	if owner, _, err := f.store.ClaimIssueAnswerSubmission(ctx, key, time.Now().Add(-issueAnswersLease-time.Second), issueAnswersLease); err != nil || !owner {
+		t.Fatal(owner, err)
+	}
+	for _, it := range items[:2] {
+		if _, err := f.store.AnswerIssueAsk(db.WithIssueActor(ctx, actor), f.ws, it.IssueID, db.AnswerIssueAskInput{AskID: it.AskID, Answer: it.Answer, Submission: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		rec := f.request(ctx, f.alice, http.MethodPost, "/api/issues/answers", map[string]any{"submissionId": "stopped", "items": items})
+		var out struct {
+			Results []issueAnswerResult `json:"results"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil || len(out.Results) != len(items) {
+			t.Fatalf("submission = %d %s", rec.Code, rec.Body)
+		}
+		f.wantStatuses(out.Results, issueAnswerSent, issueAnswerSent, issueAnswerSent, issueAnswerSent)
+	}
+	w := f.wake()
+	f.noWake()
+	for _, answer := range []string{"Monday", "Yes, keep it", "Indigo"} {
+		if !strings.Contains(w.prompt, "<<<\n"+answer+"\n>>>") {
+			t.Errorf("the wake misses %q:\n%s", answer, w.prompt)
+		}
+	}
+	if strings.Contains(w.prompt, "Noon") || strings.Contains(w.prompt, "in their own words") {
+		t.Errorf("the wake tells an answer given before, or lost the options:\n%s", w.prompt)
+	}
+	var left int
+	if err := f.store.Pool().QueryRow(ctx, `SELECT jsonb_array_length(answered) FROM issue_answer_submissions WHERE key = $1`, key).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d answers stay in the submission (%v)", left, err)
+	}
+}
+
 // Someone's few questions are not lost behind many newer ones they can't answer.
 func TestAnswerableListLimitsAfterRights(t *testing.T) {
 	f := newIssueAnswersFixture(t)
