@@ -4,6 +4,7 @@ import type { Flow, FlowDetail, ListFlowsParams } from "../protocol/flows";
 import type { Issue, IssueDetail, ListIssuesParams } from "../protocol/issues";
 import type { Outcome } from "../protocol/outcomes";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
+import { refreshOutcomesLinkingIssue } from "./outcome-issue-links";
 import { queryKeys } from "./query-key-factory";
 
 /**
@@ -183,6 +184,7 @@ export function applyWorkWorkspaceEvent(
       }
       invalidateIssueQueries(queryClient);
       invalidateFlowsShowing(queryClient, { issueId: event.issueId ?? event.issue?.id });
+      refreshOutcomesLinkingIssue(queryClient, event.issueId ?? event.issue?.id, event.issue);
       return true;
     }
 
@@ -238,6 +240,7 @@ export function applyWorkWorkspaceEvent(
         );
       }
       invalidateIssueQueries(queryClient);
+      refreshOutcomesLinkingIssue(queryClient, targetId);
       return true;
     }
 

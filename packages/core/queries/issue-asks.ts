@@ -8,6 +8,7 @@ import type {
   IssueDetail,
 } from "../protocol/issues";
 import { queryKeys } from "./keys";
+import { refreshOutcomesLinkingIssue } from "./outcome-issue-links";
 import { useWorkspaceMutation } from "./workspace-mutation";
 
 function mergeUpdatedIssue(prev: Issue, updated: Issue): Issue {
@@ -38,6 +39,7 @@ function syncIssueInCaches(
       return { ...prev, issue: merge(prev.issue), subIssues: prev.subIssues.map(merge) };
     },
   );
+  refreshOutcomesLinkingIssue(queryClient, updated.id, updated);
 }
 
 export function useAskIssue() {

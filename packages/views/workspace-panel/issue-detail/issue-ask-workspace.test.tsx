@@ -135,6 +135,22 @@ describe("Issue Ask session isolation", () => {
     }
   });
 
+  test("an answer shows at once on the outcomes that link the issue (TON-361)", async () => {
+    const app = mountAsk();
+    try {
+      const key = queryKeys.outcomes.detail("OC-1");
+      const links = [{ kind: "issue", id: issue.id, code: issue.code, title: issue.title, status: "needs_you" }];
+      app.client.setQueryData(key, { outcome: { id: "o1", links }, readings: [], events: [] });
+      const pending = app.answer();
+      await app.started.ready;
+      app.release.open();
+      await pending;
+      expect(app.client.getQueryData<{ outcome: unknown }>(key)?.outcome).toMatchObject({ links: [{ title: "Response from A" }] });
+    } finally {
+      app.close();
+    }
+  });
+
   test("current 409 refreshes the issue list and detail without retrying", async () => {
     const app = mountAsk(true);
     try {

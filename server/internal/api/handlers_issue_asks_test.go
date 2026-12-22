@@ -427,6 +427,48 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	case <-time.After(350 * time.Millisecond):
 	}
 
+	// 6c. needs_you without an ask (TON-361) asks the newest agent comment since the last one closed and
+	// tells its author; with no new comment it is the bare title, told to the assigned thread only.
+	type post struct{ tok, body string }
+	for _, step := range []struct {
+		posts                  []post
+		setBy, question, wakes string
+	}{
+		{[]post{{capTurnTok, "Use R2 for backups?"}}, capTurnTok, "Use R2 for backups?", capTh.ID},
+		{[]post{{crewTurnTok, "Drop the old bucket?"}}, crewTurnTok, "Drop the old bucket?", crewTh.ID},
+		{[]post{{crewTurnTok, "Which region?"}, {capTurnTok, "Which language?"}}, crewTurnTok, "Which language?", capTh.ID},
+		{nil, editorTok, iss.Title, crewTh.ID},
+	} {
+		for _, p := range step.posts {
+			if rec := do(p.tok, "", http.MethodPost, "/api/issues/"+iss.Code+"/comments", map[string]any{"body": p.body}); rec.Code != http.StatusCreated {
+				t.Fatalf("comment %q = %d %s", p.body, rec.Code, rec.Body)
+			}
+		}
+		rec := do(step.setBy, "", http.MethodPatch, "/api/issues/"+iss.Code, map[string]any{"status": "needs_you"})
+		var asking protocol.Issue
+		if err := json.Unmarshal(rec.Body.Bytes(), &asking); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("request %q = %d %s", step.question, rec.Code, rec.Body)
+		}
+		askID, shown := "legacy:"+asking.UpdatedAt, asking.Title
+		if asking.ActiveAsk != nil {
+			askID, shown = asking.ActiveAsk.ID, asking.ActiveAsk.Question
+		}
+		if shown != step.question {
+			t.Fatalf("shown %q, want %q", shown, step.question)
+		}
+		if rec := do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"askId": askID, "skipped": true}); rec.Code != http.StatusOK {
+			t.Fatalf("skip %q = %d %s", step.question, rec.Code, rec.Body)
+		}
+		select {
+		case woke := <-calls:
+			if woke.threadID != step.wakes || !strings.Contains(woke.prompt, "Question: "+step.question) {
+				t.Fatalf("skip %q woke %s, want %s:\n%s", step.question, woke.threadID, step.wakes, woke.prompt)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("nobody heard about the skip of %q", step.question)
+		}
+	}
+
 	// 7. Finding 3 regression: when the asking crew thread is archived, answering records the answer
 	// and clears needs_you, but wakes NOBODY (never falls back to the captain or another thread).
 	rec = do(crewTurnTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/ask", map[string]any{

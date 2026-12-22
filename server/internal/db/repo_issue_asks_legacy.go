@@ -12,6 +12,25 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// legacyAskCommentsSQL picks the words of a needs_you issue without an ask row ($1 issue ids): the
+// newest agent comment since the issue last left needs_you or had an answer or skip. An older
+// question never comes back (TON-361). The list read and the locked answer both use it.
+const legacyAskCommentsSQL = `
+	WITH closed AS (
+		SELECT issue_id, max(created_at) AS at
+		FROM issue_events
+		WHERE issue_id = ANY($1)
+			AND (kind IN ('answered', 'skipped') OR (kind = 'status_changed' AND from_value = 'needs_you'))
+		GROUP BY issue_id
+	)
+	SELECT DISTINCT ON (c.issue_id)
+		c.issue_id, c.id, c.author_kind, c.author_id, c.author_name, c.body, c.created_at, c.updated_at
+	FROM issue_comments c
+	LEFT JOIN closed ON closed.issue_id = c.issue_id
+	WHERE c.issue_id = ANY($1) AND c.author_kind IN ('bot', 'thread')
+		AND (closed.at IS NULL OR c.created_at > closed.at)
+	ORDER BY c.issue_id, c.created_at DESC, c.id DESC`
+
 // hydrateIssueAsks batch-loads pending structured asks for issues and synthesizes a legacy
 // comment-backed ask for any needs_you issue that does not yet have a structured ask row.
 func (d *DB) hydrateIssueAsks(ctx context.Context, issues []protocol.Issue, ids []string, idxByID map[string]int) error {
@@ -49,14 +68,7 @@ func (d *DB) hydrateIssueAsks(ctx context.Context, issues []protocol.Issue, ids 
 		return nil
 	}
 
-	// Prefer the latest captain (bot) comment, falling back to the latest crew (thread) comment.
-	cRows, err := d.pool.Query(ctx, `
-		SELECT DISTINCT ON (issue_id)
-			issue_id, id, author_kind, author_id, author_name, body, created_at, updated_at
-		FROM issue_comments
-		WHERE issue_id = ANY($1) AND author_kind IN ('bot', 'thread')
-		ORDER BY issue_id, (author_kind = 'bot') DESC, created_at DESC, id DESC
-	`, legacyIDs)
+	cRows, err := d.pool.Query(ctx, legacyAskCommentsSQL, legacyIDs)
 	if err != nil {
 		return fmt.Errorf("batch load legacy issue asks: %w", err)
 	}
@@ -88,19 +100,12 @@ func legacyAskID(issue protocol.Issue, commentID string, updatedAt time.Time) st
 	return id
 }
 
-// Caller holds the issue lock. Match hydrateIssueAsks' ordering and fail closed
-// on query errors instead of mistaking a failed read for a title-only request.
+// Caller holds the issue lock. Fail closed on query errors instead of mistaking a failed read for a
+// title-only request, which has no asker.
 func latestLegacyAskTx(ctx context.Context, tx pgx.Tx, issue protocol.Issue) (protocol.IssueAsk, error) {
-	var commentID, authorKind, authorID, authorName, body string
+	var issueID, commentID, authorKind, authorID, authorName, body string
 	var createdAt, updatedAt time.Time
-	err := tx.QueryRow(ctx, `
-		SELECT id, author_kind, author_id, author_name, body, created_at, updated_at
-		FROM issue_comments
-		WHERE issue_id = $1 AND author_kind IN ('bot', 'thread')
-		ORDER BY (author_kind = 'bot') DESC, created_at DESC, id DESC
-		LIMIT 1
-		FOR UPDATE
-	`, issue.ID).Scan(&commentID, &authorKind, &authorID, &authorName, &body, &createdAt, &updatedAt)
+	err := tx.QueryRow(ctx, legacyAskCommentsSQL, []string{issue.ID}).Scan(&issueID, &commentID, &authorKind, &authorID, &authorName, &body, &createdAt, &updatedAt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return protocol.IssueAsk{}, fmt.Errorf("load legacy issue ask: %w", err)
 	}
