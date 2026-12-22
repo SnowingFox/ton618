@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { CoreProvider, queryKeys, useCore, type AuthMe, type ChatBlock, type MessageSource, type PlatformAdapter, type SteerBlock, type ToolCallBlock, type TurnRecord } from "@ton618/core";
@@ -46,7 +48,9 @@ const forOwner = (via = "mark") => tool({ toolName: "ton618_for_owner", toolKind
 const steer = (source: MessageSource | undefined, over: Partial<SteerBlock> = {}): SteerBlock => ({ ...base(), kind: "steer", steerId: `s${seq}`, text: source ? "[crew update]" : "and now?", source, fromPerson: !source, ...over });
 const wrote = (report?: MessageSource["report"]): MessageSource => ({ kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", report });
 const update = (report: MessageSource["report"], ...status: string[]): MessageSource => ({ kind: "crew_update", report, items: status.map((s, i) => ({ threadId: `crew-${i}`, threadCode: `TH-${i + 1}`, title: `Work ${i}`, status: s, summary: "The other shots are in Drive." })) });
-const timer: MessageSource = { kind: "timer", wakeupId: "w1", setAt: at };
+/** A reminder the captain set for itself, and one that anybody else set. */
+const timer: MessageSource = { kind: "timer", wakeupId: "w1", setAt: at, report: "routine" };
+const theirs: MessageSource = { kind: "timer", wakeupId: "w2", setAt: at };
 const flow: MessageSource = { kind: "flow", title: "FL-33" };
 let n = 0;
 const opened = (source: MessageSource | undefined, blocks: ChatBlock[], live = false): Turn => ({
@@ -158,13 +162,45 @@ describe("a turn the captain marked for its owner", () => {
 });
 
 describe("a reminder", () => {
-  test("has no row; what the captain has to say shows as one message", () => {
-    for (const source of [timer, flow]) {
-      nothing(chat(opened(source, [tool(), text("[no-reply]")])));
-      nothing(chat(opened(source, [text("Still building."), tool()])));
-      shows(chat(opened(source, [text("Checking."), tool(), text("It is 9:00: your meeting starts.")])), "It is 9:00: your meeting starts.");
-      shows(chat(opened(undefined, [text("On it."), steer(source), text("Deployed.")])), "On it.", "Deployed.");
+  test("that the captain set for itself is routine", () => {
+    nothing(chat(opened(timer, [tool(), text("Still building.")])));
+    nothing(chat(opened(timer, [text("Checking."), steer(wrote("routine")), text("Told TH-7.")])));
+    shows(chat(opened(undefined, [text("On it."), steer(timer), text("Deployed.")])), "On it.", "Deployed.");
+    expect(chat(opened(timer, [text("Still building.")]), opened(undefined, [text("Yes.")])).replace(/<[^>]+>/g, "")).toContain("1 earlier update");
+  });
+
+  test("that anybody else set, or nobody knows who, shows like a person's message", () => {
+    for (const blocks of [[tool(), text("It is 9:00.")], [tool(), text("[no-reply]")]]) {
+      const html = chat(opened(theirs, blocks));
+      expect(html).toContain(ROWS[1]!);
+      expect(html.includes("It is 9:00.")).toBe(blocks.length === 2 && html.includes(ANSWER));
     }
+    expect(chat(opened(theirs, [tool()], true))).toContain(LIVE);
+  });
+});
+
+test("a nudge about idle flows has no row; what the captain has to say shows as one message", () => {
+  nothing(chat(opened(flow, [text("Looking."), tool(), text("[no-reply]")])));
+  shows(chat(opened(flow, [text("Looking."), tool(), text("FL-1 waits for you.")])), "FL-1 waits for you.");
+});
+
+// The captain list previews the newest of these messages; the server's query runs on the same cases
+// (repo_captain_previews_test.go).
+describe("the last message on screen, by the cases shared with the server", () => {
+  type Case = { name: string; source: MessageSource | null; status?: TurnRecord["status"]; last: string; blocks: Array<["text" | "mark", string] | ["tool", string?] | ["thinking"] | ["steer", MessageSource | null]> };
+  const cases = JSON.parse(readFileSync(join(import.meta.dir, "../../../server/internal/db/testdata/captain_chat_cases.json"), "utf8")) as Case[];
+  test.each(cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    const blocks = c.blocks.map((b): ChatBlock => {
+      if (b[0] === "text") return text(b[1]);
+      if (b[0] === "mark") return forOwner(b[1]);
+      if (b[0] === "steer") return steer(b[1] ?? undefined);
+      return b[0] === "tool" ? tool(b[1] ? { toolName: b[1], category: "other" } : {}) : ({ ...base(), kind: "thinking", content: "hm" } as ChatBlock);
+    });
+    const t = opened(c.source ?? undefined, blocks, c.status === "running");
+    if (c.status) t.turn.status = c.status;
+    const answers = chat(t).split(ANSWER).slice(1);
+    if (c.last) expect(answers.at(-1)).toContain(c.last.split(/: !\[| word/)[0]!);
+    else expect(answers).toEqual([]);
   });
 });
 

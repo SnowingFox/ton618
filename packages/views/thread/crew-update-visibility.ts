@@ -20,7 +20,8 @@ import { findImageTextIndexes, isActionCardBlock, type TurnSegment } from "./tra
  *
  * The server says on each crew message whether it is news for the owner (`report`). In a turn where nobody
  * wrote, the captain's answer to a routine one stays away too, and nothing shows while the turn runs. It
- * shows once a message is done, or when the captain marked the turn for its owner. Reminders have no row.
+ * shows once a message is done, or when the captain marked the turn for its owner. A reminder the captain set
+ * for itself is routine too; one that anybody else set is not.
  * Without a mark the chat shows it: a message too many is better than one that is missing.
  */
 
@@ -35,14 +36,11 @@ const isId = (value: unknown): boolean => typeof value === "string" && value.tri
  */
 export function isRoutineCrewMessage(source: MessageSource | null | undefined, text: string, attachments: readonly TurnAttachment[] | undefined): boolean {
   if (attachments?.length) return false;
-  if (source?.report === "routine" || isReminder(source)) return true;
+  if (source?.report === "routine" || source?.kind === "flow") return true;
   if (source?.kind === "thread") return !source.isBot && isId(source.threadId) && !FLOW_PROPOSAL_RE.test(text);
   if (source?.kind !== "crew_update" || !Array.isArray(source.items) || source.items.length === 0) return false;
   return source.items.every((it) => isId(it?.threadId) && (it.status === "completed" || (it.status === "cancelled" && source.report === "done")));
 }
-
-/** A reminder the captain set for itself, or a nudge about its flows. */
-const isReminder = (source: MessageSource | null | undefined): boolean => source?.kind === "timer" || source?.kind === "flow";
 
 /**
  * Who a message is for. `routine`: only the captain. `news`: the owner hears about it, once the captain has
@@ -53,7 +51,7 @@ export type MessageAudience = "routine" | "news" | "crew" | "other";
 function audienceOf(source: MessageSource | null | undefined, text: string, attachments: readonly TurnAttachment[] | undefined): MessageAudience {
   if (attachments?.length) return "other";
   if (source?.report === "routine") return "routine";
-  if (source?.report === "done" || isReminder(source)) return "news";
+  if (source?.report === "done" || source?.kind === "flow") return "news";
   return isRoutineCrewMessage(source, text, attachments) ? "crew" : "other";
 }
 
@@ -165,7 +163,7 @@ function showOnly(segments: readonly TurnSegment[], shown: ReadonlySet<ChatBlock
 export interface CrewTurnView {
   /** `row`: the crew update line of TON-349. `full`: the turn, minus what `hidePrompt` and `segments` leave out. */
   mode: "full" | "row";
-  /** The turn's own message is a crew message or a reminder that stays out of the chat. */
+  /** The turn's own message is a crew message, a reminder or a nudge that stays out of the chat. */
   hidePrompt: boolean;
   segments: readonly TurnSegment[];
   /** The captain's texts on screen, once the turn has ended. Unset when the turn is drawn as any other. */

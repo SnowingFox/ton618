@@ -370,10 +370,15 @@ func (d *DB) ListActiveTasksForWorkspace(ctx context.Context, workspaceID string
 	return out, rows.Err()
 }
 
-// ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet.
+// ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet. For a
+// captain it is the newest one that its chat shows.
 func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (map[string]string, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
+	}
+	out, err := d.captainPreviews(ctx, workspaceID)
+	if err != nil {
+		return nil, err
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT DISTINCT ON (tb.thread_id)
@@ -388,6 +393,7 @@ func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (
 		INNER JOIN threads t ON t.id = tb.thread_id
 		WHERE t.workspace_id = $1
 			AND t.archived = FALSE
+			AND NOT t.is_captain
 			AND tb.kind IN ('text', 'plan', 'error')
 		ORDER BY tb.thread_id, tb.seq DESC, tb.updated_at DESC
 	`, workspaceID)
@@ -396,7 +402,6 @@ func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (
 	}
 	defer rows.Close()
 
-	out := make(map[string]string)
 	for rows.Next() {
 		var tid, snippet string
 		if err := rows.Scan(&tid, &snippet); err != nil {

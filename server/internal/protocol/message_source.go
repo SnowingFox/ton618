@@ -71,8 +71,9 @@ type MessageSource struct {
 	// it delivers the message. "captain" = the receiving crew's own captain (TON-349: drawn as
 	// the captain's chat message there). Empty for anyone else and for messages stored before.
 	Relation string `json:"relation,omitempty"`
-	// Report (thread, crew_update): set by the server on a message from the captain's own crew. Empty means
-	// that it can't tell: a question or a plan, an older message, any other sender.
+	// Report: set by the server on a message from the captain's own crew (thread, crew_update) and on a reminder
+	// the captain set for itself (timer: routine). Empty means that it can't tell: a question or a plan, a
+	// reminder of anybody else, an older message, any other sender.
 	Report CrewReport `json:"report,omitempty"`
 
 	// issue_comment

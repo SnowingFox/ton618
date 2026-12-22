@@ -16,8 +16,9 @@ import (
 // crewStatusCancelled: somebody stopped the crew's turn.
 const crewStatusCancelled = "cancelled"
 
-// The captain reads these at the end of a message that its owner may hear about.
+// The captain reads these at the end of a message, so it knows what its owner sees of the turn.
 const (
+	OwnReminderNote  = "[ton618: you set this reminder yourself, so your owner doesn't see this turn. If it is for them, run `ton threads for-owner` first.]"
 	crewBatchEndNote = "No crew of yours is working any more. Your owner sees your last message in this turn, but not your earlier answers to crew at work: sum up what they did. `[no-reply]` only if you did so after a job was reported done, or if you start more crew now."
 	CrewDoneNote     = "[ton618: this job is done. Your owner sees your last message in this turn.]"
 )

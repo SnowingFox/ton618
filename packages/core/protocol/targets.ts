@@ -803,8 +803,8 @@ export interface MessageSource {
   /** thread: "captain" = the receiving crew's own captain (TON-349). */
   relation?: string;
   /**
-   * thread, crew_update: whether a message of the captain's own crew is news for the owner (TON-357). Set by
-   * the server; missing when it can't tell, and on older messages.
+   * Whether a message is news for the captain's owner (TON-357): from the captain's own crew, or a reminder
+   * it set for itself (routine). Set by the server; missing when it can't tell, and on older messages.
    */
   report?: "done" | "routine";
   /** issue_comment */
