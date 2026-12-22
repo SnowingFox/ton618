@@ -43,6 +43,10 @@ func homeWithoutMagpie(t *testing.T) string {
 func TestMagpieForOnlyTheOwnersOwnDevices(t *testing.T) {
 	var hitsAlice, hitsBob atomic.Int32
 	aliceMagpie, aliceHome := newMockMagpieServer(t, "alice-magpie", &hitsAlice)
+	// The address in gateway.json may carry the version.
+	if err := os.WriteFile(filepath.Join(aliceHome, ".config", "magpie", "gateway.json"), []byte(`{"addr":"`+aliceMagpie.URL+`/v1/"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	bobMagpie, bobHome := newMockMagpieServer(t, "bob-magpie", &hitsBob)
 
 	connected := make(chan protocol.NodeInfo, 8)
@@ -103,7 +107,7 @@ func TestMagpieForOnlyTheOwnersOwnDevices(t *testing.T) {
 	}
 
 	// An operator's TON618_MAGPIE_URL is one address for everyone: never replaced.
-	fixed := gateway.NewRelay(gateway.Config{NodeHub: hub, MagpieURL: "http://magpie.example:3425/"})
+	fixed := gateway.NewRelay(gateway.Config{NodeHub: hub, MagpieURL: "http://magpie.example:3425/v1/"})
 	if gotURL, gotServer := fixed.MagpieFor(ctx, "ws1", "carol", "carol-shared"); gotURL != "http://magpie.example:3425" || gotServer {
 		t.Fatalf("TON618_MAGPIE_URL: (%q, %v)", gotURL, gotServer)
 	}

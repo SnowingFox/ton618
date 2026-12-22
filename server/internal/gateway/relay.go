@@ -74,7 +74,7 @@ func NewRelay(cfg Config) *Relay {
 	return &Relay{
 		nodeHub:           cfg.NodeHub,
 		aggregator:        cfg.Aggregator,
-		magpieURLOverride: strings.TrimRight(strings.TrimSpace(cfg.MagpieURL), "/"),
+		magpieURLOverride: magpieBase(cfg.MagpieURL),
 		relayBaseURL:      base,
 		nodeOwners:        cfg.NodeOwnerLookup,
 		auth:              cfg.Auth,
@@ -425,7 +425,7 @@ func (r *Relay) MagpieFor(ctx context.Context, workspaceID, userID, nodeID strin
 	}
 	if r.magpieURLOverride != "" {
 		// TON618_MAGPIE_URL: the operator's address, the same for every computer.
-		return strings.TrimSuffix(r.magpieURLOverride, "/v1"), false
+		return r.magpieURLOverride, false
 	}
 	owns := r.ownsNode(workspaceID, userID, nodeID)
 	if !owns && !r.localMode {
@@ -433,10 +433,16 @@ func (r *Relay) MagpieFor(ctx context.Context, workspaceID, userID, nodeID strin
 	}
 	if rt, ok := r.nodeHub.GetNode(nodeID); ok && rt != nil {
 		if magpieURL, reachable := r.probeNodeMagpie(ctx, nodeID, rt, false); reachable {
-			return strings.TrimSuffix(strings.TrimRight(magpieURL, "/"), "/v1"), false
+			return magpieURL, false
 		}
 	}
 	return "", owns && r.StatusFor(ctx, workspaceID, userID).MagpieReachable
+}
+
+// magpieBase is a Magpie address without its trailing "/v1", like provider.MagpieSource: the
+// relay adds the versioned path itself.
+func magpieBase(addr string) string {
+	return strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(addr), "/"), "/v1")
 }
 
 // ownsNode reports whether nodeID is registered to exactly this person in this workspace.
@@ -474,7 +480,7 @@ func (r *Relay) probeNodeMagpie(ctx context.Context, nodeID string, rt node.Node
 				if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 					addr = "http://" + addr
 				}
-				magpieURL = strings.TrimRight(addr, "/")
+				magpieURL = magpieBase(addr)
 				discoveredFromConfig = true
 			}
 		}
