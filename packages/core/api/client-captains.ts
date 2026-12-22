@@ -10,7 +10,6 @@ import type {
   BotStackResponse,
   BotSoul,
   CaptainCard,
-  CaptainCrewThread,
   CreateCaptainInput,
   FleetSummary,
   UpdateCaptainInput,
@@ -92,7 +91,7 @@ export const captainClientMethods = {
     includeArchived = false,
     signal?: AbortSignal,
     includeUsage = false,
-  ): Promise<CaptainCrewThread[]> {
+  ): Promise<Thread[]> {
     const data = await this.request<unknown>(
       `/api/captains/${enc(captainId)}/crew`,
       {
@@ -103,7 +102,7 @@ export const captainClientMethods = {
         signal,
       },
     );
-    return asArray<CaptainCrewThread>(data);
+    return asArray<Thread>(data);
   },
 
   recruitCaptainCrew(this: Ton618ApiTransport, captainId: string, threadId: string): Promise<Thread> {

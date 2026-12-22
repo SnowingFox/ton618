@@ -52,10 +52,11 @@ type CreateIssueAskInput struct {
 	For        string
 }
 
-// AnswerIssueAskInput configures AnswerIssueAsk.
+// AnswerIssueAskInput configures AnswerIssueAsk: an Answer, or Skipped to give up on the ask.
 type AnswerIssueAskInput struct {
-	AskID  string
-	Answer string
+	AskID   string
+	Answer  string
+	Skipped bool
 }
 
 // AnswerIssueAskResult returns the updated issue alongside the resolved ask metadata.
@@ -308,7 +309,9 @@ func (d *DB) CreateIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 
 // AnswerIssueAsk records the human answer to an issue's pending ask (or legacy needs_you
 // issue), clears needs_you back to the saved previous status, and emits answered +
-// status_changed events attributed to the actor from WithIssueActor.
+// status_changed events attributed to the actor from WithIssueActor. A skip (TON-358) resolves
+// the ask the same way, under the same lock, as dismissed with a skipped event: of a skip and an
+// answer racing on one ask, the first commit wins and the other gets ErrNoPendingAsk.
 func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, in AnswerIssueAskInput) (AnswerIssueAskResult, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
@@ -318,7 +321,10 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 		return AnswerIssueAskResult{}, ErrNotFound
 	}
 	answer := strings.TrimSpace(in.Answer)
-	if answer == "" {
+	if in.Skipped && answer != "" {
+		return AnswerIssueAskResult{}, issueAskValidationError{"send an answer or skipped, not both"}
+	}
+	if !in.Skipped && answer == "" {
 		return AnswerIssueAskResult{}, issueAskValidationError{"answer is required"}
 	}
 	if utf8.RuneCountInString(answer) > maxIssueAskAnswerRunes {
@@ -375,7 +381,12 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	resolvedAsk := pending
 	var restoredStatus protocol.IssueStatus
 
-	if hasPending {
+	if hasPending && in.Skipped {
+		if err := dismissPendingIssueAskTx(ctx, tx, before.ID, now); err != nil {
+			return AnswerIssueAskResult{}, err
+		}
+		restoredStatus = resolvePreviousStatusTx(ctx, tx, before, pending.PreviousStatus)
+	} else if hasPending {
 		if _, err := tx.Exec(ctx, `
 			UPDATE issue_asks
 			SET status = 'answered',
@@ -392,12 +403,18 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	} else {
 		restoredStatus = resolvePreviousStatusTx(ctx, tx, before, "")
 	}
-	resolvedAsk.Status = protocol.IssueAskAnswered
-	resolvedAsk.Answer = answer
-	resolvedAsk.AnsweredByID = strings.TrimSpace(actor.ID)
-	resolvedAsk.AnsweredByName = strings.TrimSpace(actor.Name)
-	resolvedAsk.AnsweredAt = formatTS(now)
 	resolvedAsk.UpdatedAt = formatTS(now)
+	eventKind, evData := protocol.IssueEventSkipped, map[string]any{}
+	if in.Skipped {
+		resolvedAsk.Status = protocol.IssueAskDismissed
+	} else {
+		resolvedAsk.Status = protocol.IssueAskAnswered
+		resolvedAsk.Answer = answer
+		resolvedAsk.AnsweredByID = strings.TrimSpace(actor.ID)
+		resolvedAsk.AnsweredByName = strings.TrimSpace(actor.Name)
+		resolvedAsk.AnsweredAt = formatTS(now)
+		eventKind, evData = protocol.IssueEventAnswered, map[string]any{"answer": answer}
+	}
 
 	updated := before
 	if before.Status != restoredStatus {
@@ -413,11 +430,10 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	}
 
 	w := newIssueEventWriter(tx, actor, now)
-	evData := map[string]any{"answer": answer}
 	putNonEmpty(evData, "askId", resolvedAsk.ID)
 	putNonEmpty(evData, "question", resolvedAsk.Question)
 	if err := w.emit(ctx, updated.ID, issueEventRec{
-		Kind: protocol.IssueEventAnswered,
+		Kind: eventKind,
 		Data: evData,
 	}); err != nil {
 		return AnswerIssueAskResult{}, err
@@ -445,7 +461,8 @@ func (d *DB) AnswerIssueAsk(ctx context.Context, workspaceID, idOrCode string, i
 	return AnswerIssueAskResult{Issue: batch[0], Ask: resolvedAsk}, nil
 }
 
-// dismissPendingIssueAskTx closes any pending ask when an issue's status leaves needs_you via PATCH.
+// dismissPendingIssueAskTx closes any pending ask when a person skips it or the issue's status
+// leaves needs_you via PATCH.
 func dismissPendingIssueAskTx(ctx context.Context, tx pgx.Tx, issueID string, now time.Time) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE issue_asks

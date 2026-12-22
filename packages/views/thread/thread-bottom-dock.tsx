@@ -25,6 +25,7 @@ import type {
 import { ErrorBoundary, Pressable, cn } from "@ton618/ui";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
+import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { QueuedMessages, type useWorkstreamChatRoom } from "../workstreams";
 import {
@@ -44,7 +45,6 @@ import {
   IntegrationNeedsYouPill,
   type useIntegrationNeedsYou,
 } from "./integration-needs-you";
-import { NeedsYouComposer, type NeedsYouActions } from "./needs-you-ask-dock";
 import { PlanTray } from "./plan-tray";
 import { QuestionTray } from "./question-tray";
 import { ReadOnlyComposer } from "./read-only-composer";
@@ -52,7 +52,7 @@ import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import type { SubagentUsageItem } from "./thread-usage-popover";
 
-export interface ThreadBottomDockProps extends NeedsYouActions {
+export interface ThreadBottomDockProps {
   threadId: string | undefined;
   thread: Thread | undefined;
   target: ExecutionTarget | undefined;
@@ -214,8 +214,6 @@ export function ThreadBottomDock({
   onSubmit,
   onSteer,
   onSide,
-  onOpenIssue,
-  onOpenFlow,
   onOpenOutcomes,
   onCancel,
   onCompact,
@@ -478,7 +476,7 @@ export function ThreadBottomDock({
         {readOnly ? (
           <ReadOnlyComposer ownerName={ownerName} isCaptain={thread?.isCaptain} />
         ) : (
-          <NeedsYouComposer
+          <ComposerCard
             threadId={threadId}
             sideThread={Boolean(thread?.parentThreadId)}
             showContextUsage={!showFooterUsage}
@@ -512,10 +510,6 @@ export function ThreadBottomDock({
             attachments={attachments}
             onAddAttachment={onAddAttachment}
             onRemoveAttachment={onRemoveAttachment}
-            captainId={thread?.isCaptain ? threadId : undefined}
-            suspended={Boolean(activeTrayKind || activityVisible)}
-            onOpenIssue={onOpenIssue}
-            onOpenFlow={onOpenFlow}
           />
         )}
 

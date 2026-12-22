@@ -8,7 +8,7 @@ export interface QuestionCardProps {
   harness?: string;
   onSubmit?: (answers: QuestionAnswers, skipped: boolean) => void;
   submitting?: boolean;
-  allowSkip?: boolean;
+  allowSkip?: boolean | "button";
   autoFocus?: boolean;
   readOnly?: boolean;
   readOnlyNotice?: string;

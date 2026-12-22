@@ -60,6 +60,7 @@ func ResolveIssueAskAnswerWakeTarget(issue protocol.Issue, ask protocol.IssueAsk
 // captain or crew thread when a person answers a structured "Needs you" ask. The answer text
 // is wrapped in a dynamic data fence (bothome.FenceQuoted) under an explicit untrusted-data
 // marker so embedded newlines or instruction-like text cannot steer the agent outside its rules.
+// A skipped ask (status dismissed, TON-358) carries no answer: the agent is told to decide itself.
 func FormatIssueAskAnswerWakeMessage(issue protocol.Issue, ask protocol.IssueAsk, answererName string) string {
 	ref := strings.TrimSpace(issue.Code)
 	if ref == "" {
@@ -88,12 +89,21 @@ func FormatIssueAskAnswerWakeMessage(issue protocol.Issue, ask protocol.IssueAsk
 	if status != "" {
 		sb.WriteString(" (status: " + status + ")")
 	}
-	sb.WriteString(" — " + author + " answered your question:\n")
+	skipped := ask.Status == protocol.IssueAskDismissed
+	verb := "answered"
+	if skipped {
+		verb = "skipped"
+	}
+	sb.WriteString(" — " + author + " " + verb + " your question:\n")
 	if question != "" {
 		sb.WriteString("Question: " + question + "\n")
 	}
-	sb.WriteString(IssueAskAnswerDataLabel + "\n")
-	sb.WriteString(bothome.FenceQuoted(answer))
+	if skipped {
+		sb.WriteString("Skipped without an answer. Go ahead with your own judgement and don't ask the same thing again.")
+	} else {
+		sb.WriteString(IssueAskAnswerDataLabel + "\n")
+		sb.WriteString(bothome.FenceQuoted(answer))
+	}
 	sb.WriteString("\n\nContinue the work and update ")
 	if ref != "" {
 		sb.WriteString(ref + " (`ton issues comment " + ref + " \"...\"` / `ton issues update " + ref + " --status ...`).")
@@ -103,7 +113,8 @@ func FormatIssueAskAnswerWakeMessage(issue protocol.Issue, ask protocol.IssueAsk
 	return sb.String()
 }
 
-// NotifyIssueAskAnswer wakes or steers targetThreadID with a formatted [issue answer] message.
+// NotifyIssueAskAnswer wakes or steers targetThreadID with a formatted [issue answer] message,
+// for an answer or a skip.
 // Like NotifyIssueComment, senderUserID must be the authenticated human who answered, and the
 // woken turn runs as them (never the thread owner) while resetting the bot's crew auto-wake cap.
 func (c *Coordinator) NotifyIssueAskAnswer(ctx context.Context, targetThreadID string, issue protocol.Issue, ask protocol.IssueAsk, answererName, senderUserID string) error {

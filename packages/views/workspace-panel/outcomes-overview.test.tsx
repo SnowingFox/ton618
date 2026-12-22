@@ -13,7 +13,6 @@ import {
 import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { CaptainsCanvas } from "../outcomes/captains-page";
-import { needsYouItems } from "../thread/needs-you-ask-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import { OutcomesSummaryRow, OutcomesTab, outcomeDecisions, useOutcomeDecisions } from "./outcomes-tab";
 
@@ -178,7 +177,7 @@ describe("OutcomesTab with multiple open outcomes (TON-336)", () => {
 });
 
 describe("Needs you with multiple outcomes having pending decisions (TON-336)", () => {
-  test("outcomeDecisions and needsYouItems surface every pending decision across multiple outcomes", () => {
+  test("outcomeDecisions surfaces every pending decision across multiple outcomes", () => {
     const oc1 = makeOutcome({
       id: "oc-1",
       code: "OC-1",
@@ -227,10 +226,8 @@ describe("Needs you with multiple outcomes having pending decisions (TON-336)", 
     expect(decisions[0]?.card).toEqual({ threadId: "cap-1", turnId: "turn-1" });
     expect(decisions[1]?.card).toEqual({ threadId: "cap-1", turnId: "turn-2" });
 
-    const dockItems = needsYouItems({ outcomes: decisions });
-    expect(dockItems).toHaveLength(3);
-    expect(new Set(dockItems.map((i) => i.key)).size).toBe(3);
-    expect(dockItems.map((i) => i.title)).toEqual([
+    expect(new Set(decisions.map((d) => d.key)).size).toBe(3);
+    expect(decisions.map((d) => d.title)).toEqual([
       "PR required-CI p90: paused, budget used up",
       "Approve goal: Clear review queue",
       "Flaky tests: ready to complete",

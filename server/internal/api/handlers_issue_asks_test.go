@@ -261,9 +261,11 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 		{"view-only member", viewerTok, "", http.StatusForbidden},
 		{"other workspace", otherTok, "", http.StatusNotFound},
 	} {
-		rec := do(tc.tok, tc.acting, http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"answer": "Cloudflare R2"})
-		if rec.Code != tc.code {
-			t.Errorf("%s answer = %d %s, want %d", tc.name, rec.Code, rec.Body, tc.code)
+		for _, body := range []map[string]any{{"answer": "Cloudflare R2"}, {"askId": asked.ActiveAsk.ID, "skipped": true}} {
+			rec := do(tc.tok, tc.acting, http.MethodPost, "/api/issues/"+iss.Code+"/answer", body)
+			if rec.Code != tc.code {
+				t.Errorf("%s %v = %d %s, want %d", tc.name, body, rec.Code, rec.Body, tc.code)
+			}
 		}
 	}
 
@@ -389,6 +391,40 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for asking crew thread to wake on answer")
+	}
+
+	// 6b. A skip (TON-358) restores the status, tells the asker once, and a late answer or second skip loses with 409.
+	rec = do(crewTurnTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/ask", map[string]any{"question": "Rename the bucket?"})
+	if err := json.Unmarshal(rec.Body.Bytes(), &asked); rec.Code != http.StatusCreated || err != nil || asked.ActiveAsk == nil {
+		t.Fatalf("ask to skip = %d %s", rec.Code, rec.Body)
+	}
+	skippedID := asked.ActiveAsk.ID
+	rec = do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"askId": skippedID, "skipped": true})
+	var skipped protocol.Issue
+	if err := json.Unmarshal(rec.Body.Bytes(), &skipped); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("editor skip = %d %s, want 200", rec.Code, rec.Body)
+	}
+	if skipped.Status != protocol.IssueStatusInReview || skipped.NeedsYou || skipped.ActiveAsk != nil {
+		t.Fatalf("unexpected skipped issue: %+v", skipped)
+	}
+	for _, body := range []map[string]any{{"askId": skippedID, "skipped": true}, {"askId": skippedID, "answer": "Yes"}} {
+		if late := do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", body); late.Code != http.StatusConflict {
+			t.Fatalf("late %v = %d %s, want 409", body, late.Code, late.Body)
+		}
+	}
+	select {
+	case woke := <-calls:
+		if woke.threadID != crewTh.ID || !strings.Contains(woke.prompt, "skipped your question") ||
+			!strings.Contains(woke.prompt, "Rename the bucket?") || !strings.Contains(woke.prompt, "your own judgement") {
+			t.Fatalf("unexpected skip wake for %s:\n%s", woke.threadID, woke.prompt)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the asking crew thread to hear about the skip")
+	}
+	select {
+	case again := <-calls:
+		t.Fatalf("a skip must be told once, woke %s again:\n%s", again.threadID, again.prompt)
+	case <-time.After(350 * time.Millisecond):
 	}
 
 	// 7. Finding 3 regression: when the asking crew thread is archived, answering records the answer

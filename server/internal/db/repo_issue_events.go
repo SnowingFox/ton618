@@ -47,7 +47,8 @@ func IsValidIssueEventKind(k protocol.IssueEventKind) bool {
 		protocol.IssueEventAssigneeChanged, protocol.IssueEventTitleChanged, protocol.IssueEventDescriptionEdited,
 		protocol.IssueEventDueChanged, protocol.IssueEventLabelsChanged, protocol.IssueEventParentSet,
 		protocol.IssueEventSubIssueAdded, protocol.IssueEventSubIssueRemoved, protocol.IssueEventLinked,
-		protocol.IssueEventUnlinked, protocol.IssueEventCommented, protocol.IssueEventAsked, protocol.IssueEventAnswered:
+		protocol.IssueEventUnlinked, protocol.IssueEventCommented, protocol.IssueEventAsked, protocol.IssueEventAnswered,
+		protocol.IssueEventSkipped:
 		return true
 	default:
 		return false
@@ -67,7 +68,7 @@ func IsValidIssueActorKind(k protocol.IssueActorKind) bool {
 // Issue event list filters (GET /api/issues/{id}/events?filter=).
 const (
 	IssueEventFilterAll      = "all"
-	IssueEventFilterComments = "comments" // kind = commented
+	IssueEventFilterComments = "comments" // kind in commented | answered | skipped
 	IssueEventFilterAgents   = "agents"   // actor_kind in thread | bot | system
 )
 
@@ -393,7 +394,7 @@ func (d *DB) ListIssueEvents(ctx context.Context, issueID, filter string, limit 
 	cond := ""
 	switch f {
 	case IssueEventFilterComments:
-		cond = " AND e.kind IN ('commented', 'answered')"
+		cond = " AND e.kind IN ('commented', 'answered', 'skipped')"
 	case IssueEventFilterAgents:
 		cond = " AND e.actor_kind IN ('thread', 'bot', 'system')"
 	}

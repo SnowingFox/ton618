@@ -165,5 +165,8 @@ describe('ton issues ask', () => {
       'asked: Which storage backend should staging use?'
     );
     expect(describeIssueEvent(detail.events![1] as IssueEvent)).toContain('→ Cloudflare R2');
+    expect(describeIssueEvent({ ...detail.events![0]!, kind: 'skipped' } as IssueEvent)).toBe(
+      'skipped: Which storage backend should staging use?'
+    );
   });
 });

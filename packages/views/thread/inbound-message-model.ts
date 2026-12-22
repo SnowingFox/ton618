@@ -156,7 +156,7 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
       out.issueStatus = status[1];
       rest = rest.slice(status[0].length);
     }
-    const author = /^—\s*(.*?)\s+(?:commented|answered(?: your question)?):$/.exec(rest);
+    const author = /^—\s*(.*?)\s+(?:commented|(?:answered|skipped)(?: your question)?):$/.exec(rest);
     if (author) out.author = author[1];
     out.body = body.replace(ISSUE_REPLY_HINT_RE, "").replace(ISSUE_ANSWER_FENCE_RE, "\n$2").trim();
     return out;

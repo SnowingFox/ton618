@@ -15,7 +15,7 @@ import (
 )
 
 // statusViaAsk marks the status_changed events the ask lifecycle writes (entering needs_you
-// when an ask is posted, leaving it when it is answered or an owner comment reopens it). They
+// when an ask is posted, leaving it when it is answered or skipped or an owner comment reopens it). They
 // toggle needs_you only and never count as a person's status choice (TON-342).
 func statusViaAsk() map[string]any { return map[string]any{"via": "ask"} }
 

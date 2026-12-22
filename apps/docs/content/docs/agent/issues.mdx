@@ -59,6 +59,10 @@ ton issues ask TON-12 \
 
 Creating an ask sets the Issue to `needs_you`. Choose an option or enter a reply. The Issue’s activity timeline records the answer. You can also review the question and answer with `ton issues show` or `ton issues events`.
 
+If you don't want to answer, choose **Skip**. The Issue returns to its status from before the question, the timeline records that you skipped it, and the thread that asked is told once to use its own judgement and not ask again. Skipping needs the same access as answering.
+
+Answering or skipping wakes one thread:
+
 - If a captain or crew thread asked, only that thread can wake.
 - If a person or the system asked, ton618 tries the assigned thread first, then the Issue’s owning captain.
 

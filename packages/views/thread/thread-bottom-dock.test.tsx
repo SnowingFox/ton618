@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test";
+import type * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import {
+  CoreProvider, createDefaultQueryClient, queryKeys,
+  type Issue, type PlatformAdapter, type QuestionBlock, type Thread,
+} from "@ton618/core";
+import { TooltipProvider } from "@ton618/ui";
+import { WebNavigationProvider } from "../navigation/web";
+import { summarizeActivity } from "./activity-tray";
+import { ThreadBottomDock, type ThreadBottomDockProps } from "./thread-bottom-dock";
+
+const platform: PlatformAdapter = {
+  isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1",
+  openExternal: () => undefined,
+};
+const at = "2026-12-22T10:00:00Z";
+const captain: Thread = {
+  id: "cap", workspaceId: "ws", targetId: "local", cwd: "/tmp", title: "Atlas", harness: "claude-code",
+  modelKey: "claude-opus-5-6", routeId: "default", effort: "high", status: "idle", isCaptain: true,
+  createdAt: at, updatedAt: at, lastActivityAt: at,
+};
+const statusOnly: Issue = {
+  id: "i1", code: "TON-1", number: 1, title: "Create the GitHub App", status: "needs_you", priority: "high",
+  captainId: "cap", needsYou: true, createdAt: at, updatedAt: at,
+};
+const asked: Issue = {
+  ...statusOnly, id: "i2", code: "TON-2", number: 2, title: "Storage",
+  activeAsk: {
+    id: "ask", issueId: "i2", question: "Which bucket should staging use?", status: "pending",
+    allowOther: true, options: [{ label: "R2" }, { label: "Local" }], createdAt: at,
+  },
+};
+const question: QuestionBlock = {
+  id: "q", turnId: "turn", seq: 1, kind: "question", questionId: "q1", status: "pending",
+  questions: [{ id: "a", header: "Region", prompt: "Which region?", options: [{ label: "EU" }], allowOther: false }],
+};
+const noop = () => undefined;
+const usage = {
+  totalTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0,
+  reasoningTokens: 0, totalCostUsd: 0, turnCount: 0, byModel: [],
+};
+
+function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
+  return (
+    <ThreadBottomDock
+      threadId="cap" thread={captain} target={undefined} project={undefined} isBot isPhone={false}
+      isLoading={false} targetsLoading={false} readOnly={false} ownerName={undefined} effectiveCwd="/tmp"
+      onCloud={false} isStreaming={false} isSubmitting={false} reconnecting={false} branch={undefined}
+      branchPr={undefined} sandboxStatus={undefined} rateLimitMessage={undefined}
+      diffStats={{ additions: 0, deletions: 0, modified: 0, fileCount: 0, hasChanges: false }}
+      showingChangesTab={false} onToggleDiff={noop} showPillStrip={false} showOtherPills={false}
+      activitySummary={summarizeActivity([])} activityTab={null} activityVisible={false} onActivityTabChange={noop}
+      crewPillValue={null} crewPillLeaving={false} onOpenCrewOverview={noop} integrationNotice={null}
+      onOpenIntegrationNotice={noop} pendingApprovals={[]} activeApproval={null} approvalMinimized={false}
+      onSetMinimizedApprovalId={noop} activeQuestion={null} questionMinimized={false} onSetMinimizedQuestionId={noop}
+      activePlan={null} planDock="hidden" activeTrayKind={null} onSetMinimizedPlanId={noop} onSetDismissedPlanId={noop}
+      onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop} chatRoom={null}
+      queuedMessages={undefined} steerQueue={[]} onEditQueued={noop} onSendNowQueued={noop} onRemoveQueued={noop}
+      composerPlaceholder="Reply to Atlas" harness="claude-code" onHarnessChange={noop} modelKey="claude-opus-5-6"
+      routeId="default" onSelectModel={noop} effort="high" onEffortChange={noop} fastMode={false} onFastModeChange={noop}
+      planMode={false} onPlanModeChange={noop} permissionMode="bypassPermissions" onPermissionModeChange={noop}
+      attachments={[]} onAddAttachment={noop} onRemoveAttachment={noop} onSubmit={noop} onSteer={noop} onSide={noop}
+      onOpenOutcomes={noop} onCancel={noop} onCompact={noop} onClearComposer={noop} displayUsageTotals={usage}
+      ownUsageTotals={usage} usageLoading={false} subagentUsage={[]}
+      {...patch}
+    />
+  );
+}
+
+/** Everything the removed dock (TON-358) used to read is in the cache, so it would show if it were back. */
+function render(element: React.ReactNode): string {
+  const client = createDefaultQueryClient();
+  client.setQueryData(queryKeys.issues.list({ captainId: "cap", status: "needs_you", limit: 250 }), [statusOnly, asked]);
+  client.setQueryData(queryKeys.captains.crew("cap"), [{ ...captain, id: "crew", isCaptain: false, captainId: "cap", status: "awaiting_approval" }]);
+  return renderToStaticMarkup(
+    <MemoryRouter>
+      <WebNavigationProvider>
+        <CoreProvider platform={platform} queryClient={client} autoConnectWorkspaceEvents={false}>
+          <TooltipProvider>{element}</TooltipProvider>
+        </CoreProvider>
+      </WebNavigationProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("ThreadBottomDock with requests waiting on the owner (TON-358)", () => {
+  test("a captain chat keeps its normal composer and never lists the requests", () => {
+    const html = render(dock());
+    expect(html.match(/data-slot="composer-card"/g)).toHaveLength(1);
+    expect(html).toContain("Reply to Atlas");
+    expect(html).not.toContain("inert");
+    for (const gone of ["Needs you", "Which bucket", "Create the GitHub App", "Send answer", "type your own answer"]) {
+      expect(html).not.toContain(gone);
+    }
+  });
+
+  test("the live turn's own question still docks above the composer", () => {
+    const html = render(dock({ activeQuestion: question, activeTrayKind: "question" }));
+    expect(html).toContain('data-slot="question-tray"');
+    expect(html.indexOf("Which region?")).toBeLessThan(html.indexOf('data-slot="composer-card"'));
+  });
+});

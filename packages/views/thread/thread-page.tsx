@@ -474,12 +474,6 @@ function ThreadPageContent({
                         docks.scrollToBottomRef.current?.("smooth")
                       }
                       chatRoom={d.chatRoom}
-                      onOpenIssue={ws.handleSelectIssue}
-                      onOpenFlow={(code) => {
-                        if (!threadId) return;
-                        getWorkspacePanelStore().openFlowTab(threadId, code, d.panelDefaults);
-                        docks.openWorkspacePanel();
-                      }}
                       queuedMessages={d.queuedMessages}
                       steerQueue={steer.steerQueue}
                       onEditQueued={steer.handleEditQueued}

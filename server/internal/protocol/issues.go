@@ -259,6 +259,7 @@ const (
 	IssueEventCommented         IssueEventKind = "commented"
 	IssueEventAsked             IssueEventKind = "asked"
 	IssueEventAnswered          IssueEventKind = "answered"
+	IssueEventSkipped           IssueEventKind = "skipped" // a person gave up on the pending ask
 )
 
 // IssueActorKind identifies who made an issue change.
