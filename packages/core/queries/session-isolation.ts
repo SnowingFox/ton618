@@ -1,11 +1,11 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
 import { forgetAllOwnTurns } from "../ads/own-turns";
 import type { WorkspaceWSClient } from "../api/ws-client";
+import { closePersonStorage, openPersonStorage } from "../platform/person-storage";
 import { getCoreStorageAdapter } from "../platform/storage";
 import type { AuthMe } from "../protocol/auth";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
-import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { resetCloudManualSleepState } from "./cloud-manual-sleep";
@@ -21,13 +21,7 @@ const resetListeners = new Set<ClientStateResetListener>();
  * View-layer persisted storage keys wiped on auth changes even if the owning
  * view module was never imported during this SPA session (TON-292).
  */
-const PERSISTED_VIEW_STORAGE_KEYS = [
-  "ton618.workspace-panel",
-  "ton618.side-chats",
-] as const;
-
-/** The same for values with one key each: answers typed or being sent in a captain chat (TON-387). */
-const PERSISTED_VIEW_STORAGE_PREFIXES = ["needs-you:", "needs-you-submission:"] as const;
+const PERSISTED_VIEW_STORAGE_KEYS = ["ton618.workspace-panel"] as const;
 
 const NON_WORKSPACE_QUERY_ROOTS = new Set([
   "health",
@@ -78,14 +72,13 @@ export function isWorkspaceScopedQuery(query: Pick<Query, "queryKey">): boolean 
   return true;
 }
 
-function resetPersistedAuthStores(clearWorkspaceStorage: boolean): void {
+/** `coming`: who signs in, once the server named them. What they wrote here themselves stays. */
+function resetPersistedAuthStores(clearWorkspaceStorage: boolean, coming: string | null): void {
   forgetAllOwnTurns();
   clearThreadSnapshots();
   useThreadStreamStore.getState().reset();
-  useComposerStore.getState().reset();
-  void useComposerStore.persist?.clearStorage?.();
-  useThreadInteractionStore.getState().reset();
-  void useThreadInteractionStore.persist?.clearStorage?.();
+  const leaving = useWorkspaceStore.getState().lastUserId;
+  closePersonStorage(leaving === coming ? null : leaving);
   useShellStore.getState().reset();
   void useShellStore.persist?.clearStorage?.();
   useWorkspaceStore.getState().clear();
@@ -94,8 +87,7 @@ function resetPersistedAuthStores(clearWorkspaceStorage: boolean): void {
   }
   resetCloudManualSleepState();
   const storage = getCoreStorageAdapter();
-  const prefixed = storage.keys().filter((key) => PERSISTED_VIEW_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix)));
-  for (const key of [...PERSISTED_VIEW_STORAGE_KEYS, ...prefixed]) {
+  for (const key of PERSISTED_VIEW_STORAGE_KEYS) {
     try {
       void storage.removeItem(key);
     } catch {
@@ -103,6 +95,7 @@ function resetPersistedAuthStores(clearWorkspaceStorage: boolean): void {
     }
   }
   notifyResetListeners("auth");
+  if (coming) openPersonStorage(coming, leaving);
 }
 
 function resetAndClearQueries(
@@ -148,7 +141,7 @@ export function resetClientStateForAuthChange(options: AuthResetOptions): void {
       options.nextSession?.workspaceId ||
       options.nextSession?.userId,
   );
-  resetPersistedAuthStores(!hasNextSession);
+  resetPersistedAuthStores(!hasNextSession, options.nextSession?.userId?.trim() || null);
 
   if (options.nextSession) {
     const store = useWorkspaceStore.getState();
@@ -264,7 +257,9 @@ export function syncAuthIdentityToClientState(
   if (prevUserId && nextUserId && prevUserId !== nextUserId) {
     const nextWorkspaceId =
       me.activeWorkspaceId || me.workspaceId || me.workspaces?.[0]?.id || null;
-    resetPersistedAuthStores(false);
+    // First: whatever mounts during the change must not take the last person's answer for a new one.
+    queryClient.setQueryData(queryKeys.auth.me(), me);
+    resetPersistedAuthStores(false, nextUserId);
     const freshStore = useWorkspaceStore.getState();
     freshStore.setLastUserId(nextUserId);
     if (me.csrfToken) freshStore.setCsrfToken(me.csrfToken);
@@ -282,8 +277,9 @@ export function syncAuthIdentityToClientState(
     return;
   }
 
-  if (nextUserId && store.lastUserId !== nextUserId) {
+  if (nextUserId) {
     store.setLastUserId(nextUserId);
+    openPersonStorage(nextUserId, prevUserId);
   }
   if (me.csrfToken && store.csrfToken !== me.csrfToken) {
     store.setCsrfToken(me.csrfToken);

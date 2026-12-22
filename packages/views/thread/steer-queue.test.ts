@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
-  getCoreStorageAdapter,
+  closePersonStorage,
+  openPersonStorage,
+  personStorage,
   restorePersistedSteerQueue,
   useThreadInteractionStore,
   useThreadStreamStore,
@@ -53,9 +55,10 @@ describe("restored steers are never replayed (TON-129)", () => {
 
   test("cross-tab: a steer rewound away in another browser is dropped, never sent", () => {
     // Browser A queued a steer into turn-1 and closed the tab: it sits in localStorage.
+    openPersonStorage("ana", null);
     useThreadInteractionStore.getState().enqueueSteer("th1", steer({}));
-    const storage = getCoreStorageAdapter();
-    const saved = storage.getItem("ton618.thread-interactions")!;
+    const saved = personStorage.getItem("ton618.thread-interactions")!;
+    closePersonStorage("ana");
     expect(saved).toContain("G3-STEER");
 
     // Browser A opens again: the persisted queue is restored on load.

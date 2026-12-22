@@ -1,4 +1,4 @@
-import { getCoreStorageAdapter, newId, type IssueAnswerItem, type IssueAnswerSubmission } from "@ton618/core";
+import { newId, personStorage, type IssueAnswerItem, type IssueAnswerSubmission } from "@ton618/core";
 import { requestKey } from "./captain-requests-model";
 import {
   EMPTY_DRAFT, INITIAL_FLOW, applyPick, goToStep, setOtherOpen, setOtherText,
@@ -22,19 +22,19 @@ const keyOf = (captainId: string, id: string) => `${REQUEST_SUBMISSION_PREFIX}${
 export function startSubmission(captainId: string, items: IssueAnswerItem[], asked: readonly QuestionLike[]): RequestSubmission {
   const questions = items.flatMap((i) => asked.find((q) => q.id === requestKey(i.issueId, i.askId)) ?? []);
   const submission = { id: newId(), items, questions };
-  getCoreStorageAdapter().setItem(keyOf(captainId, submission.id), JSON.stringify({ items, questions }));
+  personStorage.setItem(keyOf(captainId, submission.id), JSON.stringify({ items, questions }));
   return submission;
 }
 
 export function forgetSubmission(captainId: string, id: string): void {
-  getCoreStorageAdapter().removeItem(keyOf(captainId, id));
+  personStorage.removeItem(keyOf(captainId, id));
 }
 
 export function unknownSubmissions(captainId: string): RequestSubmission[] {
   const prefix = keyOf(captainId, "");
-  return getCoreStorageAdapter().keys().filter((key) => key.startsWith(prefix)).sort().flatMap((key) => {
+  return personStorage.keys().filter((key) => key.startsWith(prefix)).sort().flatMap((key) => {
     try {
-      const { items, questions } = JSON.parse(getCoreStorageAdapter().getItem(key) ?? "{}") as Partial<RequestSubmission>;
+      const { items, questions } = JSON.parse(personStorage.getItem(key) ?? "{}") as Partial<RequestSubmission>;
       if (!Array.isArray(items) || !Array.isArray(questions) || items.length === 0 || items.length !== questions.length) return [];
       return items.every((i, n) => questions[n]?.id === requestKey(i.issueId, i.askId)) ? [{ id: key.slice(prefix.length), items, questions }] : [];
     } catch {

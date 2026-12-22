@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { createCoreZustandStorage } from "../platform/storage";
+import { personStorage, registerPersonStore } from "../platform/person-storage";
 import type { EffortLevel, HarnessId } from "../protocol/blocks";
 import type { FavoriteModelSlot } from "../protocol/models";
 import type { ModelGroupingMode, UserPreferences } from "../protocol/providers";
@@ -362,7 +362,16 @@ export const useComposerStore = create<ComposerStore>()(
         }
         return state;
       },
-      storage: createJSONStorage(() => createCoreZustandStorage()),
+      storage: createJSONStorage(() => personStorage),
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<ComposerState>;
+        // Typed while the server could not say yet who this is (it was away): kept behind the saved draft.
+        const draftsByThread = { ...saved.draftsByThread };
+        for (const [key, text] of Object.entries(current.draftsByThread)) {
+          draftsByThread[key] = mergeRestoredDraft(draftsByThread[key] ?? "", text);
+        }
+        return { ...current, ...saved, draftsByThread };
+      },
       partialize: (state) => ({
         draftsByThread: state.draftsByThread,
         harness: state.harness,
@@ -379,3 +388,12 @@ export const useComposerStore = create<ComposerStore>()(
     },
   ),
 );
+
+registerPersonStore({
+  reset: () => useComposerStore.getState().reset(),
+  load: () => {
+    const typed = Object.keys(useComposerStore.getState().draftsByThread).length > 0;
+    void useComposerStore.persist.rehydrate();
+    if (typed) useComposerStore.setState({}); // loading alone saves nothing
+  },
+});

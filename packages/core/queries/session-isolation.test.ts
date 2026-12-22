@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { closePersonStorage, openPersonStorage } from "../platform/person-storage";
 import { createMemoryStorage, setCoreStorageAdapter } from "../platform/storage";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -50,6 +51,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
 
   beforeEach(() => {
     setCoreStorageAdapter(storage);
+    closePersonStorage(null);
     useComposerStore.getState().reset();
     useThreadInteractionStore.getState().reset();
     useShellStore.getState().reset();
@@ -304,6 +306,7 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
 
     try {
       useWorkspaceStore.getState().setLastUserId("u-alice");
+      openPersonStorage("u-alice", null);
       useWorkspaceStore.getState().setActiveWorkspaceId("ws-alice");
       useComposerStore.getState().setDraft("th-alice", "alice private draft");
       queryClient.setQueryData(queryKeys.drive.summary("cap-alice"), { files: 9 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
-import { getCoreStorageAdapter } from "../platform/storage";
+import { closePersonStorage, openPersonStorage, personStorage } from "../platform/person-storage";
 import {
   STEER_QUEUE_MAX_AGE_MS,
   restorePersistedSteerQueue,
@@ -42,6 +42,7 @@ describe("useThreadInteractionStore", () => {
   });
 
   it("persists the steer queue so Next-step messages survive a page reload", async () => {
+    openPersonStorage("ana", null);
     const store = useThreadInteractionStore.getState();
     const now = Date.now();
     store.enqueueSteer("t1", {
@@ -56,11 +57,10 @@ describe("useThreadInteractionStore", () => {
 
     // Simulate a reload: keep what was saved, wipe in-memory state (which also
     // saves the wipe), put the saved copy back, then rehydrate like a fresh page.
-    const storage = getCoreStorageAdapter();
-    const saved = storage.getItem("ton618.thread-interactions");
+    const saved = personStorage.getItem("ton618.thread-interactions");
     assert.ok(saved?.includes("after this, also update the docs"));
     useThreadInteractionStore.setState({ steerQueueByThread: {} });
-    storage.setItem("ton618.thread-interactions", saved!);
+    personStorage.setItem("ton618.thread-interactions", saved!);
     await useThreadInteractionStore.persist.rehydrate();
 
     const restored = useThreadInteractionStore.getState().steerQueueByThread.t1;
@@ -70,6 +70,7 @@ describe("useThreadInteractionStore", () => {
     assert.equal(restored?.[0]?.status, "queued");
     // Restored rows are settled against the server, never sent on their own (TON-129).
     assert.equal(restored?.[0]?.restored, true);
+    closePersonStorage("ana");
   });
 });
 

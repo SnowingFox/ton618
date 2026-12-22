@@ -5,6 +5,7 @@ import {
   CoreProvider,
   createDefaultQueryClient,
   createMemoryStorage,
+  openPersonStorage,
   queryKeys,
   setCoreStorageAdapter,
   useAcceptInvitation,
@@ -57,6 +58,7 @@ function seedUserAState(queryClient: ReturnType<typeof createDefaultQueryClient>
   useWorkspaceStore.getState().setActiveWorkspaceId("ws-alice");
   useWorkspaceStore.getState().setCsrfToken("csrf-alice");
   useWorkspaceStore.getState().setLastUserId("u-alice");
+  openPersonStorage("u-alice", null);
   useComposerStore.getState().setDraft("th-alice", "Alice confidential draft");
   useComposerStore.getState().setSelectedProjectId("proj-alice");
   useThreadInteractionStore.getState().enqueueSteer("th-alice", {

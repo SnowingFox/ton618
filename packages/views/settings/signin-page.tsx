@@ -12,6 +12,7 @@ import {
   usePlatform,
   useThemeStore,
   useVerifyEmailOtp,
+  useWorkspaceStore,
 } from "@ton618/core";
 import {
   BayerDitherCanvas,
@@ -152,7 +153,8 @@ export function SignInPage(): React.JSX.Element {
         return;
       }
       // The app reloads or leaves /signin once its session changes (DesktopAuthSync).
-      resetClientStateForAuthChange({ queryClient, workspaceWs });
+      // The sign-in named the person already: their own drafts in this app stay (TON-394).
+      resetClientStateForAuthChange({ queryClient, workspaceWs, nextSession: { userId: useWorkspaceStore.getState().lastUserId } });
       navigate(returnTo && returnTo !== "/signin" ? returnTo : "/", { replace: true });
       return;
     }
