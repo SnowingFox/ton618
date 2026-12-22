@@ -48,6 +48,7 @@ func TestStubAgentCLI(t *testing.T) {
 		_ = res.Body.Close()
 		return strconv.Itoa(res.StatusCode)
 	}
+	turnActive := false
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(nil, 1<<22)
 	for in.Scan() {
@@ -92,11 +93,15 @@ func TestStubAgentCLI(t *testing.T) {
 			ok(map[string]any{"turn": map[string]any{"id": "ct"}})
 			status := report(text)
 			if text == "two" { // wait for the steer
+				turnActive = true
 				continue
 			}
 			note("item/agentMessage/delta", map[string]any{"itemId": "m", "delta": status})
 			note("turn/completed", map[string]any{"status": "completed"})
+		case m.Method == "turn/steer" && !turnActive: // as codex 0.175 answers
+			out(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32600, "message": "no active turn to steer"}})
 		case m.Method == "turn/steer":
+			turnActive = false
 			ok(map[string]any{"turnId": "ct"})
 			note("item/agentMessage/delta", map[string]any{"itemId": "m", "delta": report(text)})
 			note("turn/completed", map[string]any{"status": "completed"})
