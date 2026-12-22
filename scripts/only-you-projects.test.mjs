@@ -442,6 +442,8 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const create = stream.page.getByRole("button", { name: "Create workstream" });
     expect(await create.isDisabled()).toBe(true);
     expect(await stream.page.locator('[data-slot="place-problem"]').count()).toBe(0);
+    const dialog = stream.page.locator('[data-slot="new-workstream-form"]');
+    expect(await dialog.innerText()).not.toContain("Cloud"); // neither the row nor the preview guesses
     slow["/api/targets"].resolve();
     await captain.page.getByText(`${STAYS}.`).waitFor();
     expect(captain.posted("/api/captains")).toEqual([]);

@@ -31,6 +31,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   cn,
   toast,
 } from "@ton618/ui";
@@ -249,7 +250,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           seed={trimmedName || "workstream"}
           people={previewPeople}
           visibility={visibility}
-          runtimeLabel={runtimeLabel}
+          runtimeLabel={waiting ? undefined : runtimeLabel}
           runtimeKind={runtimeKind}
           projectName={selectedProject?.name}
         />
@@ -340,7 +341,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
 
             <DialogRow label="Machine">
               <Select
-                value={runtime}
+                value={waiting ? null : runtime}
                 onValueChange={(value) => {
                   if (!value) return;
                   setPickedRuntime(value);
@@ -352,7 +353,9 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   className={cn(BARE_TRIGGER, "-mr-2 max-w-[240px]")}
                 >
                   <SelectValue className="min-w-0 justify-end">
-                    {runtime === "cloud" ? (
+                    {waiting ? (
+                      <Skeleton className="h-3 w-16 rounded-[3px]" />
+                    ) : runtime === "cloud" ? (
                       <span className="flex min-w-0 items-center gap-1.5 text-foreground">
                         <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" aria-hidden="true" />
                         <span className="truncate">Cloud</span>
