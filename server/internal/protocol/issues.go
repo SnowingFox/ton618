@@ -193,8 +193,8 @@ type IssueAsk struct {
 	AnsweredByID   string           `json:"answeredById,omitempty"`
 	AnsweredByName string           `json:"answeredByName,omitempty"`
 	AnsweredAt     string           `json:"answeredAt,omitempty"`
-	// Legacy is true when synthesized from the latest captain/crew comment on a needs_you
-	// issue that has no structured ask row.
+	// Legacy is true when synthesized from the current request's captain/crew comment on a
+	// needs_you issue that has no structured ask row.
 	Legacy    bool   `json:"legacy,omitempty"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt,omitempty"`

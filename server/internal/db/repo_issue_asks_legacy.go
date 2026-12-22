@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -49,33 +48,105 @@ func (d *DB) hydrateIssueAsks(ctx context.Context, issues []protocol.Issue, ids 
 		return nil
 	}
 
-	// Prefer the latest captain (bot) comment, falling back to the latest crew (thread) comment.
-	cRows, err := d.pool.Query(ctx, `
-		SELECT DISTINCT ON (issue_id)
-			issue_id, id, author_kind, author_id, author_name, body, created_at, updated_at
-		FROM issue_comments
-		WHERE issue_id = ANY($1) AND author_kind IN ('bot', 'thread')
-		ORDER BY issue_id, (author_kind = 'bot') DESC, created_at DESC, id DESC
-	`, legacyIDs)
+	sources, err := loadLegacyAskSources(ctx, d.pool, legacyIDs)
 	if err != nil {
-		return fmt.Errorf("batch load legacy issue asks: %w", err)
+		return err
 	}
-	for cRows.Next() {
-		var issueID, commentID, authorKind, authorID, authorName, body string
-		var createdAt, updatedAt time.Time
-		if err := cRows.Scan(&issueID, &commentID, &authorKind, &authorID, &authorName, &body, &createdAt, &updatedAt); err != nil {
-			cRows.Close()
-			return fmt.Errorf("scan legacy issue ask comment: %w", err)
-		}
-		if idx, ok := idxByID[issueID]; ok {
-			if ask, ok := synthesizeLegacyIssueAsk(issueID, authorKind, authorID, authorName, body, createdAt); ok {
-				ask.ID = legacyAskID(issues[idx], commentID, updatedAt)
+	for id, src := range sources {
+		if idx, ok := idxByID[id]; ok {
+			if ask, ok := src.commentAsk(issues[idx]); ok {
 				issues[idx].ActiveAsk = &ask
 			}
 		}
 	}
-	cRows.Close()
-	return cRows.Err()
+	return nil
+}
+
+// legacyAskSourceSQL finds what a needs_you issue without an ask row is asking ($1 issue ids): who
+// made the current request, and the agent comment that words it. The requester's own newest comment
+// wins, else the newest from any agent. A comment that belonged to an earlier request never counts
+// (TON-361): all comments up to the moment the last request closed are used up, except the
+// requester's own question posted while a different agent's request was the open one.
+const legacyAskSourceSQL = `
+	SELECT i.id, COALESCE(req.actor_kind, ''), COALESCE(req.actor_id, ''), COALESCE(req.actor_name, ''),
+		COALESCE(c.id, ''), COALESCE(c.author_kind, ''), COALESCE(c.author_id, ''), COALESCE(c.author_name, ''),
+		COALESCE(c.body, ''), COALESCE(c.created_at, 'epoch'), COALESCE(c.updated_at, 'epoch')
+	FROM unnest($1::text[]) AS i(id)
+	LEFT JOIN LATERAL (
+		SELECT e.actor_kind, e.actor_id, e.actor_name
+		FROM issue_events e
+		WHERE e.issue_id = i.id AND (e.kind = 'created' OR (e.kind = 'status_changed' AND e.to_value = 'needs_you'))
+		ORDER BY e.created_at DESC, e.id DESC
+		LIMIT 1
+	) req ON TRUE
+	LEFT JOIN LATERAL (
+		SELECT e.created_at AS at, e.data->>'askedByKind' AS asker_kind, e.data->>'askedById' AS asker_id
+		FROM issue_events e
+		WHERE e.issue_id = i.id AND e.kind = 'status_changed' AND e.from_value = 'needs_you'
+		ORDER BY e.created_at DESC, e.id DESC
+		LIMIT 1
+	) closed ON TRUE
+	LEFT JOIN LATERAL (
+		SELECT max(e.created_at) AS at
+		FROM issue_events e
+		WHERE e.issue_id = i.id AND e.created_at < closed.at
+			AND (e.kind IN ('created', 'asked') OR (e.kind = 'status_changed' AND e.to_value = 'needs_you'))
+	) opened ON TRUE
+	LEFT JOIN LATERAL (
+		SELECT m.id, m.author_kind, m.author_id, m.author_name, m.body, m.created_at, m.updated_at
+		FROM issue_comments m
+		WHERE m.issue_id = i.id AND m.author_kind IN ('bot', 'thread')
+			AND (closed.at IS NULL OR m.created_at > closed.at
+				OR (m.created_at > opened.at
+					AND (m.author_kind, m.author_id) = (req.actor_kind, req.actor_id)
+					AND (m.author_kind, m.author_id) <> (closed.asker_kind, closed.asker_id)))
+		ORDER BY COALESCE((m.author_kind, m.author_id) = (req.actor_kind, req.actor_id), FALSE) DESC,
+			m.created_at DESC, m.id DESC
+		LIMIT 1
+	) c ON TRUE`
+
+type legacyAskSource struct {
+	requester            IssueActor
+	commentID            string
+	author               IssueActor
+	body                 string
+	createdAt, updatedAt time.Time
+}
+
+type rowsQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func loadLegacyAskSources(ctx context.Context, q rowsQuerier, issueIDs []string) (map[string]legacyAskSource, error) {
+	rows, err := q.Query(ctx, legacyAskSourceSQL, issueIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load legacy issue asks: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]legacyAskSource, len(issueIDs))
+	for rows.Next() {
+		var id, requesterKind, authorKind string
+		var src legacyAskSource
+		if err := rows.Scan(&id, &requesterKind, &src.requester.ID, &src.requester.Name,
+			&src.commentID, &authorKind, &src.author.ID, &src.author.Name, &src.body, &src.createdAt, &src.updatedAt); err != nil {
+			return nil, fmt.Errorf("scan legacy issue ask: %w", err)
+		}
+		src.requester.Kind, src.author.Kind = protocol.IssueActorKind(requesterKind), protocol.IssueActorKind(authorKind)
+		out[id] = src
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate legacy issue asks: %w", err)
+	}
+	return out, nil
+}
+
+// commentAsk is the request in the words of its comment; false when nobody commented.
+func (src legacyAskSource) commentAsk(issue protocol.Issue) (protocol.IssueAsk, bool) {
+	ask, ok := synthesizeLegacyIssueAsk(issue.ID, string(src.author.Kind), src.author.ID, src.author.Name, src.body, src.createdAt)
+	if ok {
+		ask.ID = legacyAskID(issue, src.commentID, src.updatedAt)
+	}
+	return ask, ok
 }
 
 // Include the issue revision so re-entering needs_you with the same comment
@@ -88,29 +159,25 @@ func legacyAskID(issue protocol.Issue, commentID string, updatedAt time.Time) st
 	return id
 }
 
-// Caller holds the issue lock. Match hydrateIssueAsks' ordering and fail closed
-// on query errors instead of mistaking a failed read for a title-only request.
+// latestLegacyAskTx reads the request hydrateIssueAsks shows. The caller holds the issue lock, and
+// a failed read is an error, never a title-only request. Without a comment the issue title is the
+// question, and the agent that set needs_you is the one to tell.
 func latestLegacyAskTx(ctx context.Context, tx pgx.Tx, issue protocol.Issue) (protocol.IssueAsk, error) {
-	var commentID, authorKind, authorID, authorName, body string
-	var createdAt, updatedAt time.Time
-	err := tx.QueryRow(ctx, `
-		SELECT id, author_kind, author_id, author_name, body, created_at, updated_at
-		FROM issue_comments
-		WHERE issue_id = $1 AND author_kind IN ('bot', 'thread')
-		ORDER BY (author_kind = 'bot') DESC, created_at DESC, id DESC
-		LIMIT 1
-		FOR UPDATE
-	`, issue.ID).Scan(&commentID, &authorKind, &authorID, &authorName, &body, &createdAt, &updatedAt)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return protocol.IssueAsk{}, fmt.Errorf("load legacy issue ask: %w", err)
+	sources, err := loadLegacyAskSources(ctx, tx, []string{issue.ID})
+	if err != nil {
+		return protocol.IssueAsk{}, err
 	}
-	if ask, ok := synthesizeLegacyIssueAsk(issue.ID, authorKind, authorID, authorName, body, createdAt); ok {
-		ask.ID = legacyAskID(issue, commentID, updatedAt)
+	src := sources[issue.ID]
+	if ask, ok := src.commentAsk(issue); ok {
 		return ask, nil
 	}
-	return protocol.IssueAsk{
+	ask := protocol.IssueAsk{
 		ID: legacyAskID(issue, "", time.Time{}), IssueID: issue.ID, Question: issue.Title, Legacy: true,
-	}, nil
+	}
+	if by := src.requester; by.Kind == protocol.IssueActorBot || by.Kind == protocol.IssueActorThread {
+		ask.AskedByKind, ask.AskedByID, ask.AskedByName = by.Kind, by.ID, by.Name
+	}
+	return ask, nil
 }
 
 func synthesizeLegacyIssueAsk(issueID, authorKind, authorID, authorName, body string, createdAt time.Time) (protocol.IssueAsk, bool) {

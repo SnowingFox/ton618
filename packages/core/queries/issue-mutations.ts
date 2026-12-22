@@ -3,6 +3,7 @@ import { useApi } from "../platform/context";
 import type { CreateIssueInput, Issue, IssueDetail, ListIssuesParams, UpdateIssueInput } from "../protocol/issues";
 import { getActiveWorkspaceId } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
+import { refreshOutcomesLinkingIssue } from "./outcome-issue-links";
 import { useWorkspaceMutation } from "./workspace-mutation";
 
 function applyOptimisticIssuePatch(
@@ -130,6 +131,8 @@ export function useUpdateIssue() {
       patchCachedIssue(client, updated.id, updated.workspaceId, (row) => ({
         ...row, ...updated, activeAsk: updated.activeAsk, needsYou: updated.needsYou,
       }), assertCurrent);
+      assertCurrent();
+      refreshOutcomesLinkingIssue(client, updated.id, updated);
       assertCurrent();
       void client.invalidateQueries({ queryKey: queryKeys.issues.all });
     },

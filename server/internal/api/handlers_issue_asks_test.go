@@ -427,6 +427,33 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	case <-time.After(350 * time.Millisecond):
 	}
 
+	// 6c. Requests made with a comment and a status: after the captain's is skipped, the crew's later one
+	// shows its own question and tells the crew, never the skipped question or the captain again.
+	for _, step := range []struct{ tok, question, wakes string }{
+		{capTurnTok, "Use R2 for backups?", capTh.ID},
+		{crewTurnTok, "Drop the old bucket?", crewTh.ID},
+	} {
+		if rec := do(step.tok, "", http.MethodPost, "/api/issues/"+iss.Code+"/comments", map[string]any{"body": step.question}); rec.Code != http.StatusCreated {
+			t.Fatalf("comment %q = %d %s", step.question, rec.Code, rec.Body)
+		}
+		rec := do(step.tok, "", http.MethodPatch, "/api/issues/"+iss.Code, map[string]any{"status": "needs_you"})
+		var asking protocol.Issue
+		if err := json.Unmarshal(rec.Body.Bytes(), &asking); rec.Code != http.StatusOK || err != nil || asking.ActiveAsk == nil || asking.ActiveAsk.Question != step.question {
+			t.Fatalf("request %q = %d %s", step.question, rec.Code, rec.Body)
+		}
+		if rec := do(editorTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/answer", map[string]any{"askId": asking.ActiveAsk.ID, "skipped": true}); rec.Code != http.StatusOK {
+			t.Fatalf("skip %q = %d %s", step.question, rec.Code, rec.Body)
+		}
+		select {
+		case woke := <-calls:
+			if woke.threadID != step.wakes || !strings.Contains(woke.prompt, "Question: "+step.question) {
+				t.Fatalf("skip %q woke %s, want %s:\n%s", step.question, woke.threadID, step.wakes, woke.prompt)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("nobody heard about the skip of %q", step.question)
+		}
+	}
+
 	// 7. Finding 3 regression: when the asking crew thread is archived, answering records the answer
 	// and clears needs_you, but wakes NOBODY (never falls back to the captain or another thread).
 	rec = do(crewTurnTok, "", http.MethodPost, "/api/issues/"+iss.Code+"/ask", map[string]any{
