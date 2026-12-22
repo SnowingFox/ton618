@@ -1,5 +1,6 @@
 import type { CAC } from 'cac';
 import type { TonCommandRuntime } from '../runtime';
+import { turnEndedText } from '../turn-ended';
 
 /**
  * `ton git-credential get|store|erase`: the git credential helper an agent turn configures for
@@ -44,7 +45,6 @@ const ACCOUNT_PAGE = 'Settings → Account → Integrations';
 
 /** Server error codes git may show the agent, each with a fixed, token-free explanation. */
 const REASONS: Record<string, string> = {
-  turn_ended: 'this agent turn has ended',
   repo_mismatch: "credentials cover only this thread's project repository",
   read_only: 'side threads are read-only',
   github_not_connected: `the person this turn works for has to connect GitHub: ${ACCOUNT_PAGE} → GitHub`,
@@ -119,6 +119,11 @@ export const runGitCredential = async (
       AbortSignal.timeout(deps.timeoutMs ?? CREDENTIAL_TIMEOUT_MS)
     );
   } catch (err) {
+    const ended = turnEndedText(err, () => turnToken, runtime.resolveApiUrl());
+    if (ended) {
+      runtime.stderr(`ton: ${ended}\n`);
+      return 1;
+    }
     // Only the error *code* is used: the message and details are never printed.
     const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';
     return fail(code);

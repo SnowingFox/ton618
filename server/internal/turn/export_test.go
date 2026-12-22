@@ -1,6 +1,11 @@
 package turn
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
 
 // SetCheckoutRetryBackoffForTest shortens the pause before a sandbox clone or fetch retry
 // (TON-212) and returns the restore func.
@@ -15,4 +20,9 @@ func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Lock()
 	c.reconnectNotice = d
 	c.cfgMu.Unlock()
+}
+
+// CompleteOutOfTurnForTest is the call that summarizes a conversation.
+func (c *Coordinator) CompleteOutOfTurnForTest(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
+	return c.completeOutOfTurn(ctx, th, prompt)
 }

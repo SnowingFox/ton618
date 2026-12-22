@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { runCli } from '../cli/app';
 import type { RunGh, RunGit } from '../runtime';
 import { createTestRuntime } from '../../tests/unit/helpers';
+import { TURN_ENDED_MESSAGE } from '../turn-ended';
 import { credentialRepo, parseGitCredentialInput, runGitCredential } from './git-credential';
 
 const SECRET = 'ghu_SECRETSECRETSECRET';
@@ -99,7 +100,6 @@ describe('ton git-credential', () => {
       body: { code, error: `leak ${SECRET}`, message: `leak ${SECRET}`, password: SECRET, details: SECRET },
     });
     for (const [code, status, reason] of [
-      ['turn_ended', 403, 'this agent turn has ended'],
       ['repo_mismatch', 403, "credentials cover only this thread's project repository"],
       ['rate_limited', 429, 'too many credential requests'],
       ['github_not_connected', 409, 'has to connect GitHub: Settings → Account → Integrations → GitHub'],
@@ -131,6 +131,23 @@ describe('ton git-credential', () => {
     }, inTurn);
     expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
     expect(output.stderr).not.toContain(SECRET);
+  });
+
+  test('an ended turn is said in plain words, once, also when an older server only says 401', async () => {
+    const cases = [
+      { status: 403, body: { code: 'turn_ended', error: `leak ${SECRET}` } }, // the credential route's own check
+      { status: 401, body: { code: 'turn_ended', error: 'x' } },
+      { status: 401, body: { code: 'unauthorized', error: 'unauthorized: invalid or unknown token' } },
+    ];
+    for (const answer of cases) {
+      const { runtime, output } = createTestRuntime(() => answer, inTurn);
+      expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
+      expect(output.stdout).toBe('');
+      expect(output.stderr.split(TURN_ENDED_MESSAGE)).toHaveLength(2);
+      expect(output.stderr.trim().split('\n')).toHaveLength(1);
+      expect(output.stderr).not.toContain('leak');
+      expect(output.stderr).not.toContain(TURN);
+    }
   });
 
   test('other protocols are left to git; store/erase do nothing', async () => {

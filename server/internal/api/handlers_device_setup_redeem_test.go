@@ -283,7 +283,7 @@ func TestSetupKeyAtomicClaimAcrossExpiryAndDelay(t *testing.T) {
 	t.Run("redeem expires during delayed validation", func(t *testing.T) {
 		f := newJWTDeviceFixture(t)
 		var clockMu sync.Mutex
-		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		now := time.Now().UTC() // the cleanup of old keys goes by the real clock
 		f.srv.setupKeyClock = func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
@@ -311,7 +311,7 @@ func TestSetupKeyAtomicClaimAcrossExpiryAndDelay(t *testing.T) {
 	t.Run("pair/start expires during delayed validation", func(t *testing.T) {
 		f := newJWTDeviceFixture(t)
 		var clockMu sync.Mutex
-		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		now := time.Now().UTC() // the cleanup of old keys goes by the real clock
 		f.srv.setupKeyClock = func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
