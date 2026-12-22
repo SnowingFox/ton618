@@ -16,6 +16,8 @@ function openOutcomes({ cached }: { cached: boolean }) {
   const reads: string[] = [];
   let cancelled = 0;
   let server: IssueStatus = "needs_you";
+  /** Reads that stay open until released, by query name. */
+  const held = new Map<string, Promise<void>>();
   const outcome = (id: string, issueId: string) => ({
     id, links: [{ kind: "thread", id: "i1", status: "running" }, { kind: "issue", id: issueId, code: "TON-1", title: "Storage", status: server }],
   }) as unknown as Outcome;
@@ -28,7 +30,7 @@ function openOutcomes({ cached }: { cached: boolean }) {
         reads.push(name);
         signal.addEventListener("abort", () => { cancelled += 1; });
         const body = answer(); // what the server held when it was asked
-        await wait(READ_MS);
+        await (held.get(name) ?? wait(READ_MS));
         return body;
       },
     }).subscribe(() => undefined);
@@ -41,6 +43,18 @@ function openOutcomes({ cached }: { cached: boolean }) {
   return {
     client, reads,
     cancelled: () => cancelled,
+    openClosedList() {
+      stops.push(open("closed list", queryKeys.outcomes.list({ status: "closed" }), () => [outcome("o3", "other")]));
+    },
+    /** Hold a query's next read open; the returned call lets it settle. */
+    hold(name: string) {
+      let release!: () => void;
+      held.set(name, new Promise<void>((resolve) => { release = resolve; }));
+      return () => {
+        held.delete(name);
+        release();
+      };
+    },
     change(status: IssueStatus, withIssue = true) {
       server = status;
       const issue = withIssue ? { id: "i1", code: "TON-1", title: "Storage", status } : undefined;
@@ -102,6 +116,36 @@ describe("Outcomes that link a changed issue (TON-361)", () => {
       await wait(1000);
       assert.deepEqual(app.shown(), ["in_review", "in_review"]);
       assert.deepEqual(app.reads.sort(), ["detail", "detail", "list", "list", "unrelated"]);
+      assert.equal(app.cancelled(), 0);
+    }));
+
+  it("a slow unrelated read holds nothing up", () =>
+    withOutcomes(true, async (app) => {
+      const release = app.hold("closed list");
+      app.openClosedList();
+      void app.client.refetchQueries({ queryKey: queryKeys.outcomes.list({ status: "closed" }) });
+      app.change("in_review", false);
+      await wait(900);
+      assert.deepEqual(app.shown(), ["in_review", "in_review"]);
+      release();
+      await wait(600);
+      assert.deepEqual(app.reads.sort(), ["closed list", "detail", "list"]);
+      assert.equal(app.cancelled(), 0);
+    }));
+
+  it("a busy outcome gets one trailing read when its own read settles, and the others don't wait", () =>
+    withOutcomes(true, async (app) => {
+      const release = app.hold("detail");
+      void app.client.refetchQueries({ queryKey: queryKeys.outcomes.detail("OC-1") });
+      app.change("in_review", false);
+      await wait(700);
+      app.change("done", false);
+      await wait(700);
+      assert.deepEqual(app.shown(), ["needs_you", "done"]);
+      release();
+      await wait(READ_MS * 3);
+      assert.deepEqual(app.shown(), ["done", "done"]);
+      assert.deepEqual(app.reads.sort(), ["detail", "detail", "list", "list"]);
       assert.equal(app.cancelled(), 0);
     }));
 });

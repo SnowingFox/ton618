@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 import type { Issue } from "../protocol/issues";
 import type { Outcome, OutcomeDetail } from "../protocol/outcomes";
 
@@ -7,6 +7,8 @@ const REFRESH_DELAY_MS = 400;
 
 /** Changed issues waiting for the next refetch. */
 const pendingByClient = new WeakMap<QueryClient, Set<string>>();
+/** Changed issues a busy query checks when its own read settles. */
+const waitingByQuery = new WeakMap<Query, Set<string>>();
 
 /** Cached outcome lists and details, first loads included. */
 function outcomeQueries(client: QueryClient) {
@@ -34,22 +36,31 @@ function linksAny(data: unknown, issueIds: ReadonlySet<string>): boolean {
 }
 
 /**
- * Refetch the outcomes that link a changed issue, once no outcome read is running: a running read is
- * never cancelled, and a first load says which issues it links only when it settles.
+ * Refetch one outcome query if it links a changed issue. A running read is never cancelled: the query
+ * is checked when that read settles (a first load says only then which issues it links), then read
+ * at most once more. Other queries don't wait for it.
  */
-function flush(client: QueryClient, issueIds: Set<string>): void {
-  const reading = () => outcomeQueries(client).some((q) => q.state.fetchStatus === "fetching");
-  if (reading()) {
-    const unsubscribe = client.getQueryCache().subscribe(() => {
-      if (reading()) return;
-      unsubscribe();
-      flush(client, issueIds);
-    });
+function refetchIfLinking(client: QueryClient, query: Query, issueIds: ReadonlySet<string>): void {
+  if (query.state.fetchStatus !== "fetching") {
+    if (linksAny(query.state.data, issueIds)) {
+      void client.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false });
+    }
     return;
   }
-  pendingByClient.delete(client);
-  const stale = new Set(outcomeQueries(client).filter((q) => linksAny(q.state.data, issueIds)));
-  void client.invalidateQueries({ queryKey: ["outcomes"], predicate: (q) => stale.has(q) }, { cancelRefetch: false });
+  const waiting = waitingByQuery.get(query);
+  if (waiting) {
+    issueIds.forEach((id) => waiting.add(id));
+    return;
+  }
+  const ids = new Set(issueIds);
+  waitingByQuery.set(query, ids);
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    if (event.query !== query) return;
+    if (event.type !== "removed" && query.state.fetchStatus === "fetching") return;
+    unsubscribe();
+    waitingByQuery.delete(query);
+    if (event.type !== "removed") refetchIfLinking(client, query, ids);
+  });
 }
 
 /**
@@ -80,5 +91,8 @@ export function refreshOutcomesLinkingIssue(
   }
   const issueIds = new Set([issueId]);
   pendingByClient.set(client, issueIds);
-  setTimeout(() => flush(client, issueIds), REFRESH_DELAY_MS);
+  setTimeout(() => {
+    pendingByClient.delete(client);
+    for (const query of outcomeQueries(client)) refetchIfLinking(client, query, issueIds);
+  }, REFRESH_DELAY_MS);
 }
