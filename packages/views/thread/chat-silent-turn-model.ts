@@ -15,6 +15,18 @@ export function isSilentReplyText(content: string | null | undefined): boolean {
   return SILENT_REPLY_RE.test(trimmed);
 }
 
+/** The text so far is, or can still become, `[no-reply]`: it must not flash as a bubble. */
+export function mayBecomeSilentReply(text: string): boolean {
+  let rest = text.trim().toLowerCase();
+  // Each piece of the sentinel in order, as SILENT_REPLY_RE accepts it.
+  for (const piece of [/^`?/, "[", /^\s*/, "no", /^[-_\s]?/, "reply", /^\s*/, "]", /^`?/]) {
+    if (typeof piece !== "string") rest = rest.replace(piece, "");
+    else if (rest.startsWith(piece)) rest = rest.slice(piece.length);
+    else return piece.startsWith(rest);
+  }
+  return rest === "";
+}
+
 /** True when a single turn segment carries any visible assistant content in chat presentation. */
 export function segmentHasVisibleChatContent(seg: Pick<
   TurnSegment,
