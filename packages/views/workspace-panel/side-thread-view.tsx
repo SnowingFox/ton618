@@ -25,6 +25,7 @@ import { TranscriptList } from "../thread/transcript-list";
 import { TranscriptSkeleton } from "../thread/transcript-skeleton";
 import { ThreadReadOnlyContext } from "../thread/thread-read-only";
 import { QueuedMessages } from "../workstreams";
+import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { useSideThreadSend } from "./use-side-thread-send";
 
 const EMPTY_MEMBERS: readonly WorkstreamMember[] = [];
@@ -153,6 +154,14 @@ export function SideThreadView({
     patchThread({ modelKey: entry.key, routeId: entry.routeId });
   };
 
+  const failure = sideThreadLoadFailure(error, stream);
+  if (error && failure) {
+    return (
+      <div data-slot="side-thread-view" data-side-thread-id={sideThreadId} className={cn("ton-tab-enter relative flex min-h-0 flex-1 flex-col", className)}>
+        <SideThreadLoadError failure={failure} error={error} fullPageHref={`/threads/${sideThreadId}`} />
+      </div>
+    );
+  }
   return (
     <ThreadReadOnlyContext.Provider value={readOnly}>
       <div
@@ -163,11 +172,6 @@ export function SideThreadView({
         <SideThreadDivider parent={parent} onOpenParent={onOpenParent} crew={crew} fullPageHref={crew ? `/threads/${sideThreadId}` : undefined} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
-        ) : error && !stream ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
-            <p className="text-label text-destructive">{crew ? "Couldn't load this crew thread" : "Couldn't load this side thread"}</p>
-            <p className="text-caption text-muted-foreground-2">{error.message}</p>
-          </div>
         ) : (stream?.turnOrder.length ?? 0) === 0 ? (
           <div
             data-slot="side-thread-empty"

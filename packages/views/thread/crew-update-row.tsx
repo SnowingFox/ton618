@@ -12,7 +12,8 @@ import {
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadEntityChip } from "../entities/entity-chips";
-import { openCrewBeside } from "../entities/open-crew-beside";
+import { openCrewBeside, opensBesideCaptain } from "../entities/open-crew-beside";
+import { useIsMobile } from "../composer/use-is-mobile";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
@@ -29,11 +30,12 @@ import { useResolvedThreadRef } from "./inbound-message";
 import { presentToolCall } from "./tool-presentation";
 import { AttachmentThumbnails } from "./turn-attachments";
 
-/** A crew thread chip that opens the crew beside the captain chat instead of navigating. */
+/** A crew thread chip: opens the crew beside the captain chat, or on its full page on a phone. */
 export function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?: string; title?: string }; captainId: string }) {
   const resolved = useResolvedThreadRef(item.threadId || undefined, item.threadCode);
   const id = item.threadId || (resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : "");
   const title = item.title || resolved?.title;
+  const beside = opensBesideCaptain({ pageThreadId: captainId, captainId, threadCaptainId: captainId, isPhone: useIsMobile() });
   if (!id) {
     return <span className="truncate font-mono text-[11.5px] text-muted-foreground-1">{item.threadCode || "crew thread"}</span>;
   }
@@ -41,7 +43,7 @@ export function CrewChip({ item, captainId }: { item: { threadId?: string; threa
     <ThreadEntityChip
       variant="reference"
       thread={{ id, code: item.threadCode || resolved?.code, title }}
-      onNavigateThread={(threadId) => openCrewBeside(captainId, threadId)}
+      onNavigateThread={beside ? (threadId) => openCrewBeside(captainId, threadId) : undefined}
       className="min-w-0 max-w-[16rem] text-[12px] text-foreground/90"
     />
   );
