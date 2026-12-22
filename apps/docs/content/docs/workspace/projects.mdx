@@ -40,6 +40,8 @@ For a Cloud project, the app can show the README, commits, files, pull requests 
 
 Choose a device and browse to an existing Git checkout. You can navigate through ordinary directories, but only Git repository folders can be selected. The files stay in place. Choose [several folders](#several-folders) for work that spans repositories.
 
+ton618 reads the folder's `origin` remote and saves it as the project's [Git address](#git-address) when the cloud can clone it with your account. Credentials in the remote are never saved. If the cloud can't clone it, the project is still created, runs on the device, and tells you why.
+
 ### Project defaults
 
 The project name appears in the sidebar and supplies the Issue prefix. Choose a default harness for new threads and configure the [environment](/docs/workspace/environments) for Cloud.
@@ -122,7 +124,17 @@ The project page has tabs for the **README**, the project's **Threads**, recent 
 
 ## Settings
 
-**General**: name, default branch, description, default harness and model, and a monogram accent color.
+**General**: name, [Git address](#git-address), default branch, description, default harness and model, and a monogram accent color.
+
+### Git address
+
+The repository a Cloud sandbox clones. Workspace admins can set, change or remove it. ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
+
+An existing project is never changed on its own. When the folder has a remote that isn't saved, or its remote changed, the settings show it with **Use the folder's remote**.
+
+- An SSH remote is saved with its HTTPS address, because a sandbox has no SSH key.
+- A setup script belongs to its repository and runs only where that repository is checked out. It doesn't move to a new address, it is kept when you remove the address, and it doesn't run in a copied folder.
+- Threads that already work on a copy of the folder in Cloud keep that copy and their changes. Threads you start afterwards clone the repository.
 
 **Context & environment**:
 
@@ -143,6 +155,7 @@ Threads created in a project start with its harness, model and route unless you 
 ```bash
 ton projects list
 ton projects update my-app --harness codex --model gpt-6.2-sol
+ton projects update my-app --repo-url https://github.com/acme/my-app.git   # "none" removes it
 ton projects delete my-app --yes
 ```
 

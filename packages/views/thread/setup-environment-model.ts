@@ -98,7 +98,7 @@ export interface SetupEnvironmentOptions {
   now?: number;
 }
 
-const FIX_LABELS: Record<CheckoutFix, string> = {
+export const CHECKOUT_FIX_LABELS: Record<CheckoutFix, string> = {
   retry: "Retry",
   connect_github: "Connect GitHub",
   connect_gitlab: "Connect GitLab",
@@ -116,7 +116,7 @@ export function checkoutFixFor(
   fix: NonNullable<SetupEnvironmentView["fix"]>,
   viewerId: string | undefined,
 ): { kind: CheckoutFix; label: string } {
-  if (fix.userId && viewerId && fix.userId !== viewerId) return { kind: "retry", label: FIX_LABELS.retry };
+  if (fix.userId && viewerId && fix.userId !== viewerId) return { kind: "retry", label: CHECKOUT_FIX_LABELS.retry };
   return { kind: fix.kind, label: fix.label };
 }
 
@@ -465,7 +465,7 @@ export function setupEnvironmentView(
       errorReason: reason,
       fix: {
         kind,
-        label: FIX_LABELS[kind] ?? FIX_LABELS.retry,
+        label: CHECKOUT_FIX_LABELS[kind] ?? CHECKOUT_FIX_LABELS.retry,
         ...(status.fixUserId ? { userId: status.fixUserId } : {}),
       },
       ...(opts.isSideThread ? { isSideThread: true } : {}),

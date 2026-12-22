@@ -15,6 +15,8 @@ import {
   cn,
   threadImageUrl,
 } from "@ton618/ui";
+import { AnswerAdSample } from "../ads/answer-ad-card";
+import { useAnswerAdSample } from "../ads/use-answer-ad-sample";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
@@ -150,6 +152,8 @@ function ThreadPageContent({
 
   const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
+
+  const showAdSample = useAnswerAdSample(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
     threadId,
@@ -394,14 +398,19 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
-                          cloudIdleLine={
-                            d.onCloud || d.idleSandbox ? (
-                              <SandboxIdleLine
-                                sandbox={d.idleSandbox}
-                                retentionSeconds={
-                                  d.cloudConfig?.limits.pausedRetentionSeconds
-                                }
-                              />
+                          afterLastTurn={
+                            showAdSample || d.onCloud || d.idleSandbox ? (
+                              <>
+                                {showAdSample && <AnswerAdSample />}
+                                {(d.onCloud || d.idleSandbox) && (
+                                  <SandboxIdleLine
+                                    sandbox={d.idleSandbox}
+                                    retentionSeconds={
+                                      d.cloudConfig?.limits.pausedRetentionSeconds
+                                    }
+                                  />
+                                )}
+                              </>
                             ) : undefined
                           }
                         />

@@ -110,6 +110,7 @@ so all calls are same-origin.
 |---|---|---|
 | `DOCS_URL` | `http://localhost:5191` in `next dev`, else `https://docs-ton618.ai-skills.sh` | `/docs` redirect, every docs link |
 | `TON618_SERVER_URL` | `http://127.0.0.1:8618` in `next dev`, unset in production | Next proxies `/api`, `/ws`, `/gateway` to it when set |
+| `NEXT_PUBLIC_ADS_SAMPLE` | unset (off) | build time: `1` shows the built-in sample ad under answers; it sends and loads nothing |
 | `TON618_DEV_MOCK` | off | dev: don't inject the local-owner secret (sign in like production) |
 | `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | dev: the secret the proxy adds for a local-mode server |
 

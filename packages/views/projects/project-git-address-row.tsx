@@ -1,0 +1,115 @@
+import * as React from "react";
+import { ADMIN_ONLY_HINT, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
+import { Button, DotGridLoader, Input, SettingsRow, Skeleton, cn, toast } from "@ton618/ui";
+import { useOptionalNavigation } from "../navigation";
+import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
+import { GitFixButton } from "./git-fix-button";
+import { gitAddressView } from "./project-git-address-model";
+
+/** "Git address" in the project settings (TON-368): what the cloud clones, whether it can, and why
+ * not. It saves on its own, because saving waits for the Git host. */
+export function ProjectGitAddressRow({ project }: { project: Project }): React.JSX.Element {
+  const saved = project.repoUrl ?? "";
+  const state = useProjectGitAddress(project);
+  const update = useUpdateProject();
+  const [draft, setDraft] = React.useState(saved);
+  React.useEffect(() => setDraft(saved), [saved]);
+
+  // Back from GitHub: the row checks again by itself, a problem there is said here.
+  const nav = useOptionalNavigation();
+  const search = nav?.searchParams.toString() ?? "";
+  React.useEffect(() => {
+    const back = parseGitHubReturn(search);
+    if (!nav || !back) return;
+    nav.replace(`${nav.pathname}${stripGitHubReturn(`?${search}`)}`);
+    if (back.kind === "error") toast.error(back.message);
+    else if (back.kind === "requested") toast.success("Installation requested. An owner of the organization has to approve it on GitHub.");
+  }, [search, nav]);
+
+  const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
+  const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
+  const busy = update.isPending;
+  const save = (address: string) => {
+    if (busy) return;
+    setDraft(address);
+    update.mutate(
+      { id: project.id, patch: { repoUrl: address.trim() } },
+      {
+        onSuccess: (p) => {
+          setDraft(p.repoUrl ?? ""); // the saved form, also when that is what the project had
+          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", p.gitCheck?.note ? { description: p.gitCheck.note, duration: 10_000 } : undefined);
+        },
+      },
+    );
+  };
+
+  return (
+    <SettingsRow
+      data-slot="project-git-address"
+      title="Git address"
+      description={
+        <>
+          The repository cloud threads clone.
+          {state.data?.canEdit === false && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
+        </>
+      }
+      stacked
+      control={
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <Input
+              id="proj-git-address"
+              aria-label="Git address"
+              aria-describedby="proj-git-address-state"
+              value={draft}
+              readOnly={!canEdit || busy}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              placeholder="https://github.com/owner/repository.git"
+              onChange={(e) => {
+                if (update.error) update.reset();
+                setDraft(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                e.preventDefault(); // the page's own form saves the other fields
+                if (view.canSave) save(draft);
+              }}
+              className="font-mono"
+            />
+            {state.data?.canEdit !== false && (
+              <Button type="button" variant="outline" size="sm" disabled={!view.canSave || busy} onClick={() => save(draft)}>
+                {busy && <DotGridLoader size={9} label="Checking the address" />}
+                {view.clears ? "Remove" : "Save"}
+              </Button>
+            )}
+          </div>
+          <div id="proj-git-address-state" role="status" className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
+            {view.line === undefined ? (
+              <Skeleton className="h-3 w-64 max-w-full rounded-[3px]" />
+            ) : (
+              <span className={cn("min-w-0 break-words text-caption", view.problem ? "text-foreground" : "text-muted-foreground-2")}>
+                {view.line}
+              </span>
+            )}
+            <span className="flex items-center gap-1">
+              {view.offer && !busy && (
+                <Button type="button" variant="outline" size="xs" title={view.offer} onClick={() => save(view.offer!)}>
+                  Use the folder's remote
+                </Button>
+              )}
+              {view.fix && canEdit && <GitFixButton fix={view.fix} address={draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
+              {view.canRecheck && (
+                <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void state.refetch()}>
+                  {state.isFetching && <DotGridLoader size={8} label="Checking" />}
+                  Check again
+                </Button>
+              )}
+            </span>
+          </div>
+        </div>
+      }
+    />
+  );
+}

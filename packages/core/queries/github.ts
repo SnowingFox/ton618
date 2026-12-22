@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useApi, useCore } from "../platform/context";
+import { forgetPersonStorage } from "../platform/person-storage";
 import type {
   AuthMe,
   AuthProviders,
@@ -18,10 +19,11 @@ import type {
   GitHubInstallation,
   WorkspaceUser,
 } from "../protocol/auth";
+import { useWorkspaceStore } from "../stores/workspace-store";
 import { requestCacheClear } from "./cache-clear";
 import { queryKeys } from "./keys";
 import {
-  resetClientStateForAuthChange,
+  resetClientStateForSignOut,
   syncAuthIdentityToClientState,
 } from "./session-isolation";
 
@@ -171,13 +173,19 @@ export function useLogout() {
   const api = useApi();
   const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
-  return useMutation<{ ok: boolean }, Error, void>({
+  return useMutation<{ ok: boolean }, Error, void, { leaving: string | null }>({
     // Offline it must fail now. The default waits for the network and would log out later by itself.
     networkMode: "always",
+    onMutate: () => ({ leaving: useWorkspaceStore.getState().lastUserId }),
     mutationFn: () => api.logout(),
-    onSuccess: () => {
+    onSuccess: (_result, _input, { leaving }) => {
       requestCacheClear(api);
-      resetClientStateForAuthChange({ queryClient, workspaceWs });
+      resetClientStateForSignOut(leaving, { queryClient, workspaceWs });
+    },
+    onError: (_error, _input, context) => {
+      // No answer, but the session check found meanwhile that the session is over.
+      const leaving = context?.leaving;
+      if (leaving && useWorkspaceStore.getState().lastUserId !== leaving) forgetPersonStorage(leaving);
     },
   });
 }

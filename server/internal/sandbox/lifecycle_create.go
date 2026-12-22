@@ -20,6 +20,12 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.Clou
 	if req.NoSnapshot || req.Repo == "" {
 		return nil
 	}
+	if req.ThreadID != "" {
+		// A thread on a copied folder (TON-368): the repository's snapshot has other files at the same path.
+		if folder, err := s.db.CloudThreadWorksOnFolder(ctx, req.ThreadID); err != nil || folder {
+			return nil
+		}
+	}
 	try := func(branch string) *db.CloudSnapshotRow {
 		if branch == "" {
 			return nil

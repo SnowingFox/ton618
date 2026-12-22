@@ -45,16 +45,18 @@ func (c *Coordinator) projectEnvSpec(ctx context.Context, proj *protocol.Project
 	return &spec
 }
 
-// projectEnvRepo is the environment's entry for the project's primary repository.
-func (c *Coordinator) projectEnvRepo(ctx context.Context, proj *protocol.Project) *machines.EnvironmentRepo {
+// projectEnvRepo is the environment's entry for the repository that is checked out (repoURL, "" for a
+// folder that isn't a clone). A setup script belongs to the repository of its entry and runs nowhere
+// else, so a folder gets only an entry without a repository, never another one's.
+func (c *Coordinator) projectEnvRepo(ctx context.Context, proj *protocol.Project, repoURL string) *machines.EnvironmentRepo {
 	spec := c.projectEnvSpec(ctx, proj)
-	if spec == nil || proj == nil {
+	if spec == nil {
 		return nil
 	}
-	want := protocol.NormalizeRepoRemote(proj.RepoURL)
-	for i := range spec.Repositories {
-		if want == "" || protocol.NormalizeRepoRemote(spec.Repositories[i].URL) == want {
-			r := spec.Repositories[i]
+	repoURL = strings.TrimSpace(repoURL)
+	want := protocol.NormalizeRepoRemote(repoURL)
+	for _, r := range spec.Repositories {
+		if url := strings.TrimSpace(r.URL); url == repoURL || (want != "" && protocol.NormalizeRepoRemote(url) == want) {
 			return &r
 		}
 	}
@@ -265,7 +267,15 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		case cl.started.Resumed && !in.freshCheckout:
 			return skip(protocol.CheckoutStepRefresh, "Refresh", "resumed sandbox keeps its setup")
 		}
-		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot)
+		checkout := "" // a copied folder is no repository, whatever address its project has now
+		if !in.folderMode {
+			checkout = proj.RepoURL
+		}
+		repoEnv := c.projectEnvRepo(ctx, proj, checkout)
+		if repoEnv == nil && in.folderMode {
+			return skip(protocol.CheckoutStepRefresh, "Run setup", "setup scripts belong to a repository, and this is a copied folder")
+		}
+		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot, repoEnv)
 	case sandbox.StepStartup:
 		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
 		// lost them (filesystem-only), or a fallback injection that just checked out the repo.
@@ -430,15 +440,14 @@ done`
 	return nil
 }
 
-// cloudRefresh runs the environment's setup in the checkout: initialize on a fresh clone (from
-// the template), refresh only when the setup inputs differ from the snapshot's.
-func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow) error {
+// cloudRefresh runs the setup of the checkout's entry (nil = it has none): initialize on a fresh
+// clone (from the template), refresh only when the setup inputs differ from the snapshot's.
+func (c *Coordinator) cloudRefresh(ctx context.Context, cl *cloudLaunch, cwd string, snap *db.CloudSnapshotRow, repoEnv *machines.EnvironmentRepo) error {
 	rep := cl.rep
 	skip := func(label, reason string) error {
 		rep.cloudStep(protocol.CheckoutStepRefresh, label, protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
 		return nil
 	}
-	repoEnv := c.projectEnvRepo(ctx, cl.project)
 	if repoEnv == nil {
 		return skip("Run setup", "no setup script")
 	}

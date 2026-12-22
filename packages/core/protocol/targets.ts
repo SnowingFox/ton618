@@ -1,3 +1,4 @@
+import type { ProjectGitCheck } from "./project-git";
 import type { CaptainKind } from "./workstreams";
 import type { ThreadUsageSummary } from "./thread-detail";
 import type { ThreadWaiting } from "./automations";
@@ -386,8 +387,10 @@ export interface Project {
   archived?: boolean;
   createdAt: string;
   updatedAt: string;
-  /** Repository the project was created from (projects.repo_url). */
+  /** The project's Git address (projects.repo_url): what a cloud sandbox clones. */
   repoUrl?: string;
+  /** Only on the answer to a create or update that decided `repoUrl`. */
+  gitCheck?: ProjectGitCheck;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
   createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */

@@ -298,7 +298,49 @@ func (d *DB) ListProjects(ctx context.Context, workspaceID string, includeArchiv
 	return out, rows.Err()
 }
 
+// EditProject changes a project as it is now: edit gets the locked row and changes fields on it, so
+// nothing that was saved since the caller read the project is lost. When edit fails nothing changes.
+// Another Git address releases the old repository's cloud snapshots if no other project of the
+// workspace still uses it (TON-212).
+func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Project) error) (protocol.Project, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return protocol.Project{}, fmt.Errorf("edit project: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	p, err := scanProject(tx.QueryRow(ctx, `SELECT `+projectSelectCols+` FROM projects WHERE id = $1 FOR UPDATE`, id))
+	if err != nil {
+		return protocol.Project{}, mapNotFound(err)
+	}
+	old := p.RepoURL
+	if err := edit(&p); err != nil {
+		return protocol.Project{}, err
+	}
+	if p.RepoURL = strings.TrimSpace(p.RepoURL); p.RepoURL != old {
+		if _, err := tx.Exec(ctx, `UPDATE projects SET repo_url = $2 WHERE id = $1`, id, p.RepoURL); err != nil {
+			return protocol.Project{}, fmt.Errorf("edit project: git address: %w", err)
+		}
+		if err := releaseCloudSnapshotsTx(ctx, tx, p.WorkspaceID, old, p.RepoURL); err != nil {
+			return protocol.Project{}, fmt.Errorf("edit project: release cloud snapshots: %w", err)
+		}
+	}
+	updated, err := updateProject(ctx, tx, p)
+	if err != nil {
+		return protocol.Project{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return protocol.Project{}, fmt.Errorf("edit project: %w", err)
+	}
+	return updated, nil
+}
+
 func (d *DB) UpdateProject(ctx context.Context, p protocol.Project) (protocol.Project, error) {
+	return updateProject(ctx, d.pool, p)
+}
+
+func updateProject(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, p protocol.Project) (protocol.Project, error) {
 	var issuePrefix string
 	if strings.TrimSpace(p.IssuePrefix) != "" {
 		var err error
@@ -309,7 +351,7 @@ func (d *DB) UpdateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 	}
 
 	now := time.Now().UTC()
-	updated, err := scanProject(d.pool.QueryRow(ctx, `
+	updated, err := scanProject(q.QueryRow(ctx, `
 		UPDATE projects
 		SET target_id = $2, name = $3, slug = $4, description = $5, cwd = $6,
 			default_branch = $7, default_harness = $8, default_model_key = $9, default_route_id = $10,

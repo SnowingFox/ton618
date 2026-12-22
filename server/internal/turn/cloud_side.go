@@ -94,10 +94,10 @@ func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, o
 	if cl == nil || !cl.reused {
 		return false
 	}
+	if _, _, isFolder, onDisk, err := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder || err != nil {
+		return onDisk // on an error injection asks again, and stops the turn when it can't tell either
+	}
 	if cl.project == nil || strings.TrimSpace(cl.project.RepoURL) == "" {
-		if _, _, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner); isFolder {
-			return onDisk
-		}
 		return true
 	}
 	if wp := strings.TrimSpace(owner.WorktreePath); wp != "" {
@@ -122,7 +122,10 @@ func (c *Coordinator) cloudSideCanAttach(ctx context.Context, cl *cloudLaunch, o
 // shared (or the acting user differs from its creator), any stale personal skills on disk are
 // reconciled out so a newly shared sandbox cannot leak the creator's personal skills (TON-289).
 func (c *Coordinator) attachCloudSide(ctx context.Context, cl *cloudLaunch, thread, owner protocol.Thread, actingUser string, res *turnResources) error {
-	folderDir, folderBrief, isFolder, onDisk := c.cloudOwnerFolderMode(ctx, cl, owner)
+	folderDir, folderBrief, isFolder, onDisk, err := c.cloudOwnerFolderMode(ctx, cl, owner)
+	if err != nil {
+		return err
+	}
 	if isFolder && onDisk {
 		cl.codeNote = ""
 		cl.folderMode = true

@@ -119,10 +119,11 @@ var gitAccessTimeout = 25 * time.Second
 
 // gitHostProblem says why gitAccessFor returned an error. It is never the person's fault.
 func gitHostProblem(host string, err error) string {
+	var answer *githost.APIError
 	switch {
 	case errors.Is(err, githubapp.ErrAccountChanged):
 		return err.Error()
-	case githubapp.IsLimited(err):
+	case githubapp.IsLimited(err), errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests:
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
 		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
@@ -134,7 +135,9 @@ func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitA
 	repo := out.Ref.RepoPath
 	if s.github == nil || s.db == nil || !s.github.Configured(ctx) {
 		out.State = gitAccessNotConfigured
-		if s.publicOnHost(ctx, out.Ref) {
+		if public, err := s.publicOnHost(ctx, out.Ref); err != nil {
+			return out, err
+		} else if public {
 			out.State = gitAccessPublic
 			if s.github != nil {
 				out.GitHub = s.github.Public(repo)
@@ -246,10 +249,11 @@ func (s *Server) gitHostAccess(ctx context.Context, in gitAccessRequest, out git
 	default:
 		return out, err
 	}
-	if s.publicOnHost(ctx, out.Ref) {
+	public, err := s.publicOnHost(ctx, out.Ref)
+	if public {
 		out.State = gitAccessPublic
 	}
-	return out, nil
+	return out, err
 }
 
 // askGitHost asks a host for the repository with the person's token, the way git does: that also
@@ -280,9 +284,25 @@ func (s *Server) savedTokenExpired(ctx context.Context, personID, host string) b
 	return err == nil && row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt)
 }
 
-// publicOnHost asks a host, without credentials, whether it lets anyone read ref.
-func (s *Server) publicOnHost(ctx context.Context, ref githost.RepoRef) bool {
-	return s.askRepository(ctx, ref, "", "") == nil
+// temporaryStatus: an answer that says "later", not "no".
+func temporaryStatus(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooEarly || status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+}
+
+// publicOnHost asks a host, without credentials, whether it lets anyone read ref. An error means
+// the host didn't answer; one this server may not reach or can't find has nothing public for it.
+func (s *Server) publicOnHost(ctx context.Context, ref githost.RepoRef) (bool, error) {
+	err := s.askRepository(ctx, ref, "", "")
+	var refused *githost.APIError
+	var dns *net.DNSError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &refused) && !temporaryStatus(refused.StatusCode),
+		errors.Is(err, githost.ErrBlockedHost), errors.Is(err, netguard.ErrBlockedAddress), errors.As(err, &dns) && dns.IsNotFound:
+		return false, nil
+	}
+	return false, err
 }
 
 // gitPersonName is how messages name someone: their name, else the part of their email before @.
