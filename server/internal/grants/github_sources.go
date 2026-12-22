@@ -171,26 +171,7 @@ type AccountOrderer interface {
 	OrderAccounts(accts []Account)
 }
 
-type mintRequestKey struct{}
-
-type mintRequest struct {
-	req   Request
-	bound bool
-}
-
-// withMintRequest gives Connector.Mint the decided request (principals expanded) and whether
-// a grant bound the account.
-func withMintRequest(ctx context.Context, req Request, bound bool) context.Context {
-	return context.WithValue(ctx, mintRequestKey{}, mintRequest{req: req, bound: bound})
-}
-
-func mintRequestFrom(ctx context.Context) (mintRequest, bool) {
-	m, ok := ctx.Value(mintRequestKey{}).(mintRequest)
-	return m, ok
-}
-
-// OrderAccounts puts gh_cli logins first: app and user accounts are reached through the plan
-// (mintFromApp), and the gh_cli account is the fallback the broker hands Mint.
+// OrderAccounts puts gh_cli logins first: they are the only ones Mint can use.
 func (c *GitHubConnector) OrderAccounts(accts []Account) {
 	rank := func(a Account) int {
 		switch a.Source {

@@ -169,6 +169,11 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 		audit("denied", map[string]any{"reason": "repo_mismatch"})
 		return none, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", host, path)
 	}
+	if ref.HostKind != githost.HostGitHub && action == string(grants.ActionWrite) && strings.TrimSpace(req.ThreadID) == "" {
+		// This host's token isn't limited to the repository: a push has to say which thread it is for.
+		audit("denied", map[string]any{"reason": "missing_thread_id"})
+		return none, errors.New("no active thread is authorized to push here")
+	}
 	// Grants can still forbid the workspace, this project or this thread the repository.
 	if s.grants != nil && ref.HostKind == githost.HostGitHub {
 		if err := s.grants.Check(ctx, grants.Request{WorkspaceID: workspaceID, Connector: grants.ConnectorGitHub, Resource: "repo:" + ref.RepoPath,

@@ -100,11 +100,9 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusNotFound, "not_found", "thread not found", nil)
 		return
 	}
-	write := !strings.EqualFold(in.Action, "read")
-	if write && strings.TrimSpace(th.ParentThreadID) != "" {
-		deny(http.StatusForbidden, "read_only", "side threads are read-only and get no push credentials", nil)
-		return
-	}
+	// The helper can't tell a fetch from a push on every system, so it asks to write. A side thread
+	// is read-only: it gets a token that can only read, and GitHub refuses a push with it.
+	write := !strings.EqualFold(in.Action, "read") && strings.TrimSpace(th.ParentThreadID) == ""
 	proj, perr := s.db.GetProject(ctx, th.ProjectID)
 	own, uerr := githost.ParseURL(proj.RepoURL)
 	want, ok := requestedRepo(in.Repo)

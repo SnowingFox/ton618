@@ -112,6 +112,11 @@ func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitA
 	out.Login, out.Certain, out.ManageURL = why.Login, why.Certain, why.ManageURL
 	// The state names are githubapp's. "ok" here means access appeared between the two questions.
 	if out.State = gitAccessState(why.State); why.State == githubapp.AccessOK {
+		if in.Write {
+			// They reach it but may not write: git gets the read token, and GitHub refuses the push.
+			in.Write = false
+			return s.gitHubAccess(ctx, in, out)
+		}
 		return out, fmt.Errorf("github changed its answer about %s; try again", repo)
 	}
 	return out, nil

@@ -209,28 +209,13 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 		t.Fatalf("Resolve = ref:%+v prov:%v err:%v", ref, prov, err)
 	}
 
-	// 4. GitCredentials: writes strictly require ActingUserID's own token (never borrow another
-	//    user's personal token); reads try ActingUserID first and fall back to ProjectCreatorUserID
-	//    only when AllowCreatorFallback is explicitly enabled.
-	if _, err := prov.GitCredentials(ctx, ref, AuthContext{
-		ProjectCreatorUserID: "user-creator",
-		ActingUserID:         "user-no-token",
-		Write:                true,
-		AllowCreatorFallback: true,
-	}); !errors.Is(err, ErrAuthRequired) {
-		t.Fatalf("write with ActingUserID without token must not borrow creator token, got %v", err)
-	}
-	readCred, err := prov.GitCredentials(ctx, ref, AuthContext{
-		ProjectCreatorUserID: "user-creator",
-		ActingUserID:         "user-no-token",
-		Write:                false,
-		AllowCreatorFallback: true,
-	})
-	if err != nil || readCred.Username != "oauth2" || readCred.Secret != "test-creator-pat-secret" || readCred.UserID != "user-creator" {
-		t.Fatalf("shared read GitCredentials = %+v, err=%v", readCred, err)
+	// 4. GitCredentials: the acting person's own token, and nobody else's, for reads as for writes.
+	for _, write := range []bool{false, true} {
+		if _, err := prov.GitCredentials(ctx, ref, AuthContext{ActingUserID: "user-no-token", Write: write}); !errors.Is(err, ErrAuthRequired) {
+			t.Fatalf("someone without a token (write=%v) got: %v", write, err)
+		}
 	}
 	writeCred, err := prov.GitCredentials(ctx, ref, AuthContext{
-		ProjectCreatorUserID: "user-creator",
 		ActingUserID:         "user-member",
 		Write:                true,
 	})
@@ -267,7 +252,6 @@ func TestGitLabProviderEndToEnd(t *testing.T) {
 
 	// 7. CreateChangeRequest (draft) sends "Draft: " title prefix and Bearer header for OAuth user.
 	created, err := prov.CreateChangeRequest(ctx, ref, AuthContext{
-		ProjectCreatorUserID: "user-creator",
 		ActingUserID:         "user-member",
 	}, CreateCRInput{Head: "feat/new", Base: "main", Title: "New MR", Body: "Details", Draft: true})
 	if err != nil {

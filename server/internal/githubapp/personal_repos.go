@@ -55,6 +55,32 @@ func (p *Platform) PersonalRepos(ctx context.Context, workspaceID, userID string
 	return out, nil
 }
 
+// InstallationsWithRepos is PersonalInstallations in the shape `ton github installations` prints:
+// each with the names of the repositories the person reaches there.
+func (p *Platform) InstallationsWithRepos(ctx context.Context, workspaceID, userID string) ([]Installation, error) {
+	rows, err := p.PersonalInstallations(ctx, workspaceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := p.PersonalRepos(ctx, workspaceID, userID, 0)
+	if err != nil {
+		return nil, err
+	}
+	names := map[int64][]string{}
+	for _, r := range repos {
+		names[r.InstallationID] = append(names[r.InstallationID], r.FullName)
+	}
+	out := make([]Installation, 0, len(rows))
+	for _, row := range rows {
+		in := row.Installation
+		if in.Repositories = names[in.ID]; in.Repositories == nil {
+			in.Repositories = []string{}
+		}
+		out = append(out, in)
+	}
+	return out, nil
+}
+
 func (r Repo) lastPush() string {
 	if r.PushedAt != "" {
 		return r.PushedAt

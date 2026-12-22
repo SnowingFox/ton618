@@ -30,8 +30,10 @@ type PushIdentity struct {
 type GitComputer string
 
 const (
+	// GitUnknownComputer: nobody said (no server behind the coordinator). git is left alone.
+	GitUnknownComputer GitComputer = ""
 	// GitOwnComputer: the person's own. Its git config, login, author and signing stay as they are.
-	GitOwnComputer GitComputer = ""
+	GitOwnComputer GitComputer = "own"
 	// GitSharedComputer: someone else's logins may be on it, and they never answer for the person.
 	GitSharedComputer GitComputer = "shared"
 	// GitCloudComputer: no logins; the sandbox's credential helper asks the server.
@@ -119,7 +121,7 @@ func gitConfigParam(kv string) string {
 // existing is the GIT_CONFIG_PARAMETERS already in the environment (kept, ours appended).
 func gitEnv(id PushIdentity, existing string) map[string]string {
 	out := map[string]string{}
-	if id.Computer == GitOwnComputer {
+	if id.Computer == GitOwnComputer || id.Computer == GitUnknownComputer {
 		return out
 	}
 	if id.AuthorName != "" && id.AuthorEmail != "" {
@@ -160,6 +162,9 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 // PushIdentityNote tells the agent whose identity it uses (appended to the commit attribution
 // note).
 func PushIdentityNote(id PushIdentity) string {
+	if id.Computer == GitUnknownComputer {
+		return ""
+	}
 	const say = " Before your first commit in this thread, say in one short line which identity you commit as."
 	if id.Computer == GitOwnComputer {
 		return "## Git identity\nThis is the person's own computer: commits, signing and pushes use its git config and login. Never change them." + say

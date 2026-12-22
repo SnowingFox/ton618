@@ -15,7 +15,7 @@ func sharedIdentity() PushIdentity {
 
 // On the person's own computer ton618 leaves git alone: no author, helper or login changes.
 func TestOwnComputerGitStaysUntouched(t *testing.T) {
-	id := PushIdentity{AuthorName: "x", AuthorEmail: "x@example.com", RepoURL: "https://github.com/acme/api.git", HelperToken: "ton_tt_x"}
+	id := PushIdentity{Computer: GitOwnComputer, AuthorName: "x", AuthorEmail: "x@example.com", RepoURL: "https://github.com/acme/api.git", HelperToken: "ton_tt_x"}
 	if env := gitEnv(id, "'a.b=c'"); len(env) != 0 {
 		t.Errorf("env = %v, want nothing", env)
 	}

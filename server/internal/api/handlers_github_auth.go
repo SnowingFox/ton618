@@ -287,7 +287,7 @@ func (s *Server) handleMyGitHubInstallations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p := auth.FromContext(r.Context())
-	list, err := s.github.PersonalInstallations(r.Context(), s.requestWorkspaceID(r), p.UserID)
+	list, err := s.github.InstallationsWithRepos(r.Context(), s.requestWorkspaceID(r), p.UserID)
 	switch {
 	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize):
 		writeError(w, http.StatusConflict, "github_signin_required", err.Error())

@@ -426,40 +426,21 @@ func TestHandleNodeFrameDispatch(t *testing.T) {
 		t.Fatal("event without type accepted")
 	}
 
-	// node.credential → grants broker with the repo resource and principals.
-	reply, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{
-		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: "t1", Action: "write",
-	}))
-	if err != nil {
-		t.Fatalf("credential: %v", err)
+	// node.credential: only the thread's project repository, over https, for a named git action.
+	// Who gets which token is in git_access_paths_test.go.
+	for name, p := range map[string]node.CredentialRequestPayload{
+		"a thread the server doesn't know": {Protocol: "https", Host: "github.com", Path: "acme/widgets.git", Purpose: "git-credential", ThreadID: "t1", Action: "write"},
+		"another host":                     {Protocol: "https", Host: "gitlab.com", Path: "a/b", Action: "read"},
+		"plain http":                       {Protocol: "http", Host: "github.com", Path: "a/b", Action: "read"},
+		"no repository":                    {Protocol: "https", Host: "github.com", Action: "read"},
+		"no action":                        {Protocol: "https", Host: "github.com", Path: "a/b"},
+	} {
+		if reply, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, p)); err == nil {
+			t.Errorf("%s: got a credential: %#v", name, reply)
+		}
 	}
-	res, ok := reply.(node.CredentialResultPayload)
-	if !ok || res.Username != "x-access-token" || res.Password != "ghs_fake" || res.ExpiresAt == "" {
-		t.Fatalf("credential reply = %#v", reply)
-	}
-	req := broker.last
-	if req.Connector != "github" || req.Resource != "repo:acme/widgets" || req.Action != "write" || req.WorkspaceID != "ws1" || req.Purpose != "git-credential" {
-		t.Fatalf("broker request = %+v", req)
-	}
-	// "t1" is not a thread the server knows runs on m1, so it is dropped (TON-123): the daemon
-	// can't name another thread to act for it.
-	if len(req.Principals) != 2 || req.Principals[0] != (grantsPrincipal("machine", "m1")) || req.Principals[1] != grantsPrincipal("workspace", "ws1") {
-		t.Fatalf("principals = %+v", req.Principals)
-	}
-
-	// Refusals: other hosts, missing repo path, broker denial.
-	if _, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "gitlab.com", Path: "a/b"})); err == nil {
-		t.Fatal("non-github host accepted")
-	}
-	if _, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com"})); err == nil {
-		t.Fatal("missing repo path accepted")
-	}
-	if _, err := srv.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "a/b", Action: ""})); err == nil {
-		t.Fatal("empty action accepted")
-	}
-	denying := NewServer(Dependencies{})
-	if _, err := denying.HandleNodeFrame(id, frame(node.FrameCredential, node.CredentialRequestPayload{Protocol: "https", Host: "github.com", Path: "a/b", Action: "read"})); err == nil || !strings.Contains(err.Error(), "denied") {
-		t.Fatalf("NoopBroker must deny, got %v", err)
+	if broker.last.Connector != "" {
+		t.Errorf("the shared broker was asked for a token: %+v", broker.last)
 	}
 	if _, err := srv.HandleNodeFrame(id, node.Frame{Type: "node.unknown"}); err == nil {
 		t.Fatal("unknown frame accepted")
@@ -537,10 +518,6 @@ func (b *fakeBroker) Credential(_ context.Context, req grants.Request) (grants.C
 	b.mu.Unlock()
 	exp := time.Now().Add(time.Hour)
 	return grants.Credential{Secret: "ghs_fake", ExpiresAt: &exp, AccountID: "acct-1"}, nil
-}
-
-func grantsPrincipal(typ, id string) grants.PrincipalRef {
-	return grants.PrincipalRef{Type: typ, ID: id}
 }
 
 func discardLogger() *log.Logger { return log.New(io.Discard, "", 0) }

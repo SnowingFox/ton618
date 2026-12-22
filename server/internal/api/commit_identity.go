@@ -62,7 +62,7 @@ func sshSpellings(ref githost.RepoRef) []string {
 func (s *Server) pushIdentityFor(ctx context.Context, in turn.PushIdentityInput) turn.PushIdentity {
 	person := s.gitPersonIn(ctx, in.Thread.WorkspaceID, in.PersonID)
 	if s.personsOwnComputer(ctx, in.Target, person) {
-		return turn.PushIdentity{}
+		return turn.PushIdentity{Computer: turn.GitOwnComputer}
 	}
 	out := turn.PushIdentity{Computer: turn.GitSharedComputer}
 	if in.Target.Kind == protocol.TargetKindCloud || in.Target.MachineID != "" {

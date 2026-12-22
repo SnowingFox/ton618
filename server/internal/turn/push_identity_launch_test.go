@@ -86,7 +86,7 @@ func TestLaunchUsesThePersonsIdentity(t *testing.T) {
 		t.Errorf("the helper's token outlives the turn: revoked %q", revoked)
 	}
 
-	*answer = turn.PushIdentity{} // the person's own computer
+	*answer = turn.PushIdentity{Computer: turn.GitOwnComputer}
 	req = f.run("own", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada"})
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND", "GH_CONFIG_DIR", turn.GitIdentityEnv, turn.GitCredentialTokenEnv} {
 		if v, ok := req.ExtraEnv[k]; ok {

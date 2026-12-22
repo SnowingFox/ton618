@@ -29,6 +29,8 @@ type Repo struct {
 	Private       bool
 	DefaultBranch string          // default "main"
 	Access        map[string]Perm // login -> permission
+	Files         map[string]string
+	Issues        []string // titles
 }
 
 // Installation is the App installed on an account.

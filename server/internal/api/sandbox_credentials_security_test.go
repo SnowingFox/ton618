@@ -13,28 +13,13 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
-
-type stubGitHubApp struct {
-	repoToken string
-	lastRepo  string
-	lastWrite bool
-}
-
-func (a *stubGitHubApp) RepoToken(_ context.Context, _, ownerRepo string, write bool) (string, time.Time, int64, error) {
-	a.lastRepo = ownerRepo
-	a.lastWrite = write
-	return a.repoToken, time.Now().Add(time.Hour), 99, nil
-}
-
-func (a *stubGitHubApp) UserToken(context.Context, string, string) (string, time.Time, int64, string, error) {
-	return "", time.Time{}, 0, "", grants.ErrNoAccount
-}
 
 type hubSandboxNodes struct{ hub *node.NodeHub }
 
@@ -68,6 +53,9 @@ func (n hubSandboxNodes) Disconnect(id string) {
 func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	f := newSharingFixture(t)
 	ctx := context.Background()
+	gh := f.connectGitHub(t, f.creator.ID, "creator-gh")
+	gh.SetRepo(githubstub.Repo{FullName: "acme/widgets", Private: true, Access: map[string]githubstub.Perm{"creator-gh": githubstub.Write}})
+	gh.SetInstallations(githubstub.Installation{ID: 7, Account: "acme", AccountType: "Organization"})
 
 	svcID := fmt.Sprintf("svc_cred_sec_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true, TickEvery: 20 * time.Millisecond, MemoryPause: true})
@@ -170,13 +158,11 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Wire a REAL grants.CredentialBroker backed by DB + GitHubConnector + stub GitHub App
+	// Wire a REAL grants.CredentialBroker backed by DB + GitHubConnector
 	// (with GitHubConnector.ImplicitGrant() giving workspace repo:* [read, write]!) so this test
 	// proves the exact workspace-wildcard escalation from TON-257 is impossible.
 	gstore := grants.NewStore(f.store, grants.StoreOptions{})
 	ghConn := grants.NewGitHubConnector(grants.NoHostGitHubResolver)
-	appStub := &stubGitHubApp{repoToken: "ghs_app_minted_token"}
-	ghConn.SetGitHubApp(appStub)
 	gstore.RegisterConnector(ghConn)
 	if _, err := gstore.UpsertAccount(ctx, grants.Account{
 		WorkspaceID: f.teamWS.ID, Connector: grants.ConnectorGitHub,
@@ -324,8 +310,9 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		Protocol: "https", Host: "github.com", Path: "Acme/Widgets.git", ThreadID: mainThread.ID, Action: "write",
 	})); err != nil {
 		t.Fatalf("legitimate main thread write failed: %v", err)
-	} else if cred, ok := reply.(node.CredentialResultPayload); !ok || cred.Password != "ghs_app_minted_token" || !appStub.lastWrite {
-		t.Fatalf("unexpected main credential reply: %+v (lastWrite=%v)", reply, appStub.lastWrite)
+	} else if cred, ok := reply.(node.CredentialResultPayload); !ok || gh.Owner(cred.Password) != "creator-gh" ||
+		gh.Allowed(cred.Password, "acme/widgets", githubstub.Write, "contents") != 200 {
+		t.Fatalf("the main thread must get its creator's own write token (owner %q)", gh.Owner(cred.Password))
 	}
 
 	// 6. Active side-thread lease MUST block Action="write" even when TON618_THREAD_ID is UNSET ("")
@@ -346,11 +333,12 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		}
 	}
 	// Read credentials for the project repo still succeed (strictly ActionRead) while side holds lease.
-	appStub.lastWrite = true
-	if _, err := f.srv.HandleNodeFrame(mainSB, credFrame(node.CredentialRequestPayload{
+	if reply, err := f.srv.HandleNodeFrame(mainSB, credFrame(node.CredentialRequestPayload{
 		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", ThreadID: sideThread.ID, Action: "read",
-	})); err != nil || appStub.lastWrite {
-		t.Fatalf("side thread read failed or requested write: err=%v lastWrite=%v", err, appStub.lastWrite)
+	})); err != nil {
+		t.Fatalf("side thread read failed: %v", err)
+	} else if cred := reply.(node.CredentialResultPayload); gh.Allowed(cred.Password, "acme/widgets", githubstub.Write, "contents") == 200 {
+		t.Fatal("a side thread's token can push")
 	}
 	// Once side-thread lease releases (main still holding), main write succeeds again!
 	relSide(ctx)
@@ -465,7 +453,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	// While running, live WS RequestCredential succeeds for read on project repo.
 	if cred, err := client.RequestCredential(ctx, node.CredentialRequestPayload{
 		Protocol: "https", Host: "github.com", Path: "acme/widgets.git", ThreadID: mainThread.ID, Action: "read",
-	}); err != nil || cred.Password != "ghs_app_minted_token" {
+	}); err != nil || gh.Owner(cred.Password) != "creator-gh" {
 		t.Fatalf("live sandbox WS RequestCredential before Kill: cred=%+v err=%v", cred, err)
 	}
 

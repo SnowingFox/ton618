@@ -49,6 +49,7 @@ func (g *GitHub) Handler() http.Handler {
 	mux.HandleFunc("GET /user/installations/{id}/repositories", g.userInstallationRepos)
 	mux.HandleFunc("POST /applications/{client}/token/scoped", g.scopedToken)
 	mux.HandleFunc("DELETE /applications/{client}/grant", g.deleteGrant)
+	g.contentRoutes(mux)
 	mux.HandleFunc("GET /{owner}/{name}/info/refs", g.gitRefs)
 	mux.HandleFunc("GET /repos/{owner}/{name}", g.repo)
 	mux.HandleFunc("GET /repos/{owner}/{name}/pulls", g.listPulls)
