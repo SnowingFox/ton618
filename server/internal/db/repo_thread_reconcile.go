@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
@@ -104,23 +105,30 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		rows.Close()
 	}
 
+	// The text those turns had not stored yet is still in their events: 0 marks a turn of an older
+	// server, whose rows say nothing about what they contain.
 	var ct pgconn.CommandTag
 	turnsSQL := `
 		UPDATE turns
 		SET status = 'cancelled',
 			error_code = COALESCE(NULLIF(error_code, ''), 'server_restarted'),
 			error_message = COALESCE(NULLIF(error_message, ''), 'Interrupted by a server update. Send a message or Retry to continue.'),
-			completed_at = COALESCE(completed_at, $1)
-		WHERE status IN ('running', 'queued')` + filterClause("thread_id", 2)
+			completed_at = COALESCE(completed_at, $1),
+			blocks_through_seq = COALESCE(blocks_through_seq, 0)
+		WHERE status IN ('running', 'queued')` + filterClause("thread_id", 2) + ` RETURNING id`
+	turnArgs := []any{now}
 	if scoped {
-		ct, err = tx.Exec(ctx, turnsSQL, now, threadIDs)
-	} else {
-		ct, err = tx.Exec(ctx, turnsSQL, now)
+		turnArgs = append(turnArgs, threadIDs)
 	}
+	rows, err = tx.Query(ctx, turnsSQL, turnArgs...)
 	if err != nil {
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
-	stats.TurnsCancelled = ct.RowsAffected()
+	cancelledTurns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return stats, fmt.Errorf("reconcile running turns: %w", err)
+	}
+	stats.TurnsCancelled = int64(len(cancelledTurns))
 
 	threadsSQL := `
 		UPDATE threads
@@ -254,6 +262,13 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 
 	if err := tx.Commit(ctx); err != nil {
 		return stats, fmt.Errorf("commit reconcile tx: %w", err)
+	}
+	// One transaction each, after the statuses are safe: until a turn's blocks are completed here,
+	// thread reads complete them on the fly.
+	for _, id := range cancelledTurns {
+		if err := d.completeTurnBlocks(ctx, id, true); err != nil {
+			log.Printf("complete the blocks of interrupted turn %s: %v", id, err)
+		}
 	}
 	return stats, nil
 }

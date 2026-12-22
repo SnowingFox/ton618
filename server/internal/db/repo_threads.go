@@ -227,7 +227,11 @@ func insertThreadTx(ctx context.Context, tx pgx.Tx, t protocol.Thread) (protocol
 }
 
 func (d *DB) GetThread(ctx context.Context, id string) (protocol.Thread, error) {
-	t, err := scanThread(d.pool.QueryRow(ctx, `
+	return getThread(ctx, d.pool, id)
+}
+
+func getThread(ctx context.Context, q rowQuerier, id string) (protocol.Thread, error) {
+	t, err := scanThread(q.QueryRow(ctx, `
 		SELECT `+threadSelectCols+`
 		FROM threads WHERE id = $1
 	`, id))

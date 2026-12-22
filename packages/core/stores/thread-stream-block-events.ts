@@ -266,7 +266,8 @@ export function reduceBlockEvent(
         };
       }
 
-      let nextInput = existing.input;
+      // A stored tool that has no input yet comes without the field.
+      let nextInput = existing.input ?? {};
       if (event.input !== undefined) {
         nextInput = { ...existing.input, ...event.input };
       }

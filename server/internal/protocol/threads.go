@@ -282,6 +282,9 @@ type TurnRecord struct {
 	Reconnecting              bool             `json:"reconnecting,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
+	// BlocksThroughSeq is the last event the turn's stored blocks contain, set only by reads that
+	// list turns. nil: the turn ended with complete blocks, or an older server runs it (TON-357).
+	BlocksThroughSeq *int64 `json:"-"`
 
 	// SandboxRequestID: the cloud sandbox request id (req_…) of a cloud turn, kept on the turn
 	// so a failed start shows it after a reload (TON-203). Cloud error codes:

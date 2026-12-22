@@ -83,7 +83,7 @@ func (d *DB) GetThreadActivitySource(ctx context.Context, threadID string, stepL
 	if src.TurnCount == 0 {
 		return src, nil
 	}
-	turns, err := d.listTurnsTail(ctx, threadID, 1)
+	turns, err := listTurnsTail(ctx, d.pool, threadID, 1)
 	if err != nil {
 		return src, err
 	}

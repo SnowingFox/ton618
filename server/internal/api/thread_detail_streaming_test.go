@@ -48,16 +48,16 @@ func (p otherGeneration) ActiveTurnID(threadID string) string {
 }
 func (otherGeneration) DrainingTurnCount() int { return 1 }
 
-// TON-357 (review M9): while a reply streams, the detail never claims an event sequence whose text
-// it lacks; a page would take it as seen and lose the reply. True for a turn of this process and
-// for one a draining older process still runs.
-func TestThreadDetailSeqStopsBeforeUnstoredText(t *testing.T) {
+// TON-357 (review M9): the detail holds every word up to the event sequence it claims, also of a
+// reply that still streams; a page would take the missing ones as seen. True for a turn of this
+// process and for one a draining process still runs, whether or not that one records what it stored.
+func TestThreadDetailHoldsTheStreamingReply(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name     string
-		draining bool
-	}{{"turn in this process", false}, {"turn in a draining process", true}} {
+		name             string
+		draining, legacy bool
+	}{{"turn in this process", false, false}, {"turn in a draining process", true, false}, {"turn in an older draining process", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
 			th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base, Title: "stream", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
@@ -98,31 +98,34 @@ func TestThreadDetailSeqStopsBeforeUnstoredText(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the runner never spoke")
 			}
+			if tc.legacy {
+				if _, err := store.Pool().Exec(ctx, `UPDATE turns SET blocks_through_seq = NULL WHERE id = $1`, tr.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			live := read()
 			if !live.LiveActive || live.ActiveTurnID != tr.ID {
 				t.Fatalf("detail: liveActive=%v activeTurn=%q", live.LiveActive, live.ActiveTurnID)
 			}
-			for _, b := range live.Blocks {
-				if b.Kind == protocol.BlockKindText {
-					t.Fatal("streaming text is stored right away now: this test no longer covers anything")
+			text := func(d protocol.ThreadDetail) string {
+				var out string
+				for _, b := range d.Blocks {
+					out += b.Content
 				}
+				return out
+			}
+			if text(live) != "Three crew started." {
+				t.Fatalf("the live detail at %d holds %q", live.LatestSeq, text(live))
+			}
+			if missed, err := store.ListEventsAfterSeq(ctx, th.ID, live.LatestSeq, 10); err != nil || len(missed) != 0 {
+				t.Fatalf("%d events left to replay, %v", len(missed), err)
 			}
 			close(runner.release)
 			if err := running.WaitThreadIdle(ctx, th.ID); err != nil {
 				t.Fatal(err)
 			}
-			done := read()
-			var text protocol.ChatBlock
-			for _, b := range done.Blocks {
-				if b.Kind == protocol.BlockKindText {
-					text = b
-				}
-			}
-			if text.Content != "Three crew started." || live.LatestSeq != text.Seq-1 {
-				t.Fatalf("live latestSeq = %d, want %d (just before the unstored text %q)", live.LatestSeq, text.Seq-1, text.Content)
-			}
-			if done.LatestSeq <= text.Seq {
-				t.Fatalf("ended latestSeq = %d, want past the text at %d", done.LatestSeq, text.Seq)
+			if done := read(); text(done) != "Three crew started." || done.LatestSeq <= live.LatestSeq {
+				t.Fatalf("the ended detail at %d holds %q", done.LatestSeq, text(done))
 			}
 		})
 	}
