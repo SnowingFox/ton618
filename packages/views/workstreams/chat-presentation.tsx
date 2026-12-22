@@ -452,7 +452,8 @@ export function ChatCaptainColumn({
             className="size-6 rounded-(--radius-inner)"
           />
         </span>
-        <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1">
+        {/* Cards don't outdent here: it would eat the gap to the avatar (TON-380). */}
+        <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1 [--ui-tool-call-card-outdent:0px]">
           {children}
         </div>
       </div>

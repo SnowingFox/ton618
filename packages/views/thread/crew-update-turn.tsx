@@ -18,27 +18,12 @@ import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
 
-/** The captain's last text in the turn, the part it wrote for the owner. */
-function lastCaptainText(segments: readonly TurnSegment[]): string {
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const seg = segments[i]!;
-    const text = seg.finalTextBlock?.content ?? seg.pureTextBlocks[seg.pureTextBlocks.length - 1]?.content;
-    if (text !== undefined) return captainOwnerText(text);
-  }
-  return "";
-}
-
-/** Earlier captain narration in the turn (everything but the last text), for the expanded line. */
-function narrationText(segments: readonly TurnSegment[], last: string): string {
-  const parts: string[] = [];
-  for (const seg of segments) {
-    for (const b of seg.pureTextBlocks) parts.push(b.content);
-    if (seg.finalTextBlock) parts.push(seg.finalTextBlock.content);
-  }
-  return parts
-    .map((p) => captainOwnerText(p))
-    .filter((p) => p && p !== last)
-    .join("\n\n");
+/** The captain's texts in the turn that `keep` picks, in order, without the silent ones. */
+function captainTexts(blocks: readonly ChatBlock[], keep: (block: ChatBlock) => boolean): Array<{ id: string; text: string }> {
+  return blocks.flatMap((b) => {
+    const text = b.kind === "text" && keep(b) ? captainOwnerText(b.content) : "";
+    return text ? [{ id: b.id, text }] : [];
+  });
 }
 
 /** The full turn, as on main: what any doubt (or error) about the crew line falls back to. */
@@ -74,7 +59,7 @@ export function useCrewTurnView(args: {
   const { room, inbound, turn, segments, blocks, chronological, hasSetupView, isActiveTurn } = args;
   const inChat = Boolean(room);
   const view = React.useMemo(
-    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, offerTrace: false, decision: FULL_TURN }),
+    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, decision: FULL_TURN }),
     [inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn],
   );
   const labelled = inChat && view.mode === "full" && view.segments.some((seg) => seg.steerAfter?.source);
@@ -109,8 +94,9 @@ type CrewUpdateTurnProps = {
   room: ChatRoom;
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
-  segments: readonly TurnSegment[];
   decision: CrewUpdateDecision;
+  /** The captain's texts the turn shows (`shownTexts`). */
+  shown: ReadonlySet<ChatBlock> | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
   onUrlClick: (url: string) => void;
@@ -135,8 +121,8 @@ function CrewUpdateLine({
   room,
   turn,
   blocks,
-  segments,
   decision,
+  shown,
   isActiveTurn,
   durationMs,
   onUrlClick,
@@ -149,8 +135,8 @@ function CrewUpdateLine({
   const extra = React.useMemo(() => unpairedReplies(pairs, allReplies), [pairs, allReplies]);
   const label = crewUpdateLabel(pairs);
   const working = isActiveTurn || turn.status === "running" || turn.status === "queued";
-  const ownerText = working ? "" : lastCaptainText(segments);
-  const narration = working ? "" : narrationText(segments, ownerText);
+  const answers = working ? [] : captainTexts(blocks, (b) => Boolean(shown?.has(b)));
+  const narration = working ? "" : captainTexts(blocks, (b) => !shown?.has(b)).map((n) => n.text).join("\n\n");
   const endIso = turn.completedAt ?? turn.startedAt;
   return (
     <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1.5 py-1">
@@ -165,7 +151,7 @@ function CrewUpdateLine({
         durationMs={durationMs}
         narration={narration || undefined}
       />
-      {ownerText && (
+      {answers.length > 0 && (
         <ChatCaptainColumn
           room={room}
           working={false}
@@ -173,16 +159,16 @@ function CrewUpdateLine({
           timestampTooltip={formatChatTimeFull(endIso) || undefined}
           timestampIso={endIso}
         >
-          <ChatAnswerBubble>
+          {answers.map(({ id, text }) => <ChatAnswerBubble key={id}>
             <StreamingMarkdown
-              content={ownerText}
+              content={text}
               isStreaming={false}
               mode="full"
               onUrlClick={onUrlClick}
               onFileClick={onFileClick}
               className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
             />
-          </ChatAnswerBubble>
+          </ChatAnswerBubble>)}
         </ChatCaptainColumn>
       )}
     </article>

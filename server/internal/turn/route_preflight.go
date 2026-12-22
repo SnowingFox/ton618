@@ -51,7 +51,7 @@ func RouteMismatch(reason string) *RouteError {
 func MagpieUnavailable(modelKey string) *RouteError {
 	return &RouteError{
 		Code:    ErrorCodeMagpieUnavailable,
-		Message: provider.ModelDisplayName(modelKey) + " runs on Magpie, which isn't reachable from here. Start Magpie on your computer, or pick another model.",
+		Message: provider.ModelDisplayName(modelKey) + " runs on Magpie on your computer, which can't be reached. Check that the computer is online and Magpie is running, or pick another model.",
 	}
 }
 
@@ -262,6 +262,11 @@ func classifyRouteFailure(h protocol.HarnessID, kind protocol.ModelRouteKind, me
 			strings.Contains(low, "official models are temporarily unavailable") || strings.Contains(low, "supply_exhausted") ||
 			strings.Contains(low, "official_unavailable") || strings.Contains(low, "upstream_auth") {
 			return OfficialUnavailable("")
+		}
+	case protocol.RouteKindMagpie:
+		// The server gateway lost the computer Magpie runs on during the turn.
+		if strings.Contains(low, "daemon_offline") || strings.Contains(low, "magpie relay is offline") {
+			return MagpieUnavailable(meta.ProviderModelID)
 		}
 	case protocol.RouteKindSubscription:
 		// A subscription runs on the owner's web sign-in or on the computer's own CLI login. The

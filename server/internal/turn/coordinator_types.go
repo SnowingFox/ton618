@@ -119,6 +119,9 @@ type RouteInfo struct {
 	// ForeignPersonal: the route is another user's personal provider, withheld from the
 	// caller (no credentials in Meta). Turns on it fail with PersonalRouteNotYours.
 	ForeignPersonal bool
+	// MagpieNodeID is the computer Meta.BaseURL's Magpie runs on (TON-378; "" = unknown). The
+	// address is loopback there, so it is no use to a turn on another computer.
+	MagpieNodeID string
 }
 
 // RouteResolver resolves model route metadata (e.g. Magpie gateway URL or BYOK API baseURL/key).
@@ -146,6 +149,11 @@ type RelatedThreadsProvider func(ctx context.Context, thread protocol.Thread, li
 
 // GatewayRelayURLResolver resolves a server gateway relay URL when running Magpie on remote SSH/Docker targets.
 type GatewayRelayURLResolver func(ctx context.Context, targetKind protocol.TargetKind) string
+
+// MagpieLocator reports how a turn of userID on their device nodeID reaches Magpie (TON-378):
+// localURL when one answers on that device, viaServer when only another device of userID has one
+// (the server gateway relays to it). Neither: no Magpie for this turn.
+type MagpieLocator func(ctx context.Context, workspaceID, userID, nodeID string) (localURL string, viaServer bool)
 
 // PeerProxy forwards turn inspection and control calls for threads that are still draining
 // in an older hot-reloaded server process so restarts never interrupt active turns.

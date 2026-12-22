@@ -7,7 +7,8 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ChatRoomContext, type ChatRoom } from "../workstreams/chat-presentation";
 import { traceSteps } from "./chat-trace-steps";
-import { isRoutineCrewMessage } from "./crew-update-visibility";
+import { isRoutineCrewMessage, shownTexts } from "./crew-update-visibility";
+import { partitionTurnBlocks, splitTurnIntoSegments } from "./transcript-segments";
 import { TurnView } from "./turn-view";
 
 // TON-357 (owner, image-10): crew messages stay out of the captain chat. What the captain wrote, a
@@ -56,6 +57,7 @@ const proposal = wrote;
 const live = { status: "running" as const, completedAt: undefined };
 const file = { id: "a1", kind: "file" as const, name: "report.pdf", path: "/tmp/report.pdf" };
 
+const split = (blocks: ChatBlock[]) => splitTurnIntoSegments(partitionTurnBlocks(blocks), Date.parse("2026-12-22T01:00:00Z"), Date.parse("2026-12-22T01:00:20Z"));
 const EMPTY = 'data-quiet="true"';
 const LINE = 'data-slot="crew-update-row"';
 const ROW = 'data-slot="inbound-message"';
@@ -97,6 +99,102 @@ describe("crew messages stay out of the captain chat", () => {
   });
 });
 
+// Owner, image-14: three rows were left because the captain had written itself a note. The turns have
+// the block order of the stored ones (1ff3d57b, a6793a28, 91e3f530), with other words.
+describe("a turn the captain closed with [no-reply] draws nothing, also with working notes (TON-379)", () => {
+  const note = "Both fixes are on main. Resuming the two reviews first.";
+  const reply = () => ({ ...bash(""), toolName: "ton618_crew_reply", category: "other" }) as ChatBlock;
+  const STORED: Array<{ label: string; source: MessageSource; blocks: () => ChatBlock[] }> = [
+    { label: "finished: a tool, a note, tools", source: update("completed"), blocks: () => [bash("gh run list"), text(note), bash("ton threads list"), reply(), reply(), text("[no-reply]")] },
+    { label: "wrote: a note, tools, two more crew messages", source: wrote, blocks: () => [text(note), bash("ton drive ls"), reply(), crewSteer(), steer({ text: "[crew update]", source: update("completed") }), text("[no-reply]")] },
+    { label: "wrote: a note, tools", source: wrote, blocks: () => [text(note), bash("ton issues list"), reply(), text("[no-reply]")] },
+  ];
+  test.each(STORED)("$label", ({ source, blocks }) => {
+    const html = render(turnFrom(source), blocks());
+    expectNothing(html);
+    expect(html).not.toContain(note);
+    expect(html).not.toContain("View trace");
+  });
+
+  test("a turn that just stops after its tools, with no closing text", () => {
+    expectNothing(render(turnFrom(wrote), [text(note), bash("ton threads tell TH-7 x")]));
+  });
+
+  test("the captain's last word still shows, also with a thought or blank text after it", () => {
+    const thought = { ...base(), kind: "thinking", content: "hm" } as ChatBlock;
+    for (const end of [[], [thought], [text("  ")]]) {
+      const html = render(turnFrom(wrote), [bash("gh pr view"), text("PR 321 is up."), ...end]);
+      expect(count(html, ANSWER)).toBe(1);
+      expect(html).toContain("PR 321 is up.");
+      expect(html).not.toContain(LINE);
+    }
+  });
+
+  test("a plain text is a note whatever its length or place (review of #331, M2)", () => {
+    for (const size of [11, 279, 280, 900]) {
+      const words = "S".repeat(size);
+      for (const blocks of [
+        [text(words), bash("pwd")],
+        [text(words), text("[no-reply]")],
+        [text(words), bash("pwd"), text("[no-reply]")],
+        [text(words), bash("pwd"), crewSteer(), bash("ls"), text("[no-reply]")],
+        [text(words), text("[no-reply]"), crewSteer(), text("[no-reply]"), text("  ")],
+      ]) {
+        const html = render(turnFrom(wrote), blocks);
+        expectNothing(html);
+        expect(html).not.toContain(words);
+      }
+      expect(render(turnFrom(wrote), [bash("pwd"), text(words)])).toContain(words);
+    }
+  });
+
+  // Turn 851 (822341db): a warning for the owner, finished before more crew news came in.
+  test("[no-reply] answers only what came in last: a finished answer before it stays", () => {
+    for (const words of ["Found a bug that is live now.", `Found a bug that is live now. ${"word ".repeat(70)}`]) {
+      for (const end of [[text("[no-reply]")], [bash("ls"), text("[no-reply]")], [text("Note to self."), bash("ls")], [crewSteer(), text("[no-reply]")]]) {
+        const html = render(turnFrom(wrote), [bash("gh pr view"), bash("ls"), text(words), crewSteer(), ...end]);
+        expect(count(html, ANSWER)).toBe(1);
+        expect(html).toContain("Found a bug that is live now.");
+        for (const gone of [ROW, LINE, "Note to self.", "[no-reply]"]) expect(html).not.toContain(gone);
+      }
+    }
+  });
+
+  test("a person's message that crew news follows at once is still answered as a person's", () => {
+    const report = `The full story. ${"word ".repeat(70)}`;
+    const person = () => steer({ text: "what happened?", fromPerson: true });
+    const thinking = () => ({ ...base(), kind: "thinking", content: "hm" }) as ChatBlock;
+    for (const between of [[], [thinking()]]) {
+      expect(render(turnFrom(wrote), [bash("ls"), person(), ...between, crewSteer(), text(report), bash("pwd")])).toContain("The full story.");
+    }
+    expect(render(turnFrom(wrote), [bash("ls"), person(), text("All good."), crewSteer(), text(report), bash("pwd")])).not.toContain("The full story.");
+  });
+
+  test("the other way round: a note before the crew message goes, the closing answer shows", () => {
+    for (const note of ["Note to self.", `Note to self. ${"word ".repeat(70)}`]) {
+      const html = render(turnFrom(wrote), [text(note), bash("ls"), crewSteer(), text("CI is fixed.")]);
+      expect(count(html, ANSWER)).toBe(1);
+      expect(html).toContain("CI is fixed.");
+      expect(html).not.toContain("Note to self.");
+    }
+  });
+
+  test("a finished answer also shows under the row of a failed crew", () => {
+    const html = render(turnFrom(wrote), [text("Found a bug."), steer({ text: "[crew update]", source: update("failed") }), bash("ls"), text("Asked it to retry.")]);
+    expect(html).toContain(LINE);
+    expect(count(html, ANSWER)).toBe(2);
+    expect(html.indexOf("Asked it to retry.")).toBeGreaterThan(html.indexOf("Found a bug."));
+  });
+
+  test("the row of a failed crew has no bubble for a note under it, whatever the length", () => {
+    for (const size of [279, 280]) {
+      const html = render(turnFrom(update("failed")), [text("S".repeat(size)), bash("pwd")]);
+      expect(html).toContain(LINE);
+      expect(html).not.toContain(ANSWER);
+    }
+  });
+});
+
 describe("what keeps the crew row", () => {
   test.each(["failed", "plan_proposed", "question_requested", "approval_requested"])("a crew report that says %s", (status) => {
     expect(render(turnFrom(update("completed", status)), [text("[no-reply]")])).toContain(LINE);
@@ -117,10 +215,6 @@ describe("what keeps the crew row", () => {
     const question: ChatBlock = { ...base(), kind: "question", questionId: "q1", status: "answered", questions: [] } as unknown as ChatBlock;
     const approval: ChatBlock = { ...base(), kind: "approval", approvalId: "a1", toolName: "Bash", status: "denied" } as unknown as ChatBlock;
     for (const gate of [plan, question, approval]) expect(render(turnFrom(wrote), [gate, text("[no-reply]")])).toContain(ROW);
-  });
-
-  test("narration of a turn that then stayed silent keeps its line: no bubble leads to it", () => {
-    expect(render(turnFrom(wrote), [text("TH-7 forgot the migration, telling it."), bash("ton threads tell TH-7 x"), text("[no-reply]")])).toContain(LINE);
   });
 
   test("a message without a stored crew sender", () => {
@@ -184,10 +278,108 @@ describe("the captain's own words and files are never lost (review M2)", () => {
     expect(done).toContain("Finished.");
   });
 
-  test("a silent turn a person joined offers its trace when only the trace has the captain's words", () => {
-    const joined = [text("TH-7 forgot the migration."), bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")];
-    expect(render(turnFrom(wrote), joined)).toContain("View trace");
-    expect(render(turnFrom(wrote), [bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")])).not.toContain("View trace");
+  // Review of #331 (TH-2783, M1): the last word took the place of the file picked as the final text.
+  const thought = () => ({ ...base(), kind: "thinking", content: "hm" }) as ChatBlock;
+  const FILLERS = [{ label: "a blank text", filler: () => text("  ") }, { label: "a thought", filler: thought }];
+  const IMAGE = "Here: ![shot](/api/drive/cap-1/files/q4.csv.png)";
+
+  test.each(FILLERS)("a file or an image stays, in order, when $label follows the last word", ({ filler }) => {
+    for (const deliverable of [FILES, IMAGE]) {
+      const silent = render(turnFrom(wrote), [text(deliverable), bash("pwd"), text("[no-reply]"), filler()]);
+      expect(silent).toContain("q4.csv");
+      expect(silent).not.toContain(EMPTY);
+      const answered = render(turnFrom(wrote), [text(deliverable), bash("pwd"), text("Finished."), filler()]);
+      expect(answered.indexOf("q4.csv")).toBeGreaterThan(-1);
+      expect(answered.indexOf("Finished.")).toBeGreaterThan(answered.indexOf("q4.csv"));
+    }
+  });
+
+  test.each(FILLERS)("a long report that shows stays when a short last word and $label follow", ({ filler }) => {
+    const html = render(turnFrom(wrote), [text(`Long report. ${"word ".repeat(70)}`), bash("pwd"), text("Finished."), filler()]);
+    expect(html).toContain("Long report.");
+    expect(html.indexOf("Finished.")).toBeGreaterThan(html.indexOf("Long report."));
+  });
+
+  test("every kind of media shows before a tool that never reported its end", () => {
+    const stuck = () => ({ ...bash("pwd"), status: "running" }) as ChatBlock;
+    for (const [content, mark] of [[FILES, "q4.csv"], [IMAGE, "q4.csv.png"], ["Look:\n\n```chart\n{\"type\":\"kpi\"}\n```", "Look:"], ["Look:\n\n```mermaid\ngraph TD;A-->B\n```", "Look:"], ["Look:\n\n```svg\n<svg/>\n```", "Look:"]] as const) {
+      for (const end of [[], [text("[no-reply]")], [text("[no-reply]"), text(" ")], [thought()]]) {
+        expect(render(turnFrom(wrote), [text(content), stuck(), ...end])).toContain(mark);
+      }
+    }
+  });
+
+  test("every order of media, tool, thought, blank, short text, long text and [no-reply]", () => {
+    const PARTS = ["media", "tool", "thought", "blank", "short", "long", "silent"] as const;
+    type Part = (typeof PARTS)[number];
+    const orders = (n: number): Part[][] => (n === 0 ? [[]] : orders(n - 1).flatMap((o) => PARTS.map((p) => [...o, p])));
+    const wrong = [1, 2, 3, 4].flatMap(orders).flatMap((order) => {
+      const blocks = order.map((part, i): ChatBlock => {
+        if (part === "tool") return bash("pwd");
+        if (part === "thought") return thought();
+        if (part === "blank") return text("  ");
+        if (part === "silent") return text("[no-reply]");
+        if (part === "long") return text(`LONG_${i} ${"word ".repeat(70)}`);
+        return text(part === "media" ? `MEDIA_${i}\n\n\`\`\`files\nreports/f${i}.csv\n\`\`\`` : `SHORT_${i}`);
+      });
+      const html = render(turnFrom(wrote), blocks);
+      const last = order.findLastIndex((p) => p !== "thought" && p !== "blank");
+      const word = order[last] === "short" || order[last] === "long" ? [`${order[last]!.toUpperCase()}_${last}`] : [];
+      const due = [...order.flatMap((p, i) => (p === "media" ? [`MEDIA_${i}`, `f${i}.csv`] : [])), ...word];
+      const at = due.map((d) => html.indexOf(d));
+      const inOrder = at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!));
+      const quiet = due.length > 0 || html.includes(EMPTY);
+      // Every plain text that isn't on screen is in the trace, and none that is.
+      const shown = shownTexts(split(blocks), () => true);
+      const plain = order.flatMap((p, i) => (p === "short" || p === "long" ? [{ mark: `${p.toUpperCase()}_${i}`, block: blocks[i]! }] : []));
+      const listed = traceSteps(blocks, shown);
+      const once = plain.every(({ mark, block }) => html.includes(mark) !== listed.includes(block)) && (word.length > 0 || order[last] === "media" || plain.every(({ mark }) => !html.includes(mark)));
+      const clean = !["[no-reply]", LINE, ROW, "View trace"].some((x) => html.includes(x));
+      return inOrder && quiet && once && clean ? [] : [order.join(" ")];
+    });
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  test("every order of up to two parts on both sides of a crew message is decided side by side", () => {
+    const PARTS = ["media", "tool", "thought", "blank", "short", "long", "silent"] as const;
+    type Part = (typeof PARTS)[number];
+    const sides: Part[][] = PARTS.flatMap((a) => [[a], ...PARTS.map((b) => [a, b])]);
+    const build = (order: Part[], from: number) => order.map((part, i): ChatBlock => {
+      if (part === "tool") return bash("pwd");
+      if (part === "thought") return thought();
+      if (part === "blank") return text("  ");
+      if (part === "silent") return text("[no-reply]");
+      if (part === "media") return text(`MEDIA_${from + i}\n\n\`\`\`files\nreports/f${from + i}.csv\n\`\`\``);
+      return text(`${part.toUpperCase()}_${from + i}${part === "long" ? ` ${"word ".repeat(70)}` : ""}`);
+    });
+    const marks = (order: Part[], from: number) => {
+      const last = order.findLastIndex((p) => p !== "thought" && p !== "blank");
+      const mark = (i: number) => `${order[i]!.toUpperCase()}_${from + i}`;
+      const plain = order.flatMap((p, i) => (p === "short" || p === "long" ? [i] : []));
+      const answered = ["short", "long", "media"].includes(order[last]!);
+      return { due: order.flatMap((p, i) => (p === "media" || (i === last && plain.includes(i)) ? [mark(i)] : [])), gone: answered ? [] : plain.map(mark) };
+    };
+    const wrong = sides.flatMap((before) => sides.flatMap((after) => {
+      const html = render(turnFrom(wrote), [...build(before, 0), crewSteer(), ...build(after, 5)]);
+      const [a, b] = [marks(before, 0), marks(after, 5)];
+      const at = [...a.due, ...b.due].map((m) => html.indexOf(m));
+      const ok = at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!)) && ![...a.gone, ...b.gone, ROW, LINE, "[no-reply]"].some((x) => html.includes(x)) && html.includes(EMPTY) === (at.length === 0);
+      return ok ? [] : [`${before.join(" ")} | ${after.join(" ")}`];
+    }));
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  test("words before a subagent launch are a note, not the last word; a card after them takes nothing away", () => {
+    const task = { ...base(), kind: "task", task: { taskId: "k1", kind: "subagent", title: "Check", status: "completed", startedAt: at, completedAt: at } } as ChatBlock;
+    expect(render(turnFrom(wrote), [bash("ls"), { ...text("Launching a check."), seq: task.seq - 1 }, task])).not.toContain("Launching a check.");
+    const card = { ...bash(""), toolName: "ton618_action_card", toolKind: "action_card" } as ChatBlock;
+    expect(render(turnFrom(wrote), [bash("ls"), text("Please decide on this."), thought(), card])).toContain("Please decide on this.");
+  });
+
+  test("a person's message in a silent turn stays, with nothing of the turn around it", () => {
+    const html = render(turnFrom(wrote), [text("TH-7 forgot the migration."), bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")]);
+    expect(html).toContain("stop");
+    for (const gone of ["View trace", "TH-7", LINE, ROW]) expect(html).not.toContain(gone);
   });
 });
 
@@ -244,7 +436,7 @@ test("the trace of a bubble holds the captain's words between its steps", () => 
   expect(steps.map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["Checking CI first.", "tool_call", "tool_call"]);
 });
 
-describe("no order of words, tools and [no-reply] loses the captain's words (review M2)", () => {
+describe("no order of words, tools and [no-reply] loses what the captain wrote for the chat (review M2, TON-379)", () => {
   type Part = "note" | "tool" | "silent" | "thought";
   const PARTS: Part[] = ["note", "tool", "silent", "thought"];
   const orders = (length: number): Part[][] => (length === 0 ? [[]] : orders(length - 1).flatMap((o) => PARTS.map((p) => [...o, p])));
@@ -255,21 +447,20 @@ describe("no order of words, tools and [no-reply] loses the captain's words (rev
       if (part === "thought") return { ...base(), kind: "thinking", content: "hm" } as ChatBlock;
       return text("[no-reply]");
     });
-  /** Notes that are neither on screen nor in a trace something on screen opens. */
+  /**
+   * Notes that went missing. With a bubble on screen, every note is in it or in the trace it opens. With
+   * none, the captain had nothing for the owner: only a note that is its last word would be missing.
+   */
   const lost = (blocks: ChatBlock[]): string[] => {
     const html = render(turnFrom(wrote), blocks);
-    const opens = [LINE, ANSWER, "View trace"].some((entry) => html.includes(entry));
-    const listed = traceSteps(blocks).flatMap((b) => (b.kind === "text" ? [b.content] : []));
-    expect(html).not.toContain("[no-reply]");
+    const listed = traceSteps(blocks, shownTexts(split(blocks), (s) => !s)).flatMap((b) => (b.kind === "text" ? [b.content] : []));
+    for (const gone of ["[no-reply]", LINE, ROW]) expect(html).not.toContain(gone);
     expect(listed.filter((t) => t.includes("no-reply"))).toEqual([]);
-    return blocks.flatMap((b) => (b.kind === "text" && b.content.startsWith("NOTE_") && !html.includes(b.content) && !(opens && listed.includes(b.content)) ? [b.content] : []));
+    const notes = blocks.flatMap((b) => (b.kind === "text" && b.content.startsWith("NOTE_") ? [b.content] : []));
+    const said = blocks.filter((b) => b.kind !== "thinking").at(-1);
+    const due = html.includes(ANSWER) ? notes.filter((n) => !listed.includes(n)) : notes.filter((n) => said?.kind === "text" && said.content === n);
+    return due.filter((n) => !html.includes(n));
   };
-
-  test("the reported order: TEXT1, pwd, LAST_NOTE, [no-reply]", () => {
-    const blocks = [text("TEXT1"), bash("pwd"), text("LAST_NOTE"), text("[no-reply]")];
-    expect(render(turnFrom(wrote), blocks)).toContain(LINE);
-    expect(traceSteps(blocks).map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["TEXT1", "tool_call", "LAST_NOTE"]);
-  });
 
   test("every order of up to five parts", () => {
     const failures = [1, 2, 3, 4, 5].flatMap(orders).filter((order) => lost(build(order)).length > 0);
@@ -283,6 +474,9 @@ describe("no order of words, tools and [no-reply] loses the captain's words (rev
   }, 60_000);
 
   test("what a bubble already shows is not repeated in its trace", () => {
+    // Review of #331, L1: a thought after the answer.
+    const answered = [text("Looking."), bash("pwd"), text("REPLYFINAL"), { ...base(), kind: "thinking", content: "hm" } as ChatBlock];
+    expect(traceSteps(answered, shownTexts(split(answered), () => true)).map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["Looking.", "tool_call"]);
     expect(traceSteps([bash("ls"), text("Shipped.")]).map((b) => b.kind)).toEqual(["tool_call"]);
     expect(traceSteps([text("One."), text("Two.")])).toEqual([]);
   });

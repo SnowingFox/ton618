@@ -136,19 +136,36 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
       }
     });
 
-    test(`${width}px: the row a silent turn keeps opens onto what the captain said (review M2)`, async () => {
+    test(`${width}px: image-14: silent turns that hold working notes take no room at all (TON-379)`, async () => {
       const page = await mountChat(browser, { script, css, width, height: h });
       try {
-        const blocks = [text("cw", 1, "TH-7 forgot the down migration."), shell("cw", 2, "pwd"), text("cw", 3, "Told it to add one."), text("cw", 4, "[no-reply]")];
-        await page.evaluate(([t, b]) => window.fixture.hydrate([t], b), [fromCrew("cw"), blocks]);
-        await page.getByRole("button", { name: "Show what the captain did" }).click();
-        await page.getByText(/View steps/).click();
-        const dialog = page.getByRole("dialog");
-        await dialog.getByText("TH-7 forgot the down migration.").waitFor();
-        const listed = await dialog.innerText();
-        expect(listed).toContain("pwd");
-        expect(listed).toContain("Told it to add one.");
-        expect(listed).not.toContain("no-reply");
+        const note = (id, n) => [text(id, n, `Note of ${id}.`), shell(id, n + 1, "ton threads list"), text(id, n + 2, "[no-reply]")];
+        const quiet = ["n1", "n2", "n3", "short", "long", "alone"];
+        const turns = [turn("own", "How is it going?"), ...quiet.map((id) => fromCrew(id)), fromCrew("said"), fromCrew("file"), fromCrew("warned")];
+        await page.evaluate(([t, b]) => window.fixture.hydrate(t, b), [turns, [text("own", 1, "All good."), ...note("n1", 10), ...note("n2", 20), ...note("n3", 30),
+          // Review of #331: length and place don't make a note a message (M2), files always show (M1).
+          text("short", 40, `Note of ${"S".repeat(271)}`), shell("short", 41, "pwd"), text("long", 50, `Note of ${"S".repeat(272)}`), shell("long", 51, "pwd"),
+          text("alone", 60, "Note of alone."), text("alone", 61, "[no-reply]"),
+          shell("said", 70, "pwd"), text("said", 71, "REPLYFINAL"), { ...text("said", 72, "hm"), kind: "thinking" },
+          text("file", 80, "The export:\n\n```files\nreports/q4.csv\n```"), shell("file", 81, "pwd"), text("file", 82, "[no-reply]"), text("file", 83, "  "),
+          // Turn 851: a finished answer before more crew news, then [no-reply].
+          text("warned", 90, "Note of warned."), shell("warned", 91, "gh pr view"), text("warned", 92, "Found a bug that is live now."),
+          { id: "st-warned", kind: "steer", steerId: "sw", turnId: "warned", seq: 93, text: '[message from TH-7 "Fix migrations"]\nCI is red.', source: crew, createdAt: iso(1000) },
+          text("warned", 94, "Note of the second part."), shell("warned", 95, "pwd"), text("warned", 96, "[no-reply]")]]);
+        await page.getByText("All good.").waitFor();
+        for (const id of quiet) expect(await page.locator(`[data-transcript-turn="${id}"]`).evaluate((el) => el.offsetHeight)).toBe(0);
+        expect(await page.locator('[data-slot="transcript-turns"]').innerText()).not.toMatch(/TH-7|Note of|View|wrote/);
+        await page.getByText("q4.csv").first().waitFor();
+        await page.getByText("Found a bug that is live now.").waitFor();
+        expect(await page.locator('[data-transcript-turn="warned"] [data-slot="chat-answer"]').count()).toBe(1);
+        if (width > 640) {
+          // The trace doesn't repeat the answer in the bubble (L1).
+          await page.locator('[data-transcript-turn="said"] [data-slot="chat-answer"]').hover();
+          await page.locator('[data-transcript-turn="said"] [aria-label="More message actions"]').click();
+          await page.getByText("View trace").click();
+          await page.getByRole("dialog").getByText("pwd").first().waitFor();
+          expect(await page.getByRole("dialog").innerText()).not.toContain("REPLYFINAL");
+        }
       } finally {
         await page.close();
       }
@@ -195,7 +212,8 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
         const silent = i > 6;
         return {
           turn: silent ? fromCrew(id, { turnIndex: i }) : turn(id, `Question ${i}`, { turnIndex: i }),
-          blocks: silent ? [shell(id, i * 10, "ton threads peek TH-7"), text(id, i * 10 + 1, "[no-reply]")] : [text(id, i * 10, `Answer ${i}. ${"word ".repeat(300)}`)],
+          // Every other one holds a working note (TON-379).
+          blocks: silent ? [...(i % 2 ? [text(id, i * 10, `Note ${i}.`)] : []), shell(id, i * 10 + 1, "ton threads peek TH-7"), text(id, i * 10 + 2, "[no-reply]")] : [text(id, i * 10, `Answer ${i}. ${"word ".repeat(300)}`)],
         };
       };
       const range = (from, to) => Array.from({ length: Math.max(0, to - from + 1) }, (_, k) => at(from + k));

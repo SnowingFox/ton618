@@ -19,6 +19,9 @@ type QuotaStore interface {
 
 // AggregatedDiscovery is the unified output of running all registered Sources in parallel.
 type AggregatedDiscovery struct {
+	// NodeID is the computer discovery ran on ("" = the server side only). A discovered Magpie
+	// address is a loopback address of that computer.
+	NodeID    string
 	Providers []protocol.DiscoveredProvider
 	Models    []protocol.ModelCatalogEntry
 	Quotas    []protocol.QuotaStatus
@@ -100,6 +103,13 @@ func (a *Aggregator) DiscoverServerSide(ctx context.Context, targetID string, di
 	return sub.DiscoverAllFiltered(ctx, nil, targetID, disabled)
 }
 
+func discoveryNodeID(rt node.NodeRuntime) string {
+	if rt == nil {
+		return ""
+	}
+	return rt.Info().ID
+}
+
 // DiscoverAll runs every registered Source concurrently, deduplicates models by route,
 // merges live quota windows, and persists quota snapshots when a QuotaStore is attached.
 func (a *Aggregator) DiscoverAll(ctx context.Context, rt node.NodeRuntime, targetID string) *AggregatedDiscovery {
@@ -158,6 +168,7 @@ func (a *Aggregator) DiscoverAllFiltered(ctx context.Context, rt node.NodeRuntim
 	wg.Wait()
 
 	agg := &AggregatedDiscovery{
+		NodeID:    discoveryNodeID(rt),
 		Providers: make([]protocol.DiscoveredProvider, 0, len(a.sources)),
 		Models:    make([]protocol.ModelCatalogEntry, 0),
 		Quotas:    make([]protocol.QuotaStatus, 0),

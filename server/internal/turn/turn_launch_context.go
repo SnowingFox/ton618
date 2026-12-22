@@ -108,6 +108,17 @@ func (c *Coordinator) resolveLaunchRoute(
 	viaGateway := remoteTarget(tgtCfg) || routeInfo.RouteKind == protocol.RouteKindOfficial ||
 		(actingUserID != ownerUserID && ownerUserID != "" &&
 			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	// The owner's own turn on a second computer of theirs, with Magpie on another one (TON-378).
+	magpieElsewhere := false
+	if !viaGateway {
+		var rerr *RouteError
+		if magpieElsewhere, rerr = c.placeMagpie(ctx, thread.WorkspaceID, actingUserID, tgtCfg, &routeInfo); rerr != nil {
+			res.addSpan("route.magpie", time.Now(), rerr, map[string]any{"code": rerr.Code, "nodeId": tgtCfg.NodeID})
+			c.failLaunch(l, rerr.Code, rerr)
+			return launchRouteContext{}, false
+		}
+		viaGateway = magpieElsewhere
+	}
 	// Brain/hands: a cloud machine never holds provider credentials. Magpie/BYOK/official
 	// routes are proxied by the server gateway, authenticated with a turn-scoped token. The
 	// official gateway needs that token on every target (it is the turn's credential).
@@ -137,6 +148,12 @@ func (c *Coordinator) resolveLaunchRoute(
 		// Fail closed: without a gateway token the key would land on another member's computer.
 		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through ton618 for this thread. Pick another model, or try again."}
 		res.addSpan("route.gateway", time.Now(), rerr, map[string]any{"routeId": routeInfo.Meta.RouteID})
+		c.failLaunch(l, rerr.Code, rerr)
+		return launchRouteContext{}, false
+	}
+	if magpieElsewhere && !usedPlatformRelay {
+		// Without a turn token the only address left is another computer's loopback.
+		rerr := MagpieUnavailable(thread.ModelKey)
 		c.failLaunch(l, rerr.Code, rerr)
 		return launchRouteContext{}, false
 	}
