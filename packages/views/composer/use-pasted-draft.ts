@@ -5,14 +5,13 @@ import {
   cardsBehind,
   draftAt,
   isIncomplete,
-  lostOnReload,
   mapTyped,
   pasteInDraft,
   pastedAsText,
   removePasted,
   typeInDraft,
   useComposerStore,
-  useUnsavedDrafts,
+  useDraftSaving,
   type Draft,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
@@ -31,13 +30,13 @@ export function usePastedDraft(
   const text = useComposerStore((s) => (draftKey && s.draftsByThread[draftKey]) || "");
   const pasted = useComposerStore((s) => (draftKey && s.pastedByThread[draftKey]) || NO_PASTED);
   const draft = React.useMemo<Draft>(() => ({ text, pasted }), [text, pasted]);
-  const lost = useComposerStore((s) => (draftKey ? lostOnReload(s, draftKey).join() : ""));
+  const lost = useDraftSaving((s) => pasted.filter((part) => s.lost.has(part.id)).map((part) => part.id).join());
   const { typed, cards } = React.useMemo(() => {
     const box = boxOf(draft);
     const ids = lost.split(",");
     return { ...box, cards: box.cards.map((card) => ({ ...card, lostOnReload: ids.includes(card.id) })) };
   }, [draft, lost]);
-  const unsaved = useUnsavedDrafts((s) => Boolean(draftKey) && s.keys.has(draftKey!));
+  const unsaved = useDraftSaving((s) => text !== "" && s.refused.has(draftKey!));
 
   const edit = React.useCallback(
     (change: (draft: Draft) => Draft) => {

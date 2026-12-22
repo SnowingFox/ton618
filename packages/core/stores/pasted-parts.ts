@@ -235,23 +235,20 @@ export function putInFront(restored: Draft, current: Draft): Draft {
 }
 
 /**
- * The pasted texts that are not stored. Typed text is always kept, whatever its size. Pasted texts are
- * kept as long as all of it fits into `limit` characters, those of the last drafts first.
+ * Drafts as they are stored. Typed text is always kept, whatever its size, and so is a pasted text that is
+ * `stored` already (by id). A new one is kept if all of it fits into `limit` characters, those of the last
+ * drafts first; words that say how much is missing stand for any other.
  */
-export function notStorable(drafts: readonly Draft[], limit: number): ReadonlySet<PastedPart> {
-  const pastedChars = (d: Draft) => d.pasted.reduce((sum, part) => sum + part.length, 0);
-  let left = drafts.reduce((room, d) => room - d.text.length + pastedChars(d), limit);
-  const out = new Set<PastedPart>();
-  for (const part of [...drafts].reverse().flatMap((draft) => draft.pasted)) {
-    if (part.lost || part.length <= left) left -= part.length;
-    else out.add(part);
+export function storable(drafts: readonly Draft[], limit: number, stored: ReadonlySet<string> = new Set()): Draft[] {
+  const parts = drafts.flatMap((draft) => [...draft.pasted].reverse()).reverse();
+  const isNew = (part: PastedPart) => !part.lost && !stored.has(part.id);
+  const chars = (list: readonly { length: number }[]) => list.reduce((sum, { length }) => sum + length, 0);
+  let left = limit - chars(drafts.map((draft) => draft.text)) + chars(parts.filter(isNew));
+  const missing = new Set<PastedPart>();
+  for (const part of parts.filter(isNew)) {
+    if (part.length <= left) left -= part.length;
+    else missing.add(part);
   }
-  return out;
-}
-
-/** Drafts as they are stored: words that say how much is missing stand for a text that is not. */
-export function storable(drafts: readonly Draft[], limit: number): Draft[] {
-  const missing = notStorable(drafts, limit);
   return drafts.map((draft) => {
     if (!draft.pasted.some((part) => missing.has(part))) return draft;
     const { typed, cards } = boxOf(draft);

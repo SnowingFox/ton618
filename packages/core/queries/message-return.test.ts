@@ -45,13 +45,13 @@ describe("drafts and messages with pasted text (TON-220)", () => {
     assert.match(draft("t2").text, /^Big\[A pasted text of 1,100,000 characters was not kept\]$/);
   });
 
-  it("when room runs out, the draft written last keeps its pasted text", () => {
+  it("when room runs out, what is stored stays, and only the new pasted text is missing", () => {
     write("home", "", "o".repeat(10));
     write("t1", "old", "x".repeat(600_000));
     useComposerStore.getState().setDraft("home", "");
     write("home", "new", "y".repeat(600_000));
     reload();
-    assert.deepEqual([isIncomplete(draft("home").pasted), isIncomplete(draft("t1").pasted)], [false, true]);
+    assert.deepEqual([isIncomplete(draft("home").pasted), isIncomplete(draft("t1").pasted)], [true, false]);
   });
 
   it("a cleared or replaced draft leaves no marks behind", () => {

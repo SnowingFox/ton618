@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
-import { personStorage, registerPersonStore } from "../platform/person-storage";
+import { persist } from "zustand/middleware";
+import { registerPersonStore } from "../platform/person-storage";
 import type { EffortLevel, HarnessId } from "../protocol/blocks";
 import type { FavoriteModelSlot } from "../protocol/models";
 import type { ModelGroupingMode, UserPreferences } from "../protocol/providers";
@@ -11,15 +11,12 @@ import {
   type TurnAttachment,
   type TurnReplyRef,
 } from "../protocol/targets";
-import { saveDrafts } from "./draft-saving";
+import { createDraftStorage } from "./draft-saving";
 import {
-  MAX_STORED_DRAFT_CHARS,
   NO_PASTED,
   joinMessages,
   movePasted,
-  notStorable,
   putInFront,
-  storable,
   type Draft,
   type PastedPart,
 } from "./pasted-parts";
@@ -168,34 +165,10 @@ function withDraft(state: Drafts, key: string, { text, pasted }: Draft): Drafts 
   const pastedByThread = { ...state.pastedByThread };
   if (pasted.length > 0) pastedByThread[key] = pasted;
   else delete pastedByThread[key];
-  // The draft written last goes last: its pasted text is the first to be kept.
+  // The draft written last goes last: of the new pasted texts, its are the first to be kept.
   const { [key]: _before, ...others } = state.draftsByThread;
   return { draftsByThread: { ...others, [key]: text }, pastedByThread };
 }
-
-/** The cards of a draft that a reload does not find: together with all other drafts they are too large. */
-export function lostOnReload(state: Drafts, threadId: string): string[] {
-  const { pasted } = draftAt(state, threadId);
-  if (pasted.length === 0) return [];
-  const drafts = Object.keys(state.draftsByThread).map((key) => draftAt(state, key));
-  const missing = notStorable(drafts, MAX_STORED_DRAFT_CHARS);
-  return pasted.filter((part) => missing.has(part)).map((part) => part.id);
-}
-
-/** The drafts as a reload finds them. */
-export function storedDrafts(state: Drafts): Drafts {
-  const keys = Object.keys(state.draftsByThread);
-  const drafts = storable(keys.map((key) => draftAt(state, key)), MAX_STORED_DRAFT_CHARS);
-  return keys.reduce<Drafts>((out, key, i) => withDraft(out, key, drafts[i]!), {
-    draftsByThread: {},
-    pastedByThread: {},
-  });
-}
-
-const composerStorage: PersistStorage<SavedComposer> = {
-  ...createJSONStorage<SavedComposer>(() => personStorage)!,
-  setItem: saveDrafts,
-};
 
 export const useComposerStore = create<ComposerStore>()(
   persist(
@@ -422,7 +395,7 @@ export const useComposerStore = create<ComposerStore>()(
         }
         return state;
       },
-      storage: composerStorage,
+      storage: createDraftStorage<SavedComposer>(),
       merge: (persisted, current) => {
         const saved = { draftsByThread: {}, pastedByThread: {}, ...(persisted as Partial<ComposerState> | undefined) };
         // Typed while the server could not say yet who this is (it was away): behind the saved draft, as typed.
@@ -434,7 +407,8 @@ export const useComposerStore = create<ComposerStore>()(
         return { ...current, ...saved, draftsByThread: drafts.draftsByThread, pastedByThread: drafts.pastedByThread };
       },
       partialize: (state) => ({
-        ...storedDrafts(state),
+        draftsByThread: state.draftsByThread,
+        pastedByThread: state.pastedByThread,
         harness: state.harness,
         modelKey: state.modelKey,
         routeId: state.routeId,

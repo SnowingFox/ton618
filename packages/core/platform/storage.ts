@@ -60,15 +60,13 @@ export function createBrowserStorage(prefix = ""): StorageAdapter {
     setItem(key: string, value: string): boolean {
       const k = prefixed(key);
       fallback.set(k, value);
-      const ls = getLocalStorage();
-      if (ls) {
-        try {
-          ls.setItem(k, value);
-        } catch {
-          return false; // quota or security error; this tab still has it in memory
-        }
+      try {
+        const ls = getLocalStorage();
+        ls?.setItem(k, value);
+        return ls !== null;
+      } catch {
+        return false; // quota or security error; this tab still has it in memory
       }
-      return true;
     },
 
     removeItem(key: string): void {

@@ -218,6 +218,62 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(await notice(a).count()).toBe(0);
   }), 25_000);
 
+  test("a refused draft takes nothing away from the saved draft of another thread", onPage(async (t) => {
+    const saved = () => t.page.evaluate(() => {
+      const { draftsByThread } = JSON.parse(localStorage.getItem("ton618.person:u-1:ton618.composer")).state;
+      return ["th-1", "th-2"].map((id) => draftsByThread[id]?.length);
+    });
+    await t.box.fill("first");
+    await t.paste(t.box, "a".repeat(500_000));
+    await until(async () => (await t.chips.count()) === 1);
+    expect(await saved()).toEqual([500_005, undefined]);
+    await t.show({ threadId: "th-2" });
+    await t.box.fill("second");
+    await t.page.evaluate(() => {
+      try {
+        for (let n = 0; ; n += 1) localStorage.setItem(`other-${n}`, "x".repeat(50_000));
+      } catch {
+        // full
+      }
+    });
+    // Over the common limit: the new card says so, and only it is missing.
+    await t.paste(t.box, "b".repeat(800_000));
+    await until(async () => (await t.chips.count()) === 1);
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n781 KB · Lost on reload"]);
+    expect((await saved())[0]).toBe(500_005);
+    // Within it, but the browser has no room.
+    await t.chips.getByRole("button", { name: /^Remove/ }).click();
+    await t.paste(t.box, "b".repeat(300_000));
+    await t.page.getByText("This draft can't be saved in this browser").waitFor();
+    expect(await saved()).toEqual([500_005, undefined]);
+    // The other thread's card does not say that it would be lost.
+    await t.show({ threadId: "th-1" });
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n488 KB"]);
+  }), 25_000);
+
+  test("a browser that blocks its storage: the composer says that nothing is saved", onPage(async (t) => {
+    const notice = t.page.getByText("This draft can't be saved in this browser");
+    await t.page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        configurable: true,
+        get: () => { throw new DOMException("blocked", "SecurityError"); },
+      });
+    });
+    await t.reload();
+    expect(await notice.count()).toBe(0);
+    await t.box.fill("Why does this fail?");
+    await t.paste(t.box, P);
+    await notice.waitFor();
+    await t.send();
+    await until(() => t.posts.turns.length === 1);
+    expect(t.posts.turns[0].message).toBe(`Why does this fail?\n\n${P}`);
+    // Nothing is written, so there is nothing to say.
+    await t.box.fill("x");
+    await notice.waitFor();
+    await t.box.fill("");
+    await notice.waitFor({ state: "detached" });
+  }), 25_000);
+
   test("the new-thread palette takes a paste, and keeps what is written while it starts", onPage(async (t) => {
     const palette = t.page.locator('[data-slot="new-thread-palette"]');
     const input = palette.locator("textarea");

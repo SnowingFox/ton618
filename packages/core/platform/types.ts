@@ -6,7 +6,7 @@ import type { ThreadDetail } from "../protocol/targets";
 
 export interface StorageAdapter {
   getItem(key: string): string | null;
-  /** False: the browser refused to save it (its storage is full or blocked). */
+  /** False: the browser did not save it (its storage is full, blocked or switched off). */
   setItem(key: string, value: string): boolean;
   removeItem(key: string): void;
   keys(): string[];
