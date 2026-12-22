@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import {
+  isQueuedSendResponse,
   isSteeredTurnResponse,
   type AnswerQuestionInput,
   type DecidePlanInput,
@@ -16,6 +17,8 @@ import {
   type SendTurnResult,
   type Ton618ApiClient,
 } from "../api/client";
+import { noteOwnTurn } from "../ads/own-turns";
+import { signedInUserId } from "./signed-in-user";
 import {
   confirmLocalSteer,
   convertLocalSendToSteer,
@@ -80,10 +83,12 @@ export function useSendTurn() {
       optimisticId?: string;
       /** Client only: the person's exact draft, restored verbatim if a plan is refused (v4 H2). */
       composerText?: string;
-    }
+    },
+    { senderId: string | undefined }
   >({
+    onMutate: () => ({ senderId: signedInUserId(queryClient) }),
     mutationFn: ({ threadId, input }) => api.sendTurn(threadId, input),
-    onSuccess: (res, { threadId, input, localSendId }) => {
+    onSuccess: (res, { threadId, input, localSendId }, { senderId }) => {
       // A steer reply converts the send, keeping its submission time (the view, if still mounted,
       // links the same steer again: idempotent); anything else ends it.
       if (localSendId && isSteeredTurnResponse(res)) {
@@ -91,6 +96,7 @@ export function useSendTurn() {
       } else if (localSendId) {
         settleParkedSend(localSendId);
       }
+      if (!isSteeredTurnResponse(res) && !isQueuedSendResponse(res)) noteOwnTurn(res.id, senderId);
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
       });

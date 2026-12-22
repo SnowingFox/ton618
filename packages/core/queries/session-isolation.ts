@@ -1,4 +1,5 @@
 import type { Query, QueryClient } from "@tanstack/react-query";
+import { forgetAllOwnTurns } from "../ads/own-turns";
 import type { WorkspaceWSClient } from "../api/ws-client";
 import { getCoreStorageAdapter } from "../platform/storage";
 import type { AuthMe } from "../protocol/auth";
@@ -78,6 +79,7 @@ export function isWorkspaceScopedQuery(query: Pick<Query, "queryKey">): boolean 
 }
 
 function resetPersistedAuthStores(clearWorkspaceStorage: boolean): void {
+  forgetAllOwnTurns();
   clearThreadSnapshots();
   useThreadStreamStore.getState().reset();
   useComposerStore.getState().reset();

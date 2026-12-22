@@ -10,6 +10,7 @@ import type {
   ThreadDetail,
 } from "../protocol/targets";
 import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
+import { detailWithThread } from "./only-viewer-cache";
 import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { refreshThreadFolders } from "./thread-folder-refresh";
@@ -86,13 +87,7 @@ export function applyWorkspaceEventToQueryClient(
           queryKeys.threads.detail(event.threadId),
           (prev) => {
             if (!prev) return prev;
-            return {
-              ...prev,
-              thread: {
-                ...prev.thread,
-                ...patch,
-              },
-            };
+            return detailWithThread(prev, { ...prev.thread, ...patch });
           },
         );
         queryClient.setQueriesData<Thread[]>(
