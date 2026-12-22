@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  useThreadFolder,
   useBotPRs,
   useCaptainCrew,
   useCaptainCrewUsage,
@@ -193,8 +194,6 @@ export function useThreadDerived({
     project?.cwd && (!project.targetId || !thread?.targetId || project.targetId === thread.targetId)
       ? project.cwd
       : undefined;
-  const effectiveCwd =
-    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd;
 
   // The Files views browse the project's checkout: on a cloud machine shared across projects
   // that is `/workspace/<project>`, never a local path from another target or the bare root.
@@ -205,6 +204,11 @@ export function useThreadDerived({
 
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
   const targetReachable = !target?.machineId || target.status === "online";
+  const effectiveCwd = useThreadFolder(
+    thread,
+    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd,
+    targetReachable && target?.kind !== "cloud",
+  );
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
     enabled: Boolean(thread?.targetId && effectiveCwd) && targetReachable,
   });

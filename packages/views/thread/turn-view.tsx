@@ -106,7 +106,7 @@ export interface TurnViewProps {
    */
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   /** The rendered turn right above (chat rhythm: who spoke last, TON-335). */
   prevTurnId?: string;
 }

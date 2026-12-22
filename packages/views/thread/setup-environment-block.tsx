@@ -24,7 +24,7 @@ import { AddMachineFix } from "./add-machine-fix";
 import { useThreadReadOnly } from "./thread-read-only";
 import { openModelPicker } from "../model-picker/model-picker";
 
-type SetupThread = Pick<Thread, "id" | "projectId" | "title">;
+type SetupThread = Pick<Thread, "id" | "projectId" | "targetId" | "title">;
 
 export interface SetupEnvironmentLineProps {
   view: SetupEnvironmentView;

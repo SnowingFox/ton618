@@ -196,24 +196,22 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		return nil, "", harness.TurnRequest{}, nil
 	}
 
-	effectiveCwd := strings.TrimSpace(thread.WorktreePath)
-	if effectiveCwd == "" {
-		effectiveCwd = strings.TrimSpace(thread.Cwd)
-	}
+	effectiveCwd := namedFolder(thread)
 	if owner.ID != "" && owner.ID != thread.ID {
 		// For a cloud side thread, prefer the parent's live sandbox worktree/cwd so stale side
 		// paths never shadow a parent worktree created or updated since the side thread opened.
-		if parentCwd := firstNonEmptyStr(strings.TrimSpace(owner.WorktreePath), strings.TrimSpace(owner.Cwd)); parentCwd != "" {
-			effectiveCwd = parentCwd
-		}
+		effectiveCwd = firstNonEmptyStr(namedFolder(owner), effectiveCwd)
 	}
-	if thread.ProjectID != "" && !cloud && !c.runsInOwnFolder(ctx, thread) {
-		// The folder its turns use, or none at all: never the device's default folder (TON-367).
-		folder, ferr := c.auxProjectFolder(ctx, thread, execTarget, tgtCfg, effectiveCwd)
+	if !cloud {
+		// The folder its turns use, or none at all (TON-367).
+		folder, ferr := c.CheckedThreadFolder(ctx, thread, tgtCfg, execTarget)
 		if ferr != nil {
 			return nil, "", harness.TurnRequest{}, ferr
 		}
-		effectiveCwd = folder
+		if folder.CloneFirst {
+			return nil, "", harness.TurnRequest{}, folderError(protocol.CheckoutFixRetry, "This thread's project isn't cloned on %s yet: send a message first", deviceName(tgtCfg))
+		}
+		effectiveCwd = folder.Cwd
 	}
 	if effectiveCwd == "" {
 		effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)

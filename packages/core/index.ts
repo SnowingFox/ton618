@@ -8,5 +8,6 @@ export * from "./queries/memory-keys";
 export * from "./queries/previews";
 export * from "./queries/preview-keys";
 export * from "./queries/reactions";
+export * from "./queries/thread-folder";
 export * from "./stores";
 export * from "./devtool";

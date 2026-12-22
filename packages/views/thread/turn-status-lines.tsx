@@ -15,7 +15,7 @@ export interface TurnPreStreamStatusProps {
   machineStatus?: TurnRecord["machineStatus"];
   sandboxStatus?: TurnRecord["sandboxStatus"];
   setupView?: SetupEnvironmentView | null;
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   setupRunning: boolean;
   setupFailedLive: boolean;
   setupFailedNote: React.ReactNode;

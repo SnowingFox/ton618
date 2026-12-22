@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -48,6 +49,7 @@ type checkoutTestStore struct {
 	projects map[string]protocol.Project
 	statuses []protocol.ThreadCheckoutStatus
 	paths    map[string]string
+	folders  []db.ProjectFolderRow // the project's folders (TON-194), when a test sets them
 }
 
 func newCheckoutTestStore() *checkoutTestStore {

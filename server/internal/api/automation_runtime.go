@@ -345,17 +345,8 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		return protocol.Thread{}, errors.New("No device or machine to run on")
 	}
 	if proj != nil {
-		// The project's folder on this target: its own folder on its own target, a recorded
-		// checkout elsewhere, or (a repository on another target) the coordinator clones it at
-		// turn start.
-		switch {
-		case th.TargetID == proj.TargetID:
-			th.Cwd = proj.Cwd
-		default:
-			if recorded := s.projectCwdOnTarget(ctx, *proj, th.TargetID); recorded != "" && strings.TrimSpace(proj.RepoURL) == "" {
-				th.Cwd = recorded
-			}
-		}
+		// The project's folder on this target, by the rule the turn uses (TON-367).
+		th.Cwd = s.storedProjectFolder(ctx, th)
 		if th.Harness == "" {
 			th.Harness = proj.DefaultHarness
 		}

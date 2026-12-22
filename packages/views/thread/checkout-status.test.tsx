@@ -1,3 +1,4 @@
+import { threadFolder } from "@ton618/core";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as React from "react";
@@ -16,6 +17,7 @@ import {
   setupStepPhrase,
   splitSetupError,
 } from "./setup-environment-model";
+import { retriesAfterAdding } from "./add-machine-fix";
 import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import { TranscriptList } from "./transcript-list";
@@ -531,6 +533,18 @@ describe("SetupEnvironmentLine", () => {
     expect(html).toContain(">Connect GitHub<");
     expect(html).not.toContain("<svg");
     expect(html).not.toContain("rounded-xl");
+  });
+
+  test("only adding the machine the thread runs on runs its message again", () => {
+    expect(retriesAfterAdding("tgt-b", "tgt-b")).toBe(true);
+    expect(retriesAfterAdding("tgt-b", "tgt-c")).toBe(false);
+    expect(retriesAfterAdding("", "")).toBe(false);
+  });
+
+  test("the thread's folder is the server's answer once there is one", () => {
+    expect(threadFolder("/default/", undefined)).toBe("/default/");
+    expect(threadFolder("/default/", { effectiveCwd: "/dev/web" })).toBe("/dev/web");
+    expect(threadFolder("/default/", { effectiveCwd: "" })).toBeUndefined();
   });
 
   test("a project that isn't on the device: the whole reason and the Add a machine fix", () => {

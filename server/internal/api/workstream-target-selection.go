@@ -279,13 +279,7 @@ func (s *Server) workstreamLocation(ctx context.Context, targetID, projectID, na
 		return branch, ""
 	}
 	if projectID != "" {
-		if proj, err := s.db.GetProject(ctx, projectID); err == nil {
-			if proj.TargetID == targetID {
-				cwd = proj.Cwd
-			} else if strings.TrimSpace(proj.RepoURL) == "" {
-				cwd = s.projectCwdOnTarget(ctx, proj, targetID)
-			}
-		}
+		cwd = s.storedProjectFolder(ctx, protocol.Thread{ProjectID: projectID, TargetID: targetID, IsCaptain: true})
 	}
 	if cwd == "" {
 		if tgt, err := s.db.GetTarget(ctx, targetID); err == nil {

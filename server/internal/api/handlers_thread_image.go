@@ -108,14 +108,8 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 			cwd = protocol.MachineWorkspaceRoot
 		}
 	} else {
-		if cwd == "" && thread.ProjectID != "" {
-			if proj, pErr := s.db.GetProject(r.Context(), thread.ProjectID); pErr == nil {
-				cwd = strings.TrimSpace(proj.Cwd)
-			}
-		}
-		if cwd == "" {
-			cwd = strings.TrimSpace(tgtCfg.DefaultCwd)
-		}
+		folder, _ := s.folderRules().ThreadFolder(r.Context(), thread, tgtCfg, nil)
+		cwd = folder.Cwd
 	}
 
 	// Enforce captain read access BEFORE reading live from the sandbox (not just in offline

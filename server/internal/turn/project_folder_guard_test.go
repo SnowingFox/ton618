@@ -185,13 +185,11 @@ func TestGitProjectFoldersStart(t *testing.T) {
 	}
 }
 
-// A home folder kept in Git (dotfiles) is still the home folder.
-func TestProjectThreadInAGitHomeFolderDoesNotStart(t *testing.T) {
+// A home folder kept in Git (dotfiles) is still the home folder, also as the project's own.
+func TestProjectInAGitHomeFolderDoesNotStart(t *testing.T) {
 	store, gt, run, c := setupFolderProject(t)
 	runGit(t, gt.home, "init", "--initial-branch=main")
-	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: gitRepo(t)}
-	home := gt.home + "/."
-	setThread(store, func(th *protocol.Thread) { th.Cwd = home })
+	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: gt.home + "/."}
 	wantInLine(t, refusedTurn(t, store, run, c), "MacBook", "home folder")
 }
 
@@ -213,15 +211,94 @@ func TestProjectFolderCheckWithoutHome(t *testing.T) {
 	}
 }
 
-// A thread an older version left in the default folder moves to the project's own folder.
-func TestThreadStoredInTheDefaultFolderMovesToTheProject(t *testing.T) {
+func (s *checkoutTestStore) ProjectFolders(context.Context, string) ([]db.ProjectFolderRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.folders, nil
+}
+
+// setupDefaultRepo is a device whose default folder D is a Git repository outside HOME, and a
+// project in its own repository P there. spellings are ways to write D.
+func setupDefaultRepo(t *testing.T) (store *checkoutTestStore, run *promptRunner, c *Coordinator, d, p string, spellings map[string]string) {
+	t.Helper()
 	store, gt, run, c := setupFolderProject(t)
-	repo := gitRepo(t)
-	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: repo}
-	setThread(store, func(th *protocol.Thread) { th.Cwd = gt.home })
+	d, p = gitRepo(t), gitRepo(t)
+	link := filepath.Join(t.TempDir(), "link-to-default")
+	if err := os.Symlink(d, link); err != nil {
+		t.Fatal(err)
+	}
+	laptop := store.targets["laptop"]
+	laptop.DefaultCwd = d
+	store.targets["laptop"] = laptop
+	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: p}
+	return store, run, c, d, p, map[string]string{
+		"same text": d, "trailing slash": d + "/", "dot": d + "/.", "up and down": filepath.Dir(d) + "/./" + filepath.Base(d),
+		"symlink": link, "home": gt.home, "home, tilde": "~", "home, dot": gt.home + "/.",
+	}
+}
+
+// A thread an older version left in the default (or home) folder moves to the project's own
+// folder, however the stored path is written, and the thread keeps the corrected folder. Turns,
+// /btw and other out-of-band work agree.
+func TestThreadStoredInTheDefaultFolderMovesToTheProject(t *testing.T) {
+	_, _, _, _, _, names := setupDefaultRepo(t)
+	for name := range names {
+		t.Run(name, func(t *testing.T) {
+			store, run, c, _, p, spellings := setupDefaultRepo(t)
+			setThread(store, func(th *protocol.Thread) { th.Cwd = spellings[name] })
+			thr, _ := store.GetThread(context.Background(), "thr")
+			if tgt, cwd, _ := c.BuildAuxTurnRequest(context.Background(), thr); tgt == nil || cwd != p {
+				t.Errorf("out-of-band work runs in %q, want the project's folder %q", cwd, p)
+			}
+			runTurnAndWait(t, c, "hi")
+			if got := lastCwd(run); got != p {
+				t.Errorf("the turn ran in %q, want the project's folder %q", got, p)
+			}
+			if got, _ := store.GetThread(context.Background(), "thr"); got.Cwd != p {
+				t.Errorf("the thread still names %q, want %q (the Git panel shows it)", got.Cwd, p)
+			}
+		})
+	}
+}
+
+// A branch pinned on such a thread gets its worktree from the project's repository.
+func TestWorktreeOfAThreadInTheDefaultFolderIsTheProjects(t *testing.T) {
+	store, run, c, d, p, _ := setupDefaultRepo(t)
+	setThread(store, func(th *protocol.Thread) { th.Cwd, th.Branch = d+"/", "feat/x" })
 	runTurnAndWait(t, c, "hi")
-	if got := lastCwd(run); got != repo {
-		t.Fatalf("cwd = %q, want the project's folder %q", got, repo)
+	if got := runGit(t, lastCwd(run), "rev-parse", "--path-format=absolute", "--git-common-dir"); got != filepath.Join(p, ".git") {
+		t.Fatalf("the worktree belongs to %q, want the project's repository %q", got, p)
+	}
+	if out := runGit(t, d, "branch", "--list", "feat/x"); out != "" {
+		t.Fatalf("a branch was made in the default folder: %q", out)
+	}
+}
+
+// The default folder can be the project's on purpose: its own folder, or one of its others.
+func TestDefaultFolderThatBelongsToTheProjectIsKept(t *testing.T) {
+	for name, change := range map[string]func(*checkoutTestStore, string){
+		"own folder": func(s *checkoutTestStore, d string) {
+			s.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: d}
+		},
+		"recorded folder": func(s *checkoutTestStore, d string) {
+			s.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "studio", Cwd: "/Users/someone/dev/web"}
+			s.paths["p1/laptop"] = d
+		},
+		"another project folder": func(s *checkoutTestStore, d string) {
+			s.folders = []db.ProjectFolderRow{{Name: "web", Primary: true}, {Name: "docs", Paths: []protocol.ProjectFolderPath{{TargetID: "laptop", Path: d}}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, suffix := range []string{"", "/", "/."} {
+				store, run, c, d, _, _ := setupDefaultRepo(t)
+				change(store, d)
+				setThread(store, func(th *protocol.Thread) { th.Cwd = d + suffix })
+				runTurnAndWait(t, c, "hi")
+				if got := lastCwd(run); got != d+suffix {
+					t.Errorf("cwd = %q, want the thread's own %q", got, d+suffix)
+				}
+			}
+		})
 	}
 }
 

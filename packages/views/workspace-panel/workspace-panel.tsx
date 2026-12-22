@@ -11,6 +11,7 @@ import {
   useTargetGit,
   useTargets,
   useThreadAccess,
+  useThreadFolder,
   useThreadPRs,
   useThreadPreviews,
   type Flow,
@@ -245,7 +246,7 @@ export function WorkspacePanel({
     [allPRs],
   );
 
-  const effectiveCwd = thread?.worktreePath || thread?.cwd;
+  const effectiveCwd = useThreadFolder(thread, thread?.worktreePath || thread?.cwd, mounted && !isCloud && thread?.runOn !== "cloud");
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
     enabled: mounted && Boolean(thread?.targetId && effectiveCwd),
   });

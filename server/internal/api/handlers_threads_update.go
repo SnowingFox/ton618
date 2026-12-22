@@ -208,16 +208,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			}
 			if in.Cwd == nil {
 				existing.Cwd = ""
-				if existing.ProjectID != "" {
-					if proj, err := s.db.GetProject(r.Context(), existing.ProjectID); err == nil {
-						if proj.TargetID == newTargetID {
-							existing.Cwd = proj.Cwd
-						} else if strings.TrimSpace(proj.RepoURL) == "" {
-							// A folder project on another of the caller's machines (TON-161).
-							existing.Cwd = s.projectCwdOnTarget(r.Context(), proj, newTargetID)
-						}
-					}
-				}
+				existing.Cwd = s.storedProjectFolder(r.Context(), existing)
 			}
 		}
 	}

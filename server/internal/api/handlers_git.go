@@ -446,38 +446,16 @@ func (s *Server) broadcastThreadUpdated(t protocol.Thread) {
 
 // --- Thread-level git -------------------------------------------------------
 
-// threadGitContext resolves a thread's target and effective cwd (worktree > cwd > project folder there; target default without a project).
-func (s *Server) threadGitContext(ctx context.Context, threadID string) (protocol.Thread, protocol.ExecutionTarget, target.GitTarget, string, error) {
-	thread, err := s.db.GetThread(ctx, threadID)
-	if err != nil {
-		return protocol.Thread{}, protocol.ExecutionTarget{}, nil, "", err
-	}
-	tgtCfg, execTarget, err := s.execTargetForThread(ctx, thread)
-	if err != nil {
-		return thread, tgtCfg, nil, "", err
-	}
-	if isCloudTargetID(thread.TargetID) {
-		cwd := firstNonEmptyString(strings.TrimSpace(thread.WorktreePath), strings.TrimSpace(thread.Cwd))
-		if strings.TrimSpace(thread.ParentThreadID) != "" {
-			if parent, ok := s.sideThreadParent(ctx, thread); ok {
-				cwd = firstNonEmptyString(strings.TrimSpace(parent.WorktreePath), strings.TrimSpace(parent.Cwd), cwd)
-			}
-		}
-		if cwd == "" {
-			cwd = protocol.MachineWorkspaceRoot
-		}
-		return thread, tgtCfg, target.Git(execTarget), cwd, nil
-	}
-	return thread, tgtCfg, target.Git(execTarget), threadEffectiveCwd(thread, s.threadFolderFallback(ctx, thread, tgtCfg)), nil
-}
-
 func (s *Server) handleGetThreadGit(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := s.loadRunnableThread(w, r, id); !ok {
 		return
 	}
 	thread, _, gt, cwd, err := s.threadGitContext(r.Context(), id)
-	if err != nil {
+	if err != nil && !projectNotHere(err) {
+		if writeProjectFolderError(w, err) {
+			return
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 			return
@@ -551,8 +529,11 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 	}
 
 	ctx := r.Context()
-	thread, tgtCfg, gt, cwd, err := s.threadGitContext(ctx, id)
+	thread, tgtCfg, gt, cwd, err := s.threadGitFolder(ctx, id, s.folderRules().CheckedThreadFolder)
 	if err != nil {
+		if writeProjectFolderError(w, err) {
+			return
+		}
 		if errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 			return
@@ -562,9 +543,6 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 	}
 	if strings.TrimSpace(thread.ParentThreadID) != "" {
 		writeError(w, http.StatusBadRequest, "side_thread_locked", "a side thread runs where its parent thread runs")
-		return
-	}
-	if !s.requireProjectOnTarget(w, r, thread) {
 		return
 	}
 	if cwd == "" {

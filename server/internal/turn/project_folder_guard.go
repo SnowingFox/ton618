@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -33,20 +34,31 @@ type projectPlace struct {
 	recorded string
 	// cwd is where the thread runs, "" until its repository is cloned here.
 	cwd string
+	// moved: the thread named the device's default or home folder, so cwd is the project's instead.
+	moved bool
 }
 
-// placeProject resolves where thread's project is on tgtCfg. cwd is the thread's own working
-// directory (its worktree or folder). A project that is not on the target and has no repository
-// to clone is a *ProjectFolderError.
-func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, proj protocol.Project, cwd string) (projectPlace, error) {
+// placeProject is the one rule for where a thread's project is on tgtCfg. Every way to start work
+// in a project goes through it: turns, /btw and other out-of-band work, side threads, worktrees,
+// and the folder stored on a thread that is created, moved, or started by an automation. cwd is
+// the folder the thread names. The device compares it with its default and home folder
+// (execTarget); without a device only the paths are compared, and the turn asks again when it
+// starts. A project that is not on the target and has no repository to clone is a
+// *ProjectFolderError.
+func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget, proj protocol.Project, cwd string) (projectPlace, error) {
 	place := projectPlace{sameTarget: projectOnTarget(proj, thread.TargetID), cwd: strings.TrimSpace(cwd)}
 	own := strings.TrimSpace(proj.Cwd)
+	mapped := own
 	if !place.sameTarget {
 		place.recorded = c.recordedProjectCheckout(ctx, tgtCfg, proj)
+		mapped = place.recorded
 	}
-	if def := strings.TrimSpace(tgtCfg.DefaultCwd); place.cwd == def && place.cwd != place.recorded && (!place.sameTarget || place.cwd != own) {
-		// The device's default folder is never the project's, whoever stored it on the thread.
-		place.cwd = ""
+	outside, err := c.outsideProject(ctx, tgtCfg, execTarget, proj, place.cwd, mapped)
+	if err != nil {
+		return place, err
+	}
+	if outside {
+		place.cwd, place.moved = "", true
 	}
 	if place.sameTarget {
 		if place.cwd == "" {
@@ -57,7 +69,7 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		}
 		return place, nil
 	}
-	if own != "" && place.cwd != place.recorded && (place.cwd == own || strings.HasPrefix(place.cwd, strings.TrimRight(own, "/")+"/")) {
+	if own != "" && !sameCleanPath(place.cwd, place.recorded) && (sameCleanPath(place.cwd, own) || strings.HasPrefix(path.Clean(place.cwd), strings.TrimRight(path.Clean(own), "/")+"/")) {
 		// A project path from another target doesn't exist here.
 		place.cwd = ""
 	}
@@ -75,6 +87,183 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 	return place, nil
 }
 
+// ThreadFolder is the folder a thread works in on its device.
+type ThreadFolder struct {
+	// Cwd is "" while the project's repository still has to be cloned there (CloneFirst).
+	Cwd        string
+	CloneFirst bool
+	// Moved: the thread names the device's default or home folder; Cwd is its project's.
+	Moved bool
+}
+
+// ThreadFolder resolves where thread works on tgtCfg: its worktree or folder, its project's
+// folder, or (only without a project) the device's default folder.
+func (c *Coordinator) ThreadFolder(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget) (ThreadFolder, error) {
+	folder, _, err := c.threadFolder(ctx, thread, tgtCfg, execTarget)
+	return folder, err
+}
+
+// CheckedThreadFolder is ThreadFolder for work that starts there now (a side question, a new
+// worktree): a project's folder must exist in a Git repository on the device.
+func (c *Coordinator) CheckedThreadFolder(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget) (ThreadFolder, error) {
+	folder, proj, err := c.threadFolder(ctx, thread, tgtCfg, execTarget)
+	if err != nil || proj == nil || folder.CloneFirst {
+		return folder, err
+	}
+	return folder, checkProjectFolder(ctx, execTarget, tgtCfg, *proj, folder.Cwd)
+}
+
+// threadFolder also returns the project when the folder is the project's.
+func (c *Coordinator) threadFolder(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget) (ThreadFolder, *protocol.Project, error) {
+	if !c.worksInProject(ctx, thread) {
+		return ThreadFolder{Cwd: folderWithoutProject(thread, tgtCfg)}, nil, nil
+	}
+	proj, err := c.store.GetProject(ctx, thread.ProjectID)
+	if err != nil {
+		return ThreadFolder{}, nil, projectUnreadable()
+	}
+	place, err := c.placeProject(ctx, thread, tgtCfg, execTarget, proj, namedFolder(thread))
+	if err != nil {
+		return ThreadFolder{}, nil, err
+	}
+	if place.cwd == "" {
+		place.cwd = c.cachedProjectCheckout(tgtCfg, proj)
+	}
+	return ThreadFolder{Cwd: place.cwd, CloneFirst: place.cwd == "", Moved: place.moved}, &proj, nil
+}
+
+// worksInProject reports whether thread's folder is its project's: it has a project and no
+// folder of its own (a captain's home).
+func (c *Coordinator) worksInProject(ctx context.Context, thread protocol.Thread) bool {
+	if strings.TrimSpace(thread.ProjectID) == "" {
+		return false
+	}
+	return firstNonEmptyStr(namedFolder(thread), strings.TrimSpace(thread.BotHome)) == "" || !c.runsInOwnFolder(ctx, thread)
+}
+
+// StoredProjectFolder is the folder to store on a thread that is created in, or moved to, its
+// project. It asks nothing of the device. "" leaves it to the turn, which clones the repository
+// or says why the project can't start there.
+func (c *Coordinator) StoredProjectFolder(ctx context.Context, thread protocol.Thread) string {
+	if isCloudThreadTarget(thread) {
+		return ""
+	}
+	if !c.worksInProject(ctx, thread) {
+		return namedFolder(thread)
+	}
+	proj, err := c.store.GetProject(ctx, thread.ProjectID)
+	if err != nil {
+		return ""
+	}
+	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
+	if err != nil {
+		return ""
+	}
+	place, err := c.placeProject(ctx, thread, tgtCfg, nil, proj, namedFolder(thread))
+	if err != nil || (!place.sameTarget && strings.TrimSpace(proj.RepoURL) != "" && sameCleanPath(place.cwd, place.recorded)) {
+		return "" // the turn verifies a recorded clone and makes it again when it went away
+	}
+	return place.cwd
+}
+
+// namedFolder is the folder a thread names itself: its worktree, else its working directory.
+func namedFolder(thread protocol.Thread) string {
+	return firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), strings.TrimSpace(thread.Cwd))
+}
+
+// folderWithoutProject is where a thread works that has no project, or a folder of its own.
+func folderWithoutProject(thread protocol.Thread, tgtCfg protocol.ExecutionTarget) string {
+	return firstNonEmptyStr(namedFolder(thread), strings.TrimSpace(thread.BotHome), strings.TrimSpace(tgtCfg.DefaultCwd))
+}
+
+func sameCleanPath(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	return a != "" && b != "" && path.Clean(a) == path.Clean(b)
+}
+
+// outsideProject reports whether cwd is the device's default or home folder and none of the
+// project's folders there. The same folder can be written in many ways (a trailing slash, "/.",
+// "~", a symbolic link, another letter case), so the device compares the folders themselves.
+func (c *Coordinator) outsideProject(ctx context.Context, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget, proj protocol.Project, cwd, mapped string) (bool, error) {
+	if cwd == "" || sameCleanPath(cwd, mapped) {
+		return false, nil
+	}
+	folders := []string{}
+	if mapped != "" {
+		folders = append(folders, mapped)
+	}
+	if store, ok := c.store.(ProjectFolderStore); ok {
+		rows, err := store.ProjectFolders(ctx, proj.ID)
+		if err != nil {
+			return false, projectUnreadable()
+		}
+		for _, r := range rows {
+			for _, p := range r.Paths {
+				if !r.Primary && p.TargetID == tgtCfg.ID && strings.TrimSpace(p.Path) != "" {
+					folders = append(folders, strings.TrimSpace(p.Path))
+				}
+			}
+		}
+	}
+	def := strings.TrimSpace(tgtCfg.DefaultCwd)
+	byName := sameCleanPath(cwd, def) || sameCleanPath(cwd, "~") || sameCleanPath(cwd, "$HOME")
+	for _, f := range folders {
+		byName = byName && !sameCleanPath(cwd, f)
+	}
+	if execTarget == nil {
+		return byName, nil
+	}
+	var script strings.Builder
+	script.WriteString(`t=` + target.ShellPathExpr(cwd) + `
+same() {
+  [ "$1" -ef "$2" ] 2>/dev/null && return 0
+  a=$(cd -- "$1" 2>/dev/null && pwd -P) && b=$(cd -- "$2" 2>/dev/null && pwd -P) && [ "$a" = "$b" ]
+}
+`)
+	for _, f := range folders {
+		script.WriteString(`if same "$t" ` + target.ShellPathExpr(f) + `; then echo project; exit 0; fi` + "\n")
+	}
+	if def != "" {
+		script.WriteString(`if same "$t" ` + target.ShellPathExpr(def) + `; then echo outside; exit 0; fi` + "\n")
+	}
+	script.WriteString(`if [ -n "$HOME" ] && same "$t" "$HOME"; then echo outside; exit 0; fi
+echo other`)
+	pctx, cancel := context.WithTimeout(ctx, projectFolderProbeTimeout)
+	defer cancel()
+	res, err := execTarget.ExecOnce(pctx, target.ExecRequest{Command: script.String(), Shell: true, Timeout: projectFolderProbeTimeout})
+	if err != nil || (res != nil && res.ExitCode != 0) {
+		return false, folderUnchecked(proj, tgtCfg, err)
+	}
+	answer := ""
+	if res != nil {
+		answer = strings.TrimSpace(res.Stdout)
+	}
+	switch answer {
+	case "outside":
+		return true, nil
+	case "project", "other":
+		return false, nil
+	case "":
+		return byName, nil // a target that runs no shell
+	}
+	return false, folderUnchecked(proj, tgtCfg, nil)
+}
+
+// keepProjectFolder stores the project's folder on a thread that named the default or home
+// folder, so everything that shows the thread's folder (the Git panel, files) follows.
+func (c *Coordinator) keepProjectFolder(ctx context.Context, thread *protocol.Thread, cwd string) {
+	named := namedFolder(*thread)
+	thread.Cwd, thread.WorktreePath = cwd, ""
+	latest, err := c.store.GetThread(ctx, thread.ID)
+	if err != nil || namedFolder(latest) != named {
+		return
+	}
+	latest.Cwd, latest.WorktreePath = cwd, ""
+	if _, err := c.store.UpdateThread(ctx, latest); err == nil {
+		c.broadcastThreadSnapshot(ctx, thread.ID)
+	}
+}
+
 // runsInOwnFolder reports whether thread works in a folder of its own rather than its project's:
 // a captain, an integration thread (it runs in its captain's home), or a side thread of either.
 func (c *Coordinator) runsInOwnFolder(ctx context.Context, thread protocol.Thread) bool {
@@ -88,48 +277,6 @@ func (c *Coordinator) runsInOwnFolder(ctx context.Context, thread protocol.Threa
 		}
 	}
 	return false
-}
-
-// CheckProjectOnTarget returns a *ProjectFolderError when thread's project is not on the thread's
-// device and can't be cloned there. It runs nothing on the device.
-func (c *Coordinator) CheckProjectOnTarget(ctx context.Context, thread protocol.Thread) error {
-	if strings.TrimSpace(thread.ProjectID) == "" || isCloudThreadTarget(thread) || c.runsInOwnFolder(ctx, thread) {
-		return nil
-	}
-	proj, err := c.store.GetProject(ctx, thread.ProjectID)
-	if err != nil {
-		return err
-	}
-	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
-	if err != nil {
-		return err
-	}
-	_, err = c.placeProject(ctx, thread, tgtCfg, proj, firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), strings.TrimSpace(thread.Cwd)))
-	return err
-}
-
-// auxProjectFolder is the folder out-of-band work (/btw, titles, rewind, context) runs in for a
-// thread with a project: the one its turns use, never cloned from here.
-func (c *Coordinator) auxProjectFolder(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, cwd string) (string, error) {
-	proj, err := c.store.GetProject(ctx, thread.ProjectID)
-	if err != nil {
-		return "", projectUnreadable()
-	}
-	place, err := c.placeProject(ctx, thread, tgtCfg, proj, cwd)
-	if err != nil {
-		return "", err
-	}
-	if place.cwd == "" {
-		place.cwd = c.cachedProjectCheckout(tgtCfg, proj)
-	}
-	if place.cwd == "" {
-		return "", folderError(protocol.CheckoutFixRetry, "%s isn't cloned on %s yet: send a message first",
-			protocol.RepoDisplayName(proj), deviceName(tgtCfg))
-	}
-	if err := checkProjectFolder(ctx, execTarget, tgtCfg, proj, place.cwd); err != nil {
-		return "", err
-	}
-	return place.cwd, nil
 }
 
 // folderError builds the one-line reason. Each name and path is cleaned (and capped) on its own,
@@ -219,8 +366,9 @@ func (c *Coordinator) projectDeviceNames(ctx context.Context, thread protocol.Th
 const projectFolderProbeTimeout = 8 * time.Second
 
 // checkProjectFolder returns a *ProjectFolderError unless cwd is a folder on the device inside a
-// Git repository, and not the home folder. A subfolder counts, and so does a checkout git can't read right now (the
-// folder or a parent has a .git entry): that is a damaged repository, not a plain folder.
+// Git repository, and not the home folder. A subfolder counts, and so does a checkout git can't
+// read right now (the folder or a parent has a .git entry): that is a damaged repository, not a
+// plain folder.
 func checkProjectFolder(ctx context.Context, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, proj protocol.Project, cwd string) error {
 	name, here := projectName(proj), deviceName(tgtCfg)
 	pctx, cancel := context.WithTimeout(ctx, projectFolderProbeTimeout)
@@ -257,11 +405,16 @@ echo plain`,
 	case "unreadable":
 		return folderError(protocol.CheckoutFixRetry, "%s can't start on %s: %s can't be opened there", name, here, cwd)
 	}
+	return folderUnchecked(proj, tgtCfg, err)
+}
+
+// folderUnchecked: the device couldn't say which folder this is, so nothing starts in it.
+func folderUnchecked(proj protocol.Project, tgtCfg protocol.ExecutionTarget, err error) *ProjectFolderError {
 	reason := "the check didn't finish"
 	if err != nil && (reOffline.MatchString(err.Error()) || errors.Is(err, context.DeadlineExceeded)) {
 		reason = "the device didn't answer"
 	}
-	return folderError(protocol.CheckoutFixRetry, "Couldn't check %s's folder on %s: %s", name, here, reason)
+	return folderError(protocol.CheckoutFixRetry, "Couldn't check %s's folder on %s: %s", projectName(proj), deviceName(tgtCfg), reason)
 }
 
 // refuseProjectFolder ends the turn before the agent starts, with the reason on the thread and

@@ -326,7 +326,7 @@ func (c *Coordinator) resolveLaunchWorkspace(
 	}
 	// Only a thread without a project (or one in its own folder) gets the device's default folder.
 	if ws.effectiveCwd == "" {
-		ws.effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+		ws.effectiveCwd = folderWithoutProject(*thread, tgtCfg)
 	}
 	if ctx.Err() != nil {
 		c.failLaunch(l, "", nil)
