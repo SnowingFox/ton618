@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -69,6 +70,37 @@ func (s *Server) reconnectDevice(ctx context.Context, p db.DevicePairing, worksp
 		}
 	}
 	return db.PairedDeviceRow{}, false, nil
+}
+
+// earlierDevice is the caller's own device a waiting pairing proved it was. Approving it hands
+// that device, with its projects and threads, to the computer that is pairing, so the approver
+// sees it first and confirms it by id.
+type earlierDevice struct {
+	NodeID   string `json:"nodeId"`
+	Name     string `json:"name"`
+	Hostname string `json:"hostname"`
+}
+
+// earlierDeviceUnconfirmed refuses an approval that didn't name the earlier device. Nothing has
+// been approved yet.
+type earlierDeviceUnconfirmed struct {
+	Device   earlierDevice
+	Hostname string // of the computer that is pairing now
+}
+
+func (e *earlierDeviceUnconfirmed) Error() string {
+	msg := fmt.Sprintf("This is %s, paired before. It keeps its projects, folders and threads.", e.Device.Name)
+	if !strings.EqualFold(e.Hostname, e.Device.Hostname) {
+		msg += fmt.Sprintf(" It was %s then and is %s now. If that is another computer, don't approve it: the device would move there and the earlier computer would be disconnected.", e.Device.Hostname, e.Hostname)
+	}
+	return msg + " Confirm it on the Devices page or with a current ton CLI."
+}
+
+func writeEarlierDeviceUnconfirmed(w http.ResponseWriter, e *earlierDeviceUnconfirmed) {
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"code": "confirm_earlier_device", "error": e.Error(), "message": e.Error(),
+		"earlierDevice": e.Device, "hostname": e.Hostname,
+	})
 }
 
 // approveReconnect approves pending pairing p as the existing device dev of caller. The new token

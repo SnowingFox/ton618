@@ -242,6 +242,6 @@ func (d *DB) TouchNodeToken(ctx context.Context, id string, at time.Time) error 
 		)
 		UPDATE node_tokens t SET revoked_at = $2 FROM used
 		WHERE used.kind = 'device' AND t.kind = 'device' AND t.node_id = used.node_id AND t.id <> used.id
-			AND t.created_at < used.created_at AND t.revoked_at IS NULL`, id, at.UTC(), at.UTC().Add(NodeTokenIdleTTL))
+			AND (t.created_at, t.id) < (used.created_at, used.id) AND t.revoked_at IS NULL`, id, at.UTC(), at.UTC().Add(NodeTokenIdleTTL))
 	return err
 }

@@ -545,7 +545,10 @@ func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 }
 
 func writePairingDecisionError(w http.ResponseWriter, err error) {
+	var unconfirmed *earlierDeviceUnconfirmed
 	switch {
+	case errors.As(err, &unconfirmed):
+		writeEarlierDeviceUnconfirmed(w, unconfirmed)
 	case errors.Is(err, errPairingCodeRequired):
 		writeError(w, http.StatusBadRequest, "pairing_code_required", "Type the code shown on the computer you're adding.")
 	case errors.Is(err, errPairingTooManyGuesses):
@@ -555,7 +558,7 @@ func writePairingDecisionError(w http.ResponseWriter, err error) {
 	case errors.Is(err, db.ErrDeviceMembers):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 	case errors.Is(err, errReconnectChanged):
-		writeError(w, http.StatusConflict, "device_changed", "This computer's device entry changed while it was pairing. Copy a fresh command from Add a device and try again.")
+		writeError(w, http.StatusConflict, "device_changed", "This computer's device entry changed while it was pairing. Check Devices, then pair it again.")
 	case errors.Is(err, db.ErrPairingNotPending):
 		writeError(w, http.StatusConflict, "pairing_not_pending", "this pairing was already decided or has expired")
 	default:
@@ -563,7 +566,7 @@ func writePairingDecisionError(w http.ResponseWriter, err error) {
 	}
 }
 
-// POST /api/devices/pairings/{id}/approve  {name?, access?}
+// POST /api/devices/pairings/{id}/approve  {name?, access?, earlierDevice?}
 func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.requireUser(w, r)
 	if !ok {
@@ -573,6 +576,8 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		Name          string   `json:"name"`
 		Access        string   `json:"access"`
 		MemberUserIDs []string `json:"memberUserIds"`
+		// EarlierDevice is the id of the device the approver confirmed this computer was before.
+		EarlierDevice string `json:"earlierDevice"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -606,7 +611,7 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	if !s.validateDeviceSharing(w, r, targetWS, isWorkspaceAdmin(caller), access, in.MemberUserIDs) {
 		return
 	}
-	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access, in.MemberUserIDs)
+	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access, in.MemberUserIDs, strings.TrimSpace(in.EarlierDevice))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return

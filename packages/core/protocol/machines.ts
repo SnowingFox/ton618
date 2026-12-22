@@ -367,6 +367,15 @@ export interface DevicePairing {
   createdAt: string;
 }
 
+/**
+ * What a refused approval (409 `confirm_earlier_device`) says: the computer proved it is one of the
+ * caller's devices. `hostname` is the computer pairing now, `earlierDevice.hostname` the one then.
+ */
+export interface EarlierDevicePrompt {
+  earlierDevice: { nodeId: string; name: string; hostname: string };
+  hostname: string;
+}
+
 // ── Environments & prebuilds ──────────────────────────────────────────────
 
 export interface SetupScripts {

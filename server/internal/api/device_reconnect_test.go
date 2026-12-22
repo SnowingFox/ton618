@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -77,11 +78,35 @@ func (f *jwtDeviceFixture) pairAgain(t *testing.T, in repairInput) repairResult 
 		if in.access == "" {
 			in.access = "personal"
 		}
-		if rec := f.do(t, in.as, "", http.MethodPost, "/api/devices/pairings/"+started.Code+"/approve", map[string]any{"access": in.access, "name": in.name}); rec.Code != http.StatusOK {
+		rec := f.approve(t, in.as, started, in.access, in.name, "")
+		var refused confirmBody
+		if rec.Code == http.StatusConflict {
+			refused = decodeBody[confirmBody](t, rec)
+			rec = f.approve(t, in.as, started, in.access, in.name, refused.EarlierDevice.NodeID)
+		}
+		if rec.Code != http.StatusOK {
 			t.Fatalf("approve: %d %s", rec.Code, rec.Body)
 		}
+		out := f.claimPairing(t, started, keyID)
+		if out.Reconnected != (refused.EarlierDevice.NodeID == out.NodeID) {
+			t.Fatalf("kept device %v, but the approver was asked about %+v", out.Reconnected, refused)
+		}
+		return out
 	}
 	return f.claimPairing(t, started, keyID)
+}
+
+// confirmBody is the refusal that names the earlier device before anything is approved.
+type confirmBody struct {
+	Code          string        `json:"code"`
+	Message       string        `json:"message"`
+	Hostname      string        `json:"hostname"`
+	EarlierDevice earlierDevice `json:"earlierDevice"`
+}
+
+func (f *jwtDeviceFixture) approve(t *testing.T, as string, started startResp, access, name, earlier string) *httptest.ResponseRecorder {
+	t.Helper()
+	return f.do(t, as, "", http.MethodPost, "/api/devices/pairings/"+started.Code+"/approve", map[string]any{"access": access, "name": name, "earlierDevice": earlier})
 }
 
 func (f *jwtDeviceFixture) claimPairing(t *testing.T, started startResp, keyID string) repairResult {

@@ -39,6 +39,8 @@ export interface ApprovePairingInput {
   memberUserIds?: string[];
   name: string;
   access: PairedDevice["access"];
+  /** The device the approver confirmed this computer was before (see EarlierDevicePrompt). */
+  earlierDevice?: string;
 }
 
 export interface UpdateDeviceInput {

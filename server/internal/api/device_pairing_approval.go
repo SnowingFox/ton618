@@ -18,21 +18,27 @@ type approvedPairing struct {
 }
 
 // approvePairing approves pending pairing p into targetWS as caller. A computer that proved it is
-// one of caller's devices there keeps that device id (TON-367); any other gets a new one.
+// one of caller's devices there keeps that device id (TON-367), once the approver confirmed that
+// device (confirmed is its id); any other computer gets a new one.
 //
 // approvePairingForNode is the new-device half: it mints the node token
 // (held in memory until the daemon's next poll), registers the device node and, for a device
 // (not a pool host), its execution target. Callers check permissions and the access first.
-func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string) (approvedPairing, error) {
-	// The device can change between the pick and the approval's own check: pick once more, and a
-	// device that is gone by then leaves a new one.
+func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string, confirmed string) (approvedPairing, error) {
+	// The device can change between the pick and the approval's own check: pick once more.
 	for range 2 {
 		dev, same, err := s.reconnectDevice(ctx, p, targetWS, caller.UserID)
 		if err != nil {
 			return approvedPairing{}, err
 		}
+		if !same && confirmed != "" {
+			return approvedPairing{}, errReconnectChanged // the device they confirmed is gone
+		}
 		if !same {
 			break
+		}
+		if dev.NodeID != confirmed {
+			return approvedPairing{}, &earlierDeviceUnconfirmed{Device: earlierDevice{NodeID: dev.NodeID, Name: dev.Name, Hostname: dev.Hostname}, Hostname: p.Hostname}
 		}
 		res, err := s.approveReconnect(ctx, caller, p, dev, requestedName, access, ids, "")
 		if !errors.Is(err, errReconnectChanged) {

@@ -39,6 +39,8 @@ The `--key` is a single-use setup key (valid for 15 minutes) that carries your a
 
 A computer that pairs again with the same server keeps its device, with its projects, folders and threads. That covers `--force`, and switching to another server and back. It proves it is the same computer with the token of its earlier pairing, so it has to be the same account and the same workspace. The name of the computer is never enough.
 
+When you approve with the code, ton618 names the earlier device first and asks you to confirm it. If the host name is different now, it shows both. Don't confirm it for another computer: if someone copied the daemon's files there, the device would move to that computer and the earlier one would be disconnected. A setup key confirms by itself, because you ran its command on that computer.
+
 It becomes a new device, and nothing moves, when you removed the device, when the earlier pairing was unused for 30 days, after `ton618-daemon uninstall`, or when its `ton618-daemon` is older than v0.2.8. **Devices** then says it was added again. Connect its projects with [Add a machine](/docs/workspace/projects#several-machines).
 
 | Command | What it does |

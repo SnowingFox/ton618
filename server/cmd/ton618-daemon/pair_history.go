@@ -111,11 +111,12 @@ func removePairingFiles(configPath string) error {
 func printPairingOutcome(out io.Writer, res pairPollResponse, hadPairing bool) {
 	switch {
 	case res.Reconnected:
-		shared := ""
-		if res.Access != "" && res.Access != "personal" {
-			shared = " It is shared with the workspace, as before."
-		}
-		fmt.Fprintf(out, "This is the same device as before: its projects and threads are kept.%s\n", shared)
+		who := map[string]string{
+			"personal": " Only you can use it.",
+			"shared":   " Everyone in the workspace can use it.",
+			"selected": " The people it is shared with and workspace admins can use it.",
+		}[res.Access]
+		fmt.Fprintf(out, "This is the same device as before: its projects and threads are kept.%s\n", who)
 	case hadPairing:
 		fmt.Fprintln(out, "Added as a new device: the server couldn't confirm the earlier pairing (removed, unused for 30 days, or another account).")
 		fmt.Fprintln(out, "To use a project here, open Projects in Ton618, expand it and choose Add a machine.")

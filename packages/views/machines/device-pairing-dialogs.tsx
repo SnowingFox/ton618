@@ -4,6 +4,7 @@ import {
   useDevicePairings,
   useRejectPairing,
   type DevicePairing,
+  type EarlierDevicePrompt,
 } from "@ton618/core";
 import {
   Button,
@@ -24,6 +25,7 @@ import {
   useCanShareDevices,
   type DeviceSharing,
 } from "./device-access-controls";
+import { EarlierDeviceNotice, earlierDevicePrompt } from "./earlier-device-notice";
 import { LineStrut } from "./machine-status";
 import { useSkeletonCount } from "./use-live-ui";
 
@@ -156,12 +158,14 @@ export function ApproveCodeDialog({
   const [code, setCode] = React.useState("");
   const [name, setName] = React.useState("");
   const [sharing, setSharing] = React.useState<DeviceSharing>(PERSONAL);
+  const [earlier, setEarlier] = React.useState<EarlierDevicePrompt | null>(null);
 
   React.useEffect(() => {
     if (open) {
       setCode(initialCode);
       setName("");
       setSharing(PERSONAL);
+      setEarlier(null);
     }
   }, [open, initialCode]);
 
@@ -171,13 +175,17 @@ export function ApproveCodeDialog({
     if (!valid) return;
     const formatted = `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
     approve.mutate(
-      { id: formatted, input: { name: name.trim(), ...(canShare ? sharing : PERSONAL) } },
+      { id: formatted, input: { name: name.trim(), ...(canShare ? sharing : PERSONAL), earlierDevice: earlier?.earlierDevice.nodeId } },
       {
         onSuccess: (res) => {
           toast.success(`Paired ${res?.device?.name || formatted}`);
           onClose();
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          const prompt = earlierDevicePrompt(err);
+          setEarlier(prompt);
+          if (!prompt) toast.error(err.message);
+        },
       },
     );
   };
@@ -209,7 +217,10 @@ export function ApproveCodeDialog({
               spellCheck={false}
               placeholder="ABCD-2345"
               value={code}
-              onChange={(e) => setCode(e.target.value)}
+              onChange={(e) => {
+                setCode(e.target.value);
+                setEarlier(null);
+              }}
               className="font-mono uppercase tracking-[0.12em]"
             />
           </div>
@@ -225,13 +236,14 @@ export function ApproveCodeDialog({
             />
           </div>
           {canShare && <DeviceScope value={sharing} onChange={setSharing} />}
+          {earlier && <EarlierDeviceNotice prompt={earlier} />}
         </form>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>
             Cancel
           </Button>
           <Button variant="plate" size="sm" disabled={!valid || approve.isPending} onClick={handleApprove}>
-            {approve.isPending ? "Approving…" : "Approve"}
+            {approve.isPending ? "Approving…" : earlier ? "Approve as the same device" : "Approve"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -285,6 +297,7 @@ function ApprovePairingDialog({
   const canShare = useCanShareDevices();
   const [name, setName] = React.useState("");
   const [sharing, setSharing] = React.useState<DeviceSharing>(PERSONAL);
+  const [earlier, setEarlier] = React.useState<EarlierDevicePrompt | null>(null);
   const [confirmed, setConfirmed] = React.useState(false);
 
   React.useEffect(() => {
@@ -292,19 +305,24 @@ function ApprovePairingDialog({
       setName(pairing.requestedName || pairing.hostname);
       setSharing(pairing.kind === "pool" ? { access: "shared" } : PERSONAL);
       setConfirmed(false);
+      setEarlier(null);
     }
   }, [pairing]);
 
   const handleApprove = () => {
     if (!pairing) return;
     approve.mutate(
-      { id: pairing.id, input: { name: name.trim() || pairing.hostname, ...(canShare ? sharing : PERSONAL) } },
+      { id: pairing.id, input: { name: name.trim() || pairing.hostname, ...(canShare ? sharing : PERSONAL), earlierDevice: earlier?.earlierDevice.nodeId } },
       {
         onSuccess: () => {
           toast.success(`Paired ${name.trim() || pairing.hostname}`);
           onClose();
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => {
+          const prompt = earlierDevicePrompt(err);
+          setEarlier(prompt);
+          if (!prompt) toast.error(err.message);
+        },
       },
     );
   };
@@ -326,6 +344,7 @@ function ApprovePairingDialog({
             <Input id="pair-name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           {canShare && <DeviceScope value={sharing} onChange={setSharing} />}
+          {earlier && <EarlierDeviceNotice prompt={earlier} />}
           <label className="flex cursor-pointer items-start gap-2 text-caption text-foreground">
             <Input
               type="checkbox"
@@ -341,7 +360,7 @@ function ApprovePairingDialog({
             Cancel
           </Button>
           <Button variant="plate" size="sm" disabled={!confirmed || approve.isPending} onClick={handleApprove}>
-            {approve.isPending ? "Approving…" : "Approve"}
+            {approve.isPending ? "Approving…" : earlier ? "Approve as the same device" : "Approve"}
           </Button>
         </DialogFooter>
       </DialogContent>
