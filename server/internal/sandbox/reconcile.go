@@ -210,8 +210,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			if caps.Pause && s.cfg.IdleAction == OnTimeoutPause {
 				_, _ = s.pauseAt(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
 			} else {
-				s.saveWorkBeforeKill(ctx, r)
-				_, _ = s.killAt(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun)
+				s.saveThenKill(ctx, r, protocol.CloudEndMaxRun)
 			}
 			return
 		}
@@ -238,10 +237,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 				if s.Busy(r.ID) {
 					return
 				}
-				s.saveWorkBeforeKill(ctx, r)
-				// Kill re-checks s.Busy(r.ID) under lockSandboxOp for CloudEndIdle so a turn
-				// starting during saveWorkBeforeKill cannot be killed mid-turn.
-				_, _ = s.killAt(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
+				s.saveThenKill(ctx, r, protocol.CloudEndIdle)
 			} else {
 				_, _ = s.pauseAt(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, "idle")
 			}

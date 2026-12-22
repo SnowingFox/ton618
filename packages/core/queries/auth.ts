@@ -32,6 +32,7 @@ import type {
 } from "../protocol/auth";
 import type { MCPServer, User, Workspace } from "../protocol/providers";
 import { useWorkspaceStore } from "../stores/workspace-store";
+import { retryCacheClear } from "./cache-clear";
 import { queryKeys } from "./keys";
 import {
   resetClientStateForAuthChange,
@@ -94,6 +95,7 @@ export function useVerifyEmailOtp() {
   const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<EmailOtpVerifyResult, Error, VerifyEmailOtpInput>({
+    onMutate: () => retryCacheClear(api),
     mutationFn: (input) => api.verifyEmailOtp(input),
     onSuccess: (res) => {
       resetClientStateForAuthChange({
@@ -115,6 +117,7 @@ export function usePasswordLogin() {
   const { workspaceWs } = useCore();
   const queryClient = useQueryClient();
   return useMutation<EmailOtpVerifyResult, Error, PasswordLoginInput>({
+    onMutate: () => retryCacheClear(api),
     mutationFn: (input) => api.passwordLogin(input),
     onSuccess: (res) => {
       resetClientStateForAuthChange({

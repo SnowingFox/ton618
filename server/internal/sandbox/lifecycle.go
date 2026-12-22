@@ -187,6 +187,10 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				if s.Busy(live.ID) || errors.Is(rerr, db.ErrCloudStateConflict) {
 					return nil, rerr
 				}
+				// It has the only copy of the thread's work: wait for its service.
+				if cur, cerr := s.db.GetCloudSandbox(ctx, live.ID); cerr == nil && notPushed(cur) {
+					return nil, rerr
+				}
 				// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
 				s.logSandbox(live, "unusable (%v); starting a fresh sandbox", rerr)
 				req.progress(protocol.SandboxStageUnavailable, "Sandbox unavailable · starting a fresh one", &live)

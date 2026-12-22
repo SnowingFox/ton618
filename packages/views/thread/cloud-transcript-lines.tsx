@@ -5,6 +5,7 @@ import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
 import { formatRetention, shortRequestId } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
+import { SandboxNotPushedLine, isSandboxNotPushed } from "./sandbox-not-pushed-line";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -150,12 +151,13 @@ export function SandboxIdleLine({
   retentionSeconds,
   className,
 }: {
-  sandbox: Pick<CloudSandbox, "display" | "state" | "endReason" | "unavailable"> | null;
+  sandbox: Pick<CloudSandbox, "display" | "state" | "stateReason" | "error" | "expiresAt" | "endReason" | "unavailable"> | null;
   /** The ended-by-retention wording uses the configured retention ("7 days"). */
   retentionSeconds?: number;
   className?: string;
 }): React.JSX.Element | null {
   if (!sandbox) return null;
+  if (isSandboxNotPushed(sandbox)) return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
   let mark: "paused" | "ended" | null = null;
   let text = "";
   let hint = "";

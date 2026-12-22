@@ -45,6 +45,7 @@ func (s *Server) mountGitHubAppRoutes(api chi.Router) {
 	api.Get("/auth/github/login", s.requireGitHubSignIn(s.handleGitHubLogin))
 	api.Get("/auth/github/callback", s.handleGitHubCallback)
 	api.Post("/auth/logout", s.handleLogout)
+	api.Post("/auth/clear-cache", s.handleClearBrowserCache)
 	api.Get("/auth/me", s.handleAuthMe)
 
 	api.Get("/admin/users", s.handleAdminUsers)
@@ -733,36 +734,54 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	revoke(auth.SessionToken(r))
 	if tok := auth.MockSessionToken(r); tok != "" {
 		revoke(tok)
-		clearMockSessionCookie(w)
 	}
+	w.Header().Set("Cache-Control", cacheNoStore)
 	// TON-124: the signed-out session's open sockets (browser tabs, desktop) close now; only
 	// sessions that are actually revoked by now are closed, whoever revoked them.
 	s.closeRevokedSessionSockets(r.Context(), auth.BearerToken(r), auth.SessionToken(r), auth.MockSessionToken(r))
-	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	// Attachments and images are kept in the browser for a year (TON-93, private immutable);
-	// signing out drops this origin's HTTP cache so they never outlive the session on a shared
-	// computer.
-	w.Header().Set("Clear-Site-Data", `"cache"`)
-	w.Header().Set("Cache-Control", cacheNoStore)
 	if failed {
-		// The client must not tell the user the session is gone when it is not.
+		// The client must not tell the user the session is gone when it is not: the cookie stays,
+		// so they are still signed in and can try again (TON-383).
 		writeError(w, http.StatusServiceUnavailable, "logout_failed", "could not end the session; try again")
 		return
 	}
+	if auth.MockSessionToken(r) != "" {
+		clearMockSessionCookie(w)
+	}
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	if r.URL.Query().Get("cache") != "separate" {
+		// A page loaded before TON-383 doesn't send clear-cache itself.
+		w.Header().Set("Clear-Site-Data", `"cache"`)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "revoked": revoked})
+}
+
+// POST /api/auth/clear-cache: attachments and images are kept in the browser for a year (TON-93,
+// private immutable); after a sign-out this drops the origin's HTTP cache, so they never outlive the
+// session on a shared computer. It is a request of its own because Chrome holds the response until
+// the cache is empty, which took up to 16 s: the client sends it and waits for nothing (TON-383).
+func (s *Server) handleClearBrowserCache(w http.ResponseWriter, r *http.Request) {
+	if !s.publicBrowserPostOK(w, r) {
+		return
+	}
+	w.Header().Set("Clear-Site-Data", `"cache"`)
+	w.Header().Set("Cache-Control", cacheNoStore)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // AuthMe is GET /api/auth/me: the caller with their profile, workspaces, CSRF token & invitations.
 type AuthMe struct {
 	WhoAmI
-	Name                    string               `json:"name,omitempty"`
-	Email                   string               `json:"email,omitempty"`
-	AvatarURL               string               `json:"avatarUrl,omitempty"`
-	GitHubLogin             string               `json:"githubLogin,omitempty"`
-	GitHubID                int64                `json:"githubId,omitempty"`
-	SignedIn                bool                 `json:"signedIn"` // an authenticated user session (not local owner fallback)
-	OnboardedAt             string               `json:"onboardedAt,omitempty"`
-	CSRFToken               string               `json:"csrfToken,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+	GitHubLogin string `json:"githubLogin,omitempty"`
+	GitHubID    int64  `json:"githubId,omitempty"`
+	SignedIn    bool   `json:"signedIn"` // an authenticated user session (not local owner fallback)
+	OnboardedAt string `json:"onboardedAt,omitempty"`
+	CSRFToken   string `json:"csrfToken,omitempty"`
+	// SessionExpiresInMs lets an idle page look again when its session is over (TON-383).
+	SessionExpiresInMs      int64                `json:"sessionExpiresInMs,omitempty"`
 	ActiveWorkspaceID       string               `json:"activeWorkspaceId,omitempty"`
 	Workspaces              []protocol.Workspace `json:"workspaces,omitempty"`
 	PendingInvitationsCount int                  `json:"pendingInvitationsCount"`
@@ -774,10 +793,11 @@ type AuthMe struct {
 func (s *Server) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	out := AuthMe{
-		WhoAmI:            WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
-		SignedIn:          p.Kind == auth.PrincipalUser && p.APIKeyID == "",
-		ActiveWorkspaceID: p.WorkspaceID,
-		IsMock:            p.IsMock,
+		WhoAmI:             WhoAmI{Kind: p.Kind, WorkspaceID: p.WorkspaceID, UserID: p.UserID, Role: p.Role, APIKeyID: p.APIKeyID, Scopes: p.Scopes},
+		SignedIn:           p.Kind == auth.PrincipalUser && p.APIKeyID == "",
+		ActiveWorkspaceID:  p.WorkspaceID,
+		IsMock:             p.IsMock,
+		SessionExpiresInMs: p.SessionExpiresIn.Milliseconds(),
 	}
 	if p.SessionSID != "" && s.authSvc != nil {
 		out.CSRFToken = s.authSvc.CSRFTokenForSession(p.SessionSID)

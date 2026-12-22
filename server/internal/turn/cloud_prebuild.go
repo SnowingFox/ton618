@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -41,44 +42,51 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	// The thread's next turn waits for this (the sandbox is still held): keep it short.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	script := `set -eu
-cur=$(git rev-parse --abbrev-ref HEAD)
-[ "$cur" = ` + target.ShellQuote(branch) + ` ] || { echo "on $cur, not pushing" >&2; exit 3; }
-if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo up-to-date; exit 0; fi
-[ -n "$(git log --oneline -1 2>/dev/null)" ] || exit 0
-git push -q -u origin "HEAD:refs/heads/$cur" && echo pushed`
-	res, err := cl.exec.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": thread.ID}, Timeout: 60 * time.Second})
-	if err != nil || res.ExitCode != 0 {
-		msg := ""
-		if err != nil {
-			msg = err.Error()
-		} else {
-			msg = execFailure(res)
-		}
-		log.Printf("cloud: thread %s: push %s at the end of the turn: %s (request_id=%s)", thread.ID, branch, msg, cl.started.Row.RequestID)
+	res, err := branchPush(cl.exec, cwd, thread.ID, branch, def).Push(ctx)
+	if errors.Is(err, cloudsync.ErrWrongBranch) {
+		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
+	err = pushRefusal(res, err)
+	if svc, _ := c.cloudService(); svc != nil {
+		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, err)
+	}
+	if err != nil {
+		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
+	}
+}
+
+// branchPush is ton618's own push of a thread's branch from its sandbox checkout.
+func branchPush(tgt target.ExecutionTarget, cwd, threadID, branch, def string) cloudsync.BranchPush {
+	return cloudsync.BranchPush{Branch: branch, Default: def, Run: func(ctx context.Context, script string, stdin []byte) (cloudsync.ShellOutput, error) {
+		res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Cwd: cwd, Stdin: stdin,
+			Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": threadID}, Timeout: 80 * time.Second})
+		if err != nil {
+			return cloudsync.ShellOutput{}, err
+		}
+		return cloudsync.ShellOutput{Stdout: res.Stdout, Stderr: res.Stderr, ExitCode: res.ExitCode}, nil
+	}}
 }
 
 // cloudWorkSaver commits uncommitted work as WIP on the thread's own branch and pushes it before
 // a policy kill (sandbox.WorkSaver). It never touches the default branch or another branch.
 type cloudWorkSaver struct{ c *Coordinator }
 
-func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threadID string) (string, string, error) {
+func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threadID string) (sandbox.SavedWork, error) {
 	c := w.c
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
-		return "", "", err
+		return sandbox.SavedWork{}, err
 	}
 	if strings.TrimSpace(thread.ParentThreadID) != "" {
-		return "", "", sandbox.ErrProtectedBranch
+		return sandbox.SavedWork{}, sandbox.ErrProtectedBranch
 	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
-		return strings.TrimSpace(thread.Branch), "", fmt.Errorf("the sandbox's agent is not connected")
+		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, fmt.Errorf("the sandbox's agent is not connected")
 	}
 	tgt, err := rt.Target(protocol.ExecutionTarget{ID: db.CloudTargetID(thread.WorkspaceID), NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
 	if err != nil {
-		return strings.TrimSpace(thread.Branch), "", err
+		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, err
 	}
 	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
@@ -93,7 +101,7 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	if cwd != "" {
 		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
-			return "", "", cerr
+			return sandbox.SavedWork{}, cerr
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)
@@ -104,27 +112,18 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 		}
 	}
 	if branch == "" || branch == def {
-		return branch, "", sandbox.ErrProtectedBranch
+		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
 	}
 	if cwd == "" {
-		return branch, "", errors.New("the thread has no checkout in its sandbox")
+		return sandbox.SavedWork{Branch: branch}, errors.New("the thread has no checkout in its sandbox")
 	}
-	argv := sandbox.WIPScript(branch, def, "saved before the cloud sandbox ended")
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: argv[0], Args: argv[1:], Cwd: cwd, Env: map[string]string{"GIT_TERMINAL_PROMPT": "0", "TON618_THREAD_ID": thread.ID}, Timeout: 80 * time.Second})
-	if err != nil {
-		return branch, "", err
+	push := branchPush(tgt, cwd, thread.ID, branch, def)
+	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
+	res, err := push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
+	if errors.Is(err, cloudsync.ErrWrongBranch) {
+		err = sandbox.ErrProtectedBranch
 	}
-	switch {
-	case res.ExitCode == 3:
-		return branch, "", sandbox.ErrProtectedBranch
-	case res.ExitCode != 0:
-		return branch, "", errors.New(pushFailure(res))
-	}
-	out := strings.TrimSpace(res.Stdout)
-	if commit, ok := strings.CutPrefix(out, "pushed "); ok {
-		return branch, strings.TrimSpace(commit), nil
-	}
-	return branch, "", nil
+	return sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}, pushRefusal(res, err)
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

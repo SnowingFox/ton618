@@ -12,6 +12,7 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
+import { isSandboxNotPushed } from "./sandbox-not-pushed-line";
 
 /** Short debounce on thread open so rapid sidebar navigation doesn't spin up skipped sandboxes. */
 export const AUTO_WAKE_CLOUD_DEBOUNCE_MS = 200;
@@ -171,18 +172,25 @@ export function useThreadCloudSandbox(params: {
   canEdit: boolean;
   isStreaming: boolean;
   sandboxStatus?: TurnRecord["sandboxStatus"];
+  /** The thread ran in the cloud before: after a move its old sandbox can still have unpushed work. */
+  usedCloud?: boolean;
 }) {
-  const { thread, target, canEdit, isStreaming, sandboxStatus } = params;
+  const { thread, target, canEdit, isStreaming, sandboxStatus, usedCloud = false } = params;
   const onCloud = thread?.runOn === "cloud" || target?.kind === "cloud";
   const sandboxOwnerId = thread?.parentThreadId || thread?.id;
   const authMe = useAuthMe();
   const accessReady = !thread?.createdByUserId || Boolean(authMe.data);
-  const threadSandboxQuery = useThreadSandbox(onCloud ? sandboxOwnerId : undefined);
+  const threadSandboxQuery = useThreadSandbox(onCloud || usedCloud ? sandboxOwnerId : undefined);
   const lastSandboxQuery = useCloudSandboxes(
     { threadId: sandboxOwnerId, limit: 1 },
     { enabled: onCloud && Boolean(sandboxOwnerId) && threadSandboxQuery.data === null },
   );
-  const idleSandbox = threadSandboxQuery.data ?? lastSandboxQuery.data?.sandboxes[0] ?? null;
+  const live = threadSandboxQuery.data;
+  const idleSandbox = onCloud
+    ? (live ?? lastSandboxQuery.data?.sandboxes[0] ?? null)
+    : live && isSandboxNotPushed(live)
+      ? live
+      : null;
   const cloudConfigQuery = useCloudConfig({ enabled: onCloud });
 
   useAutoWakeCloud({

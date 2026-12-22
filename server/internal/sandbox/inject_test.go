@@ -3,9 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -70,14 +68,15 @@ type saver struct {
 	calls  int
 	branch string
 	commit string
+	left   []string // files the save left out
 	err    error
 }
 
-func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (string, string, error) {
+func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (sandbox.SavedWork, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
-	return s.branch, s.commit, s.err
+	return sandbox.SavedWork{Branch: s.branch, Commit: s.commit, NotSaved: s.left}, s.err
 }
 
 func TestWIPPushedBeforeIdleKill(t *testing.T) {
@@ -158,72 +157,43 @@ func TestWIPPushedBeforePolicyKill(t *testing.T) {
 	}
 }
 
-// The WIP script commits on the thread branch, pushes, and refuses the default branch.
-func TestWIPScriptProtectsBranches(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
+// A save that left secret files behind names them, and is not a plain success when nothing else
+// was saved.
+func TestSavedWorkEventNamesWhatStayedBehind(t *testing.T) {
+	many := make([]string, 60)
+	for i := range many {
+		many[i] = fmt.Sprintf("keys/%02d.pem", i)
 	}
-	dir := t.TempDir()
-	remote := filepath.Join(dir, "remote.git")
-	work := filepath.Join(dir, "work")
-	run := func(cwd string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Dir = cwd
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run(dir, "git", "init", "-q", "--bare", "-b", "main", remote)
-	run(dir, "git", "clone", "-q", remote, work)
-	run(work, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init")
-	run(work, "git", "push", "-q", "origin", "HEAD:refs/heads/main")
-	script := func(expect, def string) (string, int) {
-		argv := sandbox.WIPScript(expect, def, "unsaved work from a cloud sandbox")
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = work
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_TERMINAL_PROMPT=0")
-		out, err := cmd.CombinedOutput()
-		code := 0
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		}
-		return strings.TrimSpace(string(out)), code
-	}
-	// On the default branch: refused, nothing committed.
-	if err := os.WriteFile(filepath.Join(work, "a.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, code := script("main", "main"); code != 3 {
-		t.Fatalf("default branch must be refused (exit 3), got %d: %s", code, out)
-	}
-	// On another branch than expected: refused.
-	run(work, "git", "checkout", "-q", "-b", "someone-else")
-	if _, code := script("ton/fix", "main"); code != 3 {
-		t.Fatal("another branch must be refused")
-	}
-	// On the thread branch: commit + push.
-	run(work, "git", "checkout", "-q", "-b", "ton/fix")
-	out, code := script("ton/fix", "main")
-	if code != 0 || !strings.HasPrefix(out, "pushed ") {
-		t.Fatalf("WIP push: %d %s", code, out)
-	}
-	sha := strings.TrimPrefix(out, "pushed ")
-	if got := run(remote, "git", "rev-parse", "refs/heads/ton/fix"); got != sha {
-		t.Fatalf("remote ton/fix = %s, want %s", got, sha)
-	}
-	if msg := run(work, "git", "log", "-1", "--format=%s"); !strings.HasPrefix(msg, "WIP: ") {
-		t.Fatalf("commit message %q", msg)
-	}
-	if got := run(remote, "git", "rev-parse", "refs/heads/main"); got == sha {
-		t.Fatal("main must not move")
-	}
-	// Nothing left: clean.
-	if out, code := script("ton/fix", "main"); code != 0 || out != "clean" {
-		t.Fatalf("second run: %d %s", code, out)
+	for name, tc := range map[string]struct {
+		saver *saver
+		typ   string
+		err   string
+		names int
+	}{
+		"pushed the rest":     {&saver{branch: "ton/x", commit: "1234567abc", left: []string{".env"}}, protocol.CloudEventWIPPushed, "", 1},
+		"only secret files":   {&saver{branch: "ton/x", left: []string{".env", "a\nb.pem"}}, protocol.CloudEventWIPFailed, `not saved: .env, "a\nb.pem"`, 2},
+		"a folder of keys":    {&saver{branch: "ton/x", left: many}, protocol.CloudEventWIPFailed, "not saved: keys/00.pem, keys/01.pem, keys/02.pem and 57 more", 50},
+		"secrets in a commit": {&saver{branch: "ton/x", left: []string{".env"}, err: sandbox.SecretsInCommits([]string{".env"})}, protocol.CloudEventWIPFailed, "not pushed: commits on this branch contain .env", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "a")
+			e.svc.SetWorkSaver(tc.saver)
+			st, err := e.ensure()
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.svc.EndThread(context.Background(), st.Row.ThreadID, protocol.CloudEndMoved)
+			if !hasEvent(e.events(st.Row.ID), tc.typ, func(ev db.CloudEventRow) bool {
+				names, _ := ev.Data["not_saved"].([]any)
+				msg, _ := ev.Data["error"].(string)
+				return len(names) == tc.names && ev.Data["not_saved_count"] == float64(len(tc.saver.left)) && msg == tc.err
+			}) {
+				for _, ev := range e.events(st.Row.ID) {
+					t.Logf("%s %v", ev.Type, ev.Data)
+				}
+				t.Fatalf("want %s with error %q and %d names", tc.typ, tc.err, tc.names)
+			}
+		})
 	}
 }
 
