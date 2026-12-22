@@ -21,7 +21,8 @@ import { isServerAssetSrc, markdownUrlTransform, parseDriveFileHref } from "./im
 import { useMarkdownEntityResolver, type MarkdownEntityResolver } from "./MarkdownEntityResolver"
 import { markdownTableComponents } from "./MarkdownTable"
 import { MarkdownImage } from "./MarkdownImage"
-import { rehypeStreamFade, streamPieceComponents, type StreamPiece } from "./stream-fade"
+import { rehypeStreamFade, streamPieceComponents } from "./stream-fade"
+import type { StreamPiece } from "./stream-plan"
 import { SvgBlock } from "./SvgBlock"
 
 export type RenderMode = "terminal" | "minimal" | "full"
@@ -221,7 +222,7 @@ function createFencedCodeRenderer(blockClassName: string): NonNullable<Component
         node.position.start.line !== node.position.end.line)
 
     if (isBlock) {
-      const code = String(children).replace(/\n$/, "")
+      const code = String(children ?? "").replace(/\n$/, "")
       return (
         <FencedCode
           code={code}

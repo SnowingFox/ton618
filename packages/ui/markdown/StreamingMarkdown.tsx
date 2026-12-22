@@ -2,10 +2,8 @@
 
 import * as React from "react"
 import { Markdown, MarkdownFrame, MarkdownPart, type MarkdownFileClickHandler, type RenderMode } from "./Markdown"
-import { closeEmphasis } from "./stream-cut"
-import type { StreamPiece } from "./stream-fade"
 import { needsWholeParse, splitStreamParts, type StreamPart } from "./stream-parts"
-import { useFreshBlocks } from "./use-fresh-blocks"
+import type { StreamPiece } from "./stream-plan"
 import { useStreamedText } from "./use-streamed-text"
 
 export interface StreamingMarkdownProps {
@@ -68,8 +66,7 @@ export function StreamingMarkdown({
 
 function StreamedMarkdown({ content, isStreaming, fresh, mode = "minimal", ...frame }: StreamingMarkdownProps): React.JSX.Element | null {
   const frameRef = React.useRef<HTMLDivElement>(null)
-  const { text, pieces, growing } = useStreamedText(content, isStreaming, { fresh, frame: frameRef })
-  useFreshBlocks(frameRef, growing || pieces.length > 0)
+  const { text, closing, pieces } = useStreamedText(content, isStreaming, { fresh, frame: frameRef })
   const parts = React.useMemo(() => (needsWholeParse(text) ? [{ start: 0, text }] : splitStreamParts(text)), [text])
   if (parts.length === 0) return null
   return (
@@ -79,7 +76,7 @@ function StreamedMarkdown({ content, isStreaming, fresh, mode = "minimal", ...fr
         <React.Fragment key={i}>
           {i > 0 && "\n"}
           <Part
-            text={growing && i === parts.length - 1 ? closeEmphasis(part.text) : part.text}
+            text={i === parts.length - 1 ? part.text + closing : part.text}
             mode={mode}
             offset={part.start}
             pieces={piecesIn(pieces, part, parts[i + 1])}

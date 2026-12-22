@@ -187,6 +187,20 @@ describe.skipIf(!hasChromium())("rows that gain something (TON-389)", () => {
     }, 20_000);
   }
 
+  test("an image that loads widens its bubble in small steps", async () => {
+    await withLiveTurn({ blocks: [shell("b", 5, "bun test", "running")] }, async ({ page, frames }) => {
+      await page.context().route("**/proof.svg", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect width="300" height="180"/></svg>' });
+      });
+      await page.evaluate(() => window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta: "![proof](https://fixture.invalid/proof.svg)\n" }));
+      await page.waitForTimeout(1300);
+      const seen = (await frames()).filter((frame) => frame.w > 0);
+      expect(seen.at(-1).w).toBeGreaterThan(250);
+      expect(Math.max(...steps(seen, "w"))).toBeLessThan(56);
+    });
+  }, 20_000);
+
   test("someone else's message opens from nothing; opening the chat moves nothing", async () => {
     await withLiveTurn({}, async ({ page, frames }) => {
       await page.waitForTimeout(300);
@@ -264,4 +278,211 @@ describe.skipIf(!hasChromium())("reading while it streams (TON-389)", () => {
       expect(await page.locator(`${ANSWER} .sd-fade-in`).count()).toBe(0);
     });
   }, 20_000);
+});
+
+const CHINESE = `导入功能现在可以读取最大 **50 MB** 的文件，不用全部放进内存，页面会先显示前面的错误，其余的继续检查。
+
+- 每一行错误都会说明是*哪一列*，并链接到 [导入指南](https://example.com/guide)
+- 按 \`Esc\` 可以停止上传
+
+| 文件 | 行数 |
+| --- | --- |
+| 客户 | 120000 |
+
+很旧的文件用的是另一种分隔符，我建议只问一次并记住答案。`;
+
+/** Text a reader can see: its fade has begun. */
+const VISIBLE = `window.visibleText = (root) => {
+  let out = "";
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) if (!node.parentElement.closest(".sd-fade-wait")) out += node.data;
+  return out;
+}`;
+
+/** Sends text at a speed (characters per second), the way a model does. */
+const sendAt = (page, all, rate) => page.evaluate(async ([all, rate]) => {
+  const t0 = performance.now();
+  for (let sent = 0; sent < all.length; ) {
+    const due = Math.min(all.length, Math.ceil(((performance.now() - t0 + 16) * rate) / 1000));
+    if (due > sent) window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta: all.slice(sent, due) });
+    sent = Math.max(sent, due);
+    await new Promise((resolve) => setTimeout(resolve, 16));
+  }
+}, [all, rate]);
+
+describe.skipIf(!hasChromium())("the bubble always contains its text (TON-389)", () => {
+  for (const [language, reply] of [["English", REPLY], ["Chinese", CHINESE]]) {
+    for (const [width, rate] of [[1440, 60], [1440, 300], [1440, 3000], [390, 300]]) {
+      test(`${language}, ${width}px, ${rate} characters per second`, async () => {
+        await withLiveTurn({ width, blocks: [shell("b", 5, "bun test", "running")] }, async ({ page, end }) => {
+          await page.evaluate((selector) => {
+            window.__past = { right: 0, below: 0, frames: 0 };
+            const read = () => {
+              const box = [...document.querySelectorAll(selector)].at(-1);
+              if (!box) return;
+              window.__past.frames += 1;
+              const style = getComputedStyle(box);
+              const edge = box.getBoundingClientRect();
+              const opacity = (el) => (el === box ? 1 : Number(getComputedStyle(el).opacity) * opacity(el.parentElement));
+              const range = document.createRange();
+              const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+              for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+                if (!node.data.trim() || opacity(node.parentElement) <= 0.05) continue;
+                range.setStart(node, 0);
+                range.setEnd(node, node.data.trimEnd().length);
+                for (const rect of range.getClientRects()) {
+                  window.__past.right = Math.max(window.__past.right, rect.right - edge.right + Number.parseFloat(style.paddingRight));
+                  window.__past.below = Math.max(window.__past.below, rect.bottom - edge.bottom + Number.parseFloat(style.paddingBottom));
+                }
+              }
+            };
+            const next = () => requestAnimationFrame(() => {
+              const last = new ResizeObserver(() => {
+                last.disconnect();
+                read();
+                next();
+              });
+              last.observe(document.body);
+            });
+            next();
+          }, ANSWER);
+          await page.evaluate(() => window.fixture.event({ type: "tool_call_completed", turnId: "b", callId: "c-b-5", output: "ok" }));
+          await sendAt(page, rate === 60 ? reply.slice(0, 110) : reply, rate);
+          await end();
+          await page.waitForTimeout(600);
+          const past = await page.evaluate(() => window.__past);
+          expect(past.frames).toBeGreaterThan(30);
+          expect(past.right).toBeLessThan(4);
+          expect(past.below).toBeLessThan(4);
+        });
+      }, 20_000);
+    }
+  }
+});
+
+describe.skipIf(!hasChromium())("nothing waits long, and nothing is changed (TON-389)", () => {
+  /** When each delta's text became visible, in ms after it was sent. */
+  const delays = (page, before, deltas, every) => page.evaluate(async ([selector, before, deltas, every, visible]) => {
+    (0, eval)(visible);
+    const shown = () => window.visibleText([...document.querySelectorAll(selector)].at(-1) ?? document.createElement("p"));
+    window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta: before });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const sent = [];
+    const out = deltas.map(() => null);
+    let running = true;
+    const look = () => {
+      const text = shown();
+      let upTo = before.trimEnd();
+      deltas.forEach((delta, i) => {
+        upTo = i === 0 ? before + delta : upTo + delta;
+        if (out[i] === null && sent[i] !== undefined && text.startsWith(upTo.trimEnd())) out[i] = performance.now() - sent[i];
+      });
+      if (running) requestAnimationFrame(look);
+    };
+    look();
+    for (const [i, delta] of deltas.entries()) {
+      sent[i] = performance.now();
+      window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta });
+      await new Promise((resolve) => setTimeout(resolve, every));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    running = false;
+    return out;
+  }, [ANSWER, before, deltas, every, VISIBLE]);
+
+  for (const [name, before, deltas] of [
+    ["a long path", "The file is ", ["packages/", "views/", "thread/", "fixtures/", "captain-", "requests", ".fixture", ".tsx"]],
+    ["Thai", "Translation follows. ", ["ระบบ", "จะ", "บันทึก", "ข้อความ", "ของคุณ", "โดย", "อัตโนมัติ"]],
+    ["Chinese", "说明：", ["导入", "功能", "现在", "可以", "读取", "更大", "的文件"]],
+    ["one long word", "See ", ["Donau", "dampf", "schiff", "fahrts"]],
+  ]) {
+    test(`${name}: every piece becomes visible soon after it came`, async () => {
+      await withLiveTurn({}, async ({ page }) => {
+        const seen = await delays(page, before, deltas, 110);
+        expect(seen).not.toContain(null);
+        expect(Math.max(...seen)).toBeLessThan(450);
+      });
+    }, 20_000);
+  }
+
+  test("a short word after a long path does not wait at the end of the stream", async () => {
+    await withLiveTurn({}, async ({ page, stream }) => {
+      await stream("Ready. ", 40, 520);
+      const lag = await page.evaluate(async ([selector, visible]) => {
+        (0, eval)(visible);
+        const path = "packages/views/thread/fixtures/captain-requests.fixture.tsx";
+        const shown = () => window.visibleText([...document.querySelectorAll(selector)].at(-1));
+        const until = async (done) => { while (!done() && performance.now() < 60_000) await new Promise((resolve) => requestAnimationFrame(resolve)); };
+        window.fixture.event({ type: "text_delta", turnId: "b", blockId: "x", delta: `${path} OK` });
+        await until(() => shown().includes(path));
+        const at = performance.now();
+        window.fixture.event({ type: "turn_completed", turnId: "b", completedAt: new Date().toISOString(), durationMs: 4000 });
+        await until(() => shown().endsWith("OK"));
+        return performance.now() - at;
+      }, [ANSWER, VISIBLE]);
+      expect(lag).toBeLessThan(120);
+    });
+  }, 20_000);
+
+  for (const reply of ["Done.", "好的。", "All done."]) {
+    test(`"${reply}" as the only delta leaves nothing behind`, async () => {
+      await withLiveTurn({}, async ({ page, stream, end }) => {
+        await stream(reply, 40, 300);
+        await end();
+        await page.waitForTimeout(700);
+        expect(await page.locator(ANSWER).last().evaluate((el) => [el.textContent, el.querySelectorAll('[class*="sd-fade"]').length, el.querySelectorAll("p span").length])).toEqual([reply, 0, 0]);
+        const idle = await page.evaluate(async () => {
+          let calls = 0;
+          const real = window.requestAnimationFrame;
+          window.requestAnimationFrame = (run) => {
+            if (!String(run).includes("ResizeObserver")) calls += 1;
+            return real(run);
+          };
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          window.requestAnimationFrame = real;
+          return calls;
+        });
+        expect(idle).toBe(0);
+      });
+    }, 20_000);
+  }
+
+  test("copied code is the code that came, also before its block is closed", async () => {
+    await withLiveTurn({}, async ({ page, stream, end }) => {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value) => { window.copied = value; } } }));
+      const copy = async () => {
+        await page.locator(ANSWER).last().getByRole("button", { name: "Copy code", exact: true }).click();
+        return page.evaluate(() => window.copied);
+      };
+      const code = 'echo "$USER" _config\nif (a * b > __dirname) `x` **y';
+      await stream(`Here is the command.\n\n\`\`\`sh\n${code}`, 200, 500);
+      expect(await copy()).toBe(code);
+      await stream("\n```\n", 200, 300);
+      await end();
+      await page.waitForTimeout(500);
+      expect(await copy()).toBe(code);
+    });
+  }, 20_000);
+
+  test("a long code block is read line by line once", async () => {
+    await withLiveTurn({}, async ({ page, stream, end }) => {
+      await stream("Here is a script.\n\n```js\nlet a = 0;\n", 200, 900);
+      await page.evaluate(() => {
+        window.__matches = 0;
+        for (const method of ["querySelectorAll"]) {
+          const real = Element.prototype[method];
+          Element.prototype[method] = function (selector) {
+            const found = real.call(this, selector);
+            if (selector.includes(".line")) window.__matches += found.length;
+            return found;
+          };
+        }
+      });
+      await stream(`${"a += 1;\n".repeat(1500)}\`\`\`\n`, 20_000, 1500);
+      await end();
+      await page.waitForTimeout(700);
+      expect(await page.locator(`${ANSWER} .line`).count()).toBeGreaterThan(1500);
+      expect(await page.evaluate(() => window.__matches)).toBeLessThan(1500 * 12);
+    });
+  }, 30_000);
 });

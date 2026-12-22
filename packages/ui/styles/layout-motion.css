@@ -26,6 +26,12 @@
   --motion-text-ease: cubic-bezier(0.37, 0, 0.63, 1);
 }
 
+/* Streamed text that is laid out but not its turn yet (stream-reveal). Nobody can select or hear it. */
+.sd-fade-wait {
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* Auto-height collapse: rows 0fr → 1fr. The child clips while closed. */
 .ton-collapse {
   display: grid;
@@ -193,5 +199,10 @@
   .ton-menu-pop,
   .ton-pane-in {
     animation: none !important;
+  }
+
+  .sd-fade-wait {
+    opacity: 1;
+    visibility: visible;
   }
 }

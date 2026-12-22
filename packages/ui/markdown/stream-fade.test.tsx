@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown, MarkdownPart, getMarkdownParseCount } from "./Markdown";
-import type { StreamPiece } from "./stream-fade";
+import type { StreamPiece } from "./stream-plan";
 
 /* TON-389: every piece of streamed text gets a span with its own fade, in every kind of text. */
 
 const now = () => performance.now();
 const html = (text: string, starts: number[], offset = 0) =>
-  renderToStaticMarkup(<MarkdownPart text={text} mode="full" offset={offset} pieces={starts.map((start): StreamPiece => ({ start, at: now() }))} />);
+  renderToStaticMarkup(<MarkdownPart text={text} mode="full" offset={offset} pieces={starts.map((start): StreamPiece => ({ start, begun: now(), spans: new Set() }))} />);
 const faded = (markup: string) => [...markup.matchAll(/<span class="sd-fade-in"[^>]*>(.*?)<\/span>/g)].map((m) => m[1]!);
 const plain = (markup: string) => markup.replace(/<\/?span[^>]*>/g, "");
 

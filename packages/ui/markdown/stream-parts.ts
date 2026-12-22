@@ -1,3 +1,5 @@
+import { CodeScan, FENCE_START_RE, QUOTE_RE } from "./stream-code"
+
 /**
  * Splits a streaming document into parts that can be parsed on their own, so only the last one is
  * parsed again as text arrives (TON-147). Drawn one after the other inside one element, the parts
@@ -11,10 +13,10 @@ export interface StreamPart {
   text: string
 }
 
-const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/
-/** In a list, a fence can be indented as far as its item. */
-const NESTED_FENCE_RE = /^\s*(`{3,}|~{3,})/
+const QUOTED_RE = /^ {0,3}>/
 const LIST_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/
+/** A code block without a fence: blank lines between its lines belong to it. */
+const INDENTED_RE = /^(?: {4}| {0,3}\t)/
 /** Link definitions and footnotes reach across parts. */
 const CROSS_REFERENCE_RE = /^ {0,3}\[[^\]\n]+\]:/m
 
@@ -25,11 +27,13 @@ export function needsWholeParse(text: string): boolean {
 
 export function splitStreamParts(text: string): StreamPart[] {
   const parts: StreamPart[] = []
+  const code = new CodeScan()
   let start = -1
   let end = 0
   let isList = false
   let blank = false
-  let fence: string | null = null
+  /** The last line is code: it keeps the blank lines behind it, as it does in the whole document. */
+  let inCode = false
   const close = () => {
     if (start >= 0) parts.push({ start, text: text.slice(start, end) })
     start = -1
@@ -39,34 +43,32 @@ export function splitStreamParts(text: string): StreamPart[] {
     const newline = text.indexOf("\n", at)
     const lineEnd = newline < 0 ? text.length : newline
     const line = text.slice(at, lineEnd)
-    if (fence !== null) {
+    const before = code.openAt(text, at)
+    const after = code.openAt(text, lineEnd + 1)
+    const quoted = QUOTED_RE.test(line)
+    if (before && (after || FENCE_START_RE.test(line.replace(QUOTE_RE, "").trimEnd()))) {
       end = lineEnd
-      const mark = NESTED_FENCE_RE.exec(line)?.[1]
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) {
-        fence = null
-        if (!isList) close()
-      }
+      if (!after && !isList && !quoted) close()
     } else if (!line.trim()) {
       blank = true
     } else {
       const nested = isList && /^\s/.test(line)
-      const mark = (nested ? NESTED_FENCE_RE : FENCE_RE).exec(line)?.[1]
-      const continuesList = nested || (isList && LIST_RE.test(line))
-      if ((mark && !nested) || (blank && !continuesList)) close()
+      const indented = INDENTED_RE.test(line)
+      const continues = nested || indented || (isList && LIST_RE.test(line))
+      if ((after && !nested && !quoted) || (blank && !continues)) close()
       if (start < 0) {
         start = at
         isList = false
       }
       // Also a list right below a line of text. Taking more into one part is always safe.
       isList ||= LIST_RE.test(line)
-      if (mark) fence = mark
       end = lineEnd
       blank = false
+      inCode = indented
     }
     at = lineEnd + 1
+    if (at >= text.length && start >= 0 && (after || inCode)) end = text.length
   }
-  // Code that is still open keeps its last blank line, as it does in the whole document.
-  if (fence !== null) end = text.length
   close()
   return parts
 }

@@ -109,24 +109,28 @@ describe("useStreamedText (TON-95)", () => {
     });
   });
 
-  test("the rest follows after the end of the stream, in steps and without a gap", async () => {
-    const seen: string[] = [];
-    const store = createTextStore({ content: "", streaming: true });
-    const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
-    const root = mountHeadless(<Probe store={store} onText={(t) => seen.push(t)} />);
-    try {
-      flushSync(() => store.set({ content: words }));
-      flushSync(() => store.set({ streaming: false }));
-      expect(seen.at(-1)).not.toBe(words);
-      for (let i = 0; i < 100 && seen.at(-1) !== words; i += 1) await new Promise((r) => setTimeout(r, 10));
-      expect(seen.at(-1)).toBe(words);
-      // Only ever a longer beginning of the text, cut between words.
-      expect(seen.every((t, i) => words.startsWith(t) && t.length >= (seen[i - 1]?.length ?? 0))).toBe(true);
-      expect(seen.every((t) => t === words || t === "" || t.endsWith(" ") || words[t.length] === " ")).toBe(true);
-      expect(new Set(seen).size).toBeGreaterThan(4);
-    } finally {
-      root.unmount();
-    }
+  test("at the end of the stream the rest is laid out at once, in pieces of whole words", () => {
+    withReducedMotion(false, () => {
+      const store = createTextStore({ content: "", streaming: true });
+      const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+      let last = { text: "", closing: "", pieces: [] as readonly { start: number }[] };
+      function Pieces(): null {
+        const state = React.useSyncExternalStore(store.subscribe, store.get, store.get);
+        last = useStreamedText(state.content, state.streaming, { fresh: true });
+        return null;
+      }
+      const root = mountHeadless(<Pieces />);
+      try {
+        flushSync(() => store.set({ content: `${words} **bo` }));
+        flushSync(() => store.set({ streaming: false }));
+        expect(last.text).toBe(`${words} **bo`);
+        expect(last.closing).toBe("");
+        expect(last.pieces.length).toBeGreaterThan(4);
+        expect(last.pieces.every(({ start }) => start === 0 || last.text[start] === " " || last.text[start - 1] === " ")).toBe(true);
+      } finally {
+        root.unmount();
+      }
+    });
   });
 
   test("text replaced by a shorter one is never sliced past its end", () => {

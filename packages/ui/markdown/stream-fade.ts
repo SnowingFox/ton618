@@ -1,19 +1,12 @@
 import * as React from "react"
 import { MOTION_TEXT_MS } from "../lib/motion"
+import type { StreamPiece } from "./stream-plan"
 
 /**
- * The fade of freshly streamed text (TON-389). Every piece of text that appears gets a span with
- * its own full fade. Pieces appear faster than one fades, so the end of the text is a soft gradient
- * that moves forward. Once a piece has faded in, it goes back to plain text.
+ * The fade of freshly streamed text (TON-389). Every piece of text gets a span with its own full
+ * fade. Pieces become visible faster than one fades, so the end of the text is a soft gradient that
+ * moves forward. Once a piece has faded in, it goes back to plain text.
  */
-
-/** A piece of text that appeared at once. */
-export interface StreamPiece {
-  /** Offset of its first character. */
-  start: number
-  /** When it appeared (`performance.now()`). */
-  at: number
-}
 
 interface HastPoint {
   offset?: number
@@ -31,7 +24,7 @@ interface HastNode {
 const PIECE_TAG = "stream-piece-"
 /** Drawn as one: a link chip or inline code needs its plain text, and it always arrives whole. */
 const WHOLE_TAGS = new Set(["a", "code"])
-/** Blocks fade by themselves (`useFreshBlocks`, code lines). */
+/** Blocks and code lines fade by themselves (`StreamReveal`). */
 const SKIP_TAGS = new Set(["pre", "img", "svg"])
 
 function textLength(node: HastNode): number {
@@ -47,7 +40,7 @@ export function rehypeStreamFade({ pieces, offset }: { pieces: readonly StreamPi
   const wrap = (child: HastNode, piece: StreamPiece): HastNode => ({
     type: "element",
     tagName: `${PIECE_TAG}${piece.start}`,
-    properties: { dataAt: piece.at },
+    properties: { piece },
     children: [child],
   })
 
@@ -88,22 +81,28 @@ export function rehypeStreamFade({ pieces, offset }: { pieces: readonly StreamPi
   }
 }
 
-/** The span of one piece. When the text around it is parsed anew, a fade that already ran goes on. */
-function StreamPieceSpan({ children, "data-at": at }: { children?: React.ReactNode; "data-at"?: number | string }): React.ReactElement {
-  const [elapsed] = React.useState(() => Math.round(performance.now() - Number(at)))
-  return React.createElement(
-    "span",
-    { className: "sd-fade-in", style: elapsed > 24 ? { animationDelay: `${-elapsed}ms` } : undefined },
-    children,
+/**
+ * The span of one piece. `StreamReveal` changes its class when it is its turn, so the class set here is
+ * only the first one. When the text around it is parsed anew, a fade that already ran goes on.
+ */
+function StreamPieceSpan({ children, piece }: { children?: React.ReactNode; piece: StreamPiece }): React.ReactElement {
+  const [first] = React.useState(() => {
+    if (piece.begun === null) return { className: "sd-fade-wait" }
+    const elapsed = Math.round(performance.now() - piece.begun)
+    return { className: "sd-fade-in", style: elapsed > 24 ? { animationDelay: `${-Math.min(elapsed, MOTION_TEXT_MS)}ms` } : undefined }
+  })
+  const ref = React.useCallback(
+    (el: HTMLSpanElement | null) => {
+      if (!el) return
+      piece.spans.add(el)
+      return () => void piece.spans.delete(el)
+    },
+    [piece]
   )
+  return React.createElement("span", { ref, ...first }, children)
 }
 
 /** The react-markdown components for the tags `rehypeStreamFade` adds. */
 export function streamPieceComponents(pieces: readonly StreamPiece[]): Record<string, typeof StreamPieceSpan> {
   return Object.fromEntries(pieces.map((piece) => [`${PIECE_TAG}${piece.start}`, StreamPieceSpan]))
-}
-
-/** True once a piece has fully faded in. */
-export function pieceSettled(piece: StreamPiece, now: number): boolean {
-  return now - piece.at >= MOTION_TEXT_MS
 }

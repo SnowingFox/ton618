@@ -67,6 +67,31 @@ export class SizeFollower {
     return this.frame !== 0
   }
 
+  /** Where it is going. */
+  get goal(): BoxSize {
+    return this.target
+  }
+
+  /** Its size `seconds` from now. */
+  ahead(seconds: number): BoxSize {
+    return { width: springStep(this.width, this.target.width, seconds).value, height: springStep(this.height, this.target.height, seconds).value }
+  }
+
+  /** At least this big at once, at the speed it has: something on screen has to be inside. */
+  atLeast(size: BoxSize): void {
+    const before = this.height.value
+    this.width.value = Math.max(this.width.value, size.width)
+    this.height.value = Math.max(before, size.height)
+    this.moved(this.height.value - before)
+    this.write({ width: this.width.value, height: this.height.value })
+  }
+
+  /** The row knows what its boxes move by themselves. */
+  private moved(by: number): void {
+    const row = this.box?.closest(`[${SMOOTH_ROW}]`)
+    if (row) movedInRow.set(row, (movedInRow.get(row) ?? 0) + by)
+  }
+
   /** Move to a new size, from the size and at the speed on screen now. */
   to(target: BoxSize): void {
     this.target = target
@@ -97,8 +122,7 @@ export class SizeFollower {
     const before = this.height.value
     this.height = springStep(this.height, this.target.height, seconds)
     const rest = springAtRest(this.width, this.target.width) && springAtRest(this.height, this.target.height)
-    const row = this.box?.closest(`[${SMOOTH_ROW}]`)
-    if (row) movedInRow.set(row, (movedInRow.get(row) ?? 0) + (rest ? this.target.height : this.height.value) - before)
+    this.moved((rest ? this.target.height : this.height.value) - before)
     if (rest) {
       this.jump(this.target)
       this.onRest?.()
