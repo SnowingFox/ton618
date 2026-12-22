@@ -58,13 +58,33 @@ describe("drafts the browser refuses to save (TON-220)", () => {
     assert.equal(store().draftsByThread.t1, "short");
   });
 
-  it("when nothing can be saved, no older copy is left", () => {
+  it("when nothing can be written at all, what is saved stays as it is, and the draft says so", () => {
     store().setDraft("t1", "the question");
+    store().setDraft("t2", "another question");
     free = -Infinity;
     paste("t1", "x".repeat(5_000));
-    assert.deepEqual(unsaved(), ["t1"]);
+    assert.deepEqual([unsaved(), savedText("t1"), savedText("t2")], [["t1"], "the question", "another question"]);
+  });
+
+  it("a refused draft takes nothing away from what another tab saved meanwhile", () => {
+    store().setDraft("t1", "mine");
+    const record = JSON.parse(personStorage.getItem("ton618.composer")!);
+    record.state.draftsByThread = { t1: "written in the other tab", t3: "a third draft" };
+    personStorage.setItem("ton618.composer", JSON.stringify(record));
+    free = 100;
+    paste("t2", "b".repeat(5_000));
+    assert.deepEqual([unsaved(), savedText("t1"), savedText("t3")], [["t2"], "written in the other tab", "a third draft"]);
+  });
+
+  it("while one draft is refused, another one and the model are still saved", () => {
+    store().setDraft("t1", "a question");
+    free = 1_000;
+    paste("t2", "x".repeat(5_000));
+    store().setModel("a-model", "a-route");
+    store().setDraft("t1", "a longer question");
+    assert.deepEqual([unsaved(), savedText("t1")], [["t2"], "a longer question"]);
     reload();
-    assert.deepEqual(store().draftsByThread, {});
+    assert.deepEqual([store().modelKey, store().draftsByThread], ["a-model", { t1: "a longer question" }]);
   });
 
   it("a refused draft takes nothing away from what was saved of the others", () => {
@@ -108,6 +128,21 @@ describe("drafts the browser refuses to save (TON-220)", () => {
     assert.deepEqual(unsaved().sort(), ["t1", "t2"]);
     store().setDraft("t1", "short");
     assert.deepEqual([unsaved(), savedText("t1")], [["t2"], "short"]);
+  });
+
+  it("a longer model name that does not fit any more costs no saved draft", () => {
+    paste("t1", "a".repeat(500_000));
+    free = 0;
+    store().setModel("a-much-longer-model-name", "a-much-longer-route");
+    paste("t2", "b".repeat(300_000));
+    assert.deepEqual([unsaved(), savedText("t1")?.length, savedText("t2")], [["t2"], 500_000, undefined]);
+    // Nor does sending one of them: only that one goes.
+    store().setDraft("t2", "");
+    store().clearDraft("t2");
+    assert.deepEqual([unsaved(), savedText("t1")?.length], [[], 500_000]);
+    store().setModel("an-even-much-longer-model-name-than-before", "an-even-much-longer-route-than-before");
+    store().clearDraft("t1");
+    assert.deepEqual([unsaved(), savedText("t1")], [[], undefined]);
   });
 
   it("a card is said to be lost exactly when what is stored leaves it out", () => {
