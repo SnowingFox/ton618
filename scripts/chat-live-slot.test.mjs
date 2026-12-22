@@ -216,7 +216,7 @@ describe.skipIf(!hasChromium())("the Working → reply handoff always ends (TON-
     });
   }, 20_000);
 
-  for (const target of ["the height ease", "every animation"]) {
+  for (const target of ["the slot's own animations", "every animation"]) {
     test(`cancelling ${target} from outside ends the handoff once`, async () => {
       await withWorkingTurn({}, async ({ run, reply, wait, result }) => {
         await reply(1, REPLY);

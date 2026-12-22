@@ -15,7 +15,7 @@ import { prefersReducedMotion } from "./motion"
 export type RowOrigin =
   /** It was there when the list opened, or was loaded above. It settles for a moment first. */
   | "history"
-  /** It was made here and has its own entrance. */
+  /** It was made here: it opens from nothing, and its bubble has its own entrance. */
   | "sent"
   /** It came in at the end: it opens from nothing. */
   | "arrived"
@@ -60,7 +60,7 @@ class Row {
     const before = this.size
     this.size = { width, height }
     if (!before) {
-      if (this.origin === "arrived" && height > 0 && onScreen(this.row)) this.open(-height)
+      if (this.origin !== "history" && height > 0 && onScreen(this.row)) this.open(-height)
       return
     }
     // What a box in it moved by itself is smooth already; the rest is not.

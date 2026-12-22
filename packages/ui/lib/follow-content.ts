@@ -134,6 +134,7 @@ export class ContentFollower {
     box.style.height = ""
     content.style.width = ""
     content.style.maxWidth = ""
+    for (const el of [box, content]) if (!el.getAttribute("style")) el.removeAttribute("style")
     // Its own layout may round differently. That is the new rest, not a change to follow.
     this.shown = this.measure()
   }

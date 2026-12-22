@@ -32,8 +32,8 @@
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows var(--motion-size) var(--motion-size-ease),
-    opacity var(--motion-size) var(--motion-size-ease);
+    grid-template-rows var(--motion-base) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease);
 }
 
 .ton-collapse[data-open="true"] {
@@ -49,7 +49,7 @@
 /* A collapse that keeps its content focusable only while open. */
 .ton-collapse[data-open="false"] > * {
   visibility: hidden;
-  transition: visibility 0s linear var(--motion-size);
+  transition: visibility 0s linear var(--motion-base);
 }
 
 /* Sliding tab / segment indicator (left + width from CSS variables). */
@@ -173,7 +173,7 @@
 
 /* Smooth height for popovers/menus whose content changes (model picker, project picker). */
 .ton-auto-height {
-  transition: height var(--motion-size) var(--motion-size-ease);
+  transition: height var(--motion-base) var(--motion-ease);
   overflow: hidden;
 }
 

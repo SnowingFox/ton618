@@ -37,9 +37,9 @@ function shownAtMount(content: string, fresh: boolean): Shown {
 
 /** The reader has selected text in here: its nodes must stay as they are. */
 function holdsSelection(el: HTMLElement | null): boolean {
-  if (!el || typeof document.getSelection !== "function") return false
   const selection = document.getSelection()
-  return Boolean(selection && !selection.isCollapsed && selection.anchorNode && el.contains(selection.anchorNode))
+  if (!el || !selection || selection.isCollapsed) return false
+  return [selection.anchorNode, selection.focusNode].some((node) => node && el.contains(node))
 }
 
 /**
@@ -83,6 +83,9 @@ export function useStreamedText(
     frameId.current = 0
   }, [])
 
+  /** Kept from its event: asking for it makes the browser lay out the page, and `step` runs on every frame. */
+  const selected = React.useRef(false)
+
   const step = React.useCallback(() => {
     const s = live.current
     frameId.current = 0
@@ -107,7 +110,7 @@ export function useStreamedText(
       }
     }
     // Faded pieces become plain text again, but never under the reader's selection.
-    const settle = s.pieces.length > 0 && pieceSettled(s.pieces[0]!, now) && !holdsSelection(frame?.current ?? null)
+    const settle = s.pieces.length > 0 && pieceSettled(s.pieces[0]!, now) && !selected.current
     if (next !== s.length || settle) {
       const kept = settle ? s.pieces.filter((piece) => !pieceSettled(piece, now)) : s.pieces
       const fresh = next > s.length && waiting <= JUMP_CHARS ? [{ start: s.length, at: now }] : []
@@ -124,7 +127,7 @@ export function useStreamedText(
     s.budget = 0
     const newest = s.pieces.at(-1)
     if (newest && !pieceSettled(newest, now)) timer.current = window.setTimeout(step, newest.at + MOTION_TEXT_MS - now + 8)
-  }, [frame])
+  }, [])
 
   React.useEffect(() => {
     if (!paced) {
@@ -136,6 +139,24 @@ export function useStreamedText(
     frameId.current = requestAnimationFrame(step)
   }, [content, isStreaming, paced, step, stop])
   React.useEffect(() => stop, [stop])
+  const watching = paced && (isStreaming || pieces.length > 0)
+  React.useEffect(() => {
+    if (!watching || typeof document === "undefined" || typeof document.getSelection !== "function") return
+    const read = () => {
+      const held = selected.current
+      selected.current = holdsSelection(frame?.current ?? null)
+      // What faded in under the selection turns into plain text once the reader lets go of it.
+      if (!held || selected.current || frameId.current) return
+      clearTimeout(timer.current)
+      frameId.current = requestAnimationFrame(step)
+    }
+    read()
+    document.addEventListener("selectionchange", read)
+    return () => {
+      selected.current = false
+      document.removeEventListener("selectionchange", read)
+    }
+  }, [watching, frame, step])
 
   return {
     text: length >= content.length ? content : content.slice(0, length),

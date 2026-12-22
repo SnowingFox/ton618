@@ -12,7 +12,7 @@ import {
   type TurnAttachment,
   type TurnReplyRef,
 } from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+import { AutoHeight, cn, toast } from "@ton618/ui";
 import {
   findModelEntry,
   isModelCompatible,
@@ -609,12 +609,14 @@ export function ComposerCard({
       )}
 
       {/* Attachments: 48px rounded image thumbnails + file/mention chips */}
-      <ComposerAttachmentStrip
-        items={intake.items}
-        onRemove={canRemoveAttachments ? intake.remove : undefined}
-        onRetry={intake.retry}
-        onPreview={openLightbox}
-      />
+      <AutoHeight>
+        <ComposerAttachmentStrip
+          items={intake.items}
+          onRemove={canRemoveAttachments ? intake.remove : undefined}
+          onRetry={intake.retry}
+          onPreview={openLightbox}
+        />
+      </AutoHeight>
 
       <ComposerEditorSurface
         textareaRef={textareaRef}
