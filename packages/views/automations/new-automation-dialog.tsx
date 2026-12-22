@@ -8,6 +8,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
   toast,
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
@@ -33,6 +40,10 @@ export function NewAutomationDialog({
   const nav = useNavigation();
   const captains = (useCaptains().data ?? []).filter((c) => !c.archived);
   const projects = (useProjects().data ?? []).filter((p) => !p.archived);
+  const targetNames = Object.fromEntries([
+    ...captains.map((c) => [`captain:${c.id}`, c.title]),
+    ...projects.map((p) => [`project:${p.id}`, p.name]),
+  ]) as Record<string, string>;
   const create = useCreateAutomation();
   const [name, setName] = React.useState("");
   const [target, setTarget] = React.useState<string>(captainId ? `captain:${captainId}` : "");
@@ -94,29 +105,36 @@ export function NewAutomationDialog({
             <span className="text-caption font-medium text-muted-foreground-2">Name</span>
             <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Daily PR sweep" className={field} />
           </label>
-          <label className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Runs in</span>
-            <select value={target} onChange={(e) => setTarget(e.target.value)} className={field}>
-              {captains.length > 0 && (
-                <optgroup label="Captains">
-                  {captains.map((c) => (
-                    <option key={c.id} value={`captain:${c.id}`}>
-                      {c.title}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {projects.length > 0 && (
-                <optgroup label="Projects (a new thread each run)">
-                  {projects.map((p) => (
-                    <option key={p.id} value={`project:${p.id}`}>
-                      {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
-          </label>
+            <Select value={target} onValueChange={(v) => setTarget(v as string)} items={targetNames}>
+              <SelectTrigger aria-label="Runs in" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false} align="start">
+                {captains.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Captains</SelectLabel>
+                    {captains.map((c) => (
+                      <SelectItem key={c.id} value={`captain:${c.id}`}>
+                        {c.title}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                {projects.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Projects (a new thread each run)</SelectLabel>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={`project:${p.id}`}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
           <label className="flex flex-col gap-1.5">
             <span className="text-caption font-medium text-muted-foreground-2">Instructions</span>
             <textarea

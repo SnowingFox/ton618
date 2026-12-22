@@ -39,9 +39,10 @@ In-page surfaces are flat: a card edge or a well, never both, and no drop shadow
 and `shadow-sheet` are for things that float (menus, popovers, dialogs, sheets).
 
 Hover on rows: `hover:bg-card-hover/50` or `hover:bg-secondary/35`. Hover on a well: `bg-section`
-to `bg-secondary`. Nothing lifts or moves. Elevated
-emphasis (recommended plan): keep the card surface, add `shadow-overlay` and an
-`border-ring/40` hairline; do not invert it to a solid block.
+to `bg-secondary`. Nothing lifts or moves.
+
+Emphasis inside a page (recommended plan): keep the flat card surface and use a `border-ring/40`
+hairline, without a shadow; do not invert it to a solid block.
 
 ## Borders
 
@@ -122,7 +123,7 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
   font-semibold`, price `text-display-sm tabular-nums` + `/mo`, a hairline, then
   label/value rows (`text-caption`, values `font-medium text-foreground`) with
   compact figures (`30k`, `128 GB`) so nothing wraps. One CTA at the bottom.
-  Recommended plan: `Pill tone="neutral"`, `shadow-overlay`, `border-ring/40`; its CTA
+  Recommended plan: `Pill tone="neutral"` and `border-ring/40`, no shadow; its CTA
   is the only `default` button on the screen.
 - **Callout:** Well (`bg-section`) with a muted leading icon, `text-caption` copy
   and an optional `outline size="xs"` action.

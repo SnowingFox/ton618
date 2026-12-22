@@ -21,7 +21,7 @@ packages/views/admin/permissions-page.tsx 1
 packages/views/automations/automation-detail-page.tsx 16
 packages/views/automations/automations-page.tsx 9
 packages/views/automations/captain-automations-pane.tsx 1
-packages/views/automations/new-automation-dialog.tsx 3
+packages/views/automations/new-automation-dialog.tsx 2
 packages/views/captains/bot-soul-panel.tsx 1
 packages/views/cloud/cloud-history-page.tsx 5
 packages/views/cloud/cloud-logs-sheet.tsx 1
