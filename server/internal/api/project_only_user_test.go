@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -97,7 +98,7 @@ func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 		{"PATCH", "/api/issues/" + f.issue.ID, map[string]any{"assignedThreadId": open.ID}},
 		{"POST", "/api/issues", map[string]any{"projectId": f.project.ID, "captainId": open.ID, "title": "more"}},
 	} {
-		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "others can read team-captain") {
+		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Others can read team-captain, so nothing from a project that only you see can go there") {
 			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
 		}
 	}
@@ -114,12 +115,18 @@ func TestNobodyElseSeesAnOnlyUserProject(t *testing.T) {
 	mine := []string{f.project.ID, f.thread.ID, f.captain.ID, f.issue.ID, f.automate.ID, f.mcp.ID, env.ID, "zebra", "acme/hidden", f.issue.Code}
 	ids := map[string]string{"projects": f.project.ID, "threads": f.thread.ID, "captains": f.captain.ID, "bots": f.captain.ID, "workstreams": f.captain.ID,
 		"issues": f.issue.ID, "automations": f.automate.ID, "environments": env.ID}
-	source, err := os.ReadFile("router.go")
+	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var source []byte
+	for _, file := range files {
+		if raw, err := os.ReadFile(file); err == nil && !strings.HasSuffix(file, "_test.go") {
+			source = append(source, raw...)
+		}
+	}
 	param, routes := regexp.MustCompile(`\{[^}]+\}`), []string{}
-	for _, m := range regexp.MustCompile(`api\.Get\("(/[^"]*)"`).FindAllStringSubmatch(string(source), -1) {
+	for _, m := range regexp.MustCompile(`\w+\.Get\("(/[^"]*)"`).FindAllStringSubmatch(string(source), -1) {
 		kind := strings.Split(m[1], "/")[1]
 		path := m[1]
 		if id := ids[kind]; id != "" {
@@ -130,7 +137,7 @@ func TestNobodyElseSeesAnOnlyUserProject(t *testing.T) {
 	routes = append(routes, "/environments/"+env.ID+"/versions", "/environments/"+env.ID+"/prebuilds", "/projects/"+f.project.ID+"/environment",
 		"/projects?archived=true", "/threads?projectId="+f.project.ID, "/threads?archived=true", "/issues?projectId="+f.project.ID, "/issues?q=zebra",
 		"/automations?projectId="+f.project.ID, "/mcp-servers?projectId="+f.project.ID, "/cloud/sandboxes?projectId="+f.project.ID, "/issues/"+f.issue.Code)
-	if len(routes) < 80 {
+	if len(routes) < 150 {
 		t.Fatalf("found only %d routes", len(routes))
 	}
 	sessions := map[string]string{"owner": f.session(f.ada), "admin": f.session(f.eve), "member": f.session(f.dan)}
@@ -263,8 +270,8 @@ func TestCheckProjectFolderSaysWhatItWouldMake(t *testing.T) {
 		{"reachable", f.ada, gitHubPrivate, false, "ok", "", ""},
 		{"public", f.dan, gitHubPublic, false, "ok", "", ""},
 		{"no-access", f.bob, onlyBobsRepo, true, "no_access", "acme/hidden", ""},
-		{"not-connected", f.dan, gitHubPrivate, true, "no_access", "has to connect GitHub", "connect_github"},
-		{"app-missing", f.eve, gitHubPrivate, true, "no_access", "isn't installed on acme", "install_github_app"},
+		{"not-connected", f.dan, gitHubPrivate, true, "no_access", "Connect GitHub to use acme/api", "connect_github"},
+		{"app-missing", f.eve, gitHubPrivate, true, "no_access", "You can't use acme/api: the ton618 GitHub App isn't installed on acme", "install_github_app"},
 		{"no-remote", f.ada, "", true, "no_remote", "no Git remote", ""},
 	} {
 		got := check(c.person, c.name, c.origin)
@@ -307,7 +314,9 @@ func TestCheckProjectFolderSaysWhatItWouldMake(t *testing.T) {
 func TestOnlyUserProjectOpensAndIsShared(t *testing.T) {
 	f := newOnlyBobs(t)
 	path := "/api/projects/" + f.project.ID
-	patch := func(person string, body map[string]any) *httptest.ResponseRecorder { return f.as(person, "PATCH", path, body) }
+	patch := func(person string, body map[string]any) *httptest.ResponseRecorder {
+		return f.as(person, "PATCH", path, body)
+	}
 
 	var look protocol.ProjectGitAddress
 	if err := json.Unmarshal(f.as(f.bob, "GET", path+"/git-address", nil).Body.Bytes(), &look); err != nil || !look.CanEdit || look.Check.OK || look.Detected != onlyBobsRepo {

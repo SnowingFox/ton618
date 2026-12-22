@@ -751,7 +751,7 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 
 func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
 	// The person's GitHub account first (no gh, no online device); gh on their own computer else.
-	noAccess := "Connect GitHub to list this repository's issues."
+	noAccess := errors.New("Connect GitHub to list this repository's issues.")
 	if slug := projectRepoSlug(proj); slug != "" {
 		issues, err := s.gitHubIssues(ctx, proj.WorkspaceID, personID, slug, state)
 		if err == nil {
@@ -760,9 +760,9 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 		if !errors.Is(err, errNoRepoAccess) {
 			return nil, errors.New(githubErrorMessage(err))
 		}
-		noAccess = strings.TrimPrefix(err.Error(), errNoRepoAccess.Error()+": ")
+		noAccess = err
 		if isCloudProject(proj) {
-			return nil, errors.New(noAccess)
+			return nil, noAccess
 		}
 	}
 	cwd := strings.TrimSpace(proj.Cwd)
@@ -772,7 +772,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 
 	// gh on the project's device is that device owner's login: only for them.
 	if !s.mayUseGitLogin(ctx, proj.TargetID, personID) {
-		return nil, errors.New(noAccess)
+		return nil, noAccess
 	}
 	_, execTarget, err := s.execTargetFor(ctx, proj.TargetID)
 	if err != nil {
@@ -856,7 +856,7 @@ func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Re
 
 	issues, err := s.fetchProjectGitHubIssues(r.Context(), s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
 		return
 	}
 	if issues == nil {
@@ -906,7 +906,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 
 	ghIssues, err := s.fetchProjectGitHubIssues(ctx, s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
 		return
 	}
 

@@ -117,7 +117,7 @@ func (s *Server) refuseSharedReader(ctx context.Context, w http.ResponseWriter, 
 	if alone {
 		return false
 	}
-	writeError(w, http.StatusConflict, errCodeOnlyYouProject, "Only you see this project, and others can read "+firstNonEmpty(th.Title, "this thread")+". Make that one private first")
+	writeError(w, http.StatusConflict, errCodeOnlyYouProject, "Others can read "+firstNonEmpty(th.Title, "this thread")+", so nothing from a project that only you see can go there")
 	return true
 }
 

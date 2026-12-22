@@ -337,53 +337,78 @@ func gitAccountName(person string, a gitAccess) string {
 // offers for it ("" when there is nothing to fix). It names the person, because someone else may
 // read it: a member looking at a run that uses its owner's account.
 func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix string) {
+	person := firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "The person this runs for")
+	return gitAccessLine(a, person, gitAccountName(person, a), false)
+}
+
+// gitAccessAnswer is gitAccessHelp for the answer to r. A person who reads about their own account is
+// "you"; an agent reads who it works for.
+func (s *Server) gitAccessAnswer(r *http.Request, a gitAccess) (message, fix string) {
+	if _, agent := s.actingThread(r); agent || a.PersonID == "" || a.PersonID != s.callerUserID(r) {
+		return s.gitAccessHelp(r.Context(), a)
+	}
+	account := "your GitHub account"
+	if a.Ref.HostKind != githost.HostGitHub {
+		account = "your account on " + a.Ref.Host
+	}
+	if a.Login != "" {
+		account += " (@" + a.Login + ")"
+	}
+	return gitAccessLine(a, "You", account, true)
+}
+
+// gitAccessLine words a. person and account are who has to act, with you for the reader themself.
+func gitAccessLine(a gitAccess, person, account string, you bool) (message, fix string) {
 	repo, owner := a.Ref.RepoPath, a.Ref.Owner
-	person := s.gitPersonName(ctx, a.PersonID)
-	if person == "" {
-		person = "The person this runs for"
+	// say picks the wording for the reader themself, or the one that names the person.
+	say := func(toYou, named string) string {
+		if you {
+			return toYou
+		}
+		return named
 	}
-	host, page := "GitHub", "Settings → Account → Integrations → GitHub"
+	host, page, connect := "GitHub", "Settings → Account → Integrations → GitHub", protocol.CheckoutFixConnectGitHub
 	if a.Ref.HostKind != githost.HostGitHub {
-		host, page = a.Ref.Host, "Settings → Account → Integrations → GitLab"
+		host, page, connect = a.Ref.Host, "Settings → Account → Integrations → GitLab", protocol.CheckoutFixConnectGitLab
+		if you && host == "gitlab.com" {
+			host = "GitLab"
+		}
 	}
-	connect := protocol.CheckoutFixConnectGitHub
-	if a.Ref.HostKind != githost.HostGitHub {
-		connect = protocol.CheckoutFixConnectGitLab
-	}
-	account := gitAccountName(person, a)
-	either := ", or that account has no access to it"
+	whose, cannot := say("Your", person+"'s"), say("You", account)+" can't"
+	either := say(", or "+account+" has no access to it", ", or that account has no access to it")
 	if a.Certain {
 		either = ""
 	}
 	switch a.State {
 	case gitAccessNotConnected:
-		return fmt.Sprintf("%s has to connect %s to use %s: %s", person, host, repo, page), connect
+		return say("Connect ", person+" has to connect ") + fmt.Sprintf("%s to use %s: %s", host, repo, page), connect
 	case gitAccessReconnect:
 		if a.Ref.HostKind != githost.HostGitHub {
-			return fmt.Sprintf("%s's %s token expired or isn't accepted any more. Replace it to use %s: %s", person, host, repo, page), connect
+			return fmt.Sprintf("%s %s token expired or isn't accepted any more. Replace it to use %s: %s", whose, host, repo, page), connect
 		}
-		return fmt.Sprintf("%s's %s connection expired. Reconnect it to use %s: %s", person, host, repo, page), connect
+		return fmt.Sprintf("%s %s connection expired. Reconnect it to use %s: %s", whose, host, repo, page), connect
 	case gitAccessAppMissing:
-		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App isn't installed on %s%s", account, repo, owner, either), protocol.CheckoutFixInstallApp
+		return fmt.Sprintf("%s use %s: the ton618 GitHub App isn't installed on %s%s", cannot, repo, owner, either), protocol.CheckoutFixInstallApp
 	case gitAccessAppRequested:
 		return fmt.Sprintf("%s asked an owner of %s to install the ton618 GitHub App. %s can be used once they approve it", person, owner, repo), protocol.CheckoutFixRetry
 	case gitAccessPersonLeft:
-		return fmt.Sprintf("%s is no longer in this workspace, so this can't use %s as them. Start it again as someone who has access", person, repo), protocol.CheckoutFixRetry
+		return fmt.Sprintf("%s no longer in this workspace, so this can't use %s as %s. Start it again as someone who has access",
+			say("You are", person+" is"), repo, say("you", "them")), protocol.CheckoutFixRetry
 	case gitAccessAppSuspended:
 		return fmt.Sprintf("The ton618 GitHub App is suspended on %s. An owner of %s has to unsuspend it on GitHub", owner, owner), protocol.CheckoutFixRepoAccess
 	case gitAccessNotIncluded:
-		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App on %s doesn't include it%s", account, repo, owner, either), protocol.CheckoutFixRepoAccess
+		return fmt.Sprintf("%s use %s: the ton618 GitHub App on %s doesn't include it%s", cannot, repo, owner, either), protocol.CheckoutFixRepoAccess
 	case gitAccessNone:
-		return fmt.Sprintf("%s has no access to %s, or it doesn't exist", account, repo), protocol.CheckoutFixRetry
+		return fmt.Sprintf("%s has no access to %s, or it doesn't exist", say("Y"+strings.TrimPrefix(account, "y"), account), repo), protocol.CheckoutFixRetry
 	case gitAccessReadOnly:
-		return fmt.Sprintf("%s can't change %s: it needs write access there, and the ton618 GitHub App has to be allowed to write. Ask an owner of %s", account, repo, owner), protocol.CheckoutFixRepoAccess
+		return fmt.Sprintf("%s change %s: %s needs write access there, and the ton618 GitHub App has to be allowed to write. Ask an owner of %s", cannot, repo, say(account, "it"), owner), protocol.CheckoutFixRepoAccess
 	case gitAccessNotForShared:
-		return fmt.Sprintf("%s's %s token may only be used on their own computer. Allow it for the cloud and shared computers in %s", person, host, page), connect
+		return fmt.Sprintf("%s %s token may only be used on %s own computer. Allow it for the cloud and shared computers in %s", whose, host, say("your", "their"), page), connect
 	case gitAccessNotConfigured:
 		return "GitHub isn't set up on this server, so private repositories can't be used in the cloud or on shared computers", protocol.CheckoutFixRetry
 	case gitAccessPublic:
 		if a.Ref.HostKind != githost.HostGitHub || a.Login == "" {
-			return fmt.Sprintf("%s is public, so it can be cloned. To push, %s has to connect %s: %s", repo, person, host, page), connect
+			return fmt.Sprintf("%s is public, so it can be cloned. To push, %s %s: %s", repo, say("connect", person+" has to connect"), host, page), connect
 		}
 		return fmt.Sprintf("%s is public, so it can be cloned. To push as %s, the ton618 GitHub App has to be installed on %s", repo, account, owner), protocol.CheckoutFixInstallApp
 	}

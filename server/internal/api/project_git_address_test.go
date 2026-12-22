@@ -130,7 +130,7 @@ func TestProjectFromFolderSavesItsOrigin(t *testing.T) {
 		// The app treats an SSH address as one for devices only, and a sandbox has no SSH key.
 		{"ssh", f.ada, "git@github.com:acme/api.git", gitHubPrivate, "ok", "", ""},
 		{"credentials", f.ada, "https://ada:s3cret-value@github.com/acme/api.git", gitHubPrivate, "ok", "", ""},
-		{"not-connected", f.dan, gitHubPrivate, "", "no_access", "Dan has to connect GitHub", "connect_github"},
+		{"not-connected", f.dan, gitHubPrivate, "", "no_access", "Connect GitHub to use acme/api", "connect_github"},
 		{"app-missing", f.eve, gitHubPrivate, "", "no_access", "isn't installed on acme", "install_github_app"},
 		{"token-stays-home", f.ada, gitLabPrivate, "", "no_access", "Allow it for the cloud", "connect_gitlab"},
 		{"no-remote", f.ada, "", "", "no_remote", "no Git remote", ""},
@@ -186,7 +186,7 @@ func TestBusyGitHostIsNotAMissingPermission(t *testing.T) {
 		GitLabBaseURLOverride: func(string) string { return host.URL }}))
 	for code, want := range map[int]struct{ status, says string }{
 		408: {"no_answer", "didn't answer"}, 425: {"no_answer", "didn't answer"}, 429: {"no_answer", "limiting requests"}, 503: {"no_answer", "didn't answer"},
-		401: {"no_access", "has to connect"}, 403: {"no_access", "has to connect"}, 404: {"no_access", "has to connect"}, 410: {"no_access", "has to connect"},
+		401: {"no_access", "Connect gitlab.example.com"}, 403: {"no_access", "Connect gitlab.example.com"}, 404: {"no_access", "Connect gitlab.example.com"}, 410: {"no_access", "Connect gitlab.example.com"},
 	} {
 		status.Store(int32(code))
 		p := f.create(f.dan, fmt.Sprintf("answers-%d", code), gitLabPrivate)

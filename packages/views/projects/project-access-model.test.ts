@@ -24,12 +24,12 @@ describe("folderAccessView (TON-369)", () => {
   });
 
   test("no access: only you, only this device, the reason and one action", () => {
-    const check = refused("no_access", "Ada has to connect GitHub to use acme/story: Settings → Account → Integrations → GitHub");
+    const check = refused("no_access", "Connect GitHub to use acme/story: Settings → Account → Integrations → GitHub");
     check.check.fix = "connect_github";
     expect(view(check)).toEqual({
       access: "Only you",
       runsOn: "Only this device",
-      reason: "Ada has to connect GitHub to use acme/story.",
+      reason: "Connect GitHub to use acme/story.",
       fix: "connect_github",
       canRecheck: true,
       onlyYou: true,

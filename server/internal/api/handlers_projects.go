@@ -212,7 +212,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadGateway, "github_error", gitHostProblem("GitHub", err))
 				return
 			case in.Clone && access.State != gitAccessNotConfigured:
-				msg, _ := s.gitAccessHelp(ctx, access)
+				msg, _ := s.gitAccessAnswer(r, access)
 				writeError(w, http.StatusConflict, "github_app_missing", msg)
 				return
 			}

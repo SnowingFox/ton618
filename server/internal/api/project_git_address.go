@@ -66,7 +66,7 @@ func (s *Server) checkProjectGitAddress(r *http.Request, workspaceID, repoURL st
 	case err != nil:
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: gitHostProblem(ref.Host, err)}
 	case !a.usable():
-		message, fix := s.gitAccessHelp(r.Context(), a)
+		message, fix := s.gitAccessAnswer(r, a)
 		if fix == protocol.CheckoutFixRetry {
 			fix = ""
 		}

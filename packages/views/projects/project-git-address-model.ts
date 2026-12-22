@@ -1,5 +1,8 @@
 import type { CheckoutFix, ProjectGitAddress, ProjectGitCheck } from "@ton618/core";
 
+/** The reason without the settings page it ends with, when a button next to it goes there. */
+export const gitCheckReason = ({ message, fix }: ProjectGitCheck): string => (fix ? message.replace(/: Settings → .*$/, "") : message);
+
 export interface GitAddressView {
   /** The line under the field; undefined while the first check runs. */
   line?: string;
@@ -33,7 +36,7 @@ export function gitAddressView(input: {
   };
   if (dirty && saveError) {
     const refused = (saveError as { details?: { gitCheck?: ProjectGitCheck } }).details?.gitCheck;
-    const message = refused?.message ?? (saveError instanceof Error ? saveError.message : "The address couldn't be saved");
+    const message = refused ? gitCheckReason(refused) : (saveError instanceof Error ? saveError.message : "The address couldn't be saved");
     return { ...view, problem: true, line: message, fix: refused?.fix };
   }
   if (view.clears) return { ...view, line: "New cloud threads will have no code to clone" };
@@ -46,5 +49,5 @@ export function gitAddressView(input: {
   if (detected && check.ok) {
     return { ...view, offer, line: `${saved ? "The folder's remote is now" : "Not saved yet. The folder's remote is"} ${detected}` };
   }
-  return { ...view, offer, line: check.message, problem: !check.ok, fix: check.fix, canRecheck: !check.ok };
+  return { ...view, offer, line: gitCheckReason(check), problem: !check.ok, fix: check.fix, canRecheck: !check.ok };
 }

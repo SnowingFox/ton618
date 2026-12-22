@@ -1,5 +1,6 @@
 import type { CheckoutFix, Project, ProjectFolderCheck } from "@ton618/core";
 import { detectGitHostFromUrl } from "./new-project-model";
+import { gitCheckReason } from "./project-git-address-model";
 
 // A project only one person sees (TON-369): its Git remote is missing or their account can't reach it.
 
@@ -57,15 +58,14 @@ export function folderAccessView(input: {
       canCreate: true,
     };
   }
-  const { status, message, fix } = check.check;
+  const { status, fix } = check.check;
   // A silent host says nothing about the person's access, so this must not sound like it.
   const silent = status === "no_answer";
   const host = detectGitHostFromUrl(check.detected ?? "")?.host ?? "the Git host";
   return {
     access: "Only you",
     runsOn: "Only this device",
-    // The button goes where the server's message points to.
-    reason: silent && !check.refused ? `Couldn't reach ${host}, so only you can see it for now.` : `${check.refused ?? (fix ? message.replace(/: Settings → .*$/, "") : message)}.`,
+    reason: silent && !check.refused ? `Couldn't reach ${host}, so only you can see it for now.` : `${check.refused ?? gitCheckReason(check.check)}.`,
     fix,
     canRecheck: true,
     onlyYou: true,
