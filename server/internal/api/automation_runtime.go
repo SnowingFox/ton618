@@ -33,6 +33,7 @@ func (s *Server) AutomationHooks() automations.Hooks {
 	}
 	if s.coordinator != nil {
 		h.Send = s.coordinator.SendOrSteer
+		h.CheckContinue, h.SendContinue = s.checkContinue, s.sendContinue
 	}
 	if s.realtimeHub != nil || s.automationEventSink != nil {
 		h.Broadcast = s.broadcastScopedAutomationEvent

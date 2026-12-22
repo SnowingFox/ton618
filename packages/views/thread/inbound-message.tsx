@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, Target, Workflow } from "lucide-react";
+import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, RotateCw, Target, Workflow } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -171,7 +171,8 @@ export function useCaptainSender(message: InboundMessage) {
 /**
  * The lead words of a wake row, one family for every source (TON-168):
  * "Crew update from", "Comment from", "Message from", "Scheduled ·", "Reminder you set ·",
- * "Outcome check ·" (an outcome decision wake reads "Outcome ·"), "Idle steps ·" (TON-205).
+ * "Outcome check ·" (an outcome decision wake reads "Outcome ·"), "Idle steps ·" (TON-205),
+ * "Continued after a server restart" (TON-374).
  */
 export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "automationId" | "triggerKind" | "setAt"> & Partial<Pick<InboundMessage, "items">>): string {
   switch (message.kind) {
@@ -191,6 +192,8 @@ export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "au
       return message.wakeupId || message.automationId ? "Outcome check ·" : "Outcome ·";
     case "flow":
       return "Idle steps ·";
+    case "restart":
+      return "Continued after a server restart";
     default:
       return "Message from";
   }
@@ -315,6 +318,9 @@ function MessageFromLine({
     case "timer":
       icon = <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
       from = message.setAt ? <span className="tabular-nums">{formatSetAgo(message.setAt)}</span> : null;
+      break;
+    case "restart":
+      icon = <RotateCw aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
       break;
     case "flow":
       icon = <Workflow aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;

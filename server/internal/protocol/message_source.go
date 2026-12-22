@@ -24,6 +24,8 @@ const (
 	// MessageSourceFlow: flow steps sat idle and ton618 nudged their captain (TON-205). Title
 	// holds the flow codes.
 	MessageSourceFlow MessageSourceKind = "flow"
+	// MessageSourceRestart: a server restart cut the turn before, and the thread goes on (TON-374).
+	MessageSourceRestart MessageSourceKind = "restart"
 )
 
 // MessageSourceItem is one crew thread inside a crew_update source.

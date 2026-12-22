@@ -58,6 +58,19 @@ const CREW_TEXT = [
 ].join("\n");
 
 describe("resolveInboundMessage", () => {
+  test("a continue after a server restart is no message of the owner", () => {
+    const text = "[server restart]\nThe ton618 server was restarted.\n\n- First check what is already done.";
+    for (const source of [{ kind: "restart" as const, wakeupId: "restart-t1" }, null]) {
+      const message = resolveInboundMessage(text, source);
+      expect(message?.kind).toBe("restart");
+      expect(message?.body).toBe("The ton618 server was restarted.\n\n- First check what is already done.");
+      expect(wakeLead(message!)).toBe("Continued after a server restart");
+    }
+    const html = render(<InboundMessageBubble message={resolveInboundMessage(text, { kind: "restart" })!} />);
+    expect(html).toContain("Continued after a server restart");
+    expect(html).not.toContain("[server restart]");
+  });
+
   test("returns null for a normal owner message", () => {
     expect(resolveInboundMessage("fix the sidebar please")).toBeNull();
     expect(resolveInboundMessage("[wip] notes from me")).toBeNull();

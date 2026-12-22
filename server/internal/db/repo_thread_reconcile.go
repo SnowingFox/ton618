@@ -17,6 +17,7 @@ import (
 // ReconcileStats reports counts of stale active rows cleaned up on server startup.
 type ReconcileStats struct {
 	TurnsCancelled   int64
+	CutTurns         []string // the ids of those turns
 	ThreadsReset     int64
 	TasksStopped     int64
 	ToolCallsStopped int64
@@ -128,7 +129,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	if err != nil {
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
-	stats.TurnsCancelled = int64(len(cancelledTurns))
+	stats.TurnsCancelled, stats.CutTurns = int64(len(cancelledTurns)), cancelledTurns
 
 	threadsSQL := `
 		UPDATE threads

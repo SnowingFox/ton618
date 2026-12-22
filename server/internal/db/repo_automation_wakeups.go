@@ -264,7 +264,7 @@ func (d *DB) ClaimDueWakeups(ctx context.Context, now time.Time, limit int) ([]W
 			out = append(out, w)
 		}
 	}
-	return out, nil
+	return inFiringOrder(out), nil
 }
 
 // SetWakeupResult records the turn a fired wake-up started, or why it failed.

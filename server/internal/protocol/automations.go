@@ -223,6 +223,8 @@ const (
 	WakeupSourceTimer      ThreadWakeupSource = "timer"
 	WakeupSourceAutomation ThreadWakeupSource = "automation"
 	WakeupSourceOutcome    ThreadWakeupSource = "outcome"
+	// WakeupSourceRestart: a server restart cut the thread's turn, and it goes on by itself (TON-374).
+	WakeupSourceRestart ThreadWakeupSource = "restart"
 )
 
 // ThreadWakeupStatus is a wake-up's lifecycle.
@@ -291,6 +293,8 @@ func WaitingReason(source ThreadWakeupSource, automationName, metric string) str
 			return "Outcome check · " + metric
 		}
 		return "Outcome check"
+	case WakeupSourceRestart:
+		return "Continues after the server restart"
 	default:
 		return "Reminder you set"
 	}

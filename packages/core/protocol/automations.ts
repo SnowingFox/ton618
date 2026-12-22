@@ -148,7 +148,7 @@ export interface ListAutomationsParams {
   limit?: number;
 }
 
-export type ThreadWakeupSource = "timer" | "automation" | "outcome";
+export type ThreadWakeupSource = "timer" | "automation" | "outcome" | "restart";
 export type ThreadWakeupStatus = "pending" | "fired" | "cancelled" | "failed";
 
 export interface ThreadWakeup {
@@ -181,7 +181,7 @@ export interface CreateThreadWakeupInput {
 export interface ThreadWaiting {
   /** RFC3339 */
   until: string;
-  /** "Reminder you set" | "Scheduled · <automation>" | "Outcome check · <metric>" */
+  /** "Reminder you set" | "Scheduled · <automation>" | "Outcome check · <metric>" | "Continues after the server restart" */
   reason: string;
   source: ThreadWakeupSource;
   wakeupId: string;

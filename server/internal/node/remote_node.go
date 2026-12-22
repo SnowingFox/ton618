@@ -85,6 +85,9 @@ type RemoteDaemonNode struct {
 	busyReplySem   chan struct{}
 }
 
+// ConnectedSince is when the device opened this connection.
+func (n *RemoteDaemonNode) ConnectedSince() time.Time { return n.connectedAt }
+
 // Start launches the read and heartbeat goroutines after the caller has registered this node.
 func (n *RemoteDaemonNode) Start() {
 	n.mu.Lock()

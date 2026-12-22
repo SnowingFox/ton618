@@ -128,10 +128,12 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
 	var active harness.ActiveTurn
+	turnID := ""
 	if ok {
-		active = m.active
+		active, turnID = m.active, m.turnID
 	}
 	c.mu.RUnlock()
+	c.stopContinue(ctx, threadID, turnID)
 	if !ok {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
 			return p.CancelTurn(ctx, threadID)

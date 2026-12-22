@@ -39,6 +39,10 @@ type Hooks struct {
 	CheckRunAs func(ctx context.Context, a db.AutomationRecord) error
 	// CheckWakeup re-checks that the person a wake-up runs as may still write the thread.
 	CheckWakeup func(ctx context.Context, w db.WakeupRow, th protocol.Thread) error
+	// CheckContinue reports whether a thread whose turn a restart cut can go on now (false: not yet;
+	// an error: not by itself). SendContinue starts its next turn.
+	CheckContinue func(ctx context.Context, th protocol.Thread, cut protocol.TurnRecord) (bool, error)
+	SendContinue  func(ctx context.Context, th protocol.Thread, in turn.StartTurnInput) (turn.SendResult, error)
 	// Broadcast sends a workspace event to the web clients.
 	Broadcast func(ev protocol.WorkspaceEvent)
 	// ThreadUpdated re-broadcasts a thread after its pending wake-ups changed (Thread.waiting).
@@ -59,6 +63,7 @@ type Service struct {
 	leader atomic.Bool
 	kick   chan struct{}
 	runMu  sync.Mutex // serializes ticks (Tick from tests and the loop)
+	pace   continuePace
 }
 
 // Options configures NewService.
@@ -856,6 +861,10 @@ func FormatWakeupMessage(w db.WakeupRow, now time.Time) string {
 }
 
 func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
+	if w.Source == protocol.WakeupSourceRestart {
+		s.deliverContinue(ctx, w)
+		return
+	}
 	defer s.wakeupChanged(ctx, w)
 	th, err := s.db.GetThread(ctx, w.ThreadID)
 	if err != nil {

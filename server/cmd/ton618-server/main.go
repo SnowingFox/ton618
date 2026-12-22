@@ -107,7 +107,8 @@ func main() {
 		logger.Printf("attached to %d draining peer(s) with %d active turn(s)", peerHub.PeerCount(), len(alivePeerThreads))
 	}
 
-	if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
+	stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads)
+	if err != nil {
 		logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
 	} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
 		logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
@@ -453,6 +454,9 @@ func main() {
 	// advisory lock), so a draining peer never double-fires; cancelWatch() stops it on handover.
 	automationSvc := automations.NewService(store, apiServer.AutomationHooks(), automations.Options{Logf: logger.Printf})
 	apiServer.SetAutomations(automationSvc)
+	if continuesAfterRestart(os.Getenv) {
+		apiServer.StartContinues(watchCtx, stats.CutTurns)
+	}
 	automationSvc.Start(watchCtx)
 	// TON-205/TON-350: nudge captains about flow steps that sat idle (the scheduler leader only).
 	store.SetFlowIdleWindows(db.FlowIdleWindowsFromEnv())

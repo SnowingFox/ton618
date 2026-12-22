@@ -87,6 +87,16 @@ func drainTurnsThenStopCloud(
 	}
 }
 
+// continuesAfterRestart: threads whose turns a restart cut go on by themselves, unless
+// TON618_CONTINUE_AFTER_RESTART says no.
+func continuesAfterRestart(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv("TON618_CONTINUE_AFTER_RESTART"))) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
 // drainStart hands a finished reload to the main loop: the drain server this process now
 // serves its draining turns on, and the successor that took over the listener.
 type drainStart struct {

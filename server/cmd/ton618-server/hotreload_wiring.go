@@ -399,6 +399,7 @@ func runServeLoop(d serveLoopDeps) {
 			d.connectorManager.Close(shutCtx)
 			d.gitWatcher.Stop(shutCtx)
 			d.envService.Stop(shutCtx)
+			d.apiServer.PlanContinues(shutCtx, d.coordinator.ActiveTurns())
 			d.coordinator.Shutdown(shutCtx)
 			if d.machineController != nil {
 				d.machineController.Stop(shutCtx)
