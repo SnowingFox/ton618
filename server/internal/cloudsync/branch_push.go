@@ -19,6 +19,10 @@ var ErrWrongBranch = errors.New("the checkout is not on the thread's own branch"
 // ErrUnchecked: the push was not made because what it would publish can't be checked.
 var ErrUnchecked = errors.New("the push can't be checked")
 
+// errChanged: the branch or the index is not as the save read it, or another git command holds the
+// index. Nothing was changed.
+var errChanged = errors.New("the checkout is in use")
+
 // maxPathListBytes bounds the unpacked path list of one push (a million files is about 80 MB).
 const maxPathListBytes = 128 << 20
 
@@ -61,8 +65,21 @@ func (p BranchPush) Push(ctx context.Context) (PushResult, error) {
 }
 
 // SaveAndPush commits the uncommitted work under message and pushes the branch. Nothing is
-// committed when the branch can't be pushed anyway.
+// committed when the branch can't be pushed anyway. When somebody commits or stages something
+// during the save, it starts again.
 func (p BranchPush) SaveAndPush(ctx context.Context, message string) (PushResult, error) {
+	for try := 1; ; try++ {
+		res, err := p.saveAndPush(ctx, message)
+		if !errors.Is(err, errChanged) {
+			return res, err
+		}
+		if try == 3 {
+			return res, fmt.Errorf("%w: %w", ErrUnchecked, err)
+		}
+	}
+}
+
+func (p BranchPush) saveAndPush(ctx context.Context, message string) (PushResult, error) {
 	out, err := p.outgoing(ctx)
 	if err != nil {
 		return PushResult{}, err
@@ -144,6 +161,8 @@ func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (strin
 		return "", ErrWrongBranch
 	case res.ExitCode == 4:
 		return "", fmt.Errorf("%w: %s", ErrUnchecked, strings.TrimSpace(res.Stderr))
+	case res.ExitCode == 5:
+		return "", fmt.Errorf("%w: %s", errChanged, strings.TrimSpace(res.Stderr))
 	case res.ExitCode != 0:
 		msg := strings.TrimSpace(res.Stderr)
 		if len(msg) > 400 {
@@ -231,7 +250,8 @@ func shQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`)
 
 // checkoutScript starts every script: only the thread's own branch, git's real history (no replaced
 // commits), file names taken literally. A failing git command ends the script, so none runs
-// inside a pipe. Exit 3: wrong branch. Exit 4: the push can't be checked.
+// inside a pipe. Exit 3: wrong branch. Exit 4: the push can't be checked. Exit 5: the
+// checkout changed during the save.
 const checkoutScript = `set -eu
 export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 GIT_LITERAL_PATHSPECS=1
 cur=$(git symbolic-ref -q --short HEAD) || cur=
@@ -244,7 +264,9 @@ else sha=; against=$(git hash-object -t tree /dev/null); fi
 top=$(git rev-parse --show-toplevel)
 cd "$top"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+lock=
+trap 'rm -rf "$tmp"; if [ -n "$lock" ]; then rm -f "$lock"; fi' EXIT
+trap 'exit 1' HUP INT TERM
 # Prints a NUL-separated list so that it survives any file name and stays far below the size limit
 # of a message from the sandbox.
 emit() {

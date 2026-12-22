@@ -171,6 +171,61 @@ func TestRefusedPushWhenThePauseFails(t *testing.T) {
 	e.wantKept(d, r.ID)
 }
 
+// The provider refuses the pause until the paused retention after the longest run is over: then the
+// sandbox ends, in the database and at the provider, also when the first kill fails (TON-377).
+func TestRefusedPushEndsAtItsLimit(t *testing.T) {
+	ctx := context.Background()
+	for name, killFails := range map[string]bool{"at once": false, "the provider refuses the kill once": true} {
+		t.Run(name, func(t *testing.T) {
+			e, _, d, r := newRefusedEnv(t)
+			pass := func(hoursRunning int) db.CloudSandboxRow {
+				e.sql(`UPDATE cloud_sandboxes SET last_running_at = NOW() - make_interval(hours => $2) WHERE id = $1`, r.ID, hoursRunning)
+				d.FailNext("pause", errors.New("too many paused"))
+				e.svc.Reconcile(ctx)
+				return e.get(r.ID)
+			}
+			// The longest run is 24 hours and the paused retention 1 hour.
+			for range 3 {
+				if got := pass(24); got.State != protocol.CloudSandboxRunning || got.StateReason != protocol.CloudStateNotPushed {
+					t.Fatalf("before the limit: sandbox %s (%s), reason %q", got.State, got.EndReason, got.StateReason)
+				}
+			}
+			if killFails {
+				d.FailNext("kill", errors.New("unavailable"))
+				if got := pass(27); got.State != protocol.CloudSandboxKilling {
+					t.Fatalf("sandbox %s, want it ending", got.State)
+				}
+			}
+			got := pass(27)
+			if got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention {
+				t.Fatalf("sandbox %s (%s), want ended (retention); events %v", got.State, got.EndReason, eventTypes(e.events(r.ID)))
+			}
+			if st := d.State(r.ProviderRef); st == sandbox.ProviderRunning || st == sandbox.ProviderPaused {
+				t.Fatalf("the provider still has it: %s", st)
+			}
+		})
+	}
+}
+
+// A turn wakes the sandbox while the refused pause is on its way back: it keeps its sandbox, before the
+// limit and at it.
+func TestRefusedPauseSparesATurnThatWokeTheSandbox(t *testing.T) {
+	ctx := context.Background()
+	for _, hours := range []int{24, 27} {
+		e, sv, d, r := newRefusedEnv(t)
+		sweep, hook := e.sweeper(e.store)
+		sweep.SetWorkSaver(sv)
+		e.sql(`UPDATE cloud_sandboxes SET last_running_at = NOW() - make_interval(hours => $2) WHERE id = $1`, r.ID, hours)
+		d.FailNext("pause", errors.New("too many paused"))
+		hook.afterPause = func() { e.work() }
+		sweep.Reconcile(ctx)
+		if hook.afterPause != nil {
+			t.Fatal("the pass did not try to pause")
+		}
+		e.assertWorking(sweep, hook, r.ID)
+	}
+}
+
 // A turn that starts during the save keeps its sandbox running.
 func TestRefusedPushSparesATurnThatStarted(t *testing.T) {
 	ctx := context.Background()

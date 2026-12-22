@@ -93,13 +93,34 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 	pr, res, perr := e.driver.Pause(cctx, CallMeta{RequestID: reqID}, r.ProviderRef)
 	cancel()
 	if perr != nil {
-		r, _ = s.forceTransition(ctx, id, protocol.CloudSandboxRunning, db.CloudSandboxPatch{BusyHolder: strp("")},
-			&db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
-				ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(perr), res.ProviderRequestID), Data: map[string]any{"error": perr.Error()}})
+		r, err = s.backToRunning(ctx, r, &db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
+			ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(perr), res.ProviderRequestID), Data: map[string]any{"error": perr.Error()}})
 		s.recordCallFailure(ctx, e, perr)
+		if errors.Is(err, db.ErrCloudStateConflict) {
+			return r, fmt.Errorf("%w (%w)", perr, err)
+		}
 		return r, perr
 	}
 	return s.markPaused(ctx, r.ID, anyVersion, pr.Mode, actor, reason, reqID, res.ProviderRequestID)
+}
+
+// backToRunning undoes the pausing state after the provider refused the pause, and returns the row as it
+// is then. A sandbox that somebody woke or ended meanwhile is left alone (db.ErrCloudStateConflict).
+func (s *Service) backToRunning(ctx context.Context, r db.CloudSandboxRow, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
+	for range 5 {
+		out, err := s.transition(ctx, r, protocol.CloudSandboxRunning, db.CloudSandboxPatch{BusyHolder: strp("")}, ev)
+		if !errors.Is(err, db.ErrCloudStateConflict) {
+			return out, err
+		}
+		cur, gerr := s.db.GetCloudSandbox(ctx, r.ID)
+		if gerr != nil {
+			return r, gerr
+		}
+		if r = cur; r.State != protocol.CloudSandboxPausing {
+			break
+		}
+	}
+	return r, db.ErrCloudStateConflict
 }
 
 // markPaused records a finished pause (ours, or the provider's own auto-pause seen by the
@@ -177,7 +198,7 @@ func (s *Service) killAt(ctx context.Context, id string, version int64, actor Ac
 	}
 	// Transition to Killing FIRST so a failed/cancelled transition never drops an active turn's
 	// lease/heartbeat; Service.View gates Busy on CloudSandboxRunning so Killing never emits busy=true.
-	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxKilling, db.CloudSandboxPatch{BusyHolder: strp("")}, &db.CloudEventRow{Type: protocol.CloudEventKilling, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
+	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxKilling, db.CloudSandboxPatch{BusyHolder: strp(""), EndReason: strp(reason)}, &db.CloudEventRow{Type: protocol.CloudEventKilling, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
 	if err != nil {
 		unlockOp()
 		return r, err

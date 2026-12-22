@@ -74,9 +74,10 @@ func (s *Service) NotePush(ctx context.Context, id, branch string, files []strin
 }
 
 // keepNotPushed is what happens to a sandbox instead of the kill for reason: it is paused, at version.
-// While the provider can't pause it, it keeps running and the next pass tries again, for at most
-// the paused retention after its longest run. The error says what happened, for the person who
-// asked to end it.
+// While the provider can't pause it, it keeps running and the next pass tries again, until the
+// paused retention after its longest run is over: then it is ended. Every step acts on the row as
+// the one before left it, so a turn or a person who uses the sandbox meanwhile stops all of this.
+// The error says what happened, for the person who asked to end it.
 func (s *Service) keepNotPushed(ctx context.Context, r db.CloudSandboxRow, version int64, actor Actor, reason string, why error) (db.CloudSandboxRow, error) {
 	e := s.entry(r.ServiceID)
 	perr := error(ErrUnsupported)
@@ -87,30 +88,44 @@ func (s *Service) keepNotPushed(ctx context.Context, r db.CloudSandboxRow, versi
 			return out, fmt.Errorf("%w. The sandbox is paused and keeps the work until %s. End it again to delete it",
 				why, out.ExpiresAt.UTC().Format("Jan 2, 15:04 UTC"))
 		}
+		if errors.Is(perr, db.ErrCloudStateConflict) || errors.Is(perr, db.ErrConflict) || out.ID == "" {
+			return r, perr // used, paused or ended meanwhile
+		}
+		r = out // the refused pause wrote the row
+	} else if version == anyVersion {
+		cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+		if err != nil {
+			return r, err
+		}
+		r = cur
 	}
-	if errors.Is(perr, db.ErrCloudStateConflict) || errors.Is(perr, db.ErrConflict) {
-		return r, perr // used, paused or ended meanwhile
+	if r.State != protocol.CloudSandboxRunning {
+		return r, fmt.Errorf("%w. The sandbox is %s", why, r.State)
 	}
 	if limit := s.cfg.MaxRun + s.cfg.PausedRetention; actor.Kind == protocol.CloudActorPolicy && s.cfg.MaxRun > 0 &&
 		r.LastRunningAt != nil && s.now().Sub(*r.LastRunningAt) >= limit {
 		s.logSandbox(r, "%v, and it couldn't be paused for %s (%v): ending it", why, s.cfg.PausedRetention, perr)
-		return s.killAt(ctx, r.ID, version, actor, protocol.CloudEndRetention)
+		out, err := s.killAt(ctx, r.ID, r.StateVersion, actor, protocol.CloudEndRetention)
+		if err != nil {
+			s.logSandbox(r, "end after the paused retention: %v", err)
+		}
+		return out, err
 	}
 	s.logSandbox(r, "%v, and it can't be paused (%v): kept running", why, perr)
 	patch := notPushedPatch(why)
+	patch.ExpiresAt = timepp(timep(s.now().Add(s.cfg.IdleAfter)))
+	out, err := s.transition(ctx, r, "", patch, nil)
+	if err != nil {
+		return r, err
+	}
 	if e != nil && e.driver != nil {
-		exp := s.now().Add(s.cfg.IdleAfter)
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		_, terr := e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter+s.idleGrace())
-		cancel()
-		if terr == nil {
-			patch.ExpiresAt = timepp(&exp)
+		defer cancel()
+		if _, err := e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter+s.idleGrace()); err != nil {
+			s.logSandbox(r, "keep it running: %v", err)
 		}
 	}
-	if out, err := s.forceTransition(ctx, r.ID, "", patch, nil); err == nil {
-		r = out
-	}
-	return r, fmt.Errorf("%w. The sandbox keeps running, because it can't be paused now: %w", why, perr)
+	return out, fmt.Errorf("%w. The sandbox keeps running, because it can't be paused now: %w", why, perr)
 }
 
 // saveThenKill ends a running sandbox by policy, at the version it was read, after saving its work.
