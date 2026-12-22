@@ -50,7 +50,7 @@ func newOnlyBobs(t *testing.T) *onlyBobs {
 		}
 	}
 	id := f.project.ID
-	post("/api/threads", map[string]any{"projectId": id, "title": "zebra-thread", "visibility": "workspace"}, &f.thread)
+	post("/api/threads", map[string]any{"projectId": id, "title": "zebra-thread"}, &f.thread)
 	post("/api/captains", map[string]any{"projectId": id, "title": "zebra-captain"}, &f.captain)
 	post("/api/issues", map[string]any{"projectId": id, "title": "zebra-issue"}, &f.issue)
 	post("/api/automations", map[string]any{"name": "zebra-automation", "instructions": "zebra", "targetKind": "project", "projectId": id,
@@ -59,7 +59,7 @@ func newOnlyBobs(t *testing.T) *onlyBobs {
 	return f
 }
 
-// The project's threads are private whatever a request asks for, and nobody can be let in.
+// The project's threads are private, whoever writes them, and nobody can be let in.
 func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 	f := newOnlyBobs(t)
 	private := func(id string) {
@@ -282,12 +282,6 @@ func TestCheckProjectFolderSaysWhatItWouldMake(t *testing.T) {
 			t.Errorf("%s: only for %q", c.name, p.OnlyUserID)
 		}
 	}
-	// Told "only you", it is only theirs, also when the address works by now. It isn't shared by surprise.
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "told", "targetId": f.target, "cwd": f.folder("told", gitHubPrivate), "onlyYou": true}), http.StatusCreated)
-	if p.OnlyUserID != f.ada || p.RepoURL != gitHubPrivate {
-		t.Errorf("told only you: only for %q, address %q", p.OnlyUserID, p.RepoURL)
-	}
-
 	var before int
 	count := func() (n int) {
 		if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM projects WHERE workspace_id = $1`, f.ws).Scan(&n); err != nil {
@@ -392,7 +386,7 @@ func TestExistingProjectsStayShared(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &th); err != nil || th.Visibility != "workspace" {
 			t.Errorf("its thread: %q %d %s", th.Visibility, rec.Code, rec.Body)
 		}
-		if why := old.CloudProblem(protocol.ExecutionTarget{ID: db.CloudTargetID(f.ws), Kind: protocol.TargetKindCloud}); why != "" {
+		if why := old.PlaceProblem(protocol.ExecutionTarget{ID: db.CloudTargetID(f.ws), Kind: protocol.TargetKindCloud}); why != "" {
 			t.Errorf("the cloud is closed: %s", why)
 		}
 	}

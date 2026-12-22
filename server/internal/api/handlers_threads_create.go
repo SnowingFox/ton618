@@ -163,7 +163,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(projectID) == "" && owningBot != nil {
 			projectID = owningBot.ProjectID
 		}
-		if s.refuseCloudProject(ctx, w, projectID, place) {
+		if s.refusePlace(ctx, w, projectID, place) {
 			return
 		}
 	}
@@ -291,7 +291,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
 	}
-	if s.refuseCloudProject(ctx, w, in.ProjectID, targetID) || s.refuseSharedReader(ctx, w, in.ProjectID, in.CaptainID) {
+	if s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseSharedReader(ctx, w, in.ProjectID, in.CaptainID) ||
+		s.refuseOnlyYouSharing(ctx, w, in.ProjectID, strings.TrimSpace(in.Visibility) == "workspace") {
 		return
 	}
 	// An explicitly picked route must be the caller's or shared; one inherited from a bot or

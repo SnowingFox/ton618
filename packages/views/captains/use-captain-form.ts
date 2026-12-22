@@ -424,7 +424,9 @@ export function useCaptainForm(captainId: string | null) {
   const recordLoading = isEdit && !existing;
   const recordFailed = recordLoading && (captainsQuery.isError || cardQuery.isError);
   const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading;
+  // A remembered project counts only once it is known (TON-369).
+  const projectLoading = projectId !== NO_PROJECT && projectsQuery.isPending;
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading && !projectLoading;
 
   const buildEditPatch = (): UpdateCaptainInput => ({
     name: trimmedName,

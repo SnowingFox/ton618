@@ -13,11 +13,14 @@ export interface ProjectGitCheck {
   note?: string;
 }
 
-/** POST /api/projects/check-folder: what adding this folder would make, before it is added. */
+/** POST /api/projects/check-folder: what adding these folders would make, before they are added. */
 export interface ProjectFolderCheck {
-  /** The folder's origin, when it has one that can be shown. */
+  /** The origin of the folder `check` is about, when it has one that can be shown. */
   detected?: string;
+  /** About the first folder that the cloud can't clone, else about the first one. */
   check: ProjectGitCheck;
+  /** That folder, as it was sent, when there are several: one is enough to close the project. */
+  folder?: string;
   /** The project would be the person's alone and stay on its device. */
   onlyYou: boolean;
   /** Why the folder can't be added at all. */

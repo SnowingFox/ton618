@@ -40,7 +40,7 @@ import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
-import { DEVICE_ONLY_HINT, isDeviceOnlyProject } from "../projects/project-access-model";
+import { DEVICE_ONLY_HINT, isDeviceOnlyProject, projectRunsOn } from "../projects/project-access-model";
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
@@ -141,12 +141,14 @@ export function NewWorkstreamForm(): React.JSX.Element {
       ? undefined
       : (projects.find((p) => p.id === projectId) ??
         (createdProject && createdProject.id === projectId ? createdProject : undefined));
-  // A project that stays on its device can't start in the cloud (TON-369).
+  // A project only you see takes nobody else in, and runs where the server lets it (TON-369).
+  const onlyYou = Boolean(selectedProject?.onlyUserId);
   const deviceOnly = isDeviceOnlyProject(selectedProject);
-  const homeDevice = deviceOnly ? selectedProject?.targetId : undefined;
+  const homeDevice = onlyYou ? selectedProject?.targetId : undefined;
   React.useEffect(() => {
-    if (homeDevice && !runtime.startsWith("target:")) setRuntime(`target:${homeDevice}`);
-  }, [homeDevice, runtime]);
+    const home = `target:${homeDevice}`;
+    if (homeDevice && runtime !== home && (deviceOnly || runtime.startsWith("machine:"))) setRuntime(home);
+  }, [homeDevice, deviceOnly, runtime]);
   const selectedMachine = runtime.startsWith("machine:")
     ? activeMachines.find((m) => m.id === runtime.slice("machine:".length))
     : undefined;
@@ -155,7 +157,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
     : selectedMachine?.targetId
       ? targets.find((t) => t.id === selectedMachine.targetId)
       : undefined;
-  const canCreate = Boolean(trimmedName && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending);
+  const canCreate = Boolean(trimmedName && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
 
   const others = React.useMemo(
     () => (membersQuery.data ?? []).filter((m) => m.userId !== viewerId),
@@ -375,7 +377,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                     </span>
                   </SelectItem>
                   {activeMachines.map((machine) => (
-                    <SelectItem key={machine.id} value={`machine:${machine.id}`} disabled={deviceOnly}>
+                    <SelectItem key={machine.id} value={`machine:${machine.id}`} disabled={!projectRunsOn(selectedProject, { id: machine.targetId ?? "", machineId: machine.id })}>
                       <span className="flex items-center gap-2">
                         <Laptop className="size-3.5" aria-hidden="true" />
                         {machine.name}
@@ -383,7 +385,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                     </SelectItem>
                   ))}
                   {deviceTargets.map((target: ExecutionTarget) => (
-                    <SelectItem key={target.id} value={`target:${target.id}`}>
+                    <SelectItem key={target.id} value={`target:${target.id}`} disabled={!projectRunsOn(selectedProject, target)}>
                       <span className="flex items-center gap-2">
                         {target.kind === "ssh" ? (
                           <Server className="size-3.5" aria-hidden="true" />
@@ -441,7 +443,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   onBlur={() => {
                     window.setTimeout(() => setPeopleFocused(false), 120);
                   }}
-                  placeholder="Invite people"
+                  placeholder={onlyYou ? "Only you see this project" : "Invite people"}
+                  disabled={onlyYou}
                   aria-label="Invite people"
                   className="h-8 pl-8 text-caption"
                 />
@@ -530,6 +533,11 @@ export function NewWorkstreamForm(): React.JSX.Element {
           data-slot="new-workstream-footer"
           className="sticky bottom-0 flex shrink-0 items-center justify-end gap-3 border-t-[0.5px] border-border-1 bg-popover px-5 py-3 max-sm:px-4 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         >
+          {onlyYou && memberIds.length > 0 && (
+            <span data-slot="workstream-create-note" className="mr-auto text-micro text-muted-foreground-2">
+              Only you see {selectedProject?.name}. Remove the others, or pick another project.
+            </span>
+          )}
           {!cloudLoading && !cloudOn && runtime === "cloud" && (
             <span data-slot="workstream-create-note" className="mr-auto truncate text-micro text-muted-foreground-2">
               Cloud is off. Choose a device in Machine.

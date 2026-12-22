@@ -52,9 +52,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
-		// OnlyYou: the person was told that only they will see it, so it isn't shared even when its
-		// Git address can be used by now.
-		OnlyYou bool `json:"onlyYou"`
+		// OnlyYou is what the dialog told the person before (nil: nothing), NotChecked that it couldn't
+		// check the folders. See decideFolders.
+		OnlyYou    *bool `json:"onlyYou"`
+		NotChecked bool  `json:"notChecked"`
 		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
@@ -317,7 +318,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			// is the person's alone (TON-369).
 			_, check := s.checkProjectGitAddress(r, wsID, repoURL)
 			gitCheck = &check
-			if _, ok := s.newProjectAccess(w, r, wsID, gitCheck, in.OnlyYou); !ok {
+			if _, ok := s.newProjectAccess(w, r, wsID, gitCheck); !ok {
 				return
 			}
 			// As the person who asks: their account, and on their own computer its git login.
@@ -383,21 +384,23 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	// A project made from a folder keeps the folder's origin, or the address it was given, when the
 	// cloud can clone it (TON-368). Otherwise only the person who adds it sees it (TON-369).
 	if isNewExistingFolderProject {
-		var check protocol.ProjectGitCheck
-		if repoURL != "" {
-			repoURL, check = s.checkProjectGitAddress(r, wsID, repoURL)
-		} else {
-			repoURL, _, check = s.checkFolderOrigin(r, wsID, execTarget, cwd)
+		paths := []string{cwd}
+		for _, f := range extraAdd {
+			paths = append(paths, f.Path)
 		}
-		gitCheck = &check
+		picked, decided := selectedFolders(paths...), false
+		picked[0].address = repoURL
+		if repoURL, gitCheck, decided = s.decideFolders(w, r, wsID, execTarget, picked, in.OnlyYou, in.NotChecked); !decided {
+			return
+		}
 	} else if gitCheck != nil && !gitCheck.OK {
 		repoURL = ""
 	}
-	onlyUserID, ok := s.newProjectAccess(w, r, wsID, gitCheck, in.OnlyYou)
+	onlyUserID, ok := s.newProjectAccess(w, r, wsID, gitCheck)
 	if !ok {
 		return
 	}
-	if why := (protocol.Project{Name: name, RepoURL: repoURL, OnlyUserID: onlyUserID}).CloudProblem(tgtForClone); why != "" {
+	if why := (protocol.Project{Name: name, TargetID: targetID, RepoURL: repoURL, OnlyUserID: onlyUserID}).PlaceProblem(tgtForClone); why != "" {
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, why)
 		return
 	}
@@ -525,9 +528,6 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if in.Shared != nil && !s.checkProjectSharing(w, r, before, in) {
 		return
 	}
-	if wanted.TargetID != before.TargetID && s.refuseCloudProject(r.Context(), w, before.ID, wanted.TargetID) {
-		return
-	}
 	// Where the project runs and reads files from: another workspace's target or a teammate's
 	// personal device is 404 for everyone, admins included (only a device's owner binds to it).
 	// Changing only the path re-checks the current target too (TON-126: cwd "~" on a device).
@@ -538,6 +538,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	address, ok := s.checkGitAddressChange(w, r, wanted, in.RepoURL)
 	if !ok {
+		return
+	}
+	// An address that works opens other devices and the cloud, also in the same request.
+	stays := before
+	if address.set {
+		stays.RepoURL = address.address
+	}
+	if wanted.TargetID != before.TargetID && s.refuseProjectPlace(r.Context(), w, stays, wanted.TargetID) {
 		return
 	}
 
@@ -556,7 +564,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			(in.toCloud() || address.set) && isCloudProject(*now) && now.RepoURL == "",
 			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())),
 			!s.canAccessProject(auth.FromContext(r.Context()), saved),
-			in.Shared != nil && saved.OnlyUserID != "" && now.RepoURL == "":
+			saved.OnlyUserID != "" && now.RepoURL == "" && (in.Shared != nil || now.TargetID != saved.TargetID):
 			return db.ErrConflict // what was checked above isn't true any more
 		}
 		if in.Shared != nil {

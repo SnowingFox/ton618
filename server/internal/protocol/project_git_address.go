@@ -24,9 +24,13 @@ type ProjectGitCheck struct {
 
 // ProjectFolderCheck answers POST /api/projects/check-folder: what adding a folder would make.
 type ProjectFolderCheck struct {
-	// Detected is the folder's origin, "" when it has none that can be shown.
-	Detected string          `json:"detected,omitempty"`
-	Check    ProjectGitCheck `json:"check"`
+	// Detected is the origin of the folder that Check is about, "" when it has none that can be shown.
+	Detected string `json:"detected,omitempty"`
+	// Check is about the first folder that the cloud can't clone, else about the first one.
+	Check ProjectGitCheck `json:"check"`
+	// Folder is that folder, as it was sent, when there are several: one without a usable address
+	// makes the whole project the person's alone.
+	Folder string `json:"folder,omitempty"`
 	// OnlyYou: the project would be the person's alone and stay on its device.
 	OnlyYou bool `json:"onlyYou"`
 	// Refused is why the folder can't be added at all.

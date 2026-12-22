@@ -293,7 +293,7 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	tgtCfg, execTarget, ok := s.projectFolderExec(w, r, in.TargetID)
-	if !ok {
+	if !ok || s.refuseProjectPlace(ctx, w, proj, tgtCfg.ID) {
 		return
 	}
 	// What the project already has on this machine (primary + extras), for duplicates: compared
@@ -336,6 +336,9 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 			name = db.FolderNameFromPath(resolved, path)
 		}
 		add = append(add, db.ProjectFolderInput{Name: name, TargetID: tgtCfg.ID, Path: resolved, RepoURL: remote})
+	}
+	if !s.mayAddFolders(w, r, proj, execTarget, add) {
+		return
 	}
 	if _, err := s.db.AddProjectFolders(ctx, proj.ID, add); err != nil {
 		if errors.Is(err, db.ErrTooManyFolders) {
@@ -436,6 +439,11 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusConflict, "folder_not_here", "That folder isn't on any of your machines yet. Locate it first.")
 		return
 	}
+	unaddressed := proj
+	unaddressed.RepoURL = "" // a project of one person loses its address here (SwapPrimaryFolder)
+	if s.refuseProjectPlace(ctx, w, unaddressed, home) {
+		return
+	}
 	if err := s.db.SwapPrimaryFolder(ctx, proj.ID, folderID, home); err != nil {
 		handleDBError(w, err, "folder not found")
 		return
@@ -494,7 +502,7 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	execTarget, ok := s.projectFolderExecAuthorized(w, tgtCfg)
-	if !ok {
+	if !ok || s.refuseProjectPlace(ctx, w, proj, tgtCfg.ID) {
 		return
 	}
 	resolved, _, _, rerr := resolveFolderOnTarget(ctx, execTarget, path)

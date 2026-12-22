@@ -13,6 +13,7 @@ import type {
 import {
   useApi,
 } from "../platform/context";
+import type { ProjectFolderCheck } from "../protocol/project-git";
 import type {
   Project,
   ProjectFileContent,
@@ -129,13 +130,13 @@ export function useProjectPRs(
   });
 }
 
-/** What adding a folder would make: who sees it, where it runs, and why. Undefined: don't ask. */
-export function useProjectFolderCheck(folder: { targetId: string; cwd: string } | undefined) {
+/** What adding folders would make: who sees it, where it runs, and why. Undefined: don't ask. */
+export function useProjectFolderCheck(picked: { targetId: string; folders: string[] } | undefined) {
   const api = useApi();
   return useQuery({
-    queryKey: queryKeys.projectFolderCheck(folder?.targetId ?? "", folder?.cwd ?? ""),
-    queryFn: ({ signal }) => api.checkProjectFolder(folder!, signal),
-    enabled: Boolean(folder),
+    queryKey: queryKeys.projectFolderCheck(picked?.targetId ?? "", picked?.folders ?? []),
+    queryFn: ({ signal }) => api.checkProjectFolder(picked!, signal),
+    enabled: Boolean(picked),
     staleTime: 0,
     gcTime: 0, // access changes on the Git host, so every dialog asks again
     // Back from giving the account access in another window.
@@ -173,6 +174,11 @@ export function useCreateProject() {
   const queryClient = useQueryClient();
   return useMutation<Project, Error, CreateProjectInput>({
     mutationFn: (input) => api.createProject(input),
+    onError: (error, input) => {
+      // Another answer than the one the person read: show it, they decide again (TON-369).
+      const now = (error as { details?: { folderCheck?: ProjectFolderCheck } }).details?.folderCheck;
+      if (now) queryClient.setQueryData(queryKeys.projectFolderCheck(input.targetId, input.folders ?? [input.cwd]), now);
+    },
     onSuccess: (project) => {
       queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) =>
         upsertProjectInList(list, project),

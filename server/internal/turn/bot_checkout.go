@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -52,6 +53,10 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 	proj, err := c.store.GetProject(ctx, persona.ProjectID)
 	if err != nil || (proj.WorkspaceID != "" && persona.WorkspaceID != "" && proj.WorkspaceID != persona.WorkspaceID) {
 		return info, false
+	}
+	if why := proj.PlaceProblem(tgtCfg); why != "" {
+		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
+		return info, true
 	}
 	info.known = true
 	info.instructions = proj.Instructions

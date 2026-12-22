@@ -196,7 +196,9 @@ func TestProjectFolders(t *testing.T) {
 		t.Fatalf("remove primary: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// The project on the Linux box too: web lives there, api is located there, docs is not there.
+	// The project on the Linux box too: web lives there, api is located there, docs is not there. One
+	// person's project without an address would stay on the Mac.
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID)
 	rec = do("POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tLinux, "path": "/home/alice/web"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("add linux: %d %s", rec.Code, rec.Body.String())
@@ -349,7 +351,7 @@ func TestProjectFolderWriteRoutesAuthz(t *testing.T) {
 	hub.SetNoDefaultNode(true)
 	hub.RegisterRuntime(&dirNode{id: sharedNode, dirs: map[string]bool{
 		"/srv/web": true, "/srv/api": true, "/srv/docs": true, "/srv/extra": true,
-	}})
+	}, nonGit: map[string]bool{"/srv/docs": true}})
 	hub.RegisterRuntime(&dirNode{id: adaNode, dirs: map[string]bool{
 		"/Users/ada/api": true, "/Users/ada/docs": true,
 	}})

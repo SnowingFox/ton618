@@ -6,6 +6,7 @@ import {
   type ExecutionTarget,
   type HarnessId,
   type MachineView,
+  type Project,
 } from "@ton618/core";
 import {
   Button,
@@ -25,6 +26,7 @@ import {
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ModelPicker } from "../model-picker/model-picker";
+import { projectRunsOn } from "../projects/project-access-model";
 import {
   DialogRow,
   FLAT_SELECT_TRIGGER,
@@ -46,6 +48,8 @@ export interface CaptainCrewSectionProps {
   modelKey: string;
   routeId: string;
   effort: EffortLevel;
+  /** The captain's project: its crew works there. */
+  project?: Project;
   crewRuntime: string;
   onCrewRuntimeChange: (value: string) => void;
   crewHarness: HarnessId | typeof SAME_AS_CAPTAIN;
@@ -84,6 +88,7 @@ export function CaptainCrewSection({
   modelKey,
   routeId,
   effort,
+  project,
   crewRuntime,
   onCrewRuntimeChange,
   crewHarness,
@@ -174,6 +179,7 @@ export function CaptainCrewSection({
                           <SelectItem
                             key={t.id}
                             value={`${TARGET_PREFIX}${t.id}`}
+                            disabled={!projectRunsOn(project, t)}
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <TargetIcon kind={t.kind} />

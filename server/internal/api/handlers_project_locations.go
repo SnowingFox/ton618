@@ -190,6 +190,9 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "cloud machines check projects out per thread; pick one of your devices")
 		return
 	}
+	if s.refuseProjectPlace(ctx, w, proj, targetID) {
+		return
+	}
 	if targetID == strings.TrimSpace(proj.TargetID) {
 		writeError(w, http.StatusConflict, "already_primary", "the project already lives on "+tgtCfg.Name)
 		return
@@ -314,6 +317,9 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 		}
 		if next == nil {
 			writeError(w, http.StatusConflict, "last_location", "This is the only place the project lives. Delete the project instead.")
+			return
+		}
+		if s.refuseProjectPlace(ctx, w, proj, next.TargetID) {
 			return
 		}
 		proj.TargetID = next.TargetID

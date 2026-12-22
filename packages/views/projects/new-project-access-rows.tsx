@@ -11,6 +11,7 @@ export function NewProjectAccessRows({
   address,
   checking,
   onRecheck,
+  onLeaveOut,
   onLeave,
 }: {
   view: FolderAccessView;
@@ -18,6 +19,8 @@ export function NewProjectAccessRows({
   address?: string;
   checking: boolean;
   onRecheck: () => void;
+  /** Goes on without the folder that is the reason. */
+  onLeaveOut: (folder: string) => void;
   /** The action goes to another page of the app. */
   onLeave: () => void;
 }): React.JSX.Element {
@@ -43,8 +46,13 @@ export function NewProjectAccessRows({
           <p className="min-w-0 text-caption break-words text-muted-foreground-1">{view.reason}</p>
           <span className="flex flex-wrap items-center gap-1">
             {view.fix && <GitFixButton fix={view.fix} address={address} keepPage onLeave={onLeave} />}
+            {view.leaveOut && (
+              <Button type="button" variant="outline" size="xs" onClick={() => onLeaveOut(view.leaveOut!)}>
+                Leave it out
+              </Button>
+            )}
             {view.canRecheck && (
-              <Button type="button" variant="ghost" size="xs" className={view.fix ? undefined : "-ml-2"} disabled={checking} onClick={onRecheck}>
+              <Button type="button" variant="ghost" size="xs" className={view.fix || view.leaveOut ? undefined : "-ml-2"} disabled={checking} onClick={onRecheck}>
                 {checking && <DotGridLoader size={8} label="Checking" />}
                 Check again
               </Button>

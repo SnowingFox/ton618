@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   useBootstrap,
+  useCloudConfig,
   useCreateProject,
   useMachinesConfig,
   useProjectFolderCheck,
@@ -76,6 +77,10 @@ function initialStack(
   return [{ kind: "source" }];
 }
 
+/** The folders of a draft, the primary first. */
+const pathsOf = (d: NewProjectDraft): string[] =>
+  (d.folders?.length ? d.folders : [d.path ?? ""]).map((p) => p.trim()).filter(Boolean);
+
 export function useNewProjectFlow({
   defaultTargetId,
   addLocationFor,
@@ -121,14 +126,16 @@ export function useNewProjectFlow({
 
   // Said before a folder is added: who will see it, where it runs, and why (TON-369).
   const checksFolder = step.kind === "create" && draft.source === "folder" && Boolean(draft.targetId && draft.path);
-  const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, cwd: draft.path!.trim() } : undefined);
+  const pickedFolders = pathsOf(draft);
+  const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
   const workspaceName = useBootstrap().data?.workspace?.name;
+  const sandboxes = useCloudConfig({ enabled: checksFolder });
   const access = checksFolder
     ? folderAccessView({
         check: folderCheck.data,
         failed: folderCheck.isError,
         workspaceName,
-        cloudEnabled,
+        cloudEnabled: sandboxes.data?.enabled ?? (sandboxes.isError ? false : undefined),
       })
     : undefined;
 
@@ -182,16 +189,16 @@ export function useNewProjectFlow({
       const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
       let created: Project;
       if (d.source === "folder") {
-        const folders = (d.folders ?? [])
-          .map((f) => f.trim())
-          .filter(Boolean);
+        const folders = pathsOf(d);
         created = await createProject.mutateAsync({
           name,
-          cwd: d.path!.trim(),
+          cwd: folders[0]!,
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
           ...(folders.length > 1 ? { folders } : {}),
-          ...(access?.onlyYou ? { onlyYou: true } : {}),
+          // What the person read. The server asks again when that isn't true any more.
+          ...(access ? { onlyYou: access.onlyYou } : {}),
+          ...(access?.notChecked ? { notChecked: true } : {}),
         });
       } else if (d.source === "empty") {
         created = await createProject.mutateAsync({
@@ -453,6 +460,19 @@ export function useNewProjectFlow({
     go({ kind: "create" });
   };
 
+  /** The project without the folder that would make it the person's alone. */
+  const leaveOut = (folder: string) => {
+    const rest = pathsOf(draft).filter((p) => p !== folder);
+    if (rest.length === 0) return;
+    setError(null);
+    setDraft((d) => ({
+      ...withName(d, projectNameForPicks(rest)),
+      path: rest[0],
+      folders: rest.length > 1 ? rest : undefined,
+      branch: rest[0] === pathsOf(d)[0] ? d.branch : undefined,
+    }));
+  };
+
   const pickBranch = (branch: string) => {
     patch({ branch });
     setDirection("back");
@@ -507,6 +527,7 @@ export function useNewProjectFlow({
     pickMachine,
     pickRepo,
     pickFolders,
+    leaveOut,
     pickBranch,
     changeLocation,
   };

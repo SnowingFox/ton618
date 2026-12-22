@@ -157,6 +157,10 @@ func TestEventsOfAnOnlyUserProjectReachOnlyItsPerson(t *testing.T) {
 	if !strings.Contains(got, "projects.updated") || !strings.Contains(got, `"/both"`) || strings.Contains(got, secret) {
 		t.Errorf("a member hears of a shared project: %s", got)
 	}
+	// Bob works in the same folder in both projects: he gets both threads.
+	if got := strings.Join(bob.heard(t, "both"), "\n"); !strings.Contains(got, open.ID) || !strings.Contains(got, `"threadIds":["`+secret+`"]`) {
+		t.Errorf("bob hears of his own threads: %s", got)
+	}
 }
 
 // cloudWithFake turns the cloud on with a provider that records what it is asked.
@@ -254,11 +258,32 @@ func TestOnlyUserProjectAndTheCloud(t *testing.T) {
 	}
 	for _, route := range []string{"/api/cloud/sandboxes", "/api/cloud/sandboxes/" + rows[0].ID} {
 		admin, bob := f.as(f.eve, "GET", route, nil), f.as(f.bob, "GET", route, nil)
-		if !strings.Contains(admin.Body.String(), rows[0].ID) || strings.Contains(admin.Body.String(), "zebra") || strings.Contains(admin.Body.String(), p.ID) {
+		text := admin.Body.String()
+		if admin.Code != http.StatusOK || !strings.Contains(text, rows[0].ID) || strings.Contains(text, "zebra") || strings.Contains(text, p.ID) || strings.Contains(text, onCloud.ID) {
 			t.Errorf("%s as an admin: %d %s", route, admin.Code, admin.Body)
 		}
 		if !strings.Contains(bob.Body.String(), "zebra-secret") {
 			t.Errorf("%s as bob: %d %s", route, bob.Code, bob.Body)
+		}
+	}
+	// What an admin reads about it: that it runs and what stops it, field by field.
+	var seen struct {
+		Sandbox   map[string]any
+		CanManage bool
+		Events    []any
+	}
+	if err := json.Unmarshal(f.as(f.eve, "GET", "/api/cloud/sandboxes/"+rows[0].ID, nil).Body.Bytes(), &seen); err != nil || !seen.CanManage || len(seen.Events) != 0 {
+		t.Errorf("an admin reads %+v, %v", seen, err)
+	}
+	allowed := []string{"id", "kind", "state", "display", "busy", "size", "providerLabel", "serviceName", "unavailable", "requestedAt", "startedAt", "pausedAt", "expiresAt", "endedAt", "endReason"}
+	for field, value := range seen.Sandbox {
+		if value != "" && value != false && value != float64(0) && !slices.Contains(allowed, field) {
+			t.Errorf("an admin reads %s = %v", field, value)
+		}
+	}
+	for _, by := range []string{"threadId=" + onCloud.ID, "projectId=" + p.ID, "q=" + onCloud.Code} {
+		if rec := f.as(f.eve, "GET", "/api/cloud/sandboxes?"+by, nil); strings.Contains(rec.Body.String(), rows[0].ID) {
+			t.Errorf("an admin finds it by %s: %s", by, rec.Body)
 		}
 	}
 }

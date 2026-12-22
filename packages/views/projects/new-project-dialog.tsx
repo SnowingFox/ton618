@@ -385,6 +385,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
                   address={f.folderCheck.data?.detected}
                   checking={f.folderCheck.isFetching}
                   onRecheck={() => void f.folderCheck.refetch()}
+                  onLeaveOut={f.leaveOut}
                   onLeave={onClose}
                 />
               )

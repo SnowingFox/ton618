@@ -256,7 +256,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 
 	targetID, machineID, ok := s.workstreamTargetFor(ctx, w, r, wsID, in.RunOn, in.TargetID, in.MachineID)
-	if !ok || s.refuseCloudProject(ctx, w, in.ProjectID, targetID) || s.refuseOnlyYouSharing(ctx, w, in.ProjectID, len(members) > 0) {
+	if !ok || s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseOnlyYouSharing(ctx, w, in.ProjectID, len(members) > 0) {
 		return
 	}
 	ws, err := s.db.GetWorkspace(ctx, wsID)

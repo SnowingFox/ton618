@@ -157,14 +157,6 @@ func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.Cl
 	return row, c, true, full, manage
 }
 
-// stateOnly strips what a thread viewer who is not the owner may not see.
-func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
-	return protocol.CloudSandbox{ID: v.ID, Kind: v.Kind, ThreadID: v.ThreadID, Thread: v.Thread, State: v.State, Display: v.Display,
-		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
-		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
-		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt}
-}
-
 // --- member routes ---
 
 // GET /api/cloud
@@ -308,6 +300,9 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 	}
 	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
 	for _, row := range rows {
+		if f.ThreadID+f.ProjectID+f.Query != "" && !s.maySeeOnly(c.p, row.ProjectOnlyUserID) {
+			continue // the match alone would say what it is for
+		}
 		_, full, _ := s.sandboxAccess(r.Context(), c, row)
 		out.Sandboxes = append(out.Sandboxes, s.sandboxView(c.p, row, full))
 	}
@@ -813,6 +808,10 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 	}
 	out := protocol.CloudSandboxDetail{Sandbox: s.sandboxView(auth.FromContext(r.Context()), row, true), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
 		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
+	if !s.maySeeOnly(auth.FromContext(r.Context()), row.ProjectOnlyUserID) {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
@@ -852,15 +851,14 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	send := func(v *protocol.CloudSandbox, ids []string) {
 		if len(ids) > 0 {
 			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent,
-				ThreadID: sb.ThreadID, Sandbox: v, OnlyUserIDs: ids})
+				ThreadID: v.ThreadID, Sandbox: v, OnlyUserIDs: ids})
 		}
 	}
 	if only, ok := s.onlyUserOf(ctx, sb.ProjectID); ok && only == "" {
 		send(&full, keysOf(managers))
 	} else {
 		// Somebody's own project: the admins learn that a sandbox runs, not what for.
-		hidden := stateOnly(sb)
-		hideSandboxProject(&hidden)
+		hidden := hiddenSandbox(sb)
 		if managers[only] {
 			send(&full, []string{only})
 		}

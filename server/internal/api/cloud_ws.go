@@ -522,7 +522,7 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return
 	}
-	if s.refuseCloudProject(r.Context(), w, owner.ProjectID, newSandbox) {
+	if s.refusePlace(r.Context(), w, owner.ProjectID, newSandbox) {
 		return
 	}
 	c := s.cloudCallerOf(r)

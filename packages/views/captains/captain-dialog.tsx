@@ -46,7 +46,7 @@ import {
   projectPickPatch,
   renderRuntimeTriggerLabel,
 } from "./captain-dialog-model";
-import { isDeviceOnlyProject } from "../projects/project-access-model";
+import { projectRunsOn } from "../projects/project-access-model";
 import {
   closeCaptainDialog,
   useCaptainDialogState,
@@ -249,7 +249,7 @@ export function CaptainForm({
                             <SelectItem
                               key={t.id}
                               value={`${TARGET_PREFIX}${t.id}`}
-                              disabled={t.kind === "cloud" && isDeviceOnlyProject(f.selectedProject)}
+                              disabled={!projectRunsOn(f.selectedProject, t)}
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <span
@@ -364,6 +364,7 @@ export function CaptainForm({
                 modelKey={f.modelKey}
                 routeId={f.routeId}
                 effort={f.effort}
+                project={f.selectedProject}
                 crewRuntime={f.crewRuntime}
                 onCrewRuntimeChange={f.setCrewRuntime}
                 crewHarness={f.crewHarness}

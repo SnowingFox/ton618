@@ -384,7 +384,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
-	if !s.botConfigTargetsUsable(w, r, in.BotConfig) || s.refuseCloudProject(ctx, w, in.ProjectID, targetID) {
+	if !s.botConfigTargetsUsable(w, r, in.BotConfig) {
 		return
 	}
 	cwd := strings.TrimSpace(in.Cwd)
@@ -417,6 +417,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	// built-in Local Machine belongs to the server's own workspace only.
 	if !s.callerMayAccessTarget(r, targetID) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
+		return
+	}
+	if s.refusePlace(ctx, w, in.ProjectID, targetID) {
 		return
 	}
 	if harnessID == "" {
@@ -609,7 +612,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if (switchedRuntime || in.ProjectID != nil) && s.refuseCloudProject(ctx, w, existing.ProjectID, existing.TargetID) {
+	if (switchedRuntime || in.ProjectID != nil) && s.refusePlace(ctx, w, existing.ProjectID, existing.TargetID) {
 		return
 	}
 	if switchedRuntime && in.BotConfig == nil {

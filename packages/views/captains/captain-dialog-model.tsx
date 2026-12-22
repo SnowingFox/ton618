@@ -13,6 +13,7 @@ import type {
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { machineStatusMeta } from "../machines/machine-model";
+import { isDeviceOnlyProject } from "../projects/project-access-model";
 
 export const NO_PROJECT = "__none__";
 export const SAME_AS_CAPTAIN = "__same__";
@@ -63,7 +64,7 @@ export function buildCreateCaptainInput(params: {
  * (only for a new captain whose runtime the user hasn't chosen). A project created from
  * the picker goes through the same path, so it behaves exactly like picking it. */
 export function projectPickPatch(
-  project: Pick<Project, "id" | "defaultHarness" | "targetId"> | undefined,
+  project: Pick<Project, "id" | "defaultHarness" | "targetId" | "onlyUserId" | "repoUrl"> | undefined,
   value: string,
   opts: { isEdit: boolean; runtimeTouched: boolean },
 ): { projectId: string; harness?: HarnessId; runtimeTargetId?: string } {
@@ -71,7 +72,7 @@ export function projectPickPatch(
     projectId: value,
     harness: project?.defaultHarness || undefined,
     runtimeTargetId:
-      !opts.isEdit && !opts.runtimeTouched && project?.targetId
+      project?.targetId && ((!opts.isEdit && !opts.runtimeTouched) || isDeviceOnlyProject(project))
         ? project.targetId
         : undefined,
   };

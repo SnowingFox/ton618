@@ -52,15 +52,19 @@ type Project struct {
 	Folders []ProjectFolder `json:"folders,omitempty"`
 }
 
-// CloudProblem is why the project can't run on tgt, "" when it can. A project of one person whose
-// Git address isn't saved stays on its device: the cloud has nothing to clone, and its files aren't
-// uploaded. A legacy cloud machine is listed for the whole workspace with its project.
-func (p Project) CloudProblem(tgt ExecutionTarget) string {
+// PlaceProblem is why the project can't run on tgt, "" when it can. A project of one person whose Git
+// address isn't saved stays on the device it was made on, by its id: not in the cloud, and not on
+// another computer of the same person. A legacy cloud machine is listed for the whole workspace with
+// its project.
+func (p Project) PlaceProblem(tgt ExecutionTarget) string {
 	switch {
-	case p.OnlyUserID == "" || (tgt.Kind != TargetKindCloud && tgt.MachineID == ""):
+	case p.OnlyUserID == "":
 		return ""
 	case strings.TrimSpace(p.RepoURL) == "":
-		return p.Name + " runs only on its device: your account can't reach its Git remote yet. Check it again in the project's settings"
+		if p.TargetID != "" && tgt.ID == p.TargetID && tgt.Kind != TargetKindCloud && tgt.MachineID == "" {
+			return ""
+		}
+		return p.Name + " runs only on its device until its Git address works. Check it again in the project's settings"
 	case tgt.MachineID != "":
 		return p.Name + " is only yours, and everybody in the workspace sees this cloud machine"
 	}

@@ -47,8 +47,13 @@ export interface CreateProjectInput {
    * most MAX_PROJECT_FOLDERS (422 past it).
    */
   folders?: string[];
-  /** The person was told that only they will see it: it isn't shared even if that changed since. */
+  /**
+   * What the dialog told the person: only they will see it, or everybody. 409 `project_access_changed`
+   * with the new `folderCheck` when that isn't true any more.
+   */
   onlyYou?: boolean;
+  /** The dialog couldn't check the folders. The project is theirs alone then. */
+  notChecked?: boolean;
 }
 
 /** POST /api/projects/{id}/folders: more folders that exist on one machine, in order (TON-194). */
@@ -131,7 +136,7 @@ export const projectClientMethods = {
     return this.request<Project>(`/api/projects/${enc(id)}`, { signal });
   },
 
-  checkProjectFolder(this: Ton618ApiTransport, input: { targetId: string; cwd: string }, signal?: AbortSignal): Promise<ProjectFolderCheck> {
+  checkProjectFolder(this: Ton618ApiTransport, input: { targetId: string; folders: string[] }, signal?: AbortSignal): Promise<ProjectFolderCheck> {
     return this.request<ProjectFolderCheck>("/api/projects/check-folder", { method: "POST", body: input, signal });
   },
 

@@ -229,7 +229,7 @@ func (s *Server) handleStartPrebuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if env, err := s.envs.Get(r.Context(), chi.URLParam(r, "id")); err == nil && s.refuseCloudProject(r.Context(), w, env.ProjectID, newCloudMachine) {
+	if env, err := s.envs.Get(r.Context(), chi.URLParam(r, "id")); err == nil && s.refusePlace(r.Context(), w, env.ProjectID, newCloudMachine) {
 		return
 	}
 	p, err := s.envs.StartPrebuild(r.Context(), chi.URLParam(r, "id"), in.Test, machines.PrebuildTriggerManual)

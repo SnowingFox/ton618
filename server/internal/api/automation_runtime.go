@@ -325,7 +325,7 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		th.ModelKey, th.RouteID = s.dropOfficialDefault(p.DefaultModelKey, p.DefaultRouteID)
 		if strings.TrimSpace(p.TargetID) == "" {
 			// A cloud project (TON-74): a sleeping cloud machine for this run, like runOn=cloud.
-			if why := p.CloudProblem(protocol.ExecutionTarget{MachineID: newCloudMachine}); why != "" {
+			if why := p.PlaceProblem(protocol.ExecutionTarget{MachineID: newCloudMachine}); why != "" {
 				return protocol.Thread{}, errors.New(why)
 			}
 			if s.machines == nil {
@@ -371,7 +371,7 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		}
 	}
 	if tgt, err := s.db.GetTarget(ctx, th.TargetID); err == nil && proj != nil {
-		if why := proj.CloudProblem(tgt); why != "" {
+		if why := proj.PlaceProblem(tgt); why != "" {
 			return protocol.Thread{}, errors.New(why)
 		}
 	}
