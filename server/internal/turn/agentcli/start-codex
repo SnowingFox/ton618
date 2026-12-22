@@ -1,0 +1,18 @@
+#!/bin/sh
+# ton618: starts Codex for an agent on this computer. What the person's shell files export goes
+# along as text in TON618_SHELL_ENV; only the shells Codex starts read it (zshenv, bash-env), so
+# Codex itself, its sign-in and its model route stay as they are.
+d=${0%/*}
+codex=$(command -v codex)
+if [ -z "$codex" ]; then
+  echo "Codex CLI (codex) not found on this machine — install it or ensure it is on PATH" >&2
+  exit 127
+fi
+n=
+[ -r "$d/.node" ] && read -r n < "$d/.node"
+if [ -n "$n" ]; then
+  TON618_SHELL_ENV=$("$n" "$d/shell-env.js" </dev/null 2>/dev/null)
+  export TON618_SHELL_ENV
+fi
+export TON618_USER_ZDOTDIR="${ZDOTDIR:-$HOME}" TON618_USER_BASH_ENV="$BASH_ENV"
+exec "$codex" "$@"

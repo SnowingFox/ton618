@@ -1,0 +1,9 @@
+#!/bin/sh
+# ton618: the ton CLI of the server this agent works for. It is on the agent's PATH only.
+d=${0%/*}/..
+touch "$d/.used" 2>/dev/null
+n=
+[ -r "$d/.node" ] && read -r n < "$d/.node"
+[ -n "$n" ] && [ -x "$n" ] || n=$(command -v node)
+if [ -z "$n" ]; then echo "ton: Node.js 20.19 or later is not installed on this computer" >&2; exit 127; fi
+exec "$n" "$d/cli.js" "$@"

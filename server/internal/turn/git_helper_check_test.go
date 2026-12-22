@@ -94,6 +94,34 @@ func TestTonIsAskedOnlyWhereGitNeedsIt(t *testing.T) {
 	}
 }
 
+// The server puts its own `ton` on the computer (TON-370), so an old one there doesn't matter. When
+// that copy stops working, its yes is forgotten: the PATH is the same, the answer isn't.
+func TestTheServersTonSignsInToGit(t *testing.T) {
+	requireNode(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := systemNodes
+	systemNodes = node
+	t.Cleanup(func() { systemNodes = old })
+	store, run, c, _, _ := helperDevice(t, tonTooOld)
+	bundle := filepath.Join(t.TempDir(), "cli.js")
+	works := filepath.Join(t.TempDir(), "works")
+	writeBundle(t, works, "")
+	writeBundle(t, bundle, "#!/usr/bin/env node\nimport { existsSync } from 'node:fs';\nprocess.exit(existsSync('"+works+"') ? 0 : 1);\n")
+	c.SetCLIBundlePath(bundle)
+	if got := say(t, c, store, "th-bob", "bob", nil); got.Status == protocol.TurnStatusFailed || run.count() != 1 {
+		t.Fatalf("with the server's ton: %s %q", got.Status, got.ErrorMessage)
+	}
+	if err := os.Remove(works); err != nil {
+		t.Fatal(err)
+	}
+	if got := say(t, c, store, "th-bob", "bob", nil); got.Status != protocol.TurnStatusFailed || run.count() != 1 || !strings.Contains(got.ErrorMessage, "can't sign in") {
+		t.Errorf("after it stopped working: %s %q, %d harness starts", got.Status, got.ErrorMessage, run.count())
+	}
+}
+
 // A yes is kept for a while, so that a conversation doesn't ask at every message.
 func TestTonsYesIsRemembered(t *testing.T) {
 	store, run, c, _, install := helperDevice(t, tonThatKnows)

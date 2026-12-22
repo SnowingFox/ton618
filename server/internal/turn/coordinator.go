@@ -51,8 +51,9 @@ type Coordinator struct {
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
 	gitHelper             gitHelperCheck
-	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	cliBundle             cliBundleSource         // the server's `ton` CLI for agents (SetCLIBundlePath)
 	cliSync               cliSyncer               // per machine: which CLI bundle is installed
+	runtimeCLI            runtimeCLIs             // TON-370: `ton` for agents on personal computers
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
 	gitAccessSource       GitAccessSource         // the turn's person's own access to its repository (TON-371)
 	pushIdentity          PushIdentitySource      // whose identity git uses (TON-371)

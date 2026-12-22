@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -73,6 +74,17 @@ func (g *gitHelperCheck) ask(ctx context.Context, targetID string, t target.Exec
 	}
 	g.ready[key] = time.Now()
 	return gitHelperReady
+}
+
+// forget drops what a computer's `ton` answered: the `ton` there changed.
+func (g *gitHelperCheck) forget(targetID string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for k := range g.ready {
+		if strings.HasPrefix(k, targetID+"\x00") {
+			delete(g.ready, k)
+		}
+	}
 }
 
 // checkGitHelper stops a turn whose git couldn't sign in as its person on this computer. A

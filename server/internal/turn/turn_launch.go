@@ -46,7 +46,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
 	l.m.openPending()
-	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (zero elsewhere).
+	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (or a person's computer).
 	var machineCLI machineCLIPath
 
 	l.gitTarget = l.tgtCfg
@@ -89,6 +89,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	// Someone's own computer: the server's `ton` for this agent only (TON-370).
+	var ownCLI runtimeCLIEnv
+	if cloud == nil && l.tgtCfg.MachineID == "" {
+		ownCLI = c.prepareRuntimeCLI(ctx, l, res)
+		machineCLI = ownCLI.path
+	}
+
 	assembled, ok := c.assembleLaunchPromptAndEnv(ctx, l, thread, &input, ws, &rc, cloud, machineCLI, res, tokens)
 	if !ok {
 		return
@@ -111,6 +118,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
+	codexCommand, shellEnv := ownCLI.apply(thread.Harness, extraEnv)
 	c.evictWarmForOtherUser(thread, rc.actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -133,6 +141,8 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		MCPServers:         rc.mcpServers,
 		PermissionMode:     thread.PermissionMode,
 		ExtraEnv:           extraEnv,
+		CodexCommand:       codexCommand,
+		ShellEnv:           shellEnv,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}
 

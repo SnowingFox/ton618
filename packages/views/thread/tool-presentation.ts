@@ -41,6 +41,7 @@ const FALLBACK: Record<string, { kind: ToolKind; display: ToolDisplay }> = {
   skill: { kind: "skill", display: "quiet" },
   contextcompaction: { kind: "compaction", display: "quiet" },
   ton618carryover: { kind: "carryover", display: "quiet" },
+  ton618runtimecli: { kind: "runtime_cli", display: "hidden" },
   imageview: { kind: "image_view", display: "quiet" },
   schedulewakeup: { kind: "schedule", display: "quiet" },
   ton618crewreply: { kind: "crew_reply", display: "hidden" },
