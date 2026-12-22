@@ -247,6 +247,7 @@ export function TurnSegmentStream({
                 isActiveTurn={segIsActive}
                 content={block.content}
                 isStreaming={Boolean(block.streaming)}
+                fresh={!blockKeysAtMount.has(block.id)}
                 threadId={threadId}
                 turnId={turn.id}
                 blocks={blocks}
@@ -297,6 +298,7 @@ export function TurnSegmentStream({
               isActiveTurn={segIsActive}
               content={seg.finalTextBlock.content}
               isStreaming={Boolean(seg.finalTextBlock.streaming)}
+              fresh={!blockKeysAtMount.has(seg.finalTextBlock.id)}
               threadId={threadId}
               turnId={turn.id}
               blocks={blocks}

@@ -507,23 +507,16 @@ export function ChatCaptainColumn({
 export function ChatAnswerBubble({
   children,
   bubbleRef,
-  growing = false,
 }: {
   children: React.ReactNode;
-  /** The bubble element, for the streaming size transition (TON-335). */
+  /** The bubble element: it follows the size of a streaming reply (chat-answer-growth). */
   bubbleRef?: React.Ref<HTMLDivElement>;
-  /** Size is driven by the streaming content: ease width/height and clip while it changes. */
-  growing?: boolean;
 }) {
   return (
     <div
       ref={bubbleRef}
       data-slot="chat-answer"
-      data-growing={growing || undefined}
-      className={cn(
-        "w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5",
-        growing && "overflow-hidden transition-[width,height] duration-[var(--motion-base)] ease-[var(--motion-ease)] motion-reduce:transition-none",
-      )}
+      className="w-fit max-w-full min-w-0 rounded-2xl rounded-bl-md bg-secondary/80 px-2.5 py-1.5"
     >
       {children}
     </div>

@@ -1,61 +1,55 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown, getMarkdownParseCount } from "./Markdown";
-import { STREAM_FADE_WINDOW_MS, advanceStreamFade } from "./stream-fade";
+import { Markdown, MarkdownPart, getMarkdownParseCount } from "./Markdown";
+import type { StreamPiece } from "./stream-fade";
 
-/*
- * TON-335: freshly streamed text fades in briefly (150ms `.sd-fade-in` spans, one per short
- * window), not character by character, and finished text renders exactly as before.
- */
+/* TON-389: every piece of streamed text gets a span with its own fade, in every kind of text. */
 
-describe("stream fade windows", () => {
-  test("a block that just mounted starts without windows (it fades in as a whole)", () => {
-    const s = advanceStreamFade(null, 0, 40, 1_000);
-    expect(s.marks).toEqual([]);
+const now = () => performance.now();
+const html = (text: string, starts: number[], offset = 0) =>
+  renderToStaticMarkup(<MarkdownPart text={text} mode="full" offset={offset} pieces={starts.map((start): StreamPiece => ({ start, at: now() }))} />);
+const faded = (markup: string) => [...markup.matchAll(/<span class="sd-fade-in"[^>]*>(.*?)<\/span>/g)].map((m) => m[1]!);
+const plain = (markup: string) => markup.replace(/<\/?span[^>]*>/g, "");
+
+describe("pieces of streamed text", () => {
+  test("each piece gets its own span; text before the first one stays plain", () => {
+    expect(faded(html("Hello world, again and more", [6, 13]))).toEqual(["world, ", "again and more"]);
+    expect(html("Hello world", [6])).toContain(">Hello <span");
   });
 
-  test("new text opens a window at the old length, at most one per window length", () => {
-    let s = advanceStreamFade(null, 0, 40, 1_000);
-    s = advanceStreamFade(s, 0, 52, 1_010);
-    expect(s.marks).toEqual([40]);
-    // Within the same window, the marks keep their identity (no extra re-parse trigger)
-    const same = advanceStreamFade(s, 0, 60, 1_050);
-    expect(same.marks).toBe(s.marks);
-    const later = advanceStreamFade(same, 0, 75, 1_010 + STREAM_FADE_WINDOW_MS);
-    expect(later.marks).toEqual([40, 60]);
+  test("offsets count in the whole message, not in the part", () => {
+    expect(faded(html("second part", [107], 100))).toEqual(["part"]);
+    expect(faded(html("second part", [40], 100))).toEqual(["second part"]);
   });
 
-  test("a repeated render with the same length changes nothing; a new block resets", () => {
-    const s = advanceStreamFade(advanceStreamFade(null, 0, 10, 0), 0, 20, 5);
-    expect(advanceStreamFade(s, 0, 20, 9_999)).toBe(s);
-    expect(advanceStreamFade(s, 1, 5, 10).marks).toEqual([]);
-  });
-});
-
-describe("Markdown fade spans", () => {
-  test("only text after the first mark is wrapped; earlier text renders plain", () => {
-    const html = renderToStaticMarkup(<Markdown mode="full" fadeMarks={[6]}>{"Hello world, again"}</Markdown>);
-    expect(html).toContain("Hello ");
-    expect(html).toMatch(/<span class="sd-fade-in">world, again<\/span>/);
-    expect(html.indexOf("Hello")).toBeLessThan(html.indexOf("sd-fade-in"));
+  test("bold, headings, list items and table cells fade like paragraphs", () => {
+    expect(faded(html("## A **bold** head", [3]))).toEqual(["A ", "bold", " head"]);
+    expect(faded(html("- one\n- two", [8]))).toEqual(["two"]);
+    expect(faded(html("| a | b |\n| - | - |\n| c | d |", [20]))).toEqual(["c", "d"]);
   });
 
-  test("each window gets its own span, and code and links are never split", () => {
-    const html = renderToStaticMarkup(
-      <Markdown mode="full" fadeMarks={[0, 10]}>{"Run `bun test` and see https://example.com now"}</Markdown>,
-    );
-    expect((html.match(/sd-fade-in/g) ?? []).length).toBeGreaterThanOrEqual(2);
-    expect(html).toContain("bun test</code>");
-    expect(html).not.toMatch(/<code[^>]*>[^<]*<span class="sd-fade-in"/);
+  test("a link and inline code fade as one, with their own markup inside", () => {
+    const markup = html("See `bun test` and [the guide](https://example.com) now", [0]);
+    expect(markup).toMatch(/<span class="sd-fade-in"[^>]*><code[^>]*>bun test<\/code><\/span>/);
+    expect(markup).toMatch(/<span class="sd-fade-in"[^>]*><a [^>]*>the guide<\/a><\/span>/);
   });
 
-  test("without marks (finished text) the output is unchanged and still parse-cached", () => {
+  test("escapes and entities before a piece do not move it", () => {
+    expect(faded(html("5 &lt; 7 \\*yes\\* and more", [21])).join("")).toBe("more");
+  });
+
+  test("the spans change nothing else in the document", () => {
+    for (const text of ["A **b** `c` [d](https://e.f)", "- [ ] x\n- [x] y", "> q\n> r", "a  \nb\nc"]) {
+      expect(plain(html(text, [0]))).toBe(plain(renderToStaticMarkup(<MarkdownPart text={text} mode="full" />)));
+    }
+  });
+
+  test("finished text has no spans and is parsed once", () => {
     const doc = "A finished reply with **bold** text.";
-    const plain = renderToStaticMarkup(<Markdown mode="full">{doc}</Markdown>);
-    expect(plain).not.toContain("sd-fade-in");
+    expect(renderToStaticMarkup(<Markdown mode="full">{doc}</Markdown>)).not.toContain("sd-fade-in");
     const before = getMarkdownParseCount();
-    renderToStaticMarkup(<Markdown mode="full" fadeMarks={[]}>{doc}</Markdown>);
+    renderToStaticMarkup(<Markdown mode="full">{doc}</Markdown>);
     expect(getMarkdownParseCount() - before).toBe(0);
   });
 });

@@ -131,7 +131,7 @@
 }
 
 .sd-fade-in {
-  animation: sd-fade 150ms ease-out both;
+  animation: sd-fade var(--motion-text) var(--motion-text-ease) both;
 }
 
 /* ── 4. Vertical Status Ticker (TextRoll) ────────────────────────────────── */
@@ -785,6 +785,9 @@
   /* Overlays leave faster than they arrive (TON-170). */
   --motion-exit: 120ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Streamed text (TON-389): slow at first and at the end, so overlapping fades form a soft edge. */
+  --motion-text: 420ms;
+  --motion-text-ease: cubic-bezier(0.37, 0, 0.63, 1);
 }
 
 /* Auto-height collapse: rows 0fr → 1fr. The child clips while closed. */

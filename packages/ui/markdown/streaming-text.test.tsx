@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { mountHeadless, useHeadlessReactRoot } from "../lib/headless-react-root";
-import { useSmoothedStreamingText } from "./StreamingMarkdown";
+import { useStreamedText } from "./use-streamed-text";
 
 /*
  * TON-95: a streaming agent message re-runs this hook's effect on every text delta. It used
@@ -43,7 +43,7 @@ function createTextStore(initial: TextState): TextStore {
 
 function Probe({ store, onText }: { store: TextStore; onText: (t: string) => void }): null {
   const state = React.useSyncExternalStore(store.subscribe, store.get, store.get);
-  onText(useSmoothedStreamingText(state.content, state.streaming));
+  onText(useStreamedText(state.content, state.streaming).text);
   return null;
 }
 
@@ -85,7 +85,7 @@ function burst(store: TextStore, deltas: number) {
   }
 }
 
-describe("useSmoothedStreamingText (TON-95)", () => {
+describe("useStreamedText (TON-95)", () => {
   test("a burst of deltas with reduced motion never loops and shows everything", () => {
     withReducedMotion(true, () => {
       const { store, root, text } = mount({ content: "", streaming: true });
@@ -109,17 +109,24 @@ describe("useSmoothedStreamingText (TON-95)", () => {
     });
   });
 
-  test("finishing the stream shows the whole text on the same render", () => {
-    withReducedMotion(false, () => {
-      const { store, root, text } = mount({ content: "", streaming: true });
-      try {
-        burst(store, 40);
-        flushSync(() => store.set({ streaming: false }));
-        expect(text()).toBe("x".repeat(40));
-      } finally {
-        root.unmount();
-      }
-    });
+  test("the rest follows after the end of the stream, in steps and without a gap", async () => {
+    const seen: string[] = [];
+    const store = createTextStore({ content: "", streaming: true });
+    const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+    const root = mountHeadless(<Probe store={store} onText={(t) => seen.push(t)} />);
+    try {
+      flushSync(() => store.set({ content: words }));
+      flushSync(() => store.set({ streaming: false }));
+      expect(seen.at(-1)).not.toBe(words);
+      for (let i = 0; i < 100 && seen.at(-1) !== words; i += 1) await new Promise((r) => setTimeout(r, 10));
+      expect(seen.at(-1)).toBe(words);
+      // Only ever a longer beginning of the text, cut between words.
+      expect(seen.every((t, i) => words.startsWith(t) && t.length >= (seen[i - 1]?.length ?? 0))).toBe(true);
+      expect(seen.every((t) => t === words || t === "" || t.endsWith(" ") || words[t.length] === " ")).toBe(true);
+      expect(new Set(seen).size).toBeGreaterThan(4);
+    } finally {
+      root.unmount();
+    }
   });
 
   test("text replaced by a shorter one is never sliced past its end", () => {

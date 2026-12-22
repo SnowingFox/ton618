@@ -4,12 +4,11 @@ import { join } from "node:path";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TooltipProvider } from "@ton618/ui";
-import { ChatAnswerBubble } from "../workstreams/chat-presentation";
 import { ChatLiveSlot } from "./chat-live-slot";
 import { ChatSendEnter, SEND_ENTER_MS, sendEntranceElapsed } from "./chat-send-enter";
 
 /*
- * TON-335 motion: Working hands over to the reply, a streaming bubble eases its size, a sent
+ * TON-335 motion: Working hands over to the reply, a sent
  * message enters from the composer side. Every piece uses the shared motion tokens and is
  * instant under prefers-reduced-motion.
  */
@@ -45,17 +44,6 @@ describe("Working → reply handover", () => {
     expect(reduced).toContain(".ton-collapse");
     expect(css).toMatch(/prefers-reduced-motion: reduce\)[\s\S]*\.glass-transcript-enter/);
     expect(css).toMatch(/prefers-reduced-motion: reduce\)[\s\S]*\.sd-fade-in/);
-  });
-});
-
-describe("streaming bubble growth", () => {
-  test("a growing bubble eases width/height with the motion tokens and stops under reduced motion", () => {
-    const html = renderToStaticMarkup(<ChatAnswerBubble growing>text</ChatAnswerBubble>);
-    expect(html).toContain('data-growing="true"');
-    expect(html).toContain("transition-[width,height]");
-    expect(html).toContain("var(--motion-base)");
-    expect(html).toContain("motion-reduce:transition-none");
-    expect(renderToStaticMarkup(<ChatAnswerBubble>text</ChatAnswerBubble>)).not.toContain("transition-[width,height]");
   });
 });
 

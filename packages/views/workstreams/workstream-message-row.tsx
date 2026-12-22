@@ -246,6 +246,7 @@ export function WorkstreamAnswerText({
   isActiveTurn,
   content,
   isStreaming,
+  fresh,
   threadId,
   turnId,
   messageKey,
@@ -259,6 +260,8 @@ export function WorkstreamAnswerText({
   isActiveTurn: boolean;
   content: string;
   isStreaming: boolean;
+  /** The reply began while the viewer was here. */
+  fresh?: boolean;
   threadId: string;
   turnId: string;
   messageKey?: string;
@@ -286,6 +289,7 @@ export function WorkstreamAnswerText({
       <StreamingMarkdown
         content={content}
         isStreaming={isStreaming}
+        fresh={fresh}
         mode="full"
         onUrlClick={onUrlClick}
         onFileClick={onFileClick}
