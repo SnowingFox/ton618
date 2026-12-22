@@ -42,6 +42,9 @@ import {
   createFrameBatcher,
 } from "./frame-batcher";
 import {
+  isThreadRefusal,
+} from "./thread-access-loss";
+import {
   helloDisagreesWithDetail,
 } from "./thread-live-status";
 import {
@@ -89,6 +92,8 @@ export function useThreadStream(
   const platform = usePlatform();
   const queryClient = useQueryClient();
   const threadQuery = useThread(threadId);
+  // A refused refetch keeps the old answer in the query: it must not stay on screen (TON-360 H1).
+  const refused = isThreadRefusal(threadQuery.error);
   const stream = useThreadStreamStore((state) =>
     threadId ? state.threads[threadId] : undefined,
   );
@@ -118,7 +123,7 @@ export function useThreadStream(
   }, [threadId]);
 
   useEffect(() => {
-    if (!threadId || !threadQuery.data) return;
+    if (!threadId || !threadQuery.data || refused) return;
     const current = useThreadStreamStore.getState().threads[threadId];
     // Avoid rebuilding the entire thread state on equal-seq background refetches;
     // only re-hydrate on first load, newer seqs, live-status divergence, or over a snapshot.
@@ -126,18 +131,18 @@ export function useThreadStream(
       useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
       scheduleThreadSnapshot(threadId);
     }
-  }, [threadId, threadQuery.data]);
+  }, [threadId, threadQuery.data, refused]);
 
   // The server could not load the thread: never leave disk state standing in for it
   // (the page shows the error), and forget it for good when the thread is gone.
   const loadError = threadQuery.error;
   useEffect(() => {
     if (!threadId || !loadError) return;
+    const gone = isThreadRefusal(loadError);
     const current = useThreadStreamStore.getState().threads[threadId];
-    if (!current?.hydratedFromSnapshot) return;
+    if (!gone && !current?.hydratedFromSnapshot) return;
     useThreadStreamStore.getState().clearThread(threadId);
-    const status = (loadError as { status?: unknown }).status;
-    if (status === 403 || status === 404) discardThreadSnapshot(threadId);
+    if (gone) discardThreadSnapshot(threadId);
   }, [threadId, loadError]);
 
   // The WS resumes from the stream's seq, so it waits until server state replaced a
@@ -145,13 +150,14 @@ export function useThreadStream(
   const snapshotOnly = useThreadStreamStore((state) =>
     threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
   );
-  const readyToStream = Boolean(threadId) && !threadQuery.isPending && !snapshotOnly;
+  const readyToStream = Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !refused;
 
   useEffect(() => {
     if (!threadId || !readyToStream) return;
 
     const initialSeq =
       useThreadStreamStore.getState().threads[threadId]?.lastAppliedSeq ?? 0;
+    const hadState = threadId in useThreadStreamStore.getState().threads;
 
     const client = new ThreadWSClient({
       wsBaseUrl: platform.wsBaseUrl,
@@ -170,7 +176,12 @@ export function useThreadStream(
       seq: number;
       ts: string;
       event: Extract<WSServerMessage, { type: "event" }>["event"];
-    }>((batch) => useThreadStreamStore.getState().applyEventsBatch(threadId, batch));
+    }>((batch) => {
+      const store = useThreadStreamStore.getState();
+      // Dropped since (access lost, deleted): late events must not bring it back.
+      if (hadState && !(threadId in store.threads)) return;
+      store.applyEventsBatch(threadId, batch);
+    });
 
     const unsubStatus = client.onStatusChange((status) => {
       useThreadStreamStore.getState().setWsStatus(threadId, status);
@@ -285,8 +296,8 @@ export function useThreadStream(
   }, []);
 
   return {
-    detail: threadQuery.data,
-    stream,
+    detail: refused ? undefined : threadQuery.data,
+    stream: refused ? undefined : stream,
     wsStatus: stream?.wsStatus ?? "idle",
     isLoading: threadQuery.isLoading,
     isFetching: threadQuery.isFetching,

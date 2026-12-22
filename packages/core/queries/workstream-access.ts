@@ -4,6 +4,7 @@ import { cancelPanelIssueRefresh, schedulePanelIssueRefresh } from "./issue-pane
 import type { WorkstreamCard } from "../protocol/workstreams";
 import { queryKeys } from "./query-key-factory";
 import { markThreadAccessUncertain, resetCrewReplies } from "./crew-replies";
+import { forgetThread } from "./thread-access-loss";
 
 // An id-only sharing notification may mean the viewer was removed. A normal
 // invalidation would leave stale details visible after the refetch returns 404.
@@ -14,6 +15,8 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
   // the thread's next snapshot re-reads them too, in case access was given back (M14).
   markThreadAccessUncertain(client, id);
   resetCrewReplies(client, id);
+  // The thread itself goes whether or not an issue links it (TON-360 H1).
+  forgetThread(client, id);
   const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
   const room = streams?.find((item) => item.id === id) ??
     client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));
@@ -40,6 +43,5 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
   cancelPanelIssueRefresh(client);
   void client.resetQueries({ queryKey: queryKeys.issues.all });
   void client.resetQueries({ queryKey: queryKeys.workstreams.all });
-  void client.resetQueries({ queryKey: queryKeys.threads.detail(id) });
   void client.resetQueries({ queryKey: queryKeys.captains.all });
 }
