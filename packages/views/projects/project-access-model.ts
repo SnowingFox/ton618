@@ -27,7 +27,11 @@ export function pickedProject(
 
 export const PROJECT_GONE = "The project you picked isn't available. Pick another one, or No project";
 
+export const DEVICES_UNKNOWN = "Your devices couldn't be loaded. Try again";
+
 export interface StartPlace {
+  /** What the place depends on isn't there yet. It isn't guessed, and nothing starts. */
+  loading?: boolean;
   onCloud: boolean;
   target?: ExecutionTarget;
   /** A device was chosen, not only a default taken. */
@@ -39,23 +43,30 @@ export interface StartPlace {
 /**
  * Where a new thread or workstream starts: the person's choice (a device id, or the cloud), else the
  * cloud when the server has it, the project's own device, the default one. A default always fits the
- * project; when nothing does, `problem` says why.
+ * project; when nothing does, `problem` says why. `devices` and `cloudEnabled` are undefined until the
+ * server said them, and only awaited when the answer depends on them.
  */
 export function startPlace(input: {
   project: Project | null | undefined;
   /** False while the project is loading or gone: then nothing starts in the cloud. */
   projectKnown?: boolean;
   choice?: string | null;
-  devices: readonly ExecutionTarget[];
-  cloudEnabled: boolean;
+  devices: readonly ExecutionTarget[] | undefined;
+  cloudEnabled: boolean | undefined;
 }): StartPlace {
   const { project, projectKnown = true, choice, devices, cloudEnabled } = input;
-  const picked = choice && choice !== CLOUD_AUTO_TARGET_ID ? devices.find((t) => t.id === choice) : undefined;
-  if (picked) return { onCloud: false, target: picked, chosen: true, problem: projectPlaceProblem(project, picked) };
-  if (cloudEnabled && projectKnown) {
-    const problem = projectPlaceProblem(project, "cloud");
-    if (!problem || choice === CLOUD_AUTO_TARGET_ID) return { onCloud: true, chosen: false, problem };
+  const loading: StartPlace = { loading: true, onCloud: false, chosen: false };
+  if (choice && choice !== CLOUD_AUTO_TARGET_ID) {
+    if (!devices) return loading;
+    const picked = devices.find((t) => t.id === choice);
+    if (picked) return { onCloud: false, target: picked, chosen: true, problem: projectPlaceProblem(project, picked) };
   }
+  const cloudProblem = projectPlaceProblem(project, "cloud");
+  if (projectKnown && (!cloudProblem || choice === CLOUD_AUTO_TARGET_ID)) {
+    if (cloudEnabled === undefined) return loading;
+    if (cloudEnabled) return { onCloud: true, chosen: false, problem: cloudProblem };
+  }
+  if (!devices) return loading;
   const fits = devices.filter((t) => !projectPlaceProblem(project, t));
   const target = fits.find((t) => t.id === project?.targetId) ?? fits.find((t) => t.isDefault) ?? fits[0];
   return { onCloud: false, target, chosen: false, problem: target ? undefined : projectPlaceProblem(project, {}) };

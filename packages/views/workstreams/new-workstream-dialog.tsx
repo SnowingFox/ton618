@@ -42,7 +42,7 @@ import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
-import { DEVICE_ONLY_HINT, startPlace } from "../projects/project-access-model";
+import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, startPlace } from "../projects/project-access-model";
 import { ProjectPickerFooter, routeProjectPick } from "../projects/project-picker";
 import { PHONE_SHEET } from "../settings/responsive";
 import { closeNewWorkstreamDialog, useNewWorkstreamDialogOpen } from "./workstream-dialog-store";
@@ -96,7 +96,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const membersQuery = useWorkspaceMembers(workspaceId, { staleTime: 60_000 });
   const cloud = useCloudConfig();
   const projects = (useProjects().data ?? []).filter((p) => !p.archived);
-  const targets = useTargets().data ?? [];
+  const targetsQuery = useTargets();
+  const targets = targetsQuery.data ?? [];
   const machines = useMachines().data ?? [];
   const composer = useComposerStore();
   const create = useCreateWorkstream();
@@ -138,7 +139,12 @@ export function NewWorkstreamForm(): React.JSX.Element {
   // A project only you see takes nobody else in, and runs where the server lets it (TON-369).
   const onlyYou = Boolean(selectedProject?.onlyUserId);
   // Until the person picks a place: Cloud when the server has it, else a device, one that fits the project.
-  const start = startPlace({ project: selectedProject, devices: deviceTargets, cloudEnabled: cloudOn || cloudLoading });
+  const start = startPlace({
+    project: selectedProject,
+    devices: targetsQuery.data && deviceTargets,
+    cloudEnabled: cloudLoading ? undefined : cloudOn,
+  });
+  const waiting = !pickedRuntime && Boolean(start.loading);
   const runtime = pickedRuntime ?? (start.target ? `target:${start.target.id}` : "cloud");
   const selectedMachine = runtime.startsWith("machine:")
     ? activeMachines.find((m) => m.id === runtime.slice("machine:".length))
@@ -148,9 +154,11 @@ export function NewWorkstreamForm(): React.JSX.Element {
     : selectedMachine?.targetId
       ? targets.find((t) => t.id === selectedMachine.targetId)
       : undefined;
-  const placeProblem = projectPlaceProblem(selectedProject, runtime === "cloud" ? "cloud" : (runtimePlace(runtime, targets) ?? {}));
+  const placeProblem = waiting
+    ? targetsQuery.isError ? DEVICES_UNKNOWN : undefined
+    : projectPlaceProblem(selectedProject, runtime === "cloud" ? "cloud" : (runtimePlace(runtime, targets) ?? {}));
   const cloudProblem = projectPlaceProblem(selectedProject, "cloud");
-  const canCreate = Boolean(trimmedName && !placeProblem && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
+  const canCreate = Boolean(trimmedName && !waiting && !placeProblem && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
 
   const others = React.useMemo(
     () => (membersQuery.data ?? []).filter((m) => m.userId !== viewerId),
@@ -535,7 +543,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
               {placeProblem}.
             </span>
           )}
-          {!placeProblem && !cloudLoading && !cloudOn && runtime === "cloud" && (
+          {!waiting && !placeProblem && !cloudLoading && !cloudOn && runtime === "cloud" && (
             <span data-slot="workstream-create-note" className="mr-auto truncate text-micro text-muted-foreground-2">
               Cloud is off. Choose a device in Machine.
             </span>

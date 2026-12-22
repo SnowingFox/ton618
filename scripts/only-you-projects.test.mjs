@@ -21,7 +21,7 @@ const REMOVED = "Notes ran only on its device, which was removed. Give it a Git 
 const gate = () => Promise.withResolvers();
 
 /** Opens a page of the fixture and answers its requests; `check` answers each folder check in turn. */
-async function open(place, { projects, saved, orphan, device, cloud = true, machines = true, check = [DENIED], create, connect, blocked } = {}) {
+async function open(place, { projects, saved, orphan, device, slow = {}, cloud = true, machines = true, check = [DENIED], create, connect, blocked } = {}) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -77,6 +77,7 @@ async function open(place, { projects, saved, orphan, device, cloud = true, mach
       await projects?.promise;
       return route.fulfill({ json: projects?.list ?? [notes] });
     }
+    await slow[path]?.promise;
     return route.fulfill({ json: answers[path] ?? [] });
   });
   if (blocked) await page.addInitScript(() => { window.open = () => null; });
@@ -392,5 +393,61 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     expect(await t.page.getByRole("option", { name: "Linux", exact: true }).isDisabled()).toBe(true);
     expect(t.posted("/api/captains/c")).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  // Enter before the server said everything (TH-2764): nothing is guessed, and nothing is sent.
+  const composerAt = (t, place) => ({
+    field: t.page.locator(place === "home" ? '[data-slot="composer-card"] textarea' : "textarea").first(),
+    where: t.page.locator(place === "home" ? '[data-slot="target-select"]' : '[data-slot="palette-machine"]'),
+    send: async function () {
+      await this.field.press("Enter");
+      await settle(t.page);
+      return t.posted("/api/threads");
+    },
+  });
+  for (const place of ["resume", "home"]) {
+    test(`${place}: a device that doesn't fit is refused before the cloud setting is known`, async () => {
+      const t = await open(place, { device: "linux", slow: { "/api/cloud": gate() } });
+      const composer = composerAt(t, place);
+      await composer.field.fill("Review my notes");
+      await t.page.locator('[data-slot="place-problem"]').getByText(`${STAYS}.`).waitFor();
+      expect(await composer.send()).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    test(`${place}: a remembered device isn't taken for the cloud while the devices load`, async () => {
+      const slow = { "/api/targets": gate() };
+      const t = await open(place, { saved: true, device: "mac", slow });
+      const composer = composerAt(t, place);
+      await composer.field.fill("Review my notes");
+      await t.page.getByText("Notes", { exact: true }).first().waitFor();
+      expect(await composer.send()).toEqual([]);
+      expect(await composer.where.innerText()).not.toContain("Cloud");
+      slow["/api/targets"].resolve();
+      await composer.where.getByText("Mac").waitFor();
+      expect(await composer.send()).toMatchObject([{ projectId: "p", targetId: "mac", runOn: "target", initialMessage: "Review my notes" }]);
+      await t.close();
+    }, 30_000);
+  }
+
+  test("a new captain or workstream waits for the devices", async () => {
+    const slow = { "/api/targets": gate() };
+    const captain = await open("remembered-captain", { device: "linux", slow });
+    await captain.page.getByRole("textbox", { name: "Captain name" }).fill("New captain");
+    await settle(captain.page);
+    expect(await captain.page.getByRole("button", { name: "Create Captain" }).isDisabled()).toBe(true);
+    const stream = await open("workstream", { slow });
+    await stream.page.getByRole("textbox", { name: "Workstream name" }).fill("Review");
+    await pickNotes(stream.page);
+    const create = stream.page.getByRole("button", { name: "Create workstream" });
+    expect(await create.isDisabled()).toBe(true);
+    expect(await stream.page.locator('[data-slot="place-problem"]').count()).toBe(0);
+    slow["/api/targets"].resolve();
+    await captain.page.getByText(`${STAYS}.`).waitFor();
+    expect(captain.posted("/api/captains")).toEqual([]);
+    await stream.page.getByRole("combobox", { name: "Machine", exact: true }).getByText("Mac").waitFor();
+    expect(await create.isEnabled()).toBe(true);
+    await captain.close();
+    await stream.close();
   }, 30_000);
 });

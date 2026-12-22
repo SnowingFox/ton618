@@ -1,7 +1,7 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PlaceProblem } from "../projects/place-problem";
-import { DEVICE_ONLY_HINT, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace } from "../projects/project-access-model";
+import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace } from "../projects/project-access-model";
 import { CloudPlaceItem } from "./cloud-place-item";
 import {
   Check,
@@ -220,9 +220,14 @@ export function HomePage(): React.JSX.Element {
 
   // Cloud (a sandbox per thread, TON-204) is the default when the server has it and no device
   // was explicitly chosen. Size comes from the project's setup (no picker here).
-  const place = startPlace({ project: selectedProject, projectKnown, choice: selectedTargetId, devices: targets, cloudEnabled });
-  const { onCloud: isCloudAuto, target: activeTarget, chosen: deviceChosen } = place;
-  const placeProblem = targetsQuery.isLoading || cloudConfigQuery.isLoading ? undefined : place.problem;
+  const place = startPlace({
+    project: selectedProject,
+    projectKnown,
+    choice: selectedTargetId,
+    devices: targetsQuery.data && targets,
+    cloudEnabled: cloudConfigQuery.isLoading ? undefined : cloudEnabled,
+  });
+  const { onCloud: isCloudAuto, target: activeTarget, chosen: deviceChosen, problem: placeProblem, loading: placeLoading = false } = place;
 
   // A project lives on one or more of my machines, each with its own path (TON-161). On a
   // machine where it isn't checked out yet the target's default folder stands in (a repo project
@@ -294,6 +299,10 @@ export function HomePage(): React.JSX.Element {
     ) => {
       if (!projectKnown) {
         if (projectState === "gone") toast.error(PROJECT_GONE);
+        return;
+      }
+      if (placeLoading) {
+        if (targetsQuery.isError) toast.error(DEVICES_UNKNOWN);
         return;
       }
       if (placeProblem) {
@@ -424,6 +433,7 @@ export function HomePage(): React.JSX.Element {
       models,
       nav,
       permissionMode,
+      placeLoading,
       placeProblem,
       projectKnown,
       projectState,
@@ -433,6 +443,7 @@ export function HomePage(): React.JSX.Element {
       selectedProject?.id,
       setModel,
       setPlanMode,
+      targetsQuery.isError,
       threadVisibility,
     ],
   );
@@ -489,7 +500,7 @@ export function HomePage(): React.JSX.Element {
                   />
                 }
               >
-                {(cloudConfigQuery.isLoading || projectState === "loading") && !deviceChosen ? (
+                {(placeLoading || projectState === "loading") && !deviceChosen ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <Skeleton className="h-3.5 w-14" />
@@ -756,7 +767,7 @@ export function HomePage(): React.JSX.Element {
               clearDraft(draftKey);
               clearAttachments(draftKey);
             }}
-            isSubmitting={createThread.isPending || projectState === "loading"}
+            isSubmitting={createThread.isPending || projectState === "loading" || (placeLoading && !targetsQuery.isError)}
             target={activeTarget}
             cwd={effectiveCwd}
             harness={harness}

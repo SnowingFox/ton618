@@ -173,10 +173,10 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
 
   // Where the captain's project may run (TON-369): a computer that doesn't fit has to be changed first.
   const places = useProjectPlaces(bot?.projectId);
-  const botProblem = targetsQuery.isSuccess ? places.choiceProblem(runtimePlace(botRuntime, targets)) : undefined;
-  const crewProblem = targetsQuery.isSuccess ? places.choiceProblem(runtimePlace(crewRuntime, targets)) : undefined;
+  const botProblem = !targetsQuery.isPending ? places.choiceProblem(runtimePlace(botRuntime, targets)) : undefined;
+  const crewProblem = !targetsQuery.isPending ? places.choiceProblem(runtimePlace(crewRuntime, targets)) : undefined;
   const canSave =
-    !updateCaptain.isPending && places.state !== "loading" && places.state !== "gone" && !botProblem && !crewProblem;
+    !updateCaptain.isPending && !targetsQuery.isPending && places.state !== "loading" && places.state !== "gone" && !botProblem && !crewProblem;
 
   const saveRuntimeConfig = () => {
     if (!canSave) return;

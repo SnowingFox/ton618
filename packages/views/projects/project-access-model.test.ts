@@ -98,6 +98,17 @@ describe("startPlace", () => {
     expect(start({ choice: "linux" }).problem).toBeUndefined();
   });
 
+  test("what isn't known yet is waited for, and only when it matters", () => {
+    const loading = { loading: true, onCloud: false, chosen: false };
+    expect(start({ devices: undefined, choice: "linux" })).toEqual(loading); // not the cloud instead
+    expect(start({ devices: undefined, project: onMac })).toEqual(loading);
+    expect(start({ devices: undefined }).onCloud).toBe(true);
+    expect(start({ cloudEnabled: undefined })).toEqual(loading);
+    expect(start({ cloudEnabled: undefined, project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual(loading);
+    expect(start({ cloudEnabled: undefined, project: onMac, choice: "linux" })).toMatchObject({ target: linux, problem: why });
+    expect(start({ cloudEnabled: undefined, project: onMac })).toMatchObject({ target: mac, problem: undefined });
+  });
+
   test("a device that is gone counts as no choice", () => {
     expect(start({ project: onMac, choice: "sold" })).toMatchObject({ target: mac, problem: undefined });
   });

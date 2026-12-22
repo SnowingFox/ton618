@@ -39,7 +39,7 @@ import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
 import { PlaceProblem } from "../projects/place-problem";
-import { DEVICE_ONLY_HINT, PROJECT_GONE, pickedProject, startPlace } from "../projects/project-access-model";
+import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, pickedProject, startPlace } from "../projects/project-access-model";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -154,9 +154,13 @@ function NewThreadPaletteBody({
   const { project, state: projectState } = pickedProject(initial ?? selectedProjectId, projectsQuery);
   const projectKnown = projectState === "none" || projectState === "ready";
   // Cloud when chosen (or nothing chosen) and the server has it; else the default device.
-  const place = startPlace({ project, projectKnown, choice: selectedTargetId, devices, cloudEnabled });
-  const { onCloud, target, chosen: deviceChosen } = place;
-  const placeProblem = targetsQuery.isLoading || cloudLoading ? undefined : place.problem;
+  const { onCloud, target, chosen: deviceChosen, problem: placeProblem, loading: placeLoading } = startPlace({
+    project,
+    projectKnown,
+    choice: selectedTargetId,
+    devices: targetsQuery.data && devices,
+    cloudEnabled: cloudLoading ? undefined : cloudEnabled,
+  });
   const cloudProblem = projectPlaceProblem(project, "cloud");
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
@@ -186,9 +190,13 @@ function NewThreadPaletteBody({
 
   const start = async () => {
     const { text } = messageOf(draft);
-    if (!text || !pasted.checkComplete() || createThread.isPending || (cloudLoading && !deviceChosen)) return;
+    if (!text || !pasted.checkComplete() || createThread.isPending) return;
     if (!projectKnown) {
       if (projectState === "gone") toast.error(PROJECT_GONE);
+      return;
+    }
+    if (placeLoading) {
+      if (targetsQuery.isError) toast.error(DEVICES_UNKNOWN);
       return;
     }
     if (placeProblem) {
@@ -299,7 +307,7 @@ function NewThreadPaletteBody({
             }
           >
             {onCloud ? <Cloud className="size-3.5 shrink-0" /> : <Laptop className="size-3.5 shrink-0" />}
-            {(cloudLoading || projectState === "loading") && !deviceChosen ? (
+            {(placeLoading || projectState === "loading") && !deviceChosen ? (
               <Skeleton className="h-3 w-16 rounded-[3px]" />
             ) : (
             <span className="max-w-[200px] truncate">
@@ -361,7 +369,7 @@ function NewThreadPaletteBody({
       <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2">
         <span className="inline-flex items-center gap-1.5">
           <Kbd>↵</Kbd>
-          <span>{createThread.isPending ? "Starting…" : projectState === "loading" ? "Loading the project…" : "Start"}</span>
+          <span>{createThread.isPending ? "Starting…" : projectState === "loading" ? "Loading the project…" : placeLoading && !targetsQuery.isError ? "Loading…" : "Start"}</span>
         </span>
         <span className="inline-flex items-center gap-1.5 max-sm:hidden">
           <Kbd>Esc</Kbd>

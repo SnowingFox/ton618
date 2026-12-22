@@ -422,7 +422,7 @@ export function useCaptainForm(captainId: string | null) {
   const withoutProject = !isEdit && !selectedProject;
   const problemAt = (place: ProjectPlace) => (withoutProject ? undefined : places.problemAt(place));
   const problemOf = (value: string) =>
-    targetsQuery.isSuccess && !withoutProject ? places.choiceProblem(runtimePlace(value, targets)) : undefined;
+    !targetsQuery.isPending && !withoutProject ? places.choiceProblem(runtimePlace(value, targets)) : undefined;
   const runtimeProblem = problemOf(runtimeValue);
   const crewProblem = isEdit ? problemOf(crewRuntime) : undefined;
   const nothingChosen = !isEdit && !runtimeTouched && !rememberedTargetId;
@@ -435,7 +435,7 @@ export function useCaptainForm(captainId: string | null) {
   React.useEffect(() => {
     if (crewProblem) setCrewSectionOpen(true);
   }, [crewProblem]);
-  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading &&
+  const canSubmit = trimmedName.length > 0 && !pending && !harnessBlocked && !recordLoading && !targetsQuery.isPending &&
     places.state !== "loading" && !runtimeProblem && !crewProblem;
 
   const buildEditPatch = (): UpdateCaptainInput => ({
