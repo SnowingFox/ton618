@@ -166,7 +166,7 @@ func (hc *hotReloadController) trigger(_ context.Context) (hotreload.ReloadResul
 		return raw, expires, err == nil
 	})
 
-	child, err := hotreload.SpawnChild(hc.execPath, os.Args[1:], hc.ln, hc.machineLn, hc.cfg.MachineAddr, map[string]string{respawnedEnv: ""}, reloadReadyTimeout(os.Getenv))
+	child, err := hotreload.SpawnChild(hc.execPath, os.Args[1:], hc.ln, hc.machineLn, hc.cfg.MachineAddr, nil, reloadReadyTimeout(os.Getenv))
 	if err != nil {
 		hc.coordinator.SetCrewWakeForwarder(nil)
 		hc.relayBroadcaster.SetDrain(nil)
@@ -189,7 +189,6 @@ func (hc *hotReloadController) trigger(_ context.Context) (hotreload.ReloadResul
 }
 
 type serveLoopDeps struct {
-	owner             *databaseOwner
 	startTracking     func()
 	cfg               config.Config
 	execPath          string
@@ -307,7 +306,6 @@ func runServeLoop(d serveLoopDeps) {
 			// New server generation is live on cfg.Addr. Hand off all serving responsibilities
 			// and stay alive only until our in-flight turns finish naturally.
 			d.logger.Printf("entering drain mode (pid=%d, activeTurns=%d, successor=%d)...", os.Getpid(), d.coordinator.ActiveCount(), ds.child.PID)
-			d.owner.release() // the successor serves and has its own claim
 			d.peerHub.Close()
 			d.cancelWatch()
 			watchStopCtx, cancelWatchStop := context.WithTimeout(context.Background(), 5*time.Second)

@@ -43,7 +43,7 @@ A server is **internet-facing** when `TON618_ENV=production`, `TON618_ADDR` bind
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TON618_ADDR` | `127.0.0.1:8618` | Listen address for the API, WebSockets and the web app. |
-| `DATABASE_URL` | None (required) | PostgreSQL connection string. `make server` and the desktop app use `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` when it is not set. One server per database: a second one does not start while the first is running. |
+| `DATABASE_URL` | None (required) | PostgreSQL connection string. `make server` and the desktop app use `postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable` when it is not set. Run one server per database: a start gives up after 10 seconds when another server is using it. If that server's computer was lost and Postgres still keeps its session, end the session with `pg_terminate_backend`; the message names it. |
 | `TON618_AUTH_MODE` | `local` | `local`: one owner, no sign-in. `jwt`: everyone signs in. Any other value means `local`. See [Auth modes](/docs/account/teams#auth-modes). |
 | `TON618_PUBLIC_URL` | None | The URL people and machines reach the server at, e.g. `https://ton618.ai-skills.sh`. OAuth callbacks, device setup and approval links are built from it, it is an allowed browser origin, and cloud machines and daemons connect through it. An `https` URL also turns on HSTS and `Secure` cookies. Without it, links use the host of each request. |
 | `TON618_ALLOWED_ORIGINS` | None | Extra browser origins allowed to call the API, comma-separated. `localhost` and `127.0.0.1` on any port and the desktop app are always allowed. |

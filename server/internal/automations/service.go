@@ -144,7 +144,6 @@ func (s *Service) lead(ctx context.Context) (held bool, err error) {
 	if !got {
 		return false, nil
 	}
-	_ = db.NoticeLostHost(ctx, conn.Conn())
 	s.leader.Store(true)
 	defer func() {
 		s.leader.Store(false)

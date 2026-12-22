@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,7 +19,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
@@ -249,6 +253,7 @@ func (r *serverRig) untouched() {
 
 // Asking the server for help once started it for real, on the live database.
 func TestHelpAndUnknownArgumentsStartNothing(t *testing.T) {
+	t.Parallel()
 	r := newServerRig(t)
 	for _, tc := range []struct {
 		arg  string
@@ -287,7 +292,20 @@ func TestAnEmptyArgumentIsUnknownToo(t *testing.T) {
 	}
 }
 
+// A server from before this check may run on the default database. Its reload must go on.
+func TestReloadKeepsTheDefaultDatabase(t *testing.T) {
+	var out strings.Builder
+	handedOver := func(k string) string { return map[string]string{hotreload.EnvInheritedListenerFD: "3"}[k] }
+	if _, stop := checkStart(nil, handedOver, &out, &out); stop {
+		t.Fatalf("the successor was refused: %s", out.String())
+	}
+	if _, stop := checkStart(nil, func(string) string { return "" }, &out, &out); !stop {
+		t.Fatal("a cold start without DATABASE_URL went on")
+	}
+}
+
 func TestNoServerWithoutADatabaseSetting(t *testing.T) {
+	t.Parallel()
 	r := newServerRig(t)
 	for _, args := range [][]string{nil, {"seal-secrets"}, {"password-user", "list"}} {
 		code, out := r.start(freeAddr(t), "", args...).ends()
@@ -301,6 +319,7 @@ func TestNoServerWithoutADatabaseSetting(t *testing.T) {
 // The address is taken first: a server that can't serve must not touch the database, nor the file
 // that remembers the machine address of the server that does.
 func TestNoServerOnATakenAddress(t *testing.T) {
+	t.Parallel()
 	r := newServerRig(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -312,6 +331,165 @@ func TestNoServerOnATakenAddress(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 	r.untouched()
+}
+
+const refusal = "another ton618-server is using this database"
+
+func (r *serverRig) hasLeader(store *db.DB) func() bool {
+	return func() bool {
+		session, err := store.AdvisoryLockHolder(context.Background(), automations.LeaderLockID)
+		return err == nil && session != 0
+	}
+}
+
+// startNext starts a server the way a service manager does and expects that it serves.
+func (r *serverRig) startNext(addr string) *serverProcess {
+	r.t.Helper()
+	p := r.start(addr, r.dsn)
+	p.serves()
+	if out := p.output(); strings.Contains(out, refusal) {
+		r.t.Fatalf("it was refused:\n%s", out)
+	}
+	return p
+}
+
+func (p *serverProcess) kill() {
+	p.t.Helper()
+	if err := p.cmd.Process.Kill(); err != nil {
+		p.t.Fatal(err)
+	}
+	<-p.done
+}
+
+// reload returns the pid of the successor.
+func (p *serverProcess) reload() int {
+	p.t.Helper()
+	old := healthPID(p.addr)
+	pid, err := strconv.Atoi(old)
+	if err != nil {
+		p.t.Fatalf("nobody serves: %v", err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGUSR2); err != nil {
+		p.t.Fatal(err)
+	}
+	var now string
+	waitFor(p.t, "the successor", func() bool { now = healthPID(p.addr); return now != "" && now != old })
+	next, _ := strconv.Atoi(now)
+	p.t.Cleanup(func() { _ = syscall.Kill(next, syscall.SIGKILL) })
+	return next
+}
+
+func TestSecondServerLeavesTheLiveOneAlone(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	first := r.startNext(freeAddr(t))
+	store := r.store()
+	waitFor(t, "the first server to lead", r.hasLeader(store))
+	turn := r.runningTurn(store)
+	if _, err := store.Pool().Exec(context.Background(), `UPDATE nodes SET hostname = 'live-host' WHERE id = $1`, db.DefaultLocalNodeID); err != nil {
+		t.Fatal(err)
+	}
+	addresses := filepath.Join(r.home, ".ton618", "machine-addr.json")
+	before, err := os.ReadFile(addresses)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, out := r.start(freeAddr(t), r.dsn).ends()
+	if code == 0 || !strings.Contains(out, refusal) {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	r.wantTurn(store, turn, protocol.TurnStatusRunning)
+	if after, err := os.ReadFile(addresses); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("machine addresses changed (%v):\n%s\n%s", err, before, after)
+	}
+	var host string
+	if err := store.Pool().QueryRow(context.Background(), `SELECT hostname FROM nodes WHERE id = $1`, db.DefaultLocalNodeID).Scan(&host); err != nil || host != "live-host" {
+		t.Errorf("device name is %q (%v)", host, err)
+	}
+	if healthPID(first.addr) == "" {
+		t.Error("the first server does not serve any more")
+	}
+}
+
+// The rest: starts that must never be refused.
+
+func TestRestartStarts(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	addr := freeAddr(t)
+	first := r.startNext(addr)
+	waitFor(t, "the first server to lead", r.hasLeader(r.store()))
+	first.stop()
+	r.startNext(addr)
+}
+
+// systemd starts the server again right after a crash (Restart=always).
+func TestStartRightAfterACrashStarts(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	addr := freeAddr(t)
+	first := r.startNext(addr)
+	store := r.store()
+	waitFor(t, "the first server to lead", r.hasLeader(store))
+	turn := r.runningTurn(store)
+	first.kill()
+	r.startNext(addr)
+	r.wantTurn(store, turn, protocol.TurnStatusCancelled) // left over: nobody runs it any more
+}
+
+// Compose stops the old container and starts the new one, which has an address of its own. The old
+// one may still be shutting down.
+func TestReplacedContainerStarts(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	old := r.startNext(freeAddr(t))
+	waitFor(t, "the old server to lead", r.hasLeader(r.store()))
+	next := r.start(freeAddr(t), r.dsn)
+	time.Sleep(time.Second)
+	old.stop()
+	next.serves()
+}
+
+func TestReloadsStart(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	addr := freeAddr(t)
+	p := r.startWith([]string{"TON618_RELOAD_READY_TIMEOUT=3s"}, addr, r.dsn)
+	p.serves()
+	store := r.store()
+	waitFor(t, "the server to lead", r.hasLeader(store))
+
+	// A reload that fails: its successor waits for the migration lock until it is given up.
+	migrating, err := store.Pool().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrating.Exec(context.Background(), `SELECT pg_advisory_lock(618000618)`); err != nil {
+		t.Fatal(err)
+	}
+	before := healthPID(addr)
+	if err := p.cmd.Process.Signal(syscall.SIGUSR2); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the reload to fail", func() bool { return strings.Contains(p.output(), "hot reload failed") })
+	_, _ = migrating.Exec(context.Background(), `SELECT pg_advisory_unlock_all()`)
+	migrating.Release()
+	if now := healthPID(addr); now != before {
+		t.Fatalf("pid %s serves, want %s", now, before)
+	}
+
+	// The next ones work, and so does a start after the last process crashed.
+	p.reload()
+	last := p.reload()
+	if out := p.output(); strings.Contains(out, refusal) {
+		t.Fatalf("a successor was refused:\n%s", out)
+	}
+	if err := syscall.Kill(last, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the address to be free", func() bool { return healthPID(addr) == "" })
+	r.startNext(addr)
 }
 
 func waitFor(t *testing.T, what string, ok func() bool) {

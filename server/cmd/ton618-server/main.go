@@ -53,6 +53,11 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "storage" {
 		os.Exit(runStorageCommand(os.Args[2:], cfg, os.Stdout, os.Stderr))
 	}
+	// The address first, then the database, then files: a server that can't serve changes nothing.
+	ln, inherited, err := hotreload.AcquireListener(cfg.Addr)
+	if err != nil {
+		logger.Fatalf("failed to bind listener on %s: %v", cfg.Addr, err)
+	}
 	prepareDevAuth(&cfg, logger)
 	if on, why := cfg.EmailSignIn(); on {
 		logger.Printf("email sign-in: on (%s)", why)
@@ -63,22 +68,11 @@ func main() {
 	if err := prepareSSOAuth(cfg, logger); err != nil {
 		logger.Fatalf("%v", err)
 	}
-	// The address first, then the database, then files: a server that can't serve changes nothing.
-	ln, inherited, err := hotreload.AcquireListener(cfg.Addr)
-	if err != nil {
-		logger.Fatalf("failed to bind listener on %s: %v", cfg.Addr, err)
-	}
-	reloaded := inherited && os.Getenv(respawnedEnv) == "" // the server that started this one still serves
-	var owner *databaseOwner
-	store, err := openAndMigrateDB(cfg.DatabaseURL, func(ctx context.Context, store *db.DB) (err error) {
-		owner, err = claimDatabase(ctx, store, reloaded, defaultOwnerTiming, logger)
-		return err
-	}, logger)
+	store, err := openAndMigrateDB(cfg.DatabaseURL, !inherited, logger)
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
 	defer store.Close()
-	defer owner.release()
 
 	reloadDir := hotreload.DirFor(cfg.Addr, cfg.DatabaseURL)
 	if err := hotreload.EnsureDir(reloadDir); err != nil {
@@ -113,18 +107,11 @@ func main() {
 		logger.Printf("attached to %d draining peer(s) with %d active turn(s)", peerHub.PeerCount(), len(alivePeerThreads))
 	}
 
-	reconcile := func() {
-		if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
-			logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
-		} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
-			logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
-				stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
-		}
-	}
-	if reloaded {
-		reconcile()
-	} else if err := owner.endLeftovers(bootCtx, reconcile); err != nil {
-		logger.Fatalf("%v", err)
+	if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
+		logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
+	} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
+		logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
+			stats.TurnsCancelled, stats.ThreadsReset, stats.TasksStopped, stats.ToolCallsStopped)
 	}
 
 	var cloudSvc *sandbox.Service
@@ -497,7 +484,6 @@ func main() {
 	})
 
 	runServeLoop(serveLoopDeps{
-		owner:             owner,
 		startTracking:     apiServer.PrepareWorkstreamTracking(watchCtx, peerHub.WaitForWorkstreamIssueReaders),
 		cfg:               cfg,
 		execPath:          execPath,

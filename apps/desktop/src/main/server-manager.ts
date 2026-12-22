@@ -8,8 +8,7 @@ const DEFAULT_API_URL = "http://127.0.0.1:8618";
 /** The local database from `make db-up`. The server itself starts on no database it was not given. */
 const LOCAL_DATABASE_URL = "postgres://ton618:ton618@127.0.0.1:5438/ton618?sslmode=disable";
 const HEALTH_TIMEOUT_MS = 1_500;
-/** After a crash the server waits some seconds to be sure that no other one runs the stored turns. */
-const STARTUP_WAIT_MS = 20_000;
+const STARTUP_WAIT_MS = 5_000;
 const STARTUP_POLL_MS = 250;
 const STOP_GRACE_MS = 2_000;
 
