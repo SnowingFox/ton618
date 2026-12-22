@@ -47,7 +47,11 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 		}
 		return rerr // says who has to do what
 	}
-	if err = run(fresh); fresh.OwnComputer || ctx.Err() != nil || !gitTokenRefused(err) {
+	again := ""
+	if fresh.Token != access.Token { // a saved GitLab token can't be replaced by another one
+		err, again = run(fresh), ", also with a new token"
+	}
+	if fresh.OwnComputer || ctx.Err() != nil || !gitTokenRefused(err) {
 		return err
 	}
 	repo, host, page, fix := "this repository", "The Git host", "GitLab", protocol.CheckoutFixConnectGitLab
@@ -58,5 +62,5 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 		}
 	}
 	return &gitAccessError{fix: fix, message: host + " refused " + firstNonEmptyStr(fresh.Account, "the connected account") + " for " + repo +
-		", also with a new token. Reconnect it in Settings → Account → Integrations → " + page + ", then retry"}
+		again + ". Reconnect it in Settings → Account → Integrations → " + page + ", then retry"}
 }
