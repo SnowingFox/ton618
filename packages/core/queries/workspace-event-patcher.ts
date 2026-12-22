@@ -148,9 +148,7 @@ export function applyWorkspaceEventToQueryClient(
         },
       );
       // A finished clone is the folder the thread had none of before.
-      if (checkoutStatus?.phase === "ready") {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.threads.git(event.threadId) });
-      }
+      if (checkoutStatus?.phase === "ready") refreshThreadFolders(queryClient, { threadId: event.threadId });
       break;
     }
 
@@ -200,7 +198,7 @@ export function applyWorkspaceEventToQueryClient(
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
-      refreshThreadFolders(queryClient, event.targetId);
+      refreshThreadFolders(queryClient, { targetId: event.targetId });
       break;
     }
 

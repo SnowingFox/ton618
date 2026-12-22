@@ -10,6 +10,7 @@ import {
   type Project,
   type Thread,
   type ThreadDetail,
+  type WorkspaceEvent,
 } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
@@ -54,15 +55,15 @@ const fails = (status: number, code: string, message: string): Answer => ({ stat
 const OFFLINE = fails(503, "node_offline", "Your device is offline");
 
 let targets: ExecutionTarget[];
-/** The server's answer about the thread's folder; undefined holds the request. */
+/** The server's answer about the thread's folder; undefined holds the request in `held`. */
 let answer: Answer | undefined;
-let release: (() => void)[];
+let held: ((answer: Answer) => void)[];
 let requests: URL[];
 
 beforeEach(() => {
   targets = [LAPTOP];
   answer = undefined;
-  release = [];
+  held = [];
   requests = [];
   getWorkspacePanelStore().resetAll();
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -72,8 +73,8 @@ beforeEach(() => {
       new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     const path = url.pathname;
     if (path === "/api/threads/t1/git") {
-      if (!answer) await new Promise<void>((resolve) => release.push(resolve));
-      return reply(answer!.body, answer!.status);
+      const said = answer ?? (await new Promise<Answer>((resolve) => held.push(resolve)));
+      return reply(said.body, said.status);
     }
     if (path === "/api/targets") return reply(targets);
     if (path === "/api/projects") return reply([WEB]);
@@ -165,10 +166,14 @@ function panel(tab: "changes" | "files", thread: Thread = THREAD) {
   );
 }
 
-const answerNow = async (next: Answer) => {
-  answer = next;
-  for (const go of release.splice(0)) go();
+/** Answer the requests held so far; later ones follow `answer`. */
+const answerHeld = async (said: Answer) => {
+  for (const reply of held.splice(0)) reply(said);
   await settle();
+};
+const answerNow = (next: Answer) => {
+  answer = next;
+  return answerHeld(next);
 };
 const deviceBack = (client: ReturnType<typeof createDefaultQueryClient>) =>
   applyWorkspaceEventToQueryClient(client, { type: "node.status", nodeId: "n1", status: "online" });
@@ -201,6 +206,40 @@ describe("the right panel of a project's thread", () => {
       expect(foldersAsked()).toEqual([]);
       expect(view.text("panel")).toContain("This project has no folder on this device yet.");
     });
+  }
+});
+
+describe("a change while the first read of the folder is still running", () => {
+  const changes: Record<string, { event: WorkspaceEvent; before: Answer }> = {
+    "the project's folder is connected": { event: { type: "projects.updated" }, before: names("") },
+    "the project moves away from the default folder": { event: { type: "projects.updated" }, before: names(D) },
+    "the clone is ready": {
+      event: { type: "thread.checkout", threadId: "t1", checkout: { phase: "ready", updatedAt: AT } },
+      before: names(""),
+    },
+    "the device comes back": { event: { type: "node.status", nodeId: "n1", status: "online" }, before: OFFLINE },
+  };
+  for (const tab of ["changes", "files"] as const) {
+    for (const [name, { event, before }] of Object.entries(changes)) {
+      test(`${tab}: ${name}`, async () => {
+        const view = panel(tab);
+        await settle();
+        for (let i = 0; i < 3; i++) applyWorkspaceEventToQueryClient(view.client, event);
+        await settle();
+        expect(askedAboutThread()).toBe(1); // it is waited for, not cancelled
+
+        await answerHeld(before); // the answer from before the change
+        expect(askedAboutThread()).toBe(2); // one more read for the three events
+        expect(foldersAsked()).toEqual([]);
+        expect(view.text("panel")).not.toContain("no folder on this device");
+        expect(view.text("panel")).not.toContain("offline");
+
+        await answerNow(names(P));
+        expect(askedAboutThread()).toBe(2);
+        expect(foldersAsked()).toEqual([P]);
+        expect(view.text("panel")).toContain(tab === "changes" ? "Working tree clean" : "README.md");
+      });
+    }
   }
 });
 

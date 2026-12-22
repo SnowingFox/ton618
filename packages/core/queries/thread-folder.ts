@@ -2,7 +2,7 @@ import { useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ExecutionTarget, Thread } from "../protocol";
 import { useApi } from "../platform/context";
-import { threadFolderKey } from "./thread-folder-refresh";
+import { readThreadFolder, threadFolderKey } from "./thread-folder-refresh";
 
 /** Where a thread works, and whether that is known yet. */
 export interface ThreadFolder {
@@ -47,7 +47,7 @@ export function useThreadFolder(
   const byServer = inProject && !target?.machineId;
   const { data, error, refetch } = useQuery({
     queryKey: threadFolderKey(thread),
-    queryFn: ({ signal }) => api.getThreadGit(thread!.id, signal),
+    queryFn: (context) => readThreadFolder(context, (signal) => api.getThreadGit(thread!.id, signal)),
     enabled: enabled && inProject && (byServer || target?.status === "online"),
     staleTime: 60_000,
     retry: false,
