@@ -22,7 +22,7 @@ export const MOTION_MS = {
 export const MOTION_EASE_CSS = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 /** Streamed text fades in this long (`--motion-text`), slow at first, so its box has grown by then. */
-export const MOTION_TEXT_MS = 420
+export const MOTION_TEXT_MS = 340
 /** Same curve as `--motion-text-ease` in motion.css. */
 export const MOTION_TEXT_EASE_CSS = "cubic-bezier(0.37, 0, 0.63, 1)"
 

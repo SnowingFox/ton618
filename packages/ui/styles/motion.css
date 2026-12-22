@@ -786,7 +786,7 @@
   --motion-exit: 120ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* Streamed text (TON-389): slow at first and at the end, so overlapping fades form a soft edge. */
-  --motion-text: 420ms;
+  --motion-text: 340ms;
   --motion-text-ease: cubic-bezier(0.37, 0, 0.63, 1);
 }
 

@@ -3,10 +3,10 @@ import { MOTION_TEXT_MS, prefersReducedMotion } from "../lib/motion"
 import { streamCut } from "./stream-cut"
 import { pieceSettled, type StreamPiece } from "./stream-fade"
 
-/** Text that waits is shown over this long, so bursts come out as an even flow. */
-const CATCH_UP_MS = 240
-/** After the last delta the rest follows faster. */
-const FINISH_MS = 110
+/** How far the shown text stays behind the arriving one, so bursts come out as an even flow. */
+const CATCH_UP_MS = 90
+/** After the last delta everything that is left follows within this long, however much it is. */
+const FINISH_MS = 160
 /** Never slower than this (characters per ms). */
 const MIN_RATE = 0.06
 /** A word or link that is not finished waits this long for its end. */
@@ -69,7 +69,7 @@ export function useStreamedText(
   const length = paced ? Math.min(Math.max(shown.length, inFull.current), content.length) : content.length
   const pieces = paced && shown.length <= content.length ? shown.pieces : NO_PIECES
 
-  const live = React.useRef({ content, isStreaming, length, pieces, budget: 0, last: 0, arrived: 0 })
+  const live = React.useRef({ content, isStreaming, length, pieces, budget: 0, last: 0, arrived: 0, finishRate: 0 })
   if (live.current.content !== content) live.current.arrived = performance.now()
   Object.assign(live.current, { content, isStreaming, length, pieces })
 
@@ -95,7 +95,10 @@ export function useStreamedText(
     if (waiting > JUMP_CHARS) {
       next = s.content.length
     } else if (waiting > 0) {
-      s.budget += elapsed * Math.max(MIN_RATE, waiting / (s.isStreaming ? CATCH_UP_MS : FINISH_MS))
+      // At the end one steady speed: slowing down towards the last word would drag it out.
+      if (s.isStreaming) s.finishRate = 0
+      else s.finishRate ||= waiting / FINISH_MS
+      s.budget += elapsed * Math.max(MIN_RATE, s.finishRate || waiting / CATCH_UP_MS)
       if (s.budget >= 1) {
         const done = !s.isStreaming || now - s.arrived >= HOLD_MS
         next = streamCut(s.content, s.length, s.length + Math.floor(s.budget), done)
