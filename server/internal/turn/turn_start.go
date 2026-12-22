@@ -277,7 +277,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	// The provider name is refined from the resolved route before the harness emits usage.
 	norm := NewNormalizer(c.store, c.broadcaster, thread, turnRecord.ID, tgtCfg.NodeID, string(thread.Harness))
 	c.mu.Lock()
-	placeholder.turnID = turnRecord.ID
+	placeholder.turnID, placeholder.turnIndex = turnRecord.ID, turnRecord.TurnIndex
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	placeholder.runNode = tgtCfg.NodeID

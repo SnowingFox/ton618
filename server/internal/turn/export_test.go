@@ -38,3 +38,17 @@ func (c *Coordinator) RetryTurnEnds(ctx context.Context)       { c.retryTurnEnds
 func (c *Coordinator) CompleteOutOfTurnForTest(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
 	return c.completeOutOfTurn(ctx, th, prompt)
 }
+
+// SaveCrewTurnEnd saves how a crew turn ended, now, and passes it on.
+func (c *Coordinator) SaveCrewTurnEnd(ctx context.Context, tr protocol.TurnRecord, tell string) error {
+	u, err := c.storeCrewUpdate(ctx, turnEnd{threadID: tr.ThreadID, turnID: tr.ID, turnIndex: tr.TurnIndex, tell: tell})
+	if err == nil && u != nil {
+		c.sendCrewUpdate(ctx, *u)
+	}
+	return err
+}
+
+// ReportCrewProgress is something that happens while tr runs.
+func (c *Coordinator) ReportCrewProgress(ctx context.Context, captainID string, tr protocol.TurnRecord, status string) {
+	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, Status: status})
+}

@@ -244,9 +244,9 @@ func (s *failingStore) UpdateTurnStatus(ctx context.Context, id string, st proto
 	return s.DB.UpdateTurnStatus(ctx, id, st, code, msg, ms)
 }
 
-func (s *failingStore) PutCrewUpdate(ctx context.Context, u db.CrewUpdate) (int64, error) {
+func (s *failingStore) PutCrewUpdate(ctx context.Context, u db.CrewUpdate) (bool, error) {
 	if s.putFails.Load() {
-		return 0, errAway
+		return false, errAway
 	}
 	return s.DB.PutCrewUpdate(ctx, u)
 }
@@ -383,38 +383,6 @@ func TestCrewUpdateOfABatchDeliveredElsewhere(t *testing.T) {
 	a.FlushPendingCrewWakes()
 	if got, want := e.delivered(a, bot.ID), []string{first.ID + " completed", second.ID + " completed"}; !slices.Equal(got, want) {
 		t.Fatalf("delivered %q, want %q", got, want)
-	}
-}
-
-// An older update that is taken over never replaces a newer one, and one that is still on its way is not
-// lost when the same server takes it over from itself.
-func TestTakenOverUpdatesNeverReplaceNewerOnes(t *testing.T) {
-	e := newHoldEnv(t)
-	ctx := context.Background()
-	c := e.server()
-	c.SetCrewWakeDebounce(time.Hour)
-	bot, crew := e.crew()
-	if _, err := e.store.PutCrewUpdate(ctx, db.CrewUpdate{ID: "old-" + crew.ID, BotID: bot.ID, ThreadID: crew.ID, Status: "failed", Summary: "before the restart"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.StartTurn(ctx, crew.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
-		t.Fatal(err)
-	}
-	e.waitStarted()
-	e.hold(c)
-	e.finish <- struct{}{}
-	if err := c.WaitThreadIdle(ctx, crew.ID); err != nil {
-		t.Fatal(err)
-	}
-	e.age(crew.ID) // both: the old one and the one on its way
-	c.SendLeftCrewUpdates(ctx)
-	c.FlushPendingCrewWakes()
-	if got, want := e.delivered(c, bot.ID), []string{crew.ID + " completed"}; !slices.Equal(got, want) {
-		t.Fatalf("delivered %q, want %q", got, want)
-	}
-	var left int
-	if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM crew_updates WHERE bot_id = $1`, bot.ID).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("%d updates left, %v", left, err)
 	}
 }
 

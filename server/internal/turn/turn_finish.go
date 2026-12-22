@@ -56,7 +56,7 @@ func (c *Coordinator) finishTurn(
 			c.broadcastThreadSnapshot(context.Background(), thread.ID)
 		}
 		if update != nil {
-			c.sendCrewUpdate(context.Background(), *update, false)
+			c.sendCrewUpdate(context.Background(), *update)
 		}
 		c.mu.Lock()
 		delete(c.finishing, m)
@@ -205,7 +205,7 @@ func (c *Coordinator) finishTurn(
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	tell, summary := "", ""
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
-		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, status: status, code: code, message: msg,
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
 			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary})
 	}
 

@@ -15,6 +15,7 @@ import (
 // turnEnd is how a turn ended, what its thread is afterwards, and what its captain hears about it.
 type turnEnd struct {
 	threadID, turnID string
+	turnIndex        int
 	status           protocol.TurnStatus
 	code, message    string
 	durationMS       int64
@@ -49,7 +50,7 @@ func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.C
 
 func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.CrewUpdate, err error) {
 	if e.tell != "" {
-		if update, err = c.storeCrewUpdate(ctx, e.threadID, e.tell, e.summary); err != nil {
+		if update, err = c.storeCrewUpdate(ctx, *e); err != nil {
 			return nil, err
 		}
 		e.tell = ""
@@ -77,10 +78,10 @@ func (c *Coordinator) retryTurnEnds(ctx context.Context) {
 		}
 		c.mu.Unlock()
 		if update != nil {
-			c.sendCrewUpdate(ctx, *update, false)
+			c.sendCrewUpdate(ctx, *update)
 		}
-		if err == nil && !c.IsTurnActive(e.threadID) {
-			_ = c.store.UpdateThreadStatus(ctx, e.threadID, e.thread)
+		if ts, ok := c.store.(TurnEndStore); ok && err == nil {
+			_ = ts.SetThreadStatusAfter(ctx, e.threadID, e.turnID, e.thread)
 			c.broadcastThreadSnapshot(ctx, e.threadID)
 		}
 	}

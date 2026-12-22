@@ -16,6 +16,7 @@ import (
 
 type managedTurn struct {
 	turnID         string
+	turnIndex      int
 	threadID       string
 	parentThreadID string
 	active         harness.ActiveTurn
@@ -365,7 +366,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	durMS := time.Since(l.m.startedAt).Milliseconds()
 	var update *db.CrewUpdate
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
-		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, status: status, code: code, message: msg,
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
 			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg})
 	}
 	if code == "" {
@@ -390,7 +391,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}
 	if update != nil {
-		c.sendCrewUpdate(ctx, *update, false)
+		c.sendCrewUpdate(ctx, *update)
 	}
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)

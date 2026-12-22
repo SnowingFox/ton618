@@ -42,7 +42,7 @@ type MessageSourceItem struct {
 	StackBehind int    `json:"stackBehind,omitempty"`
 	// RestackChildren are branches stacked on this crew's branch that are now behind it.
 	RestackChildren []string `json:"restackChildren,omitempty"`
-	// UpdateID is the stored update (crew_updates) this item delivers.
+	// UpdateID is the crew turn whose stored update (crew_updates) this item delivers.
 	UpdateID string `json:"updateId,omitempty"`
 }
 

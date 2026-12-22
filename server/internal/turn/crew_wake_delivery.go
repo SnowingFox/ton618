@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -17,12 +15,13 @@ import (
 // How a crew turn ended is stored before the turn counts as ended, and stays stored until the thread it is
 // for has it. So "no turn is running" also means that no crew update can be lost (TON-386).
 
-// CrewUpdateStore is the optional Store extension (satisfied by *db.DB) that keeps crew updates.
-type CrewUpdateStore interface {
-	PutCrewUpdate(ctx context.Context, u db.CrewUpdate) (seq int64, err error)
-	CrewUpdatesLeft(ctx context.Context, ids []string) ([]string, error)
-	DropCrewUpdates(ctx context.Context, ids []string) error
+// TurnEndStore is the optional Store extension (satisfied by *db.DB) that keeps crew updates.
+type TurnEndStore interface {
+	PutCrewUpdate(ctx context.Context, u db.CrewUpdate) (pending bool, err error)
+	CrewUpdatesLeft(ctx context.Context, turnIDs []string) ([]string, error)
+	SettleCrewUpdates(ctx context.Context, turnIDs []string) error
 	TakeLeftCrewUpdates(ctx context.Context, age, giveUp time.Duration) ([]db.CrewUpdate, error)
+	SetThreadStatusAfter(ctx context.Context, threadID, turnID string, status protocol.ThreadStatus) error
 }
 
 const (
@@ -35,8 +34,14 @@ const (
 // maybeNotifyCaptainCrewEvent tells a crew thread's captain about something in a turn that still runs. How
 // the turn ends goes through writeTurnEnd and sendCrewUpdate.
 func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread protocol.Thread, status, summary string) {
+	index := 0
+	c.mu.RLock()
+	if m := c.active[thread.ID]; m != nil {
+		index = m.turnIndex
+	}
+	c.mu.RUnlock()
 	if wakeID, err := c.crewWakeTarget(ctx, thread); err == nil && wakeID != "" {
-		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{fromTurn: true, Status: status, Summary: lastLineSummary(summary, 180)})
+		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{TurnIndex: index, Status: status, Summary: lastLineSummary(summary, 180)})
 	}
 }
 
@@ -83,28 +88,19 @@ func (c *Coordinator) enqueueCrewWake(ctx context.Context, thread protocol.Threa
 	c.crewWaker.Enqueue(wakeID, ev)
 }
 
-// newestCrewEvent merges two events about one crew thread: the newest status, and the newest stored update,
-// whose delivery settles the older ones too.
-func newestCrewEvent(old, ev crewWakeEvent) crewWakeEvent {
-	newest, other := ev, old
-	switch {
-	case ev.fromTurn:
-	case old.fromTurn:
-		if ev.left {
-			newest, other = old, ev
-		}
-	case ev.UpdateSeq < old.UpdateSeq:
-		newest, other = old, ev
+// replaces reports whether ev is newer than old, an event about the same crew thread. A later turn beats an
+// earlier one, and how a turn ended beats everything on its way.
+func (ev crewWakeEvent) replaces(old crewWakeEvent) bool {
+	if ev.TurnIndex != old.TurnIndex {
+		return ev.TurnIndex > old.TurnIndex
 	}
-	if other.UpdateSeq > newest.UpdateSeq {
-		newest.UpdateID, newest.UpdateSeq = other.UpdateID, other.UpdateSeq
-	}
-	return newest
+	return !old.ended
 }
 
-// storeCrewUpdate stores how a crew turn ended. It returns nil when nobody wants to hear about it.
-func (c *Coordinator) storeCrewUpdate(ctx context.Context, threadID, status, summary string) (*db.CrewUpdate, error) {
-	thread, err := c.store.GetThread(ctx, threadID)
+// storeCrewUpdate stores how a crew turn ended. It returns nil when there is nothing to deliver: nobody
+// wants to hear about it, or its captain has it already or a newer one.
+func (c *Coordinator) storeCrewUpdate(ctx context.Context, e turnEnd) (*db.CrewUpdate, error) {
+	thread, err := c.store.GetThread(ctx, e.threadID)
 	if err != nil {
 		return nil, ignoreNotFound(err)
 	}
@@ -112,50 +108,48 @@ func (c *Coordinator) storeCrewUpdate(ctx context.Context, threadID, status, sum
 	if err != nil || botID == "" {
 		return nil, err
 	}
-	u := &db.CrewUpdate{BotID: botID, ThreadID: thread.ID, Status: status, Summary: lastLineSummary(summary, 180)}
-	if us, ok := c.store.(CrewUpdateStore); ok {
-		u.ID = uuid.NewString()
-		if u.Seq, err = us.PutCrewUpdate(ctx, *u); err != nil {
+	u := &db.CrewUpdate{TurnIndex: e.turnIndex, BotID: botID, ThreadID: thread.ID, Status: e.tell, Summary: lastLineSummary(e.summary, 180)}
+	if ts, ok := c.store.(TurnEndStore); ok {
+		u.TurnID = e.turnID
+		if pending, err := ts.PutCrewUpdate(ctx, *u); err != nil || !pending {
 			return nil, err
 		}
 	}
 	return u, nil
 }
 
-// sendCrewUpdate passes a stored update on to its captain. left: it waited in the store.
-func (c *Coordinator) sendCrewUpdate(ctx context.Context, u db.CrewUpdate, left bool) {
+// sendCrewUpdate passes a stored update on to its captain.
+func (c *Coordinator) sendCrewUpdate(ctx context.Context, u db.CrewUpdate) {
 	thread, err := c.store.GetThread(ctx, u.ThreadID)
-	if errors.Is(err, db.ErrNotFound) {
-		c.dropCrewUpdates([]string{u.ID})
+	if err != nil {
+		return // it stays stored; with a deleted thread it is gone
 	}
-	if err == nil {
-		c.enqueueCrewWake(ctx, thread, u.BotID, crewWakeEvent{UpdateID: u.ID, UpdateSeq: u.Seq, left: left, Status: u.Status, Summary: u.Summary})
-	}
+	c.enqueueCrewWake(ctx, thread, u.BotID, crewWakeEvent{UpdateID: u.TurnID, TurnIndex: u.TurnIndex, ended: true, Status: u.Status, Summary: u.Summary})
 }
 
 // sendLeftCrewUpdates delivers what a stopped server left behind, and what could not be delivered.
 func (c *Coordinator) sendLeftCrewUpdates(ctx context.Context) {
-	us, ok := c.store.(CrewUpdateStore)
+	ts, ok := c.store.(TurnEndStore)
 	if !ok {
 		return
 	}
-	left, err := us.TakeLeftCrewUpdates(ctx, leftCrewUpdateAge, leftCrewUpdateEnd)
+	left, err := ts.TakeLeftCrewUpdates(ctx, leftCrewUpdateAge, leftCrewUpdateEnd)
 	if err != nil {
 		log.Printf("turns: %v", err)
 	}
 	for _, u := range left {
-		c.sendCrewUpdate(ctx, u, true)
+		c.sendCrewUpdate(ctx, u)
 	}
 }
 
-func (c *Coordinator) dropCrewUpdates(ids []string) {
-	us, ok := c.store.(CrewUpdateStore)
+func (c *Coordinator) settleCrewUpdates(ids []string) {
+	ts, ok := c.store.(TurnEndStore)
 	if !ok || len(ids) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := us.DropCrewUpdates(ctx, ids); err != nil {
+	if err := ts.SettleCrewUpdates(ctx, ids); err != nil {
 		log.Printf("turns: %v", err)
 	}
 }
@@ -172,7 +166,7 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 		return
 	}
 	if !wants {
-		c.dropCrewUpdates(storedUpdateIDs(source))
+		c.settleCrewUpdates(storedUpdateIDs(source))
 		return
 	}
 	var res SendResult
@@ -202,12 +196,12 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 	case sendErr != nil:
 		c.crewWaker.refund(botID)
 		if queuedRunUnsendable(sendErr) {
-			c.dropCrewUpdates(storedUpdateIDs(source))
+			c.settleCrewUpdates(storedUpdateIDs(source))
 		} else {
 			log.Printf("thread %s: crew update not delivered yet: %v", botID, sendErr)
 		}
 	case res.Steer != nil:
-		c.dropCrewUpdates(storedUpdateIDs(source)) // the running turn has them
+		c.settleCrewUpdates(storedUpdateIDs(source)) // the running turn has them
 	case res.Queued != nil:
 		c.crewWaker.refund(botID) // it did not wake the bot yet
 	}
@@ -230,12 +224,12 @@ func (c *Coordinator) wantsCrewWake(ctx context.Context, botID string) (bool, er
 
 // withoutDelivered leaves out the stored updates that are gone. It returns source itself when none is.
 func (c *Coordinator) withoutDelivered(ctx context.Context, source *protocol.MessageSource) (*protocol.MessageSource, error) {
-	us, ok := c.store.(CrewUpdateStore)
+	ts, ok := c.store.(TurnEndStore)
 	ids := storedUpdateIDs(source)
 	if !ok || len(ids) == 0 {
 		return source, nil
 	}
-	left, err := us.CrewUpdatesLeft(ctx, ids)
+	left, err := ts.CrewUpdatesLeft(ctx, ids)
 	if err != nil || len(left) == len(ids) {
 		return source, err
 	}

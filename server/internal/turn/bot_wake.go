@@ -22,11 +22,9 @@ const (
 )
 
 type crewWakeEvent struct {
-	// UpdateID and UpdateSeq: the newest stored update it covers ("" = none).
-	UpdateID  string
-	UpdateSeq int64
-	fromTurn  bool // reported by a turn that still runs here: it has no stored update of its own
-	left      bool // taken over from the store, where it waited: older than what a turn reports now
+	UpdateID  string // the turn whose stored update this is ("" = none)
+	TurnIndex int    // the crew thread's turn it is about
+	ended     bool   // how that turn ended, not something on the way
 	ThreadID  string
 	Code      string
 	Title     string
@@ -114,10 +112,8 @@ func (w *crewWakeCoalescer) Enqueue(botID string, ev crewWakeEvent) {
 	}
 	if old, exists := b.events[ev.ThreadID]; !exists {
 		b.order = append(b.order, ev.ThreadID)
-	} else if ev.UpdateID != "" && ev.UpdateID == old.UpdateID {
-		return // it is on its way
-	} else {
-		ev = newestCrewEvent(old, ev)
+	} else if !ev.replaces(old) {
+		return
 	}
 	b.events[ev.ThreadID] = ev
 

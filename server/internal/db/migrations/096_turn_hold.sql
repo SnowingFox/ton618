@@ -47,20 +47,6 @@ ALTER TABLE thread_queued_messages
 -- The queued messages a turn was made of.
 ALTER TABLE turns ADD COLUMN IF NOT EXISTS queued_ids TEXT[] NOT NULL DEFAULT '{}';
 
--- A crew update, from before its turn counts as ended until the thread it is for has it (as a turn, a
--- message to a running turn, or a queued message). A server that stops in between leaves it here and
--- the next one delivers it.
-CREATE TABLE IF NOT EXISTS crew_updates (
-    id         TEXT PRIMARY KEY,
-    seq        BIGINT GENERATED ALWAYS AS IDENTITY, -- their order, over all servers
-    bot_id     TEXT NOT NULL,               -- the thread it is for
-    thread_id  TEXT NOT NULL,               -- the crew thread it is about
-    status     TEXT NOT NULL,
-    summary    TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    taken_at   TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp() -- when a server last took it on
-);
-
 -- When the queues were last looked at, so all servers together start waiting threads gradually.
 CREATE TABLE IF NOT EXISTS queue_sweep (
     id BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (id),
