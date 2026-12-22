@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { createCoreZustandStorage } from "../platform/storage";
+import { personStorage, registerPersonStore } from "../platform/person-storage";
 import type { TurnAttachment, TurnReplyRef } from "../protocol/targets";
 
 export type ThreadQueuedSteerStatus = "sending" | "queued" | "delivered";
@@ -282,7 +282,7 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
     }),
     {
       name: "ton618.thread-interactions",
-      storage: createJSONStorage(() => createCoreZustandStorage()),
+      storage: createJSONStorage(() => personStorage),
       partialize: (state) => ({
         // Messages waiting as "Next step" must survive a page reload.
         steerQueueByThread: state.steerQueueByThread,
@@ -290,14 +290,26 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
       merge: (persisted, current) => {
         // Only the steer queue is kept; older saves may still hold the removed /btw lists.
         const saved = (persisted ?? {}) as Partial<ThreadInteractionState>;
-        return {
-          ...current,
-          steerQueueByThread: restorePersistedSteerQueues(
-            saved.steerQueueByThread,
-            Date.now(),
-          ),
-        };
+        const steerQueueByThread = restorePersistedSteerQueues(saved.steerQueueByThread, Date.now());
+        // Queued before the server could say who this is: kept behind the saved ones.
+        for (const [threadId, queue] of Object.entries(current.steerQueueByThread)) {
+          const known = new Set(steerQueueByThread[threadId]?.map((q) => q.id));
+          steerQueueByThread[threadId] = [
+            ...(steerQueueByThread[threadId] ?? []),
+            ...queue.filter((q) => !known.has(q.id)),
+          ];
+        }
+        return { ...current, steerQueueByThread };
       },
     },
   ),
 );
+
+registerPersonStore({
+  reset: () => useThreadInteractionStore.getState().reset(),
+  load: () => {
+    const queued = Object.keys(useThreadInteractionStore.getState().steerQueueByThread).length > 0;
+    void useThreadInteractionStore.persist.rehydrate();
+    if (queued) useThreadInteractionStore.setState({}); // loading alone saves nothing
+  },
+});

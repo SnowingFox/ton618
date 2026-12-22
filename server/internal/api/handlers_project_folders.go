@@ -183,18 +183,8 @@ type folderInput struct {
 
 // folderRemote is the folder's origin URL with credentials stripped, "" for a plain folder.
 func folderRemote(ctx context.Context, execTarget target.ExecutionTarget, path string) string {
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{
-		Command: `p=` + target.ShellPathExpr(path) + `; git -C "$p" remote get-url origin 2>/dev/null`,
-		Shell:   true,
-		Timeout: 5 * time.Second,
-	})
-	if err != nil || res == nil || res.ExitCode != 0 {
-		return ""
-	}
-	remote := target.SanitizeRemoteURL(strings.TrimSpace(res.Stdout))
-	if target.ValidateRepoURL(remote) != nil {
+	remote, err := folderOrigin(ctx, execTarget, path)
+	if err != nil || target.ValidateRepoURL(remote) != nil {
 		return "" // a local path or file:// remote is no repository to clone elsewhere
 	}
 	return remote

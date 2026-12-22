@@ -15,7 +15,8 @@ const issue = (n, question, options, askId = `ask-${n}`) => ({
 const three = () => [issue(1, "Which backend?", ["R2", "Local disk"]), issue(2, "Who gets the notes?", ["Everyone", "Beta"]), issue(3, "Which organisation?", [])];
 const done = (it) => ({ ...it, status: "in_progress", activeAsk: undefined });
 
-const stored = (page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("needs-you")).sort());
+const PERSON = "ton618.person:ana:"; // what a person wrote lies under their id (TON-394)
+const stored = (page) => page.evaluate((person) => Object.keys(localStorage).filter((key) => key.startsWith(`${person}needs-you`)).map((key) => key.slice(person.length)).sort(), PERSON);
 
 async function build() {
   const out = await Bun.build({
@@ -281,7 +282,7 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
       await b.pill.click();
       await b.chip("TON-2").click();
       for (let i = 1; i <= 15; i++) await Promise.all([field(a).fill(`left ${i}`), field(b).fill(`right ${i}`)]);
-      const drafts = await Promise.all(["ask-1", "ask-2"].map((id) => a.page.evaluate((key) => JSON.parse(localStorage.getItem(key)).otherText, `needs-you:${id}`)));
+      const drafts = await Promise.all(["ask-1", "ask-2"].map((id) => a.page.evaluate((key) => JSON.parse(localStorage.getItem(key)).otherText, `${PERSON}needs-you:${id}`)));
       expect(drafts).toEqual(["left 15", "right 15"]);
 
       // The first question is replaced. A answers the new one, then B hears about it and types nothing.

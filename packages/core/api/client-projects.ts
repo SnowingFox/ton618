@@ -6,6 +6,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
 } from "../protocol/targets";
+import type { ProjectGitAddress } from "../protocol/project-git";
 import type {
   Environment,
   EnvironmentVersion,
@@ -68,6 +69,8 @@ export interface UpdateProjectInput {
   description?: string;
   targetId?: string;
   cwd?: string;
+  /** The Git address; "" clears it. 422 `git_address_unusable` when the cloud can't clone it for you. */
+  repoUrl?: string;
   defaultBranch?: string;
   defaultHarness?: HarnessId;
   defaultModelKey?: string;
@@ -122,6 +125,10 @@ export const projectClientMethods = {
 
   getProject(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<Project> {
     return this.request<Project>(`/api/projects/${enc(id)}`, { signal });
+  },
+
+  getProjectGitAddress(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<ProjectGitAddress> {
+    return this.request<ProjectGitAddress>(`/api/projects/${enc(id)}/git-address`, { signal });
   },
 
   getProjectOverview(

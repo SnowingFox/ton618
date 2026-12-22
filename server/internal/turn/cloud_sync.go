@@ -103,17 +103,14 @@ func safeSandboxFolderName(proj protocol.Project, sourcePath string) string {
 // cloudOwnerFolderMode checks whether the owner thread is in non-git folder mode and returns the
 // expected sandbox folder directory, folder brief, and whether the unpacked folder baseline exists
 // on disk in the current sandbox (TON-213 x TON-217).
-func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) (folderDir, brief string, isFolder, onDisk bool) {
-	if cl == nil || cl.project == nil || strings.TrimSpace(cl.project.RepoURL) != "" {
-		return "", "", false, false
-	}
+func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch, owner protocol.Thread) (folderDir, brief string, isFolder, onDisk bool, err error) {
 	ss, _, _, ok := c.cloudSyncReady()
-	if !ok {
-		return "", "", false, false
+	if !ok || cl == nil || cl.project == nil {
+		return "", "", false, false, nil
 	}
-	row, err := ss.GetCloudThreadSync(ctx, owner.ID)
+	row, err := cloudThreadSync(ctx, ss, owner.ID)
 	if err != nil || row.Mode != "folder" {
-		return "", "", false, false
+		return "", "", false, false, err
 	}
 	sandboxRoot := sandboxWorkspaceRoot(ctx, cl.exec)
 	if sandboxRoot == "" {
@@ -144,7 +141,7 @@ func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch,
 	}
 	deviceName := firstNonEmptyStr(row.BaseSourceDeviceName, row.HandoffSourceDeviceName, c.projectDeviceName(ctx, *cl.project, &owner), "your device")
 	brief = buildFolderBrief(folderDir, cl.project.Name, deviceName, row.BaseSummary, row.BaseUploadedAt, false)
-	return folderDir, brief, true, onDisk
+	return folderDir, brief, true, onDisk, nil
 }
 
 // cloudSyncFolderStep handles StepGitFetch for a non-git folder project that has an explicit
@@ -153,7 +150,7 @@ func (c *Coordinator) cloudOwnerFolderMode(ctx context.Context, cl *cloudLaunch,
 // background uploads).
 func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector) (bool, error) {
 	proj := in.cl.project
-	if proj == nil || strings.TrimSpace(proj.RepoURL) != "" {
+	if proj == nil {
 		return false, nil
 	}
 	ss, blobs, uploader, ok := c.cloudSyncReady()
@@ -161,11 +158,11 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 		return false, nil
 	}
 	owner := in.ownerThread()
-	row, err := ss.GetCloudThreadSync(ctx, owner.ID)
+	row, err := cloudThreadSync(ctx, ss, owner.ID)
 	if err != nil {
-		return false, nil
+		return true, err
 	}
-	if row.Mode != "folder" && !row.HandoffPending {
+	if !cloudWorksOnFolder(row, proj) {
 		return false, nil
 	}
 
@@ -380,6 +377,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 					uploadedAt = &tCopy
 				}
 			}
+		}
+		if baseKey == "" && c.leaveCloudFolder(ctx, in, ss, row) {
+			return false, nil
 		}
 		if baseKey == "" {
 			reason := fmt.Sprintf("saved folder copy expired (reconnect %s to upload again)", deviceName)

@@ -12,9 +12,11 @@ type Project struct {
 	Description string `json:"description,omitempty"`
 	TargetID    string `json:"targetId"`
 	Cwd         string `json:"cwd"`
-	// RepoURL is the repository the project was created from or discovered at (projects.repo_url).
+	// RepoURL is the project's Git address (projects.repo_url): what a cloud sandbox clones.
 	// Targets other than the project's own check it out at ProjectCheckoutPath.
 	RepoURL string `json:"repoUrl,omitempty"`
+	// GitCheck is set only on the answer to a request that decided RepoURL (create, PATCH).
+	GitCheck *ProjectGitCheck `json:"gitCheck,omitempty"`
 	// CreatedByUserID records who added the project. It gives nobody Git access.
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting

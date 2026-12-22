@@ -366,6 +366,7 @@ export function ProjectDetailPage(): React.JSX.Element {
             {/* Settings tab */}
             <TabsContent value="settings">
               <ProjectSettingsTab
+                key={project.id}
                 project={project}
                 onDeleted={() => nav.push("/projects")}
               />
