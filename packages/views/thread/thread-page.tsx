@@ -351,7 +351,6 @@ function ThreadPageContent({
                     <ScrollTopFade
                       data-slot="transcript-top-fade"
                       scroller='[data-slot="transcript-scroll"]'
-                      continuesAbove={hasMoreTurns}
                     />
                     {conversation.endsWith("skeleton") && !error ? (
                       // No stream state yet (cold load, or cached detail before its hydrate effect),

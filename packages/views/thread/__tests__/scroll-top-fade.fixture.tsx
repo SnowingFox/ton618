@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import {
   CoreProvider,
   createDefaultQueryClient,
+  useLoadEarlierTurns,
   useThreadStreamStore,
   type ThreadDetail,
 } from "@ton618/core";
@@ -23,15 +24,23 @@ let renders = 0;
 function Chat(): React.JSX.Element {
   renders += 1;
   const stream = useThreadStreamStore((s) => s.threads[THREAD]);
+  const { loadEarlier, loadingEarlier, hasMoreTurns, totalTurns } = useLoadEarlierTurns(THREAD);
   return (
     <div className="relative flex h-screen flex-col overflow-hidden">
       <ScrollTopFade
         data-slot="transcript-top-fade"
         scroller='[data-slot="transcript-scroll"]'
-        continuesAbove={Boolean(stream?.hasMoreTurns)}
       />
       {stream && (
-        <TranscriptList threadId={THREAD} stream={stream} hasMoreTurns={stream.hasMoreTurns} onPinnedChange={noop} />
+        <TranscriptList
+          threadId={THREAD}
+          stream={stream}
+          hasMoreTurns={hasMoreTurns}
+          loadingEarlier={loadingEarlier}
+          totalTurns={totalTurns}
+          onLoadEarlier={loadEarlier}
+          onPinnedChange={noop}
+        />
       )}
     </div>
   );
