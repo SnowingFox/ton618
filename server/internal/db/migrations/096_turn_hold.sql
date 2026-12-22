@@ -52,6 +52,7 @@ ALTER TABLE turns ADD COLUMN IF NOT EXISTS queued_ids TEXT[] NOT NULL DEFAULT '{
 -- the next one delivers it.
 CREATE TABLE IF NOT EXISTS crew_updates (
     id         TEXT PRIMARY KEY,
+    seq        BIGINT GENERATED ALWAYS AS IDENTITY, -- their order, over all servers
     bot_id     TEXT NOT NULL,               -- the thread it is for
     thread_id  TEXT NOT NULL,               -- the crew thread it is about
     status     TEXT NOT NULL,

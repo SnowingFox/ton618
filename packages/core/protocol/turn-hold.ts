@@ -16,6 +16,8 @@ export interface TurnHold {
   runningTurns: number;
   /** Running turns that wait for an answer or an approval: they have no end of their own. */
   awaitingPerson: number;
+  /** Crew updates the server can't save right now. Their turns count as running. */
+  unsavedUpdates?: number;
   /** Sandboxes that are being started or woken right now. */
   startingSandboxes: number;
   waitingMessages: number;

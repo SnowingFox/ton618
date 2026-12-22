@@ -55,6 +55,9 @@ type TurnHoldStatus struct {
 	RunningTurns int
 	// AwaitingPerson: how many of them wait for an answer or an approval, so have no end of their own.
 	AwaitingPerson int
+	// UnsavedUpdates: crew updates that are only in the asked server's memory, because they can't be stored
+	// now. Their turns count as running.
+	UnsavedUpdates int
 	// StartingSandboxes: provider calls under way that start or wake one.
 	StartingSandboxes int
 	WaitingMessages   int

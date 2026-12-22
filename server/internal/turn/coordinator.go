@@ -82,10 +82,11 @@ type Coordinator struct {
 	mu     sync.RWMutex
 	active map[string]*managedTurn
 	// finishing: turns that left active and still store or report how they ended.
-	finishing map[*managedTurn]struct{}
-	unwritten map[string]turnEnd // turn id: its end is not in the database yet
-	holdSeen  db.TurnHold        // the hold at the last sweep
-	retiring  map[string]int     // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)
+	finishing   map[*managedTurn]struct{}
+	unwritten   map[string]turnEnd // turn id: its end is not in the database yet
+	retryEndsMu sync.Mutex         // one retryTurnEnds at a time
+	holdSeen    db.TurnHold        // the hold at the last sweep
+	retiring    map[string]int     // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)
 
 	// warmUsers: per thread, the user its last turn acted as (evictWarmForOtherUser).
 	warmMu    sync.Mutex
@@ -543,6 +544,7 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 		case <-ctx.Done():
 		}
 	}
+	c.retryTurnEnds(ctx)
 	if held {
 		flushed := make(chan struct{})
 		go func() {
@@ -556,7 +558,7 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 	}
 	c.crewWaker.Stop()
 	c.crewWaker.Wait(ctx)
-	c.retryTurnEnds(ctx)
+	c.logLostUpdates()
 }
 
 // harnessTurn reads m.active under the coordinator lock (it is set by the async launch).

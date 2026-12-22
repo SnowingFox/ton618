@@ -22,13 +22,17 @@ const (
 )
 
 type crewWakeEvent struct {
-	UpdateID string // its stored row ("" = none)
-	ThreadID string
-	Code     string
-	Title    string
-	Status   string
-	Branch   string
-	Summary  string
+	// UpdateID and UpdateSeq: the newest stored update it covers ("" = none).
+	UpdateID  string
+	UpdateSeq int64
+	fromTurn  bool // reported by a turn that still runs here: it has no stored update of its own
+	left      bool // taken over from the store, where it waited: older than what a turn reports now
+	ThreadID  string
+	Code      string
+	Title     string
+	Status    string
+	Branch    string
+	Summary   string
 	// IssueCode / IssueStatus are the crew thread's assigned issue, when it has one.
 	IssueCode   string
 	IssueStatus string
@@ -93,8 +97,6 @@ func (w *crewWakeCoalescer) Enqueue(botID string, ev crewWakeEvent) {
 		return
 	}
 
-	replaced := &botWakeBucket{events: map[string]crewWakeEvent{}}
-	defer w.drop(replaced) // after the unlock
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped {
@@ -112,8 +114,10 @@ func (w *crewWakeCoalescer) Enqueue(botID string, ev crewWakeEvent) {
 	}
 	if old, exists := b.events[ev.ThreadID]; !exists {
 		b.order = append(b.order, ev.ThreadID)
+	} else if ev.UpdateID != "" && ev.UpdateID == old.UpdateID {
+		return // it is on its way
 	} else {
-		replaced.events[ev.ThreadID] = old // the newer one says it all
+		ev = newestCrewEvent(old, ev)
 	}
 	b.events[ev.ThreadID] = ev
 
@@ -408,8 +412,9 @@ func (c *Coordinator) SetCrewWakeForwarder(fn func(botID, message string, source
 // draining process shuts down, ensuring a crew turn that finished right as WaitAllIdle returned
 // still wakes its Captain.
 func (c *Coordinator) FlushPendingCrewWakes() {
-	c.crewWaker.FlushPending()
 	c.retryTurnEnds(context.Background())
+	c.crewWaker.FlushPending()
+	c.logLostUpdates()
 }
 
 // DeliverForwardedCrewWake receives a crew-to-bot wake forwarded from a draining older server

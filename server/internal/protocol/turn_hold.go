@@ -21,6 +21,8 @@ type TurnHold struct {
 	RunningTurns int `json:"runningTurns"`
 	// AwaitingPerson: running turns that wait for an answer or an approval.
 	AwaitingPerson int `json:"awaitingPerson"`
+	// UnsavedUpdates: crew updates the server can't save right now. Their turns count as running.
+	UnsavedUpdates int `json:"unsavedUpdates"`
 	// StartingSandboxes: sandboxes that are being started or woken right now.
 	StartingSandboxes int `json:"startingSandboxes"`
 	WaitingMessages   int `json:"waitingMessages"`

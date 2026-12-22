@@ -73,6 +73,9 @@ func (s *queueMemStore) NextQueuedRun(ctx context.Context, threadID string) ([]p
 	return db.QueuedRun(slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" })), nil
 }
 
+// errRowNotFound is what the database says about a missing row.
+var errRowNotFound = db.ErrNotFound
+
 func (s *memStore) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, _ []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
 	out, err := s.CreateTurn(ctx, tr)
 	s.mu.Lock()

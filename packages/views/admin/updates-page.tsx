@@ -42,6 +42,7 @@ export function turnHoldSummary(hold: TurnHold, check: { now: number; checkedAt:
     if (Date.parse(hold.heldUntil ?? "") <= check.now) return "This hold is over, so new turns can start. Hold them again before you install the update.";
     const held = `${hold.startedBy || "Somebody"} holds new turns until ${clock(hold.heldUntil)}${hold.reason ? ` (${hold.reason})` : ""}.`;
     if (hold.ready) return `${held} No turn is running: you can install the update.`;
+    if (hold.unsavedUpdates) return `${held} ${plural(hold.unsavedUpdates, "crew update")} not saved yet. Wait before you install the update.`;
     if (hold.runningTurns > 0) return `${held} Wait until no turn runs before you install the update.`;
     return `${held} A sandbox is starting. Wait for it before you install the update.`;
   }

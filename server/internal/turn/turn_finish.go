@@ -26,8 +26,7 @@ func (c *Coordinator) finishTurn(
 	turnReq harness.TurnRequest,
 ) {
 	finalStatus, finalErr := "completed", ""
-	var update db.CrewUpdate // for its captain, stored before the turn counts as ended
-	tellCaptain := false
+	var update *db.CrewUpdate // for its captain, stored before the turn counts as ended
 	completedStatus := protocol.TurnStatusCompleted
 	completedText := ""
 	broadcastSnapshot := false
@@ -56,8 +55,8 @@ func (c *Coordinator) finishTurn(
 		if broadcastSnapshot {
 			c.broadcastThreadSnapshot(context.Background(), thread.ID)
 		}
-		if tellCaptain {
-			c.sendCrewUpdate(context.Background(), update)
+		if update != nil {
+			c.sendCrewUpdate(context.Background(), *update, false)
 		}
 		c.mu.Lock()
 		delete(c.finishing, m)
@@ -204,8 +203,10 @@ func (c *Coordinator) finishTurn(
 
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	tell, summary := "", ""
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
-		c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, status: status, code: code, message: msg, durationMS: durMS, thread: threadStatus})
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, status: status, code: code, message: msg,
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary})
 	}
 
 	switch {
@@ -254,7 +255,7 @@ func (c *Coordinator) finishTurn(
 	case isFailed:
 		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
-			update, tellCaptain = c.storeCrewUpdate(ctx, thread, "failed", outcome.ErrorMessage)
+			tell, summary = "failed", outcome.ErrorMessage
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
@@ -295,7 +296,7 @@ func (c *Coordinator) finishTurn(
 			if IsSilentReplyText(completedText) {
 				completedText = ""
 			}
-			update, tellCaptain = c.storeCrewUpdate(ctx, thread, wakeStatus, completedText)
+			tell, summary = wakeStatus, completedText
 		}
 		end(protocol.TurnStatusCompleted, "", "", nextThreadStatus)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{

@@ -363,33 +363,34 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
-	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
-		c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, status: status, code: code, message: msg, durationMS: durMS, thread: threadStatus})
+	var update *db.CrewUpdate
+	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, status: status, code: code, message: msg,
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg})
 	}
-	var update db.CrewUpdate
-	tellCaptain := false
 	if code == "" {
 		cCode, cMsg, reason := "", "", "cancelled"
 		if l.m.shutdown.Load() {
 			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		}
-		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle)
+		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, "")
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
 	} else {
-		if !l.m.shutdown.Load() {
-			update, tellCaptain = c.storeCrewUpdate(ctx, l.thread, "failed", launchErr.Error())
+		tell := "failed"
+		if l.m.shutdown.Load() {
+			tell = ""
 		}
-		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError)
+		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}
-	if tellCaptain {
-		c.sendCrewUpdate(ctx, update)
+	if update != nil {
+		c.sendCrewUpdate(ctx, *update, false)
 	}
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)

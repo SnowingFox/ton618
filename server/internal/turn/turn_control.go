@@ -168,6 +168,10 @@ func (c *Coordinator) ReconcileStaleRunningThread(ctx context.Context, threadID 
 // reconcileStuckThread recovers a thread whose DB status is still active (running / awaiting_*)
 // even though no live turn exists in memory. Returns ErrNoActiveTurn if the thread is already idle.
 func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string) error {
+	if c.endUnwritten(threadID) {
+		c.retryTurnEnds(ctx) // it is not stuck: its turn has ended, and that is not saved yet
+		return nil
+	}
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return ErrNoActiveTurn

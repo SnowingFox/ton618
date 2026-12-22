@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, queryKeys, type PlatformAdapter, type TurnHold } from "@ton618/core";
+import {
+  CoreProvider,
+  createDefaultQueryClient,
+  queryKeys,
+  useApi,
+  useSetTurnHold,
+  useTurnHold,
+  type PlatformAdapter,
+  type TurnHold,
+} from "@ton618/core";
 import { AdminUpdatesPage } from "./updates-page";
 
 const PLATFORM = {
@@ -25,6 +34,10 @@ async function pageAfter(answers: (TurnHold | null)[], checkedAt = Date.now()): 
       .catch(() => {});
   }
   if (answers.at(-1)) client.setQueryData(queryKeys.admin.turnHold(), answers.at(-1), { updatedAt: checkedAt });
+  return summary(client);
+}
+
+function summary(client: ReturnType<typeof createDefaultQueryClient>): string {
   const html = renderToStaticMarkup(
     <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
       <AdminUpdatesPage />
@@ -41,8 +54,36 @@ const ready: TurnHold = {
 describe("Admin > Updates (TON-386)", () => {
   test("recommends the update only on a fresh answer", async () => {
     expect(await pageAfter([ready])).toContain("you can install the update");
+    expect(await pageAfter([{ ...ready, ready: false, runningTurns: 1, unsavedUpdates: 1 }])).toContain("1 crew update not saved yet");
     expect(await pageAfter([ready, null])).toContain("Can&#x27;t check the state right now");
     expect(await pageAfter([ready], Date.now() - 60_000)).toContain("Can&#x27;t check the state right now"); // a tab that slept
     expect(await pageAfter([{ ...ready, heldUntil: new Date(Date.now() - 1000).toISOString() }])).toContain("This hold is over");
+  });
+  test("a status that was asked for before Resume doesn't undo it", async () => {
+    const client = createDefaultQueryClient();
+    clients.push(client);
+    client.setQueryData(queryKeys.admin.turnHold(), ready);
+    let answer = (_: TurnHold) => {};
+    const actions: { poll?: () => Promise<unknown>; resume?: () => Promise<unknown> } = {};
+    function Actions() {
+      const api = useApi();
+      api.turnHold.status = () => new Promise<TurnHold>((resolve) => (answer = resolve));
+      api.turnHold.resume = async () => ({ ...ready, active: false, ready: false, waitingMessages: 0, endedReason: "resumed" });
+      const { refetch } = useTurnHold();
+      const { mutateAsync } = useSetTurnHold();
+      actions.poll = refetch;
+      actions.resume = () => mutateAsync({ minutes: null });
+      return null;
+    }
+    renderToStaticMarkup(
+      <CoreProvider platform={PLATFORM} queryClient={client} autoConnectWorkspaceEvents={false}>
+        <Actions />
+      </CoreProvider>,
+    );
+    const earlier = actions.poll!();
+    await actions.resume!();
+    answer(ready);
+    await earlier;
+    expect(summary(client)).toBe("New turns start normally.");
   });
 });

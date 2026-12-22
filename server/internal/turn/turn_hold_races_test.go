@@ -1,8 +1,11 @@
 package turn_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -225,44 +228,193 @@ func TestCrewUpdateSurvivesACrash(t *testing.T) {
 	}
 }
 
-// failingEnds is a database that can't store how a turn ended.
-type failingEnds struct {
+// failingStore is a database where some calls fail.
+type failingStore struct {
 	*db.DB
-	down atomic.Bool
+	endFails, putFails, readFails atomic.Bool
+	captain                       string
 }
 
-func (s *failingEnds) UpdateTurnStatus(ctx context.Context, id string, st protocol.TurnStatus, code, msg string, ms *int64) (protocol.TurnRecord, error) {
-	if s.down.Load() {
-		return protocol.TurnRecord{}, errors.New("the database is away")
+var errAway = errors.New("the database is away")
+
+func (s *failingStore) UpdateTurnStatus(ctx context.Context, id string, st protocol.TurnStatus, code, msg string, ms *int64) (protocol.TurnRecord, error) {
+	if s.endFails.Load() {
+		return protocol.TurnRecord{}, errAway
 	}
 	return s.DB.UpdateTurnStatus(ctx, id, st, code, msg, ms)
 }
 
-// While the end of a turn can't be stored, a hold is not ready. Later it is stored without a restart.
-func TestTurnEndIsStoredLater(t *testing.T) {
+func (s *failingStore) PutCrewUpdate(ctx context.Context, u db.CrewUpdate) (int64, error) {
+	if s.putFails.Load() {
+		return 0, errAway
+	}
+	return s.DB.PutCrewUpdate(ctx, u)
+}
+
+func (s *failingStore) GetThread(ctx context.Context, id string) (protocol.Thread, error) {
+	if id == s.captain && s.readFails.Load() {
+		return protocol.Thread{}, errAway
+	}
+	return s.DB.GetThread(ctx, id)
+}
+
+// While the end of a crew turn or its update can't be saved, the turn counts as running, and the hold is
+// not ready. Later both are saved without a restart, and the captain hears of it once.
+func TestTurnEndIsSavedLater(t *testing.T) {
+	for name, fails := range map[string]func(*failingStore) *atomic.Bool{
+		"the end":     func(s *failingStore) *atomic.Bool { return &s.endFails },
+		"the update":  func(s *failingStore) *atomic.Bool { return &s.putFails },
+		"the captain": func(s *failingStore) *atomic.Bool { return &s.readFails },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newHoldEnv(t)
+			ctx := context.Background()
+			bot, crew := e.crew()
+			store := &failingStore{DB: e.store, captain: bot.ID}
+			c := e.serverOn(store)
+			c.SetCrewWakeDebounce(time.Hour)
+			if _, err := c.StartTurn(ctx, crew.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
+				t.Fatal(err)
+			}
+			e.waitStarted()
+			e.hold(c)
+			down := fails(store)
+			down.Store(true)
+			e.finish <- struct{}{}
+			if err := c.WaitThreadIdle(ctx, crew.ID); err != nil {
+				t.Fatal(err)
+			}
+			c.RetryTurnEnds(ctx)
+			if err := c.ReconcileStaleRunningThread(ctx, crew.ID); err != nil { // the fleet view must not end it either
+				t.Fatal(err)
+			}
+			st, err := c.TurnHoldStatus(ctx)
+			if unsaved := down != &store.endFails; err != nil || st.Ready || st.RunningTurns < 1 || (st.UnsavedUpdates == 1) != unsaved {
+				t.Fatalf("status = %+v, %v, want the turn to count as running", st, err)
+			}
+			if st, err := e.store.TurnHoldStatus(ctx); err != nil || st.Ready {
+				t.Fatalf("what a deploy script sees = %+v, %v", st, err)
+			}
+			down.Store(false)
+			c.RetryTurnEnds(ctx)
+			if turns, _ := e.store.ListTurns(ctx, crew.ID); len(turns) != 1 || turns[0].Status != protocol.TurnStatusCompleted {
+				t.Fatalf("turns = %+v", turns)
+			}
+			if st, err := c.TurnHoldStatus(ctx); err != nil || st.UnsavedUpdates != 0 {
+				t.Fatalf("status afterwards = %+v, %v", st, err)
+			}
+			e.stop(c)
+			e.oneCrewUpdate(bot.ID)
+		})
+	}
+}
+
+// A server that stops anyway says which thread's update is lost.
+func TestLostCrewUpdateIsLogged(t *testing.T) {
 	e := newHoldEnv(t)
 	ctx := context.Background()
-	store := &failingEnds{DB: e.store}
+	bot, crew := e.crew()
+	store := &failingStore{DB: e.store, captain: bot.ID}
+	store.putFails.Store(true)
 	c := e.serverOn(store)
-	th := e.thread(false)
-	if _, err := c.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
+	if _, err := c.StartTurn(ctx, crew.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	e.finish <- struct{}{}
+	if err := c.WaitThreadIdle(ctx, crew.ID); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+	e.stop(c)
+	if !strings.Contains(out.String(), "thread "+crew.ID+": LOST") {
+		t.Fatalf("log = %q", out.String())
+	}
+}
+
+// age makes a crew thread's stored updates old enough for another server to take over.
+func (e *holdEnv) age(crewID string) {
+	e.t.Helper()
+	if tag, err := e.store.Pool().Exec(context.Background(), `UPDATE crew_updates SET taken_at = taken_at - INTERVAL '2 minutes' WHERE thread_id = $1`, crewID); err != nil || tag.RowsAffected() == 0 {
+		e.t.Fatalf("age: %v, %v", tag, err)
+	}
+}
+
+// delivered is the status of every crew thread in the captain's queue, in order.
+func (e *holdEnv) delivered(c *turn.Coordinator, botID string) (out []string) {
+	for _, m := range c.QueuedMessages(context.Background(), botID) {
+		for _, item := range m.Source.Items {
+			out = append(out, item.ThreadID+" "+item.Status)
+		}
+	}
+	return out
+}
+
+// Two crew threads report. Another server takes over and delivers the first update before the first server
+// delivers both: each arrives once.
+func TestCrewUpdateOfABatchDeliveredElsewhere(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	a, b := e.server(), e.server()
+	a.SetCrewWakeDebounce(time.Hour)
+	b.SetCrewWakeDebounce(time.Hour)
+	bot, first := e.crew()
+	second := e.thread(false)
+	second.CaptainID = bot.ID
+	if _, err := e.store.UpdateThread(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	for _, th := range []protocol.Thread{first, second} {
+		if _, err := a.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
+			t.Fatal(err)
+		}
+		e.waitStarted()
+		e.finish <- struct{}{}
+		if err := a.WaitThreadIdle(ctx, th.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.hold(a)
+	e.age(first.ID)
+	b.SendLeftCrewUpdates(ctx)
+	b.FlushPendingCrewWakes()
+	a.FlushPendingCrewWakes()
+	if got, want := e.delivered(a, bot.ID), []string{first.ID + " completed", second.ID + " completed"}; !slices.Equal(got, want) {
+		t.Fatalf("delivered %q, want %q", got, want)
+	}
+}
+
+// An older update that is taken over never replaces a newer one, and one that is still on its way is not
+// lost when the same server takes it over from itself.
+func TestTakenOverUpdatesNeverReplaceNewerOnes(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	c := e.server()
+	c.SetCrewWakeDebounce(time.Hour)
+	bot, crew := e.crew()
+	if _, err := e.store.PutCrewUpdate(ctx, db.CrewUpdate{ID: "old-" + crew.ID, BotID: bot.ID, ThreadID: crew.ID, Status: "failed", Summary: "before the restart"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartTurn(ctx, crew.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID}); err != nil {
 		t.Fatal(err)
 	}
 	e.waitStarted()
 	e.hold(c)
-	store.down.Store(true)
 	e.finish <- struct{}{}
-	if err := c.WaitThreadIdle(ctx, th.ID); err != nil {
+	if err := c.WaitThreadIdle(ctx, crew.ID); err != nil {
 		t.Fatal(err)
 	}
-	c.RetryTurnEnds(ctx)
-	if st, err := c.TurnHoldStatus(ctx); err != nil || st.Ready || st.RunningTurns < 1 {
-		t.Fatalf("status = %+v, %v, want the turn to count as running", st, err)
+	e.age(crew.ID) // both: the old one and the one on its way
+	c.SendLeftCrewUpdates(ctx)
+	c.FlushPendingCrewWakes()
+	if got, want := e.delivered(c, bot.ID), []string{crew.ID + " completed"}; !slices.Equal(got, want) {
+		t.Fatalf("delivered %q, want %q", got, want)
 	}
-	store.down.Store(false)
-	c.RetryTurnEnds(ctx)
-	if turns, _ := e.store.ListTurns(ctx, th.ID); len(turns) != 1 || turns[0].Status != protocol.TurnStatusCompleted {
-		t.Fatalf("turns = %+v", turns)
+	var left int
+	if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM crew_updates WHERE bot_id = $1`, bot.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d updates left, %v", left, err)
 	}
 }
 

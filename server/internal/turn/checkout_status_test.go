@@ -65,7 +65,7 @@ func (s *checkoutTestStore) GetThread(_ context.Context, id string) (protocol.Th
 	defer s.mu.Unlock()
 	t, ok := s.threads[id]
 	if !ok {
-		return t, errors.New("thread not found")
+		return t, db.ErrNotFound
 	}
 	return t, nil
 }

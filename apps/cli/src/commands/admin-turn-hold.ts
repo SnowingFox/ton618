@@ -30,7 +30,9 @@ export const formatTurnHoldText = (hold: TurnHold, now: Date): string => {
     lines.push(
       hold.ready
         ? 'No turn is running: you can install the update. Then run `ton admin resume`.'
-        : hold.runningTurns > 0
+        : hold.unsavedUpdates
+          ? `${plural(hold.unsavedUpdates, 'crew update')} not saved yet. Wait before you install the update.`
+          : hold.runningTurns > 0
           ? 'Wait until no turn runs before you install the update.'
           : 'A sandbox is starting. Wait for it before you install the update.'
     );

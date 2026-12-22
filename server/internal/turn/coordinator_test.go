@@ -60,7 +60,7 @@ func (s *memStore) GetThread(_ context.Context, id string) (protocol.Thread, err
 	defer s.mu.Unlock()
 	t, ok := s.threads[id]
 	if !ok {
-		return protocol.Thread{}, errors.New("not found")
+		return protocol.Thread{}, errRowNotFound
 	}
 	return t, nil
 }

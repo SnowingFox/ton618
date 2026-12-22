@@ -20,6 +20,10 @@ export function useSetTurnHold() {
   const queryClient = useQueryClient();
   return useMutation<TurnHold, Error, { minutes: number | null; changeEnd?: boolean }>({
     mutationFn: ({ minutes, changeEnd }) => (minutes === null ? api.turnHold.resume() : api.turnHold.hold(minutes, changeEnd)),
-    onSuccess: (hold) => queryClient.setQueryData(queryKeys.admin.turnHold(), hold),
+    onSuccess: async (hold) => {
+      // A status that was asked for before this action would undo it.
+      await queryClient.cancelQueries({ queryKey: queryKeys.admin.turnHold(), exact: true });
+      queryClient.setQueryData(queryKeys.admin.turnHold(), hold);
+    },
   });
 }

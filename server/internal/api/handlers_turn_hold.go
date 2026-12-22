@@ -103,7 +103,7 @@ func (s *Server) writeTurnHold(w http.ResponseWriter, r *http.Request, st db.Tur
 	}
 	writeJSON(w, http.StatusOK, protocol.TurnHold{Active: st.Active, Ready: st.Ready, StartedAt: at(st.StartedAt), StartedBy: who(st.StartedBy), Reason: st.Reason,
 		HeldUntil: at(st.HeldUntil), EndedAt: at(st.EndedAt), EndedBy: who(st.EndedBy), EndedReason: st.EndedReason, RunningTurns: st.RunningTurns,
-		AwaitingPerson: st.AwaitingPerson, StartingSandboxes: st.StartingSandboxes, WaitingMessages: st.WaitingMessages, WaitingThreads: st.WaitingThreads})
+		AwaitingPerson: st.AwaitingPerson, UnsavedUpdates: st.UnsavedUpdates, StartingSandboxes: st.StartingSandboxes, WaitingMessages: st.WaitingMessages, WaitingThreads: st.WaitingThreads})
 }
 
 // holdActor names who changed the hold: a person, or a script by what it calls itself.

@@ -96,7 +96,9 @@ func (c *Coordinator) withHold(fn func(TurnHoldStore) (db.TurnHoldStatus, error)
 	if !ok {
 		return db.TurnHoldStatus{}, ErrHoldUnavailable
 	}
-	return fn(hs)
+	st, err := fn(hs)
+	st.UnsavedUpdates = c.unsavedUpdates()
+	return st, err
 }
 
 // SetOnTurnHoldChanged wires the audit log for changes of the hold, whoever made them.

@@ -4,51 +4,108 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// turnEnd is how a turn ended, and what its thread is afterwards.
+// turnEnd is how a turn ended, what its thread is afterwards, and what its captain hears about it.
 type turnEnd struct {
 	threadID, turnID string
 	status           protocol.TurnStatus
 	code, message    string
 	durationMS       int64
 	thread           protocol.ThreadStatus
+	tell, summary    string // the crew update's status ("" = none, or it is stored) and text
 }
 
-// writeTurnEnd stores how a turn ended. While that fails, the turn still counts as running in the
-// database: its thread's queue waits and a hold is not ready. The queue sweeper tries again, and after a
-// restart the start-up check ends the turn.
-func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) {
-	_, err := c.store.UpdateTurnStatus(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS)
-	if err == nil || errors.Is(err, db.ErrNotFound) {
-		return
+const turnEndTries = 3
+
+// writeTurnEnd stores the crew update and then how the turn ended. It returns the update for
+// sendCrewUpdate. While something can't be stored, the turn counts as running in the database: a hold is
+// not ready, and the thread's queue waits. The queue sweeper tries again.
+func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.CrewUpdate) {
+	for try := 1; ; try++ {
+		u, err := c.storeTurnEnd(ctx, &e)
+		if u != nil {
+			update = u
+		}
+		if err == nil {
+			return update
+		}
+		if try == turnEndTries {
+			log.Printf("turn %s (thread %s): its end is not saved yet: %v", e.turnID, e.threadID, err)
+			c.mu.Lock()
+			c.unwritten[e.turnID] = e
+			c.mu.Unlock()
+			return update
+		}
+		time.Sleep(time.Duration(try) * 100 * time.Millisecond)
 	}
-	log.Printf("turn %s (thread %s): its end is not stored yet: %v", e.turnID, e.threadID, err)
-	c.mu.Lock()
-	c.unwritten[e.turnID] = e
-	c.mu.Unlock()
+}
+
+func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.CrewUpdate, err error) {
+	if e.tell != "" {
+		if update, err = c.storeCrewUpdate(ctx, e.threadID, e.tell, e.summary); err != nil {
+			return nil, err
+		}
+		e.tell = ""
+	}
+	if _, err := c.store.UpdateTurnStatus(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS); err != nil && !errors.Is(err, db.ErrNotFound) {
+		return update, err
+	}
+	return update, nil
+}
+
+func (c *Coordinator) unwrittenEnds() []turnEnd {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return slices.Collect(maps.Values(c.unwritten))
 }
 
 func (c *Coordinator) retryTurnEnds(ctx context.Context) {
-	c.mu.RLock()
-	ends := make([]turnEnd, 0, len(c.unwritten))
-	for _, e := range c.unwritten {
-		ends = append(ends, e)
-	}
-	c.mu.RUnlock()
-	for _, e := range ends {
-		if _, err := c.store.UpdateTurnStatus(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS); err != nil && !errors.Is(err, db.ErrNotFound) {
-			return // the database is still away
-		}
+	c.retryEndsMu.Lock()
+	defer c.retryEndsMu.Unlock()
+	for _, e := range c.unwrittenEnds() {
+		update, err := c.storeTurnEnd(ctx, &e)
 		c.mu.Lock()
-		delete(c.unwritten, e.turnID)
+		if c.unwritten[e.turnID] = e; err == nil {
+			delete(c.unwritten, e.turnID)
+		}
 		c.mu.Unlock()
-		if !c.IsTurnActive(e.threadID) {
+		if update != nil {
+			c.sendCrewUpdate(ctx, *update, false)
+		}
+		if err == nil && !c.IsTurnActive(e.threadID) {
 			_ = c.store.UpdateThreadStatus(ctx, e.threadID, e.thread)
 			c.broadcastThreadSnapshot(ctx, e.threadID)
+		}
+	}
+}
+
+// endUnwritten reports whether the thread's turn has ended here and that is not saved yet.
+func (c *Coordinator) endUnwritten(threadID string) bool {
+	return slices.ContainsFunc(c.unwrittenEnds(), func(e turnEnd) bool { return e.threadID == threadID })
+}
+
+// unsavedUpdates is how many crew updates are only in this server's memory.
+func (c *Coordinator) unsavedUpdates() (n int) {
+	for _, e := range c.unwrittenEnds() {
+		if e.tell != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// logLostUpdates names what a stopping server could not save.
+func (c *Coordinator) logLostUpdates() {
+	for _, e := range c.unwrittenEnds() {
+		if e.tell != "" {
+			log.Printf("thread %s: LOST: its captain was not told that turn %s ended (%s), because that could not be saved", e.threadID, e.turnID, e.tell)
 		}
 	}
 }

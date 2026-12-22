@@ -523,7 +523,8 @@ func TestCrewUpdateArrivesOnce(t *testing.T) {
 	store, th := holdStore(t)
 	ctx := context.Background()
 	u := db.CrewUpdate{ID: "cu-" + th.ID, BotID: th.ID, ThreadID: "crew", Status: "completed", Summary: "done"}
-	if err := store.PutCrewUpdate(ctx, u); err != nil {
+	var err error
+	if u.Seq, err = store.PutCrewUpdate(ctx, u); err != nil {
 		t.Fatal(err)
 	}
 	if left, err := store.TakeLeftCrewUpdates(ctx, time.Minute, time.Hour); err != nil || slices.Contains(left, u) {
@@ -546,6 +547,51 @@ func TestCrewUpdateArrivesOnce(t *testing.T) {
 	if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "[crew update]", Source: src}); !errors.Is(err, db.ErrCrewUpdateGone) {
 		t.Fatalf("a second delivery as a turn = %v", err)
 	}
+}
+
+// A message that carries an update which is gone settles nothing. A delivered update takes the older ones
+// about the same crew thread along, never a newer one or another thread's.
+func TestCrewUpdatesSettleAllOrNothing(t *testing.T) {
+	store, th := holdStore(t)
+	ctx := context.Background()
+	put := func(name, crew string) string {
+		t.Helper()
+		id := name + "-" + th.ID
+		if _, err := store.PutCrewUpdate(ctx, db.CrewUpdate{ID: id, BotID: th.ID, ThreadID: crew, Status: "completed"}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	deliver := func(ids ...string) error {
+		src := &protocol.MessageSource{Kind: protocol.MessageSourceCrewUpdate}
+		for _, id := range ids {
+			src.Items = append(src.Items, protocol.MessageSourceItem{UpdateID: id})
+		}
+		_, err := store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: th.ID, Message: "[crew update]", Source: src, Held: true}, th.WorkspaceID)
+		return err
+	}
+	older, middle, newer, other := put("older", "crew"), put("middle", "crew"), put("newer", "crew"), put("other", "other-crew")
+	all := []string{older, middle, newer, other}
+	left := func(want ...string) {
+		t.Helper()
+		got, err := store.CrewUpdatesLeft(ctx, all)
+		slices.Sort(got)
+		slices.Sort(want)
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("left = %q, %v, want %q", got, err, want)
+		}
+	}
+	if err := deliver(other, "gone"); !errors.Is(err, db.ErrCrewUpdateGone) {
+		t.Fatalf("with one that is gone = %v", err)
+	}
+	left(all...)
+	if q, _ := store.ListThreadQueuedMessages(ctx, th.ID); len(q) != 0 {
+		t.Fatalf("a refused message was stored: %+v", q)
+	}
+	if err := deliver(middle); err != nil {
+		t.Fatal(err)
+	}
+	left(newer, other)
 }
 
 // A sandbox start is either refused by the hold or seen by it.
