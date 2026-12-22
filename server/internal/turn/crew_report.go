@@ -18,7 +18,7 @@ const crewStatusCancelled = "cancelled"
 
 // The captain reads these at the end of a message that its owner may hear about.
 const (
-	crewBatchEndNote = "No crew of yours is working any more. Your owner sees your last message in this turn: sum up what they did, or `[no-reply]` if your owner knows it already or you start more crew now."
+	crewBatchEndNote = "No crew of yours is working any more. Your owner sees your last message in this turn, but not your earlier answers to crew at work: sum up what they did. `[no-reply]` only if you did so after a job was reported done, or if you start more crew now."
 	CrewDoneNote     = "[ton618: this job is done. Your owner sees your last message in this turn.]"
 )
 

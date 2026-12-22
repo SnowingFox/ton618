@@ -1,4 +1,5 @@
 import * as React from "react";
+import type { ChatBlock } from "@ton618/core";
 import { joinsGroup, type ChatRow, type RowPlace } from "./chat-row-groups";
 
 /**
@@ -14,11 +15,18 @@ interface EdgeRecord {
   row?: ChatRow;
   /** Set when the turn draws nothing: the turn whose row stands for it. */
   through?: string;
+  /** What the captain wrote in a turn that draws nothing (`EarlierUpdates`). */
+  kept?: readonly ChatBlock[];
   owner: object;
 }
 
 const sameRow = (a: ChatRow | undefined, b: ChatRow | undefined) =>
   a === b || Boolean(a && b && a.sender === b.sender && a.named === b.named && a.startMs === b.startMs && a.endMs === b.endMs && a.origin === b.origin);
+
+const sameList = (a: readonly unknown[] = [], b: readonly unknown[] = []) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** The "N earlier updates" line stands between two rows, so they are no group. */
+const UPDATES_LINE: ChatRow = { sender: "updates", named: false };
 
 /**
  * One end of every rendered turn: its last row, for the turn below, or its first, for the turn above.
@@ -36,7 +44,7 @@ class TurnEdge {
 
   write(turnId: string, next: EdgeRecord): void {
     const old = this.records.get(turnId);
-    if (old && old.owner === next.owner && old.through === next.through && sameRow(old.row, next.row)) return;
+    if (old && old.owner === next.owner && old.through === next.through && sameRow(old.row, next.row) && sameList(old.kept, next.kept)) return;
     this.drop(turnId);
     this.records.set(turnId, next);
     if (next.through) this.pointing.set(next.through, turnId);
@@ -57,9 +65,23 @@ class TurnEdge {
     for (let hops = this.records.size; id && hops >= 0; hops -= 1) {
       const rec = this.records.get(id);
       if (!rec?.through) return rec?.row;
+      if (rec.kept?.length) return UPDATES_LINE;
       id = rec.through;
     }
     return undefined;
+  }
+
+  /** What the silent turns from `turnId` on hold, up to the next turn that shows something. */
+  kept(turnId: string | undefined): ChatBlock[] {
+    const out: ChatBlock[][] = [];
+    let id = turnId;
+    for (let hops = this.records.size; id && hops >= 0; hops -= 1) {
+      const rec = this.records.get(id);
+      if (!rec || rec.row) break;
+      out.push([...(rec.kept ?? [])]);
+      id = rec.through;
+    }
+    return out.reverse().flat();
   }
 
   announce(turnId: string): void {
@@ -92,6 +114,19 @@ export function useChatTail(turnId: string | undefined): ChatRow | undefined {
   return React.useSyncExternalStore(subscribe, read, read);
 }
 
+const NONE: readonly ChatBlock[] = [];
+
+/** What the captain wrote in the silent turns right above a turn, oldest first. */
+export function useKeptAbove(turnId: string | undefined): readonly ChatBlock[] {
+  const last = React.useRef(NONE);
+  const subscribe = React.useCallback((fn: () => void) => tails.subscribe(turnId, fn), [turnId]);
+  const read = () => {
+    const next = tails.kept(turnId);
+    return sameList(last.current, next) ? last.current : (last.current = next);
+  };
+  return React.useSyncExternalStore(subscribe, read, read);
+}
+
 /**
  * True for the last row of its group, the one that carries the avatar (TON-382). The turn below renders
  * after this one, so its first row is read again before paint. Used only by the avatar itself: a
@@ -113,26 +148,27 @@ export function useGroupEnd(place: RowPlace | undefined): boolean {
  * which turns stand above and below it. Renders nothing. When a silent turn gets its final message
  * another publisher takes over, so a publisher only removes what is still its own.
  */
-export function ChatRowsPublisher({ turnId, head, tail, above, below }: {
+export function ChatRowsPublisher({ turnId, head, tail, above, below, kept }: {
   turnId: string;
   head?: ChatRow;
   tail?: ChatRow;
   above?: string;
   below?: string;
+  kept?: readonly ChatBlock[];
 }): null {
   const [owner] = React.useState(() => ({}));
   const write = () => {
-    tails.write(turnId, { row: tail, through: above, owner });
-    heads.write(turnId, { row: head, through: below, owner });
+    tails.write(turnId, { row: tail, through: above, kept, owner });
+    heads.write(turnId, { row: head, through: below, kept, owner });
   };
   write();
-  const announced = React.useRef<{ turnId: string; tail?: ChatRow; head?: ChatRow } | null>(null);
+  const announced = React.useRef<{ turnId: string; tail?: ChatRow; head?: ChatRow; kept?: readonly ChatBlock[] } | null>(null);
   React.useLayoutEffect(() => {
     write();
     const was = announced.current;
-    announced.current = { turnId, tail: tails.read(turnId), head: heads.read(turnId) };
-    if (was?.turnId !== turnId || !sameRow(was.tail, announced.current.tail)) tails.announce(turnId);
-    if (was?.turnId !== turnId || !sameRow(was.head, announced.current.head)) heads.announce(turnId);
+    announced.current = { turnId, tail: tails.read(turnId), head: heads.read(turnId), kept };
+    if (was?.turnId !== turnId || !sameRow(was.tail, announced.current.tail) || !sameList(was.kept, kept)) tails.announce(turnId);
+    if (was?.turnId !== turnId || !sameRow(was.head, announced.current.head) || !sameList(was.kept, kept)) heads.announce(turnId);
   });
   React.useEffect(
     () => () => {

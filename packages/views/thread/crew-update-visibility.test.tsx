@@ -7,7 +7,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ChatRoomContext, type ChatRoom } from "../workstreams/chat-presentation";
 import { traceSteps } from "./chat-trace-steps";
-import { isRoutineCrewMessage, shownTexts } from "./crew-update-visibility";
+import { captainTexts, isRoutineCrewMessage } from "./crew-update-visibility";
 import { partitionTurnBlocks, splitTurnIntoSegments } from "./transcript-segments";
 import { TurnView } from "./turn-view";
 
@@ -330,7 +330,7 @@ describe("the captain's own words and files are never lost (review M2)", () => {
       const inOrder = at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!));
       const quiet = due.length > 0 || html.includes(EMPTY);
       // Every plain text that isn't on screen is in the trace, and none that is.
-      const shown = shownTexts(split(blocks), () => true);
+      const { shown } = captainTexts(split(blocks), () => "crew");
       const plain = order.flatMap((p, i) => (p === "short" || p === "long" ? [{ mark: `${p.toUpperCase()}_${i}`, block: blocks[i]! }] : []));
       const listed = traceSteps(blocks, shown);
       const once = plain.every(({ mark, block }) => html.includes(mark) !== listed.includes(block)) && (word.length > 0 || order[last] === "media" || plain.every(({ mark }) => !html.includes(mark)));
@@ -453,7 +453,7 @@ describe("no order of words, tools and [no-reply] loses what the captain wrote f
    */
   const lost = (blocks: ChatBlock[]): string[] => {
     const html = render(turnFrom(wrote), blocks);
-    const listed = traceSteps(blocks, shownTexts(split(blocks), (s) => !s)).flatMap((b) => (b.kind === "text" ? [b.content] : []));
+    const listed = traceSteps(blocks, captainTexts(split(blocks), (s) => (s ? "other" : "crew")).shown).flatMap((b) => (b.kind === "text" ? [b.content] : []));
     for (const gone of ["[no-reply]", LINE, ROW]) expect(html).not.toContain(gone);
     expect(listed.filter((t) => t.includes("no-reply"))).toEqual([]);
     const notes = blocks.flatMap((b) => (b.kind === "text" && b.content.startsWith("NOTE_") ? [b.content] : []));
@@ -476,7 +476,7 @@ describe("no order of words, tools and [no-reply] loses what the captain wrote f
   test("what a bubble already shows is not repeated in its trace", () => {
     // Review of #331, L1: a thought after the answer.
     const answered = [text("Looking."), bash("pwd"), text("REPLYFINAL"), { ...base(), kind: "thinking", content: "hm" } as ChatBlock];
-    expect(traceSteps(answered, shownTexts(split(answered), () => true)).map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["Looking.", "tool_call"]);
+    expect(traceSteps(answered, captainTexts(split(answered), () => "crew").shown).map((b) => (b.kind === "text" ? b.content : b.kind))).toEqual(["Looking.", "tool_call"]);
     expect(traceSteps([bash("ls"), text("Shipped.")]).map((b) => b.kind)).toEqual(["tool_call"]);
     expect(traceSteps([text("One."), text("Two.")])).toEqual([]);
   });

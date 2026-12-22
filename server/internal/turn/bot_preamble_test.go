@@ -109,12 +109,13 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 			t.Errorf("connector preamble missing %s", want)
 		}
 	}
-	// 8250: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line.
-	if len(got) > 8250 {
+	// 8300: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line; what
+	// the owner sees of a crew's turn (TON-357) adds a sentence.
+	if len(got) > 8300 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	// What the owner sees of a crew's turn, and the way to say more (TON-357).
-	for _, want := range []string{"only when a job is done, a crew failed or all have finished", "run `ton threads for-owner`", "never progress"} {
+	for _, want := range []string{"only once a crew is done or failed", "run `ton threads for-owner`", "not progress"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("preamble missing %q", want)
 		}

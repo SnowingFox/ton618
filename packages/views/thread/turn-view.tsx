@@ -36,7 +36,8 @@ import {
   isSilentCompletedChatTurn,
   isSilentReplyText,
 } from "./chat-silent-turn-model";
-import { CrewSteerLabels, CrewUpdateTurn, useCrewTurnView } from "./crew-update-turn";
+import { CrewSteerLabels, CrewUpdateTurn, useChatTurn, useCrewTurnView } from "./crew-update-turn";
+import { EarlierUpdates } from "./earlier-updates";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { TurnRetryLine } from "./machine-turn-status";
@@ -120,9 +121,9 @@ export const TurnView = React.memo(function TurnView({
   targetId,
   isCloud = false,
   cwd,
-  turn,
-  blocks,
-  isActiveTurn = false,
+  turn: storedTurn,
+  blocks: storedBlocks,
+  isActiveTurn: running = false,
   threadBusy = false,
   onOpenDiff,
   onOpenFile,
@@ -134,6 +135,8 @@ export const TurnView = React.memo(function TurnView({
   prevTurnId,
   nextTurnId,
 }: TurnViewProps): React.JSX.Element {
+  const room = useChatRoom();
+  const { turn, blocks, isActiveTurn } = useChatTurn(room, storedTurn, storedBlocks, running);
   const platform = usePlatform();
   const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
@@ -158,7 +161,6 @@ export const TurnView = React.memo(function TurnView({
    * Chat presentation (TON-228): a workstream (or a captain set to chat) draws every human
    * message with its sender and folds the captain's steps away once it has answered.
    */
-  const room = useChatRoom();
   const chatOrigin = room ? messageOrigin(turn.source) : undefined;
   // A person writing from a chat app (Lark) is still a person in the room: drawn as their
   // message with a small "from Lark" mark, not as an integration card.
@@ -629,7 +631,7 @@ export const TurnView = React.memo(function TurnView({
   if (crew.hidePrompt && silentChatTurn && !segments.some((seg) => seg.steerAfter)) {
     return (
       <TurnArticle turnId={turn.id} quiet>
-        <ChatRowsPublisher turnId={turn.id} above={prevTurnId} below={nextTurnId} />
+        <ChatRowsPublisher turnId={turn.id} above={prevTurnId} below={nextTurnId} kept={crew.kept} />
       </TurnArticle>
     );
   }
@@ -654,6 +656,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const fullTurn = (
     <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}>
+      {places && <EarlierUpdates prevTurnId={prevTurnId} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
       {userPrompt && <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>}
@@ -677,6 +680,6 @@ export const TurnView = React.memo(function TurnView({
   );
   // A crew message that needs a look (a failure, a question, a file) is one update line; an error
   // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} prev={prevTail} nextTurnId={nextTurnId} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
+  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} prev={prevTail} prevTurnId={prevTurnId} nextTurnId={nextTurnId} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
   return fullTurn;
 });

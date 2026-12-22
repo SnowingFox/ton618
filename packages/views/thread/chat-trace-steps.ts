@@ -33,7 +33,7 @@ export function traceSteps(blocks: readonly ChatBlock[], shown?: ReadonlySet<Cha
   return steps;
 }
 
-/** The captain's texts on screen in the turn being drawn (`shownTexts`), or null to work them out. */
+/** The captain's texts on screen in the turn being drawn (`captainTexts`), or null to work them out. */
 export const ShownTextsContext = React.createContext<ReadonlySet<ChatBlock> | null>(null);
 
 const NO_BLOCKS: readonly ChatBlock[] = [];

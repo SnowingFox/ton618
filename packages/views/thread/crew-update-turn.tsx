@@ -4,7 +4,7 @@ import { ErrorBoundary, StreamingMarkdown } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn, type ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { crewRequests, crewSteerLabels, type CrewUpdateDecision } from "./crew-update-decision";
-import { crewTurnView, type CrewTurnView } from "./crew-update-visibility";
+import { crewTurnView, finishedPart, ownerMarks, type CrewTurnView } from "./crew-update-visibility";
 import {
   captainOwnerText,
   collectCrewReplies,
@@ -17,6 +17,7 @@ import { CrewUpdateRow } from "./crew-update-row";
 import { CAPTAIN_ROW, INBOUND_ROW, placeTurnRows, type ChatRow } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher } from "./chat-row-rhythm";
 import { CrewSteerLabelsContext } from "./crew-steer-labels";
+import { EarlierUpdates } from "./earlier-updates";
 import { parseTimeMs } from "./transcript-task-resolution";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
@@ -45,6 +46,24 @@ function orFullTurn<T>(derive: () => T, fallback: T): T {
 }
 
 /**
+ * The turn as the chat draws it. While a turn that nobody wrote in is running, only its finished part shows,
+ * like an ended turn (TON-357). That part keeps its identity while the captain works, so nothing renders.
+ */
+export function useChatTurn(room: ChatRoom | null, turn: TurnRecord, blocks: readonly ChatBlock[], isActiveTurn: boolean) {
+  const last = React.useRef<readonly ChatBlock[]>(NO_BLOCKS);
+  const part = React.useMemo(() => {
+    if (!room || !(isActiveTurn || turn.status === "running" || turn.status === "queued")) return null;
+    const next = orFullTurn(() => finishedPart(turn, blocks), null);
+    const same = next && next.length === last.current.length && next.every((b, i) => b === last.current[i]);
+    if (next && !same) last.current = next;
+    return next && last.current;
+  }, [room, turn, blocks, isActiveTurn]);
+  const quiet = part !== null;
+  const drawn = React.useMemo<TurnRecord>(() => (quiet ? { ...turn, status: "completed" } : turn), [quiet, turn]);
+  return { turn: drawn, blocks: part ?? blocks, isActiveTurn: isActiveTurn && !quiet };
+}
+
+/**
  * How TurnView treats the crew messages of a turn: left out, or one update line when they need a look
  * (crew-update-visibility), and the Needs captain / Answered label of each crew steer still drawn in a
  * full turn (L3). Any error here draws the whole turn (M15).
@@ -62,8 +81,8 @@ export function useCrewTurnView(args: {
   const { room, inbound, turn, segments, blocks, chronological, hasSetupView, isActiveTurn } = args;
   const inChat = Boolean(room);
   const view = React.useMemo(
-    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, decision: FULL_TURN }),
-    [inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn],
+    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, marks: ownerMarks(blocks), chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, decision: FULL_TURN }),
+    [inChat, inbound, turn, segments, blocks, chronological, hasSetupView, isActiveTurn],
   );
   const labelled = inChat && view.mode === "full" && view.segments.some((seg) => seg.steerAfter?.source);
   const delivered = useDeliveredCrewReplies(room?.captain.id, labelled ? blocks : NO_BLOCKS);
@@ -98,10 +117,11 @@ type CrewUpdateTurnProps = {
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
   decision: CrewUpdateDecision;
-  /** The captain's texts the turn shows (`shownTexts`). */
+  /** The captain's texts the turn shows (`captainTexts`). */
   shown: ReadonlySet<ChatBlock> | undefined;
   /** The row above the turn, and the turn below it (message groups, TON-382). */
   prev: ChatRow | undefined;
+  prevTurnId: string | undefined;
   nextTurnId: string | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
@@ -130,6 +150,7 @@ function CrewUpdateLine({
   decision,
   shown,
   prev,
+  prevTurnId,
   nextTurnId,
   isActiveTurn,
   durationMs,
@@ -153,6 +174,7 @@ function CrewUpdateLine({
   return (
     <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1 pt-1">
       <ChatRowsPublisher turnId={turn.id} head={rows[0]} tail={rows[rows.length - 1]} />
+      <EarlierUpdates prevTurnId={prevTurnId} onUrlClick={onUrlClick} onFileClick={onFileClick} />
       {line?.gap && <ChatRowGap />}
       <CrewUpdateRow
         room={room}

@@ -342,8 +342,8 @@ const botWakeRule = "- To check back later, `ton wake` and end the turn. Create 
 
 // botCrewReplyRule (TON-349, TON-357): crew talk stays in the crew threads. A turn nobody wrote in shows the
 // captain's last message only when a crew message in it is done, or when the captain marks it.
-const botCrewReplyRule = "- Answer crew in its thread (`ton threads tell|answer|approve|plan`), then `[no-reply]`. Your owner sees your last message of a crew's turn only when a job is done, a crew failed or all have finished; " +
-	"run `ton threads for-owner` first if they must know or decide something else (a correction, an incident, a risk; never progress)."
+const botCrewReplyRule = "- Answer crew in its thread (`ton threads tell|answer|approve|plan`), then `[no-reply]`: your owner sees your last message only once a crew is done or failed. " +
+	"For more they must know or decide (a correction, incident or risk, not progress), run `ton threads for-owner` first."
 
 const botReactRule = "- For bare acknowledgments ('ok', 'thanks', '收到') react via `ton threads react 👍` (👍 🎉 👀 ✅) and end silently (`[no-reply]`)."
 
