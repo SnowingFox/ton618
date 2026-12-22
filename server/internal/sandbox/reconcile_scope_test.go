@@ -116,9 +116,10 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// Pass 1 (at t+30s < StuckAfter): only real_orphan_sbx is killed.
+	// Two passes (at t+30s < StuckAfter): only real_orphan_sbx is killed.
 	// Unrelated sandboxes and the fresh ton618.kind=test sandbox MUST survive.
 	advance(30 * time.Second)
+	svc.Reconcile(ctx)
 	svc.Reconcile(ctx)
 
 	killedMu.Lock()
@@ -134,8 +135,9 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 	}
 	killedMu.Unlock()
 
-	// Pass 2 (at t+3m > StuckAfter): stale test_probe_sbx IS reaped, while unrelated sandboxes STILL survive.
+	// Two more (at t+3m > StuckAfter): stale test_probe_sbx IS reaped, while unrelated sandboxes STILL survive.
 	advance(3 * time.Minute)
+	svc.Reconcile(ctx)
 	svc.Reconcile(ctx)
 
 	killedMu.Lock()
