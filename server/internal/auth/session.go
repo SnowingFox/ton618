@@ -316,8 +316,12 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 	}
 	// Absolute lifetime (TON-118): however actively a session is used, it ends
 	// SessionMaxLifetime after the sign-in that created it.
-	if !row.CreatedAt.IsZero() && !now.Before(row.CreatedAt.Add(SessionMaxLifetime)) {
-		return Principal{}, ErrExpired
+	expiresIn := row.ExpiresAt.Sub(now)
+	if !row.CreatedAt.IsZero() {
+		if !now.Before(row.CreatedAt.Add(SessionMaxLifetime)) {
+			return Principal{}, ErrExpired
+		}
+		expiresIn = min(expiresIn, row.CreatedAt.Add(SessionMaxLifetime).Sub(now))
 	}
 	// Developer mock sign-in sessions (and any session of a mock user) only resolve while
 	// TON618_DEV_AUTH is enabled; a real deployment never accepts them.
@@ -408,15 +412,16 @@ func (s *Service) resolveSessionToken(ctx context.Context, tok string) (Principa
 		sid = row.ID
 	}
 	return Principal{
-		Kind:        PrincipalUser,
-		WorkspaceID: wsID,
-		UserID:      row.UserID,
-		Role:        role,
-		SessionID:   row.ID,
-		SessionSID:  sid,
-		ClientKind:  row.ClientKind,
-		Scopes:      []Scope{ScopeAll},
-		IsMock:      isMock,
+		Kind:             PrincipalUser,
+		WorkspaceID:      wsID,
+		UserID:           row.UserID,
+		Role:             role,
+		SessionID:        row.ID,
+		SessionSID:       sid,
+		ClientKind:       row.ClientKind,
+		SessionExpiresIn: expiresIn,
+		Scopes:           []Scope{ScopeAll},
+		IsMock:           isMock,
 		// A browser session rotates on its next request after a role change (TON-118).
 		// A superseded token whose successor was never used lost its Set-Cookie: rotate again.
 		SessionRotate:     (row.RotatePending && row.SupersededAt == nil) || row.SuccessorUnused,

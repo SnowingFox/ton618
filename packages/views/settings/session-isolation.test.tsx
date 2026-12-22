@@ -132,7 +132,7 @@ describe("SPA sign-out, sign-in & workspace switch state isolation (TON-292)", (
     let logoutCalled = false;
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith("/api/auth/logout")) {
+      if (new URL(url).pathname === "/api/auth/logout") {
         logoutCalled = true;
         return jsonResponse({ ok: true });
       }

@@ -1,12 +1,11 @@
 import * as React from "react";
 import { ArrowRight, Building2, Check, Mail, X } from "lucide-react";
+import { useSignOut } from "../settings/use-sign-out";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   useAcceptInvitation,
   useAuthMe,
-  useCore,
   useDeclineInvitation,
-  useLogout,
   usePendingInvitations,
 } from "@ton618/core";
 import {
@@ -39,13 +38,12 @@ function formatShortDate(iso: string): string {
 export function InvitationsPage(): React.JSX.Element {
   const location = useLocation();
   const navigate = useNavigate();
-  const { queryClient } = useCore();
 
   const me = useAuthMe();
   const pendingQuery = usePendingInvitations();
   const acceptMutation = useAcceptInvitation();
   const declineMutation = useDeclineInvitation();
-  const logout = useLogout();
+  const { signOut, pending: signingOut } = useSignOut();
 
   const highlightId = React.useMemo(
     () => new URLSearchParams(location.search).get("invite")?.trim() || "",
@@ -106,21 +104,12 @@ export function InvitationsPage(): React.JSX.Element {
     });
   };
 
-  const handleSignOut = () => {
-    logout.mutate(undefined, {
-      onSettled: () => {
-        queryClient.removeQueries({ queryKey: ["auth"] });
-        navigate("/signin", { replace: true });
-      },
-    });
-  };
-
   return (
     <div className="relative flex min-h-dvh w-full flex-col overflow-hidden bg-bg text-foreground">
       <BareRouteBackdrop />
 
       {/* Minimal top chrome */}
-      <BareRouteTopBar onSignOut={handleSignOut} signingOut={logout.isPending} />
+      <BareRouteTopBar onSignOut={signOut} signingOut={signingOut} />
 
       {/* Centered invitation panel */}
       <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-3 pt-2 pb-8 sm:px-4 sm:py-10">

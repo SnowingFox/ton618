@@ -187,6 +187,9 @@ export interface AuthMe extends WhoAmI {
   signedIn: boolean;
   onboardedAt?: string;
   csrfToken?: string;
+  /** How long the session still lasts; `sessionEndsAt` is that on this device's clock. */
+  sessionExpiresInMs?: number;
+  sessionEndsAt?: number;
   activeWorkspaceId?: string;
   workspaces?: Workspace[];
   pendingInvitationsCount?: number;
