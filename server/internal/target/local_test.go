@@ -74,12 +74,14 @@ func TestLocalTargetStripsServerPrivateEnv(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://secret-live-db/ton618")
 	t.Setenv("TON618_INHERITED_LISTENER_FD", "3")
 	t.Setenv("TON618_LOCAL_SECRET_FILE", "/tmp/secret")
+	t.Setenv("TON618_INHERITED_MACHINE_LISTENER_FD", "5")
+	t.Setenv("TON618_INHERITED_MACHINE_ADDR", "127.0.0.1:1")
 
 	lt := target.NewLocalTarget(t.TempDir(), filepath.Join(t.TempDir(), "wt"), nil)
 	ctx := context.Background()
 
 	res, err := lt.ExecOnce(ctx, target.ExecRequest{
-		Command: "printf '%s|%s|%s' \"$DATABASE_URL\" \"$TON618_INHERITED_LISTENER_FD\" \"$TON618_LOCAL_SECRET_FILE\"",
+		Command: "printf '%s|%s|%s%s%s' \"$DATABASE_URL\" \"$TON618_INHERITED_LISTENER_FD\" \"$TON618_LOCAL_SECRET_FILE\" \"$TON618_INHERITED_MACHINE_LISTENER_FD\" \"$TON618_INHERITED_MACHINE_ADDR\"",
 		Shell:   true,
 		Timeout: 5 * time.Second,
 	})
