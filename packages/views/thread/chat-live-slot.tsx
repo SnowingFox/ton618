@@ -60,41 +60,20 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
     const out = ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: half, easing: "ease-out", fill: "forwards" });
     const enter = inner.animate([{ opacity: 0 }, { opacity: 1 }], { duration: half, delay: half, easing: "ease-out", fill: "backwards" });
 
-    // Height follows the reply: ease from what is shown now to its current height, and again
-    // whenever it grows or rewraps; a width change jumps straight to the new geometry.
+    // The handoff ends once both fades are done and the height has caught up. Both are tracked by
+    // events, which fire once per animation, each as its own task. Never wait on
+    // `Animation.finished` here: it can resolve before `onfinish` runs, and asking again for an
+    // animation that is already over re-queues itself forever, which froze the tab (TON-363).
     let height: Animation | null = null;
-    let width = slot.clientWidth;
+    let faded = false;
     let ended = false;
-    const easeTo = (from: number) => {
-      height?.cancel();
-      const to = inner.offsetHeight;
-      if (Math.abs(to - from) < 0.5) {
-        height = null;
-        return;
-      }
-      height = slot.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_MS.base, easing: MOTION_EASE_CSS });
-      height.onfinish = () => {
-        height = null;
-      };
-    };
-    easeTo(snap.height);
-    const observer = new ResizeObserver(() => {
-      if (ended) return;
-      if (Math.abs(slot.clientWidth - width) >= 0.5) {
-        width = slot.clientWidth;
-        height?.cancel();
-        height = null;
-        return;
-      }
-      easeTo(slot.getBoundingClientRect().height);
-    });
-    observer.observe(inner);
-    observer.observe(slot);
+    let width = slot.clientWidth;
     const done = () => {
       if (ended) return;
       ended = true;
       observer.disconnect();
       height?.cancel();
+      height = null;
       out.cancel();
       enter.cancel();
       ghost.remove();
@@ -102,12 +81,52 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
       slot.style.overflow = "";
       this.stop = null;
     };
-    // The handoff ends once both fades are done and the height has caught up.
     const settle = () => {
-      if (height) height.finished.then(settle, settle);
-      else done();
+      if (faded && !height) done();
     };
-    enter.finished.then(settle, done);
+    const stopHeight = () => {
+      height?.cancel();
+      height = null;
+    };
+
+    // Height follows the reply: ease from what is shown now to its current height, and again
+    // whenever it grows or rewraps; a width change jumps straight to the new geometry.
+    const easeTo = (from: number) => {
+      stopHeight();
+      const to = inner.offsetHeight;
+      if (Math.abs(to - from) < 0.5) {
+        settle();
+        return;
+      }
+      const ease = slot.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_MS.base, easing: MOTION_EASE_CSS });
+      // Only the current ease counts: one replaced by a newer one reports its cancel later.
+      const over = () => {
+        if (height !== ease) return;
+        height = null;
+        settle();
+      };
+      ease.onfinish = over;
+      ease.oncancel = over;
+      height = ease;
+    };
+    const observer = new ResizeObserver(() => {
+      if (ended) return;
+      if (Math.abs(slot.clientWidth - width) >= 0.5) {
+        width = slot.clientWidth;
+        stopHeight();
+        settle();
+        return;
+      }
+      easeTo(slot.getBoundingClientRect().height);
+    });
+    enter.onfinish = () => {
+      faded = true;
+      settle();
+    };
+    enter.oncancel = done;
+    easeTo(snap.height);
+    observer.observe(inner);
+    observer.observe(slot);
     this.stop = done;
   }
 
