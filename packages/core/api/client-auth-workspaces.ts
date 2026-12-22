@@ -101,6 +101,9 @@ export interface CreateWorkspaceInviteLinkInput {
   maxUses?: number;
 }
 
+/** A sign-out without an answer by then is reported as failed. */
+const LOGOUT_TIMEOUT_MS = 8_000;
+
 export const authWorkspaceClientMethods = {
   // Auth & API keys
   whoami(this: Ton618ApiTransport, signal?: AbortSignal): Promise<WhoAmI> {
@@ -125,7 +128,19 @@ export const authWorkspaceClientMethods = {
 
   /** End the caller's session (cookie or session bearer token). `revoked` says one was ended. */
   logout(this: Ton618ApiTransport): Promise<{ ok: boolean; revoked?: boolean }> {
-    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST" });
+    return this.request<{ ok: boolean; revoked?: boolean }>("/api/auth/logout", { method: "POST", signal: AbortSignal.timeout(LOGOUT_TIMEOUT_MS) });
+  },
+
+  /**
+   * Empty this browser's HTTP cache for the server after a session ended (TON-93). Nobody may wait
+   * for it: Chrome holds the answer until the cache is empty, up to 16 s (TON-383).
+   */
+  clearBrowserCache(this: Ton618ApiTransport): void {
+    void this.fetchImpl(this.buildUrl("/api/auth/clear-cache"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+    }).catch(() => undefined);
   },
 
   /** Where the caller is signed in (browsers, desktop app, CLI), most recently used first. */

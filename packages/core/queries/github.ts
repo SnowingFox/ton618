@@ -167,6 +167,7 @@ export function useLogout() {
   return useMutation<{ ok: boolean }, Error, void>({
     mutationFn: () => api.logout(),
     onSuccess: () => {
+      api.clearBrowserCache();
       resetClientStateForAuthChange({ queryClient, workspaceWs });
     },
   });

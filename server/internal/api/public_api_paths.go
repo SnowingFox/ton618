@@ -18,6 +18,7 @@ var publicAPIPaths = map[string]bool{
 	"/api/auth/desktop/exchange": true,
 	"/api/auth/cli/exchange":     true,
 	"/api/auth/logout":           true,
+	"/api/auth/clear-cache":      true, // the browser empties its own cache; no session left by then
 	"/api/auth/providers":        true,
 	"/api/desktop/download":      true, // where this server's desktop app comes from (TON-190)
 	"/api/daemon/release":        true, // the daemon build devices update to (TON-198)

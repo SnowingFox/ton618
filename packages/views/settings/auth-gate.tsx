@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useAuthMe, useAuthProviders } from "@ton618/core";
+import { resetClientStateForAuthChange, useAuthMe, useAuthProviders, useCore, useSessionWatch } from "@ton618/core";
 import { DotGridLoader, Ton618Mark } from "@ton618/ui";
 import {
   DISMISSED_INVITES_STORAGE_KEY,
@@ -16,6 +16,7 @@ import {
 import { CliAuthPage } from "./cli-auth-page";
 import { LarkBindPage } from "./lark-bind-page";
 import { SignInPage } from "./signin-page";
+import { signInPath } from "./use-sign-out";
 
 /** True when an error is the server's 401 (no session on a remote server). */
 export function isUnauthorized(error: unknown): boolean {
@@ -93,13 +94,24 @@ export function AuthGate({
     !shouldRedirectToInvitations &&
     !me.data?.onboardedAt;
 
+  const { api, queryClient, workspaceWs } = useCore();
+  const hadSession = Boolean(me.data);
+  const goToSignIn = React.useCallback(() => {
+    // An invite link's token rides in the fragment: keep it in this tab (sessionStorage)
+    // before sign-in, so the return path below is just /invite (TON-197).
+    if (location.pathname === INVITE_LINK_PATH) captureInviteToken();
+    if (hadSession) {
+      // The session ended while this tab was in use: nothing of it may stay for the next person.
+      api.clearBrowserCache();
+      resetClientStateForAuthChange({ queryClient, workspaceWs });
+    }
+    navigate(signInPath(location), { replace: true });
+  }, [location, navigate, hadSession, api, queryClient, workspaceWs]);
+  useSessionWatch(hadSession && !onSignIn && !standalonePreviewId, goToSignIn);
+
   React.useEffect(() => {
     if (signedOut) {
-      // An invite link's token rides in the fragment: keep it in this tab (sessionStorage)
-      // before sign-in, so the return path below is just /invite (TON-197).
-      if (location.pathname === INVITE_LINK_PATH) captureInviteToken();
-      const back = `${location.pathname}${location.search}`;
-      navigate(`/signin?return=${encodeURIComponent(back)}`, { replace: true });
+      goToSignIn();
       return;
     }
     if (shouldRedirectToInvitations) {
@@ -111,10 +123,9 @@ export function AuthGate({
     }
   }, [
     signedOut,
+    goToSignIn,
     shouldRedirectToInvitations,
     shouldRedirectToOnboarding,
-    location.pathname,
-    location.search,
     navigate,
   ]);
 

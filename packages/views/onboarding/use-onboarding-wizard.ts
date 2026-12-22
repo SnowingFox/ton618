@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useSignOut } from "../settings/use-sign-out";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   useApi,
@@ -16,7 +17,6 @@ import {
   useGitHubIntegration,
   useImportMCPServers,
   useImportWorkspaceSkills,
-  useLogout,
   usePlatform,
   useThemeStore,
   type BillingPlan,
@@ -62,7 +62,8 @@ export function useOnboardingWizard() {
   const billing = useBillingAccount({ retry: false });
   const included = hasIncludedPlan(billing.data);
   const official = billing.data?.officialRoutes !== false;
-  const logout = useLogout();
+  // Whoever signs in next may be past onboarding: they don't come back here.
+  const { signOut: handleSignOut, pending: signingOut } = useSignOut({ returnHere: false, onSignedOut: clearOnboardingDraft });
   const completeOnboarding = useCompleteOnboarding();
   const checkoutPlan = useCheckoutPlan();
   // TON-106: without a payment provider, paid plans can't be bought here (checkout is 503).
@@ -464,16 +465,6 @@ export function useOnboardingWizard() {
     }
   };
 
-  const handleSignOut = () => {
-    logout.mutate(undefined, {
-      onSettled: () => {
-        clearOnboardingDraft();
-        queryClient.removeQueries({ queryKey: ["auth"] });
-        navigate("/signin", { replace: true });
-      },
-    });
-  };
-
   const serverPlansById = React.useMemo(() => {
     const map = new Map<string, BillingPlan>();
     for (const p of billingPlans.data ?? []) {
@@ -543,7 +534,7 @@ export function useOnboardingWizard() {
     goNext,
     goBack,
     handleSignOut,
-    signingOut: logout.isPending,
+    signingOut,
     platform,
     desktopDownloadUrl,
     authMe: authMe.data,

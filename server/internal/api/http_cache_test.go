@@ -137,19 +137,31 @@ func TestErrorResponsesAreNeverStored(t *testing.T) {
 	}
 }
 
-func TestLogoutClearsBrowserCache(t *testing.T) {
+// TON-383: Chrome holds a response with Clear-Site-Data until its cache is cleared (3 to 16 s
+// measured), so signing out never carries it. A request of its own, which no page waits for, does.
+func TestCacheClearingIsItsOwnRequest(t *testing.T) {
 	router := NewServer(Dependencies{Config: config.Load()}).Router()
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/logout", nil)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("logout: %d %s", rec.Code, rec.Body.String())
+	post := func(path, site string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Content-Type", "application/json")
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
 	}
-	if got := rec.Header().Get("Clear-Site-Data"); got != `"cache"` {
-		t.Fatalf("Clear-Site-Data = %q, want \"cache\"", got)
+	out := post("/api/auth/logout", "same-origin")
+	if out.Code != http.StatusOK || out.Header().Get("Clear-Site-Data") != "" || out.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("logout: %d, Clear-Site-Data %q, Cache-Control %q", out.Code, out.Header().Get("Clear-Site-Data"), out.Header().Get("Cache-Control"))
 	}
-	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Fatalf("logout Cache-Control = %q", cc)
+	clear := post("/api/auth/clear-cache", "same-origin")
+	if clear.Code != http.StatusNoContent || clear.Header().Get("Clear-Site-Data") != `"cache"` || clear.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("clear-cache: %d %v", clear.Code, clear.Header())
+	}
+	// Another site must not be able to empty this origin's cache.
+	if rec := post("/api/auth/clear-cache", "cross-site"); rec.Code != http.StatusForbidden || rec.Header().Get("Clear-Site-Data") != "" {
+		t.Fatalf("cross-site clear-cache: %d %v", rec.Code, rec.Header())
 	}
 }
 
