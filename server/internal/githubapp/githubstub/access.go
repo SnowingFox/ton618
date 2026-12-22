@@ -53,6 +53,15 @@ type token struct {
 	repos        map[string]bool
 	perms        map[string]string
 	expires      time.Time
+	made, used   int // on the stub's clock; used 0 = never
+}
+
+// Kinder answers questions GitHub's documentation leaves open. The zero value is the harsher answer
+// to each, and code has to work with both.
+type Kinder struct {
+	ScopedOutliveRefresh bool // refreshing a user token doesn't end the tokens scoped from it
+	RefreshOutlivesToken bool // a refresh token still works after GitHub ended its access token
+	PublicWithoutApp     bool // a user token can be scoped and write to a public repository without the App
 }
 
 // GitHub is the stub's state. Configure it before serving; every method is safe for concurrent use.
@@ -60,6 +69,7 @@ type GitHub struct {
 	ClientID, ClientSecret string
 	// Permissions the App holds.
 	Permissions map[string]string
+	Kinder      Kinder
 
 	pub *rsa.PublicKey
 
@@ -69,10 +79,13 @@ type GitHub struct {
 	installs  []Installation
 	requests  []InstallRequest
 	tokens    map[string]*token
-	refresh   map[string]string // refresh token -> its user access token
+	refresh   map[string]grant // refresh token -> what it was issued with
+	limit     int              // tokens one person may have (0 = any number)
+	clock     int
 	codes     map[string]string // OAuth code -> login
 	pulls     []Pull
 	calls     []string
+	answers   map[string]fixedAnswer
 	scoped    []map[string]any
 	refreshes int
 
@@ -81,6 +94,8 @@ type GitHub struct {
 	inFlight int
 	released chan struct{}
 }
+
+type grant struct{ access, login string }
 
 // Pull is a pull request opened through the stub, with whose token opened it.
 type Pull struct {
@@ -94,7 +109,7 @@ func New(pub *rsa.PublicKey) *GitHub {
 	return &GitHub{ClientID: "Iv1.stub", ClientSecret: "stub-secret", pub: pub,
 		Permissions: map[string]string{"contents": "write", "pull_requests": "write", "issues": "write", "metadata": "read",
 			"checks": "read", "statuses": "read", "workflows": "write", "administration": "write"},
-		users: map[string]int64{}, repos: map[string]Repo{}, tokens: map[string]*token{}, refresh: map[string]string{}, codes: map[string]string{}}
+		users: map[string]int64{}, repos: map[string]Repo{}, tokens: map[string]*token{}, refresh: map[string]grant{}, codes: map[string]string{}}
 }
 
 func key(repo string) string { return strings.ToLower(repo) }
@@ -148,14 +163,69 @@ func (g *GitHub) IssueCode(login string) string {
 
 func (g *GitHub) issueLocked(login string, ttl time.Duration) (string, string) {
 	access, refresh := "ghu_"+random(), "ghr_"+random()
-	g.tokens[access] = &token{login: login, expires: time.Now().Add(ttl)}
-	g.refresh[refresh] = access
+	g.addLocked(access, &token{login: login, expires: time.Now().Add(ttl)})
+	g.refresh[refresh] = grant{access: access, login: login}
 	return access, refresh
+}
+
+// LimitTokens sets how many tokens one person may have before GitHub ends an older one.
+func (g *GitHub) LimitTokens(n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.limit = n
+}
+
+// addLocked adds a token and applies the documented limit: beyond it GitHub ends the least recently
+// used token, or the oldest one when none was used. Whether scoped tokens count is not documented:
+// here they do, and so does the token they come from.
+func (g *GitHub) addLocked(value string, t *token) {
+	g.clock++
+	t.made = g.clock
+	for g.limit > 0 && t.login != "" {
+		n, oldest, unused := 0, "", ""
+		for v, old := range g.tokens {
+			if old.login != t.login {
+				continue
+			}
+			n++
+			switch {
+			case old.used == 0:
+				if unused == "" || old.made < g.tokens[unused].made {
+					unused = v
+				}
+			case oldest == "" || old.used < g.tokens[oldest].used:
+				oldest = v
+			}
+		}
+		if n < g.limit {
+			break
+		}
+		if oldest == "" {
+			oldest = unused
+		}
+		delete(g.tokens, oldest)
+	}
+	g.tokens[value] = t
+}
+
+// End ends one token, as GitHub does when a person has too many.
+func (g *GitHub) End(value string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.tokens, value)
+}
+
+func (g *GitHub) useLocked(t *token) {
+	g.clock++
+	t.used = g.clock
 }
 
 // endLocked ends a user token and everything scoped from it.
 func (g *GitHub) endLocked(access string) {
 	delete(g.tokens, access)
+	if g.Kinder.ScopedOutliveRefresh {
+		return
+	}
 	for v, t := range g.tokens {
 		if t.parent == access {
 			delete(g.tokens, v)
@@ -173,7 +243,7 @@ func (g *GitHub) Revoke(login string) {
 		}
 	}
 	for r, a := range g.refresh {
-		if g.tokens[a] == nil {
+		if a.login == login {
 			delete(g.refresh, r)
 		}
 	}
@@ -220,6 +290,7 @@ func (g *GitHub) allowedLocked(value, repo string, need Perm, permission string)
 	if t == nil || !time.Now().Before(t.expires) {
 		return http.StatusUnauthorized
 	}
+	g.useLocked(t)
 	if !exists {
 		return http.StatusNotFound
 	}
@@ -231,6 +302,9 @@ func (g *GitHub) allowedLocked(value, repo string, need Perm, permission string)
 		hidden = http.StatusForbidden
 	}
 	in := g.installationFor(r.FullName)
+	if in == nil && !r.Private && g.Kinder.PublicWithoutApp {
+		in = &Installation{}
+	}
 	if in == nil || (t.repos != nil && !t.repos[key(repo)]) {
 		return hidden
 	}

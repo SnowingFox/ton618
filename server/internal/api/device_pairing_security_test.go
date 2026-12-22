@@ -285,7 +285,7 @@ func TestPairStartRateLimitIsPerRealClient(t *testing.T) {
 func TestCredentialFramesOnlyForMachinesAndTheirOwnThreads(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	gh, platform := stubGitHub(t, f.store, telemetry.NoopSink{}, true)
+	gh, platform, _ := stubGitHub(t, f.store, telemetry.NoopSink{}, true)
 	f.srv.github, f.srv.grants = platform, nil
 	connectGitHubAs(t, gh, platform, f.wsMallory.ID, f.mallory.ID, "mallory-gh", 401)
 	connectGitHubAs(t, gh, platform, f.wsMallory.ID, f.mate.ID, "mate-gh", 402)

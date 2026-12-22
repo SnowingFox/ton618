@@ -133,6 +133,7 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 		out["GIT_COMMITTER_NAME"], out["GIT_COMMITTER_EMAIL"] = id.AuthorName, id.AuthorEmail
 	}
 	out[GitIdentityEnv] = GitIdentityApp
+	out["GIT_TERMINAL_PROMPT"] = "0" // nobody is there to type a password: fail instead of waiting
 	if id.Computer == GitCloudComputer {
 		return out
 	}
@@ -154,7 +155,6 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 		joined = e + " " + joined
 	}
 	out["GIT_CONFIG_PARAMETERS"] = joined
-	out["GIT_TERMINAL_PROMPT"] = "0"
 	out["GIT_SSH_COMMAND"] = noSSHLogin
 	out["GH_CONFIG_DIR"], out["GH_TOKEN"], out["GITHUB_TOKEN"] = "/nonexistent/ton618-no-gh-login", "", ""
 	if id.HelperToken != "" {
@@ -182,7 +182,7 @@ func PushIdentityNote(id PushIdentity) string {
 		sb.WriteString(" " + id.NoSignIn + ". Pushes and private fetches fail here: if the user asks for one, tell them why and to use another computer.")
 	} else if id.RepoURL != "" && id.Account != "" {
 		sb.WriteString(fmt.Sprintf(" Pushes and pull requests go out as %s: plain `git push` and `ton prs create` already authenticate, for this repository only.", id.Account))
-		sb.WriteString(" GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push.")
+		sb.WriteString(" GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push. If GitHub refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect GitHub in Settings → Account → Integrations. If it says permission denied (403), don't try again: the user needs write access to the repository, and the ton618 GitHub App has to be installed for it (same page).")
 	}
 	sb.WriteString(" Never run `gh auth login`, ask for a token, or change git credential or identity settings." + say)
 	return sb.String()

@@ -42,6 +42,7 @@ type gitPeople struct {
 	ctx     context.Context
 	store   *db.DB
 	gh      *githubstub.GitHub
+	app     githubapp.Options // the server's GitHub App, at gh
 	sink    *isoTelemetrySink
 	srv     *Server
 	router  http.Handler
@@ -92,7 +93,7 @@ func newGitPeopleMode(t *testing.T, mode string) *gitPeople {
 	})
 
 	var platform *githubapp.Platform
-	f.gh, platform = stubGitHub(t, store, f.sink, mode == "jwt")
+	f.gh, platform, f.app = stubGitHub(t, store, f.sink, mode == "jwt")
 
 	cfg := config.Load()
 	cfg.AuthMode, cfg.PublicURL, cfg.AllowedOrigins = mode, "", ""
@@ -137,7 +138,7 @@ func newGitPeopleMode(t *testing.T, mode string) *gitPeople {
 }
 
 // stubGitHub serves githubstub and returns the server's GitHub App talking to it.
-func stubGitHub(t *testing.T, store *db.DB, sink telemetry.Sink, multiTenant bool) (*githubstub.GitHub, *githubapp.Platform) {
+func stubGitHub(t *testing.T, store *db.DB, sink telemetry.Sink, multiTenant bool) (*githubstub.GitHub, *githubapp.Platform, githubapp.Options) {
 	t.Helper()
 	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -152,8 +153,9 @@ func stubGitHub(t *testing.T, store *db.DB, sink telemetry.Sink, multiTenant boo
 	}
 	store.SetSecretSealer(box)
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}))
-	return gh, githubapp.New(githubapp.Options{DB: store, Secrets: box, APIBaseURL: srv.URL, WebBaseURL: srv.URL, Telemetry: sink, MultiTenant: multiTenant,
-		App: &githubapp.StaticApp{AppID: 5, Slug: "ton618", ClientID: gh.ClientID, ClientSecret: gh.ClientSecret, PrivateKeyPEM: pemText, WebhookSecret: "hook"}})
+	opts := githubapp.Options{DB: store, Secrets: box, APIBaseURL: srv.URL, WebBaseURL: srv.URL, Telemetry: sink, MultiTenant: multiTenant,
+		App: &githubapp.StaticApp{AppID: 5, Slug: "ton618", ClientID: gh.ClientID, ClientSecret: gh.ClientSecret, PrivateKeyPEM: pemText, WebhookSecret: "hook"}}
+	return gh, githubapp.New(opts), opts
 }
 
 // connectGitHubAs connects a ton618 user's GitHub account.
@@ -171,7 +173,7 @@ func connectGitHubAs(t *testing.T, gh *githubstub.GitHub, platform *githubapp.Pl
 // connectGitHub gives a sharing fixture's server a GitHub App and connects one person.
 func (f *sharingFixture) connectGitHub(t *testing.T, userID, login string) *githubstub.GitHub {
 	t.Helper()
-	gh, platform := stubGitHub(t, f.store, telemetry.NoopSink{}, true)
+	gh, platform, _ := stubGitHub(t, f.store, telemetry.NoopSink{}, true)
 	f.srv.github = platform
 	connectGitHubAs(t, gh, platform, f.teamWS.ID, userID, login, 301)
 	return gh

@@ -72,11 +72,15 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		// A path on that computer, or an address no person's account applies to.
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
+	if in.Refused != "" && s.github != nil {
+		s.github.ForgetScopedToken(in.Refused)
+	}
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Shared: !own})
 	if err != nil {
-		return turn.GitAccess{OwnComputer: own}, err
+		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err}
 	}
-	out := turn.GitAccess{OwnComputer: own, Usable: own || a.usable(), Username: a.Username, Token: a.Token}
+	out := turn.GitAccess{OwnComputer: own, Usable: own || a.usable(), Username: a.Username, Token: a.Token,
+		Account: gitAccountName(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for"), a)}
 	switch {
 	case own && a.Ref.Scheme != "https":
 		out.Username, out.Token = "", "" // their ssh key does it
@@ -92,15 +96,29 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 // cloneAsPerson clones repoURL on tgt for a person who asked for it in the browser or the CLI: with
 // their account, on their own computer also with its git login.
 func (s *Server) cloneAsPerson(ctx context.Context, exec target.ExecutionTarget, tgt protocol.ExecutionTarget, workspaceID, personID, repoURL, dest, branch string) (string, error) {
-	a, err := s.turnGitAccess(ctx, turn.GitAccessInput{WorkspaceID: workspaceID, PersonID: personID, Target: tgt, Project: protocol.Project{RepoURL: repoURL}, Credential: true})
-	if err != nil && !a.OwnComputer {
-		return "", errors.New("the repository's Git host didn't answer; try again")
+	access := func(ctx context.Context, refused string) (turn.GitAccess, error) {
+		a, err := s.turnGitAccess(ctx, turn.GitAccessInput{WorkspaceID: workspaceID, PersonID: personID, Target: tgt, Project: protocol.Project{RepoURL: repoURL}, Credential: true, Refused: refused})
+		switch {
+		case a.OwnComputer:
+			return a, nil
+		case err != nil:
+			return a, err
+		case !a.Usable:
+			return a, errors.New(a.Message)
+		}
+		return a, nil
 	}
-	if !a.OwnComputer && !a.Usable {
-		return "", errors.New(a.Message)
+	first, err := access(ctx, "")
+	if err != nil {
+		return "", err
 	}
-	return target.CloneRepoWithProgress(ctx, exec, target.CloneRequest{RepoURL: firstNonEmpty(a.CloneURL, repoURL), Dest: dest, Branch: branch,
-		Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
+	path := ""
+	err = turn.WithGitToken(ctx, repoURL, first, access, func(a turn.GitAccess) (err error) {
+		path, err = target.CloneRepoWithProgress(ctx, exec, target.CloneRequest{RepoURL: firstNonEmpty(a.CloneURL, repoURL), Dest: dest, Branch: branch,
+			Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
+		return err
+	})
+	return path, err
 }
 
 // threadGitPerson is whose Git access a thread's work uses now, "" once they left the workspace.
@@ -204,7 +222,7 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.threadGitOwner(ctx, th), RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
 	if err != nil {
 		audit("error", map[string]any{"error": safeGitHostAuditError(err)})
-		return none, fmt.Errorf("%s didn't answer; try again", host)
+		return none, errors.New(gitHostProblem(host, err))
 	}
 	if a.State != gitAccessOK {
 		audit("denied", map[string]any{"reason": string(a.State), "person": a.PersonID})

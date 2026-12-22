@@ -3,6 +3,7 @@ package githubapp
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
@@ -19,21 +20,30 @@ const refreshTokenGone = "refresh_token_expired"
 // userTokenState is what this process keeps per connected person (zero value usable).
 type userTokenState struct {
 	mu     sync.Mutex
-	locks  map[string]*sync.Mutex
+	locks  map[string]chan struct{}
 	scoped map[scopedTokenKey]scopedToken
 }
 
-func (p *Platform) userLock(userID string) *sync.Mutex {
+// lockUser lets one request at a time do kind of work for a person. Who waits gives up with ctx: a
+// GitHub that doesn't answer must not make them queue for each other's timeouts.
+func (p *Platform) lockUser(ctx context.Context, kind, userID string) (unlock func(), err error) {
+	key := kind + "\x00" + userID
 	u := &p.users
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if u.locks == nil {
-		u.locks = map[string]*sync.Mutex{}
+		u.locks = map[string]chan struct{}{}
 	}
-	if u.locks[userID] == nil {
-		u.locks[userID] = &sync.Mutex{}
+	if u.locks[key] == nil {
+		u.locks[key] = make(chan struct{}, 1)
 	}
-	return u.locks[userID]
+	l := u.locks[key]
+	u.mu.Unlock()
+	select {
+	case l <- struct{}{}:
+		return func() { <-l }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // sealUserToken is the stored form of a user's token pair.
@@ -84,17 +94,61 @@ func (p *Platform) UserAccessToken(ctx context.Context, workspaceID, userID stri
 	if t, ok, err := p.openUserToken(row); err != nil || ok {
 		return t, who, err
 	}
-	l := p.userLock(userID)
-	l.Lock()
-	defer l.Unlock()
-	t, err := p.refreshUserToken(ctx, workspaceID, userID)
+	t, err := p.refreshUserToken(ctx, workspaceID, userID, "")
 	return t, who, err
 }
 
-// refreshUserToken replaces a person's token pair under its row lock. GitHub ends the old pair as
+// asUser runs do, which asks GitHub with a person's token. When GitHub doesn't accept the token any
+// more it is renewed and do runs once more: GitHub also ends tokens of people who are still
+// connected (it allows a limited number). ErrReauthorize when that is refused too. It returns the
+// token that worked.
+func (p *Platform) asUser(ctx context.Context, workspaceID, userID string, do func(token string) error) (Token, GitHubUser, error) {
+	tok, who, err := p.UserAccessToken(ctx, workspaceID, userID)
+	if err != nil {
+		return tok, who, err
+	}
+	if err = do(tok.Value); !IsStatus(err, http.StatusUnauthorized) {
+		return tok, who, err
+	}
+	if tok, err = p.refreshUserToken(ctx, workspaceID, userID, tok.Value); err != nil {
+		return tok, who, err
+	}
+	if err = do(tok.Value); IsStatus(err, http.StatusUnauthorized) {
+		p.endUserConnection(ctx, workspaceID, userID, who, tok.Value)
+		err = ErrReauthorize
+	}
+	return tok, who, err
+}
+
+// refreshUserToken is renewUserToken for a caller that waits no longer than ctx: the refresh goes on
+// without them, and its pair is there for whoever asks next.
+func (p *Platform) refreshUserToken(ctx context.Context, workspaceID, userID, dead string) (Token, error) {
+	type answer struct {
+		token Token
+		err   error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		t, err := p.renewUserToken(ctx, workspaceID, userID, dead)
+		done <- answer{t, err}
+	}()
+	select {
+	case a := <-done:
+		return a.token, a.err
+	case <-ctx.Done():
+		return Token{}, ctx.Err()
+	}
+}
+
+// renewUserToken replaces a person's token pair under its row lock. GitHub ends the old pair as
 // soon as it answers, so a refresh that started is finished and stored even when the caller went
-// away.
-func (p *Platform) refreshUserToken(ctx context.Context, workspaceID, userID string) (Token, error) {
+// away. dead is an access token GitHub refused although it hasn't expired ("" = none).
+func (p *Platform) renewUserToken(ctx context.Context, workspaceID, userID, dead string) (Token, error) {
+	unlock, err := p.lockUser(ctx, "refresh", userID)
+	if err != nil {
+		return Token{}, err
+	}
+	defer unlock()
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTimeout)
 	defer cancel()
 	var (
@@ -102,10 +156,14 @@ func (p *Platform) refreshUserToken(ctx context.Context, workspaceID, userID str
 		who     GitHubUser
 		refused string // GitHub's reason for refusing the refresh token
 	)
-	err := p.db.ReplaceUserGitHubToken(rctx, userID, func(row db.UserGitHubTokenRow) (*db.UserGitHubTokenRow, error) {
+	good := func(row db.UserGitHubTokenRow) (Token, bool, error) {
+		t, ok, err := p.openUserToken(row)
+		return t, ok && t.Value != dead, err
+	}
+	err = p.db.ReplaceUserGitHubToken(rctx, userID, func(row db.UserGitHubTokenRow) (*db.UserGitHubTokenRow, error) {
 		who = GitHubUser{ID: row.GitHubID, Login: row.GitHubLogin}
 		// Another server may have refreshed it while this one waited for the row.
-		t, ok, err := p.openUserToken(row)
+		t, ok, err := good(row)
 		if err != nil || ok {
 			out = t
 			return nil, err
@@ -141,11 +199,11 @@ func (p *Platform) refreshUserToken(ctx context.Context, workspaceID, userID str
 		// A server from before the row lock may have spent the refresh token and be about to store
 		// the new pair: that pair is good, and the person is still connected.
 		if refused != refreshTokenGone {
-			if t, ok := p.pairStoredMeanwhile(rctx, userID); ok {
+			if t, ok := p.pairStoredMeanwhile(rctx, userID, good); ok {
 				return t, nil
 			}
 		}
-		p.endUserConnection(rctx, workspaceID, userID, who, "")
+		p.endUserConnection(rctx, workspaceID, userID, who, dead)
 		p.audit(workspaceID, "user", userID, "github.token_refresh", "error", map[string]any{"error": refused})
 		return Token{}, ErrReauthorize
 	case err != nil:
@@ -158,10 +216,10 @@ func (p *Platform) refreshUserToken(ctx context.Context, workspaceID, userID str
 }
 
 // pairStoredMeanwhile looks a few times for a usable pair stored by another server.
-func (p *Platform) pairStoredMeanwhile(ctx context.Context, userID string) (Token, bool) {
+func (p *Platform) pairStoredMeanwhile(ctx context.Context, userID string, good func(db.UserGitHubTokenRow) (Token, bool, error)) (Token, bool) {
 	for i := 0; i < 4; i++ {
 		if row, err := p.db.GetUserGitHubToken(ctx, userID); err == nil {
-			if t, ok, err := p.openUserToken(row); err == nil && ok {
+			if t, ok, err := good(row); err == nil && ok {
 				return t, true
 			}
 		}

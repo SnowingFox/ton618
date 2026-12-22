@@ -41,6 +41,28 @@ describe('ton git-credential', () => {
     expect(auth).toBe(`Bearer ${TURN}`);
   });
 
+  test('a server that never answers ends the helper instead of holding up git', async () => {
+    const { runtime, output } = createTestRuntime(() => notFound, {
+      ...inTurn,
+      client: {
+        gitHosts: {
+          createGitHubPushCredential: (_input: unknown, signal?: AbortSignal) =>
+            new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted')))),
+        },
+      } as never,
+    });
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api'), timeoutMs: 50 })).toBe(1);
+    expect(output.stdout).toBe('');
+    expect(output.stderr).toContain('no Git credential for acme/api');
+  }, 5000);
+
+  test('a request limit says to wait', async () => {
+    const { runtime, output } = createTestRuntime(() => ({ status: 502, body: { code: 'git_host_limited', error: SECRET } }), inTurn);
+    expect(await runGitCredential('get', runtime, { readStdin: gitInput('acme/api') })).toBe(1);
+    expect(output.stderr).toContain('limiting requests right now; wait a few minutes');
+    expect(output.stderr).not.toContain(SECRET);
+  });
+
   test('another Git host is asked for by its full address, nested groups included', async () => {
     const { runtime, output, requests } = createTestRuntime(
       () => ({ status: 200, body: { username: 'oauth2', password: SECRET } }), inTurn);

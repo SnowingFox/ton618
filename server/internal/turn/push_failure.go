@@ -42,10 +42,26 @@ func pushRefusal(res cloudsync.PushResult, err error) error {
 	if m := noCredentialRe.FindStringSubmatch(text); m != nil {
 		return fmt.Errorf("%w: %s", sandbox.ErrNotPushed, strings.TrimSpace(m[1]))
 	}
+	if signInRefusedRe.MatchString(text) {
+		return fmt.Errorf("%w: the Git host didn't accept the sign-in, also with a new token. The person this thread works for has to reconnect their account: Settings → Account → Integrations", sandbox.ErrNotPushed)
+	}
 	if noWriteRe.MatchString(text) {
-		return fmt.Errorf("%w: the Git account this thread works with can't push to this repository", sandbox.ErrNotPushed)
+		return fmt.Errorf("%w: the Git account this thread works with can't push to this repository. It needs write access there, and on GitHub the ton618 GitHub App has to be installed for it: Settings → Account → Integrations", sandbox.ErrNotPushed)
 	}
 	return err
+}
+
+// signInRefusedRe is git after the host refused the credential itself.
+var signInRefusedRe = regexp.MustCompile(`(?i)authentication failed for|returned error: 401|invalid username or (password|token)`)
+
+// pushOnceMore pushes, and once more when the host refused the sign-in: the sandbox's git asks for a
+// credential again, and the server gives it a new token when GitHub ended the last one.
+func pushOnceMore(ctx context.Context, push func(context.Context) (cloudsync.PushResult, error)) (cloudsync.PushResult, error) {
+	res, err := push(ctx)
+	if err != nil && ctx.Err() == nil && signInRefusedRe.MatchString(err.Error()) {
+		return push(ctx)
+	}
+	return res, err
 }
 
 // savedWorkAuthor is who ton618's own commit of a cloud thread's unsaved work belongs to: the person

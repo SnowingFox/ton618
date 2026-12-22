@@ -37,6 +37,9 @@ export const credentialRepo = (path: string | undefined): string | undefined => 
   return parts.length >= 2 && parts.every(ok) ? parts.join('/') : undefined;
 };
 
+/** git waits for this helper, so it must not wait forever for a server that doesn't answer. */
+const CREDENTIAL_TIMEOUT_MS = 45_000;
+
 const ACCOUNT_PAGE = 'Settings → Account → Integrations';
 
 /** Server error codes git may show the agent, each with a fixed, token-free explanation. */
@@ -53,6 +56,7 @@ const REASONS: Record<string, string> = {
   rate_limited: 'too many credential requests from this turn; wait a minute',
   forbidden: 'only agent turns get Git credentials',
   not_found: 'thread not found',
+  git_host_limited: 'the Git host is limiting requests right now; wait a few minutes and try again',
   github_error: "the Git host didn't answer; try again",
   no_turn_token: 'this shell has no agent turn token (credentials are issued only inside an agent turn)',
 };
@@ -65,6 +69,7 @@ const readAll = async (): Promise<string> => {
 
 export type GitCredentialDeps = {
   readStdin?: () => Promise<string>;
+  timeoutMs?: number;
 };
 
 export const runGitCredential = async (
@@ -109,7 +114,10 @@ export const runGitCredential = async (
   if (!turnToken) return fail('no_turn_token');
   let res: { username?: unknown; password?: unknown };
   try {
-    res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential({ repo: github ? path : `https://${repo}`, action: 'write' });
+    res = await runtime.createClient({ token: turnToken }).gitHosts.createGitHubPushCredential(
+      { repo: github ? path : `https://${repo}`, action: 'write' },
+      AbortSignal.timeout(deps.timeoutMs ?? CREDENTIAL_TIMEOUT_MS)
+    );
   } catch (err) {
     // Only the error *code* is used: the message and details are never printed.
     const code = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : '';

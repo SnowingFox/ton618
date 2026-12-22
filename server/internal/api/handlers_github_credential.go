@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
@@ -119,7 +120,11 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.turnGitOwner(ctx, th, turnID), RepoURL: proj.RepoURL, Write: write, Shared: true})
 	if err != nil {
-		deny(http.StatusBadGateway, "github_error", own.Host+" didn't answer; try again", repo)
+		code := "github_error"
+		if githubapp.IsLimited(err) || errors.Is(err, errNoGitHubToken) {
+			code = "git_host_limited"
+		}
+		deny(http.StatusBadGateway, code, gitHostProblem(own.Host, err), repo)
 		return
 	}
 	repo["person"] = a.PersonID

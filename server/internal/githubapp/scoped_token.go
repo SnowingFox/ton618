@@ -20,35 +20,47 @@ type scopedTokenKey struct {
 }
 
 type scopedToken struct {
-	parent  string // the user token it was narrowed from
-	token   Token
-	checked time.Time // when GitHub last confirmed that it reaches the repository
+	parent      string // the user token it was narrowed from
+	token       Token
+	workspaceID string // where it was first asked for
 }
-
-// scopedTokenRecheck is how long a cached token is trusted before GitHub is asked again whether
-// it still reaches its repository, so that lost access is noticed within minutes.
-const scopedTokenRecheck = 5 * time.Minute
 
 // ScopedUserToken is the person's own access narrowed to one repository: the only GitHub token
 // that is ever handed to a runtime or to git (TON-371). It reads, or with write pushes and opens
 // pull requests, and nothing else. Errors: ErrNoUserToken, ErrReauthorize, ErrRepoUnreachable.
 //
-// Tokens are reused until TokenRefreshMargin before they expire, and only while the user token
-// they came from is the current one: GitHub doesn't document whether refreshing it ends them.
+// A token is used again while GitHub accepts it. GitHub is asked every time, because it may have
+// ended the token: it doesn't document whether refreshing the user token does, or whether these
+// tokens count against the number a person may have. git can't ask for another one by itself.
 func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, ownerRepo string, write bool) (Token, GitHubUser, error) {
 	owner, name, err := SplitRepo(ownerRepo)
 	if err != nil {
 		return Token{}, GitHubUser{}, err
 	}
-	parent, who, err := p.UserAccessToken(ctx, workspaceID, userID)
-	if err != nil {
-		return Token{}, who, err
-	}
 	key := scopedTokenKey{userID: userID, repo: strings.ToLower(ownerRepo), write: write}
-	if t, ok := p.reusableScopedToken(ctx, key, parent.Value); ok {
-		return t, who, nil
+	if t, who, ok, err := p.reusableScopedToken(ctx, workspaceID, key); ok || err != nil {
+		return t, who, err
+	}
+	// Threads that start together share one new token instead of using up the person's number.
+	unlock, err := p.lockUser(ctx, "scope", userID)
+	if err != nil {
+		return Token{}, GitHubUser{}, err
+	}
+	defer unlock()
+	if t, who, ok, err := p.reusableScopedToken(ctx, workspaceID, key); ok || err != nil {
+		return t, who, err
 	}
 	a, err := p.loadApp(ctx)
+	if err != nil {
+		return Token{}, GitHubUser{}, err
+	}
+	// Asking as the person first tells a dead token from a repository they can't reach (GitHub
+	// answers both alike below). It also keeps their token from being the least recently used one,
+	// which GitHub ends first.
+	parent, who, err := p.asUser(ctx, workspaceID, userID, func(token string) error {
+		_, err := p.FetchUser(ctx, token)
+		return err
+	})
 	if err != nil {
 		return Token{}, who, err
 	}
@@ -63,11 +75,6 @@ func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, own
 	err = p.call(ctx, http.MethodPost, fmt.Sprintf("%s/applications/%s/token/scoped", p.api, url.PathEscape(a.row.ClientID)), clientBasic(a),
 		map[string]any{"access_token": parent.Value, "target": owner, "repositories": []string{name}, "permissions": perms}, &resp)
 	if IsStatus(err, http.StatusNotFound, http.StatusUnprocessableEntity, http.StatusForbidden) {
-		// A revoked user token is refused the same way as a repository it can't reach.
-		if _, uerr := p.FetchUser(ctx, parent.Value); IsStatus(uerr, http.StatusUnauthorized) {
-			p.endUserConnection(ctx, workspaceID, userID, who, parent.Value)
-			return Token{}, who, ErrReauthorize
-		}
 		return Token{}, who, ErrRepoUnreachable
 	}
 	if err != nil {
@@ -80,7 +87,7 @@ func (p *Platform) ScopedUserToken(ctx context.Context, workspaceID, userID, own
 	if resp.ExpiresAt != nil {
 		t.ExpiresAt = resp.ExpiresAt.UTC()
 	}
-	p.keepScopedToken(key, scopedToken{parent: parent.Value, token: t, checked: p.now()})
+	p.keepScopedToken(key, scopedToken{parent: parent.Value, token: t, workspaceID: workspaceID})
 	return t, who, nil
 }
 
@@ -88,23 +95,67 @@ func (p *Platform) scopedUsable(s scopedToken) bool {
 	return s.token.ExpiresAt.IsZero() || p.now().Add(TokenRefreshMargin).Before(s.token.ExpiresAt)
 }
 
-func (p *Platform) reusableScopedToken(ctx context.Context, key scopedTokenKey, parent string) (Token, bool) {
+// reusableScopedToken is the kept token for key when it comes from the person's current user token
+// and GitHub still accepts it. When GitHub can't be asked it counts as accepted: git asks next.
+func (p *Platform) reusableScopedToken(ctx context.Context, workspaceID string, key scopedTokenKey) (Token, GitHubUser, bool, error) {
+	parent, who, err := p.UserAccessToken(ctx, workspaceID, key.userID)
+	if err != nil {
+		return Token{}, who, false, err
+	}
 	p.users.mu.Lock()
 	s, ok := p.users.scoped[key]
 	p.users.mu.Unlock()
-	if !ok || s.parent != parent || !p.scopedUsable(s) {
-		return Token{}, false
-	}
-	if p.now().Sub(s.checked) < scopedTokenRecheck {
-		return s.token, true
+	if !ok || s.parent != parent.Value || !p.scopedUsable(s) {
+		return Token{}, who, false, nil
 	}
 	base, err := p.repoBase(key.repo)
-	if err != nil || p.call(ctx, http.MethodGet, base, bearer(s.token.Value), nil, nil) != nil {
-		return Token{}, false
+	if err != nil {
+		return Token{}, who, false, err
 	}
-	s.checked = p.now()
-	p.keepScopedToken(key, s)
-	return s.token, true
+	if err := p.call(ctx, http.MethodGet, base, bearer(s.token.Value), nil, nil); IsStatus(err, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound) {
+		p.ForgetScopedToken(s.token.Value)
+		return Token{}, who, false, nil
+	}
+	return s.token, who, true, nil
+}
+
+// callWithToken is call with a token of ScopedUserToken. When GitHub ended that token since it was
+// handed out, the same person gets a new one and the request is sent once more: a 401 means GitHub
+// did nothing yet.
+func (p *Platform) callWithToken(ctx context.Context, method, url, token string, body, out any) error {
+	err := p.call(ctx, method, url, bearer(token), body, out)
+	if token == "" || !IsStatus(err, http.StatusUnauthorized) {
+		return err
+	}
+	p.users.mu.Lock()
+	var key scopedTokenKey
+	workspaceID := ""
+	for k, s := range p.users.scoped {
+		if s.token.Value == token {
+			key, workspaceID = k, s.workspaceID
+		}
+	}
+	p.users.mu.Unlock()
+	if key.userID == "" {
+		return err
+	}
+	p.ForgetScopedToken(token)
+	fresh, _, rerr := p.ScopedUserToken(ctx, workspaceID, key.userID, key.repo, key.write)
+	if rerr != nil {
+		return rerr
+	}
+	return p.call(ctx, method, url, bearer(fresh.Value), body, out)
+}
+
+// ForgetScopedToken makes the next request get a new token: git was refused with this one.
+func (p *Platform) ForgetScopedToken(value string) {
+	p.users.mu.Lock()
+	defer p.users.mu.Unlock()
+	for k, s := range p.users.scoped {
+		if s.token.Value == value {
+			delete(p.users.scoped, k)
+		}
+	}
 }
 
 func (p *Platform) keepScopedToken(key scopedTokenKey, s scopedToken) {

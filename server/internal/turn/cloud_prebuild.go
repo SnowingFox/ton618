@@ -42,7 +42,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	// The thread's next turn waits for this (the sandbox is still held): keep it short.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	res, err := branchPush(cl.exec, cwd, thread.ID, branch, def).Push(ctx)
+	res, err := pushOnceMore(ctx, branchPush(cl.exec, cwd, thread.ID, branch, def).Push)
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
@@ -119,7 +119,9 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	push := branchPush(tgt, cwd, thread.ID, branch, def)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
-	res, err := push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
+	res, err := pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
+		return push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
+	})
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
 	}

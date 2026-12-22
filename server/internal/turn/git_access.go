@@ -20,7 +20,20 @@ type GitAccessInput struct {
 	// Credential: a clone or fetch follows. On the person's own computer their connected account
 	// is only looked up then.
 	Credential bool
+	// Refused is a token from an earlier answer that the Git host didn't accept: the person gets a
+	// new one ("" = none).
+	Refused string
 }
+
+// GitHostProblem is a GitAccessSource's error: why the Git host couldn't be asked. It says nothing
+// about the person's access.
+type GitHostProblem struct {
+	Message string // a sentence for the person, with what to do
+	Err     error
+}
+
+func (e *GitHostProblem) Error() string { return e.Message }
+func (e *GitHostProblem) Unwrap() error { return e.Err }
 
 // GitAccess is the API server's answer (TON-371).
 type GitAccess struct {
@@ -31,6 +44,8 @@ type GitAccess struct {
 	Usable bool
 	// Username, Token: the person's own credential for this repository ("" = none).
 	Username, Token string
+	// Account names whose account that is, for messages ("Ada's GitHub account (@ada)").
+	Account string
 	// CloneURL is the https address to use instead of the project's where the computer isn't the
 	// person's own, so that an ssh address neither ignores the credential nor uses its key.
 	CloneURL string
@@ -51,16 +66,16 @@ func (c *Coordinator) SetGitAccessSource(fn GitAccessSource) {
 
 // gitAccess asks for the access of ctx's person. Without a source (tests, a server with no API)
 // the computer's own git applies.
-func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, credential bool) (GitAccess, error) {
+func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, credential bool, refused string) (GitAccess, error) {
 	c.cfgMu.RLock()
 	fn := c.gitAccessSource
 	c.cfgMu.RUnlock()
 	if fn == nil {
 		return GitAccess{OwnComputer: true}, nil
 	}
-	actx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return fn(actx, GitAccessInput{WorkspaceID: firstNonEmptyStr(workspaceID, project.WorkspaceID), PersonID: gitperson.From(ctx), Target: tgt, Project: project, Credential: credential})
+	return fn(actx, GitAccessInput{WorkspaceID: firstNonEmptyStr(workspaceID, project.WorkspaceID), PersonID: gitperson.From(ctx), Target: tgt, Project: project, Credential: credential, Refused: refused})
 }
 
 // gitAccessError: the person can't use the project's repository. Its text names who has to act.
@@ -70,14 +85,18 @@ func (e *gitAccessError) Error() string { return e.message }
 
 // requireGitAccess is gitAccess, or a gitAccessError when the repository can't be used on tgt.
 // When the host can't be asked it refuses too: the code may already be on that computer.
-func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project) (GitAccess, error) {
-	a, err := c.gitAccess(ctx, workspaceID, tgt, project, false)
+func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, refused string) (GitAccess, error) {
+	a, err := c.gitAccess(ctx, workspaceID, tgt, project, false, refused)
+	why := "its Git host didn't answer. Try again"
+	if p := (*GitHostProblem)(nil); errors.As(err, &p) {
+		why = p.Message
+	}
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return a, ctx.Err()
 	case err != nil:
 		return a, &gitAccessError{fix: protocol.CheckoutFixRetry,
-			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": its Git host didn't answer. Try again"}
+			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": " + why}
 	case !a.OwnComputer && !a.Usable:
 		return a, &gitAccessError{message: a.Message, fix: a.Fix}
 	}
@@ -109,7 +128,7 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 		return true
 	}
 	start := time.Now()
-	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj)
+	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj, "")
 	res.addSpan("git.access", start, err, map[string]any{"projectId": proj.ID})
 	if err == nil {
 		return true

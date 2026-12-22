@@ -14,15 +14,11 @@ const maxPersonalRepos = 1000
 // PersonalRepos lists the repositories a person and the App both reach (of one installation when
 // installationID isn't 0), most recently pushed first. It is read live with their own token.
 func (p *Platform) PersonalRepos(ctx context.Context, workspaceID, userID string, installationID int64) ([]Repo, error) {
-	tok, who, err := p.UserAccessToken(ctx, workspaceID, userID)
-	if err != nil {
-		return nil, err
-	}
-	installs, err := p.userInstallations(ctx, tok.Value)
-	if IsStatus(err, http.StatusUnauthorized) {
-		p.endUserConnection(ctx, workspaceID, userID, who, tok.Value)
-		return nil, ErrReauthorize
-	}
+	var installs []userInstallation
+	tok, _, err := p.asUser(ctx, workspaceID, userID, func(token string) (err error) {
+		installs, err = p.userInstallations(ctx, token)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -3,7 +3,6 @@ package githubapp
 import (
 	"context"
 	"errors"
-	"net/http"
 )
 
 // EndRevokedConnections handles GitHub's word that an account revoked the App (webhook
@@ -16,16 +15,12 @@ func (p *Platform) EndRevokedConnections(ctx context.Context, githubID int64) er
 	}
 	var failed error
 	for _, id := range ids {
-		tok, who, err := p.UserAccessToken(ctx, "", id)
+		_, _, err := p.asUser(ctx, "", id, func(token string) error {
+			_, err := p.FetchUser(ctx, token)
+			return err
+		})
 		if errors.Is(err, ErrReauthorize) || errors.Is(err, ErrNoUserToken) {
-			continue // already ended
-		}
-		if err == nil {
-			_, err = p.FetchUser(ctx, tok.Value)
-		}
-		if IsStatus(err, http.StatusUnauthorized) {
-			p.endUserConnection(ctx, "", id, who, tok.Value)
-			continue
+			continue // ended now, or before
 		}
 		failed = errors.Join(failed, err)
 	}

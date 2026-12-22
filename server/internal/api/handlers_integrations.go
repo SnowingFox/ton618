@@ -700,7 +700,16 @@ func protocolRepo(repo githubapp.Repo) protocol.GitHubRepo {
 // githubErrorMessage is GitHub's own message (never a credential) or a generic one.
 func githubErrorMessage(err error) string {
 	var ae *githubapp.APIError
-	if errors.As(err, &ae) {
+	switch {
+	case githubapp.IsLimited(err), errors.Is(err, errNoGitHubToken):
+		return gitHostProblem("GitHub", err)
+	case errors.Is(err, githubapp.ErrReauthorize):
+		return "GitHub ended this connection. Reconnect it: Settings → Account → Integrations → GitHub"
+	case errors.Is(err, githubapp.ErrRepoUnreachable):
+		return "The connected GitHub account can't use this repository any more: Settings → Account → Integrations → GitHub shows why"
+	case errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(ae.Message, "not accessible by integration"):
+		return "GitHub refused this. The ton618 GitHub App has to be installed for this repository, with the permission for it: Settings → Account → Integrations → GitHub"
+	case errors.As(err, &ae):
 		return ae.Error()
 	}
 	return "GitHub request failed"

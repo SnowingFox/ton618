@@ -85,7 +85,7 @@ func (p *Platform) RepoInfo(ctx context.Context, token, ownerRepo string) (Repo,
 		return Repo{}, err
 	}
 	var g ghRepo
-	if err := p.call(ctx, http.MethodGet, base, bearer(token), nil, &g); err != nil {
+	if err := p.callWithToken(ctx, http.MethodGet, base, token, nil, &g); err != nil {
 		return Repo{}, err
 	}
 	return repoFrom(g, 0), nil
@@ -113,7 +113,7 @@ func (p *Platform) listPulls(ctx context.Context, token, ownerRepo, state, head 
 		q.Set("head", head)
 	}
 	var list []ghPull
-	if err := p.call(ctx, http.MethodGet, base+"/pulls?"+q.Encode(), bearer(token), nil, &list); err != nil {
+	if err := p.callWithToken(ctx, http.MethodGet, base+"/pulls?"+q.Encode(), token, nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]PullRequest, 0, len(list))
@@ -142,7 +142,7 @@ func (p *Platform) fillChecks(ctx context.Context, token, base string, prs []Pul
 					Conclusion string `json:"conclusion"`
 				} `json:"check_runs"`
 			}
-			if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100", base, url.PathEscape(pr.HeadSHA)), bearer(token), nil, &runs); err != nil {
+			if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100", base, url.PathEscape(pr.HeadSHA)), token, nil, &runs); err != nil {
 				return
 			}
 			failing, pending, passing := false, false, false
@@ -201,7 +201,7 @@ func (p *Platform) CreatePull(ctx context.Context, token, ownerRepo string, in C
 		return PullRequest{}, errors.New("head, base and title are required")
 	}
 	var g ghPull
-	err = p.call(ctx, http.MethodPost, base+"/pulls", bearer(token), map[string]any{
+	err = p.callWithToken(ctx, http.MethodPost, base+"/pulls", token, map[string]any{
 		"head": in.Head, "base": in.Base, "title": in.Title, "body": in.Body, "draft": in.Draft,
 	}, &g)
 	if IsStatus(err, http.StatusUnprocessableEntity) {
@@ -237,7 +237,7 @@ func (p *Platform) MergePull(ctx context.Context, token, ownerRepo string, numbe
 		SHA    string `json:"sha"`
 		Merged bool   `json:"merged"`
 	}
-	if err := p.call(ctx, http.MethodPut, fmt.Sprintf("%s/pulls/%d/merge", base, number), bearer(token), map[string]any{"merge_method": method}, &out); err != nil {
+	if err := p.callWithToken(ctx, http.MethodPut, fmt.Sprintf("%s/pulls/%d/merge", base, number), token, map[string]any{"merge_method": method}, &out); err != nil {
 		return "", err
 	}
 	return out.SHA, nil
@@ -250,7 +250,7 @@ func (p *Platform) UpdatePullBase(ctx context.Context, token, ownerRepo string, 
 		return PullRequest{}, err
 	}
 	var g ghPull
-	if err := p.call(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", base, number), bearer(token), map[string]any{"base": baseRef}, &g); err != nil {
+	if err := p.callWithToken(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", base, number), token, map[string]any{"base": baseRef}, &g); err != nil {
 		return PullRequest{}, err
 	}
 	return g.toPull(), nil
@@ -292,7 +292,7 @@ func (p *Platform) RepoIssues(ctx context.Context, token, ownerRepo, state strin
 		} `json:"labels"`
 	}
 	q := url.Values{"state": {state}, "per_page": {fmt.Sprint(limit)}, "sort": {"updated"}}
-	if err := p.call(ctx, http.MethodGet, base+"/issues?"+q.Encode(), bearer(token), nil, &list); err != nil {
+	if err := p.callWithToken(ctx, http.MethodGet, base+"/issues?"+q.Encode(), token, nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Issue, 0, len(list))
@@ -343,7 +343,7 @@ func (p *Platform) RepoCommits(ctx context.Context, token, ownerRepo, ref string
 			} `json:"author"`
 		} `json:"commit"`
 	}
-	if err := p.call(ctx, http.MethodGet, base+"/commits?"+q.Encode(), bearer(token), nil, &list); err != nil {
+	if err := p.callWithToken(ctx, http.MethodGet, base+"/commits?"+q.Encode(), token, nil, &list); err != nil {
 		return nil, err
 	}
 	out := make([]Commit, 0, len(list))
@@ -372,7 +372,7 @@ func (p *Platform) RepoReadme(ctx context.Context, token, ownerRepo, ref string,
 		u += "?ref=" + url.QueryEscape(ref)
 	}
 	var f ghContent
-	err = p.call(ctx, http.MethodGet, u, bearer(token), nil, &f)
+	err = p.callWithToken(ctx, http.MethodGet, u, token, nil, &f)
 	if IsStatus(err, http.StatusNotFound) {
 		return "", nil, false, nil
 	}
@@ -411,7 +411,7 @@ func (p *Platform) contents(ctx context.Context, token, ownerRepo, rel, ref stri
 		u += "?ref=" + url.QueryEscape(ref)
 	}
 	var f ghContent
-	err = p.call(ctx, http.MethodGet, u, bearer(token), nil, &f)
+	err = p.callWithToken(ctx, http.MethodGet, u, token, nil, &f)
 	if IsStatus(err, http.StatusNotFound) {
 		return nil, 0, false, false, nil
 	}
@@ -496,7 +496,7 @@ func (p *Platform) RepoTree(ctx context.Context, token, ownerRepo, ref, query st
 			Size int64  `json:"size"`
 		} `json:"tree"`
 	}
-	if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), bearer(token), nil, &tree); err != nil {
+	if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/git/trees/%s?recursive=1", base, url.PathEscape(ref)), token, nil, &tree); err != nil {
 		return nil, err
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -531,7 +531,7 @@ func (p *Platform) RepoBranches(ctx context.Context, token, ownerRepo string) (s
 		var list []struct {
 			Name string `json:"name"`
 		}
-		if err := p.call(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), bearer(token), nil, &list); err != nil {
+		if err := p.callWithToken(ctx, http.MethodGet, fmt.Sprintf("%s/branches?per_page=100&page=%d", base, page), token, nil, &list); err != nil {
 			return "", nil, err
 		}
 		for _, b := range list {

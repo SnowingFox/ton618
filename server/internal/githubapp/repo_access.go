@@ -47,23 +47,17 @@ func (p *Platform) CheckRepoAccess(ctx context.Context, workspaceID, userID, own
 		return RepoAccess{}, err
 	}
 	out := RepoAccess{Owner: owner}
-	tok, who, err := p.UserAccessToken(ctx, workspaceID, userID)
-	out.Login = who.Login
-	if errors.Is(err, ErrNoUserToken) || errors.Is(err, ErrReauthorize) {
-		return p.accessWithoutAccount(ctx, out, ownerRepo, err)
-	}
-	if err != nil {
-		return out, err
-	}
 	base, err := p.repoBase(ownerRepo)
 	if err != nil {
 		return out, err
 	}
 	var g ghRepo
-	err = p.call(ctx, http.MethodGet, base, bearer(tok.Value), nil, &g)
-	if IsStatus(err, http.StatusUnauthorized) {
-		p.endUserConnection(ctx, workspaceID, userID, who, tok.Value)
-		return p.accessWithoutAccount(ctx, out, ownerRepo, ErrReauthorize)
+	tok, who, err := p.asUser(ctx, workspaceID, userID, func(token string) error {
+		return p.call(ctx, http.MethodGet, base, bearer(token), nil, &g)
+	})
+	out.Login = who.Login
+	if errors.Is(err, ErrNoUserToken) || errors.Is(err, ErrReauthorize) {
+		return p.accessWithoutAccount(ctx, out, ownerRepo, err)
 	}
 	if err == nil {
 		out.Repo, out.Certain = repoFrom(g, 0), true
@@ -173,15 +167,11 @@ type PersonalInstallation struct {
 // PersonalInstallations lists where the App is installed for a person, read live with their own
 // token and never stored for the workspace.
 func (p *Platform) PersonalInstallations(ctx context.Context, workspaceID, userID string) ([]PersonalInstallation, error) {
-	tok, who, err := p.UserAccessToken(ctx, workspaceID, userID)
-	if err != nil {
-		return nil, err
-	}
-	list, err := p.userInstallations(ctx, tok.Value)
-	if IsStatus(err, http.StatusUnauthorized) {
-		p.endUserConnection(ctx, workspaceID, userID, who, tok.Value)
-		return nil, ErrReauthorize
-	}
+	var list []userInstallation
+	tok, _, err := p.asUser(ctx, workspaceID, userID, func(token string) (err error) {
+		list, err = p.userInstallations(ctx, token)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

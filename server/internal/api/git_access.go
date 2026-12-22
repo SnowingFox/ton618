@@ -85,6 +85,8 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 		return gitAccess{}, err
 	}
 	out := gitAccess{Ref: ref, PersonID: s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID), Certain: true}
+	ctx, cancel := context.WithTimeout(ctx, gitAccessTimeout)
+	defer cancel()
 	resolve := s.gitHostAccess
 	if ref.HostKind == githost.HostGitHub {
 		resolve = s.gitHubAccess
@@ -94,6 +96,24 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 		a.State, a.PersonID = gitAccessPersonLeft, left
 	}
 	return a, err
+}
+
+// errNoGitHubToken: GitHub shows the person the repository but gives no token for it.
+var errNoGitHubToken = errors.New("github gave no token for a repository the person can reach")
+
+// gitAccessTimeout bounds one question about a person's access, so that a Git host that doesn't
+// answer never holds up a turn, or the git of an agent that waits for a credential.
+var gitAccessTimeout = 25 * time.Second
+
+// gitHostProblem says why gitAccessFor returned an error. It is never the person's fault.
+func gitHostProblem(host string, err error) string {
+	switch {
+	case githubapp.IsLimited(err):
+		return host + " is limiting requests right now. Try again in a few minutes"
+	case errors.Is(err, errNoGitHubToken):
+		return host + " gave no token for it, although the account has access. Try again in a few minutes"
+	}
+	return host + " didn't answer. Try again"
 }
 
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
@@ -126,7 +146,7 @@ func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitA
 			in.Write = false
 			return s.gitHubAccess(ctx, in, out)
 		}
-		return out, fmt.Errorf("github changed its answer about %s; try again", repo)
+		return out, errNoGitHubToken
 	}
 	return out, nil
 }
@@ -226,6 +246,18 @@ func (s *Server) gitPersonName(ctx context.Context, personID string) string {
 	return strings.TrimSpace(name)
 }
 
+// gitAccountName is how a message names the account a person uses on a repository's host.
+func gitAccountName(person string, a gitAccess) string {
+	account := person + "'s GitHub account"
+	if a.Ref.HostKind != githost.HostGitHub {
+		account = person + "'s account on " + a.Ref.Host
+	}
+	if a.Login != "" {
+		account += " (@" + a.Login + ")"
+	}
+	return account
+}
+
 // gitAccessHelp is one line that says what is missing and what to do, plus the fix the thread
 // offers for it ("" when there is nothing to fix). It names the person, because someone else may
 // read it: a member looking at a run that uses its owner's account.
@@ -243,13 +275,7 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 	if a.Ref.HostKind != githost.HostGitHub {
 		connect = protocol.CheckoutFixConnectGitLab
 	}
-	account := person + "'s GitHub account"
-	if a.Ref.HostKind != githost.HostGitHub {
-		account = person + "'s account on " + host
-	}
-	if a.Login != "" {
-		account += " (@" + a.Login + ")"
-	}
+	account := gitAccountName(person, a)
 	either := ", or that account has no access to it"
 	if a.Certain {
 		either = ""
@@ -279,7 +305,10 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 	case gitAccessNotConfigured:
 		return "GitHub isn't set up on this server, so private repositories can't be used in the cloud or on shared computers", protocol.CheckoutFixRetry
 	case gitAccessPublic:
-		return fmt.Sprintf("%s is public: it can be cloned, but not pushed to with %s", repo, account), connect
+		if a.Ref.HostKind != githost.HostGitHub || a.Login == "" {
+			return fmt.Sprintf("%s is public, so it can be cloned. To push, %s has to connect %s: %s", repo, person, host, page), connect
+		}
+		return fmt.Sprintf("%s is public, so it can be cloned. To push as %s, the ton618 GitHub App has to be installed on %s", repo, account, owner), protocol.CheckoutFixInstallApp
 	}
 	return "", ""
 }

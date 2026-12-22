@@ -41,7 +41,7 @@ export interface GitHostsApi {
    * `ton git-credential`: the acting person's own access to the turn's one repository. `repo` is
    * owner/name on GitHub, the https address elsewhere. Never log the answer.
    */
-  createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }): Promise<GitHubPushCredential>;
+  createGitHubPushCredential(input: { repo: string; action?: "write" | "read" }, signal?: AbortSignal): Promise<GitHubPushCredential>;
   mergeGitHubPull(
     number: number,
     input: { repo?: string; threadId?: string; projectId?: string; method?: "squash" | "merge" | "rebase" },
@@ -79,8 +79,8 @@ export function createGitHostsApi(req: GitHostsRequestFn): GitHostsApi {
     createGitHubPull(input) {
       return req<CreateGitHubPullResult>("/api/github/pulls", { method: "POST", body: input });
     },
-    createGitHubPushCredential(input) {
-      return req<GitHubPushCredential>("/api/github/credential", { method: "POST", body: input });
+    createGitHubPushCredential(input, signal) {
+      return req<GitHubPushCredential>("/api/github/credential", { method: "POST", body: input, signal });
     },
     getGitHubPushIdentity(repo, signal) {
       const q = repo ? `?repo=${enc(repo)}` : "";

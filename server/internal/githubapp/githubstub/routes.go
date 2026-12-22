@@ -38,6 +38,23 @@ func bearerOf(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
 
+type fixedAnswer struct {
+	status int
+	body   string
+}
+
+// Answer makes call ("POST /path") always answer this (status 0 = normally again).
+func (g *GitHub) Answer(call string, status int, body string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.answers == nil {
+		g.answers = map[string]fixedAnswer{}
+	}
+	if g.answers[call] = (fixedAnswer{status, body}); status == 0 {
+		delete(g.answers, call)
+	}
+}
+
 // Handler serves both api.github.com and github.com's OAuth endpoint.
 func (g *GitHub) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -57,8 +74,16 @@ func (g *GitHub) Handler() http.Handler {
 	mux.HandleFunc("POST /repos/{owner}/{name}/pulls", g.createPull)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
-		g.calls = append(g.calls, r.Method+" "+r.URL.Path)
+		call := r.Method + " " + r.URL.Path
+		g.calls = append(g.calls, call)
+		fixed, ok := g.answers[call]
 		g.mu.Unlock()
+		if ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(fixed.status)
+			_, _ = w.Write([]byte(fixed.body))
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -83,13 +108,13 @@ func (g *GitHub) oauthToken(w http.ResponseWriter, r *http.Request) {
 		defer g.mu.Unlock()
 		g.refreshes++
 		old, ok := g.refresh[r.Form.Get("refresh_token")]
-		if !ok || g.tokens[old] == nil {
+		if !ok || (g.tokens[old.access] == nil && !g.Kinder.RefreshOutlivesToken) {
 			reply(w, http.StatusOK, map[string]string{"error": "bad_refresh_token"})
 			return
 		}
-		login = g.tokens[old].login
+		login = old.login
 		delete(g.refresh, r.Form.Get("refresh_token"))
-		g.endLocked(old)
+		g.endLocked(old.access)
 	} else {
 		g.mu.Lock()
 		defer g.mu.Unlock()
@@ -331,6 +356,7 @@ func (g *GitHub) scopedToken(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusNotFound)
 		return
 	}
+	g.useLocked(parent)
 	if in.Target == "" || len(in.Repositories) == 0 {
 		refuse(w, http.StatusUnprocessableEntity)
 		return
@@ -339,14 +365,15 @@ func (g *GitHub) scopedToken(w http.ResponseWriter, r *http.Request) {
 	for _, n := range in.Repositories {
 		name := in.Target + "/" + n
 		repo, ok := g.repos[key(name)]
-		if !ok || g.installationFor(name) == nil || repo.Access[parent.login] == "" {
+		withoutApp := !repo.Private && g.Kinder.PublicWithoutApp
+		if !ok || (g.installationFor(name) == nil && !withoutApp) || repo.Access[parent.login] == "" {
 			refuse(w, http.StatusUnprocessableEntity)
 			return
 		}
 		full = append(full, name)
 	}
 	v := "ghu_" + random()
-	g.tokens[v] = &token{login: parent.login, parent: in.AccessToken, repos: repoSet(full), perms: in.Permissions, expires: parent.expires}
+	g.addLocked(v, &token{login: parent.login, parent: in.AccessToken, repos: repoSet(full), perms: in.Permissions, expires: parent.expires})
 	reply(w, http.StatusOK, map[string]any{"token": v, "expires_at": parent.expires.UTC().Format(time.RFC3339)})
 }
 
