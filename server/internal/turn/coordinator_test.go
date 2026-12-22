@@ -552,7 +552,7 @@ func TestCoordinatorTurnLifecycleAndDiffSnapshot(t *testing.T) {
 		t.Fatalf("WaitThreadIdle failed: %v", err)
 	}
 
-	thr, _ := store.GetThread(context.Background(), "thr-1")
+	thr := threadWithAutoTitle(t, store, "thr-1")
 	if thr.Status != protocol.ThreadStatusIdle || thr.HarnessSessionID != "sess-abc" {
 		t.Fatalf("unexpected final thread state: %+v", thr)
 	}
