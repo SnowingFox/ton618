@@ -32,6 +32,7 @@ type Store interface {
 	EndCloudStart(ctx context.Context, id string) error
 	GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
+	CloudThreadWorksOnFolder(ctx context.Context, threadID string) (bool, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	// MarkCloudSandboxUsed and PermitCloudSandboxEnd: see end_permit.go.
 	MarkCloudSandboxUsed(ctx context.Context, id string) (db.CloudSandboxRow, error)

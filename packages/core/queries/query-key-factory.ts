@@ -53,6 +53,8 @@ export const queryKeys = {
     branches: (owner: string, repo: string) =>
       ["github", "repos", owner, repo, "branches"] as const,
   },
+  /** Apart from `projects`: reading it asks the Git host, so project events must not repeat it. */
+  projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,
   projects: {
     all: ["projects"] as const,
     detail: (id: string) => ["projects", "detail", id] as const,

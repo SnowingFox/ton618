@@ -51,15 +51,6 @@ func (m *memStore) GetProjectRepoInfo(_ context.Context, id string) (db.ProjectR
 	return p, nil
 }
 
-func (m *memStore) SetProjectRepoURL(_ context.Context, id, url string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	p := m.projects[id]
-	p.RepoURL = url
-	m.projects[id] = p
-	return nil
-}
-
 func (m *memStore) GetTarget(_ context.Context, id string) (protocol.ExecutionTarget, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

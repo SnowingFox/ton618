@@ -44,6 +44,8 @@ export interface ThreadDetail {
   usageTotals?: ThreadUsageSummary;
   /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
   queuedMessages?: QueuedMessage[];
+  /** The server says: the caller created this thread and nobody else can see it now. */
+  onlyViewer?: boolean;
 }
 
 export interface ThreadHistoryPage {

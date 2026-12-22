@@ -332,6 +332,8 @@ type ThreadDetail struct {
 	// QueuedMessages: what members sent while another member's turn ran (workstreams, TON-228),
 	// oldest first. They are sent when the turn ends.
 	QueuedMessages []QueuedMessage `json:"queuedMessages,omitempty"`
+	// OnlyViewer: the caller created this thread and nobody else can see it now (threadOnlyViewer).
+	OnlyViewer bool `json:"onlyViewer,omitempty"`
 }
 
 // ThreadHistoryPage is an older window of turns and blocks returned by GET /api/threads/{id}/history.

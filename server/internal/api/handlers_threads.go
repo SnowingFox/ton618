@@ -200,6 +200,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 		if unread, err := s.db.UnreadThreadIDs(r.Context(), uid, []string{id}); err == nil {
 			detail.Thread.Unread = unread[id]
 		}
+		detail.OnlyViewer = s.threadOnlyViewer(r.Context(), detail.Thread, uid)
 	}
 	if s.coordinator != nil {
 		if activeTurnID := s.coordinator.ActiveTurnID(id); activeTurnID != "" {

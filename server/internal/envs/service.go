@@ -27,7 +27,6 @@ var (
 // Store is the database side of the service (satisfied by *db.DB).
 type Store interface {
 	GetProjectRepoInfo(ctx context.Context, projectID string) (db.ProjectRepoInfo, error)
-	SetProjectRepoURL(ctx context.Context, projectID, repoURL string) error
 	GetTarget(ctx context.Context, id string) (protocol.ExecutionTarget, error)
 
 	CreateEnvironment(ctx context.Context, env machines.Environment, author, note string) (machines.Environment, error)
@@ -250,7 +249,8 @@ func (s *Service) GetForProject(ctx context.Context, projectID string) (machines
 }
 
 // discoverProjectRepo returns the project's repository URL and default branch: the stored
-// repo_url, else the origin remote of the project checkout on its (awake, non-machine) target.
+// repo_url, else the origin remote of the project checkout on its (awake, non-machine) target. It
+// only fills a new environment: the project's own address changes when a person saves one (TON-368).
 // The branch is the project's default branch, else origin/HEAD; empty means "the remote's
 // default branch" (never the branch that happens to be checked out locally).
 func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo) (string, string) {
@@ -285,7 +285,6 @@ func (s *Service) discoverProjectRepo(ctx context.Context, p db.ProjectRepoInfo)
 	remotePart, branchPart, _ := strings.Cut(res.Stdout, "--")
 	if u := firstLine(remotePart); u != "" && validRepoURL(u) {
 		repoURL = u
-		_ = s.store.SetProjectRepoURL(ctx, p.ProjectID, repoURL)
 	}
 	if branch == "" {
 		branch = strings.TrimPrefix(firstLine(branchPart), "origin/")

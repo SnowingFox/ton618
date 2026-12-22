@@ -27,6 +27,7 @@ import {
 } from "@ton618/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { ProjectGitAddressRow } from "./project-git-address-row";
 
 const ACCENT_SWATCHES = [
   "",
@@ -37,6 +38,14 @@ const ACCENT_SWATCHES = [
   "#dc2626",
   "#059669",
 ];
+
+/** A form field's draft. It follows the saved value when that changes, and only then: saving the Git
+ * address, or a change somebody else made to another field, leaves what is typed here alone. */
+function useSavedDraft<T extends string>(saved: T): [T, (next: T) => void] {
+  const [draft, setDraft] = React.useState(saved);
+  React.useEffect(() => setDraft(saved), [saved]);
+  return [draft, setDraft];
+}
 
 export interface ProjectSettingsTabProps {
   project: Project;
@@ -52,30 +61,14 @@ export function ProjectSettingsTab({
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
 
-  const [name, setName] = React.useState(project.name);
-  const [description, setDescription] = React.useState(project.description ?? "");
-  const [defaultBranch, setDefaultBranch] = React.useState(
-    project.defaultBranch ?? "",
-  );
-  const [defaultHarness, setDefaultHarness] = React.useState<HarnessId>(
-    project.defaultHarness ?? "claude-code",
-  );
-  const [setupScript, setSetupScript] = React.useState(project.setupScript ?? "");
-  const [instructions, setInstructions] = React.useState(
-    project.instructions ?? "",
-  );
-  const [color, setColor] = React.useState(project.color ?? "");
+  const [name, setName] = useSavedDraft(project.name);
+  const [description, setDescription] = useSavedDraft(project.description ?? "");
+  const [defaultBranch, setDefaultBranch] = useSavedDraft(project.defaultBranch ?? "");
+  const [defaultHarness, setDefaultHarness] = useSavedDraft<HarnessId>(project.defaultHarness ?? "claude-code");
+  const [setupScript, setSetupScript] = useSavedDraft(project.setupScript ?? "");
+  const [instructions, setInstructions] = useSavedDraft(project.instructions ?? "");
+  const [color, setColor] = useSavedDraft(project.color ?? "");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
-
-  React.useEffect(() => {
-    setName(project.name);
-    setDescription(project.description ?? "");
-    setDefaultBranch(project.defaultBranch ?? "");
-    setDefaultHarness(project.defaultHarness ?? "claude-code");
-    setSetupScript(project.setupScript ?? "");
-    setInstructions(project.instructions ?? "");
-    setColor(project.color ?? "");
-  }, [project]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,6 +127,7 @@ export function ProjectSettingsTab({
                 />
               }
             />
+            <ProjectGitAddressRow project={project} />
             <SettingsRow
               title="Default branch"
               description="Base branch used when creating new threads or worktrees."

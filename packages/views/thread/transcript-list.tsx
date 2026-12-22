@@ -119,10 +119,10 @@ export interface TranscriptListProps {
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   /**
-   * A quiet last line about the thread's cloud sandbox once it is idle ("Sandbox paused ·
-   * resumes on next message", TON-204). Shown only while no turn runs.
+   * What follows the last answer while no turn runs: the sample ad, and the quiet line about an
+   * idle cloud sandbox ("Sandbox paused · resumes on next message", TON-204).
    */
-  cloudIdleLine?: React.ReactNode;
+  afterLastTurn?: React.ReactNode;
   className?: string;
 }
 
@@ -145,7 +145,7 @@ export function TranscriptList({
   waitingForRepo,
   setupView,
   setupThread,
-  cloudIdleLine,
+  afterLastTurn,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -810,8 +810,8 @@ export function TranscriptList({
               </PrependScrollAnchor>
               {/* Setup no turn owns (a failed prepare after earlier turns): at the end, never on top */}
               {standaloneSetup}
-              {!threadBusy && cloudIdleLine && (
-                <div className="px-[var(--conversation-text-inset)] pt-1">{cloudIdleLine}</div>
+              {!threadBusy && afterLastTurn && (
+                <div className="px-[var(--conversation-text-inset)] pt-1">{afterLastTurn}</div>
               )}
             </>
           )}

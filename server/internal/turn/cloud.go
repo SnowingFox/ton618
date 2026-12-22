@@ -234,6 +234,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 	if repo.DefaultBranch == "" && proj != nil {
 		repo.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
 	}
+	folder := c.cloudThreadWorksOnFolder(ctx, owner.ID)
 	var rep *checkoutReporter
 	if proj != nil {
 		rep = c.newCheckoutReporter(thread, *proj, tgtCfg)
@@ -381,7 +382,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			// and advertise the upcoming workspace check so the header never stalls blank.
 			rep.cloudStep(protocol.CheckoutStepSandboxReuse, "Use running sandbox", protocol.CheckoutStepCompleted, shortSandboxID(st.Row.ID), "", "Checking workspace")
 		}
-		c.reportSnapshotStep(rep, st, repo, svc)
+		c.reportSnapshotStep(rep, st, repo, folder, svc)
 		switch {
 		case st.RestartedAgent && st.Resumed:
 			rep.cloudStep(protocol.CheckoutStepAgentRestart, "Restart agent", protocol.CheckoutStepCompleted, "", "", "")
@@ -416,7 +417,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 	}
 	cl := &cloudLaunch{started: st, release: release, tgtCfg: cfg, exec: built, rep: rep, project: proj, vars: vars, repo: repo, reused: st.Reused,
 		isSide: isSide, owner: owner, branch: strings.TrimSpace(owner.Branch)}
-	if proj != nil && repo.Repo != "" && repo.Enabled && !st.Reused {
+	if proj != nil && repo.Repo != "" && repo.Enabled && !st.Reused && !folder {
 		// Prebuild yes, prewarm no: queue the snapshot this start would have liked to use. The
 		// thread says which build it started ("Building a snapshot for main · View").
 		branch := strings.TrimSpace(owner.Branch)
@@ -433,7 +434,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 // reportSnapshotStep is the snapshot line after the start (TON-209): "Restore snapshot <name>
 // · a1b2c3d · 1.2 GB · 2d old", "No snapshot yet · building one in the background", "Snapshot
 // unavailable (404) · set up from scratch", or why snapshots don't apply.
-func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Started, repo sandbox.RepoInfo, svc *sandbox.Service) {
+func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Started, repo sandbox.RepoInfo, folder bool, svc *sandbox.Service) {
 	const id = protocol.CheckoutStepSnapshot
 	switch {
 	case st.Reused || st.Resumed:
@@ -455,6 +456,8 @@ func (c *Coordinator) reportSnapshotStep(rep *checkoutReporter, st *sandbox.Star
 		rep.cloudStep(id, "Snapshot unavailable (404)", protocol.CheckoutStepSkipped, "skipped: set up from scratch", "", "")
 	case repo.Repo == "":
 		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: no git remote to key a snapshot on", "", "")
+	case folder:
+		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: this thread works on a copied folder", "", "")
 	case !repo.Enabled:
 		rep.cloudStep(id, "Snapshot", protocol.CheckoutStepSkipped, "skipped: cloud snapshots are off for this project", "", "")
 	case !svc.SnapshotsSupported():

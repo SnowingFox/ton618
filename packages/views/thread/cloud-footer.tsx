@@ -480,7 +480,8 @@ function MoveToDeviceView({
   const updateThread = useUpdateThread();
   const [note, setNote] = React.useState<string | null>(null);
   const project = thread.projectId ? projectsQuery.data?.find((p) => p.id === thread.projectId) : undefined;
-  const isFolderProject = Boolean(project && !project.repoUrl?.trim());
+  // A thread on a copied folder stays on it when its project gets a Git address later (TON-368).
+  const isFolderProject = useThreadCloudChanges(thread.id).data?.mode === "folder" || Boolean(project && !project.repoUrl?.trim());
   const devices = (targetsQuery.data ?? []).filter(
     (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
   );
