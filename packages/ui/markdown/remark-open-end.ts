@@ -18,17 +18,25 @@ function opens(mark: string, before: string | undefined, after: string | undefin
   return !PUNCTUATION_RE.test(after!) || isSpace(before) || PUNCTUATION_RE.test(before!)
 }
 
+/** An odd number of backslashes before it: the character is only itself. */
+function isEscaped(source: string, at: number): boolean {
+  let from = at
+  while (source[from - 1] === "\\") from -= 1
+  return (at - from) % 2 === 1
+}
+
 /** Where the text after a mark starts in the source, or -1 when the mark is not one there (an escape). */
 function afterMark(node: MdastNode, index: number, mark: string, source: string): number {
   const end = node.position?.end.offset
   if (end === undefined) return -1
   const rest = node.value!.slice(index)
-  if (source.slice(end - rest.length, end) === rest) return end - rest.length + mark.length
+  const same = end - rest.length
+  if (source.slice(same, end) === rest) return isEscaped(source, same) ? -1 : same + mark.length
   // An escape or entity behind it makes the source longer: the parser says which mark it is.
   const inside = rest.slice(mark.length)
   let tries = 0
   for (let at = source.lastIndexOf(mark, end - 1); at >= node.position!.start.offset! && tries < 8; at = source.lastIndexOf(mark, at - 1)) {
-    if (source[at - 1] === "\\") continue
+    if (isEscaped(source, at)) continue
     tries += 1
     const [block, ...more] = parseMarkdown(source.slice(at + mark.length, end)).children!
     if (more.length === 0 && block?.children?.length === 1 && block.children[0]!.value === inside) return at + mark.length
