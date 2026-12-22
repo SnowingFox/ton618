@@ -14,7 +14,7 @@ import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
-import { patchThreadInLists, refreshThreadsNow, removeThreadFromLists, scheduleThreadRefresh } from "./thread-refresh";
+import { addThreadToLists, patchThreadInLists, refreshThreadsNow, removeThreadFromLists, scheduleThreadRefresh } from "./thread-refresh";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
@@ -58,14 +58,7 @@ export function applyWorkspaceEventToQueryClient(
         });
         break;
       }
-      queryClient.setQueriesData<Thread[]>(
-        { queryKey: ["threads", "list"] },
-        (prev) => {
-          if (!Array.isArray(prev)) return prev;
-          if (prev.some((t) => t.id === event.thread.id)) return prev;
-          return [event.thread, ...prev];
-        },
-      );
+      addThreadToLists(queryClient, event.thread);
       scheduleThreadRefresh(queryClient);
       break;
     }

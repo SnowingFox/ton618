@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ListThreadsParams } from "../api/client";
+import type { AuthMe } from "../protocol/auth";
 import type { Thread } from "../protocol/targets";
 import { queryKeys } from "./query-key-factory";
 import { createRefreshScheduler } from "./refresh-scheduler";
@@ -48,6 +49,22 @@ export function patchThreadInLists(client: QueryClient, threadId: string, patch:
         ? list.filter((item) => item.id !== threadId)
         : list.map((item) => (item.id === threadId ? { ...item, ...patch } : item)),
     );
+  }
+}
+
+/**
+ * Show a new thread at the top of the cached lists it surely belongs to: unfiltered lists, and "my
+ * threads" when the signed-in person created it. Any other filter waits for the refetch, so a
+ * thread never shows for a moment in a list it does not belong to.
+ */
+export function addThreadToLists(client: QueryClient, thread: Thread): void {
+  const me = client.getQueryData<AuthMe>(queryKeys.auth.me())?.userId;
+  for (const [key, list] of client.getQueriesData<Thread[]>({ queryKey: ["threads", "list"] })) {
+    if (!Array.isArray(list) || list.some((item) => item.id === thread.id)) continue;
+    const { limit: _limit, archived, participant, participantRole: _role, ...filters } = (key[2] ?? {}) as ListThreadsParams;
+    if (archived === "only" || Object.values(filters).some((value) => value !== undefined)) continue;
+    if (participant !== undefined && !(participant === "me" && me !== undefined && thread.createdByUserId === me)) continue;
+    client.setQueryData<Thread[]>(key, [thread, ...list]);
   }
 }
 

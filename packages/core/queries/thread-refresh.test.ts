@@ -160,4 +160,22 @@ describe("thread list requests per change (TON-360)", () => {
     assert.equal(client.getQueryData<Thread[]>(queryKeys.threads.list({ q: "cap", archived: true }))?.[0]?.archived, true);
     assert.equal(client.getQueryData(queryKeys.threads.list({ projectId: "p" })), other);
   });
+
+  it("a new thread shows at once only in lists it belongs to", () => {
+    const client = new QueryClient();
+    const mine = queryKeys.threads.list({ archived: false, participant: "me", participantRole: "creator", limit: 60 });
+    const all = queryKeys.threads.list({ archived: false, limit: 60 });
+    const project = queryKeys.threads.list({ projectId: "p" });
+    const withArchived = queryKeys.threads.list({ archived: true });
+    const onlyArchived = queryKeys.threads.list({ archived: "only" });
+    client.setQueryData(queryKeys.auth.me(), { userId: "u-me" });
+    for (const key of [mine, all, project, withArchived, onlyArchived]) client.setQueryData(key, []);
+    const ids = (key: readonly unknown[]) => client.getQueryData<Thread[]>(key)?.map((t) => t.id);
+    const created = (id: string, createdByUserId: string) =>
+      applyWorkspaceEventToQueryClient(client, { type: "thread.created", thread: thread(id, { createdByUserId }) } as WorkspaceEvent);
+    created("theirs", "u-ana");
+    created("own", "u-me");
+    assert.deepEqual([ids(all), ids(mine), ids(project)], [["own", "theirs"], ["own"], []]);
+    assert.deepEqual([ids(withArchived), ids(onlyArchived)], [["own", "theirs"], []]);
+  });
 });
