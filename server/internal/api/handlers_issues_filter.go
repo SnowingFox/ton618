@@ -105,5 +105,6 @@ func (s *Server) issueListFilter(w http.ResponseWriter, r *http.Request) (filter
 		return filter, false, false
 	}
 	s.issueListVisibilityFilter(r, &filter)
+	filter.EditableByViewer = filter.OpenRequests && p.Kind != auth.PrincipalLocalOwner
 	return filter, false, true
 }

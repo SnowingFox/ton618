@@ -65,9 +65,6 @@ type Drafts = Record<string, QuestionDraft>;
 
 const hasAnswer = (d: QuestionDraft | undefined) => Boolean(d && !d.skipped && (d.selected.length > 0 || d.otherText.trim()));
 
-const sameQuestion = (a: QuestionLike, b: QuestionLike) =>
-  a.prompt === b.prompt && a.options.map((o) => o.label).join("\n") === b.options.map((o) => o.label).join("\n");
-
 const closedRequest = (request: CaptainRequest, note: string): CaptainRequest => ({
   ...request, note, question: { ...request.question, closed: true },
 });
@@ -86,10 +83,10 @@ export function keepStep(
 }
 
 /**
- * Drafts after the list changed. A replaced question takes over the typed text, but as `held`: it
- * was written for other words, so it waits until someone confirms it. The same question under a new
- * id (its issue was edited) keeps its whole draft. A question that closed elsewhere while its answer
- * was on screen stays, closed, with the text.
+ * Drafts after the list changed. An answer or a skip belongs to one ask id: a new id starts without
+ * a decision, however alike the question looks. Typed text is only suggested there (`held`) until
+ * someone confirms it. A question that closed elsewhere while its answer was on screen stays, closed,
+ * with the text.
  */
 export function reconcileRequests(
   drafts: Readonly<Drafts>,
@@ -111,9 +108,7 @@ export function reconcileRequests(
     }
     const successor = open.find((r) => key.startsWith(`${r.issue.id}:`));
     if (successor) {
-      if (drafts[successor.key]) continue;
-      if (old && sameQuestion(old.question, successor.question)) next[successor.key] = draft;
-      else if (draft.otherText.trim()) next[successor.key] = { ...EMPTY_DRAFT, otherText: draft.otherText, held: true };
+      if (draft.otherText.trim() && !drafts[successor.key]) next[successor.key] = { ...EMPTY_DRAFT, otherText: draft.otherText, held: true };
     } else if (onScreen && old && hasAnswer(draft)) {
       next[key] = draft;
       closed.push(closedRequest(old, unsure?.has(key)

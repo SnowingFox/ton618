@@ -91,9 +91,17 @@ describe("the list changes while someone writes", () => {
     expect(out.shown.map((r) => [r.key, r.question.closed])).toEqual(open.map((r) => [r.key, undefined]));
   });
 
-  test("the same question under a new id keeps the draft as it is", () => {
-    const open = captainRequests([issue(1, { id: "renamed-issue" }), issue(2, {})]);
-    expect(reconcileRequests(drafts, before, open, { onScreen: true }).drafts[open[0]!.key]).toBe(drafts[before[0]!.key]!);
+  test("a new ask id starts without a decision, however alike the question looks", () => {
+    const old = captainRequests([issue(1, { options: ["R2", "Local disk"] }), issue(2, { options: ["Everyone"] }), issue(3, {})]);
+    const decided = {
+      [old[0]!.key]: applyPick(old[0]!.question, EMPTY_DRAFT, "Local disk"),
+      [old[1]!.key]: { ...EMPTY_DRAFT, skipped: true },
+      [old[2]!.key]: typed("acme"),
+    };
+    const open = captainRequests([issue(1, { id: "a", options: ["R2", "Local disk"] }), issue(2, { id: "b", options: ["Everyone"] }), issue(3, { id: "c" })]);
+    const { drafts: next } = reconcileRequests(decided, old, open, { onScreen: true });
+    expect(answerItems(open, questionSubmission(open.map((r) => r.question), next))).toEqual([]);
+    expect(next).toEqual({ [open[2]!.key]: { ...EMPTY_DRAFT, otherText: "acme", held: true } });
   });
 
   test("a question closed elsewhere stays with its text only while the tray shows it", () => {

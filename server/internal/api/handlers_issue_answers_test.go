@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -181,7 +183,7 @@ func answerOf(iss protocol.Issue, text string) issueAnswerItem {
 
 func (f *issueAnswersFixture) submit(tok string, items ...issueAnswerItem) []issueAnswerResult {
 	f.t.Helper()
-	rec := f.request(context.Background(), tok, http.MethodPost, "/api/issues/answers", map[string]any{"items": items})
+	rec := f.request(context.Background(), tok, http.MethodPost, "/api/issues/answers", map[string]any{"submissionId": randomHex(8), "items": items})
 	var out struct {
 		Results []issueAnswerResult `json:"results"`
 	}
@@ -352,7 +354,7 @@ func TestSubmitIssueAnswersTwiceAnswersOnce(t *testing.T) {
 	a, b, c := f.ask("A", "First?", "", ""), f.ask("B", "Second?", "", ""), f.ask("C", "Third?", "", "")
 	items := []issueAnswerItem{answerOf(a, "Yes"), answerOf(b, "")}
 	gone, cancel := context.WithCancel(context.Background())
-	body, err := json.Marshal(map[string]any{"items": items})
+	body, err := json.Marshal(map[string]any{"submissionId": "closed-tab", "items": items})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +391,7 @@ func TestTwoPeopleSubmitTheSameQuestions(t *testing.T) {
 	for i, tok := range []string{f.alice, f.bea} {
 		go func() {
 			defer func() { done <- struct{}{} }()
-			body := map[string]any{"items": []issueAnswerItem{answerOf(a, "from "+tok[:4]), answerOf(b, "from "+tok[:4])}}
+			body := map[string]any{"submissionId": "same id", "items": []issueAnswerItem{answerOf(a, "from "+tok[:4]), answerOf(b, "from "+tok[:4])}}
 			rec := f.request(context.Background(), tok, http.MethodPost, "/api/issues/answers", body)
 			var out struct {
 				Results []issueAnswerResult `json:"results"`
@@ -408,6 +410,98 @@ func TestTwoPeopleSubmitTheSameQuestions(t *testing.T) {
 		}
 	}
 	f.wake()
+}
+
+// The same submission sent several times at once, and once more later: the first result for all of
+// them, one resolution per question, and one wake with every answer.
+func TestRepeatedSubmissionWakesOnce(t *testing.T) {
+	f := newIssueAnswersFixture(t)
+	const questions, copies = 8, 4
+	items := make([]issueAnswerItem, questions)
+	for i := range items {
+		items[i] = answerOf(f.ask(fmt.Sprintf("Item %d", i), "Which colour?", "", ""), fmt.Sprintf("Indigo-%02d", i))
+	}
+	body := map[string]any{"submissionId": "one", "items": items}
+	send := func() []issueAnswerResult {
+		rec := f.request(context.Background(), f.bea, http.MethodPost, "/api/issues/answers", body)
+		var out struct {
+			Results []issueAnswerResult `json:"results"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
+			t.Errorf("submission = %d %s", rec.Code, rec.Body)
+		}
+		return out.Results
+	}
+	replies := make([][]issueAnswerResult, copies)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range replies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			replies[i] = send()
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	w := f.wake()
+	for i, item := range items {
+		if !strings.Contains(w.prompt, item.Answer) || f.resolutions(item.IssueID) != 1 {
+			t.Errorf("question %d: told %v, %d resolutions", i, strings.Contains(w.prompt, item.Answer), f.resolutions(item.IssueID))
+		}
+	}
+	for _, results := range append(replies, send()) {
+		if len(results) != questions {
+			t.Fatalf("%d results, want %d", len(results), questions)
+		}
+		for _, r := range results {
+			if r.Status != issueAnswerSent || r.Issue == nil || r.Issue.Status != protocol.IssueStatusInProgress {
+				t.Fatalf("result %+v, want sent with the issue", r)
+			}
+		}
+	}
+	f.noWake()
+
+	// The id alone never vouches for other answers, nor for another person's.
+	body = map[string]any{"submissionId": "one", "items": []issueAnswerItem{{IssueID: items[0].IssueID, AskID: items[0].AskID, Answer: "Red"}}}
+	f.wantStatuses(send(), issueAnswerTaken)
+	body = map[string]any{"submissionId": "one", "items": items}
+	rec := f.request(context.Background(), f.dora, http.MethodPost, "/api/issues/answers", body)
+	if strings.Contains(rec.Body.String(), string(issueAnswerSent)) || strings.Contains(rec.Body.String(), "Indigo") {
+		t.Fatalf("a reader got someone else's result: %s", rec.Body)
+	}
+}
+
+// Someone's few questions are not lost behind many newer ones they can't answer.
+func TestAnswerableListLimitsAfterRights(t *testing.T) {
+	f := newIssueAnswersFixture(t)
+	side, err := f.store.CreateThread(context.Background(), protocol.Thread{
+		WorkspaceID: f.ws, TargetID: f.crew.TargetID, ProjectID: f.project, Cwd: f.crew.Cwd, Title: "Side", ParentThreadID: f.crew.ID,
+		Harness: protocol.HarnessClaudeCode, CreatedByUserID: f.crew.CreatedByUserID, Visibility: "workspace", RouteID: "sub-claude", TitleSource: "user",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ask("Crew", "Which day?", f.crew.ID, f.crew.ID)
+	f.ask("Side", "Which hour?", f.crew.ID, side.ID)
+	for i := range 4 {
+		f.ask(fmt.Sprintf("Other %d", i), "Which day?", "", "")
+	}
+	for name, tc := range map[string]struct {
+		tok  string
+		want int
+	}{"crew editor": {f.carl, 2}, "captain editor": {f.bea, 2}, "reader": {f.dora, 0}} {
+		rec := f.request(context.Background(), tc.tok, http.MethodGet, "/api/issues?answerable=true&limit=2&captainId="+f.captain.ID, nil)
+		var got []protocol.Issue
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("list = %d %s", rec.Code, rec.Body)
+		}
+		if len(got) != tc.want {
+			t.Errorf("%s sees %d questions, want %d", name, len(got), tc.want)
+		}
+	}
 }
 
 // Rights are per question: carl edits only the crew thread, dora reads, agents never answer.
@@ -453,7 +547,7 @@ func TestIssueAnswerRights(t *testing.T) {
 
 	both := []issueAnswerItem{answerOf(own, "Yes"), answerOf(crews, "Yes")}
 	for name, tok := range map[string]string{"captain turn": f.captainTurn, "crew turn": f.crewTurn, "read-only key": f.readKey} {
-		if rec := f.request(context.Background(), tok, http.MethodPost, "/api/issues/answers", map[string]any{"items": both}); rec.Code != http.StatusForbidden {
+		if rec := f.request(context.Background(), tok, http.MethodPost, "/api/issues/answers", map[string]any{"submissionId": "s", "items": both}); rec.Code != http.StatusForbidden {
 			t.Errorf("%s = %d %s, want 403", name, rec.Code, rec.Body)
 		}
 	}
@@ -468,8 +562,13 @@ func TestIssueAnswerRights(t *testing.T) {
 	f.noWake()
 	f.wantStatuses(f.submit(f.carl, append(both, answerOf(loose, "Yes"))...), issueAnswerFailed, issueAnswerSent, issueAnswerSent)
 
-	for name, items := range map[string][]issueAnswerItem{"none": {}, "too many": make([]issueAnswerItem, maxIssueAnswerItems+1)} {
-		if rec := f.request(context.Background(), f.alice, http.MethodPost, "/api/issues/answers", map[string]any{"items": items}); rec.Code != http.StatusBadRequest {
+	for name, body := range map[string]map[string]any{
+		"no answers":    {"submissionId": "s", "items": []issueAnswerItem{}},
+		"too many":      {"submissionId": "s", "items": make([]issueAnswerItem, maxIssueAnswerItems+1)},
+		"no submission": {"items": both},
+		"a long id":     {"submissionId": strings.Repeat("s", 101), "items": both},
+	} {
+		if rec := f.request(context.Background(), f.alice, http.MethodPost, "/api/issues/answers", body); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", name, rec.Code)
 		}
 	}

@@ -22,7 +22,7 @@ export interface CaptainRequestsTrayProps {
   onOpenIssue: (issue: Issue) => void;
 }
 
-const HELD_NOTE = "The question changed after you wrote this. Your text is only sent if you choose it again.";
+const HELD_NOTE = "The question was updated after you wrote this. Your text is only sent if you choose it again.";
 
 /**
  * Every open request of the captain in the agent's question tray, submitted together (TON-387).

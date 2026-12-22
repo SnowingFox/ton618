@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +23,9 @@ const (
 	maxIssueAnswerItems = 250
 	// issueAnswersTimeout bounds a submission that goes on after its browser went away.
 	issueAnswersTimeout = 60 * time.Second
+	// issueAnswersLease is when an owner without results is surely gone.
+	issueAnswersLease          = issueAnswersTimeout + 15*time.Second
+	maxIssueAnswerSubmissionID = 100
 )
 
 type issueAnswerItem struct {
@@ -102,11 +108,13 @@ func (s *Server) resolveIssueAsk(ctx context.Context, actor db.IssueActor, iss p
 
 // handleSubmitIssueAnswers answers or skips several questions in one request (TON-387). Every item
 // stands alone, with the checks of a single answer, and gets its own result, so one lost race never
-// holds back the rest. Each thread that asked hears once, with all answers for it. Sending the same
-// submission again reports "sent" without answering or waking twice.
+// holds back the rest. Each thread that asked hears once, with all answers for it. Copies of one
+// submission (same person, submissionId and answers), at the same time or later, have one owner: only
+// it answers and wakes, and the others get its result.
 func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Items []issueAnswerItem `json:"items"`
+		SubmissionID string            `json:"submissionId"`
+		Items        []issueAnswerItem `json:"items"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -116,12 +124,32 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", fmt.Sprintf("send 1 to %d answers", maxIssueAnswerItems))
 		return
 	}
+	if in.SubmissionID == "" || len(in.SubmissionID) > maxIssueAnswerSubmissionID {
+		writeError(w, http.StatusBadRequest, "validation_error", "submissionId is required")
+		return
+	}
 	// A closed tab must not leave a submission half done, with answers nobody is told about.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), issueAnswersTimeout)
+	browser := r.Context()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(browser), issueAnswersTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
 
 	actor := s.issueActor(r)
+	key := issueAnswerSubmissionKey(s.callerWorkspaceID(r), actor.ID, in.SubmissionID, in.Items)
+	stored, err := s.awaitIssueAnswerSubmission(ctx, browser, key)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			writeError(w, http.StatusServiceUnavailable, "still_sending", "these answers are still being sent; try again in a moment")
+			return
+		}
+		handleDBError(w, err, "submission not found")
+		return
+	}
+	if stored != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"results": s.withCurrentIssues(r, stored)})
+		return
+	}
+
 	results := make([]issueAnswerResult, len(in.Items))
 	resolved := make([]turn.ResolvedIssueAsk, 0, len(in.Items))
 	for i, item := range in.Items {
@@ -131,8 +159,67 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 			resolved = append(resolved, turn.ResolvedIssueAsk{Issue: *results[i].Issue, Ask: *ask})
 		}
 	}
+	if err := s.storeIssueAnswerResults(ctx, key, results); err != nil {
+		log.Printf("issues: store the results of a submission of %d answers: %v", len(results), err)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"results": results})
 	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, resolved)
+}
+
+// issueAnswerSubmissionKey includes the person and the answers, so an id alone never gives anybody a
+// result that is not theirs.
+func issueAnswerSubmissionKey(workspaceID, actorID, submissionID string, items []issueAnswerItem) string {
+	raw, _ := json.Marshal([]any{workspaceID, actorID, submissionID, items}) // strings and booleans only
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+// awaitIssueAnswerSubmission returns nil when the caller owns the submission, else the owner's
+// results as soon as they are there. It holds no connection while it waits.
+func (s *Server) awaitIssueAnswerSubmission(ctx, browser context.Context, key string) ([]issueAnswerResult, error) {
+	for {
+		owner, raw, err := s.db.ClaimIssueAnswerSubmission(ctx, key, time.Now(), issueAnswersLease)
+		if err != nil || owner {
+			return nil, err
+		}
+		if raw != nil {
+			results := []issueAnswerResult{}
+			return results, json.Unmarshal(raw, &results)
+		}
+		select {
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-browser.Done():
+			return nil, browser.Err()
+		}
+	}
+}
+
+// storeIssueAnswerResults keeps what happened to each question, without copying the issues.
+func (s *Server) storeIssueAnswerResults(ctx context.Context, key string, results []issueAnswerResult) error {
+	bare := slices.Clone(results)
+	for i := range bare {
+		bare[i].Issue = nil
+	}
+	raw, err := json.Marshal(bare)
+	if err != nil {
+		return err
+	}
+	return s.db.FinishIssueAnswerSubmission(ctx, key, raw)
+}
+
+// withCurrentIssues adds the issues as they are now to stored results, as far as the caller may see them.
+func (s *Server) withCurrentIssues(r *http.Request, results []issueAnswerResult) []issueAnswerResult {
+	for i := range results {
+		if results[i].Status == issueAnswerFailed {
+			continue
+		}
+		if iss, refusal := s.loadAnswerableIssue(r, results[i].IssueID); refusal == nil {
+			s.redactInaccessibleIssue(r.Context(), auth.FromContext(r.Context()), &iss)
+			results[i].Issue = &iss
+		}
+	}
+	return results
 }
 
 // submitIssueAnswer resolves one item. ask is set only when this call closed the question.

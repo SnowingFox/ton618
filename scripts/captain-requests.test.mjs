@@ -122,7 +122,7 @@ test.skipIf(!existsSync(chromium.executablePath()))("a captain's open requests: 
       // Keys do nothing on the closed question, and its old answer never goes out.
       await page.keyboard.press("1");
       await chip("TON-2").click();
-      await tray.getByText("The question changed after you wrote this").waitFor();
+      await tray.getByText("The question was updated after you wrote this").waitFor();
       await chip("Submit").click();
       expect(await submit().isDisabled()).toBe(true);
       await chip("TON-2").click();

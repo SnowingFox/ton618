@@ -25,7 +25,10 @@ type IssueFilter struct {
 	Status string
 	// OpenRequests keeps issues that ask a person themselves (status needs_you, never derived). With
 	// CaptainID it adds the requests on its crew's issues that have no captain (TON-387).
-	OpenRequests     bool
+	OpenRequests bool
+	// EditableByViewer keeps issues ViewerUserID may edit, so a limit counts only those. The API
+	// checks every row again with its own rule (canHumanEditIssue).
+	EditableByViewer bool
 	ParentIssueID    string
 	RootOnly         bool
 	AssignedThreadID string
@@ -346,6 +349,9 @@ func (d *DB) issueFilterConds(ctx context.Context, f IssueFilter) ([]string, []a
 	}
 	if f.OpenRequests {
 		conds = append(conds, "i.status = 'needs_you'")
+	}
+	if f.EditableByViewer {
+		conds = append(conds, issueEditableCond(addArg(strings.TrimSpace(f.ViewerUserID))))
 	}
 	if st := strings.ToLower(strings.TrimSpace(f.Status)); st != "" {
 		switch norm := protocol.NormalizeIssueStatus(st); {

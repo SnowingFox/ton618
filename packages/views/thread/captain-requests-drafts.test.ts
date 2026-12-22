@@ -3,7 +3,7 @@ import {
   createDefaultQueryClient, createMemoryStorage, getCoreStorageAdapter, resetClientStateForAuthChange,
   setCoreStorageAdapter, useWorkspaceStore,
 } from "@ton618/core";
-import { CAPTAIN_REQUEST_DRAFTS_KEY, readRequestDrafts, restoreRequestFlow, writeRequestDrafts } from "./captain-requests-drafts";
+import { CAPTAIN_REQUEST_DRAFTS_KEY, readRequestDrafts, restoreRequestFlow, saveChangedDrafts } from "./captain-requests-drafts";
 import { captainRequestsBlockId } from "./captain-requests-model";
 import { EMPTY_DRAFT, INITIAL_FLOW, questionFlowStore, setOtherText, updateDraft, type QuestionDraft } from "./question-model";
 
@@ -44,10 +44,20 @@ describe("half-written answers of a captain chat (TON-387)", () => {
   });
 
   test("a restore never overwrites what this tab holds", () => {
-    writeRequestDrafts("atlas", { "i1:a": typed("old") });
+    saveChangedDrafts("atlas", {}, { "i1:a": typed("old") });
     type("atlas", "i1:a", "new");
     restoreRequestFlow("atlas");
     expect(questionFlowStore.get(captainRequestsBlockId("atlas")).drafts["i1:a"]?.otherText).toBe("new");
+  });
+
+  test("another tab's drafts stay when this tab writes or clears its own", () => {
+    type("atlas", "i2:b", "Beta first");
+    saveChangedDrafts("atlas", {}, { "i3:c": typed("from another tab") });
+    type("atlas", "i2:b", "Beta, then all");
+    questionFlowStore.set(captainRequestsBlockId("atlas"), (flow) => ({ ...flow, step: 1 }));
+    expect(readRequestDrafts("atlas")).toMatchObject({ "i2:b": { otherText: "Beta, then all" }, "i3:c": { otherText: "from another tab" } });
+    questionFlowStore.set(captainRequestsBlockId("atlas"), (flow) => ({ ...flow, drafts: {} }));
+    expect(Object.keys(readRequestDrafts("atlas"))).toEqual(["i3:c"]);
   });
 
   test("sent answers leave nothing behind, and other questions are never stored", () => {
@@ -67,14 +77,15 @@ describe("half-written answers of a captain chat (TON-387)", () => {
   });
 
   test("broken storage reads as no drafts", () => {
-    for (const text of ["{", "[]", '{"atlas":7}', '{"atlas":{"i1:a":null,"i1:b":{"selected":[4]}}}']) {
+    for (const text of ["{", "[]", '{"atlas|i1:a":7}', '{"atlas|i1:a":null,"atlas|i1:b":{"selected":[4]}}']) {
       getCoreStorageAdapter().setItem(CAPTAIN_REQUEST_DRAFTS_KEY, text);
       expect(readRequestDrafts("atlas")).toEqual({});
     }
   });
 
-  test("the captain left alone the longest goes first when there are too many", () => {
-    for (let i = 0; i < 51; i++) writeRequestDrafts(`c${i}`, { q: typed(`t${i}`) });
-    expect([readRequestDrafts("c0"), readRequestDrafts("c50").q?.otherText]).toEqual([{}, "t50"]);
+  test("the draft left alone the longest goes first when there are too many", () => {
+    for (let i = 0; i < 501; i++) saveChangedDrafts("atlas", {}, { [`q${i}`]: typed(`t${i}`) });
+    const drafts = readRequestDrafts("atlas");
+    expect([Object.keys(drafts).length, "q0" in drafts, drafts.q500?.otherText]).toEqual([500, false, "t500"]);
   });
 });

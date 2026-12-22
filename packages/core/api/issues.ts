@@ -192,7 +192,8 @@ export const answerIssueAskReq = (
 ): Promise<Issue> =>
   req<Issue>(`/api/issues/${enc(idOrCode)}/answer`, { method: "POST", body: input });
 
-export async function submitIssueAnswersReq(req: IssueRequestFn, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
-  const data = await req<{ results?: IssueAnswerResult[] }>("/api/issues/answers", { method: "POST", body: { items } });
+/** `submissionId` names this submission: every copy of it gets the first one's result. */
+export async function submitIssueAnswersReq(req: IssueRequestFn, submissionId: string, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
+  const data = await req<{ results?: IssueAnswerResult[] }>("/api/issues/answers", { method: "POST", body: { submissionId, items } });
   return asArr<IssueAnswerResult>(data?.results);
 }

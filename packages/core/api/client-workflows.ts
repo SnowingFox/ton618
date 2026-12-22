@@ -410,8 +410,8 @@ export const workflowClientMethods = {
     return answerIssueAskReq(this.request.bind(this), idOrCode, input);
   },
 
-  submitIssueAnswers(this: Ton618ApiTransport, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
-    return submitIssueAnswersReq(this.request.bind(this), items);
+  submitIssueAnswers(this: Ton618ApiTransport, submissionId: string, items: readonly IssueAnswerItem[]): Promise<IssueAnswerResult[]> {
+    return submitIssueAnswersReq(this.request.bind(this), submissionId, items);
   },
 
   async listProjectGitHubIssues(

@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 import { Ton618ApiError } from "../api/client-transport";
 import { useApi } from "../platform/context";
+import { newId } from "../platform/new-id";
 import type {
   AnswerIssueAskInput,
   AskIssueInput,
@@ -62,20 +64,26 @@ const LOST_REPLY_RETRY_MS = 800;
 export function useSubmitIssueAnswers() {
   const api = useApi();
   const queryClient = useQueryClient();
+  /** The last submission without a reply: sending the same answers again is still that one. */
+  const unanswered = useRef<{ id: string; answers: string } | null>(null);
   return useWorkspaceMutation<IssueAnswerResult[], Error, readonly IssueAnswerItem[]>({
     mutationFn: async (items, assertCurrent) => {
+      const answers = JSON.stringify(items);
+      const submissionId = unanswered.current?.answers === answers ? unanswered.current.id : newId();
+      unanswered.current = { id: submissionId, answers };
       try {
-        return await api.submitIssueAnswers(items);
+        return await api.submitIssueAnswers(submissionId, items);
       } catch (error) {
         if (error instanceof Ton618ApiError && error.status < 500) throw error;
-        // The reply got lost, maybe after the answers were stored. The same submission is safe to
-        // repeat: the server says "sent" for what already counts.
+        // The reply got lost, maybe while the server still works on it. The same submission is safe
+        // to repeat: it gets the first one's result.
         await new Promise((resolve) => setTimeout(resolve, LOST_REPLY_RETRY_MS));
         assertCurrent();
-        return api.submitIssueAnswers(items);
+        return api.submitIssueAnswers(submissionId, items);
       }
     },
     onSuccess: (results) => {
+      unanswered.current = null;
       for (const { issue } of results) if (issue) syncIssueInCaches(queryClient, issue);
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
     },
