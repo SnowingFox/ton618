@@ -14,6 +14,10 @@ import (
 // which one is missing; CheckRepoAccess tells what can be known.
 var ErrRepoUnreachable = errors.New("your GitHub account and the ton618 GitHub App don't both reach this repository")
 
+// ErrTokenRefused: GitHub refused a repository token and the new one too, or a question made as many as
+// it may (Person.AtMost). It is an ErrRepoUnreachable.
+var ErrTokenRefused = fmt.Errorf("%w: GitHub refused a new token too", ErrRepoUnreachable)
+
 type scopedTokenKey struct {
 	userID, repo string
 	write        bool
@@ -64,6 +68,9 @@ func (x *Person) scopedKey() scopedTokenKey {
 // narrow asks GitHub for a token for x's repository only.
 func (x *Person) narrow(ctx context.Context) (Token, error) {
 	p := x.p
+	if x.left != nil && x.left.Load() <= 0 {
+		return Token{}, ErrTokenRefused
+	}
 	owner, name, err := SplitRepo(x.repo)
 	if err != nil {
 		return Token{}, err
@@ -111,6 +118,9 @@ func (x *Person) narrow(ctx context.Context) (Token, error) {
 		t := Token{Value: resp.Token, ExpiresAt: parent.ExpiresAt}
 		if resp.ExpiresAt != nil {
 			t.ExpiresAt = resp.ExpiresAt.UTC()
+		}
+		if x.left != nil {
+			x.left.Add(-1)
 		}
 		p.keepScopedToken(x.scopedKey(), scopedToken{parent: parent.Value, token: t})
 		return t, nil

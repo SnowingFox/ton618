@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 )
 
 // ErrAccountChanged: the person connected another GitHub account while something was being done with
@@ -28,6 +29,8 @@ type Person struct {
 	account             GitHubUser
 	repo                string // "owner/name" ("" = everything the account reaches)
 	write               bool
+
+	left *atomic.Int32 // how many new repository tokens it may still make (nil = no limit)
 
 	anonymous bool   // nobody: a public repository
 	signingIn string // the token of a sign-in that isn't stored yet
@@ -55,6 +58,15 @@ func (p *Platform) Public(ownerRepo string) *Person {
 func (x *Person) Only(ownerRepo string, write bool) *Person {
 	c := *x
 	c.repo, c.write = ownerRepo, write
+	return &c
+}
+
+// AtMost is the person for one question about their access: together, everything asked through it
+// makes at most n new tokens for a repository, whatever GitHub answers.
+func (x *Person) AtMost(n int32) *Person {
+	c := *x
+	c.left = &atomic.Int32{}
+	c.left.Store(n)
 	return &c
 }
 
@@ -140,27 +152,37 @@ func (x *Person) Ready(ctx context.Context) error {
 }
 
 // Credential is the token for git, the only one that leaves this type: git can't renew it, so GitHub
-// is asked first whether it still accepts it and whether it reaches the repository. refused is a token
-// git was refused with ("" = none): it isn't given out again.
+// is asked first whether it accepts it for the repository. A token it refuses (401, 403 or 404) is
+// replaced once, and the new one is asked about too. A second refusal is ErrTokenRefused, and nothing
+// is given out. refused is a token git was refused with ("" = none): that was the first refusal.
 func (x *Person) Credential(ctx context.Context, refused string) (Token, error) {
 	path, err := repoPath(x.repo)
 	if err != nil {
 		return Token{}, err
 	}
-	if refused != "" {
-		x.p.forgetScopedToken(refused)
+	t, err := x.token(ctx, refused)
+	if err != nil {
+		return Token{}, err
 	}
-	t, err := x.sendWith(ctx, http.MethodGet, path, nil, nil)
-	switch {
-	case IsStatus(err, http.StatusForbidden, http.StatusNotFound):
-		// The token doesn't reach the repository any more. A new one says whether the person does.
+	replaced := refused != ""
+	for {
+		err = x.ask(ctx, t, http.MethodGet, path, nil, nil)
+		if !IsStatus(err, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound) {
+			break
+		}
+		if replaced {
+			x.p.forgetScopedToken(t.Value)
+			return Token{}, ErrTokenRefused
+		}
 		if t, err = x.token(ctx, t.Value); err != nil {
 			return Token{}, err
 		}
-	case t.Value == "":
-		return Token{}, err
+		replaced = true
 	}
-	// Any other failure says nothing about the token: git asks GitHub next.
+	if err != nil && replaced {
+		return Token{}, err // a new token is given out only when GitHub accepted it
+	}
+	// Otherwise a GitHub that can't be asked says nothing about the token: git asks it next.
 	if account, err := x.p.connectedAccount(ctx, x.userID); err != nil {
 		return Token{}, err
 	} else if account.ID != x.account.ID {

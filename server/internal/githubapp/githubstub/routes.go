@@ -373,6 +373,10 @@ func (g *GitHub) scopedToken(w http.ResponseWriter, r *http.Request) {
 		full = append(full, name)
 	}
 	v := "ghu_" + random()
+	if g.narrowed == nil {
+		g.narrowed = map[string]bool{}
+	}
+	g.narrowed[v] = true
 	g.addLocked(v, &token{login: parent.login, parent: in.AccessToken, repos: repoSet(full), perms: in.Permissions, expires: parent.expires})
 	reply(w, http.StatusOK, map[string]any{"token": v, "expires_at": parent.expires.UTC().Format(time.RFC3339)})
 }

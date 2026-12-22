@@ -86,6 +86,7 @@ type GitHub struct {
 	pulls     []Pull
 	calls     []string
 	answers   map[string]fixedAnswer
+	narrowed  map[string]bool // every token narrowed to repositories
 	scoped    []map[string]any
 	refreshes int
 
@@ -343,6 +344,13 @@ func (g *GitHub) Owner(value string) string {
 	default:
 		return t.login
 	}
+}
+
+// Scoped reports whether value is a token narrowed to repositories, also after GitHub ended it.
+func (g *GitHub) Scoped(value string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.narrowed[value]
 }
 
 // Calls lists every request as "METHOD /path".

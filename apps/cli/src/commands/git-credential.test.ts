@@ -105,6 +105,7 @@ describe('ton git-credential', () => {
       ['github_not_connected', 409, 'has to connect GitHub: Settings → Account → Integrations → GitHub'],
       ['github_app_missing', 409, "can't use this repository"],
       ['git_account_changed', 409, 'just connected another GitHub account; try again'],
+      ['git_token_refused', 502, 'or reconnect it: Settings → Account → Integrations → GitHub'],
       ['git_person_left', 409, 'is no longer in this workspace'],
       ['git_repo_unavailable', 409, "has no access to this repository, or it doesn't exist"],
       ['git_host_auth_missing', 409, 'Settings → Account → Integrations → GitLab'],

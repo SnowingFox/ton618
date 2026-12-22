@@ -109,8 +109,9 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 	return a, err
 }
 
-// errNoGitHubToken: GitHub shows the person the repository but gives no token for it.
-var errNoGitHubToken = errors.New("github gave no token for a repository the person can reach")
+// errNoGitHubToken: GitHub contradicts itself. It shows the person the repository, and makes no token
+// for it or refuses the ones it made.
+var errNoGitHubToken = errors.New("github gave no working token for a repository the person can reach")
 
 // gitAccessTimeout bounds one question about a person's access, so that a Git host that doesn't
 // answer never holds up a turn, or the git of an agent that waits for a credential.
@@ -124,7 +125,7 @@ func gitHostProblem(host string, err error) string {
 	case githubapp.IsLimited(err):
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
-		return host + " gave no token for it, although the account has access. Try again in a few minutes"
+		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
 	}
 	return host + " didn't answer. Try again"
 }
@@ -156,36 +157,43 @@ func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitA
 	if in.AccountID != 0 && in.AccountID != out.AccountID {
 		return out, githubapp.ErrAccountChanged
 	}
-	for try := 1; ; try++ {
-		x := who.Only(repo, in.Write)
-		tok, err := x.Credential(ctx, in.Refused)
-		if err == nil {
-			out.State, out.GitHub = gitAccessOK, x
-			if !in.API {
-				out.Username, out.Token, out.ExpiresAt = "x-access-token", tok.Value, tok.ExpiresAt
-			}
-			return out, nil
-		}
-		if !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrRepoUnreachable) {
-			return out, err
-		}
-		why, err := who.CheckAccess(ctx, repo)
-		if err != nil {
-			return out, err
+	// One question makes at most two new tokens, all its steps together: one, and one replacement.
+	ask, write := who.AtMost(maxNewTokens), in.Write
+	tok, err := ask.Only(repo, write).Credential(ctx, in.Refused)
+	if noToken(err) {
+		why, werr := ask.CheckAccess(ctx, repo)
+		if werr != nil {
+			return out, werr
 		}
 		if why.State != githubapp.AccessOK {
 			return s.withoutGitHubToken(out, why), nil
 		}
-		// They reach it, and yet there was no token. That can pass: access just appeared, or GitHub
-		// ended their own token in between and it was renewed.
-		switch {
-		case in.Write && (!why.CanPush || try > 1):
-			// They may read only: git gets the read token, and GitHub refuses the push.
-			in.Write, try = false, 0
-		case try > 1:
+		if errors.Is(err, githubapp.ErrTokenRefused) {
+			return out, errNoGitHubToken
+		}
+		// They reach it, and GitHub made no token. Once more, only to read: they or the App may not
+		// write there, and then git can still fetch while GitHub refuses the push.
+		write = false
+		if tok, err = ask.Only(repo, write).Credential(ctx, ""); noToken(err) {
 			return out, errNoGitHubToken
 		}
 	}
+	if err != nil {
+		return out, err
+	}
+	out.State, out.GitHub = gitAccessOK, who.Only(repo, write)
+	if !in.API {
+		out.Username, out.Token, out.ExpiresAt = "x-access-token", tok.Value, tok.ExpiresAt
+	}
+	return out, nil
+}
+
+// maxNewTokens is how many repository tokens one question about a person's access may make.
+const maxNewTokens = 2
+
+// noToken: GitHub gave the person no token it accepts. CheckAccess tells why.
+func noToken(err error) bool {
+	return errors.Is(err, githubapp.ErrReauthorize) || errors.Is(err, githubapp.ErrRepoUnreachable)
 }
 
 // withoutGitHubToken is the answer when there is no token for the repository. The state names are

@@ -57,6 +57,7 @@ const REASONS: Record<string, string> = {
   forbidden: 'only agent turns get Git credentials',
   not_found: 'thread not found',
   git_account_changed: 'the person this turn works for just connected another GitHub account; try again',
+  git_token_refused: `GitHub gave no working token, although the connected account has access; try again in a few minutes, or reconnect it: ${ACCOUNT_PAGE} → GitHub`,
   git_host_limited: 'the Git host is limiting requests right now; wait a few minutes and try again',
   github_error: "the Git host didn't answer; try again",
   no_turn_token: 'this shell has no agent turn token (credentials are issued only inside an agent turn)',
