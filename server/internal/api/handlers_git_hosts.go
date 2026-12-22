@@ -263,7 +263,7 @@ func (s *Server) handleSaveGitHostToken(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		vctx, cancel := context.WithTimeout(r.Context(), gitURLProbeTimeout)
-		verr := s.verifyGenericGitTokenAgainstRepo(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
+		verr := s.askRepository(vctx, ref, githost.GitUsernameFor(githost.TokenKind(tokenKind), gitUser), token)
 		cancel()
 		release()
 		if verr != nil {

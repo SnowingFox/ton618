@@ -72,7 +72,7 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		// A path on that computer, or an address no person's account applies to.
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: person, RepoURL: in.Project.RepoURL, Shared: !own})
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Shared: !own})
 	if err != nil {
 		return turn.GitAccess{OwnComputer: own}, err
 	}
@@ -103,9 +103,16 @@ func (s *Server) cloneAsPerson(ctx context.Context, exec target.ExecutionTarget,
 		Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
 }
 
-// threadGitPerson is whose Git access a thread's work uses now: its live turn's person, else its
-// last turn's (a cloud thread's branch is pushed right after the turn ended).
+// threadGitPerson is whose Git access a thread's work uses now, "" once they left the workspace.
 func (s *Server) threadGitPerson(ctx context.Context, th protocol.Thread) string {
+	return s.gitPersonIn(ctx, th.WorkspaceID, s.threadGitOwner(ctx, th))
+}
+
+// threadGitOwner is the person a thread's work belongs to, also after they left: its live turn's,
+// else its last turn's (a cloud thread's branch is pushed right after the turn ended). It only goes
+// to gitAccessFor, which decides about them and says so when they left. Anything else that uses a
+// person's account needs threadGitPerson.
+func (s *Server) threadGitOwner(ctx context.Context, th protocol.Thread) string {
 	turnID := ""
 	if s.coordinator != nil {
 		turnID = s.coordinator.ActiveTurnID(th.ID)
@@ -113,10 +120,10 @@ func (s *Server) threadGitPerson(ctx context.Context, th protocol.Thread) string
 	if turnID == "" || turnID == "launching" {
 		turnID = th.LastTurnID
 	}
-	return s.turnGitPerson(ctx, th, turnID)
+	return s.turnGitOwner(ctx, th, turnID)
 }
 
-func (s *Server) turnGitPerson(ctx context.Context, th protocol.Thread, turnID string) string {
+func (s *Server) turnGitOwner(ctx context.Context, th protocol.Thread, turnID string) string {
 	rec := protocol.TurnRecord{}
 	if turnID != "" {
 		got, err := s.db.GetTurn(ctx, turnID)
@@ -125,7 +132,7 @@ func (s *Server) turnGitPerson(ctx context.Context, th protocol.Thread, turnID s
 		}
 		rec = got
 	}
-	return s.gitPersonIn(ctx, th.WorkspaceID, turn.GitPerson(ctx, s.db, th, rec.UserID, rec.Source))
+	return turn.GitPerson(ctx, s.db, th, rec.UserID, rec.Source)
 }
 
 // safeGitHostAuditError reduces a credential error to a fixed, non-secret audit code.
@@ -194,7 +201,7 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 			return none, err
 		}
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.threadGitPerson(ctx, th), RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.threadGitOwner(ctx, th), RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
 	if err != nil {
 		audit("error", map[string]any{"error": safeGitHostAuditError(err)})
 		return none, fmt.Errorf("%s didn't answer; try again", host)

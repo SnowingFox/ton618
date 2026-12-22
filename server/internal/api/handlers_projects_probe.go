@@ -282,9 +282,9 @@ func (s *Server) doSmartHTTPInfoRefs(
 	return client.Do(httpReq)
 }
 
-// verifyGenericGitTokenAgainstRepo validates a candidate generic HTTPS Git token against a target
-// repository's Smart HTTP info/refs endpoint BEFORE overwriting any saved token row (M3).
-func (s *Server) verifyGenericGitTokenAgainstRepo(ctx context.Context, ref githost.RepoRef, username, secret string) error {
+// askRepository asks a host for a repository the way git does (Smart HTTP info/refs), with an HTTPS
+// login or without one ("" = as anybody). A *githost.APIError is the host's answer when it refuses.
+func (s *Server) askRepository(ctx context.Context, ref githost.RepoRef, username, secret string) error {
 	reg := s.gitHostRegistry()
 	if !reg.Policy().AllowsProbePort(ref.Host) {
 		return fmt.Errorf("%w: non-standard port refused", githost.ErrBlockedHost)

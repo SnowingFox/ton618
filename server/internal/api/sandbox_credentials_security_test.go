@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -355,6 +356,10 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.srv.db.SetSecretSealer(box)
+	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { gitRefsAnswer(w) }))
+	defer gl.Close()
+	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
+		GitLabBaseURLOverride: func(string) string { return gl.URL }}))
 	if _, err := f.store.SaveUserGitHostToken(ctx, db.GitHostTokenRow{
 		UserID: f.creator.ID, Host: "gitlab.example.org", HostKind: string(githost.HostGitLab),
 		TokenKind: "pat", AccountLogin: "project_55_bot_abc", AccessToken: "glpat-project-scoped-1234",

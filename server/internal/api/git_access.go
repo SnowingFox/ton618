@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/netguard"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -40,7 +42,7 @@ const (
 // gitAccessRequest asks for one person's access to one repository.
 type gitAccessRequest struct {
 	WorkspaceID string
-	PersonID    string // the ton618 user; "" = nobody (a server without sign-in: its owner)
+	PersonID    string // the ton618 user, as recorded: whether they are still a member is decided here. "" = nobody (a server without sign-in: its owner)
 	RepoURL     string
 	Write       bool
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
@@ -97,7 +99,7 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
 	if s.github == nil || s.db == nil || !s.github.Configured(ctx) {
 		out.State = gitAccessNotConfigured
-		if s.publicOnHost(ctx, s.gitHostRegistry(), out.Ref) {
+		if s.publicOnHost(ctx, out.Ref) {
 			out.State = gitAccessPublic
 		}
 		return out, nil
@@ -138,14 +140,27 @@ func (s *Server) gitHostAccess(ctx context.Context, in gitAccessRequest, out git
 		out.Ref = ref
 		var cred githost.GitCredential
 		if cred, err = prov.GitCredentials(ctx, ref, auth); err == nil {
-			out.State, out.Username, out.Token = gitAccessOK, cred.Username, cred.Secret
-			if cred.ExpiresAt != nil {
-				out.ExpiresAt = *cred.ExpiresAt
+			// A saved token says nothing about this repository. On the person's own computer git
+			// finds out by itself, and may have another login for it.
+			if in.Shared {
+				out.State, err = s.askGitHost(ctx, ref, cred)
+			} else {
+				out.State = gitAccessOK
 			}
-			return out, nil
+			if err != nil {
+				return out, err
+			}
+			if out.State == gitAccessOK {
+				out.Username, out.Token = cred.Username, cred.Secret
+				if cred.ExpiresAt != nil {
+					out.ExpiresAt = *cred.ExpiresAt
+				}
+				return out, nil
+			}
 		}
 	}
 	switch {
+	case err == nil: // the host refused the token for this repository
 	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
 		out.State = gitAccessNotForShared
 	case errors.Is(err, githost.ErrAuthRequired), errors.Is(err, githost.ErrHostUnsupported):
@@ -156,10 +171,30 @@ func (s *Server) gitHostAccess(ctx context.Context, in gitAccessRequest, out git
 	default:
 		return out, err
 	}
-	if s.publicOnHost(ctx, reg, out.Ref) {
+	if s.publicOnHost(ctx, out.Ref) {
 		out.State = gitAccessPublic
 	}
 	return out, nil
+}
+
+// askGitHost asks a host for the repository with the person's token, the way git does: that also
+// works for a token without API access. A host this server may not reach or can't find (a private
+// network) is left to git on the computer that can. An error means the host didn't answer.
+func (s *Server) askGitHost(ctx context.Context, ref githost.RepoRef, cred githost.GitCredential) (gitAccessState, error) {
+	err := s.askRepository(ctx, ref, cred.Username, cred.Secret)
+	var refused *githost.APIError
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, githost.ErrBlockedRedirect):
+		return gitAccessNone, nil // another host answers for this address, and the token isn't for that one
+	case err == nil, errors.Is(err, githost.ErrBlockedHost), errors.Is(err, netguard.ErrBlockedAddress), errors.As(err, &dns) && dns.IsNotFound:
+		return gitAccessOK, nil
+	case errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized:
+		return gitAccessReconnect, nil
+	case errors.As(err, &refused) && (refused.StatusCode == http.StatusForbidden || refused.StatusCode == http.StatusNotFound):
+		return gitAccessNone, nil
+	}
+	return "", err
 }
 
 func (s *Server) savedTokenExpired(ctx context.Context, personID, host string) bool {
@@ -170,17 +205,9 @@ func (s *Server) savedTokenExpired(ctx context.Context, personID, host string) b
 	return err == nil && row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt)
 }
 
-// publicOnHost asks a non-GitHub host, without credentials, whether it lets anyone read ref.
-func (s *Server) publicOnHost(ctx context.Context, reg *githost.Registry, ref githost.RepoRef) bool {
-	if !reg.Policy().AllowsProbePort(ref.Host) {
-		return false
-	}
-	resp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, "", "")
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
+// publicOnHost asks a host, without credentials, whether it lets anyone read ref.
+func (s *Server) publicOnHost(ctx context.Context, ref githost.RepoRef) bool {
+	return s.askRepository(ctx, ref, "", "") == nil
 }
 
 // gitPersonName is how messages name someone: their name, else the part of their email before @.
@@ -217,6 +244,9 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 		connect = protocol.CheckoutFixConnectGitLab
 	}
 	account := person + "'s GitHub account"
+	if a.Ref.HostKind != githost.HostGitHub {
+		account = person + "'s account on " + host
+	}
 	if a.Login != "" {
 		account += " (@" + a.Login + ")"
 	}
@@ -228,6 +258,9 @@ func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix s
 	case gitAccessNotConnected:
 		return fmt.Sprintf("%s has to connect %s to use %s: %s", person, host, repo, page), connect
 	case gitAccessReconnect:
+		if a.Ref.HostKind != githost.HostGitHub {
+			return fmt.Sprintf("%s's %s token expired or isn't accepted any more. Replace it to use %s: %s", person, host, repo, page), connect
+		}
 		return fmt.Sprintf("%s's %s connection expired. Reconnect it to use %s: %s", person, host, repo, page), connect
 	case gitAccessAppMissing:
 		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App isn't installed on %s%s", account, repo, owner, either), protocol.CheckoutFixInstallApp

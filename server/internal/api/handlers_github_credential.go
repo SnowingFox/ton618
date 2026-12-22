@@ -117,7 +117,7 @@ func (s *Server) handleGitCredential(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusTooManyRequests, "rate_limited", "too many credential requests from this turn; wait a minute", repo)
 		return
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.turnGitPerson(ctx, th, turnID), RepoURL: proj.RepoURL, Write: write, Shared: true})
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: th.WorkspaceID, PersonID: s.turnGitOwner(ctx, th, turnID), RepoURL: proj.RepoURL, Write: write, Shared: true})
 	if err != nil {
 		deny(http.StatusBadGateway, "github_error", own.Host+" didn't answer; try again", repo)
 		return
@@ -150,6 +150,12 @@ func gitAccessErrorCode(a gitAccess) string {
 		return "git_host_auth_missing"
 	case gitAccessNotForShared:
 		return "sandbox_token_disallowed"
+	case gitAccessPersonLeft:
+		return "git_person_left"
+	case gitAccessNone:
+		if a.Ref.HostKind != githost.HostGitHub {
+			return "git_repo_unavailable"
+		}
 	}
 	if a.Ref.HostKind == githost.HostGitHub {
 		return "github_app_missing"

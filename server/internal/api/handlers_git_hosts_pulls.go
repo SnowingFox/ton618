@@ -93,6 +93,9 @@ func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request)
 	if in.Head == "" && thread != nil {
 		in.Head = thread.Branch
 	}
+	if s.refuseForLeaver(w, r, uid, repoURL) {
+		return
+	}
 	authCtx := githost.AuthContext{
 		WorkspaceID:  ws,
 		ActingUserID: uid,
@@ -148,6 +151,9 @@ func (s *Server) handleMergeGitHostPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl is required")
 		return
 	}
+	if s.refuseForLeaver(w, r, uid, repoURL) {
+		return
+	}
 	authCtx := githost.AuthContext{
 		WorkspaceID:  ws,
 		ActingUserID: uid,
@@ -191,6 +197,9 @@ func (s *Server) handleUpdateGitHostPull(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "validation_error", "repoUrl is required")
 		return
 	}
+	if s.refuseForLeaver(w, r, uid, repoURL) {
+		return
+	}
 	authCtx := githost.AuthContext{
 		WorkspaceID:  ws,
 		ActingUserID: uid,
@@ -208,6 +217,19 @@ func (s *Server) handleUpdateGitHostPull(w http.ResponseWriter, r *http.Request)
 	}
 	s.forgetHostPRCache(ws, ref)
 	writeJSON(w, http.StatusOK, map[string]any{"pullRequest": cr, "repo": ref.RepoPath, "host": ref.Host})
+}
+
+// refuseForLeaver answers a write for a thread whose person (uid "" by now) left the workspace.
+func (s *Server) refuseForLeaver(w http.ResponseWriter, r *http.Request, uid, repoURL string) bool {
+	owner := s.requestGitOwner(r)
+	if uid != "" || owner == "" {
+		return false
+	}
+	a := gitAccess{State: gitAccessPersonLeft, PersonID: owner}
+	a.Ref, _ = githost.ParseURL(repoURL)
+	msg, _ := s.gitAccessHelp(r.Context(), a)
+	writeError(w, http.StatusConflict, gitAccessErrorCode(a), msg)
+	return true
 }
 
 func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {

@@ -48,6 +48,8 @@ const REASONS: Record<string, string> = {
   github_app_missing: `the connected GitHub account can't use this repository: ${ACCOUNT_PAGE} → GitHub shows why`,
   git_host_auth_missing: `the person this turn works for has to connect their account on this Git host: ${ACCOUNT_PAGE} → GitLab`,
   sandbox_token_disallowed: `their token for this Git host may only be used on their own computer; they can allow more: ${ACCOUNT_PAGE} → GitLab`,
+  git_person_left: 'the person this turn works for is no longer in this workspace',
+  git_repo_unavailable: "the connected account has no access to this repository, or it doesn't exist",
   rate_limited: 'too many credential requests from this turn; wait a minute',
   forbidden: 'only agent turns get Git credentials',
   not_found: 'thread not found',

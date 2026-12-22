@@ -82,6 +82,8 @@ describe('ton git-credential', () => {
       ['rate_limited', 429, 'too many credential requests'],
       ['github_not_connected', 409, 'has to connect GitHub: Settings → Account → Integrations → GitHub'],
       ['github_app_missing', 409, "can't use this repository"],
+      ['git_person_left', 409, 'is no longer in this workspace'],
+      ['git_repo_unavailable', 409, "has no access to this repository, or it doesn't exist"],
       ['git_host_auth_missing', 409, 'Settings → Account → Integrations → GitLab'],
       ['sandbox_token_disallowed', 409, 'only be used on their own computer'],
       ['', 500, 'the server refused the request'],

@@ -62,6 +62,14 @@ func (s *Server) requestGitPerson(r *http.Request) string {
 	return s.callerUserID(r)
 }
 
+// requestGitOwner is requestGitPerson also after they left the workspace: only for gitAccessFor.
+func (s *Server) requestGitOwner(r *http.Request) string {
+	if th, ok := s.actingThread(r); ok {
+		return s.threadGitOwner(r.Context(), th)
+	}
+	return s.callerUserID(r)
+}
+
 // withGitPerson is the request's context, carrying whose Git access work it starts uses.
 func (s *Server) withGitPerson(r *http.Request) context.Context {
 	return gitperson.With(r.Context(), s.requestGitPerson(r))
@@ -286,7 +294,7 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	ws, uid, thread, err := s.prActor(r, in.ThreadID)
+	ws, _, thread, err := s.prActor(r, in.ThreadID)
 	if err != nil {
 		s.writeAppError(w, err)
 		return
@@ -299,7 +307,7 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 	if in.Head == "" && thread != nil {
 		in.Head = thread.Branch
 	}
-	token, login, access, err := s.prWriteToken(r.Context(), ws, uid, repo)
+	token, login, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
 		s.writePRAccessError(w, r, access, err)
 		return
@@ -330,7 +338,7 @@ func (s *Server) handleMergeGitHubPull(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	ws, uid, thread, err := s.prActor(r, in.ThreadID)
+	ws, _, thread, err := s.prActor(r, in.ThreadID)
 	if err != nil {
 		s.writeAppError(w, err)
 		return
@@ -340,7 +348,7 @@ func (s *Server) handleMergeGitHubPull(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, login, access, err := s.prWriteToken(r.Context(), ws, uid, repo)
+	token, login, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
 		s.writePRAccessError(w, r, access, err)
 		return
@@ -371,7 +379,7 @@ func (s *Server) handleUpdateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "base is required")
 		return
 	}
-	ws, uid, thread, err := s.prActor(r, in.ThreadID)
+	ws, _, thread, err := s.prActor(r, in.ThreadID)
 	if err != nil {
 		s.writeAppError(w, err)
 		return
@@ -381,7 +389,7 @@ func (s *Server) handleUpdateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "validation_error", "repo (owner/name) is required")
 		return
 	}
-	token, _, access, err := s.prWriteToken(r.Context(), ws, uid, repo)
+	token, _, access, err := s.prWriteToken(r.Context(), ws, s.requestGitOwner(r), repo)
 	if err != nil {
 		s.writePRAccessError(w, r, access, err)
 		return

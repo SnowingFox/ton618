@@ -51,6 +51,10 @@ func TestGitHostAbstractionEndToEnd(t *testing.T) {
 	const hostileCanaryTok = "canary-secret-echo-777777"
 
 	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, pass, ok := r.BasicAuth(); ok && r.URL.Path == "/team/sub/service.git/info/refs" && (pass == aliceAccountTok || pass == aliceProjectTok) {
+			gitRefsAnswer(w)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		tok := r.Header.Get("PRIVATE-TOKEN")
 		if tok == "" {

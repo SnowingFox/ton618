@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -185,10 +186,16 @@ func gitLabStub(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case strings.Contains(r.URL.Path, "team/open"), tok == adaGitLabToken:
-		w.WriteHeader(http.StatusOK)
+		gitRefsAnswer(w)
 	default:
 		w.WriteHeader(http.StatusUnauthorized)
 	}
+}
+
+// gitRefsAnswer is a Git host's answer for a repository the caller may read.
+func gitRefsAnswer(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+	_, _ = io.WriteString(w, smartInfoRefsWithHead("main"))
 }
 
 // noAppToken fails the test when an App installation token was minted at any point.
