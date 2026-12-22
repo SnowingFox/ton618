@@ -427,7 +427,7 @@ type stubTarget struct {
 
 func (t *stubTarget) Kind() string                                                    { return "local" }
 func (t *stubTarget) CheckHealth(context.Context) target.HealthStatus                 { return target.HealthStatus{Healthy: true} }
-func (t *stubTarget) ExecOnce(context.Context, target.ExecRequest) (*target.ExecResult, error) { return &target.ExecResult{}, nil }
+func (t *stubTarget) ExecOnce(_ context.Context, req target.ExecRequest) (*target.ExecResult, error) { return stubExec(req), nil }
 func (t *stubTarget) ExecStream(context.Context, target.ExecRequest) (*target.StreamProcess, error) { return nil, errors.New("unused") }
 func (t *stubTarget) ProbeHarnesses(context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo { return nil }
 func (t *stubTarget) ListFiles(context.Context, string, string, int) ([]string, error) { return nil, nil }
@@ -1503,6 +1503,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	}
 	// Crew thread (non-captain) in a worktree: same env, captain id points at its captain,
 	// and a short workspace brief instead of the captain brief.
+	store.projects["proj-1"] = protocol.Project{ID: "proj-1", WorkspaceID: "default", Name: "repo", TargetID: "ssh-devbox", Cwd: "/home/dev/repo"}
 	store.threads["crew-7"] = protocol.Thread{
 		ID:           "crew-7",
 		WorkspaceID:  "default",
@@ -1731,7 +1732,5 @@ func TestCoordinatorIgnoresProjectCwdFromAnotherTarget(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if captured.Cwd != "/workspace" {
-		t.Fatalf("cross-target thread cwd = %q, want the target default /workspace", captured.Cwd)
-	}
+	wantProjectNotHere(t, store, "thr-cross", captured.ThreadID != "")
 }

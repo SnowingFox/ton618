@@ -57,7 +57,7 @@ function CheckoutFailedLine({
 }: {
   message?: string;
   setupView?: SetupEnvironmentView | null;
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
 }): React.JSX.Element {
   if (setupView?.phase === "error") {
     return <SetupEnvironmentLine view={setupView} thread={setupThread} />;
@@ -88,7 +88,7 @@ export function TurnErrorBlock({
   isCloud: boolean;
   setupFailedLive: boolean;
   setupView?: SetupEnvironmentView | null;
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
 }): React.JSX.Element | null {
   if (code === "checkout_failed") {
     return setupFailedLive ? null : (
@@ -136,7 +136,7 @@ export function TurnFailedFallback({
   isCloud: boolean;
   setupFailedLive: boolean;
   setupView?: SetupEnvironmentView | null;
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
 }): React.JSX.Element | null {
   if (
     turn.errorCode === "checkout_failed" ||

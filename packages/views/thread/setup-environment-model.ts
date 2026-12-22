@@ -103,6 +103,7 @@ const FIX_LABELS: Record<CheckoutFix, string> = {
   connect_github: "Connect GitHub",
   add_repo_access: "Add repository access",
   use_cloud: "Continue in cloud",
+  add_machine: "Add a machine",
 };
 
 function clampPercent(value: unknown): number | undefined {

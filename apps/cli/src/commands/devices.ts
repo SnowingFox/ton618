@@ -5,6 +5,7 @@ import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { isMissingEndpointError, withApiHints } from '../cli/api-errors';
 import { optString } from '../cli/args';
+import { approveDevicePairing } from './device-approval';
 import { confirmDestructive } from '../cli/confirm';
 import { isFullId, matchByPrefix, resolveDeviceNodeId } from '../cli/resolve';
 import { SilentError } from '../errors';
@@ -493,7 +494,7 @@ export const runDevicesCommand = async (
           }
           const pairing = await resolvePairing(client, ref);
           const name = optString(options.name) ?? (pairing.requestedName || pairing.hostname || '');
-          const approved = await client.approvePairing(pairing.id, {
+          const approved = await approveDevicePairing(runtime, options, client, pairing.id, {
             name,
             access: options.shared === true ? 'shared' : 'personal',
           });
@@ -501,12 +502,11 @@ export const runDevicesCommand = async (
             writeJson(runtime, approved ?? { ok: true, pairingId: pairing.id, action: 'approve' });
             return 0;
           }
-          const nodeId = approved?.device?.nodeId;
           const host = pairing.hostname || approved?.device?.hostname || 'the device';
           const shownName = name || approved?.device?.name || host;
           writeLine(
             runtime,
-            `Approved ${host} (code ${pairing.code}) as "${shownName}"${nodeId ? ` node ${nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
+            `Approved ${host} (code ${pairing.code}) as "${shownName}"${approved?.device?.nodeId ? ` node ${approved.device.nodeId}` : ''}, ${options.shared === true ? 'shared with the workspace' : 'personal'}. The device finishes pairing on its next poll.`
           );
           return 0;
         }
@@ -671,7 +671,7 @@ const deviceOptions = (command: ReturnType<CAC['command']>) =>
     .option('--passphrase <passphrase>', 'Passphrase of an encrypted key, used once (add-ssh, ssh-key)')
     .option('--cwd <path>', 'Default folder on the SSH host (add-ssh)')
     .option('--pool', 'Retired (pool hosts ran the docker machines); use --shared')
-    .option('-y, --yes', 'Skip delete/revoke and host key confirmation (required with --ai)');
+    .option('-y, --yes', 'Skip delete/revoke, host key and earlier device confirmation (required with --ai)');
 
 /**
  * `ton devices` (alias `device`) is the primary noun for everything on the web Devices page:

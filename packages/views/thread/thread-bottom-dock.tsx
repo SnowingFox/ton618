@@ -19,6 +19,7 @@ import type {
   QuestionBlock,
   QueuedMessage,
   Thread,
+  ThreadFolder,
   TurnAttachment,
   TurnRecord,
 } from "@ton618/core";
@@ -64,6 +65,9 @@ export interface ThreadBottomDockProps {
   readOnly: boolean;
   ownerName: string | undefined;
   effectiveCwd: string | undefined;
+  /** The composer's folder: null while the server hasn't named the project's (TON-367). */
+  composerCwd: string | null | undefined;
+  folder: ThreadFolder;
   onCloud: boolean;
   isStreaming: boolean;
   isSubmitting: boolean;
@@ -150,6 +154,8 @@ export function ThreadBottomDock({
   readOnly,
   ownerName,
   effectiveCwd,
+  composerCwd,
+  folder,
   onCloud,
   isStreaming,
   isSubmitting,
@@ -405,7 +411,7 @@ export function ThreadBottomDock({
           <ApprovalTray
             threadId={threadId ?? ""}
             targetId={thread?.targetId}
-            cwd={effectiveCwd || thread?.cwd}
+            cwd={effectiveCwd}
             approvals={pendingApprovals}
             minimized={approvalMinimized}
             onMinimizedChange={(min) =>
@@ -493,7 +499,7 @@ export function ThreadBottomDock({
             isSubmitting={isSubmitting}
             placeholder={composerPlaceholder}
             target={target}
-            cwd={effectiveCwd}
+            cwd={composerCwd}
             harness={harness}
             onHarnessChange={onHarnessChange}
             modelKey={modelKey}
@@ -518,6 +524,7 @@ export function ThreadBottomDock({
           threadId={threadId}
           target={target}
           thread={thread}
+          folder={folder}
           isCaptain={showFooterUsage}
           project={project}
           branch={branch}

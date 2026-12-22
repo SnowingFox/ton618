@@ -117,7 +117,7 @@ export interface TranscriptListProps {
    */
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   /**
    * A quiet last line about the thread's cloud sandbox once it is idle ("Sandbox paused ·
    * resumes on next message", TON-204). Shown only while no turn runs.

@@ -227,11 +227,19 @@ func TestMachineCrewTurnBranchesAWorktreeOffTheProjectCheckout(t *testing.T) {
 	}
 }
 
-func TestMachineTurnWithoutRepoURLKeepsTheOldCwdFallback(t *testing.T) {
+// TON-367: this used to run in the machine's default folder.
+func TestMachineTurnWithoutRepoURLDoesNotStart(t *testing.T) {
 	f := newMachineTurnFixture(t, "", protocol.Thread{ID: "th", ProjectID: "p-skills", Title: "x"})
-	req := f.run(t, "th")
-	if req.Cwd != f.mach.home {
-		t.Fatalf("cwd = %q, want the target default %q", req.Cwd, f.mach.home)
+	ctx := context.Background()
+	if _, err := f.coord.StartTurn(ctx, "th", turn.StartTurnInput{Message: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.coord.WaitThreadIdle(ctx, "th"); err != nil {
+		t.Fatal(err)
+	}
+	turns, _ := f.store.ListTurns(ctx, "th")
+	if len(f.reqs) != 0 || len(turns) != 1 || turns[0].ErrorCode != turn.ErrorCodeCheckoutFailed || !strings.Contains(turns[0].ErrorMessage, "no Git address") {
+		t.Fatalf("started %d times, turns = %+v; want one refused turn", len(f.reqs), turns)
 	}
 	if f.mach.count(isClone) != 0 {
 		t.Fatal("cloned without a RepoURL")
@@ -241,6 +249,7 @@ func TestMachineTurnWithoutRepoURLKeepsTheOldCwdFallback(t *testing.T) {
 func TestProjectsOwnTargetNeverChecksOut(t *testing.T) {
 	remote := bareRemote(t)
 	own := t.TempDir()
+	gitT(t, own, "init")
 	f := newMachineTurnFixture(t, remote, protocol.Thread{ID: "th", ProjectID: "p-skills", Title: "x", TargetID: "local-target"})
 	p := f.store.projects["p-skills"]
 	p.Cwd = own

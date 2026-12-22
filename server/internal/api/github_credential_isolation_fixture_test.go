@@ -268,7 +268,7 @@ type isoHub struct {
 	targetID string
 }
 
-func newIsoHub(t *testing.T, ws, cwd string) isoHub {
+func newIsoHub(t *testing.T, ws string) isoHub {
 	t.Helper()
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -277,7 +277,7 @@ func newIsoHub(t *testing.T, ws, cwd string) isoHub {
 		t.Fatal(err)
 	}
 	tgt, err := store.CreateTarget(ctx, protocol.ExecutionTarget{ID: "iso-lt-" + uuid.NewString()[:8], WorkspaceID: ws, NodeID: nodeID, Name: "iso",
-		Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: cwd})
+		Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline, DefaultCwd: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}

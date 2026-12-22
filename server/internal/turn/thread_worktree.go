@@ -29,12 +29,17 @@ type worktreeCreator interface {
 // pinThreadWorktree checks the thread's pinned branch out under the thread's worktree lock (a
 // turn and PrepareThreadCheckout may race) and records a new worktree on the thread. It returns
 // the worktree path, "" when the branch runs in the main checkout, and the error to report.
-func (c *Coordinator) pinThreadWorktree(ctx context.Context, thread *protocol.Thread, execTarget target.ExecutionTarget, repoPath string, rep *checkoutReporter) (string, error) {
+// repoPath passes the same check as the folder the thread runs in before anything is made from it:
+// a worktree of the home folder is a fine folder, its source isn't (*ProjectFolderError, TON-367).
+func (c *Coordinator) pinThreadWorktree(ctx context.Context, thread *protocol.Thread, execTarget target.ExecutionTarget, tgtCfg protocol.ExecutionTarget, proj protocol.Project, repoPath string, rep *checkoutReporter) (string, error) {
 	unlock := c.checkouts.locks.lock("wt\x00" + thread.ID)
 	defer unlock()
 	if latest, err := c.store.GetThread(ctx, thread.ID); err == nil && strings.TrimSpace(latest.WorktreePath) != "" {
 		thread.WorktreePath = latest.WorktreePath
 		return latest.WorktreePath, nil
+	}
+	if err := checkProjectFolder(ctx, execTarget, tgtCfg, proj, repoPath); err != nil {
+		return "", err
 	}
 	wt, err := ensureThreadWorktree(ctx, execTarget, repoPath, thread.Branch, rep)
 	if err != nil || wt == "" {

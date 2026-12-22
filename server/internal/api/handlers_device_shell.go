@@ -18,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -73,13 +74,19 @@ func (s *Server) recordDeviceShellClosed(rec deviceShellCloseRecord) {
 	s.auditDeviceShell(rec.workspaceID, rec.actorKind, rec.actorID, "device_shell.closed", rec.threadID, detail)
 }
 
-func resolveThreadShellCwd(th protocol.Thread, tgt protocol.ExecutionTarget) string {
-	for _, candidate := range []string{th.WorktreePath, th.Cwd, th.BotHome, tgt.DefaultCwd} {
-		if c := strings.TrimSpace(candidate); c != "" && !strings.ContainsAny(c, "\x00\r\n") {
-			return c
-		}
+// threadShellCwd is where a person's shell opens: the folder the thread's turns use. When its
+// project has none on the device, the shell opens in the device's default folder, so the person
+// can look around and connect it.
+func (s *Server) threadShellCwd(ctx context.Context, th protocol.Thread, tgt protocol.ExecutionTarget) string {
+	var execTarget target.ExecutionTarget
+	if rt, ok := s.resolveTargetNode(tgt); ok {
+		execTarget, _ = rt.Target(tgt)
 	}
-	return ""
+	folder, err := s.folderRules().ThreadFolder(ctx, th, tgt, execTarget)
+	if err != nil || folder.Cwd == "" || strings.ContainsAny(folder.Cwd, "\x00\r\n") {
+		return strings.TrimSpace(tgt.DefaultCwd)
+	}
+	return folder.Cwd
 }
 
 func (s *Server) canonicalShellUserID(p auth.Principal) string {
@@ -283,7 +290,7 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 		slotOwned = false
 	} else {
 		idleTimeout := currentDeviceShellIdleTimeout()
-		cwd := resolveThreadShellCwd(th, tgt)
+		cwd := s.threadShellCwd(sc.ctx, th, tgt)
 		ptySess, serr := ptyRT.StartPTY(sc.ctx, node.PTYSpec{
 			Cwd:         cwd,
 			Cols:        uint16(cols),

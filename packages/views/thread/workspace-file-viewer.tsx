@@ -10,7 +10,7 @@ import {
   WrapText,
   X,
 } from "lucide-react";
-import { useTargetFile, useTargetGit } from "@ton618/core";
+import { useTargetFile, useTargetGit, type ThreadFolder } from "@ton618/core";
 import {
   Button,
   Input,
@@ -29,6 +29,7 @@ import {
   canQueryTargetFiles,
   fileIconForName,
   gitStatusMeta,
+  refreshInFolder,
   useWorkspaceMachine,
 } from "./workspace-files-availability";
 import {
@@ -39,7 +40,7 @@ import { extractFileLineChanges } from "./workspace-tabs";
 
 export interface FileViewerColumnProps {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   filePath: string;
   treeRailOpen: boolean;
   onToggleTreeRail: () => void;
@@ -49,7 +50,7 @@ export interface FileViewerColumnProps {
 
 export function FileViewerColumn({
   targetId,
-  cwd,
+  folder,
   filePath,
   treeRailOpen,
   onToggleTreeRail,
@@ -67,6 +68,7 @@ export function FileViewerColumn({
   const [copiedContent, setCopiedContent] = React.useState(false);
   const findInputRef = React.useRef<HTMLInputElement>(null);
 
+  const cwd = folder.cwd;
   const machine = useWorkspaceMachine(targetId);
   const queryable = canQueryTargetFiles(machine);
   const fileQuery = useTargetFile(targetId, cwd, filePath, {
@@ -90,9 +92,10 @@ export function FileViewerColumn({
         isCloud: machine.isCloud,
         machineStatus: machine.machineStatus,
         wakePending: machine.wakePending,
-        error: cwdMissing ? gitQuery.error : fileError,
+        error: folder.error ?? (cwdMissing ? gitQuery.error : fileError),
       });
   const { refetch: refetchFile } = fileQuery;
+  const refreshFile = refreshInFolder(folder, refetchFile);
   const fileBackKey = `${queryable}:${machine.targetOnline ?? ""}`;
   const prevFileBackKey = React.useRef(fileBackKey);
   React.useEffect(() => {
@@ -397,7 +400,7 @@ export function FileViewerColumn({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  onClick={() => void fileQuery.refetch()}
+                  onClick={refreshFile}
                   aria-label="Reload file"
                 />
               }
@@ -501,7 +504,7 @@ export function FileViewerColumn({
       <FileViewerCanvas
         filePath={filePath}
         fileData={fileData}
-        fileLoading={fileQuery.isLoading}
+        fileLoading={folder.isLoading || fileQuery.isLoading}
         fileUnavailable={fileUnavailable}
         fileMissing={fileMissing}
         machine={machine}
@@ -517,7 +520,7 @@ export function FileViewerColumn({
         scrollToLine={scrollToLine}
         onLineClick={handleLineClick}
         onShowSource={() => setShowSource(true)}
-        onRetry={() => void fileQuery.refetch()}
+        onRetry={refreshFile}
       />
     </div>
   );

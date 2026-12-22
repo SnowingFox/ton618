@@ -74,7 +74,8 @@ export interface ComposerCardProps {
   isSubmitting?: boolean;
   placeholder?: string;
   target?: ExecutionTarget;
-  cwd?: string;
+  /** The folder for `@` files and skills. null: it isn't known, so neither is asked for (TON-367). */
+  cwd?: string | null;
   harness: HarnessId;
   onHarnessChange: (harness: HarnessId) => void;
   modelKey: string;
@@ -224,7 +225,7 @@ export function ComposerCard({
     [lightboxId, intake.items],
   );
   const canRemoveAttachments = Boolean(onRemoveAttachment || onAddAttachment);
-  const effectiveCwd = cwd || target?.defaultCwd;
+  const effectiveCwd = cwd === null ? null : cwd || target?.defaultCwd;
 
   const hasUploadAttachments = React.useMemo(
     () =>

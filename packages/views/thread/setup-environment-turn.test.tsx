@@ -39,7 +39,7 @@ function render(element: React.ReactElement): string {
 
 const now = Date.now();
 const at = (msAgo: number) => new Date(now - msAgo).toISOString();
-const THREAD = { id: "th1", projectId: "p1", title: "Fix the checkout flow" };
+const THREAD = { id: "th1", projectId: "p1", targetId: "t1", title: "Fix the checkout flow" };
 const MESSAGE = "Run the test suite once it is cloned";
 
 function makeTurn(patch: Partial<TurnRecord>): TurnRecord {

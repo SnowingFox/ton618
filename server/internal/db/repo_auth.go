@@ -229,11 +229,19 @@ func (d *DB) RenewNodeTokens(ctx context.Context, nodeID string, at time.Time) e
 }
 
 // TouchNodeToken records a use of a node token and, for device and pool tokens, slides its
-// expiry to at + NodeTokenIdleTTL (a token that was never given one gets one now).
+// expiry to at + NodeTokenIdleTTL (a token that was never given one gets one now). A device's
+// older tokens stop working here (TON-367): pairing again leaves the earlier token valid until
+// the new one has arrived and is in use, so a lost reply doesn't cost the computer its proof.
 func (d *DB) TouchNodeToken(ctx context.Context, id string, at time.Time) error {
 	_, err := d.pool.Exec(ctx, `
-		UPDATE node_tokens SET last_used_at = $2,
-			expires_at = CASE WHEN kind IN ('device', 'pool') THEN $3 ELSE expires_at END
-		WHERE id = $1 AND revoked_at IS NULL`, id, at.UTC(), at.UTC().Add(NodeTokenIdleTTL))
+		WITH used AS (
+			UPDATE node_tokens SET last_used_at = $2,
+				expires_at = CASE WHEN kind IN ('device', 'pool') THEN $3 ELSE expires_at END
+			WHERE id = $1 AND revoked_at IS NULL
+			RETURNING id, node_id, kind, created_at
+		)
+		UPDATE node_tokens t SET revoked_at = $2 FROM used
+		WHERE used.kind = 'device' AND t.kind = 'device' AND t.node_id = used.node_id AND t.id <> used.id
+			AND (t.created_at, t.id) < (used.created_at, used.id) AND t.revoked_at IS NULL`, id, at.UTC(), at.UTC().Add(NodeTokenIdleTTL))
 	return err
 }

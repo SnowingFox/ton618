@@ -7,7 +7,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { GitFileStatus } from "@ton618/core";
+import type { GitFileStatus, ThreadFolder } from "@ton618/core";
 import {
   Button,
   EmptyState,
@@ -29,6 +29,7 @@ import {
   type FlatTreeRow,
 } from "./file-tree-model";
 import {
+  NoFolderState,
   WorkspaceFilesStateView,
   fileIconForName,
   gitStatusMeta,
@@ -93,7 +94,7 @@ function resolveDirFocus(
 
 export interface WorkspaceTreeListProps {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   selectedPath?: string | null;
   onSelectFile: (path: string) => void;
   onDoubleClickFile?: (path: string) => void;
@@ -109,7 +110,7 @@ export interface WorkspaceTreeListProps {
  */
 export function WorkspaceTreeList({
   targetId,
-  cwd,
+  folder,
   selectedPath,
   onSelectFile,
   onDoubleClickFile,
@@ -133,8 +134,9 @@ export function WorkspaceTreeList({
   const filterInputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
 
-  const { filesQuery, gitQuery, machine, unavailable, isLoading, retry } =
-    useWorkspaceFilesState(targetId, cwd, { limit: 2000, staleTime: 30_000 });
+  const cwd = folder.cwd;
+  const { filesQuery, gitQuery, machine, unavailable, noFolder, isLoading, refresh, retry } =
+    useWorkspaceFilesState(targetId, folder, { limit: 2000, staleTime: 30_000 });
 
   const gitStatusByPath = React.useMemo(() => {
     const map = new Map<string, GitFileStatus | string>();
@@ -376,7 +378,7 @@ export function WorkspaceTreeList({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  onClick={() => void filesQuery.refetch()}
+                  onClick={refresh}
                   aria-label="Refresh files"
                 />
               }
@@ -442,13 +444,8 @@ export function WorkspaceTreeList({
           compact ? "px-1.5 py-1.5" : "px-3 py-2",
         )}
       >
-        {!targetId || !cwd ? (
-          <EmptyState
-            size="sm"
-            illustration="folder-empty"
-            title="No working directory"
-            description="This thread has no folder to browse yet."
-          />
+        {noFolder ? (
+          <NoFolderState folder={folder} size="sm" />
         ) : unavailable ? (
           <WorkspaceFilesStateView
             size="sm"

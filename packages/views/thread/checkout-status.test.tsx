@@ -16,6 +16,7 @@ import {
   setupStepPhrase,
   splitSetupError,
 } from "./setup-environment-model";
+import { retriesAfterAdding } from "./add-machine-fix";
 import { SetupEnvironmentLine, SetupErrorLine } from "./setup-environment-block";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import { TranscriptList } from "./transcript-list";
@@ -531,6 +532,26 @@ describe("SetupEnvironmentLine", () => {
     expect(html).toContain(">Connect GitHub<");
     expect(html).not.toContain("<svg");
     expect(html).not.toContain("rounded-xl");
+  });
+
+  test("only adding the machine the thread runs on runs its message again", () => {
+    expect(retriesAfterAdding("tgt-b", "tgt-b")).toBe(true);
+    expect(retriesAfterAdding("tgt-b", "tgt-c")).toBe(false);
+    expect(retriesAfterAdding("", "")).toBe(false);
+  });
+
+  test("a project that isn't on the device: the whole reason and the Add a machine fix", () => {
+    const error =
+      "web isn't on MacBook: it's on Studio Mac. Connect its folder in Projects → Add a machine";
+    const view = setupEnvironmentView(
+      { phase: "error", repo: "web", error, fix: "add_machine", updatedAt: at(0) },
+      { now },
+    )!;
+    const html = renderToStaticMarkup(<SetupEnvironmentLine view={view} onFix={() => undefined} />);
+    expect(html).toContain('data-slot="setup-error-reason"');
+    expect(html).toContain("s on Studio Mac. Connect its folder in Projects → Add a machine<");
+    expect(html).not.toContain("truncate");
+    expect(html).toContain(">Add a machine<");
   });
 
   test("an earlier turn's checkout failure is the same line, without a fix", () => {

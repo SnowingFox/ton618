@@ -15,6 +15,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { DeviceAddedAgain } from "./device-added-again";
 import { deviceRowView, deviceUpdateView, displayVersion, sshHostAddress } from "./add-device-model";
 import { DeviceKindBadge, DeviceStatus, deviceKindOf } from "./device-badges";
 import { deviceOfflineHint } from "./device-offline-hint";
@@ -100,6 +101,7 @@ export function DeviceFacts({ device, editable }: { device: PairedDevice; editab
           )}
         </p>
       )}
+      <DeviceAddedAgain device={device} className="px-4 py-2.5" />
       {ssh ? (
         <FactRow label="SSH host">
           <span className="truncate font-mono text-caption">{sshHostAddress(device.ssh) || device.hostname}</span>

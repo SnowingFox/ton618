@@ -22,63 +22,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
-// savedConfig is ~/.ton618/daemon.json, written by `pair` and read by `run`.
-type savedConfig struct {
-	Server      string `json:"server"` // http(s)://host:port
-	NodeID      string `json:"nodeId"`
-	Token       string `json:"token"`
-	Kind        string `json:"kind,omitempty"` // device | pool
-	Name        string `json:"name,omitempty"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-	PairedAt    string `json:"pairedAt,omitempty"`
-	// ManagedBy is "desktop" when the desktop app added this computer and owns the service
-	// (it then reports runsAs=desktop and the desktop removes it on sign-out).
-	ManagedBy string `json:"managedBy,omitempty"`
-}
-
-// defaultConfigPath is ~/.ton618/daemon.json, or $TON618_DAEMON_CONFIG (smoke tests and the
-// desktop app's scratch profiles use their own).
-func defaultConfigPath() string {
-	if v := strings.TrimSpace(os.Getenv("TON618_DAEMON_CONFIG")); v != "" {
-		return config.ExpandHome(v)
-	}
-	return config.ExpandHome("~/.ton618/daemon.json")
-}
-
-func loadSavedConfig(path string) (savedConfig, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return savedConfig{}, err
-	}
-	var cfg savedConfig
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return savedConfig{}, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if cfg.Server == "" || cfg.NodeID == "" || cfg.Token == "" {
-		return savedConfig{}, fmt.Errorf("%s is incomplete; pair again with `ton618-daemon pair`", path)
-	}
-	return cfg, nil
-}
-
-// writeSavedConfig writes cfg with mode 0600 (it holds the node token).
-func writeSavedConfig(path string, cfg savedConfig) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
 // wsURLFor turns a server base URL into its /ws/nodes WebSocket URL.
 func wsURLFor(server string) (string, error) {
 	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(server), "/"))
@@ -106,6 +49,11 @@ type pairStartRequest struct {
 	Kind     string `json:"kind"`
 	// SetupKey (from the app's Add a device dialog) approves the pairing on the spot.
 	SetupKey string `json:"setupKey,omitempty"`
+	// PreviousTokens are this computer's earlier tokens from this same server: its proof that it
+	// is the same computer (TON-367).
+	PreviousTokens []string `json:"previousTokens,omitempty"`
+	// DeviceProof announces that this daemon can send them, also when it has none.
+	DeviceProof bool `json:"deviceProof,omitempty"`
 }
 
 type pairStartResponse struct {
@@ -125,6 +73,9 @@ type pairPollResponse struct {
 	// computer notices if it was not them).
 	ApprovedBy    string `json:"approvedBy,omitempty"`
 	WorkspaceName string `json:"workspaceName,omitempty"`
+	// Reconnected: this computer kept its earlier device id; Access is how it is shared.
+	Reconnected bool   `json:"reconnected,omitempty"`
+	Access      string `json:"access,omitempty"`
 }
 
 type pairer struct {
@@ -150,6 +101,9 @@ func (p pairer) post(ctx context.Context, path string, body, dst any) error {
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("%s: the server redirects to another address; use that address with --server", path)
+	}
 	if resp.StatusCode >= 300 {
 		var apiErr struct {
 			Message string `json:"message"`
@@ -167,7 +121,11 @@ func (p pairer) post(ctx context.Context, path string, body, dst any) error {
 // token handed out on the first poll after approval.
 func (p pairer) pair(ctx context.Context, start pairStartRequest) (pairPollResponse, error) {
 	var started pairStartResponse
-	if err := p.post(ctx, "/api/devices/pair/start", start, &started); err != nil {
+	starter := p
+	if len(start.PreviousTokens) > 0 {
+		starter.http = noRedirectClient(p.http) // tokens go to this server and nowhere else
+	}
+	if err := starter.post(ctx, "/api/devices/pair/start", start, &started); err != nil {
 		return pairPollResponse{}, err
 	}
 	if started.Approved {
@@ -282,6 +240,7 @@ func runPairTo(args []string, out io.Writer) int {
 		}
 	}
 
+	previous := previousTokens(*configPath, serverURL)
 	res, err := p.pair(ctx, pairStartRequest{
 		Hostname: hostname,
 		OS:       runtime.GOOS,
@@ -289,6 +248,9 @@ func runPairTo(args []string, out io.Writer) int {
 		Name:     strings.TrimSpace(*name),
 		Kind:     kind,
 		SetupKey: strings.TrimSpace(*key),
+
+		PreviousTokens: previous,
+		DeviceProof:    true,
 	})
 	if err != nil {
 		return fatalf("pair: %v", err)
@@ -301,10 +263,11 @@ func runPairTo(args []string, out io.Writer) int {
 		Name:     strings.TrimSpace(*name),
 		PairedAt: time.Now().UTC().Format(time.RFC3339),
 	}
-	if err := writeSavedConfig(*configPath, saved); err != nil {
+	if err := replacePairing(*configPath, saved); err != nil {
 		return fatalf("pair: save %s: %v", *configPath, err)
 	}
 	fmt.Fprintf(out, "Paired as %s. Saved to %s.\n", res.NodeID, *configPath)
+	printPairingOutcome(out, res, len(previous) > 0)
 	if *noRun {
 		return 0
 	}

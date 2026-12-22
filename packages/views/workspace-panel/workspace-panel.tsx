@@ -11,8 +11,10 @@ import {
   useTargetGit,
   useTargets,
   useThreadAccess,
+  useThreadFolder,
   useThreadPRs,
   useThreadPreviews,
+  withStoredFolder,
   type Flow,
   type PullRequestInfo,
   type QuestionBlock,
@@ -245,9 +247,13 @@ export function WorkspacePanel({
     [allPRs],
   );
 
-  const effectiveCwd = thread?.worktreePath || thread?.cwd;
-  const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
-    enabled: mounted && Boolean(thread?.targetId && effectiveCwd),
+  const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
+  const target = targetsQuery.data?.find((t) => t.id === thread?.targetId);
+  // Changes, Files and Shell show the folder the server names for a project's thread, as the page does.
+  const folder = useThreadFolder(thread, target, thread?.worktreePath || thread?.cwd, mounted);
+  const filesFolder = withStoredFolder(folder, filesCwd ?? cwd ?? (thread?.worktreePath || thread?.cwd));
+  const gitQuery = useTargetGit(thread?.targetId, folder.cwd, {
+    enabled: mounted && Boolean(thread?.targetId && folder.cwd),
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
   const hasCheckout = gitQuery.data?.isRepo === true;
@@ -257,7 +263,6 @@ export function WorkspacePanel({
 
   // Execution targets + Cloud/Device shell & Desktop capability gating (TON-224, TON-225, TON-246).
   const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
-  const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
   const machinesQuery = useMachines(undefined, { enabled: live });
   const {
     liveSandbox,
@@ -295,14 +300,12 @@ export function WorkspacePanel({
 
   const boundMachine = React.useMemo(() => {
     if (!thread?.targetId) return undefined;
-    const targets = targetsQuery.data ?? [];
     const machines = machinesQuery.data ?? [];
-    const target = targets.find((t) => t.id === thread.targetId);
     if (target?.machineId) {
       return machines.find((m) => m.id === target.machineId);
     }
     return machines.find((m) => m.targetId && m.targetId === thread.targetId);
-  }, [thread?.targetId, targetsQuery.data, machinesQuery.data]);
+  }, [thread?.targetId, target, machinesQuery.data]);
 
   if (!mounted) return null;
 
@@ -446,7 +449,7 @@ export function WorkspacePanel({
                 nodeId={parsed.mode === "device" ? parsed.nodeId : undefined}
                 deviceOnline={deviceOnline}
                 deviceLoaded={deviceLoaded}
-                defaultCwd={effectiveCwd || cwd}
+                defaultCwd={withStoredFolder(folder, folder.cwd || cwd).cwd}
                 instance={parsed.instance}
                 active={isCurrent}
                 readOnly={shellReadOnly}
@@ -474,8 +477,6 @@ export function WorkspacePanel({
               <OverviewTab
                 threadId={threadId}
                 thread={thread}
-                cwd={cwd}
-                filesCwd={filesCwd ?? cwd}
                 isBot={isBot}
                 isWorkstream={teamCaptain}
                 stream={stream}
@@ -601,7 +602,7 @@ export function WorkspacePanel({
               <FilesTab
                 threadId={threadId}
                 thread={thread}
-                cwd={filesCwd ?? cwd}
+                folder={filesFolder}
                 isBot={isBot}
                 focusedBotFilePath={panelState.focusedBotFilePath}
                 onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
@@ -641,7 +642,7 @@ export function WorkspacePanel({
             ) : (
               <GitDiffDrawer
                 targetId={thread?.targetId}
-                cwd={effectiveCwd}
+                folder={folder}
                 expanded
                 onClose={() => closeTab(threadId, "changes", defaults)}
               />

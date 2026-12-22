@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
@@ -58,14 +59,16 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 		return
 	}
 
-	sourcePath := strings.TrimSpace(sourceThread.WorktreePath)
-	if sourcePath == "" {
-		sourcePath = strings.TrimSpace(sourceThread.Cwd)
+	// The folder the thread's turns use there, never the device's default folder (TON-367).
+	source := sourceThread
+	source.ProjectID, source.TargetID = proj.ID, sourceTargetID
+	var sourceExec target.ExecutionTarget
+	if _, live, err := s.execTargetFor(ctx, sourceTargetID); err == nil {
+		sourceExec = live
 	}
-	if sourcePath == "" {
-		sourcePath = s.projectCwdOnTarget(ctx, *proj, sourceTargetID)
-	}
-	if sourcePath == "" {
+	folder, err := s.folderRules().ThreadFolder(ctx, source, sourceTgt, sourceExec)
+	sourcePath := folder.Cwd
+	if err != nil || sourcePath == "" {
 		return
 	}
 

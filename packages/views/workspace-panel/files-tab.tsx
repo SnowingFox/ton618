@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  hasNoFolder,
   useBotFile,
   useBotFiles,
   usePlatform,
@@ -18,6 +19,7 @@ import {
   useTargetFile,
   type BotFileEntry,
   type Thread,
+  type ThreadFolder,
 } from "@ton618/core";
 import {
   Pressable, Button,
@@ -34,8 +36,8 @@ import { WorkspaceTreeList, fileIconForName } from "../thread/file-workspace";
 export interface FilesTabProps {
   threadId: string;
   thread?: Thread;
-  /** Target-validated working directory (never a cross-target local path). */
-  cwd?: string;
+  /** Where the thread works; the project tree never shows another folder (TON-367). */
+  folder: ThreadFolder;
   isBot: boolean;
   focusedBotFilePath?: string | null;
   onFocusBotFile: (path: string | null) => void;
@@ -508,26 +510,23 @@ function BotHomeFilesList({
 
 function WorkspaceTargetFilesList({
   targetId,
-  cwd,
+  folder,
   onOpenWorkspaceFile,
 }: {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   onOpenWorkspaceFile?: (path: string) => void;
 }): React.JSX.Element {
   const [previewPath, setPreviewPath] = React.useState<string | null>(null);
-  const previewQuery = useTargetFile(
-    targetId,
-    cwd,
-    previewPath ?? undefined,
-    { enabled: Boolean(previewPath) },
-  );
+  const previewQuery = useTargetFile(targetId, folder.cwd, previewPath ?? undefined, {
+    enabled: Boolean(previewPath),
+  });
 
-  if (!targetId || !cwd) {
+  if (!targetId || hasNoFolder(folder)) {
     return (
       <div className="px-3 py-3">
         <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
-          No workspace directory attached to this thread.
+          {folder.byServer ? "This project has no folder on this device yet." : "No workspace directory attached to this thread."}
         </div>
       </div>
     );
@@ -588,7 +587,7 @@ function WorkspaceTargetFilesList({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <WorkspaceTreeList
         targetId={targetId}
-        cwd={cwd}
+        folder={folder}
         selectedPath={previewPath}
         compact
         onSelectFile={(path) => {
@@ -608,7 +607,7 @@ function WorkspaceTargetFilesList({
 export function FilesTab({
   threadId,
   thread,
-  cwd,
+  folder,
   isBot,
   focusedBotFilePath,
   onFocusBotFile,
@@ -626,7 +625,6 @@ export function FilesTab({
     }
   }, [isBot, focusedBotFilePath]);
 
-  const effectiveCwd = cwd || thread?.worktreePath || thread?.cwd;
   const showingProjectTree = !(isBot && scope === "bot");
 
   return (
@@ -685,7 +683,7 @@ export function FilesTab({
       ) : (
         <WorkspaceTargetFilesList
           targetId={thread?.targetId}
-          cwd={effectiveCwd}
+          folder={folder}
           onOpenWorkspaceFile={onOpenWorkspaceFile}
         />
       )}

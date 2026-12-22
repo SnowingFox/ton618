@@ -108,7 +108,7 @@ export interface TurnViewProps {
    */
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   /** The rendered turns right above and below (message groups: who spoke there, TON-335, TON-382). */
   prevTurnId?: string;
   nextTurnId?: string;

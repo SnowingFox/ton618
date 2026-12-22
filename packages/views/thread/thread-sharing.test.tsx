@@ -233,7 +233,7 @@ describe("Read-only transcript controls (TON-116)", () => {
       steps: [],
       fix: { kind: "retry", label: "Retry" },
     } as never;
-    const thread = { id: "th-1", title: "x" };
+    const thread = { id: "th-1", title: "x", targetId: "t1" };
     const editable = renderToStaticMarkup(
       <CoreProvider platform={STUB_PLATFORM} autoConnectWorkspaceEvents={false}>
         <SetupEnvironmentLine view={view} thread={thread} />
