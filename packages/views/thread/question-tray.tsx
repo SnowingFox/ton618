@@ -2,6 +2,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { Check, CornerDownLeft, Minus, PenLine } from "lucide-react";
 import {
+  onAnswer,
   useAnswerQuestion,
   type QuestionAnswers,
   type QuestionBlock,
@@ -231,12 +232,12 @@ export function QuestionTray({
         return;
       }
       if (!threadId) return;
-      answerQuestion.mutate(
-        {
+      onAnswer(
+        answerQuestion.mutateAsync({
           threadId,
           questionId: block.questionId,
           input: skipped ? { skipped: true } : { answers },
-        },
+        }),
         {
           onSuccess: () => questionFlowStore.clear(block.questionId),
           onError: (err) => toast.error(err.message),
@@ -811,8 +812,8 @@ export function useQuestionComposerRouting(
       if (!result) return false;
       questionFlowStore.set(block.questionId, result.flow);
       if (result.complete) {
-        answerQuestion.mutate(
-          { threadId, questionId: block.questionId, input: { answers: result.answers } },
+        onAnswer(
+          answerQuestion.mutateAsync({ threadId, questionId: block.questionId, input: { answers: result.answers } }),
           {
             onSuccess: () => questionFlowStore.clear(block.questionId),
             onError: (err) => toast.error(err.message),

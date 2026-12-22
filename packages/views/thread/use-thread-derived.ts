@@ -8,7 +8,6 @@ import {
   useCaptainCrewUsage,
   useComposerStore,
   useProjects,
-  useSetThreadUnread,
   useTargetGit,
   useTargets,
   useThreadAccess,
@@ -31,7 +30,7 @@ import {
 } from "../git/pr-refs";
 import { useWorkstreamChatRoom } from "../workstreams";
 import { useActivitySummary } from "./activity-tray";
-import { useKeepUnreadWhileOpen } from "./keep-unread";
+import { useReadWhileOpen } from "./keep-unread";
 import { setupEnvironmentView } from "./setup-environment-model";
 import {
   combineCaptainUsage,
@@ -67,16 +66,7 @@ export function useThreadDerived({
 
   const thread = detail?.thread;
 
-  // Opening a thread reads it (TON-170): while it is open, any unread mark that shows up (cached
-  // or freshly fetched, e.g. set from another device) is cleared, unless the person pressed
-  // "Mark as unread" here during this visit; that mark stays until the next open.
-  const setThreadUnread = useSetThreadUnread();
-  const keepUnread = useKeepUnreadWhileOpen(thread?.id);
-  React.useEffect(() => {
-    if (!thread?.unread || keepUnread.current || setThreadUnread.isPending) return;
-    setThreadUnread.mutate({ id: thread.id, unread: false });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thread?.id, thread?.unread]);
+  useReadWhileOpen(thread);
 
   // Captain chat vs transcript, decided from the first frame (TON-345): a chat route draws the chat
   // before the detail answers; `/threads/:id` only when the fresh detail says "captain".

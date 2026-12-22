@@ -50,8 +50,7 @@ import { Pressable,
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { captainRoutePath, useOptionalNavigation } from "../navigation";
-import { requestFocusTurn } from "../thread/use-focus-turn";
+import { ThreadLink } from "../entities/open-thread-beside";
 import { ThreadEntityChip } from "../entities";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueStatusIcon } from "../workspace-panel/issue-primitives";
@@ -780,11 +779,6 @@ function OutcomeActivity({
   onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const [all, setAll] = React.useState(false);
-  const nav = useOptionalNavigation();
-  const openTurn = (t: { threadId: string; turnId: string }) => {
-    requestFocusTurn(t);
-    nav?.push(captainRoutePath(t.threadId));
-  };
   const rows = React.useMemo(
     () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings, allEvents),
     [events, allEvents, outcome, readings],
@@ -808,16 +802,16 @@ function OutcomeActivity({
         return (
           <div key={row.id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5">
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
-            {row.turn && nav ? (
+            {row.turn ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
-                <Pressable
-                  type="button"
+                <ThreadLink
+                  thread={{ id: row.turn.threadId, isCaptain: true }}
+                  turnId={row.turn.turnId}
                   data-slot="outcome-activity-turn"
-                  onClick={() => row.turn && openTurn(row.turn)}
-                  className="cursor-pointer rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
+                  className="rounded-sm outline-none transition-colors duration-100 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
                 >
                   {row.text}
-                </Pressable>
+                </ThreadLink>
               </span>
             ) : (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">{row.text}</span>

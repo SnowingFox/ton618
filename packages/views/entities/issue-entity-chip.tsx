@@ -14,7 +14,6 @@ import {
   cn,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
-import { threadRoutePath, useOptionalNavigation } from "../navigation";
 import { stripMarkdownInline } from "../projects/project-ui";
 import {
   INLINE_ENTITY_CHIP_CLASS,
@@ -28,12 +27,14 @@ import {
   issueStatusMeta,
   resolveEffectiveIssueStatus,
 } from "./issue-status-glyph";
+import { useOpenThread } from "./open-thread-beside";
 import { ThreadEntityChip } from "./thread-entity-chip";
 
 export interface IssueAssigneeInfo {
   id: string;
   name: string;
   isCaptain?: boolean;
+  captainKind?: string;
   avatar?: CaptainAvatarValue | null;
   code?: string;
 }
@@ -44,7 +45,6 @@ export interface IssueEntityChipProps {
   footer?: React.ReactNode;
   assignee?: IssueAssigneeInfo;
   onSelectIssue?: (issue: Issue) => void;
-  onNavigateThread?: (threadId: string, isCaptain?: boolean) => void;
   resolveThreadCode?: (threadId: string) => string | undefined;
   className?: string;
 }
@@ -247,12 +247,11 @@ export function IssueEntityChip({
   footer,
   assignee,
   onSelectIssue,
-  onNavigateThread,
   resolveThreadCode,
   className,
 }: IssueEntityChipProps): React.JSX.Element {
   const platform = usePlatform();
-  const nav = useOptionalNavigation();
+  const openThread = useOpenThread();
   const [open, setOpen] = React.useState(false);
 
   const effectiveStatus = resolveEffectiveIssueStatus(issue);
@@ -316,11 +315,7 @@ export function IssueEntityChip({
 
   const navigateThread = (threadId: string, isCaptain?: boolean) => {
     setOpen(false);
-    if (onNavigateThread) {
-      onNavigateThread(threadId, isCaptain);
-    } else if (nav) {
-      nav.push(threadRoutePath({ id: threadId, isCaptain }));
-    }
+    openThread({ id: threadId, isCaptain, captainKind: isCaptain ? assignee?.captainKind : undefined });
   };
 
   const handleOpenExternal = (url: string) => {

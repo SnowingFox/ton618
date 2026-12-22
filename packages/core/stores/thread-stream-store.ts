@@ -46,14 +46,15 @@ function touchRecent(recent: readonly string[], threadId: string): string[] {
 }
 
 /**
- * Drop the least recently opened threads beyond `max`, never the active thread, the
- * most recently touched one, nor one with a live or streaming turn. Pure.
+ * Drop the least recently opened threads beyond `max`, never the active thread, one shown beside
+ * it, the most recently touched one, nor one with a live or streaming turn. Pure.
  */
 export function evictRetainedThreads(
   threads: Record<string, ThreadStreamState>,
   recent: readonly string[],
   activeThreadId: string | null,
   max: number = MAX_RETAINED_THREADS,
+  beside: Readonly<Record<string, number>> = {},
 ): { threads: Record<string, ThreadStreamState>; recentThreadIds: string[] } {
   const ordered = recent.filter((id) => id in threads);
   for (const id of Object.keys(threads)) {
@@ -68,7 +69,7 @@ export function evictRetainedThreads(
   for (const id of ordered) {
     if (excess <= 0) break;
     const state = threads[id];
-    if (!state || id === activeThreadId || id === newest || isThreadBusy(state)) continue;
+    if (!state || id === activeThreadId || beside[id] || id === newest || isThreadBusy(state)) continue;
     evicted.add(id);
     excess -= 1;
   }
@@ -160,6 +161,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   threads: {},
   recentThreadIds: [],
   activeThreadId: null,
+  besideThreads: {},
 
   setActiveThread: (threadId) =>
     set((store) => {
@@ -167,9 +169,23 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         return store.activeThreadId === null ? store : { activeThreadId: null };
       }
       const recent = touchRecent(store.recentThreadIds, threadId);
-      const evicted = evictRetainedThreads(store.threads, recent, threadId);
+      const evicted = evictRetainedThreads(store.threads, recent, threadId, MAX_RETAINED_THREADS, store.besideThreads);
       return { activeThreadId: threadId, ...evicted };
     }),
+
+  showBeside: (threadId) => {
+    const add = (by: number) =>
+      set((store) => {
+        const { [threadId]: count = 0, ...rest } = store.besideThreads;
+        return { besideThreads: count + by > 0 ? { ...rest, [threadId]: count + by } : rest };
+      });
+    add(1);
+    let shown = true;
+    return () => {
+      if (shown) add(-1);
+      shown = false;
+    };
+  },
 
   hydrate: (threadId, detail, options) =>
     set((store) => {
@@ -191,6 +207,8 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
         threads,
         touchRecent(store.recentThreadIds, threadId),
         store.activeThreadId,
+        MAX_RETAINED_THREADS,
+        store.besideThreads,
       );
     }),
 
@@ -462,5 +480,5 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       };
     }),
 
-  reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null }),
+  reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null, besideThreads: {} }),
 }));

@@ -86,8 +86,12 @@ export interface ThreadStreamStore {
   recentThreadIds: string[];
   /** The thread on screen; never evicted. */
   activeThreadId: string | null;
+  /** Threads shown beside the page's own, with how many views show each; never evicted. */
+  besideThreads: Readonly<Record<string, number>>;
   /** Mark a thread as on screen (or none) and evict beyond `MAX_RETAINED_THREADS`. */
   setActiveThread: (threadId: string | null) => void;
+  /** Keep a thread shown beside the page in memory until the returned function is called. */
+  showBeside: (threadId: string) => () => void;
   hydrate: (threadId: string, detail: ThreadDetail, options?: HydrateOptions) => void;
   prependHistory: (threadId: string, page: ThreadHistoryPage) => void;
   applyEvent: (

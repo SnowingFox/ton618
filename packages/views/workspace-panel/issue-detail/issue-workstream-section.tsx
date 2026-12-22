@@ -2,7 +2,7 @@ import * as React from "react";
 import { usePrefetchThread, useWorkstream, useWorkstreams, type Issue } from "@ton618/core";
 import { Skeleton, cn } from "@ton618/ui";
 import { CaptainAvatar } from "../../captains/captain-avatar";
-import { AppLink, workstreamRoutePath } from "../../navigation";
+import { ThreadLink } from "../../entities/open-thread-beside";
 import { CollapsibleGroup, SectionHeader } from "../issue-primitives";
 import { issueWorkstreamRoom } from "./issue-workstream-model";
 
@@ -39,8 +39,8 @@ export function IssueWorkstreamSection({ issue }: { issue: Pick<Issue, "workstre
               Workstream unavailable
             </p>
           ) : (
-            <AppLink
-              to={workstreamRoutePath(workstreamId)}
+            <ThreadLink
+              thread={{ id: workstreamId, isCaptain: true, captainKind: "workstream" }}
               data-slot="issue-workstream-link"
               data-archived={room.state === "archived" || undefined}
               onMouseEnter={() => prefetchThread(workstreamId)}
@@ -59,7 +59,7 @@ export function IssueWorkstreamSection({ issue }: { issue: Pick<Issue, "workstre
               </span>
               {room.state === "archived" && <span className="shrink-0 text-caption text-muted-foreground-3">archived</span>}
               {room.code && <span className="shrink-0 font-mono text-[11px] text-muted-foreground-3 tabular-nums">{room.code}</span>}
-            </AppLink>
+            </ThreadLink>
           )}
         </div>
       </CollapsibleGroup>

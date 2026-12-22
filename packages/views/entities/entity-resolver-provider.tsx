@@ -20,9 +20,6 @@ import {
   type MarkdownEntityResolver,
   type ParsedEntityRef,
 } from "@ton618/ui";
-import { threadRoutePath, useOptionalNavigation } from "../navigation";
-import { useIsMobile } from "../composer/use-is-mobile";
-import { openCrewBeside, opensBesideCaptain } from "./open-crew-beside";
 import {
   IssueEntityChip,
   PREntityChip,
@@ -313,6 +310,7 @@ export function resolveIssueAssignee(
           assigned.code?.trim() ||
           (id.length > 8 ? id.slice(0, 8) : id),
         isCaptain,
+        captainKind: "captainKind" in assigned ? assigned.captainKind : undefined,
         avatar: "captainAvatar" in assigned ? assigned.captainAvatar : undefined,
         code: assigned.code,
       };
@@ -325,6 +323,7 @@ export function resolveIssueAssignee(
         id: entryThreadId(captain),
         name: captain.title?.trim() || captain.code?.trim() || "Captain",
         isCaptain: true,
+        captainKind: "captainKind" in captain ? captain.captainKind : undefined,
         avatar: "captainAvatar" in captain ? captain.captainAvatar : undefined,
         code: captain.code,
       };
@@ -345,8 +344,6 @@ export function ThreadEntityResolverProvider({
   onSelectIssue,
   children,
 }: ThreadEntityResolverProviderProps): React.JSX.Element {
-  const nav = useOptionalNavigation();
-
   const projectIssuesQuery = useIssues(
     projectId ? { projectId } : undefined,
     { staleTime: 30_000 },
@@ -431,28 +428,6 @@ export function ThreadEntityResolverProvider({
     [maps],
   );
 
-  const isPhone = useIsMobile();
-  const handleNavigateThread = React.useCallback(
-    (tid: string, isCaptainHint?: boolean) => {
-      if (!nav) return;
-      const entry = maps.threadsById.get(tid);
-      if (captainId && opensBesideCaptain({ pageThreadId: threadId, captainId, threadCaptainId: entry?.captainId, isPhone })) {
-        openCrewBeside(captainId, tid);
-        return;
-      }
-      const isCaptain =
-        isCaptainHint !== undefined
-          ? isCaptainHint
-          : entry
-            ? entryIsCaptain(entry)
-            : false;
-      const captainKind =
-        entry && "captainKind" in entry ? entry.captainKind : undefined;
-      nav.push(threadRoutePath({ id: tid, isCaptain, captainKind }));
-    },
-    [maps, nav, isPhone, threadId, captainId],
-  );
-
   const resolveEntity = React.useCallback<MarkdownEntityResolver>(
     (ref) => {
       if (ref.kind === "issue") {
@@ -463,7 +438,6 @@ export function ThreadEntityResolverProvider({
             issue={issue}
             assignee={resolveIssueAssignee(maps, issue)}
             onSelectIssue={stableSelectIssue}
-            onNavigateThread={handleNavigateThread}
             resolveThreadCode={resolveThreadCode}
           />
         );
@@ -491,7 +465,6 @@ export function ThreadEntityResolverProvider({
             issues={linkedIssues}
             projectName={projectName}
             target={target}
-            onNavigateThread={handleNavigateThread}
             onSelectIssue={stableSelectIssue}
           />
         );
@@ -505,7 +478,7 @@ export function ThreadEntityResolverProvider({
 
       return null;
     },
-    [maps, stableSelectIssue, handleNavigateThread, resolveThreadCode],
+    [maps, stableSelectIssue, resolveThreadCode],
   );
 
   return (
