@@ -10,6 +10,9 @@ export interface FollowContentOptions {
   frame: HTMLElement
 }
 
+/** Drawn as wide as the content, with an edge of their own: they must not reach past the box. */
+const FULL_WIDTH = "[data-slot=code-block], hr"
+
 /**
  * Lets a box follow its content's size (TON-389). While it moves, the content is laid out at its final
  * width, so nothing wraps again on the way, and nothing is ever cut off. When the box may become wider
@@ -26,6 +29,8 @@ export class ContentFollower {
   /** The content's widest layout now, and where it is going. */
   private laid = 0
   private widest = 0
+  private wide: HTMLElement[] = []
+  private natural = 0
   private observer: ResizeObserver
 
   constructor(private readonly parts: FollowContentOptions) {
@@ -82,15 +87,18 @@ export class ContentFollower {
     }
     this.follower.to(this.measure())
     if (!this.follower.moving) this.rest()
+    else this.fit() // Before this frame is painted, not with the next step.
   }
 
   /** The size the box ends up with. Read from layout, so a running scale does not count. */
   private measure(): BoxSize {
     if (!this.engaged) return this.contentSize()
+    this.wide = [...this.parts.content.querySelectorAll<HTMLElement>(FULL_WIDTH)]
     this.widest = Math.max(0, this.parts.maxWidth() - this.padding.width)
     const before = this.laid
     this.lay(this.widest)
     const size = this.contentSize()
+    this.natural = size.width - this.padding.width
     if (before === 0 || before >= this.widest - 0.5) return size
     // Wider than so far: the box goes there first, as high as the text is until it has the room.
     this.lay(before)
@@ -120,6 +128,8 @@ export class ContentFollower {
     if (!this.engaged) return
     const { box, content } = this.parts
     this.engaged = false
+    this.limit("")
+    this.wide = []
     box.style.width = ""
     box.style.height = ""
     content.style.width = ""
@@ -133,7 +143,24 @@ export class ContentFollower {
     if (!this.engaged) return
     this.parts.box.style.width = `${size.width}px`
     this.parts.box.style.height = `${size.height}px`
-    if (this.laid > 0 && this.laid < this.widest) this.lay(Math.min(this.widest, Math.max(this.laid, size.width - this.padding.width)))
+    this.fit()
+  }
+
+  /** Lets what is inside go as far as the box does now. */
+  private fit(): void {
+    const room = this.shown.width - this.padding.width
+    if (this.laid > 0 && this.laid < this.widest) this.lay(Math.min(this.widest, Math.max(this.laid, room)))
+    const past = Math.min(this.natural, this.laid) - room
+    // A percentage does not count in the content's own width, so this can't feed back into it.
+    this.limit(past > 0.2 ? `calc(100% - ${past}px)` : "")
+  }
+
+  private limit(max: string): void {
+    for (const el of this.wide) {
+      if (el.style.maxWidth === max) continue
+      el.style.maxWidth = max
+      if (!el.getAttribute("style")) el.removeAttribute("style")
+    }
   }
 
   private rest = (): void => {
