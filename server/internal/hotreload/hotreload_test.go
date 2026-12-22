@@ -103,10 +103,10 @@ func (f *fakeTurnController) CancelTurn(_ context.Context, threadID string) erro
 	return nil
 }
 
-func (f *fakeTurnController) MarkTurnForOwner(_ context.Context, threadID, via string) error {
+func (f *fakeTurnController) MarkTurnForOwner(_ context.Context, threadID, turnID, via string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.activeTurns[threadID] == "" {
+	if f.activeTurns[threadID] != turnID {
 		return turn.ErrNoActiveTurn
 	}
 	f.markedForOwner = threadID + " " + via
@@ -333,8 +333,11 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 	if err := hub.CancelSteer(ctx, "thread-1", "missing"); err != harness.ErrSteerNotFound {
 		t.Fatalf("expected ErrSteerNotFound, got %v", err)
 	}
-	if err := hub.MarkTurnForOwner(ctx, "thread-1", "mark"); err != nil || ctrl.markedForOwner != "thread-1 mark" {
+	if err := hub.MarkTurnForOwner(ctx, "thread-1", "turn-1", "mark"); err != nil || ctrl.markedForOwner != "thread-1 mark" {
 		t.Fatalf("MarkTurnForOwner failed: err=%v marked=%q", err, ctrl.markedForOwner)
+	}
+	if err := hub.MarkTurnForOwner(ctx, "thread-1", "turn-0", "mark"); err != turn.ErrNoActiveTurn {
+		t.Fatalf("a mark from an earlier turn: %v", err)
 	}
 	if err := hub.DecideApproval(ctx, "thread-1", "apr-1", protocol.ApprovalDecisionApprove); err != nil || ctrl.approvedID != "apr-1" {
 		t.Fatalf("DecideApproval failed: err=%v approvedID=%q", err, ctrl.approvedID)

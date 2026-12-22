@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -23,57 +22,35 @@ const (
 	CrewDoneNote     = "[ton618: this job is done. Your owner sees your last message in this turn.]"
 )
 
-// CrewList is the optional Store extension (satisfied by *db.DB) that finds a captain's crew.
-type CrewList interface {
-	ListThreads(ctx context.Context, f db.ThreadFilter) ([]protocol.Thread, error)
+// CrewAtWorkStore is the optional Store extension (satisfied by *db.DB) that knows which crew work.
+type CrewAtWorkStore interface {
+	CrewAtWork(ctx context.Context, botID string) ([]string, error)
 }
 
-// workingCrew are the crew threads that run a turn and report to bot. known is false when that can't be read.
-func (c *Coordinator) workingCrew(ctx context.Context, bot protocol.Thread) (ids []string, known bool) {
-	store, ok := c.store.(CrewList)
+// workingCrew are the crew threads that run a turn and report to botID, all of them. known is false when that
+// can't be read.
+func (c *Coordinator) workingCrew(ctx context.Context, botID string) (ids []string, known bool) {
+	store, ok := c.store.(CrewAtWorkStore)
 	if !ok {
 		return nil, false
 	}
-	captainID := bot.ID
-	if !bot.IsCaptain {
-		captainID = bot.IntegrationBotID
-	}
-	crew, err := store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: bot.WorkspaceID, CaptainID: captainID, AllVisibility: true, Limit: 500})
+	ids, err := store.CrewAtWork(ctx, botID)
 	if err != nil {
-		log.Printf("thread %s: its crew can't be read: %v", bot.ID, err)
+		log.Printf("thread %s: its crew can't be read: %v", botID, err)
 		return nil, false
 	}
-	for _, th := range crew {
-		switch th.Status {
-		case protocol.ThreadStatusRunning, protocol.ThreadStatusAwaitingApproval, protocol.ThreadStatusAwaitingQuestion:
-		default:
-			continue
-		}
-		// A crash leaves the status behind. A server that is being replaced doesn't see the turns of the new
-		// one, so there the status counts.
-		if !c.IsTurnActive(th.ID) && !c.crewWakeForwardSet() {
-			continue
-		}
-		target, err := c.crewWakeTarget(ctx, th)
-		if err != nil {
-			return nil, false
-		}
-		if target == bot.ID {
-			ids = append(ids, th.ID)
-		}
+	if c.crewWakeForwardSet() {
+		return ids, true // this server is being replaced and doesn't see the turns of the new one
 	}
-	return ids, true
+	// A crash leaves the status behind.
+	return slices.DeleteFunc(ids, func(id string) bool { return !c.IsTurnActive(id) }), true
 }
 
 // noCrewWorks lets the end of a batch past the cap on wakes without a person.
 func (c *Coordinator) noCrewWorks(botID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	bot, err := c.store.GetThread(ctx, botID)
-	if err != nil {
-		return false
-	}
-	working, known := c.workingCrew(ctx, bot)
+	working, known := c.workingCrew(ctx, botID)
 	return known && len(working) == 0
 }
 
@@ -84,7 +61,7 @@ func (c *Coordinator) reportCrewWake(ctx context.Context, botID string, source *
 	if err != nil {
 		return source, formatCrewWakeMessage(crewWakeEvents(source))
 	}
-	working, known := c.workingCrew(ctx, bot)
+	working, known := c.workingCrew(ctx, botID)
 	out := *source
 	if known && len(working) > 0 {
 		var stopped protocol.MessageSource

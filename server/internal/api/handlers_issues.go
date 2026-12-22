@@ -46,6 +46,9 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 // credentials the CLI uses. See mayActAsThread for whom it is honoured.
 const ActingThreadHeader = "X-Ton618-Acting-Thread"
 
+// ActingTurnHeader goes with it ($TON618_TURN_ID): the turn that made the call.
+const ActingTurnHeader = "X-Ton618-Acting-Turn"
+
 // issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
 // acts as its own thread; the local owner or a signed-in user acts as the thread named by
 // ActingThreadHeader when mayActAsThread allows it; everyone else acts as the calling user.

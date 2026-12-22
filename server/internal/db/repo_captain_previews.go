@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -113,7 +114,10 @@ func lastChatMessage(status string, source *protocol.MessageSource, blocks []pro
 	// open: the owner hears about what comes next. Since the last message that came in: closing is the last
 	// word, said the last thing said, drawn what a person's turn shows without a last word, noted whether the
 	// captain marked the turn itself.
-	open, asked := whole || from != string(protocol.CrewReportRoutine), whole || person(source)
+	asked := whole || person(source)
+	open := asked || from != string(protocol.CrewReportRoutine) || slices.ContainsFunc(blocks, func(b protocol.ChatBlock) bool {
+		return b.Kind == protocol.BlockKindSteer && (len(b.Attachments) > 0 || person(b.Source)) // somebody wrote: nothing is hidden
+	})
 	closing, said, drawn, noted, silent, worked := "", "", "", false, false, false
 	end := func() {
 		switch {

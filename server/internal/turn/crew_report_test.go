@@ -120,6 +120,33 @@ func TestCrewOfAnIntegrationThreadIsNotInTheBatch(t *testing.T) {
 	}
 }
 
+// More crew than any list shows: the one that still works is the oldest (review of #362, M3).
+func TestOldCrewAtWorkKeepsTheBatchOpen(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	c := e.server()
+	c.SetCrewWakeDebounce(time.Hour)
+	bot, crew := e.crew()
+	busy := e.crewOf(bot)
+	e.runTurn(c, busy.ID, "a long build")
+	if _, err := e.store.Pool().Exec(ctx, `UPDATE threads SET last_activity_at = NOW() - INTERVAL '1 day' WHERE id = $1`, busy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.Pool().Exec(ctx, `INSERT INTO threads (id, workspace_id, target_id, title, harness, captain_id)
+		SELECT $1 || '-' || n, $2, $3, 'crew', 'claude-code', $1 FROM generate_series(1, 600) n`, bot.ID, e.ws, db.DefaultLocalTargetID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE captain_id = $1`, bot.ID)
+	})
+	e.ended(c, crew.ID, "completed")
+	c.FlushPendingCrewWakes()
+	got := e.updates(bot.ID)
+	if len(got) != 1 || got[0].Source.Report != protocol.CrewReportRoutine || strings.Contains(got[0].UserMessage, allCrewDone) {
+		t.Fatalf("updates = %+v, want one that is routine", got)
+	}
+}
+
 // The cap on wakes without a person holds back what comes in the middle of a batch, never its end. One end
 // may pass: after it the cap holds, so crew and captain can't keep each other awake.
 func TestEndOfABatchPassesTheWakeCap(t *testing.T) {
@@ -273,16 +300,16 @@ func TestQueuedCrewMessagesKeepTheDoneMark(t *testing.T) {
 	}
 }
 
-// ListThreads finds a captain's crew.
-func (m *memStore) ListThreads(_ context.Context, f db.ThreadFilter) (out []protocol.Thread, err error) {
+// CrewAtWork is the crew with a turn running.
+func (m *memStore) CrewAtWork(_ context.Context, botID string) (ids []string, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, th := range m.threads {
-		if f.CaptainID != "" && th.CaptainID == f.CaptainID && !th.Archived {
-			out = append(out, th)
+		if th.CaptainID == botID && th.Status == protocol.ThreadStatusRunning {
+			ids = append(ids, th.ID)
 		}
 	}
-	return out, nil
+	return ids, nil
 }
 
 // ownerMarkPeer is an older server that still runs the captain's turn.
@@ -292,8 +319,8 @@ type ownerMarkPeer struct {
 	err    error
 }
 
-func (p *ownerMarkPeer) MarkTurnForOwner(_ context.Context, threadID, via string) error {
-	p.marked = append(p.marked, threadID+" "+via)
+func (p *ownerMarkPeer) MarkTurnForOwner(_ context.Context, threadID, turnID, via string) error {
+	p.marked = append(p.marked, threadID+" "+turnID+" "+via)
 	return p.err
 }
 
@@ -312,14 +339,20 @@ func TestMarkTurnForOwner(t *testing.T) {
 	}})
 	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
 	ctx := context.Background()
-	if err := c.MarkTurnForOwner(ctx, "cap-1", turn.ForOwnerMarked); !errors.Is(err, turn.ErrNoActiveTurn) {
+	if err := c.MarkTurnForOwner(ctx, "cap-1", "", turn.ForOwnerMarked); !errors.Is(err, turn.ErrNoActiveTurn) {
 		t.Fatalf("with no turn running: %v", err)
 	}
 	rec, err := c.StartTurn(ctx, "cap-1", turn.StartTurnInput{Message: "[crew update]", AutoWake: true, Source: &protocol.MessageSource{Kind: protocol.MessageSourceCrewUpdate}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.MarkTurnForOwner(ctx, "cap-1", turn.ForOwnerMarked); err != nil {
+	// A call from another turn, an ended one for example, marks nothing.
+	for _, from := range []string{"", "an-earlier-turn"} {
+		if err := c.MarkTurnForOwner(ctx, "cap-1", from, turn.ForOwnerMarked); !errors.Is(err, turn.ErrNoActiveTurn) {
+			t.Fatalf("a call from turn %q: %v", from, err)
+		}
+	}
+	if err := c.MarkTurnForOwner(ctx, "cap-1", rec.ID, turn.ForOwnerMarked); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -341,15 +374,15 @@ func TestMarkTurnForOwner(t *testing.T) {
 	// arrive is an error, never silence.
 	peer := &ownerMarkPeer{}
 	c.SetPeerProxy(peer)
-	if err := c.MarkTurnForOwner(ctx, "cap-1", turn.ForOwnerAsked); err != nil || len(peer.marked) != 1 || peer.marked[0] != "cap-1 "+turn.ForOwnerAsked {
+	if err := c.MarkTurnForOwner(ctx, "cap-1", "peer-turn", turn.ForOwnerAsked); err != nil || len(peer.marked) != 1 || peer.marked[0] != "cap-1 peer-turn "+turn.ForOwnerAsked {
 		t.Fatalf("mark on the older server: %q, %v", peer.marked, err)
 	}
 	peer.err = errors.New("away")
-	if err := c.MarkTurnForOwner(ctx, "cap-1", turn.ForOwnerMarked); err == nil {
+	if err := c.MarkTurnForOwner(ctx, "cap-1", "peer-turn", turn.ForOwnerMarked); err == nil {
 		t.Fatal("a mark that did not arrive was reported as set")
 	}
 	c.SetPeerProxy(&drainingPeer{})
-	if err := c.MarkTurnForOwner(ctx, "cap-1", turn.ForOwnerMarked); err == nil {
+	if err := c.MarkTurnForOwner(ctx, "cap-1", "peer-turn", turn.ForOwnerMarked); err == nil {
 		t.Fatal("an older server that can't take the mark was reported as marked")
 	}
 }

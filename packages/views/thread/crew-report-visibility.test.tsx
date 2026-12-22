@@ -234,11 +234,11 @@ describe("a person's words", () => {
     expect(html).toContain("How is it going?");
   });
 
-  test("from the person's message on, the captain answers the person", () => {
+  test("nothing is hidden in a turn where somebody wrote, also not what came before", () => {
     const html = chat(opened(wrote("routine"), [text("Told TH-7."), steer(undefined), text("Two of three are merged."), steer(wrote("routine")), text("The third one too.")]));
-    shows(html, "Two of three are merged.", "The third one too.");
+    shows(html, "Told TH-7.", "Two of three are merged.", "The third one too.");
     expect(html).toContain("and now?");
-    expect(html).not.toContain("Told TH-7.");
+    expect(html).not.toContain(EARLIER);
   });
 });
 
@@ -258,7 +258,7 @@ describe("while the turn runs", () => {
   test("a person who writes sees the captain work and answer", () => {
     const blocks = [text("Told TH-7."), steer(undefined)];
     expect(chat(opened(wrote("routine"), blocks, true))).toContain(LIVE);
-    shows(chat(opened(wrote("routine"), [...blocks, text("Two of", true)], true)), "Two of");
+    shows(chat(opened(wrote("routine"), [...blocks, text("Two of", true)], true)), "Told TH-7.", "Two of");
   });
 
   test("without a mark it is as before", () => {
@@ -286,6 +286,41 @@ describe("messages that stay away can be read", () => {
     expect(chat(opened(wrote("routine"), [text("Note."), tool(), text("[no-reply]")]), opened(undefined, [text("All good.")]))).not.toContain(EARLIER);
     expect(chat(opened(undefined, [text("All good.")]), routine("Told TH-7."))).not.toContain(EARLIER);
     expect(chat(opened(wrote(), [text("Told TH-7.")]), opened(undefined, [text("All good.")]))).not.toContain(EARLIER);
+  });
+
+  const lines = (html: string) => (html.replace(/<[^>]+>/g, "|").match(/\d+ earlier updates?/g) ?? []);
+  test("also in a turn that shows something later (review of #362, M1)", () => {
+    for (const next of [update("done", "completed"), wrote()]) {
+      const html = chat(opened(wrote("routine"), [text("Told TH-7."), steer(next), tool(), text("All are merged.")]));
+      expect(lines(html)).toEqual(["1 earlier update"]);
+      expect(html.indexOf(EARLIER)).toBeLessThan(html.indexOf("All are merged."));
+      expect(html).not.toContain("Told TH-7.");
+    }
+  });
+
+  test("also in a turn that is one crew line", () => {
+    const html = chat(routine("One."), opened(wrote("routine"), [text("Two."), steer(update("done", "failed")), text("TH-1 stopped.")]));
+    expect(html).toContain(ROWS[0]!);
+    expect(lines(html)).toEqual(["2 earlier updates"]);
+    expect(html.indexOf(EARLIER)).toBeLessThan(html.indexOf(ROWS[0]!));
+  });
+
+  test("one line for the turns above and the start of this one, and one for its end", () => {
+    const html = chat(
+      routine("One."),
+      opened(wrote("routine"), [text("Two."), steer(update("done", "completed")), text("All are merged."), steer(wrote("routine")), text("[no-reply]"), steer(wrote("routine")), text("Three.")]),
+      opened(undefined, [text("Yes.")]),
+    );
+    expect(lines(html)).toEqual(["2 earlier updates", "1 earlier update"]);
+    expect(html.indexOf(EARLIER)).toBeLessThan(html.indexOf("All are merged."));
+    expect(html.lastIndexOf(EARLIER)).toBeGreaterThan(html.indexOf("All are merged."));
+    expect(html.lastIndexOf(EARLIER)).toBeLessThan(html.indexOf("How is it going?"));
+  });
+
+  test("a message below a line starts a new group, with its own name", () => {
+    const html = chat(opened(undefined, [text("On it.")]), opened(wrote("routine"), [text("Told TH-7."), steer(update("done", "completed")), text("All are merged.")]));
+    expect(lines(html)).toEqual(["1 earlier update"]);
+    expect(count(html, '<span class="font-medium text-muted-foreground-2">aaa</span>')).toBe(2);
   });
 
   test("each run has its own line", () => {

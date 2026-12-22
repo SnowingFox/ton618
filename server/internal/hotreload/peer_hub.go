@@ -393,14 +393,14 @@ func (h *PeerHub) CancelSteer(ctx context.Context, threadID, steerID string) err
 }
 
 // MarkTurnForOwner is turn.OwnerMarkPeer. A server too old to know it answers with an error.
-func (h *PeerHub) MarkTurnForOwner(ctx context.Context, threadID, via string) error {
+func (h *PeerHub) MarkTurnForOwner(ctx context.Context, threadID, turnID, via string) error {
 	pc := h.peerFor(threadID)
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
 	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
 	defer cancel()
-	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/for-owner?via="+url.QueryEscape(via), nil, nil)
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/for-owner?"+url.Values{"turn": {turnID}, "via": {via}}.Encode(), nil, nil)
 }
 
 func (h *PeerHub) CancelTurn(ctx context.Context, threadID string) error {

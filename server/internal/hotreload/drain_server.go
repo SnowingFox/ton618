@@ -383,7 +383,7 @@ func (d *DrainServer) handleCancelSteer(w http.ResponseWriter, r *http.Request) 
 }
 
 func (d *DrainServer) handleMarkForOwner(w http.ResponseWriter, r *http.Request) {
-	if err := d.ctrl.MarkTurnForOwner(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("via")); err != nil {
+	if err := d.ctrl.MarkTurnForOwner(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("turn"), r.URL.Query().Get("via")); err != nil {
 		writePeerTurnErr(w, err)
 		return
 	}

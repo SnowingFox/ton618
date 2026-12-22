@@ -14,7 +14,7 @@ import {
   type CrewReplyEntry,
 } from "./crew-update-model";
 import { CrewUpdateRow } from "./crew-update-row";
-import { CAPTAIN_ROW, INBOUND_ROW, placeTurnRows, type ChatRow } from "./chat-row-groups";
+import { CAPTAIN_ROW, INBOUND_ROW, UPDATES_LINE, placeTurnRows, type ChatRow } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher } from "./chat-row-rhythm";
 import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import { EarlierUpdates } from "./earlier-updates";
@@ -121,7 +121,9 @@ type CrewUpdateTurnProps = {
   shown: ReadonlySet<ChatBlock> | undefined;
   /** The row above the turn, and the turn below it (message groups, TON-382). */
   prev: ChatRow | undefined;
-  prevTurnId: string | undefined;
+  /** Answers that stay out of the chat: of this turn, and of the turns above since the last row on screen. */
+  kept: readonly ChatBlock[] | undefined;
+  keptAbove: readonly ChatBlock[];
   nextTurnId: string | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
@@ -150,7 +152,8 @@ function CrewUpdateLine({
   decision,
   shown,
   prev,
-  prevTurnId,
+  kept = NO_BLOCKS,
+  keptAbove,
   nextTurnId,
   isActiveTurn,
   durationMs,
@@ -165,16 +168,16 @@ function CrewUpdateLine({
   const label = crewUpdateLabel(pairs);
   const working = isActiveTurn || turn.status === "running" || turn.status === "queued";
   const answers = working ? [] : captainTexts(blocks, (b) => Boolean(shown?.has(b)));
-  const narration = working ? "" : captainTexts(blocks, (b) => !shown?.has(b)).map((n) => n.text).join("\n\n");
+  const narration = working ? "" : captainTexts(blocks, (b) => !shown?.has(b) && !kept.includes(b)).map((n) => n.text).join("\n\n");
   const endIso = turn.completedAt ?? turn.startedAt;
   const startMs = parseTimeMs(turn.startedAt);
   const rows: ChatRow[] = [{ sender: INBOUND_ROW, named: false, startMs, endMs: startMs }];
   if (answers.length > 0) rows.push({ sender: CAPTAIN_ROW, named: true, startMs, endMs: parseTimeMs(endIso) });
-  const [line, answer] = placeTurnRows(rows, prev, nextTurnId);
+  const [line, answer] = placeTurnRows(rows, kept.length > 0 ? UPDATES_LINE : prev, nextTurnId);
   return (
     <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1 pt-1">
-      <ChatRowsPublisher turnId={turn.id} head={rows[0]} tail={rows[rows.length - 1]} />
-      <EarlierUpdates prevTurnId={prevTurnId} onUrlClick={onUrlClick} onFileClick={onFileClick} />
+      <ChatRowsPublisher turnId={turn.id} head={rows[0]} tail={rows[rows.length - 1]} keptFirst={kept} />
+      <EarlierUpdates updates={[...keptAbove, ...kept]} onUrlClick={onUrlClick} onFileClick={onFileClick} />
       {line?.gap && <ChatRowGap />}
       <CrewUpdateRow
         room={room}

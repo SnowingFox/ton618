@@ -1,19 +1,18 @@
 import * as React from "react";
+import type { ChatBlock } from "@ton618/core";
 import { CollapsibleStep, StreamingMarkdown } from "@ton618/ui";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
-import { useKeptAbove } from "./chat-row-rhythm";
 
 /**
  * "N earlier updates": what the captain wrote for its crew since the message above (TON-357). It stays out of
  * the chat, and this line above the next message opens it. No line while the captain is still at it, so
  * routine work never moves the chat.
  */
-export function EarlierUpdates({ prevTurnId, onUrlClick, onFileClick }: {
-  prevTurnId: string | undefined;
+export function EarlierUpdates({ updates = [], onUrlClick, onFileClick }: {
+  updates: readonly ChatBlock[] | undefined;
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
 }): React.JSX.Element | null {
-  const updates = useKeptAbove(prevTurnId);
   if (updates.length === 0) return null;
   return (
     <div data-slot="earlier-updates" className="pt-2 pb-1 pl-8">
