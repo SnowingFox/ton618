@@ -44,11 +44,18 @@ func newIdentityLaunch(t *testing.T, answer *turn.PushIdentity, withTokens bool)
 	return f
 }
 
+// put adds a thread. A launch before may still have its title job reading the store.
+func (f *identityLaunch) put(id string, th protocol.Thread) {
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	f.store.threads[id] = th
+}
+
 func (f *identityLaunch) run(id string, th protocol.Thread, in turn.StartTurnInput) harness.TurnRequest {
 	f.t.Helper()
 	th.ID, th.WorkspaceID, th.ProjectID, th.TargetID, th.Cwd = id, "default", "proj-1", "box", "/home/dev/repo"
 	th.Harness, th.ModelKey, th.RouteID, th.Status = protocol.HarnessClaudeCode, "auto/claude-opus-5-5", "magpie", protocol.ThreadStatusIdle
-	f.store.threads[id] = th
+	f.put(id, th)
 	f.captured = harness.TurnRequest{}
 	if _, err := f.coord.StartTurn(context.Background(), id, in); err != nil {
 		f.t.Fatal(err)
@@ -65,7 +72,7 @@ func TestLaunchUsesThePersonsIdentity(t *testing.T) {
 	answer := &turn.PushIdentity{Computer: turn.GitSharedComputer, RepoURL: "https://github.com/acme/api.git",
 		AuthorName: "ada-gh", AuthorEmail: "201+ada-gh@users.noreply.github.com", Account: "@ada-gh on github.com"}
 	f := newIdentityLaunch(t, answer, true)
-	f.store.threads["cap"] = protocol.Thread{ID: "cap", WorkspaceID: "default", IsCaptain: true, CreatedByUserID: "ada"}
+	f.put("cap", protocol.Thread{ID: "cap", WorkspaceID: "default", IsCaptain: true, CreatedByUserID: "ada"})
 
 	req := f.run("crew", protocol.Thread{CaptainID: "cap", CreatedByUserID: "bob"}, turn.StartTurnInput{Message: "go", UserID: "bob"})
 	if len(f.seen) != 1 || f.seen[0].PersonID != "ada" || f.seen[0].Target.ID != "box" {
