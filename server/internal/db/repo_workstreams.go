@@ -19,17 +19,21 @@ import (
 // turn can't collect an unbounded backlog.
 const MaxQueuedMessagesPerThread = 50
 
+// MaxHeldMessagesPerThread bounds what one thread stores while new turns are held: crew wake-ups and
+// timers of a busy captain wait there too, and none of them may be refused.
+const MaxHeldMessagesPerThread = 1000
+
 // ErrQueueFull: the thread already holds MaxQueuedMessagesPerThread queued messages.
 var ErrQueueFull = fmt.Errorf("too many queued messages: wait for the workstream to catch up")
 
-const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at`
+const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error`
 
 func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 	var q protocol.QueuedMessage
-	var rawAtt, rawSource, rawReplyTo []byte
+	var rawAtt, rawSource, rawReplyTo, rawOptions []byte
 	var intent string
 	var createdAt time.Time
-	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt); err != nil {
+	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt, &q.Held, &rawOptions, &q.StartError); err != nil {
 		return protocol.QueuedMessage{}, err
 	}
 	if len(rawAtt) > 0 {
@@ -49,6 +53,13 @@ func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 		if json.Unmarshal(rawReplyTo, &ref) == nil && ref.TurnID != "" {
 			q.ReplyTo = &ref
 		}
+	}
+	if len(rawOptions) > 0 && string(rawOptions) != "null" {
+		var opt protocol.QueuedTurnOptions
+		if err := json.Unmarshal(rawOptions, &opt); err != nil {
+			return protocol.QueuedMessage{}, fmt.Errorf("queued message options: %w", err)
+		}
+		q.Options = &opt
 	}
 	q.Intent = protocol.TurnIntent(intent)
 	q.CreatedAt = formatTS(createdAt)
@@ -82,6 +93,10 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 			return protocol.QueuedMessage{}, fmt.Errorf("marshal reply_to: %w", err)
 		}
 	}
+	optionsJSON, err := queuedOptionsJSON(q.Options)
+	if err != nil {
+		return protocol.QueuedMessage{}, err
+	}
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("begin enqueue tx: %w", err)
@@ -95,14 +110,18 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_queued_messages WHERE thread_id = $1`, q.ThreadID).Scan(&n); err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("count queued messages: %w", err)
 	}
-	if n >= MaxQueuedMessagesPerThread {
+	limit := MaxQueuedMessagesPerThread
+	if q.Held {
+		limit = MaxHeldMessagesPerThread
+	}
+	if n >= limit {
 		return protocol.QueuedMessage{}, ErrQueueFull
 	}
 	out, err := scanQueuedMessage(tx.QueryRow(ctx, `
-		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp())
+		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11)
 		RETURNING `+queuedMessageCols,
-		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON))
+		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, q.Held, optionsJSON))
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}
@@ -136,66 +155,13 @@ func (d *DB) ListThreadQueuedMessages(ctx context.Context, threadID string) ([]p
 // DeleteThreadQueuedMessage removes one queued message; senderUserID, when set, must be its
 // sender (a person withdraws only their own). Reports whether a row was removed.
 func (d *DB) DeleteThreadQueuedMessage(ctx context.Context, threadID, id, senderUserID string) (bool, error) {
-	q := `DELETE FROM thread_queued_messages WHERE thread_id = $1 AND id = $2`
-	args := []any{threadID, id}
-	if s := strings.TrimSpace(senderUserID); s != "" {
-		q += ` AND user_id = $3`
-		args = append(args, s)
-	}
-	tag, err := d.pool.Exec(ctx, q, args...)
-	if err != nil {
-		return false, fmt.Errorf("delete queued message: %w", err)
-	}
-	return tag.RowsAffected() > 0, nil
-}
-
-// ClaimThreadQueuedRun removes and returns the head of a thread's queue: the oldest message
-// and every message right after it from the same sender (they become one turn). Rows are
-// locked with SKIP LOCKED so two drains never claim the same message; an empty result means
-// nothing (or nothing unclaimed) is queued.
-func (d *DB) ClaimThreadQueuedRun(ctx context.Context, threadID string) ([]protocol.QueuedMessage, error) {
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("begin claim tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	rows, err := tx.Query(ctx, `
-		SELECT `+queuedMessageCols+`
-		FROM thread_queued_messages WHERE thread_id = $1
-		ORDER BY created_at, id
-		LIMIT $2
-		FOR UPDATE SKIP LOCKED`, threadID, MaxQueuedMessagesPerThread)
-	if err != nil {
-		return nil, fmt.Errorf("claim queued messages: %w", err)
-	}
-	var all []protocol.QueuedMessage
-	for rows.Next() {
-		q, err := scanQueuedMessage(rows)
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan queued message: %w", err)
-		}
-		all = append(all, q)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	run := QueuedRun(all)
-	if len(run) == 0 {
-		return nil, nil
-	}
-	ids := make([]string, len(run))
-	for i, q := range run {
-		ids[i] = q.ID
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM thread_queued_messages WHERE id = ANY($1)`, ids); err != nil {
-		return nil, fmt.Errorf("delete claimed messages: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit claim: %w", err)
-	}
-	return run, nil
+	removed := false
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		n, err := dropQueued(ctx, tx, "skipped", "Withdrawn", `thread_id = $1 AND id = $2 AND ($3 = '' OR user_id = $3)`, threadID, id, strings.TrimSpace(senderUserID))
+		removed = n > 0
+		return err
+	})
+	return removed, err
 }
 
 // QueuedRun is the head of an ordered queue that becomes one turn: the first message and the
@@ -218,14 +184,16 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		if q.ReplyTo != nil {
 			replyKey = strings.TrimSpace(q.ReplyTo.TurnID) + "/" + strings.TrimSpace(q.ReplyTo.MessageKey)
 		}
-		return strings.TrimSpace(q.SenderUserID) + "|" + string(q.Intent) + "|" + kind + "|" + replyKey
+		options, _ := queuedOptionsJSON(q.Options)
+		return strings.TrimSpace(q.SenderUserID) + "|" + string(q.Intent) + "|" + kind + "|" + replyKey + "|" + string(options)
 	}
 	out := []protocol.QueuedMessage{head}
-	if head.Intent != "" {
+	command := func(q protocol.QueuedMessage) bool { return strings.HasPrefix(strings.TrimSpace(q.Message), "/") }
+	if head.Intent != "" || command(head) || !mergeableSource(head.Source) {
 		return out
 	}
 	for _, q := range queue[1:] {
-		if key(q) != key(head) {
+		if command(q) || key(q) != key(head) {
 			break
 		}
 		out = append(out, q)
@@ -233,70 +201,47 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	return out
 }
 
-// RequeueThreadMessages puts claimed messages back (their drain could not start a turn),
-// keeping their ids and times so the order is unchanged.
-func (d *DB) RequeueThreadMessages(ctx context.Context, workspaceID string, msgs []protocol.QueuedMessage) error {
-	for _, q := range msgs {
-		atts := q.Attachments
-		if atts == nil {
-			atts = []protocol.TurnAttachment{}
-		}
-		attJSON, _ := json.Marshal(atts)
-		var sourceJSON []byte
-		if q.Source != nil && q.Source.Kind != "" {
-			sourceJSON, _ = json.Marshal(q.Source)
-		}
-		var replyToJSON []byte
-		if q.ReplyTo != nil && q.ReplyTo.TurnID != "" {
-			replyToJSON, _ = json.Marshal(q.ReplyTo)
-		}
-		created, err := time.Parse(time.RFC3339Nano, q.CreatedAt)
-		if err != nil {
-			created = time.Now().UTC()
-		}
-		if _, err := d.pool.Exec(ctx, `
-			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-			ON CONFLICT (id) DO NOTHING`,
-			q.ID, q.ThreadID, workspaceID, q.SenderUserID, q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, created); err != nil {
-			return fmt.Errorf("requeue message: %w", err)
-		}
+// mergeableSource: messages people or agent threads wrote may become one turn. A crew update, an
+// automation run or a timer stays a turn of its own: its source carries what the turn is for.
+func mergeableSource(src *protocol.MessageSource) bool {
+	return src == nil || src.Kind == protocol.MessageSourceConnector || src.Kind == protocol.MessageSourceThread
+}
+
+func queuedOptionsJSON(opt *protocol.QueuedTurnOptions) ([]byte, error) {
+	if opt == nil || *opt == (protocol.QueuedTurnOptions{}) {
+		return nil, nil
 	}
-	return nil
+	raw, err := json.Marshal(opt)
+	if err != nil {
+		return nil, fmt.Errorf("marshal queued message options: %w", err)
+	}
+	return raw, nil
 }
 
 // DeleteUserQueuedMessages drops every queued message userID sent to threadID ("" = every
 // thread of the workspace): they left or were removed. Returns the thread ids that changed.
 func (d *DB) DeleteUserQueuedMessages(ctx context.Context, workspaceID, threadID, userID string) ([]string, error) {
-	q := `DELETE FROM thread_queued_messages WHERE workspace_id = $1 AND user_id = $2`
-	args := []any{workspaceID, strings.TrimSpace(userID)}
-	if strings.TrimSpace(threadID) != "" {
-		q += ` AND thread_id = $3`
-		args = append(args, threadID)
-	}
-	rows, err := d.pool.Query(ctx, q+` RETURNING thread_id`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("delete user queued messages: %w", err)
-	}
-	defer rows.Close()
-	seen := map[string]bool{}
+	const where = `workspace_id = $1 AND user_id = $2 AND ($3 = '' OR thread_id = $3)`
+	args := []any{workspaceID, strings.TrimSpace(userID), strings.TrimSpace(threadID)}
 	var out []string
-	for rows.Next() {
-		var tid string
-		if err := rows.Scan(&tid); err != nil {
-			return nil, err
+	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT thread_id FROM thread_queued_messages WHERE `+where, args...)
+		if err != nil {
+			return fmt.Errorf("list user queued messages: %w", err)
 		}
-		if !seen[tid] {
-			seen[tid] = true
-			out = append(out, tid)
+		if out, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+			return err
 		}
-	}
-	return out, rows.Err()
+		_, err = dropQueued(ctx, tx, "skipped", "Its sender left", where, args...)
+		return err
+	})
+	return out, err
 }
 
-// ThreadsWithQueuedMessages lists threads that still have queued messages (startup sweep).
+// ThreadsWithQueuedMessages lists threads with messages that can still start, longest waiting first.
 func (d *DB) ThreadsWithQueuedMessages(ctx context.Context) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `SELECT DISTINCT thread_id FROM thread_queued_messages`)
+	rows, err := d.pool.Query(ctx, `SELECT q.thread_id FROM thread_queued_messages q JOIN threads t ON t.id = q.thread_id
+		WHERE q.start_error = '' AND NOT t.archived GROUP BY q.thread_id ORDER BY MIN(q.created_at), q.thread_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list queued threads: %w", err)
 	}

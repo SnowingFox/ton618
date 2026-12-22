@@ -556,33 +556,6 @@ func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.Me
 	c.deliverCrewWakeLocal(botID, message, source)
 }
 
-func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protocol.MessageSource) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	bot, err := c.store.GetThread(ctx, botID)
-	if err != nil {
-		return
-	}
-	if bot.IntegrationBotID != "" && !bot.IsCaptain {
-		// An integration thread: wake it while its captain auto-wakes on crew.
-		if bot.Archived {
-			return
-		}
-		cap, cErr := c.store.GetThread(ctx, bot.IntegrationBotID)
-		if cErr != nil || !shouldAutoWakeBot(cap) {
-			return
-		}
-	} else if !shouldAutoWakeBot(bot) {
-		return
-	}
-	_, _ = c.SendOrSteer(ctx, botID, StartTurnInput{
-		Message:  message,
-		AutoWake: true,
-		Source:   source,
-	})
-}
-
 func canWakeThreadOnIssueComment(th protocol.Thread) bool {
 	if strings.TrimSpace(th.ID) == "" || th.Archived {
 		return false

@@ -59,6 +59,7 @@ type Coordinator struct {
 	pushIdentity          PushIdentitySource      // TON-348: push/PR through the workspace GitHub App
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
+	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)
 	titleGenFn            func(ctx context.Context, thread protocol.Thread, execTarget target.ExecutionTarget, req harness.TurnRequest, userMessage string) (string, error)
 	machineGate           machines.Gate
@@ -497,6 +498,9 @@ func (c *Coordinator) WaitThreadIdle(ctx context.Context, threadID string) error
 // Shutdown cancels every in-flight turn and waits up to ctx for clean teardown.
 func (c *Coordinator) Shutdown(ctx context.Context) {
 	if c.crewWaker != nil {
+		if c.TurnsHeld(ctx) {
+			c.crewWaker.FlushPending() // stored for the next server
+		}
 		c.crewWaker.Stop()
 	}
 	c.mu.RLock()

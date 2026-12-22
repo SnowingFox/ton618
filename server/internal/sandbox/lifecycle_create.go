@@ -46,6 +46,9 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.Clou
 // service_id before driver.Create, and tries services in order until one creates and bootstraps
 // the sandbox (TON-272).
 func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error) {
+	if err := s.refuseHeldStart(ctx, req); err != nil {
+		return nil, err
+	}
 	sizeID := req.Size
 	if sizeID == "" {
 		sizeID = s.cfg.DefaultSize

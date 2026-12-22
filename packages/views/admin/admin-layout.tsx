@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   Network,
   Play,
+  RefreshCw,
   Server,
   ShieldCheck,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import { AdminPermissionsPage } from "./permissions-page";
 import { AdminRunDetailPage } from "./run-detail-page";
 import { AdminRunsPage } from "./runs-page";
 import { AdminStabilityPage } from "./stability-page";
+import { AdminUpdatesPage } from "./updates-page";
 
 const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
   overview: LayoutDashboard,
@@ -38,6 +40,7 @@ const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
   stability: Activity,
   gateway: Network,
   cloud: Cloud,
+  updates: RefreshCw,
   billing: CreditCard,
   permissions: ShieldCheck,
 };
@@ -78,6 +81,7 @@ export function AdminLayout(): React.JSX.Element {
           <Route path="stability" element={<AdminStabilityPage />} />
           <Route path="gateway" element={<AdminGatewayPage />} />
           <Route path="cloud" element={<AdminCloudProvidersPage />} />
+          <Route path="updates" element={<AdminUpdatesPage />} />
           <Route path="billing" element={<AdminBillingPage />} />
           <Route path="permissions" element={<AdminPermissionsPage />} />
           <Route path="*" element={<Navigate to="overview" replace />} />

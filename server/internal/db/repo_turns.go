@@ -12,7 +12,12 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// CreateTurn creates a turn. It returns ErrTurnsHeld while an operator holds new turns.
 func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error) {
+	return d.createTurn(ctx, turn, nil)
+}
+
+func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string) (protocol.TurnRecord, error) {
 	if turn.ID == "" {
 		turn.ID = uuid.NewString()
 	}
@@ -48,6 +53,12 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 		return protocol.TurnRecord{}, fmt.Errorf("begin create turn tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := refuseWhileHeld(ctx, tx); err != nil {
+		return protocol.TurnRecord{}, err
+	}
+	if err := takeQueuedMessages(ctx, tx, turn.ThreadID, turn.ID, queuedIDs); err != nil {
+		return protocol.TurnRecord{}, err
+	}
 
 	now := time.Now().UTC()
 	var turnIdx int

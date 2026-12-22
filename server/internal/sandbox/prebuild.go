@@ -208,6 +208,7 @@ func (s *Service) startBuild(snapshotID string) {
 			s.mu.Unlock()
 		}()
 		for {
+			s.waitForStartHold(buildCtx)
 			if buildCtx.Err() != nil {
 				return
 			}

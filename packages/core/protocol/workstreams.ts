@@ -37,7 +37,7 @@ export interface TurnReaction {
   updatedAt: string;
 }
 
-/** A member's message waiting for another member's turn to end. */
+/** A message that starts its turn later: after another member's turn, or after an update. */
 export interface QueuedMessage {
   id: string;
   threadId: string;
@@ -48,6 +48,10 @@ export interface QueuedMessage {
   intent?: TurnIntent;
   replyTo?: TurnReplyRef;
   createdAt: string;
+  /** It waits because an operator holds new turns while an update is installed (TON-386). */
+  held?: boolean;
+  /** Why it could not start afterwards. It stays until its sender withdraws it. */
+  startError?: string;
 }
 
 export interface WorkstreamMember {

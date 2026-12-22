@@ -447,16 +447,13 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	if err != nil {
 		return fail(SendFailureReason(err), true, true)
 	}
-	turnID := ""
-	switch {
-	case res.Turn != nil:
-		turnID = res.Turn.ID
-	case res.Steer != nil:
-		turnID = res.Steer.TurnID
+	if res.Queued != nil {
+		s.broadcastRun(ctx, a, run.ID) // still queued: the hold's turn links the run (TON-386)
+		return run, nil
 	}
-	run.TurnID = turnID
+	run.TurnID = sentTurnID(res)
 	run.Status = string(protocol.AutomationRunRunning)
-	_ = s.db.UpdateAutomationRun(ctx, run.ID, run.Status, "", th.ID, turnID)
+	_ = s.db.UpdateAutomationRun(ctx, run.ID, run.Status, "", th.ID, run.TurnID)
 	s.broadcastRun(ctx, a, run.ID)
 	return run, nil
 }
@@ -904,13 +901,9 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 		_ = s.db.SetWakeupResult(ctx, w.ID, "", SendFailureReason(err))
 		return
 	}
-	turnID := ""
-	if res.Turn != nil {
-		turnID = res.Turn.ID
-	} else if res.Steer != nil {
-		turnID = res.Steer.TurnID
+	if res.Queued == nil { // else its turn links it after the hold
+		_ = s.db.SetWakeupResult(ctx, w.ID, sentTurnID(res), "")
 	}
-	_ = s.db.SetWakeupResult(ctx, w.ID, turnID, "")
 }
 
 /* -------------------------------------------------------------------------- */

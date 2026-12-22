@@ -5,8 +5,10 @@ import {
   formatChatTime,
   formatChatTimeFull,
   groupQueued,
+  holdNotice,
   membersLabel,
   messageOrigin,
+  peopleQueue,
   resolveChatPerson,
   stripConnectorMetadata,
   turnSenderId,
@@ -104,5 +106,24 @@ describe("workstream chat model (TON-228)", () => {
     expect(formatChatTime("not-a-date", now)).toBe("");
     expect(formatChatTimeFull(sameDayIso)).toMatch(/2026/);
     expect(formatChatTimeFull(undefined)).toBe("");
+  });
+});
+
+describe("messages that wait for an update (TON-386)", () => {
+  const q = (over: Partial<QueuedMessage>): QueuedMessage => ({
+    id: "q", threadId: "t", senderUserId: "me", message: "hi", createdAt: "2026-12-22T10:00:00Z", held: true, ...over,
+  });
+  test("the sender reads that their message is saved", () => {
+    expect(holdNotice([q({})], "me")).toBe("Updates are being installed. Your message is saved and will run afterwards.");
+    expect(holdNotice([q({}), q({ id: "2" })], "me")).toContain("Your messages are saved");
+    expect(holdNotice([q({ senderUserId: "other" })], "me")).toBe("Updates are being installed. Waiting messages run afterwards.");
+    expect(holdNotice([q({ held: false })], "me")).toBeNull();
+  });
+  test("crew updates, timers and automations wait without a row", () => {
+    const work = (["crew_update", "timer", "automation", "outcome"] as const).map((kind) => q({ source: { kind } }));
+    expect(peopleQueue([...work, q({ id: "mine" })]).map((m) => m.id)).toEqual(["mine"]);
+  });
+  test("a message that could not start stands apart", () => {
+    expect(groupQueued([q({ id: "1", held: false, startError: "offline" }), q({ id: "2" })])).toHaveLength(2);
   });
 });

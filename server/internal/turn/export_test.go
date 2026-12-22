@@ -1,6 +1,9 @@
 package turn
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetCheckoutRetryBackoffForTest shortens the pause before a sandbox clone or fetch retry
 // (TON-212) and returns the restore func.
@@ -16,3 +19,6 @@ func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.reconnectNotice = d
 	c.cfgMu.Unlock()
 }
+
+// SweepQueues is one round of RunQueueSweeper.
+func (c *Coordinator) SweepQueues(ctx context.Context) { c.sweepQueues(ctx, map[string]time.Time{}) }

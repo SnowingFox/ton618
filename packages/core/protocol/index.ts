@@ -16,6 +16,7 @@ export * from "./cloud";
 export * from "./billing";
 export * from "./auth";
 export * from "./admin";
+export * from "./turn-hold";
 export * from "./connectors";
 export * from "./browser";
 export * from "./integrations";

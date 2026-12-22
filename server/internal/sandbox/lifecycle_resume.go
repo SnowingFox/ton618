@@ -13,6 +13,11 @@ import (
 
 // resume brings a live sandbox to running (Connect) and makes sure its daemon is connected.
 func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandboxRow) (*Started, error) {
+	if r.State != protocol.CloudSandboxRunning {
+		if err := s.refuseHeldStart(ctx, req); err != nil {
+			return nil, err
+		}
+	}
 	e := s.entry(r.ServiceID)
 	now := s.now()
 	if e == nil || e.driver == nil || !s.reachable(e, now) {

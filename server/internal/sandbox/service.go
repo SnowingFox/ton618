@@ -170,13 +170,14 @@ type Service struct {
 	conns          map[string]Conn // sandbox id → live connection (access token in memory)
 	leases         map[string]*sandboxLease
 	leaseSeq       uint64
-	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
-	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
-	building       map[string]bool        // snapshot ids being built in this process
-	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
-	deletingSnaps  bool                   // background released-snapshot delete worker is active
-	deleteDirty    bool                   // another release arrived while the delete worker ran
-	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
+	threadLocks    map[string]*threadLock     // owner thread id → context-cancellable Ensure lock
+	sandboxOpLocks map[string]*opLock         // sandbox id → lease transition serialization lock
+	building       map[string]bool            // snapshot ids being built in this process
+	orphansSeen    map[string]bool            // service id + provider ref: orphaned in the last reconcile pass
+	startHold      func(context.Context) bool // SetStartHold
+	deletingSnaps  bool                       // background released-snapshot delete worker is active
+	deleteDirty    bool                       // another release arrived while the delete worker ran
+	lastEventPrune time.Time                  // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
 

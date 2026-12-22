@@ -284,8 +284,9 @@ func (d *DB) SetWakeupResult(ctx context.Context, id, turnID, errText string) er
 // reloaded mid-delivery) back to pending, so the next tick delivers them; it returns how many.
 func (d *DB) RequeueStaleWakeups(ctx context.Context, claimedBefore time.Time) (int64, error) {
 	tag, err := d.pool.Exec(ctx, `
-		UPDATE thread_wakeups SET status = 'pending', claimed_at = NULL
-		WHERE status = 'delivering' AND claimed_at < $1
+		UPDATE thread_wakeups w SET status = 'pending', claimed_at = NULL
+		WHERE w.status = 'delivering' AND w.claimed_at < $1
+			AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.source->>'wakeupId' = w.id)
 	`, claimedBefore)
 	if err != nil {
 		return 0, err

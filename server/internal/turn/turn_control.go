@@ -21,6 +21,8 @@ const turnSettleWait = 3 * time.Second
 type SendResult struct {
 	Turn  *protocol.TurnRecord
 	Steer *protocol.SteerReceipt
+	// Queued: turns are held (TON-386); the message is stored and starts its turn afterwards.
+	Queued *protocol.QueuedMessage
 }
 
 // SendOrSteer starts a turn, or, when a live turn on the thread can still accept input (e.g. a
@@ -86,9 +88,9 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 				return SendResult{}, ErrTurnAlreadyActive
 			}
 		}
-		rec, err := c.StartTurn(ctx, threadID, input)
+		res, err := c.StartOrHold(ctx, threadID, input)
 		if err == nil {
-			return SendResult{Turn: &rec}, nil
+			return res, nil
 		}
 		if errors.Is(err, ErrThreadRetiring) || !errors.Is(err, ErrTurnAlreadyActive) {
 			return SendResult{}, err
@@ -588,7 +590,7 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 	if c.IsTurnActive(threadID) {
 		return ErrTurnAlreadyActive
 	}
-	_, err := c.StartTurn(ctx, threadID, StartTurnInput{
+	_, err := c.StartOrHold(ctx, threadID, StartTurnInput{
 		Message: "/compact",
 		UserID:  SenderFrom(ctx),
 	})

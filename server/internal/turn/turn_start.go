@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -23,10 +24,12 @@ import (
 // the harness process start and title generation) runs in launchTurn; its failures end the turn
 // with turn_failed and release the slot.
 func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input StartTurnInput) (protocol.TurnRecord, error) {
-	return c.startTurn(ctx, threadID, input, nil)
+	return c.startTurn(ctx, threadID, input, nil, nil)
 }
 
-func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn) (protocol.TurnRecord, error) {
+// startTurn is StartTurn. The queue passes the slot it reserved and the ids of the messages the turn
+// is made of. While turns are held it returns db.ErrTurnsHeld (StartOrHold stores the message).
+func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn, queued []string) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, ErrMessageRequired
 	}
@@ -77,6 +80,14 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
+
+	if len(queued) == 0 {
+		if wait, err := c.mustWait(ctx, threadID); err != nil {
+			return protocol.TurnRecord{}, err
+		} else if wait {
+			return protocol.TurnRecord{}, db.ErrTurnsHeld
+		}
+	}
 
 	// Reserve the single active-turn slot atomically before touching external processes.
 	turnCtx, cancelTurn := context.WithCancel(context.Background())
@@ -236,6 +247,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		return protocol.TurnRecord{}, fmt.Errorf("no runner registered for harness %q", thread.Harness)
 	}
 
+	statusBefore := thread.Status
 	thread.Status = protocol.ThreadStatusRunning
 	if threadDirty {
 		if updated, err := c.store.UpdateThread(ctx, thread); err == nil {
@@ -246,7 +258,13 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	}
 
 	// Persist TurnRecord.
-	turnRecord, err := c.store.CreateTurn(ctx, protocol.TurnRecord{
+	createTurn := c.store.CreateTurn
+	if qs, ok := c.queueStore(); ok && len(queued) > 0 {
+		createTurn = func(ctx context.Context, rec protocol.TurnRecord) (protocol.TurnRecord, error) {
+			return qs.CreateQueuedTurn(ctx, rec, queued)
+		}
+	}
+	turnRecord, err := createTurn(ctx, protocol.TurnRecord{
 		ID:          uuid.NewString(),
 		ThreadID:    thread.ID,
 		UserID:      input.UserID,
@@ -264,6 +282,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		Status:      protocol.TurnStatusRunning,
 	})
 	if err != nil {
+		_ = c.store.UpdateThreadStatus(context.WithoutCancel(ctx), thread.ID, statusBefore)
 		return protocol.TurnRecord{}, fmt.Errorf("create turn record: %w", err)
 	}
 

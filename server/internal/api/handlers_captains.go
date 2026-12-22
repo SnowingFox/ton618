@@ -509,7 +509,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
 		if status == 0 {
 			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
-			if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{
+			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
 				Message:     in.InitialMessage,
 				Attachments: boundAtts,
 				UserID:      uid,

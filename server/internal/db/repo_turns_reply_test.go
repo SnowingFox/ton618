@@ -134,21 +134,18 @@ func TestTurnReplyToPersistenceAndQueuedWorkstreamMessages(t *testing.T) {
 		t.Fatalf("unexpected listed queued messages: %+v", listed)
 	}
 
-	claimed, err := store.ClaimThreadQueuedRun(ctx, th.ID)
+	next, err := store.NextQueuedRun(ctx, th.ID)
 	if err != nil {
-		t.Fatalf("ClaimThreadQueuedRun: %v", err)
+		t.Fatalf("NextQueuedRun: %v", err)
 	}
-	if len(claimed) != 1 || claimed[0].ID != q1.ID || claimed[0].ReplyTo == nil || *claimed[0].ReplyTo != *wantReply {
-		t.Fatalf("expected only q1 in first run (distinct reply target from q2), got %+v", claimed)
+	if len(next) != 1 || next[0].ID != q1.ID || next[0].ReplyTo == nil || *next[0].ReplyTo != *wantReply {
+		t.Fatalf("expected only q1 in first run (distinct reply target from q2), got %+v", next)
 	}
-	if err := store.RequeueThreadMessages(ctx, db.DefaultWorkspaceID, claimed); err != nil {
-		t.Fatalf("RequeueThreadMessages: %v", err)
+	if _, err := store.CreateQueuedTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "q1"}, []string{q1.ID}); err != nil {
+		t.Fatalf("CreateQueuedTurn: %v", err)
 	}
-	listedAfterRequeue, err := store.ListThreadQueuedMessages(ctx, th.ID)
-	if err != nil {
-		t.Fatalf("ListThreadQueuedMessages after requeue: %v", err)
-	}
-	if len(listedAfterRequeue) != 2 || listedAfterRequeue[0].ID != q1.ID || listedAfterRequeue[0].ReplyTo == nil || *listedAfterRequeue[0].ReplyTo != *wantReply || listedAfterRequeue[1].ID != q2.ID {
-		t.Fatalf("unexpected queued messages after requeue: %+v", listedAfterRequeue)
+	left, err := store.ListThreadQueuedMessages(ctx, th.ID)
+	if err != nil || len(left) != 1 || left[0].ID != q2.ID {
+		t.Fatalf("queue after the first run = %+v, %v", left, err)
 	}
 }
