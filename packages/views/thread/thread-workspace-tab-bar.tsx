@@ -34,7 +34,8 @@ export interface ThreadWorkspaceTabBarProps {
   isLoading: boolean;
   readOnly: boolean;
   statusMeta: ReturnType<typeof getThreadStatusMeta>;
-  effectiveCwd: string | undefined;
+  /** The thread has a folder to browse, or it isn't known yet. */
+  hasFolder: boolean;
   diffStats: DiffChangeStats;
   editingTitle: boolean;
   titleInput: string;
@@ -64,7 +65,7 @@ export function ThreadWorkspaceTabBar({
   isLoading,
   readOnly,
   statusMeta,
-  effectiveCwd,
+  hasFolder,
   diffStats,
   editingTitle,
   titleInput,
@@ -487,7 +488,7 @@ export function ThreadWorkspaceTabBar({
       )}
 
       {/* Quick `+` tab button to browse & open another file */}
-      {hasSecondaryTabs && threadId && thread?.targetId && effectiveCwd && (
+      {hasSecondaryTabs && threadId && thread?.targetId && hasFolder && (
         <Pressable
           type="button"
           aria-label="Open another file"

@@ -24,6 +24,7 @@ func newIdentityLaunch(t *testing.T, answer *turn.PushIdentity, withTokens bool)
 	f := &identityLaunch{t: t, store: newMemStore(), issuer: &recordingIssuer{}}
 	f.store.targets["box"] = protocol.ExecutionTarget{ID: "box", NodeID: "local-node", Name: "Devbox", Kind: protocol.TargetKindSSH,
 		Status: protocol.TargetStatusOnline, DefaultCwd: "/home/dev"}
+	f.store.projects["proj-1"] = protocol.Project{ID: "proj-1", WorkspaceID: "default", Name: "repo", TargetID: "box", Cwd: "/home/dev/repo"}
 	reg := harness.NewRegistry(nil)
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
 		f.captured = req

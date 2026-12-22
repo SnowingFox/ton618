@@ -245,6 +245,11 @@ export interface PairedDevice {
   version?: string;
   /** Self-update state and the latest version (TON-198). Absent for SSH hosts. */
   update?: PairedDeviceUpdate;
+  /**
+   * This computer had an earlier entry it couldn't keep when it paired again (TON-367). Owner only.
+   * `updateTo`: the daemon version to update to, while it still runs an older one.
+   */
+  addedAgain?: { nodeId: string; name: string; reason: "old_daemon" | "no_proof"; updateTo?: string };
   /** How often its connection dropped in the last 24 hours and why (TON-374). Absent for none. */
   drops?: { last24h: number; lastAt?: string; lastReason?: string };
 }
@@ -362,6 +367,15 @@ export interface DevicePairing {
   nodeId?: string;
   expiresAt: string;
   createdAt: string;
+}
+
+/**
+ * What a refused approval (409 `confirm_earlier_device`) says: the computer proved it is one of the
+ * caller's devices. `hostname` is the computer pairing now, `earlierDevice.hostname` the one then.
+ */
+export interface EarlierDevicePrompt {
+  earlierDevice: { nodeId: string; name: string; hostname: string };
+  hostname: string;
 }
 
 // ── Environments & prebuilds ──────────────────────────────────────────────

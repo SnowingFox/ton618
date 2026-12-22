@@ -544,10 +544,10 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	}
 	ready := path
 	if thread.Branch != "" && thread.WorktreePath == "" {
-		wt, wtErr := c.pinThreadWorktree(ctx, &thread, execTarget, path, rep)
+		wt, wtErr := c.pinThreadWorktree(ctx, &thread, execTarget, tgtCfg, proj, path, rep)
 		if wtErr != nil {
-			if ctx.Err() != nil {
-				rep.cancelled()
+			if ctx.Err() != nil || isProjectFolderError(wtErr) {
+				rep.refuseFolder(ctx, wtErr)
 				return
 			}
 			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, path, wtErr)
@@ -557,6 +557,10 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 		if wt != "" {
 			ready = wt
 		}
+	}
+	if err := checkProjectFolder(ctx, execTarget, tgtCfg, proj, ready); err != nil {
+		rep.refuseFolder(ctx, err)
+		return
 	}
 	rep.ready(ready)
 }

@@ -45,15 +45,24 @@ type DevicePairing struct {
 	ExpiresAt      time.Time `json:"expiresAt"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"-"`
+	// ProofTokenIDs are the node_tokens rows the computer proved it holds when it asked to pair
+	// (TON-367): the devices it may come back as.
+	ProofTokenIDs []string `json:"-"`
+	// DeviceProof: the daemon announced that it can prove an earlier pairing; nil for a
+	// pairing from before it was recorded.
+	DeviceProof *bool `json:"-"`
+	// Reconnected: the approval gave the computer its earlier device id back.
+	Reconnected bool `json:"-"`
 }
 
 const pairingColumns = `id, workspace_id, code, poll_secret_hash, hostname, os, arch, requested_name, kind,
-	status, node_id, approved_by, expires_at, created_at, updated_at`
+	status, node_id, approved_by, expires_at, created_at, updated_at, proof_token_ids, device_proof, reconnected`
 
 func scanPairing(row pgx.Row) (DevicePairing, error) {
 	var p DevicePairing
 	err := row.Scan(&p.ID, &p.WorkspaceID, &p.Code, &p.PollSecretHash, &p.Hostname, &p.OS, &p.Arch,
-		&p.RequestedName, &p.Kind, &p.Status, &p.NodeID, &p.ApprovedBy, &p.ExpiresAt, &p.CreatedAt, &p.UpdatedAt)
+		&p.RequestedName, &p.Kind, &p.Status, &p.NodeID, &p.ApprovedBy, &p.ExpiresAt, &p.CreatedAt, &p.UpdatedAt,
+		&p.ProofTokenIDs, &p.DeviceProof, &p.Reconnected)
 	if err != nil {
 		return DevicePairing{}, mapNotFound(err)
 	}
@@ -72,12 +81,16 @@ func (d *DB) CreateDevicePairing(ctx context.Context, p DevicePairing) (DevicePa
 	if p.Kind == "" {
 		p.Kind = "device"
 	}
+	if p.ProofTokenIDs == nil {
+		p.ProofTokenIDs = []string{}
+	}
 	row := d.pool.QueryRow(ctx, `
 		INSERT INTO device_pairings (id, workspace_id, code, poll_secret_hash, hostname, os, arch,
-			requested_name, kind, status, expires_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+			requested_name, kind, status, expires_at, created_at, updated_at, proof_token_ids, device_proof)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW(), $12, $13)
 		RETURNING `+pairingColumns,
-		p.ID, p.WorkspaceID, p.Code, p.PollSecretHash, p.Hostname, p.OS, p.Arch, p.RequestedName, p.Kind, p.Status, p.ExpiresAt.UTC())
+		p.ID, p.WorkspaceID, p.Code, p.PollSecretHash, p.Hostname, p.OS, p.Arch, p.RequestedName, p.Kind, p.Status, p.ExpiresAt.UTC(),
+		p.ProofTokenIDs, p.DeviceProof)
 	out, err := scanPairing(row)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -221,17 +234,20 @@ type PairedDeviceRow struct {
 	Desktop bool
 	// Version is the daemon version it last connected with (TON-198).
 	Version string
+	// PairedWithProof: the daemon this device was added with announced that it can prove an earlier
+	// pairing (TON-367); false for one too old to, nil when it was not recorded.
+	PairedWithProof *bool
 }
 
 const pairedDeviceColumns = `id, workspace_id, name, hostname, os, arch, kind, ` + deviceAccessSQL + `, owner_user_id, status,
 	last_seen_at, created_at, revoked_at, (fingerprint <> ''), version, sharing_version,
  CASE WHEN selected_members THEN ARRAY(SELECT m.user_id FROM node_members m
- WHERE m.node_id=nodes.id AND m.workspace_id=nodes.workspace_id ORDER BY m.user_id) END`
+ WHERE m.node_id=nodes.id AND m.workspace_id=nodes.workspace_id ORDER BY m.user_id) END, paired_with_proof`
 
 func scanPairedDevice(row pgx.Row) (PairedDeviceRow, error) {
 	var n PairedDeviceRow
 	err := row.Scan(&n.NodeID, &n.WorkspaceID, &n.Name, &n.Hostname, &n.OS, &n.Arch, &n.Kind, &n.Access,
-		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version, &n.SharingVersion, &n.MemberUserIDs)
+		&n.OwnerUserID, &n.Status, &n.LastSeenAt, &n.CreatedAt, &n.RevokedAt, &n.Desktop, &n.Version, &n.SharingVersion, &n.MemberUserIDs, &n.PairedWithProof)
 	if err != nil {
 		return PairedDeviceRow{}, mapNotFound(err)
 	}
@@ -290,14 +306,14 @@ func insertPairedDevice(ctx context.Context, tx pgx.Tx, n PairedDeviceRow) (Pair
 	caps := `["local","ssh","docker","magpie","worktrees"]`
 	row := tx.QueryRow(ctx, `
 		INSERT INTO nodes (id, workspace_id, name, hostname, os, arch, embedded, status, version,
-			capabilities, kind, owner_user_id, access, selected_members, revoked_at, last_seen_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, $8, $9, $10, $11, NULL, NOW(), NOW(), NOW())
+			capabilities, kind, owner_user_id, access, selected_members, paired_with_proof, revoked_at, last_seen_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, FALSE, 'offline', '', $7::jsonb, $8, $9, $10, $11, $12, NULL, NOW(), NOW(), NOW())
 		ON CONFLICT (id) DO UPDATE SET
 			name = EXCLUDED.name, hostname = EXCLUDED.hostname, os = EXCLUDED.os, arch = EXCLUDED.arch,
 			kind = EXCLUDED.kind, owner_user_id = EXCLUDED.owner_user_id, access = EXCLUDED.access, selected_members = EXCLUDED.selected_members, sharing_version = nodes.sharing_version + 1,
 			revoked_at = NULL, updated_at = NOW()
 		RETURNING `+pairedDeviceColumns,
-		n.NodeID, n.WorkspaceID, n.Name, n.Hostname, n.OS, n.Arch, caps, n.Kind, n.OwnerUserID, legacyDeviceAccess(n.Access), n.Access == DeviceSelected)
+		n.NodeID, n.WorkspaceID, n.Name, n.Hostname, n.OS, n.Arch, caps, n.Kind, n.OwnerUserID, legacyDeviceAccess(n.Access), n.Access == DeviceSelected, n.PairedWithProof)
 	out, err := scanPairedDevice(row)
 	if err != nil {
 		return PairedDeviceRow{}, fmt.Errorf("create paired device: %w", err)

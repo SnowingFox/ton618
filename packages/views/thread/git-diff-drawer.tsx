@@ -17,6 +17,7 @@ import {
   useTargetGit,
   useThemeStore,
   useUpdatePreferences,
+  type ThreadFolder,
 } from "@ton618/core";
 import {
   Button,
@@ -33,10 +34,16 @@ import {
 import { DiffFileRail, FileDiffCard } from "./git-diff-file-card";
 import { buildReviewFiles, type ChangeScope } from "./git-diff-model";
 import { computeGitChangeStats } from "./thread-metrics";
+import {
+  NoFolderState,
+  WorkspaceFilesStateView,
+  refreshInFolder,
+} from "./workspace-files-availability";
+import { resolveWorkspaceFilesState } from "./workspace-files-state";
 
 export interface GitDiffDrawerProps {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   focusedFile?: string | null;
   onSelectFile?: (path: string | null) => void;
   onClose: () => void;
@@ -50,7 +57,7 @@ export interface GitDiffDrawerProps {
 
 export function GitDiffDrawer({
   targetId,
-  cwd,
+  folder,
   focusedFile,
   onSelectFile,
   onClose,
@@ -63,11 +70,16 @@ export function GitDiffDrawer({
   const setDiffView = useThemeStore((s) => s.setDiffView);
   const updatePrefs = useUpdatePreferences();
 
-  const gitQuery = useTargetGit(targetId, cwd, {
-    enabled: Boolean(targetId && cwd),
+  const gitQuery = useTargetGit(targetId, folder.cwd, {
+    enabled: Boolean(targetId && folder.cwd),
   });
 
   const data = gitQuery.data;
+  const refresh = refreshInFolder(folder, gitQuery.refetch);
+  const unavailable = resolveWorkspaceFilesState({
+    isCloud: false,
+    error: folder.error ?? (folder.byServer && !data ? gitQuery.error : null),
+  });
   const allItems = React.useMemo(
     () => buildReviewFiles(data?.files ?? [], data?.diffs ?? []),
     [data?.files, data?.diffs],
@@ -314,7 +326,7 @@ export function GitDiffDrawer({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  onClick={() => void gitQuery.refetch()}
+                  onClick={refresh}
                   aria-label="Refresh git diff"
                 />
               }
@@ -374,10 +386,14 @@ export function GitDiffDrawer({
       </div>
 
       {/* Body */}
-      {gitQuery.isLoading ? (
+      {unavailable ? (
+        <WorkspaceFilesStateView state={unavailable} subject="Changes" onRetry={refresh} />
+      ) : folder.isLoading || gitQuery.isLoading ? (
         <div className="flex flex-1 items-center justify-center text-caption text-muted-foreground-2">
           Loading uncommitted changes…
         </div>
+      ) : folder.byServer && !folder.cwd ? (
+        <NoFolderState folder={folder} />
       ) : !data?.isRepo ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-caption text-muted-foreground-2">
           <FileDiff className="size-6 opacity-40" />

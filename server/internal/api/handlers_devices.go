@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
 // Device pairing (approval codes) for `ton618-daemon pair`:
@@ -157,9 +155,14 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Kind     string `json:"kind"`
 		SetupKey string `json:"setupKey"`
+		// PreviousTokens are node tokens of the computer's earlier pairings with this server: its
+		// proof that it is the same computer (TON-367). Never logged or answered.
+		PreviousTokens []string `json:"previousTokens"`
+		// DeviceProof is announced by daemons that can send that proof, whatever their version.
+		DeviceProof bool `json:"deviceProof"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
 		return
 	}
 	// Rate limits are per real client (CF-Connecting-IP only when explicitly trusted). A setup key
@@ -199,7 +202,13 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		key       *setupKeyGrant
 		keySource setupKeySource
 		keyNodeID string
+		reconnect *db.PairedDeviceRow // the device this computer proved it is (setup key only)
 	)
+	proof, err := s.reconnectProof(ctx, in.PreviousTokens)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify this computer's earlier pairing")
+		return
+	}
 	pairWS := s.workspaceID
 	if raw := strings.TrimSpace(in.SetupKey); raw != "" {
 		grant, source, err := s.peekSetupKey(ctx, raw)
@@ -239,6 +248,14 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to allocate device id")
 			return
+		}
+		dev, same, err := s.reconnectDevice(ctx, db.DevicePairing{Kind: kind, ProofTokenIDs: proof}, grant.WorkspaceID, grant.UserID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify this computer's earlier pairing")
+			return
+		}
+		if same {
+			nodeID, reconnect = dev.NodeID, &dev
 		}
 		claimStatus := db.SetupKeyClaiming
 		if source == setupKeySourceKV {
@@ -292,6 +309,8 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			RequestedName:  clip(in.Name, 255),
 			Kind:           kind,
 			ExpiresAt:      now.Add(pairingTTL),
+			ProofTokenIDs:  proof,
+			DeviceProof:    &in.DeviceProof,
 		})
 		if errors.Is(err, db.ErrPairingCodeTaken) && attempt < 5 {
 			continue
@@ -315,7 +334,15 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		if keySource == setupKeySourceDB {
 			setupKeyID = key.ID
 		}
-		if _, err := s.approvePairingForNode(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs, keyNodeID, setupKeyID); err != nil {
+		if key.Admin {
+			caller.Role = auth.RoleAdmin // checked against the live membership above
+		}
+		if reconnect != nil {
+			_, err = s.approveReconnect(ctx, caller, created, *reconnect, "", access, key.MemberUserIDs, setupKeyID)
+		} else {
+			_, err = s.approvePairingForNode(ctx, caller, created, key.WorkspaceID, "", access, key.MemberUserIDs, keyNodeID, setupKeyID)
+		}
+		if err != nil {
 			s.markSetupKeyFailed(ctx, *key, keySource, keyNodeID)
 			writePairingDecisionError(w, err)
 			return
@@ -399,9 +426,15 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 		if ws, err := s.db.GetWorkspace(ctx, claimed.WorkspaceID); err == nil {
 			workspaceName = strings.TrimSpace(ws.Name)
 		}
+		access := ""
+		if dev, err := s.db.GetPairedDevice(ctx, claimed.NodeID); err == nil {
+			access = dev.Access
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"status": db.PairingApproved, "nodeId": claimed.NodeID, "token": token,
 			"approvedBy": approvedBy, "workspaceName": workspaceName,
+			// The computer kept its device id (TON-367), shared as access says.
+			"reconnected": claimed.Reconnected, "access": access,
 		})
 	case db.PairingClaimed:
 		writeJSON(w, http.StatusOK, map[string]any{"status": db.PairingClaimed, "nodeId": p.NodeID})
@@ -422,8 +455,12 @@ func (s *Server) claimToken(ctx context.Context, p db.DevicePairing) (string, er
 	if t, ok := s.pairing.takeToken(p.ID); ok && t.nodeID == p.NodeID {
 		return t.token, nil
 	}
-	if err := s.auth.RevokeNodeTokens(ctx, p.NodeID); err != nil {
-		return "", err
+	// A computer that came back still holds its earlier token, its only proof until the new one
+	// arrives; that one is replaced when the new token is used.
+	if !p.Reconnected {
+		if err := s.auth.RevokeNodeTokens(ctx, p.NodeID); err != nil {
+			return "", err
+		}
 	}
 	return s.auth.IssueNodeToken(ctx, p.WorkspaceID, p.NodeID, p.Kind, "", 0, 0)
 }
@@ -508,7 +545,10 @@ func (s *Server) handleListPairings(w http.ResponseWriter, r *http.Request) {
 }
 
 func writePairingDecisionError(w http.ResponseWriter, err error) {
+	var unconfirmed *earlierDeviceUnconfirmed
 	switch {
+	case errors.As(err, &unconfirmed):
+		writeEarlierDeviceUnconfirmed(w, unconfirmed)
 	case errors.Is(err, errPairingCodeRequired):
 		writeError(w, http.StatusBadRequest, "pairing_code_required", "Type the code shown on the computer you're adding.")
 	case errors.Is(err, errPairingTooManyGuesses):
@@ -517,6 +557,8 @@ func writePairingDecisionError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "No device is waiting with that code. Check the code on the device; codes expire after 5 minutes.")
 	case errors.Is(err, db.ErrDeviceMembers):
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+	case errors.Is(err, errReconnectChanged):
+		writeError(w, http.StatusConflict, "device_changed", "This computer's device entry changed while it was pairing. Check Devices, then pair it again.")
 	case errors.Is(err, db.ErrPairingNotPending):
 		writeError(w, http.StatusConflict, "pairing_not_pending", "this pairing was already decided or has expired")
 	default:
@@ -524,7 +566,7 @@ func writePairingDecisionError(w http.ResponseWriter, err error) {
 	}
 }
 
-// POST /api/devices/pairings/{id}/approve  {name?, access?}
+// POST /api/devices/pairings/{id}/approve  {name?, access?, earlierDevice?}
 func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	caller, ok := s.requireUser(w, r)
 	if !ok {
@@ -534,6 +576,8 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 		Name          string   `json:"name"`
 		Access        string   `json:"access"`
 		MemberUserIDs []string `json:"memberUserIds"`
+		// EarlierDevice is the id of the device the approver confirmed this computer was before.
+		EarlierDevice string `json:"earlierDevice"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -567,107 +611,12 @@ func (s *Server) handleApprovePairing(w http.ResponseWriter, r *http.Request) {
 	if !s.validateDeviceSharing(w, r, targetWS, isWorkspaceAdmin(caller), access, in.MemberUserIDs) {
 		return
 	}
-	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access, in.MemberUserIDs)
+	res, err := s.approvePairing(ctx, caller, p, targetWS, in.Name, access, in.MemberUserIDs, strings.TrimSpace(in.EarlierDevice))
 	if err != nil {
 		writePairingDecisionError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
-}
-
-type approvedPairing struct {
-	Pairing db.DevicePairing `json:"pairing"`
-	Device  pairedDevice     `json:"device"`
-}
-
-// approvePairing approves pending pairing p into targetWS as caller: it mints the node token
-// (held in memory until the daemon's next poll), registers the device node and, for a device
-// (not a pool host), its execution target. Callers check permissions and the access first.
-func (s *Server) approvePairing(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string) (approvedPairing, error) {
-	nodeID, err := newDeviceNodeID(p.Kind)
-	if err != nil {
-		return approvedPairing{}, err
-	}
-	return s.approvePairingForNode(ctx, caller, p, targetWS, requestedName, access, ids, nodeID, "")
-}
-
-func (s *Server) approvePairingForNode(ctx context.Context, caller auth.Principal, p db.DevicePairing, targetWS, requestedName, access string, ids []string, nodeID, setupKeyID string) (approvedPairing, error) {
-	now := time.Now().UTC()
-	if p.Status != db.PairingPending || !now.Before(p.ExpiresAt) {
-		return approvedPairing{}, db.ErrPairingNotPending
-	}
-	token, err := s.auth.IssueNodeToken(ctx, targetWS, nodeID, p.Kind, "", 0, 0)
-	if err != nil {
-		return approvedPairing{}, fmt.Errorf("issue node token: %w", err)
-	}
-	name := clip(requestedName, 255)
-	if name == "" {
-		name = p.RequestedName
-	}
-	if name == "" {
-		name = p.Hostname
-	}
-	if name == "" {
-		name = nodeID
-	}
-	decided, device, err := s.db.ApproveDevicePairingWithSetupKey(ctx, p.ID, now, db.PairedDeviceRow{
-		NodeID:        nodeID,
-		WorkspaceID:   targetWS,
-		Name:          name,
-		Hostname:      p.Hostname,
-		OS:            p.OS,
-		Arch:          p.Arch,
-		Kind:          p.Kind,
-		Access:        access,
-		MemberUserIDs: ids,
-		OwnerUserID:   caller.UserID,
-	}, setupKeyID)
-	if err != nil {
-		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)
-		return approvedPairing{}, err
-	}
-	s.pairing.putToken(p.ID, nodeID, token, p.ExpiresAt)
-	s.ensureDeviceTarget(ctx, device)
-	s.telemetry.Audit(telemetry.AuditEntry{
-		Time: now, WorkspaceID: targetWS, ActorKind: string(caller.Kind), ActorID: caller.UserID,
-		Action: "node.pair", Resource: "node:" + nodeID, Outcome: "allowed",
-		Detail: map[string]any{"kind": decided.Kind, "access": access, "hostname": decided.Hostname, "pairingId": decided.ID},
-	})
-	s.broadcastPairing(decided)
-	return approvedPairing{Pairing: decided, Device: s.pairedDeviceJSON(device)}, nil
-}
-
-// ensureDeviceTarget gives a device node its execution target (best effort: the device is
-// paired either way, and the next approve/enroll/rename retries).
-func (s *Server) ensureDeviceTarget(ctx context.Context, device db.PairedDeviceRow) {
-	if device.Kind != "device" || s.db == nil {
-		return
-	}
-	tgt, err := s.db.EnsureDeviceTarget(ctx, device)
-	if err != nil {
-		return
-	}
-	s.broadcastDeviceTarget(tgt, device)
-}
-
-// broadcastDeviceTarget tells clients a device target changed. A personal device's target
-// goes only to its owner.
-func (s *Server) broadcastDeviceTarget(tgt protocol.ExecutionTarget, device db.PairedDeviceRow) {
-	if s.realtimeHub == nil {
-		return
-	}
-	cp := tgt
-	ev := protocol.WorkspaceEvent{
-		WorkspaceID: tgt.WorkspaceID,
-		Type:        "target.status",
-		TargetID:    tgt.ID,
-		Status:      string(tgt.Status),
-		Target:      &cp,
-	}
-	if personalDevice(device) {
-		ev.OnlyUserID = device.OwnerUserID
-	}
-	s.realtimeHub.BroadcastWorkspaceEvent(ev)
 }
 
 // POST /api/devices/pairings/{id}/reject

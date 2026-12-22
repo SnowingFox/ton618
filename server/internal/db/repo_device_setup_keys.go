@@ -208,17 +208,26 @@ func (d *DB) ApproveDevicePairingWithSetupKey(ctx context.Context, id string, no
 		return DevicePairing{}, PairedDeviceRow{}, err
 	}
 	if strings.TrimSpace(setupKeyID) != "" {
-		ct, err := tx.Exec(ctx, `
-			UPDATE device_setup_keys
-			SET status = $2
-			WHERE id = $1 AND status = 'claiming' AND node_id = $3`,
-			setupKeyID, SetupKeyPaired, dev.NodeID)
-		if err != nil {
-			return DevicePairing{}, PairedDeviceRow{}, fmt.Errorf("finalize device setup key: %w", err)
-		}
-		if ct.RowsAffected() != 1 {
-			return DevicePairing{}, PairedDeviceRow{}, ErrSetupKeyClaimLost
+		if err := finalizeDeviceSetupKey(ctx, tx, setupKeyID, dev.NodeID); err != nil {
+			return DevicePairing{}, PairedDeviceRow{}, err
 		}
 	}
 	return p, dev, tx.Commit(ctx)
+}
+
+// finalizeDeviceSetupKey moves the provisional claim of setupKeyID for nodeID to paired, or
+// returns ErrSetupKeyClaimLost when it is no longer that claim.
+func finalizeDeviceSetupKey(ctx context.Context, tx pgx.Tx, setupKeyID, nodeID string) error {
+	ct, err := tx.Exec(ctx, `
+		UPDATE device_setup_keys
+		SET status = $2
+		WHERE id = $1 AND status = 'claiming' AND node_id = $3`,
+		setupKeyID, SetupKeyPaired, nodeID)
+	if err != nil {
+		return fmt.Errorf("finalize device setup key: %w", err)
+	}
+	if ct.RowsAffected() != 1 {
+		return ErrSetupKeyClaimLost
+	}
+	return nil
 }

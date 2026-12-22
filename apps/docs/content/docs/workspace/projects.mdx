@@ -82,6 +82,8 @@ ton projects folders remove stack docs         # files stay
 
 A project can also live on more than one of your machines: **Projects → ▸ → Add a machine** records where its folder is on another device (or clones its repository there). Threads on that machine start in that folder.
 
+A thread with a project only starts in that project's folder. If the project isn't on the thread's device and has no repository to clone, the thread doesn't start: it says which computer has the project and offers **Add a machine**. It also doesn't start when the folder is missing or isn't in a Git repository (a subfolder of a repository is fine). Threads without a project start in the device's default folder.
+
 ## Where repositories are cloned
 
 When ton618 clones a project's repository onto one of your own devices (a paired computer, an SSH host, or the computer running the server), it goes under the **workbench**:

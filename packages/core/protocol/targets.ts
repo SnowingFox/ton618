@@ -628,7 +628,8 @@ export type CheckoutFix =
   | "connect_gitlab"
   | "install_github_app"
   | "add_repo_access"
-  | "use_cloud";
+  | "use_cloud"
+  | "add_machine";
 
 /**
  * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the

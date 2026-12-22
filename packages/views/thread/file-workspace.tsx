@@ -1,5 +1,6 @@
 import * as React from "react";
 import { FileText, PanelRight } from "lucide-react";
+import { hasNoFolder, type ThreadFolder } from "@ton618/core";
 import {
   Button,
   EmptyState,
@@ -10,10 +11,12 @@ import {
 } from "@ton618/ui";
 import { FileViewerColumn } from "./workspace-file-viewer";
 import {
+  NoFolderState,
   WorkspaceFilesStateView,
   fileIconForName,
   useWorkspaceFilesState,
 } from "./workspace-files-availability";
+import { pathInFolder } from "./workspace-files-state";
 import {
   WorkspaceTreeList,
   type WorkspaceTreeListProps,
@@ -23,7 +26,7 @@ export { fileIconForName, WorkspaceTreeList, type WorkspaceTreeListProps };
 
 export interface WorkspaceFilesBrowserProps {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   onOpenFileTab: (path: string) => void;
   onReferenceInChat?: (reference: string) => void;
   focusFilterNonce?: number;
@@ -38,7 +41,7 @@ export interface WorkspaceFilesBrowserProps {
  */
 export function WorkspaceFilesBrowser({
   targetId,
-  cwd,
+  folder,
   onOpenFileTab,
   onReferenceInChat,
   focusFilterNonce,
@@ -48,8 +51,9 @@ export function WorkspaceFilesBrowser({
   const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
   const [treeRailOpen, setTreeRailOpen] = React.useState(true);
 
-  const { filesQuery, machine, unavailable, isLoading, retry } =
-    useWorkspaceFilesState(targetId, cwd, { limit: 2000, staleTime: 30_000 });
+  const cwd = folder.cwd;
+  const { filesQuery, machine, unavailable, noFolder, isLoading, retry } =
+    useWorkspaceFilesState(targetId, folder, { limit: 2000, staleTime: 30_000 });
 
   const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
   const prevWorkspaceRef = React.useRef(workspaceKey);
@@ -83,17 +87,13 @@ export function WorkspaceFilesBrowser({
     }
   }, [initialDir, initialDirNonce]);
 
-  if (!targetId || !cwd) {
+  if (noFolder) {
     return (
       <div
         data-slot="workspace-files-browser"
         className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
       >
-        <EmptyState
-          illustration="folder-empty"
-          title="No working directory"
-          description="This thread isn't attached to a folder yet. Pick a project when you start a thread."
-        />
+        <NoFolderState folder={folder} />
       </div>
     );
   }
@@ -125,7 +125,7 @@ export function WorkspaceFilesBrowser({
       {selectedPath ? (
         <FileViewerColumn
           targetId={targetId}
-          cwd={cwd}
+          folder={folder}
           filePath={selectedPath}
           treeRailOpen={treeRailOpen}
           onToggleTreeRail={() => setTreeRailOpen((v) => !v)}
@@ -191,7 +191,7 @@ export function WorkspaceFilesBrowser({
         >
           <WorkspaceTreeList
             targetId={targetId}
-            cwd={cwd}
+            folder={folder}
             selectedPath={selectedPath}
             onSelectFile={setSelectedPath}
             onDoubleClickFile={onOpenFileTab}
@@ -208,7 +208,7 @@ export function WorkspaceFilesBrowser({
 
 export interface WorkspaceFileTabViewProps {
   targetId?: string;
-  cwd?: string;
+  folder: ThreadFolder;
   filePath: string;
   onOpenFileTab: (path: string) => void;
   onReferenceInChat?: (reference: string) => void;
@@ -220,14 +220,26 @@ export interface WorkspaceFileTabViewProps {
  */
 export function WorkspaceFileTabView({
   targetId,
-  cwd,
-  filePath,
+  folder,
+  filePath: openedPath,
   onOpenFileTab,
   onReferenceInChat,
 }: WorkspaceFileTabViewProps): React.JSX.Element {
   const [treeRailOpen, setTreeRailOpen] = React.useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 900,
   );
+  const filePath = pathInFolder(openedPath, folder.cwd);
+
+  if (folder.byServer && hasNoFolder(folder)) {
+    return (
+      <div
+        data-slot="workspace-file-view"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden bg-panel"
+      >
+        <NoFolderState folder={folder} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -237,7 +249,7 @@ export function WorkspaceFileTabView({
       {/* Left: File View area */}
       <FileViewerColumn
         targetId={targetId}
-        cwd={cwd}
+        folder={folder}
         filePath={filePath}
         treeRailOpen={treeRailOpen}
         onToggleTreeRail={() => setTreeRailOpen((v) => !v)}
@@ -252,7 +264,7 @@ export function WorkspaceFileTabView({
         >
           <WorkspaceTreeList
             targetId={targetId}
-            cwd={cwd}
+            folder={folder}
             selectedPath={filePath}
             onSelectFile={onOpenFileTab}
             compact

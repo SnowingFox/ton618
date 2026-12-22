@@ -279,10 +279,8 @@ func runUninstall(args []string) int {
 		return 0
 	}
 	saved, loadErr := loadSavedConfig(*f.configPath)
-	for _, p := range []string{*f.configPath, statePathFor(*f.configPath), lockPathFor(*f.configPath)} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fatalf("uninstall: remove %s: %v", p, err)
-		}
+	if err := removePairingFiles(*f.configPath); err != nil {
+		return fatalf("uninstall: %v", err)
 	}
 	if loadErr == nil {
 		fmt.Printf("Removed the pairing with %s (%s). To remove the device from your account too, open Devices in Ton618 and revoke it.\n", saved.Server, saved.NodeID)
@@ -422,7 +420,7 @@ func runInstall(args []string) int {
 		if loadErr == nil && existing.NodeID == saved.NodeID && existing.PairedAt != "" {
 			saved.PairedAt = existing.PairedAt
 		}
-		if err := writeSavedConfig(*f.configPath, saved); err != nil {
+		if err := replacePairing(*f.configPath, saved); err != nil {
 			return fatalf("install: save %s: %v", *f.configPath, err)
 		}
 	} else if loadErr != nil {

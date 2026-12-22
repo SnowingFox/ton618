@@ -53,12 +53,14 @@ func TestDeviceSharingMigration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			const path = "migrations/083_device_sharing.sql"
-			raw, err := migrationsFS.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
+			// GetPairedDevice below also reads the column 090 adds (TON-367).
+			for _, path := range []string{"migrations/083_device_sharing.sql", "migrations/090_device_reconnect.sql"} {
+				raw, err := migrationsFS.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[path] = &fstest.MapFile{Data: raw}
 			}
-			files[path] = &fstest.MapFile{Data: raw}
 			migrate()
 			migrate()
 			if mode != "clean" {

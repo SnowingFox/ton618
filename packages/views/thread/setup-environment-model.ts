@@ -105,6 +105,7 @@ const FIX_LABELS: Record<CheckoutFix, string> = {
   install_github_app: "Install the GitHub App",
   add_repo_access: "Add repository access",
   use_cloud: "Continue in cloud",
+  add_machine: "Add a machine",
 };
 
 /**

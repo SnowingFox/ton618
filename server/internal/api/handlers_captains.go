@@ -398,9 +398,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 			if targetID == "" {
 				targetID = proj.TargetID
 			}
-			if cwd == "" && targetID == proj.TargetID {
-				cwd = proj.Cwd
-			}
+			cwd = s.storedProjectFolder(ctx, protocol.Thread{ProjectID: proj.ID, TargetID: targetID, Cwd: cwd, IsCaptain: true})
 			if harnessID == "" {
 				harnessID = proj.DefaultHarness
 			}

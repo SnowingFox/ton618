@@ -44,6 +44,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var routeErr *turn.RouteError
 		switch {
+		case writeProjectFolderError(w, err):
 		case errors.As(err, &routeErr):
 			writeError(w, http.StatusBadRequest, routeErr.Code, routeErr.Message)
 		case errors.Is(err, db.ErrNotFound):

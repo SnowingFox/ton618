@@ -67,6 +67,8 @@ type Store interface {
 	AppendEvent(ctx context.Context, threadID, turnID, eventType string, payload any) (protocol.ThreadEventRecord, error)
 	ListEventsAfterSeq(ctx context.Context, threadID string, afterSeq int64, limit int) ([]protocol.ThreadEventRecord, error)
 	UpsertBlock(ctx context.Context, b protocol.ChatBlock) (protocol.ChatBlock, error)
+	StoreTurnBlocks(ctx context.Context, turnID string, blocks []protocol.ChatBlock, throughSeq int64, ended bool) error
+	StoreUnstoredEvents(ctx context.Context, turnID string) error
 	ListBlocks(ctx context.Context, threadID string) ([]protocol.ChatBlock, error)
 	InsertTurnUsage(ctx context.Context, u protocol.TurnUsage) (protocol.TurnUsage, error)
 	UpsertQuota(ctx context.Context, q protocol.QuotaStatus) (protocol.QuotaStatus, error)

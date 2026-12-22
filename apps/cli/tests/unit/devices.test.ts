@@ -131,6 +131,31 @@ describe('ton devices', () => {
     expect(requests.at(-1)?.body).toEqual({ name: 'ci-runner', access: 'personal' });
   });
 
+  test('approve names the earlier device first and approves only once it is confirmed (TON-367)', async () => {
+    const refusing = (req: { method: string; path: string; body?: unknown }) => {
+      const confirmed = (req.body as { earlierDevice?: string } | undefined)?.earlierDevice === 'device-old';
+      if (!req.path.endsWith('/approve') || confirmed) return handler(req);
+      return {
+        status: 409,
+        body: {
+          code: 'confirm_earlier_device',
+          message: 'confirm',
+          hostname: 'other-mac',
+          earlierDevice: { nodeId: 'device-old', name: 'Studio Mac', hostname: 'studio.local' },
+        },
+      };
+    };
+    const asked = createTestRuntime(refusing);
+    expect(await runCli(ton('devices', 'approve', 'k7qx2m9p', '--ai'), '/repo', asked.runtime)).toBe(1);
+    for (const part of ['This is Studio Mac, paired before', 'studio.local', 'other-mac', '--yes']) {
+      expect(asked.output.stderr).toContain(part);
+    }
+    expect(asked.requests.filter((r) => r.method === 'POST')).toHaveLength(1);
+    const yes = createTestRuntime(refusing);
+    expect(await runCli(ton('devices', 'approve', 'k7qx2m9p', '--ai', '--yes'), '/repo', yes.runtime)).toBe(0);
+    expect(yes.requests.at(-1)?.body).toMatchObject({ earlierDevice: 'device-old' });
+  });
+
   test('approve with an ambiguous prefix or unknown code fails clearly', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('devices', 'approve', 'pair-7f3e'), '/repo', runtime)).toBe(1);

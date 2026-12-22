@@ -251,29 +251,15 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			if targetID == "" {
 				targetID = proj.TargetID
 			}
-			// proj.Cwd is a path on the project's own target; on another target it doesn't
-			// exist (docker exec then fails with exit 127), so the target default applies.
-			if targetID != proj.TargetID && cwd == strings.TrimSpace(proj.Cwd) {
-				cwd = ""
-			}
 			// On another target the coordinator clones the project's repo at turn start
 			// (ensureProjectCheckoutOnTarget) and branches the worktree off it there.
 			foreignCheckout = targetID != proj.TargetID && strings.TrimSpace(proj.RepoURL) != ""
-			if cwd == "" && targetID == proj.TargetID {
-				cwd = proj.Cwd
-			}
-			// TON-161: a project can live on several of the caller's machines. On another one
-			// a repository project resolves its recorded checkout at turn start (verified, and
-			// re-cloned when it went away), so a cwd naming that checkout is left to it; a
-			// folder project has nothing to clone, so its recorded folder is the cwd.
-			if targetID != "" && targetID != proj.TargetID {
-				if recorded := s.projectCwdOnTarget(ctx, proj, targetID); recorded != "" {
-					if foreignCheckout && sameDirPath(cwd, recorded) {
-						cwd = ""
-					} else if cwd == "" && !foreignCheckout {
-						cwd = recorded
-					}
-				}
+			switch {
+			case !isCloudTargetID(targetID):
+				// The project's folder on this device, by the rule the turn uses (TON-367).
+				cwd = s.storedProjectFolder(ctx, protocol.Thread{WorkspaceID: wsID, ProjectID: proj.ID, TargetID: firstNonEmptyStr(targetID, db.DefaultLocalTargetID), Cwd: cwd, CreatedByUserID: callerUserID, IsCaptain: in.IsCaptain})
+			case sameDirPath(cwd, proj.Cwd):
+				cwd = "" // a device path doesn't exist in a sandbox
 			}
 			if branch == "" && in.CreateWorktree {
 				branch = proj.DefaultBranch
@@ -363,10 +349,31 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		in.CreateWorktree = false
 	}
 	if in.CreateWorktree {
-		if cwd == "" || branch == "" {
+		if branch == "" {
 			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
 			return
 		}
+		tgtCfg, execTarget, err := s.execTargetFor(ctx, targetID)
+		if err != nil {
+			writeTargetResolveError(w, err)
+			return
+		}
+		source, err := s.folderRules().CheckedThreadFolder(ctx, protocol.Thread{WorkspaceID: wsID, ProjectID: strings.TrimSpace(in.ProjectID), TargetID: targetID, Cwd: cwd, CreatedByUserID: callerUserID, IsCaptain: in.IsCaptain}, tgtCfg, execTarget)
+		if writeProjectFolderError(w, err) {
+			return
+		}
+		if strings.TrimSpace(in.ProjectID) != "" {
+			cwd = source.Cwd
+		}
+		if source.CloneFirst {
+			// Deferred like above: the first turn clones the project and makes the worktree.
+			in.CreateWorktree = false
+		} else if cwd == "" {
+			writeError(w, http.StatusBadRequest, "validation_error", "createWorktree needs a git working directory and a branch")
+			return
+		}
+	}
+	if in.CreateWorktree {
 		_, execTarget, err := s.execTargetFor(ctx, targetID)
 		if err != nil {
 			writeTargetResolveError(w, err)

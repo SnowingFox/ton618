@@ -5,6 +5,7 @@ import {
   CoreProvider,
   SETUP_KEY_ERROR_MAX_BACKOFF_MS,
   SETUP_KEY_POLL_MS,
+  Ton618ApiError,
   applyWorkspaceEventToQueryClient,
   createDefaultQueryClient,
   deviceFactsPending,
@@ -18,6 +19,7 @@ import {
 } from "@ton618/core";
 import { DeviceIllustration, RelayIllustration } from "./device-illustrations";
 import { CliPairingWatcher } from "./desktop-device-cards";
+import { EarlierDeviceNotice, earlierDevicePrompt } from "./earlier-device-notice";
 import { OnboardingCliPairing } from "../onboarding/onboarding-device-step";
 import {
   PairingConnected,
@@ -75,6 +77,48 @@ function render(
     React.createElement(CoreProvider, { platform: WEB, queryClient, autoConnectWorkspaceEvents: false, children: node }),
   );
 }
+
+describe("approving a computer that was here before (TON-367)", () => {
+  const refused = (hostname: string) =>
+    new Ton618ApiError("confirm", {
+      status: 409,
+      code: "confirm_earlier_device",
+      details: { earlierDevice: { nodeId: "device-old", name: "Studio Mac", hostname: "studio.local" }, hostname },
+    });
+  test("names the device; both host names only when they differ", () => {
+    const same = render(<EarlierDeviceNotice prompt={earlierDevicePrompt(refused("STUDIO.local"))!} />);
+    expect(same).toContain("This is Studio Mac, paired before.");
+    expect(same).not.toContain("earlier-device-hosts");
+    const other = render(<EarlierDeviceNotice prompt={earlierDevicePrompt(refused("other-mac"))!} />);
+    expect(other).toContain("studio.local");
+    expect(other).toContain("other-mac");
+  });
+  test("any other refusal is not a confirmation", () => {
+    expect(earlierDevicePrompt(new Ton618ApiError("no", { status: 409, code: "pairing_not_pending" }))).toBeNull();
+    expect(earlierDevicePrompt(new Ton618ApiError("no", { status: 409, code: "confirm_earlier_device" }))).toBeNull();
+    expect(earlierDevicePrompt(new Error("offline"))).toBeNull();
+  });
+});
+
+describe("a computer added again (TON-367)", () => {
+  const again = (reason: "old_daemon" | "no_proof"): PairedDevice => ({
+    ...MAC,
+    addedAgain: { nodeId: "device-old", name: "Studio Mac", reason, ...(reason === "old_daemon" ? { updateTo: "v0.2.8" } : {}) },
+  });
+  test("an old daemon is asked to update, and the projects have a way back", () => {
+    const html = render(<PairingConnected device={again("old_daemon")} />, FACTS);
+    expect(html).toContain('data-slot="device-added-again"');
+    expect(html).toContain("too old");
+    expect(html).toContain("Update it to v0.2.8 or newer");
+    expect(html).toContain("Add a machine");
+  });
+  test("no proof: no update advice; a normal pairing shows nothing", () => {
+    const html = render(<PairingConnected device={again("no_proof")} />, FACTS);
+    expect(html).toContain("Add a machine");
+    expect(html).not.toContain("Update it");
+    expect(render(<PairingConnected device={MAC} />, FACTS)).not.toContain("device-added-again");
+  });
+});
 
 describe("pairing feedback (TON-196)", () => {
   test("waiting: pixel loader, the line and one help line; no ring spinner", () => {

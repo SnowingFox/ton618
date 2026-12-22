@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -48,6 +49,7 @@ type checkoutTestStore struct {
 	projects map[string]protocol.Project
 	statuses []protocol.ThreadCheckoutStatus
 	paths    map[string]string
+	folders  []db.ProjectFolderRow // the project's folders (TON-194), when a test sets them
 }
 
 func newCheckoutTestStore() *checkoutTestStore {
@@ -159,6 +161,10 @@ func (s *checkoutTestStore) ListEventsAfterSeq(context.Context, string, int64, i
 func (s *checkoutTestStore) UpsertBlock(_ context.Context, b protocol.ChatBlock) (protocol.ChatBlock, error) {
 	return b, nil
 }
+func (s *checkoutTestStore) StoreTurnBlocks(context.Context, string, []protocol.ChatBlock, int64, bool) error {
+	return nil
+}
+func (s *checkoutTestStore) StoreUnstoredEvents(context.Context, string) error { return nil }
 func (s *checkoutTestStore) ListBlocks(context.Context, string) ([]protocol.ChatBlock, error) {
 	return nil, nil
 }

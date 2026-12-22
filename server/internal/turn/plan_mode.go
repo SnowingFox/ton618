@@ -97,10 +97,6 @@ func looksLikePlan(markdown string) bool {
 	return false
 }
 
-// planDecidedStopReason is the stop reason of a planning turn the user decided while it was
-// still live (DecidePlan ended it to start the next turn).
-const planDecidedStopReason = "plan_decided"
-
 // planTurnStopTimeout bounds how long DecidePlan waits for a live planning turn to end.
 const planTurnStopTimeout = 20 * time.Second
 
@@ -216,12 +212,13 @@ func (c *Coordinator) DecidePlan(
 		Markdown: effectiveMarkdown,
 		Feedback: feedback,
 	}
+	// The row before the event, so no thread read has the event's seq without the decision.
+	if _, err := c.store.UpsertBlock(ctx, *targetPlan); err != nil {
+		return fmt.Errorf("update plan block: %w", err)
+	}
 	rec, err := c.store.AppendEvent(ctx, threadID, targetPlan.TurnID, "plan_decided", decidedEvent)
 	if err != nil {
 		return fmt.Errorf("append plan_decided event: %w", err)
-	}
-	if _, err := c.store.UpsertBlock(ctx, *targetPlan); err != nil {
-		return fmt.Errorf("update plan block: %w", err)
 	}
 	if c.broadcaster != nil {
 		c.broadcaster.BroadcastThreadEvent(rec)

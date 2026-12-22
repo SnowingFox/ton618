@@ -64,7 +64,7 @@ func (c *Coordinator) compactBeforeTurn(ctx context.Context, thread protocol.Thr
 	if strings.TrimSpace(req.ProviderSessionID) == "" || req.ForkSession || strings.TrimSpace(req.ResumeSessionAt) != "" {
 		return
 	}
-	if strings.HasPrefix(strings.TrimSpace(message), "/") {
+	if harness.IsSlashCommand(message) {
 		// The turn is itself a slash command (/compact from the menu, /clear): leave it alone.
 		return
 	}

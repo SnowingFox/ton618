@@ -4,6 +4,7 @@ import type {
   Project,
   PullRequestInfo,
   Thread,
+  ThreadFolder,
   TurnRecord,
 } from "@ton618/core";
 import { ContextUsageButton } from "../composer/context-usage-popover";
@@ -15,6 +16,8 @@ export interface ComposerFooterStripProps {
   threadId?: string;
   target?: ExecutionTarget;
   thread?: Thread;
+  /** Where the thread works, as every other view of it has it (TON-367). */
+  folder?: ThreadFolder;
   /** Known from the route before `thread` resolves so captain footer usage never shifts on load. */
   isCaptain?: boolean;
   project?: Project;
@@ -41,6 +44,7 @@ export function ComposerFooterStrip({
   threadId,
   target,
   thread,
+  folder,
   isCaptain,
   project,
   branch,
@@ -66,6 +70,7 @@ export function ComposerFooterStrip({
       <TargetFooterPopover
         target={target}
         thread={thread}
+        folder={folder}
         project={project}
         branch={branch}
         branchPr={branchPr}

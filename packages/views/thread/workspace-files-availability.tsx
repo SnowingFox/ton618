@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Play, RefreshCw } from "lucide-react";
 import {
+  hasNoFolder,
   useMachines,
   useTargetFiles,
   useTargetGit,
@@ -10,6 +11,7 @@ import {
   type GitFileStatus,
   type MachineDisplayStatus,
   type MachineView,
+  type ThreadFolder,
 } from "@ton618/core";
 import {
   Button,
@@ -128,14 +130,16 @@ export function useWorkspaceMachine(
 }
 
 /**
- * Files state for a target + cwd: gates the request on the machine being awake, refetches a
- * failed listing once the machine / host comes back, and classifies what to show instead.
+ * Files state for a thread's folder: waits for the folder itself, gates the request on the
+ * machine being awake, refetches a failed listing once the machine / host comes back, and
+ * classifies what to show instead.
  */
 export function useWorkspaceFilesState(
   targetId: string | undefined,
-  cwd: string | undefined,
+  folder: ThreadFolder,
   options: { limit: number; staleTime: number },
 ) {
+  const cwd = folder.cwd;
   const machine = useWorkspaceMachine(targetId);
   const queryable = canQueryTargetFiles(machine);
   const filesQuery = useTargetFiles(targetId, cwd, undefined, {
@@ -154,10 +158,11 @@ export function useWorkspaceFilesState(
     isCloud: machine.isCloud,
     machineStatus: machine.machineStatus,
     wakePending: machine.wakePending,
-    error: filesQuery.error ?? (gitMissing ? gitQuery.error : undefined),
+    error: folder.error ?? filesQuery.error ?? (gitMissing ? gitQuery.error : undefined),
   });
   // An empty listing could still turn out to be a missing folder; wait for git to tell.
   const isLoading =
+    folder.isLoading ||
     filesQuery.isLoading ||
     (filesQuery.data?.length === 0 && gitQuery.isLoading);
 
@@ -177,17 +182,62 @@ export function useWorkspaceFilesState(
     if (gitHasError) void refetchGit();
   }, [backKey, hasError, gitHasError, queryable, machine.targetOnline, refetch, refetchGit]);
 
-  const retry = React.useCallback(() => {
-    void refetch();
-    if (gitHasError) void refetchGit();
-  }, [refetch, refetchGit, gitHasError]);
+  // Without a folder the listing must not run: the server would list the device's default folder.
+  const refresh = refreshInFolder(folder, refetch);
+  const retry = () => {
+    refresh();
+    if (cwd && gitHasError) void refetchGit();
+  };
 
-  return { filesQuery, gitQuery, machine, unavailable, queryable, isLoading, retry };
+  return {
+    filesQuery,
+    gitQuery,
+    machine,
+    unavailable,
+    queryable,
+    noFolder: !targetId || hasNoFolder(folder),
+    isLoading,
+    refresh,
+    retry,
+  };
+}
+
+/** Refresh a view of `folder`: `refetch` when the folder is known, else ask where it is again. */
+export function refreshInFolder(folder: ThreadFolder, refetch: () => unknown): () => void {
+  return () => {
+    if (folder.cwd) void refetch();
+    else if (folder.byServer) folder.retry();
+  };
+}
+
+/** The thread has no folder on its device: nothing to list, and never another folder instead. */
+export function NoFolderState({
+  folder,
+  size,
+}: {
+  folder: ThreadFolder;
+  size?: "default" | "sm";
+}): React.JSX.Element {
+  return (
+    <EmptyState
+      size={size}
+      illustration="folder-empty"
+      title="No working directory"
+      description={
+        folder.byServer
+          ? "This project has no folder on this device yet."
+          : "This thread isn't attached to a folder yet. Pick a project when you start a thread."
+      }
+    />
+  );
 }
 
 export interface WorkspaceFilesStateViewProps {
   state: WorkspaceFilesUnavailable;
-  machine: WorkspaceMachineInfo;
+  /** The cloud machine to wake, when there is one. */
+  machine?: WorkspaceMachineInfo;
+  /** What is missing from the view: its files, or its changes. */
+  subject?: "Files" | "Changes";
   onRetry?: () => void;
   size?: "default" | "sm";
   className?: string;
@@ -197,6 +247,7 @@ export interface WorkspaceFilesStateViewProps {
 export function WorkspaceFilesStateView({
   state,
   machine,
+  subject = "Files",
   onRetry,
   size = "default",
   className,
@@ -221,7 +272,7 @@ export function WorkspaceFilesStateView({
               <TextShimmer tone="primary">Waking…</TextShimmer>
             </span>
           }
-          description="Files appear once the machine is up."
+          description={`${subject} appear once the machine is up.`}
         />
       );
     case "asleep":
@@ -231,9 +282,9 @@ export function WorkspaceFilesStateView({
           className={className}
           illustration="machine-asleep"
           title="Machine is asleep"
-          description="Files appear once it wakes. Send a message or wake it now."
+          description={`${subject} appear once it wakes. Send a message or wake it now.`}
           action={
-            machine.machine ? (
+            machine?.machine ? (
               <Button
                 type="button"
                 variant="outline"
@@ -257,7 +308,7 @@ export function WorkspaceFilesStateView({
           className={className}
           illustration="machine-offline"
           title="Your device is offline"
-          description="Files appear when the device reconnects."
+          description={`${subject} appear when the device reconnects.`}
           action={retryButton}
         />
       );
@@ -278,7 +329,7 @@ export function WorkspaceFilesStateView({
           size={size}
           className={className}
           illustration="error"
-          title="Couldn't load files"
+          title={`Couldn't load ${subject.toLowerCase()}`}
           detail={state.message}
           action={retryButton}
         />

@@ -206,6 +206,8 @@ const (
 	CheckoutFixInstallApp    = "install_github_app"
 	CheckoutFixRepoAccess    = "add_repo_access"
 	CheckoutFixUseCloud      = "use_cloud"
+	// CheckoutFixAddMachine: the project isn't on the thread's device; connect its folder there.
+	CheckoutFixAddMachine = "add_machine"
 )
 
 // CheckoutStepStatus is the lifecycle state of one initialization step inside ThreadCheckoutStatus.

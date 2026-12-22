@@ -1,5 +1,8 @@
 import * as React from "react";
 import {
+  composerFolder,
+  useThreadFolder,
+  withStoredFolder,
   useBotPRs,
   useCaptainCrew,
   useCaptainCrewUsage,
@@ -193,14 +196,19 @@ export function useThreadDerived({
     project?.cwd && (!project.targetId || !thread?.targetId || project.targetId === thread.targetId)
       ? project.cwd
       : undefined;
-  const effectiveCwd =
-    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd;
 
+  // Every view of the thread's folder reads this one answer (TON-367).
+  const folder = useThreadFolder(
+    thread,
+    target,
+    thread?.worktreePath || thread?.cwd || projectCwdForTarget || target?.defaultCwd,
+  );
+  const effectiveCwd = folder.cwd;
   // The Files views browse the project's checkout: on a cloud machine shared across projects
   // that is `/workspace/<project>`, never a local path from another target or the bare root.
-  const filesCwd = React.useMemo(
-    () => resolveFilesCwd({ thread, project, target }),
-    [thread, project, target],
+  const filesFolder = React.useMemo(
+    () => withStoredFolder(folder, resolveFilesCwd({ thread, project, target })),
+    [folder, thread, project, target],
   );
 
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
@@ -422,8 +430,11 @@ export function useThreadDerived({
     threadPRs,
     branchPr: threadPRsQuery.data?.branchPr,
     entityPRs,
+    folder,
+    filesFolder,
     effectiveCwd,
-    filesCwd,
+    filesCwd: filesFolder.cwd,
+    composerCwd: composerFolder(folder),
     gitData,
     diffStats,
     exitThreadPlanMode,

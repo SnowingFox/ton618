@@ -82,7 +82,7 @@ export interface TurnSegmentStreamProps {
   setupReadyRow: React.ReactNode;
   setupFailedLive: boolean;
   setupView?: SetupEnvironmentView | null;
-  setupThread?: Pick<Thread, "id" | "projectId" | "title">;
+  setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   captainTitle?: string;
   steerKeysAtMount: ReadonlySet<string>;
   blockKeysAtMount: ReadonlySet<string>;

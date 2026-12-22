@@ -29,6 +29,7 @@ import {
 } from "@ton618/core";
 import { Button, DotGridLoader, Skeleton, cn } from "@ton618/ui";
 
+import { DeviceAddedAgain } from "./device-added-again";
 import { observePairing, type PairingWatch } from "./pairing-watch";
 
 type Access = PairedDevice["access"];
@@ -418,6 +419,7 @@ export function PairingConnected({
           </React.Fragment>
         ))}
       </dl>
+      <DeviceAddedAgain device={device} className="pl-10" />
       {(onStartThread || onDone) && (
         <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
           {onDone && (

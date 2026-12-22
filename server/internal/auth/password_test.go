@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -160,17 +161,25 @@ func TestPasswordServiceLockout(t *testing.T) {
 }
 
 func TestPasswordServiceIPLimit(t *testing.T) {
-	ctx := context.Background()
-	svc, _ := newFakePasswordService(t, nil)
-	for i := 0; i < PasswordIPLimit; i++ {
-		_, _ = svc.Authenticate(ctx, "user"+strings.Repeat("x", i%5)+string(rune('a'+i%26)), "nope-nope-nope", "203.0.113.50")
-	}
-	if _, err := svc.Authenticate(ctx, "bob", "bob-password-12", "203.0.113.50"); !errors.Is(err, ErrPasswordLockedOut) {
-		t.Fatalf("over the per-address limit: %v", err)
-	}
-	if _, err := svc.Authenticate(ctx, "bob", "bob-password-12", "203.0.113.51"); err != nil {
-		t.Fatalf("another address: %v", err)
-	}
+	// Attempts are counted in fixed windows of PasswordLockoutWindow. The test's own clock starts at
+	// the beginning of one and stands still, so the run never crosses into the next.
+	synctest.Test(t, func(t *testing.T) {
+		ctx := context.Background()
+		svc, _ := newFakePasswordService(t, nil)
+		for i := 0; i < PasswordIPLimit; i++ {
+			_, _ = svc.Authenticate(ctx, "user"+strings.Repeat("x", i%5)+string(rune('a'+i%26)), "nope-nope-nope", "203.0.113.50")
+		}
+		if _, err := svc.Authenticate(ctx, "bob", "bob-password-12", "203.0.113.50"); !errors.Is(err, ErrPasswordLockedOut) {
+			t.Fatalf("over the per-address limit: %v", err)
+		}
+		if _, err := svc.Authenticate(ctx, "bob", "bob-password-12", "203.0.113.51"); err != nil {
+			t.Fatalf("another address: %v", err)
+		}
+		time.Sleep(PasswordLockoutWindow)
+		if _, err := svc.Authenticate(ctx, "bob", "bob-password-12", "203.0.113.50"); err != nil {
+			t.Fatalf("the same address in the next window: %v", err)
+		}
+	})
 }
 
 func TestPasswordServiceChangePassword(t *testing.T) {

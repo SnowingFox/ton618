@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -291,7 +290,7 @@ func (c *Coordinator) resolveLaunchWorkspace(
 	cloud *cloudLaunch,
 	res *turnResources,
 ) (launchWorkspace, bool) {
-	tgtCfg, execTarget, input := l.tgtCfg, l.execTarget, l.input
+	tgtCfg, execTarget := l.tgtCfg, l.execTarget
 	var ws launchWorkspace
 
 	*thread = c.dropMainCheckoutWorktree(ctx, *thread, execTarget)
@@ -321,86 +320,13 @@ func (c *Coordinator) resolveLaunchWorkspace(
 		}
 		ws.effectiveCwd = cloud.cwd()
 	} else if thread.ProjectID != "" {
-		if proj, err := c.store.GetProject(ctx, thread.ProjectID); err == nil {
-			ws.systemInstructions = proj.Instructions
-			// A cloud project (TON-74: no target, no device path) is always checked out on the
-			// thread's target; a project with a path and no target keeps the old "same" meaning.
-			sameTarget := projectOnTarget(proj, thread.TargetID)
-			// repoCwd is the project's main checkout on this target: its own cwd on its own
-			// target; elsewhere a clone of its repository (ProjectCheckoutPath), when it has one.
-			repoCwd := ""
-			// TON-161: where this project is recorded on this target (a second machine of the
-			// same person), "" when nothing is recorded or the target is the project's own.
-			recorded := ""
-			if !sameTarget {
-				recorded = c.recordedProjectCheckout(ctx, tgtCfg, proj)
-			}
-			if sameTarget {
-				repoCwd = strings.TrimSpace(proj.Cwd)
-			} else if ws.effectiveCwd == strings.TrimSpace(proj.Cwd) && ws.effectiveCwd != recorded {
-				// A project path from another target doesn't exist here.
-				ws.effectiveCwd = ""
-			}
-			if !sameTarget && ws.effectiveCwd == "" && strings.TrimSpace(proj.RepoURL) == "" && recorded != "" {
-				// A folder project has nothing to clone: run in its folder on this machine.
-				ws.effectiveCwd = recorded
-			}
-			// Ensure the checkout when the turn would run in it or branch off it (a cwd already
-			// pointing at it is verified too: a recreated machine has a fresh volume).
-			needRepo := ws.effectiveCwd == "" || (thread.Branch != "" && thread.WorktreePath == "") ||
-				(tgtCfg.MachineID != "" && ws.effectiveCwd == ProjectCheckoutPath(proj, true))
-			// The thread shows cloning / preparing while this runs, then ready or one-line error.
-			rep := c.newCheckoutReporter(*thread, proj, tgtCfg)
-			if !sameTarget && needRepo && strings.TrimSpace(proj.RepoURL) != "" {
-				coStart := time.Now()
-				coPath, coErr := c.ensureProjectCheckoutWithProgress(ctx, execTarget, tgtCfg, proj, thread.WorkspaceID, rep.progress)
-				res.addSpan("project.checkout", coStart, coErr, map[string]any{"projectId": proj.ID, "path": coPath})
-				if coErr != nil {
-					if ctx.Err() != nil {
-						rep.cancelled()
-						c.failLaunch(l, "", nil)
-						return launchWorkspace{}, false
-					}
-					line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
-					rep.fail(line, fix)
-					c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
-					return launchWorkspace{}, false
-				}
-				repoCwd = coPath
-			}
-			if ws.effectiveCwd == "" {
-				ws.effectiveCwd = repoCwd
-			}
-			// A branch pinned on the thread without a worktree yet: check it out. A failure ends the
-			// turn with the reason; it never runs on another branch (TON-346).
-			if thread.Branch != "" && thread.WorktreePath == "" && repoCwd != "" {
-				wt, wtErr := c.pinThreadWorktree(ctx, thread, execTarget, repoCwd, rep)
-				if wtErr != nil {
-					if ctx.Err() != nil {
-						rep.cancelled()
-						c.failLaunch(l, "", nil)
-						return launchWorkspace{}, false
-					}
-					log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
-					line := failThreadWorktree(rep, thread.Branch, wtErr)
-					c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
-					return launchWorkspace{}, false
-				}
-				if wt != "" {
-					ws.effectiveCwd = wt
-				}
-			}
-			if ctx.Err() != nil {
-				rep.cancelled()
-			} else {
-				rep.ready(ws.effectiveCwd)
-			}
-			c.maybeApplyPendingCloudChanges(ctx, *thread, TurnActingUser(*thread, input.UserID), tgtCfg, ws.effectiveCwd)
-			ws.folders = c.projectFolders(ctx, execTarget, tgtCfg, proj, ws.effectiveCwd)
+		if !c.resolveProjectWorkspace(ctx, l, thread, res, &ws) {
+			return launchWorkspace{}, false
 		}
 	}
+	// Only a thread without a project (or one in its own folder) gets the device's default folder.
 	if ws.effectiveCwd == "" {
-		ws.effectiveCwd = strings.TrimSpace(tgtCfg.DefaultCwd)
+		ws.effectiveCwd = folderWithoutProject(*thread, tgtCfg)
 	}
 	if ctx.Err() != nil {
 		c.failLaunch(l, "", nil)

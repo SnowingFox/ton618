@@ -142,3 +142,12 @@ export function resolveFilesCwd({
   if (target?.machineId && checkout) return checkout;
   return target?.defaultCwd?.trim() || undefined;
 }
+
+/**
+ * `path` relative to `folder` when it is inside. A link clicked before the folder was known opened
+ * its tab with the whole path; the file views only read paths inside the folder.
+ */
+export function pathInFolder(path: string, folder: string | undefined): string {
+  const root = folder?.trim().replace(/\/+$/, "");
+  return root && path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
+}

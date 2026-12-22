@@ -545,6 +545,7 @@ func TestIssueCommentWakesAssignedCrewMentionedCaptainAndPreventsLoops(t *testin
 	ctx := context.Background()
 	suffix := strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:4])
 	base := t.TempDir()
+	isolatedGit(t, base, "init", "-q") // project threads start only in a Git repository (TON-367)
 
 	proj, err := store.CreateProject(ctx, protocol.Project{
 		WorkspaceID: db.DefaultWorkspaceID,

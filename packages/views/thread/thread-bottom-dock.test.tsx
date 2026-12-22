@@ -47,6 +47,7 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
     <ThreadBottomDock
       threadId="cap" thread={captain} target={undefined} project={undefined} isBot isPhone={false}
       isLoading={false} targetsLoading={false} readOnly={false} ownerName={undefined} effectiveCwd="/tmp"
+      composerCwd="/tmp" folder={{ cwd: "/tmp", byServer: false, isLoading: false, error: null, retry: noop }}
       onCloud={false} isStreaming={false} isSubmitting={false} reconnecting={false} branch={undefined}
       branchPr={undefined} sandboxStatus={undefined} rateLimitMessage={undefined}
       diffStats={{ additions: 0, deletions: 0, modified: 0, fileCount: 0, hasChanges: false }}

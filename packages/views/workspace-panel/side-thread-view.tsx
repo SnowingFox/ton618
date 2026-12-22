@@ -2,11 +2,13 @@ import * as React from "react";
 import { ArrowUpRight, GitFork } from "lucide-react";
 import {
   EMPTY_ATTACHMENTS,
+  composerFolder,
   useCancelTurn,
   useComposerStore,
   useLoadEarlierTurns,
   useTargets,
   useThreadAccess,
+  useThreadFolder,
   useThreadStream,
   useUpdateThread,
   type ModelCatalogEntry,
@@ -78,6 +80,11 @@ export function SideThreadView({
   const target = React.useMemo(
     () => (targetsQuery.data ?? []).find((t) => t.id === thread?.targetId),
     [targetsQuery.data, thread?.targetId],
+  );
+  const folder = useThreadFolder(
+    thread,
+    target,
+    thread?.worktreePath || thread?.cwd || target?.defaultCwd,
   );
   const onCloud = thread?.runOn === "cloud";
   const setupView = React.useMemo(
@@ -200,7 +207,7 @@ export function SideThreadView({
             threadId={sideThreadId}
             targetId={thread?.targetId}
             isCloud={onCloud || Boolean(target?.machineId)}
-            cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
+            cwd={folder.cwd}
             stream={stream}
             activeTurnId={activeTurnId}
             hasMoreTurns={hasMoreTurns}
@@ -271,7 +278,7 @@ export function SideThreadView({
               isSubmitting={isSubmitting}
               placeholder="Ask anything, @ to mention, / for commands"
               target={target}
-              cwd={thread?.worktreePath || thread?.cwd || target?.defaultCwd}
+              cwd={composerFolder(folder)}
               harness={thread?.harness ?? parent?.harness ?? "claude-code"}
               modelKey={modelKey}
               routeId={routeId}
