@@ -73,6 +73,8 @@ type DaemonConfig struct {
 	OnUpdateCheck func(UpdateCheckPayload) UpdateCheckResultPayload
 	// MaxPTYSessions overrides MaxDaemonPTYSessions when > 0 (tests).
 	MaxPTYSessions int
+	// MaxInputQueue overrides maxInputQueueBytes when > 0 (tests).
+	MaxInputQueue int
 	// PTYIdleTimeout overrides DefaultPTYIdleTimeout when > 0 (tests).
 	PTYIdleTimeout time.Duration
 }
@@ -106,9 +108,12 @@ type DaemonClient struct {
 	sessChange chan struct{} // closed and replaced whenever sess changes
 	registered int           // successful registrations (boot.ready on the first)
 
-	streamMu sync.Mutex
-	streams  map[string]*daemonStream // every running process, connected or not
-	resuming map[string]bool          // server ids resumeOn is looking after
+	streamMu  sync.Mutex
+	streams   map[string]*daemonStream // every running process, connected or not
+	resuming  map[string]bool          // server ids resumeOn is looking after
+	past      map[string]time.Time     // ids of streams that ended, until when (rememberLocked)
+	pastSwept time.Time
+	instance  string // names this daemon process (RegisterPayload.DaemonInstance)
 
 	drainingMu sync.Mutex
 	draining   map[*daemonSession]struct{} // sessions of a draining server generation (node.drain)
@@ -150,6 +155,8 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 		sessChange: make(chan struct{}),
 		streams:    map[string]*daemonStream{},
 		resuming:   map[string]bool{},
+		past:       map[string]time.Time{},
+		instance:   uuid.NewString(),
 		cfg:        cfg,
 		factory:    target.NewFactory(cfg.SSHControlDir, cfg.WorktreeRoot),
 		httpClient: &http.Client{
@@ -282,6 +289,7 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 		StreamResume:   true,
 		StreamGraceMS:  c.cfg.StreamGrace.Milliseconds(),
 		ResumeServerID: resumeServerID,
+		DaemonInstance: c.instance,
 		Drops:          drops,
 	}, "")
 	if err != nil {

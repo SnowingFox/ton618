@@ -64,6 +64,7 @@ type NodeHub struct {
 	// serverID names this server process; streams belong to it (TON-374).
 	serverID      string
 	keeper        *streamKeeper
+	timing        nodeTiming
 	epochs        map[string]uint64 // see ConnectionEpoch
 	onDisconnect  func(nodeID string)
 	forwardResume ResumeForwarder
@@ -218,6 +219,7 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 		defaultWSID:  defaultWorkspaceID,
 		serverID:     uuid.NewString(),
 		keeper:       newStreamKeeper(),
+		timing:       defaultNodeTiming,
 		epochs:       make(map[string]uint64),
 		onNodeChange: onNodeChange,
 		upgrader: websocket.Upgrader{
@@ -501,7 +503,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 	if replaced != nil {
 		replaced.supersede()
 	}
-	streams, positions := h.keeper.offer(identity, resumes, grace)
+	streams, positions := h.keeper.offer(identity, reg.DaemonInstance, resumes, grace)
 
 	ack, _ := marshalFrame(regFrame.ID, FrameNodeRegistered, RegisteredPayload{
 		Node: info, StreamResume: true, ServerID: h.serverID, Streams: positions,
@@ -546,6 +548,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 	}
 	remote := NewRemoteDaemonNode(conn, info, frameHandler, onDisconnect)
 	remote.identity, remote.keeper, remote.resumes, remote.grace = identity, h.keeper, resumes, grace
+	remote.daemon, remote.timing = reg.DaemonInstance, h.timing
 	remote.successor = func() *RemoteDaemonNode {
 		h.mu.RLock()
 		defer h.mu.RUnlock()

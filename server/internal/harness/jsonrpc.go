@@ -233,10 +233,13 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 		req["params"] = params
 	}
 
-	if err := c.writeLine(req); err != nil {
+	if err := writeWithin(ctx, func() error { return c.writeLine(req) }); err != nil {
 		c.pendingMu.Lock()
 		delete(c.pending, key)
 		c.pendingMu.Unlock()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("jsonrpc send %s (id=%s): %w", method, string(idRaw), err)
 	}
 

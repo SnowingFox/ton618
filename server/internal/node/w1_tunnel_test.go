@@ -256,17 +256,17 @@ func TestDetachedBufferIsBounded(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < 20; i++ {
-			st.send(FrameExecStreamStdout, StreamChunkPayload{Data: chunk}, len(chunk))
+			_ = st.send(FrameExecStreamStdout, StreamChunkPayload{Data: chunk}, len(chunk), true)
 			pushed.Add(1)
 		}
 	}()
-	waitFor(t, "the window to fill", 3*time.Second, func() bool { return pushed.Load() == streamWindowBytes>>20 })
+	waitFor(t, "the window to fill", 3*time.Second, func() bool { return pushed.Load() == 7 })
 	time.Sleep(50 * time.Millisecond)
-	if _, held := st.link.detached(); held != streamWindowBytes || pushed.Load() != streamWindowBytes>>20 {
+	if _, held := st.link.detached(); held > streamWindowBytes || pushed.Load() != 7 {
 		t.Fatalf("held=%d after %d chunks, want the producer to wait at %d", held, pushed.Load(), streamWindowBytes)
 	}
-	st.link.peerAt(8)
-	waitFor(t, "the producer to go on", 3*time.Second, func() bool { return pushed.Load() == 16 })
+	st.link.peerAt(7)
+	waitFor(t, "the producer to go on", 3*time.Second, func() bool { return pushed.Load() == 14 })
 	st.link.close()
 	<-done
 }

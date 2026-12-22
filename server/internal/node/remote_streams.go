@@ -28,11 +28,15 @@ var (
 	ErrDeviceAway = errors.New("the device did not reconnect in time")
 	// ErrStreamLost: the device is back but no longer runs the process.
 	ErrStreamLost = errors.New("the ton618 daemon on the device stopped or restarted, and the process with it")
+	// ErrOutcomeUnknown: the start was sent, but the daemon that got it is gone. It is not sent
+	// again, because it may have run.
+	ErrOutcomeUnknown = errors.New("the ton618 daemon on the device restarted while the command was starting, so it is unknown whether it ran")
 	// ErrDeviceRevoked: the device lost its access, or its machine was stopped.
 	ErrDeviceRevoked = errors.New("the device was disconnected by the server")
 
 	errRemoteDisconnected = errors.New("remote daemon disconnected")
 	errStreamCancelled    = errors.New("cancelled while the device was away")
+	errInputNotTaken      = fmt.Errorf("the process closed its input: %w", io.ErrClosedPipe)
 )
 
 // remoteStream is the server's end of a process on a device. It outlives the connection it was
@@ -41,6 +45,8 @@ type remoteStream struct {
 	id       string
 	identity NodeIdentity
 	keeper   *streamKeeper
+	daemon   string // the daemon process it was started on
+	oneShot  bool   // a one-shot command
 	link     *streamLink
 	stdout   *asyncPipe
 	stderr   *asyncPipe
@@ -77,7 +83,9 @@ func (s *remoteStream) finish(err error) {
 // learns the reason before the process output ends.
 func (s *remoteStream) fail(err error) {
 	log.Printf("device %s: running process %s ended: %v", s.identity.NodeID, s.id, err)
-	s.keeper.notifyLost(s.identity.NodeID, err)
+	if !s.oneShot { // a command reports its own error
+		s.keeper.notifyLost(s.identity.NodeID, err)
+	}
 	s.finish(err)
 }
 
@@ -109,19 +117,19 @@ func (s *remoteStream) resumeOn(n *RemoteDaemonNode, told uint64) {
 	s.mu.Unlock()
 }
 
-// cancel stops the process. While the device is away the stream ends here at once; the device
-// stops the process when it comes back and the server no longer lists it.
+// cancel stops the process. It waits for nothing and releases a write that waits for room. While
+// the device is away, or before it was asked to start anything, the stream ends here at once; the
+// device stops the process when it comes back and the server no longer lists it.
 func (s *remoteStream) cancel() {
 	s.mu.Lock()
 	s.cancelled = true
-	away, _ := s.link.detached()
-	if !away {
-		_ = s.link.push(Frame{ID: s.id, Type: FrameExecStreamCancel}, 0, false)
-	}
+	told := s.link.cancel()
 	s.mu.Unlock()
-	if away {
+	if !told {
 		s.finish(errStreamCancelled)
+		return
 	}
+	s.confirmIfRoom()
 }
 
 func (s *remoteStream) wait() error {
@@ -129,10 +137,14 @@ func (s *remoteStream) wait() error {
 	return s.err
 }
 
-// confirmIfRoom confirms what was received unless the reader is so far behind that more output
-// would not fit; the device then stops sending until the reader catches up.
+// confirmIfRoom confirms what was received and stored, unless a reader is so far behind that more
+// output would not fit; the device then holds the rest until the reader catches up. After a
+// cancel nobody may be reading, so nothing waits any more.
 func (s *remoteStream) confirmIfRoom() {
-	if s.stdout.size() < streamWindowBytes {
+	s.mu.Lock()
+	cancelled := s.cancelled
+	s.mu.Unlock()
+	if cancelled || (s.stdout.hasRoom() && s.stderr.hasRoom()) {
 		s.link.handledAll()
 	}
 }
@@ -251,7 +263,7 @@ func (k *streamKeeper) notifyLost(nodeID string, err error) {
 // offer takes the streams a connecting device may continue off their old connection and lists
 // them with the last message the server has. Only the same device, workspace and credential may
 // continue them; for anyone else they end here.
-func (k *streamKeeper) offer(id NodeIdentity, resumes bool, grace time.Duration) ([]*remoteStream, []StreamPosition) {
+func (k *streamKeeper) offer(id NodeIdentity, daemon string, resumes bool, grace time.Duration) ([]*remoteStream, []StreamPosition) {
 	var streams []*remoteStream
 	var list []StreamPosition
 	for _, s := range k.of(id.NodeID) {
@@ -260,13 +272,48 @@ func (k *streamKeeper) offer(id NodeIdentity, resumes bool, grace time.Duration)
 			s.fail(ErrDeviceRevoked)
 		case !resumes || !s.link.numbered:
 			s.fail(ErrStreamLost)
+		case !s.continuesOn(daemon):
+			s.fail(s.lostOnDevice())
 		default:
 			s.hold(grace)
+			select {
+			case <-s.done:
+				continue // it was cancelled; the device stops what it does not find in the list
+			default:
+			}
 			streams = append(streams, s)
 			list = append(list, StreamPosition{ID: s.id, Received: s.link.position()})
 		}
 	}
 	return streams, list
+}
+
+// continuesOn reports whether daemon, a daemon process, may get this stream: the one that has it,
+// or any other when nothing of it was ever sent.
+func (s *remoteStream) continuesOn(daemon string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.link.unsent() {
+		s.daemon = daemon
+		return true
+	}
+	return daemon != "" && s.daemon == daemon
+}
+
+// lostOnDevice is why a stream the device does not run (any more) ends.
+func (s *remoteStream) lostOnDevice() error {
+	if s.link.unconfirmedStart() {
+		return ErrOutcomeUnknown
+	}
+	return ErrStreamLost
+}
+
+// deviceMisses handles the device's answer that it does not run the stream. Only a start that
+// never arrived is sent again.
+func (s *remoteStream) deviceMisses(missing string) {
+	if missing != streamNeverSeen || !s.link.unconfirmedStart() || !s.link.peerAt(0) {
+		s.fail(s.lostOnDevice())
+	}
 }
 
 // endOthers ends the waiting streams of a device that its new connection does not continue.
@@ -286,18 +333,20 @@ func (k *streamKeeper) end(nodeID string, err error) {
 }
 
 // openStream registers a new stream on this connection.
-func (n *RemoteDaemonNode) openStream() (*remoteStream, error) {
+func (n *RemoteDaemonNode) openStream(oneShot bool) (*remoteStream, error) {
 	st := &remoteStream{
 		id:       uuid.NewString(),
 		identity: n.identity,
 		keeper:   n.keeper,
+		daemon:   n.daemon,
+		oneShot:  oneShot,
 		stdout:   newAsyncPipe(),
 		stderr:   newAsyncPipe(),
 		started:  make(chan error, 1),
 		done:     make(chan struct{}),
 	}
 	st.link = newStreamLink(st.id, n.resumes, n)
-	st.stdout.drained = st.confirmIfRoom
+	st.stdout.drained, st.stderr.drained = st.confirmIfRoom, st.confirmIfRoom
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed || n.superseded {
@@ -335,7 +384,7 @@ func (n *RemoteDaemonNode) releaseStreams(hold bool, err error) (kept, ended int
 // handleStreamFrame handles a frame that belongs to a stream; false means it doesn't.
 func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 	switch f.Type {
-	case FrameExecStreamStarted, FrameExecStreamStdout, FrameExecStreamStderr, FrameExecStreamExit, FrameExecStreamAck, FrameExecOnceResult:
+	case FrameExecStreamStarted, FrameExecStreamStdout, FrameExecStreamStderr, FrameExecStreamExit, FrameExecStreamAck, FrameExecStreamStdinFailed, FrameExecOnceResult:
 		if f.Type == FrameExecOnceResult && f.Seq == 0 {
 			return false // the reply to a plain node.exec_once
 		}
@@ -357,7 +406,13 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 		return true // continued on a newer connection
 	}
 	if f.Type == FrameExecStreamAck {
-		if !st.link.peerAt(f.Seq) {
+		var ack StreamAckPayload
+		if len(f.Payload) > 0 {
+			_ = json.Unmarshal(f.Payload, &ack)
+		}
+		if ack.Missing != "" || (f.Seq == 0 && !st.link.unsent()) {
+			st.deviceMisses(ack.Missing)
+		} else if !st.link.peerAt(f.Seq) {
 			st.fail(ErrStreamLost)
 		}
 		return true
@@ -390,6 +445,8 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 				pipe.closeWithError(nil)
 			}
 		}
+	case FrameExecStreamStdinFailed:
+		st.link.refuse(errInputNotTaken)
 	case FrameExecOnceResult:
 		var out ExecOnceResultPayload
 		if err := json.Unmarshal(f.Payload, &out); err != nil {
@@ -397,6 +454,10 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 			return true
 		}
 		st.result = &out.Result
+		if out.TimedOut {
+			st.finish(context.DeadlineExceeded)
+			return true
+		}
 		st.finish(nil)
 		return true
 	case FrameExecStreamExit:

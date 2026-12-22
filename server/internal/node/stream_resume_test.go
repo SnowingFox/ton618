@@ -220,9 +220,8 @@ func TestStreamInputWorksAcrossADrop(t *testing.T) {
 // One pong that comes late (a busy computer, a short network stall) must not end the
 // connection; a device that stops answering must.
 func TestOneLatePongKeepsTheConnection(t *testing.T) {
-	restore := setHeartbeatForTest(40*time.Millisecond, 30*time.Millisecond)
-	defer restore()
 	hub := NewNodeHub("default", nil)
+	hub.timing.heartbeatEvery, hub.timing.heartbeatWait = 40*time.Millisecond, 30*time.Millisecond
 	srv := newCuttableServer(t, http.HandlerFunc(hub.HandleNodeWS))
 	conn := dialTestNodeWS(t, srv.Server)
 	defer conn.Close()

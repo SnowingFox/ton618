@@ -25,6 +25,9 @@ const (
 	// FrameExecStreamAck (both ways, no reply): Frame.Seq is the last message of the stream the
 	// sender has handled (TON-374). Only between peers that both announce StreamResume.
 	FrameExecStreamAck = "node.exec_stream.ack"
+	// FrameExecStreamStdinFailed (daemon -> server): the process did not take its input (it
+	// closed it). Input that is not confirmed did not reach it.
+	FrameExecStreamStdinFailed = "node.exec_stream.stdin_failed"
 
 	FrameReadFile       = "node.read_file"
 	FrameReadFileResult = "node.read_file.result"
@@ -107,6 +110,17 @@ type ConnectionDrops struct {
 	LastReason string `json:"lastReason,omitempty"`
 }
 
+// Answers in StreamAckPayload.Missing for a stream the server lists and the daemon does not run.
+const (
+	streamNeverSeen = "never" // no message of it arrived: the server may send the start
+	streamGone      = "gone"  // it ran here and was given up: the server must not start it again
+)
+
+// StreamAckPayload is set on a confirmation only for a stream the daemon does not run.
+type StreamAckPayload struct {
+	Missing string `json:"missing,omitempty"`
+}
+
 // StreamPosition is a stream the server still holds and the last message it has of it.
 type StreamPosition struct {
 	ID       string `json:"id"`
@@ -143,6 +157,9 @@ type RegisterPayload struct {
 	// ResumeServerID: this connection is for the streams of that server process only (one that
 	// drains). Another process passes the connection on to it or answers unknown_server.
 	ResumeServerID string `json:"resumeServerId,omitempty"`
+	// DaemonInstance names this daemon process. A start that was sent to one process and not
+	// confirmed is never sent to another: it may have run.
+	DaemonInstance string `json:"daemonInstance,omitempty"`
 	// Drops is this daemon's own record of lost connections.
 	Drops *ConnectionDrops `json:"drops,omitempty"`
 }
@@ -229,6 +246,8 @@ type ExecOncePayload struct {
 // ExecOnceResultPayload carries buffered command output back from the daemon.
 type ExecOnceResultPayload struct {
 	Result target.ExecResult `json:"result"`
+	// TimedOut: the command ran into Request.Timeout and was stopped.
+	TimedOut bool `json:"timedOut,omitempty"`
 }
 
 // ExecStreamStartPayload starts a long-lived streaming command on the daemon.
@@ -237,6 +256,7 @@ type ExecStreamStartPayload struct {
 	Request target.ExecRequest `json:"request"`
 	// Once: run it to the end and answer with one node.exec_once.result on the stream, so a
 	// setup command survives a lost connection like a turn does. Only for resuming daemons.
+	// Request.Timeout is the command's own running time, counted on the device.
 	Once bool `json:"once,omitempty"`
 }
 

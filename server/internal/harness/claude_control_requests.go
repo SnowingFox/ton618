@@ -41,7 +41,7 @@ func (t *claudeActiveTurn) sendControlRequest(ctx context.Context, reqPayload ma
 		"request_id": reqID,
 		"request":    reqPayload,
 	}
-	if err := t.writeJSONLine(frame); err != nil {
+	if err := writeWithin(ctx, func() error { return t.writeJSONLine(frame) }); err != nil {
 		cleanup()
 		return nil, err
 	}

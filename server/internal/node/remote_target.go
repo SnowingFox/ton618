@@ -58,17 +58,17 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 	if !req.Shell {
 		req.Command = target.SanitizeRemoteCommand(req.Command)
 	}
-	if req.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, req.Timeout+5*time.Second)
-		defer cancel()
-	}
 	n, err := r.node.live(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if n.resumes {
 		return r.execOnceResumable(ctx, n, req)
+	}
+	if req.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, req.Timeout+5*time.Second)
+		defer cancel()
 	}
 	resp, err := n.callRPC(ctx, FrameExecOnce, ExecOncePayload{
 		Target:  WireTarget(r.cfg),
@@ -84,32 +84,51 @@ func (r *remoteExecutionTarget) ExecOnce(ctx context.Context, req target.ExecReq
 	return &out.Result, nil
 }
 
-// execOnceResumable runs a one-shot command as a stream with a single result.
+// commandAnswerSlack is how much longer than the command's limit a connected device may take to
+// answer.
+const commandAnswerSlack = 15 * time.Second
+
+// execOnceResumable runs a one-shot command as a stream with a single result. Its time limit
+// counts on the device, so a lost connection does not use it up. The caller's own ctx still ends
+// the wait at once.
 func (r *remoteExecutionTarget) execOnceResumable(ctx context.Context, n *RemoteDaemonNode, req target.ExecRequest) (*target.ExecResult, error) {
-	if _, ok := ctx.Deadline(); !ok {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, defaultRPCTimeout)
-		defer cancel()
+	if req.Timeout <= 0 {
+		req.Timeout = n.timing.commandLimit
+		if deadline, ok := ctx.Deadline(); ok {
+			req.Timeout = max(time.Until(deadline), time.Millisecond)
+		}
 	}
 	st, err := r.start(n, req, true)
 	if err != nil {
 		return nil, err
 	}
-	select {
-	case <-st.done:
-	case <-ctx.Done():
-		st.cancel()
-		st.finish(ctx.Err())
-		return nil, ctx.Err()
+	const tick = time.Second
+	ticker := time.NewTicker(tick)
+	defer ticker.Stop()
+	var connected time.Duration
+	for {
+		select {
+		case <-st.done:
+			return st.result, st.err
+		case <-ctx.Done():
+			st.cancel()
+			st.finish(ctx.Err())
+			return nil, ctx.Err()
+		case <-ticker.C:
+			if away, _ := st.link.detached(); away {
+				continue
+			}
+			if connected += tick; connected > req.Timeout+commandAnswerSlack {
+				st.cancel()
+				st.finish(context.DeadlineExceeded)
+				return nil, context.DeadlineExceeded
+			}
+		}
 	}
-	if st.err != nil {
-		return nil, st.err
-	}
-	return st.result, nil
 }
 
 func (r *remoteExecutionTarget) start(n *RemoteDaemonNode, req target.ExecRequest, once bool) (*remoteStream, error) {
-	st, err := n.openStream()
+	st, err := n.openStream(once)
 	if err != nil {
 		return nil, err
 	}
@@ -148,11 +167,8 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 		case <-st.done:
 		}
 	}()
-	cancelFn := func() error {
-		_ = stdin.Close()
-		st.cancel()
-		return nil
-	}
+	// Never through stdin: a write there may wait for the very process this stops.
+	cancelFn := func() error { st.cancel(); return nil }
 	return target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn), nil
 }
 

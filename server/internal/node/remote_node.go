@@ -28,11 +28,16 @@ const (
 	maxConcurrentBusyReplies = 16       // max concurrent overload error replies per node
 )
 
-// Heartbeat timing (vars so tests can shrink them; see setHeartbeatForTest).
-var (
-	heartbeatInterval = 20 * time.Second
-	heartbeatTimeout  = 8 * time.Second
-)
+// nodeTiming is a hub's timing for its devices' connections. Fields, so a test can shrink them
+// for its own hub only.
+type nodeTiming struct {
+	heartbeatEvery time.Duration
+	heartbeatWait  time.Duration
+	// commandLimit is for a one-shot command whose caller sets no limit.
+	commandLimit time.Duration
+}
+
+var defaultNodeTiming = nodeTiming{heartbeatEvery: 20 * time.Second, heartbeatWait: 8 * time.Second, commandLimit: defaultRPCTimeout}
 
 // heartbeatMisses is how many heartbeats in a row may go unanswered. One late answer (a busy
 // computer, a changing network) must not cost the connection.
@@ -62,7 +67,9 @@ type RemoteDaemonNode struct {
 	// Streams belong to the hub's keeper, not to this connection (TON-374).
 	identity NodeIdentity
 	keeper   *streamKeeper
+	timing   nodeTiming
 	resumes  bool          // both sides continue streams after a reconnect
+	daemon   string        // the daemon process on the other end (RegisterPayload.DaemonInstance)
 	grace    time.Duration // how long streams wait for this device
 	// successor returns the device's current connection, once it has a newer one.
 	successor func() *RemoteDaemonNode
@@ -154,6 +161,7 @@ func NewRemoteDaemonNode(conn *websocket.Conn, info protocol.NodeInfo, frameHand
 		info:           info,
 		pending:        make(map[string]chan Frame),
 		keeper:         newStreamKeeper(),
+		timing:         defaultNodeTiming,
 		identity:       NodeIdentity{NodeID: info.ID, WorkspaceID: info.WorkspaceID},
 		connectedAt:    time.Now(),
 		ptys:           make(map[string]*remotePTY),
@@ -397,7 +405,7 @@ func (n *RemoteDaemonNode) deliverPending(f Frame) bool {
 }
 
 func (n *RemoteDaemonNode) heartbeatLoop() {
-	ticker := time.NewTicker(heartbeatInterval)
+	ticker := time.NewTicker(n.timing.heartbeatEvery)
 	defer ticker.Stop()
 
 	missed := 0
@@ -405,7 +413,7 @@ func (n *RemoteDaemonNode) heartbeatLoop() {
 		select {
 		case <-ticker.C:
 			asked := time.Now()
-			pingCtx, cancel := context.WithTimeout(context.Background(), heartbeatTimeout)
+			pingCtx, cancel := context.WithTimeout(context.Background(), n.timing.heartbeatWait)
 			_, err := n.callRPC(pingCtx, FramePing, nil)
 			cancel()
 			// Anything the device sent meanwhile proves it is there.

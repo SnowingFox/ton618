@@ -36,8 +36,8 @@ func TestReconnectingShowsOnlyInALongerGap(t *testing.T) {
 		want  int
 	}{{"longer gap", 100 * time.Millisecond, 2}, {"short gap", 20 * time.Second, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
-			defer turn.SetReconnectNoticeDelay(tc.delay)()
 			d := startDeviceTurn(t, time.Minute, turn.StartTurnInput{Message: "TOOL"})
+			d.coord.SetReconnectNoticeDelay(tc.delay)
 			d.until("the tool call", func() bool { return d.sawEvent("tool_call_started") })
 			d.drop() // the daemon dials again after 1 s; the tool runs for 2 s
 			d.wantCompleted(wordRange(0, 5))

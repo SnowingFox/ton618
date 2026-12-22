@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -23,13 +24,20 @@ type daemonStream struct {
 	mu        sync.Mutex
 	proc      *target.StreamProcess // nil until started
 	stopped   bool
+	failure   string // why the daemon itself stopped the process
 	graceStop *time.Timer
 
 	inputMu   sync.Mutex
 	inputCond *sync.Cond
 	input     []Frame
+	inputSize int
+	inputMax  int
 	inputDone bool
 }
+
+// maxInputQueueBytes bounds the input that waits for a process. A server that resumes streams
+// stops at one window; an older one can't be told to wait.
+const maxInputQueueBytes = 64 << 20
 
 // setProc records the started process, or stops it when the stream was stopped meanwhile.
 func (st *daemonStream) setProc(p *target.StreamProcess) {
@@ -57,23 +65,55 @@ func (st *daemonStream) stop() {
 	}
 }
 
-func (st *daemonStream) queueInput(f Frame) {
+// cancel stops the process without waiting for anything, and lets its end get through although
+// nobody reads its output.
+func (st *daemonStream) cancel(failure string) {
+	st.mu.Lock()
+	st.stopped = true
+	if st.failure == "" {
+		st.failure = failure
+	}
+	p := st.proc
+	st.mu.Unlock()
+	st.link.drain()
+	if p != nil {
+		go func() { _ = p.Cancel() }()
+	}
+}
+
+func (st *daemonStream) wasStopped() (stopped bool, failure string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.stopped, st.failure
+}
+
+// queueInput reports false when the process takes its input so slowly that no more fits.
+func (st *daemonStream) queueInput(f Frame) bool {
+	size := len(f.Payload) + frameOverhead
 	st.inputMu.Lock()
+	defer st.inputMu.Unlock()
+	if st.inputDone {
+		return true // nobody takes it any more; it is not confirmed
+	}
+	if len(st.input) > 0 && st.inputSize+size > st.inputMax {
+		return false
+	}
 	st.input = append(st.input, f)
+	st.inputSize += size
 	st.inputCond.Signal()
-	st.inputMu.Unlock()
+	return true
 }
 
 func (st *daemonStream) endInput() {
 	st.inputMu.Lock()
-	st.inputDone = true
+	st.inputDone, st.input, st.inputSize = true, nil, 0
 	st.inputCond.Signal()
 	st.inputMu.Unlock()
 }
 
-// writeInput feeds the process its input in order. It runs in its own goroutine: a process that
-// does not read must never keep the daemon from reading its socket (it would miss the server's
-// heartbeat and lose the connection).
+// writeInput feeds the process its input in order and confirms what the process took. It runs in
+// its own goroutine: a process that does not read must never keep the daemon from reading its
+// socket (it would miss the server's heartbeat and lose the connection).
 func (st *daemonStream) writeInput(stdin io.WriteCloser) {
 	for {
 		st.inputMu.Lock()
@@ -88,17 +128,50 @@ func (st *daemonStream) writeInput(stdin io.WriteCloser) {
 		st.input = st.input[1:]
 		st.inputMu.Unlock()
 
-		var chunk StreamChunkPayload
-		if f.Type == FrameExecStreamStdin && stdin != nil && json.Unmarshal(f.Payload, &chunk) == nil {
-			if len(chunk.Data) > 0 {
-				_, _ = stdin.Write(chunk.Data)
+		err := giveInput(stdin, f)
+		st.inputMu.Lock()
+		st.inputSize -= len(f.Payload) + frameOverhead
+		st.inputMu.Unlock()
+		if err != nil {
+			// Neither this message nor a later one is confirmed, and none is written again: the
+			// process may have taken a part of it.
+			st.endInput()
+			if stopped, _ := st.wasStopped(); !stopped && st.link.numbered {
+				_ = st.link.push(Frame{ID: st.id, Type: FrameExecStreamStdinFailed, Error: err.Error()}, 0, false)
 			}
-			if chunk.EOF {
-				_ = stdin.Close()
-			}
+			return
 		}
 		st.link.handled(f.Seq)
 	}
+}
+
+func giveInput(stdin io.WriteCloser, f Frame) error {
+	if stdin == nil {
+		return nil // a one-shot command has its input in the request
+	}
+	var chunk StreamChunkPayload
+	if err := json.Unmarshal(f.Payload, &chunk); err != nil {
+		return err
+	}
+	if len(chunk.Data) > 0 {
+		n, err := stdin.Write(chunk.Data)
+		if err == nil && n < len(chunk.Data) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if chunk.EOF {
+		return stdin.Close()
+	}
+	return nil
+}
+
+func newDaemonStream(id, serverID string, numbered bool, conn frameConn) *daemonStream {
+	st := &daemonStream{id: id, serverID: serverID, link: newStreamLink(id, numbered, conn), inputMax: maxInputQueueBytes}
+	st.inputCond = sync.NewCond(&st.inputMu)
+	return st
 }
 
 // startStream registers the stream right away (dispatch calls it in order), then starts the
@@ -106,11 +179,18 @@ func (st *daemonStream) writeInput(stdin io.WriteCloser) {
 func (s *daemonSession) startStream(f Frame) {
 	c := s.client
 	numbered := s.resumes && f.Seq > 0
-	st := &daemonStream{id: f.ID, serverID: s.serverID, link: newStreamLink(f.ID, numbered, s)}
-	st.inputCond = sync.NewCond(&st.inputMu)
+	st := newDaemonStream(f.ID, s.serverID, numbered, s)
+	if c.cfg.MaxInputQueue > 0 {
+		st.inputMax = c.cfg.MaxInputQueue
+	}
 	c.streamMu.Lock()
 	if _, dup := c.streams[f.ID]; dup {
 		c.streamMu.Unlock()
+		return // it runs, or its result waits to be confirmed: the link sends that
+	}
+	if _, ran := c.past[f.ID]; ran {
+		c.streamMu.Unlock()
+		s.answerMissing(f.ID)
 		return
 	}
 	c.streams[f.ID] = st
@@ -164,13 +244,20 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 		defer pipes.Done()
 		defer r.Close()
 		buf := make([]byte, 16*1024)
+		cut := 0
 		for {
 			n, readErr := r.Read(buf)
 			if n > 0 {
-				st.send(frameType, StreamChunkPayload{Data: append([]byte(nil), buf[:n]...)}, n)
+				if cut > 0 || errors.Is(st.send(frameType, StreamChunkPayload{Data: append([]byte(nil), buf[:n]...)}, n, true), errOutputCut) {
+					cut += n
+				}
 			}
 			if readErr != nil {
-				st.send(frameType, StreamChunkPayload{EOF: true}, 0)
+				last := StreamChunkPayload{EOF: true}
+				if cut > 0 {
+					last.Data = []byte(cutNote(cut))
+				}
+				_ = st.send(frameType, last, len(last.Data), false)
 				return
 			}
 		}
@@ -179,38 +266,59 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 	go forward(proc.Stderr, FrameExecStreamStderr)
 
 	waitErr := proc.Wait()
-	pipes.Wait() // all output goes out before the exit
+	// All output goes out before the exit. A stopped process may have left something behind that
+	// keeps its output open; its end must not wait for that.
+	drained := make(chan struct{})
+	go func() { pipes.Wait(); close(drained) }()
+	for open := true; open; {
+		select {
+		case <-drained:
+			open = false
+		case <-time.After(stoppedOutputWait):
+			if stopped, _ := st.wasStopped(); stopped {
+				_ = proc.Stdout.Close()
+				_ = proc.Stderr.Close()
+				<-drained
+				open = false
+			}
+		}
+	}
 	exit := StreamExitPayload{}
 	if waitErr != nil {
 		exit.ExitCode = 1
 		exit.Error = waitErr.Error()
 	}
-	st.send(FrameExecStreamExit, exit, 0)
+	if _, failure := st.wasStopped(); failure != "" {
+		exit.ExitCode, exit.Error = 1, failure
+	}
+	_ = st.send(FrameExecStreamExit, exit, 0, false)
 	// The result counts as work until the server has it, so an update never restarts the daemon
 	// between the end of a process and its delivery.
 	st.link.waitConfirmed()
 }
 
+// stoppedOutputWait is how long a stopped process's output may stay open after its exit.
+const stoppedOutputWait = 2 * time.Second
+
 // maxResultFrameBytes keeps a one-shot result below the server's read limit (nodeWSReadLimit).
 const maxResultFrameBytes = 12 << 20
 
-// runOnce runs a command to its end and sends its result. The cancel frame (or stop) ends it.
+// runOnce runs a command to its end and sends its result. The cancel frame (or stop) ends it, or
+// its own time limit, which counts here so that a lost connection does not use it up.
 func (s *daemonSession) runOnce(ctx context.Context, st *daemonStream, tgt target.ExecutionTarget, req target.ExecRequest) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	st.setProc(target.NewStreamProcess(nil, nil, nil, nil, func() error { cancel(); return nil }))
-	go st.writeInput(nil)
-	defer st.endInput()
 	res, err := tgt.ExecOnce(ctx, req)
-	if err != nil && res == nil {
+	out := ExecOnceResultPayload{TimedOut: errors.Is(err, context.DeadlineExceeded)}
+	if err != nil && res == nil && !out.TimedOut {
 		_ = st.link.push(Frame{ID: st.id, Type: FrameError, Error: err.Error()}, 0, false)
 	} else {
-		out := ExecOnceResultPayload{}
 		if res != nil {
 			out.Result = *res
 		}
 		if f, err := marshalFrame(st.id, FrameExecOnceResult, out, ""); err == nil && len(f.Payload) <= maxResultFrameBytes {
-			_ = st.link.push(f, len(f.Payload), true)
+			_ = st.link.push(f, len(f.Payload), false)
 		} else {
 			// Never send a frame the server refuses: it closes the connection, and the frame
 			// would be sent again on every new one.
@@ -220,13 +328,14 @@ func (s *daemonSession) runOnce(ctx context.Context, st *daemonStream, tgt targe
 	st.link.waitConfirmed()
 }
 
-// send queues output for the server, waiting while too much is unconfirmed. After stop it does
-// nothing, so the pipes keep draining and the process can exit.
-func (st *daemonStream) send(frameType string, payload any, size int) {
+// send queues output for the server. With wait it blocks while too much is unconfirmed; after a
+// cancel it returns errOutputCut instead, so the pipes keep draining and the process can exit.
+func (st *daemonStream) send(frameType string, payload any, size int, wait bool) error {
 	f, err := marshalFrame(st.id, frameType, payload, "")
-	if err == nil {
-		_ = st.link.push(f, size, true)
+	if err != nil {
+		return err
 	}
+	return st.link.push(f, size, wait)
 }
 
 // handleStreamFrame handles input, cancel and confirmations for a running stream.
@@ -238,8 +347,12 @@ func (s *daemonSession) handleStreamFrame(f Frame) {
 	if st == nil || !st.link.on(s) {
 		return
 	}
-	if f.Type == FrameExecStreamAck {
+	switch f.Type {
+	case FrameExecStreamAck:
 		st.link.peerAt(f.Seq)
+		return
+	case FrameExecStreamCancel:
+		st.cancel("") // at once, whatever input still waits
 		return
 	}
 	fresh, err := st.link.accept(f.Seq)
@@ -250,17 +363,51 @@ func (s *daemonSession) handleStreamFrame(f Frame) {
 	if !fresh {
 		return
 	}
-	if f.Type == FrameExecStreamCancel {
-		// At once, even while earlier input waits for the process to read it.
-		st.mu.Lock()
-		st.stopped = true
-		p := st.proc
-		st.mu.Unlock()
-		if p != nil {
-			go func() { _ = p.Cancel() }()
+	if !st.queueInput(f) {
+		st.endInput()
+		st.cancel(fmt.Sprintf("stopped: the process did not read its input and %d MB of it were waiting", st.inputMax>>20))
+	}
+}
+
+// answerMissing tells the server that a stream it knows does not run here, and whether it ever
+// did: a start that may have run must not be sent again.
+func (s *daemonSession) answerMissing(id string) {
+	c := s.client
+	c.streamMu.Lock()
+	_, runs := c.streams[id]
+	_, ran := c.past[id]
+	c.streamMu.Unlock()
+	missing := streamNeverSeen
+	if runs || ran {
+		missing = streamGone
+	}
+	if f, err := marshalFrame(id, FrameExecStreamAck, StreamAckPayload{Missing: missing}, ""); err == nil {
+		_ = s.writeFrame(f)
+	}
+}
+
+// The daemon remembers the ids of streams that ended, so a start that arrives twice never runs
+// twice: long for one the server may still ask about, short for one it confirmed.
+const (
+	rememberGivenUp   = maxStreamHold + time.Hour
+	rememberConfirmed = 10 * time.Minute
+)
+
+func (c *DaemonClient) rememberLocked(id string, confirmed bool) {
+	now := time.Now()
+	if now.Sub(c.pastSwept) > time.Minute {
+		c.pastSwept = now
+		for old, until := range c.past {
+			if now.After(until) {
+				delete(c.past, old)
+			}
 		}
 	}
-	st.queueInput(f)
+	keep := rememberGivenUp
+	if confirmed {
+		keep = rememberConfirmed
+	}
+	c.past[id] = now.Add(keep)
 }
 
 func (c *DaemonClient) forgetStream(st *daemonStream) {
@@ -269,10 +416,14 @@ func (c *DaemonClient) forgetStream(st *daemonStream) {
 		st.graceStop.Stop()
 	}
 	st.mu.Unlock()
+	_, open := st.link.detached()
 	st.link.close()
 	c.streamMu.Lock()
 	if c.streams[st.id] == st {
 		delete(c.streams, st.id)
+		if st.link.numbered {
+			c.rememberLocked(st.id, open == 0)
+		}
 	}
 	c.streamMu.Unlock()
 }
@@ -361,7 +512,7 @@ func (s *daemonSession) resumeStreams(list []StreamPosition) {
 	for id := range held {
 		// Not here: the start never arrived (the server sends it again), or the process is gone or
 		// was just given up (the server ends the stream).
-		_ = s.writeFrame(Frame{ID: id, Type: FrameExecStreamAck})
+		s.answerMissing(id)
 	}
 	if resumed > 0 {
 		c.cfg.Logger.Printf("continuing %d running process(es) on the new connection", resumed)

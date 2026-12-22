@@ -3,6 +3,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -19,7 +20,15 @@ import (
 // producer waits (the process blocks on its pipe); nothing is dropped.
 const streamWindowBytes = 8 << 20
 
-var errStreamClosed = errors.New("stream is closed")
+// frameOverhead is what a queued frame costs besides its data, so many tiny writes count too.
+const frameOverhead = 256
+
+var (
+	// Both read as a closed pipe: a message for a process that is ending starts a new turn.
+	errStreamClosed  = fmt.Errorf("stream is closed: %w", io.ErrClosedPipe)
+	errStreamStopped = fmt.Errorf("the process was stopped: %w", io.ErrClosedPipe)
+	errOutputCut     = errors.New("output cut after stop")
+)
 
 // frameConn is the connection a link currently runs on.
 type frameConn interface {
@@ -34,9 +43,13 @@ const slowestUplink = 128 << 10 // bytes per second
 // writeFrameTo writes one frame. Its time limit grows with its size: a fixed one cut the
 // connection of a computer on a slow network whenever a large result was on its way.
 func writeFrameTo(conn *websocket.Conn, f Frame) error {
-	limit := wsWriteTimeout + time.Duration(len(f.Payload)/slowestUplink)*time.Second
-	_ = conn.SetWriteDeadline(time.Now().Add(limit))
+	_ = conn.SetWriteDeadline(time.Now().Add(WriteLimit(len(f.Payload))))
 	return conn.WriteJSON(f)
+}
+
+// WriteLimit is how long writing a message of size bytes may take.
+func WriteLimit(size int) time.Duration {
+	return wsWriteTimeout + time.Duration(size/slowestUplink)*time.Second
 }
 
 type linkFrame struct {
@@ -67,6 +80,15 @@ type streamLink struct {
 	ackSent  uint64
 	forceAck bool
 
+	// A cancel is not part of the numbered messages: it goes out first, never waits for a full
+	// window, and releases a write that does. If the connection is lost before it arrives, the
+	// stream is not offered again, which stops the process as well.
+	cancelDue bool
+	wrote     bool  // a message was handed to a connection at least once
+	mute      bool  // send nothing but confirmations and the cancel
+	refused   error // why push takes nothing any more
+	draining  bool  // never wait in push; what does not fit is cut
+
 	closing bool // send the last confirmation, then close
 	closed  bool
 }
@@ -79,13 +101,20 @@ func newStreamLink(id string, numbered bool, conn frameConn) *streamLink {
 
 // push queues a frame for the peer. With wait it blocks while the window is full.
 func (l *streamLink) push(f Frame, size int, wait bool) error {
+	size += frameOverhead
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for wait && !l.closed && !l.closing && l.outBytes > 0 && l.outBytes+size > streamWindowBytes {
+	for wait && !l.closed && !l.closing && l.refused == nil && l.outBytes > 0 && l.outBytes+size > streamWindowBytes {
+		if l.draining {
+			return errOutputCut
+		}
 		l.cond.Wait()
 	}
 	if l.closed || l.closing {
 		return errStreamClosed
+	}
+	if l.refused != nil {
+		return l.refused
 	}
 	l.last++
 	if l.numbered {
@@ -95,6 +124,55 @@ func (l *streamLink) push(f Frame, size int, wait bool) error {
 	l.outBytes += size
 	l.cond.Broadcast()
 	return nil
+}
+
+// cancel gives the stream up and tells the peer before anything else. It reports false when
+// there is nobody to tell: no connection, or the peer never got a message of this stream.
+func (l *streamLink) cancel() (told bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.mute, l.refused = true, errStreamStopped
+	l.cancelDue = l.conn != nil && l.wrote && !l.closed
+	l.cond.Broadcast()
+	return l.cancelDue
+}
+
+// refuse makes push fail: the peer can't take any more.
+func (l *streamLink) refuse(err error) {
+	l.mu.Lock()
+	l.mute = true
+	if l.refused == nil {
+		l.refused = err
+	}
+	l.cond.Broadcast()
+	l.mu.Unlock()
+}
+
+// drain makes push never wait again: the process is being stopped, and its end must get through
+// although nobody reads its output.
+func (l *streamLink) drain() {
+	l.mu.Lock()
+	l.draining = true
+	l.cond.Broadcast()
+	l.mu.Unlock()
+}
+
+// unsent reports that no connection was ever given a message of this stream.
+func (l *streamLink) unsent() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.wrote
+}
+
+// unconfirmedStart reports that the peer never confirmed the first message.
+func (l *streamLink) unconfirmedStart() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.confirmed == 0
+}
+
+func (l *streamLink) dueLocked() bool {
+	return l.conn != nil && (l.cancelDue || l.ackDueLocked() || (!l.awaiting && !l.mute && l.sent < l.last))
 }
 
 func (l *streamLink) ackDueLocked() bool {
@@ -107,7 +185,7 @@ func (l *streamLink) run() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for {
-		for !l.closed && !(l.conn != nil && (l.ackDueLocked() || (!l.awaiting && l.sent < l.last))) {
+		for !l.closed && !l.dueLocked() {
 			if l.closing { // everything queued is written, or there is no connection for it
 				l.closed = true
 				l.cond.Broadcast()
@@ -121,10 +199,15 @@ func (l *streamLink) run() {
 		conn := l.conn
 		var f Frame
 		var seq uint64
-		if l.ackDueLocked() {
+		switch {
+		case l.cancelDue:
+			f = Frame{ID: l.id, Type: FrameExecStreamCancel}
+			l.cancelDue = false
+		case l.ackDueLocked():
 			f = Frame{ID: l.id, Type: FrameExecStreamAck, Seq: l.acked}
 			l.ackSent, l.forceAck = l.acked, false
-		} else {
+		default:
+			l.wrote = true
 			f = l.out[l.sent-l.confirmed].f
 			l.sent++
 			seq = l.sent
@@ -284,7 +367,7 @@ func (l *streamLink) waitConfirmed() {
 // finish sends the last confirmation (when there is a connection) and closes.
 func (l *streamLink) finish() {
 	l.mu.Lock()
-	l.closing = true
+	l.closing, l.mute = true, true // whatever is still queued has nobody to go to
 	if l.received > l.acked {
 		l.acked = l.received
 	}

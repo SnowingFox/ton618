@@ -133,7 +133,7 @@ func copyMessages(dst, src *websocket.Conn, done chan<- struct{}) {
 		if err != nil {
 			return
 		}
-		_ = dst.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_ = dst.SetWriteDeadline(time.Now().Add(node.WriteLimit(len(msg))))
 		if err := dst.WriteMessage(typ, msg); err != nil {
 			return
 		}

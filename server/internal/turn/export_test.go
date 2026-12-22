@@ -10,9 +10,9 @@ func SetCheckoutRetryBackoffForTest(d time.Duration) func() {
 	return func() { checkoutRetryBackoff = old }
 }
 
-// SetReconnectNoticeDelay changes when the chat says "Reconnecting"; the returned func restores it.
-func SetReconnectNoticeDelay(d time.Duration) (restore func()) {
-	old := reconnectNoticeDelay
-	reconnectNoticeDelay = d
-	return func() { reconnectNoticeDelay = old }
+// SetReconnectNoticeDelay changes when c's chats say "Reconnecting".
+func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
+	c.cfgMu.Lock()
+	c.reconnectNotice = d
+	c.cfgMu.Unlock()
 }

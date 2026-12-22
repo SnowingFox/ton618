@@ -22,7 +22,7 @@ func DeviceOfflineMessage(device string) string {
 }
 
 // reconnectNoticeDelay keeps short drops out of the chat: most are over in a second.
-var reconnectNoticeDelay = 2 * time.Second
+const reconnectNoticeDelay = 2 * time.Second
 
 // lostReasonWindow is how long after its device was given up a failed process is explained by it.
 const lostReasonWindow = 30 * time.Second
@@ -94,8 +94,11 @@ func (c *Coordinator) turnsOnNode(nodeID string) []*managedTurn {
 // DeviceStreamsHeld is told that a device's running processes wait for its connection (held), or
 // go on. It never waits for the database: the device's connection is being set up meanwhile.
 func (c *Coordinator) DeviceStreamsHeld(nodeID string, held bool, _ time.Time) {
+	c.cfgMu.RLock()
+	delay := c.reconnectNotice
+	c.cfgMu.RUnlock()
 	for _, m := range c.turnsOnNode(nodeID) {
-		m.device.set(held, reconnectNoticeDelay, m.showDeviceState)
+		m.device.set(held, delay, m.showDeviceState)
 	}
 }
 
@@ -152,6 +155,8 @@ func (m *managedTurn) deviceLoss(device string, cloud bool) (turnFailureResult, 
 		msg = name + " stayed offline for too long, so the agent stopped. Send a message to continue once it's back online."
 	case errors.Is(err, node.ErrStreamLost):
 		msg = "The ton618 daemon on " + name + " stopped or restarted during this turn, so the agent stopped. Send a message to continue."
+	case errors.Is(err, node.ErrOutcomeUnknown):
+		msg = "The ton618 daemon on " + name + " restarted just as the agent was starting, so it may or may not have begun. Check the result, then send a message to continue."
 	case errors.Is(err, node.ErrDeviceRevoked):
 		msg = name + " was disconnected from this workspace, so the agent stopped. Pair it again or pick another device to continue."
 	}
