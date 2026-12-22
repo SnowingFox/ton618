@@ -154,57 +154,47 @@ func (c *Coordinator) settleCrewUpdates(ids []string) {
 	}
 }
 
-// deliverCrewWakeLocal wakes a captain (or an integration thread) with crew updates on this server. A
-// new turn or a queued message takes the stored updates along in its transaction. When it fails for
-// now, they stay stored and sendLeftCrewUpdates tries again.
-func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protocol.MessageSource) {
+// deliverCrewWakeLocal wakes a captain (or an integration thread) with crew updates on this server, and
+// reports whether that started a turn. A new turn or a queued message takes the stored updates along in
+// its transaction. When it fails for now, they stay stored and sendLeftCrewUpdates tries again.
+func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protocol.MessageSource) (started bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), crewDeliveryTimeout)
 	defer cancel()
 
 	wants, err := c.wantsCrewWake(ctx, botID)
-	if err != nil {
-		return
-	}
-	if !wants {
+	if err == nil && !wants {
 		c.settleCrewUpdates(storedUpdateIDs(source))
-		return
+		return false
 	}
 	var res SendResult
-	var sendErr error
-	for range 3 { // again without the updates that another server delivered meanwhile
-		left, err := c.withoutDelivered(ctx, source)
-		if err != nil {
-			log.Printf("thread %s: crew update not delivered yet: %v", botID, err)
-			return
+	for try := 1; err == nil; try++ { // again without the updates that another server delivered meanwhile
+		var left *protocol.MessageSource
+		if left, err = c.withoutDelivered(ctx, source); err != nil {
+			break
 		}
 		if left != source {
 			if len(left.Items) == 0 {
-				c.crewWaker.refund(botID)
-				return
+				return false
 			}
 			source, message = left, formatCrewWakeMessage(crewWakeEvents(left))
 		}
-		if res, sendErr = c.SendOrSteer(ctx, botID, StartTurnInput{
-			Message:  message,
-			AutoWake: true,
-			Source:   source,
-		}); !errors.Is(sendErr, db.ErrCrewUpdateGone) {
+		res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, AutoWake: true, Source: source})
+		if err == nil {
 			break
+		}
+		if errors.Is(err, db.ErrCrewUpdateGone) && try < 3 {
+			err = nil
 		}
 	}
 	switch {
-	case sendErr != nil:
-		c.crewWaker.refund(botID)
-		if queuedRunUnsendable(sendErr) {
-			c.settleCrewUpdates(storedUpdateIDs(source))
-		} else {
-			log.Printf("thread %s: crew update not delivered yet: %v", botID, sendErr)
-		}
+	case queuedRunUnsendable(err):
+		c.settleCrewUpdates(storedUpdateIDs(source))
+	case err != nil:
+		log.Printf("thread %s: crew update not delivered yet: %v", botID, err)
 	case res.Steer != nil:
 		c.settleCrewUpdates(storedUpdateIDs(source)) // the running turn has them
-	case res.Queued != nil:
-		c.crewWaker.refund(botID) // it did not wake the bot yet
 	}
+	return err == nil && res.Turn != nil
 }
 
 // wantsCrewWake: the thread is a captain that wakes on crew updates, or an integration thread of one.
@@ -262,27 +252,12 @@ func storedUpdateIDs(source *protocol.MessageSource) (ids []string) {
 	return ids
 }
 
-// refund takes back one counted wake: the cap is about turns the bot ran without a person, and this
-// one did not start a turn.
-func (w *crewWakeCoalescer) refund(botID string) {
-	if w == nil {
-		return
-	}
-	w.mu.Lock()
-	if w.consecutive[botID] > 0 {
-		w.consecutive[botID]--
-	}
-	w.mu.Unlock()
-}
-
 // drop gives up on what the auto-wake cap holds back.
-func (w *crewWakeCoalescer) drop(buckets ...*botWakeBucket) {
+func (w *crewWakeCoalescer) drop(b *botWakeBucket) {
 	var ids []string
-	for _, b := range buckets {
-		for _, ev := range b.events {
-			if ev.UpdateID != "" {
-				ids = append(ids, ev.UpdateID)
-			}
+	for _, ev := range b.events {
+		if ev.UpdateID != "" {
+			ids = append(ids, ev.UpdateID)
 		}
 	}
 	if len(ids) > 0 && w.dropped != nil {

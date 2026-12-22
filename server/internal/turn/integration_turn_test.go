@@ -37,11 +37,12 @@ func TestCrewWakeGoesToOriginIntegrationThread(t *testing.T) {
 	got := map[string][]string{}
 	done := make(chan struct{}, 8)
 	coord.crewWaker.Stop()
-	coord.crewWaker = newCrewWakeCoalescer(10*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) {
+	coord.crewWaker = newCrewWakeCoalescer(10*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) bool {
 		mu.Lock()
 		got[botID] = append(got[botID], msg)
 		mu.Unlock()
 		done <- struct{}{}
+		return true
 	})
 
 	for _, id := range []string{"crew-a", "crew-b", "crew-c"} {

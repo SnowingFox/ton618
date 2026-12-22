@@ -57,13 +57,13 @@ type crewWakeCoalescer struct {
 	stopped        bool
 	pending        map[string]*botWakeBucket
 	consecutive    map[string]int
-	deliver        func(botID, message string, source *protocol.MessageSource)
+	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
 	dropped        func(updateIDs []string) // stored updates that will never be delivered
 	delivering     int
 	idle           chan struct{} // closed when delivering is 0 again
 }
 
-func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string, source *protocol.MessageSource)) *crewWakeCoalescer {
+func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string, source *protocol.MessageSource) (started bool)) *crewWakeCoalescer {
 	if debounce <= 0 {
 		debounce = defaultCrewWakeDebounce
 	}
@@ -143,36 +143,31 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 		return
 	}
 	delete(w.pending, botID)
-
-	limit := w.maxConsecutive
-	if limit <= 0 {
-		limit = maxConsecutiveAutoWakes
-	}
-	if w.consecutive == nil {
-		w.consecutive = make(map[string]int)
-	}
-	if w.consecutive[botID] >= limit {
-		w.mu.Unlock()
-		w.drop(cur)
-		return
-	}
-	w.consecutive[botID]++
-
-	evs := make([]crewWakeEvent, 0, len(cur.order))
-	for _, tid := range cur.order {
-		if ev, ok := cur.events[tid]; ok {
-			evs = append(evs, ev)
-		}
-	}
-	deliver := w.deliver
 	w.delivering++
 	w.mu.Unlock()
 	defer w.delivered()
+	w.send(botID, cur)
+}
 
-	if len(evs) == 0 || deliver == nil {
+// send delivers a batch that was taken out of pending. Only a turn that it starts counts toward the cap, and
+// it is counted here only. Two batches for one bot at the same moment may go over the cap by one.
+func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
+	w.mu.Lock()
+	over := w.consecutive[botID] >= w.maxConsecutive
+	w.mu.Unlock()
+	if over {
+		w.drop(b)
 		return
 	}
-	deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs))
+	evs := make([]crewWakeEvent, 0, len(b.order))
+	for _, tid := range b.order {
+		if ev, ok := b.events[tid]; ok {
+			evs = append(evs, ev)
+		}
+	}
+	if len(evs) > 0 && w.deliver != nil && w.deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs)) {
+		w.count(botID)
+	}
 }
 
 // crewWakeSource is the structured form of a [crew update] message for the UI.
@@ -247,55 +242,16 @@ func (w *crewWakeCoalescer) FlushPending() {
 		w.mu.Unlock()
 		return
 	}
-	limit := w.maxConsecutive
-	if limit <= 0 {
-		limit = maxConsecutiveAutoWakes
+	batches := w.pending
+	w.pending = make(map[string]*botWakeBucket)
+	for _, b := range batches {
+		b.timer.Stop()
 	}
-	if w.consecutive == nil {
-		w.consecutive = make(map[string]int)
-	}
-	type delivery struct {
-		botID   string
-		message string
-		source  *protocol.MessageSource
-	}
-	var out []delivery
-	var over []*botWakeBucket
-	for botID, b := range w.pending {
-		if b != nil && b.timer != nil {
-			b.timer.Stop()
-		}
-		delete(w.pending, botID)
-		if b == nil || len(b.order) == 0 {
-			continue
-		}
-		if w.consecutive[botID] >= limit {
-			over = append(over, b)
-			continue
-		}
-		evs := make([]crewWakeEvent, 0, len(b.order))
-		for _, tid := range b.order {
-			if ev, ok := b.events[tid]; ok {
-				evs = append(evs, ev)
-			}
-		}
-		if len(evs) == 0 {
-			continue
-		}
-		w.consecutive[botID]++
-		out = append(out, delivery{botID: botID, message: formatCrewWakeMessage(evs), source: crewWakeSource(evs)})
-	}
-	deliver := w.deliver
 	w.delivering++
 	w.mu.Unlock()
 	defer w.delivered()
-	w.drop(over...)
-
-	if deliver == nil {
-		return
-	}
-	for _, d := range out {
-		deliver(d.botID, d.message, d.source)
+	for botID, b := range batches {
+		w.send(botID, b)
 	}
 }
 
@@ -530,15 +486,15 @@ func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thr
 	return protocol.Issue{}, false
 }
 
-func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) {
+func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) (started bool) {
 	c.cfgMu.RLock()
 	forward := c.crewWakeForward
 	c.cfgMu.RUnlock()
 	if forward != nil {
 		forward(botID, message, source)
-		return
+		return false
 	}
-	c.deliverCrewWakeLocal(botID, message, source)
+	return c.deliverCrewWakeLocal(botID, message, source)
 }
 
 func canWakeThreadOnIssueComment(th protocol.Thread) bool {

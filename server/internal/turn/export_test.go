@@ -62,3 +62,9 @@ func SetProjectVariablePausesForTest(d time.Duration) func() {
 
 // SetStoreForTest replaces the store before any turn runs.
 func (c *Coordinator) SetStoreForTest(s Store) { c.store = s }
+
+// AutoWakes is how many turns botID's thread has started on crew updates since a person wrote.
+func (c *Coordinator) AutoWakes(botID string) int { return c.crewWaker.ConsecutiveCount(botID) }
+
+// WaitCrewWakes returns when no delivery is under way.
+func (c *Coordinator) WaitCrewWakes(ctx context.Context) { c.crewWaker.Wait(ctx) }

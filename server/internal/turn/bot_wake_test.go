@@ -18,11 +18,12 @@ func TestCrewWakeCoalescerBatchesBurstAndDeduplicatesThread(t *testing.T) {
 		messages []string
 		doneCh   = make(chan struct{}, 4)
 	)
-	w := newCrewWakeCoalescer(25*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) {
+	w := newCrewWakeCoalescer(25*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) bool {
 		mu.Lock()
 		messages = append(messages, botID+"|"+msg)
 		mu.Unlock()
 		doneCh <- struct{}{}
+		return true
 	})
 	defer w.Stop()
 
@@ -87,8 +88,9 @@ func TestCrewWakeCoalescerBatchesBurstAndDeduplicatesThread(t *testing.T) {
 
 func TestCrewWakeCoalescerAntiLoopCapAndHumanReset(t *testing.T) {
 	deliveries := make(chan string, 20)
-	w := newCrewWakeCoalescer(5*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) {
+	w := newCrewWakeCoalescer(5*time.Millisecond, 10, func(botID, msg string, _ *protocol.MessageSource) bool {
 		deliveries <- msg
+		return true
 	})
 	defer w.Stop()
 
@@ -134,8 +136,9 @@ func TestCrewWakeCoalescerAntiLoopCapAndHumanReset(t *testing.T) {
 
 func TestCrewWakeCoalescerStopCancelsPending(t *testing.T) {
 	deliveries := make(chan string, 2)
-	w := newCrewWakeCoalescer(40*time.Millisecond, 10, func(_, msg string, _ *protocol.MessageSource) {
+	w := newCrewWakeCoalescer(40*time.Millisecond, 10, func(_, msg string, _ *protocol.MessageSource) bool {
 		deliveries <- msg
+		return true
 	})
 
 	w.Enqueue("bot-1", crewWakeEvent{ThreadID: "crew-1", Status: "completed"})
@@ -184,8 +187,9 @@ func TestShouldAutoWakeBotAndLastLineSummary(t *testing.T) {
 
 func TestCrewWakeCoalescerFlushPendingDeliversImmediately(t *testing.T) {
 	var delivered []string
-	w := newCrewWakeCoalescer(10*time.Second, 5, func(botID, msg string, _ *protocol.MessageSource) {
+	w := newCrewWakeCoalescer(10*time.Second, 5, func(botID, msg string, _ *protocol.MessageSource) bool {
 		delivered = append(delivered, botID+":"+msg)
+		return true
 	})
 	defer w.Stop()
 
