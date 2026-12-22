@@ -721,7 +721,8 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.evaluate(() => window.fixture.unmountAll());
       await page.waitForTimeout(20);
       releaseSteer();
-      await page.waitForTimeout(150);
+      // Short: the steer below has to come within the 200 ms in which a send may still animate.
+      await page.waitForTimeout(30);
       await page.evaluate(() => window.fixture.mount(true));
       await page.locator('[data-transcript-turn="turn-live"]').waitFor();
       // Someone else's steer (no local retry) with the same text: it must not take the dead send.
@@ -908,26 +909,21 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
     }
   });
 
-  test("L1: streaming growth eases at a fixed width; a real resize settles at once", async () => {
+  test("L1: a reply's bubble grows smoothly at a fixed width; a real resize settles at once", async () => {
     const page = await mountChat(browser, { script, css, width: 390, height: 844 });
     try {
       await page.evaluate(
         ([turns, blocks]) => window.fixture.hydrate(turns, blocks, "lv"),
         [[running("lv", "Go")], [text("lv", 1, "Everything checks out so far: the storage fixes", { streaming: true })]],
       );
-      const bubble = page.locator('[data-slot="chat-answer"]');
-      await bubble.waitFor();
+      await page.locator('[data-slot="chat-answer"]').waitFor();
       await page.waitForTimeout(400);
       await page.evaluate(() => {
-        window.__tx = [];
         window.__h = [];
         const el = document.querySelector('[data-slot="chat-answer"]');
-        for (const type of ["transitionrun", "transitionend", "transitioncancel"]) {
-          el.addEventListener(type, (e) => window.__tx.push(`${type}:${e.propertyName}`));
-        }
         const tick = () => {
           window.__h.push(el.getBoundingClientRect().height);
-          if (window.__h.length < 40) requestAnimationFrame(tick);
+          if (window.__h.length < 60) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
       });
@@ -935,26 +931,27 @@ describe.skipIf(!hasChromium())("chat motion in Chromium (TON-335 review)", () =
       await page.evaluate(() =>
         window.fixture.event({ type: "text_delta", turnId: "lv", blockId: "tx-lv-1", delta: " are isolated per test, the old fixtures stay where the docs link to them, and both suites pass." }),
       );
-      await page.waitForFunction(() => window.__h.length >= 40, null, { timeout: 3000 });
-      const { tx, h } = await page.evaluate(() => ({ tx: window.__tx, h: window.__h }));
-      // The height eases to its end (a retarget mid-way is fine) instead of being cut off after
-      // one frame: it ends with transitionend, and no single frame jumps more than half the growth.
-      expect(tx).toContain("transitionrun:height");
-      expect(tx.at(-1) === "transitionend:height" || tx.includes("transitionend:height")).toBe(true);
-      expect(tx.filter((e) => e === "transitioncancel:height").length).toBeLessThan(tx.filter((e) => e === "transitionrun:height").length);
+      await page.waitForFunction(() => window.__h.length >= 60, null, { timeout: 3000 });
+      const h = await page.evaluate(() => window.__h);
       const growth = h.at(-1) - h[0];
       expect(growth).toBeGreaterThan(10);
       const steps = h.slice(1).map((v, i) => v - h[i]);
-      expect(Math.max(...steps)).toBeLessThan(growth / 2);
-      expect(steps.filter((d) => d > 0.5).length).toBeGreaterThan(3);
+      expect(Math.min(...steps)).toBeGreaterThan(-0.5);
+      expect(Math.max(...steps)).toBeLessThan(growth / 4);
+      expect(steps.filter((d) => d > 0.5).length).toBeGreaterThan(6);
 
-      // A genuine viewport resize recaps immediately (no lingering size transition).
+      // A genuine viewport resize applies at once: the next frames already have the final size.
       await page.setViewportSize({ width: 850, height: 844 });
-      await page.waitForTimeout(60);
-      const moving = await page.evaluate(() =>
-        document.querySelector('[data-slot="chat-answer"]').getAnimations().filter((a) => a.playState === "running").length,
-      );
-      expect(moving).toBe(0);
+      const after = await page.evaluate(async () => {
+        const el = document.querySelector('[data-slot="chat-answer"]');
+        const size = () => { const r = el.getBoundingClientRect(); return [r.width, r.height]; };
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        await frame(); await frame();
+        const first = size();
+        for (let i = 0; i < 20; i += 1) await frame();
+        return { first, last: size() };
+      });
+      expect(after.first).toEqual(after.last);
     } finally {
       await page.close();
     }

@@ -26,6 +26,7 @@ import type { ChatTurnPlaces, ThreadRowPlace } from "./chat-row-groups";
 import { ChatRowGap } from "./chat-row-rhythm";
 import { EarlierUpdates } from "./earlier-updates";
 import type { SegmentContent } from "./chat-segment-content";
+import { Arrival } from "./chat-arrival";
 import { ChatLiveSlot } from "./chat-live-slot";
 import { ChatSteerSlot } from "./chat-steer-slot";
 import { SubagentGroup } from "./subagent-group";
@@ -248,6 +249,7 @@ export function TurnSegmentStream({
                 isActiveTurn={segIsActive}
                 content={block.content}
                 isStreaming={Boolean(block.streaming)}
+                fresh={!blockKeysAtMount.has(block.id)}
                 threadId={threadId}
                 turnId={turn.id}
                 blocks={blocks}
@@ -298,6 +300,7 @@ export function TurnSegmentStream({
               isActiveTurn={segIsActive}
               content={seg.finalTextBlock.content}
               isStreaming={Boolean(seg.finalTextBlock.streaming)}
+              fresh={!blockKeysAtMount.has(seg.finalTextBlock.id)}
               threadId={threadId}
               turnId={turn.id}
               blocks={blocks}
@@ -497,19 +500,16 @@ export function TurnSegmentStream({
                 status: f.status,
               }));
               return (
-                <EndOfTurnSummary
-                  key={block.id}
-                  files={summaryFiles}
-                  onReview={() => onOpenDiff?.()}
-                  onSelectFile={(path) => onOpenDiff?.(path)}
-                />
+                <Arrival key={block.id}>
+                  <EndOfTurnSummary files={summaryFiles} onReview={() => onOpenDiff?.()} onSelectFile={(path) => onOpenDiff?.(path)} />
+                </Arrival>
               );
             })}
 
             {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
             {seg.errorBlocks.map((block) => (
+              <Arrival key={block.id}>
               <TurnErrorBlock
-                key={block.id}
                 code={block.code}
                 message={block.message}
                 modelKey={turn.modelKey}
@@ -520,6 +520,7 @@ export function TurnSegmentStream({
                 setupView={setupView}
                 setupThread={setupThread}
               />
+              </Arrival>
             ))}
           </>
         );
