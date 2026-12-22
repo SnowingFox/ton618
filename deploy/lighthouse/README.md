@@ -116,6 +116,22 @@ Check a drain: `curl -s 127.0.0.1:8000/api/health` (`drainingPeers`, `drainingTu
 `systemctl status ton618-server` (the draining process is listed in the cgroup) and
 `journalctl -u ton618-server | grep drain`.
 
+## Ads
+
+The ad under an answer in the web app (`packages/core/ads`, Gravity) is off unless
+`/etc/ton618/site.env` (root, 0600) exists:
+
+```sh
+GRAVITY_API_KEY=…      # the publisher key; without it the app never asks for an ad
+GRAVITY_ADS_LIVE=1     # real, billed ads; without it Gravity's sample ad
+```
+
+- Turn on: create the file, then deploy. The app learns at build time that it may ask.
+- Turn off at once: remove the key and `sudo systemctl restart ton618-site`. The route then answers
+  "no ad" without calling Gravity; the next deploy also stops the app from asking.
+- What leaves the host: the reader's own latest message with code, links, hosts, paths, emails and
+  keys cut, their IP and device, and hashed user and thread ids.
+
 ## Configuration
 
 - `/etc/ton618/env` (root, 0600) holds secrets and per-host values: public URL, allowed

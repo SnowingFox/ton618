@@ -17,6 +17,8 @@ export interface WebPlatformOptions {
   apiBaseUrl?: string;
   /** ws(s) origin of ton618-server; defaults to the page origin with ws(s)://. */
   wsBaseUrl?: string;
+  /** The host's ad route (core/ads/gravity-ad-handler); unset means no ads. */
+  adEndpoint?: string;
 }
 
 function detectBrowserOS(): PlatformOS {
@@ -60,6 +62,7 @@ export function createWebPlatformAdapter(options: WebPlatformOptions = {}): Plat
     wsBaseUrl: resolveWsBaseUrl(options.wsBaseUrl),
     updater,
     snapshotCache: createIndexedDbSnapshotCache(),
+    adEndpoint: options.adEndpoint || undefined,
     openExternal(url: string): void {
       const safe = safeHttpUrl(url);
       if (safe && typeof window !== "undefined") {

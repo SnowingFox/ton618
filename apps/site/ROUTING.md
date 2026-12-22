@@ -23,6 +23,7 @@ client-side. It isn't rewritten as Next pages.
 | `/sandbox-preview`, `/sandbox-preview/*` | server | isolated sandbox previews (`Content-Security-Policy: sandbox ...`, opaque origin) |
 | `/previews/:id` | app | authenticated app-origin Wake page for sleeping previews (owner-only Wake) |
 | `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
+| `/gravity/ad` | site | `app/gravity/ad/route.ts`: the ad under an answer; answers "no ad" unless `GRAVITY_API_KEY` is set |
 | anything else | app | `app/(app)/[...slug]`: client-only `Ton618WebApp` (react-router) |
 
 The app's own paths are unchanged:
@@ -110,6 +111,10 @@ so all calls are same-origin.
 |---|---|---|
 | `DOCS_URL` | `http://localhost:5191` in `next dev`, else `https://docs-ton618.ai-skills.sh` | `/docs` redirect, every docs link |
 | `TON618_SERVER_URL` | `http://127.0.0.1:8618` in `next dev`, unset in production | Next proxies `/api`, `/ws`, `/gateway` to it when set |
+| `GRAVITY_API_KEY` | unset (no ads) | server only: Gravity ad requests from `/gravity/ad` |
+| `GRAVITY_ADS_LIVE` | unset (sample ad) | server only: `1` asks for real ads, which are billed and counted |
+| `NEXT_PUBLIC_AD_ENDPOINT` | unset (no ads) | build time: set to `/gravity/ad` to let the app ask for ads |
+| `TON618_INTERNAL_SERVER_URL` | unset | where `/gravity/ad` reaches ton618-server to check the session in production |
 | `TON618_DEV_MOCK` | off | dev: don't inject the local-owner secret (sign in like production) |
 | `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | dev: the secret the proxy adds for a local-mode server |
 

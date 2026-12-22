@@ -13,6 +13,11 @@ Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
 Environment=DOCS_URL=https://docs-ton618.ai-skills.sh
 Environment=NODE_OPTIONS=--max-old-space-size=512
+# Where the site checks a caller's session (/gravity/ad). Not TON618_SERVER_URL: that would make
+# Next proxy /api too.
+Environment=TON618_INTERNAL_SERVER_URL=http://127.0.0.1:8000
+# Optional, root 0600: GRAVITY_API_KEY and GRAVITY_ADS_LIVE (README, Ads).
+EnvironmentFile=-/etc/ton618/site.env
 ExecStart=/usr/local/bin/node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000
 Restart=always
 RestartSec=3

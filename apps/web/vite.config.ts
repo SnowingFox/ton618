@@ -4,6 +4,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type ProxyOptions } from "vite";
+import { GRAVITY_AD_PATH, gravityAdDevRoute } from "./gravity-ad-dev-route";
 
 /**
  * `make dev-mock-web` (TON618_DEV_MOCK=1): the proxy targets the developer mock sign-in server
@@ -87,8 +88,24 @@ const withLocalSecret: ProxyOptions["configure"] = (proxy) => {
   proxy.on("proxyReqWs", rewrite);
 };
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
+/** Ads under answers in `vite dev`, only with a Gravity key in this process's environment. */
+const gravityApiKey = process.env.GRAVITY_API_KEY?.trim() || undefined;
+
+export default defineConfig(({ command }) => ({
+  plugins: [
+    react(),
+    tailwindcss(),
+    gravityAdDevRoute({
+      apiKey: gravityApiKey,
+      serverUrl: apiTarget,
+      gravityApi: process.env.GRAVITY_API_URL,
+      localSecret: () => (injectSecret ? localSecret() : undefined),
+    }),
+  ],
+  define:
+    command === "serve" && gravityApiKey
+      ? { "import.meta.env.VITE_AD_ENDPOINT": JSON.stringify(GRAVITY_AD_PATH) }
+      : {},
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -150,4 +167,4 @@ export default defineConfig({
     outDir: "dist",
     sourcemap: true,
   },
-});
+}));

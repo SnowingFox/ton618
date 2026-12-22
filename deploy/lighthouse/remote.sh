@@ -630,9 +630,12 @@ release() {
   export PATH="/usr/local/bin:$PATH" NEXT_TELEMETRY_DISABLED=1 NODE_ENV=production
   log "building docs"
   (cd "$dir/apps/docs" && NODE_OPTIONS=--max-old-space-size=2048 bun run build)
+  # The app asks for ads only when this host has a Gravity key (README, Ads).
+  local ad_endpoint=""
+  if grep -q '^GRAVITY_API_KEY=.' "$ETC/site.env" 2>/dev/null; then ad_endpoint=/gravity/ad; fi
   log "building site"
   (cd "$dir/apps/site" && DOCS_URL=https://docs-ton618.ai-skills.sh \
-    NODE_OPTIONS=--max-old-space-size=2560 bun run build)
+    NEXT_PUBLIC_AD_ENDPOINT="$ad_endpoint" NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
   # The `ton` CLI the server syncs into cloud sandboxes at turn start (TON-347): one
   # self-contained file, copied to share/ton618/cli-<sha12>.js (immutable, outside the release

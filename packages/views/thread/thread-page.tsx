@@ -3,6 +3,7 @@ import { useParams } from "react-router-dom";
 import {
   EMPTY_ATTACHMENTS,
   hasNoFolder,
+  useAnswerAd,
   useApi,
   useComposerStore,
   useLoadEarlierTurns,
@@ -15,6 +16,7 @@ import {
   cn,
   threadImageUrl,
 } from "@ton618/ui";
+import { AnswerAdSlot } from "../ads/answer-ad-slot";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
@@ -150,6 +152,13 @@ function ThreadPageContent({
 
   const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
+
+  const answerAd = useAnswerAd({
+    threadId,
+    stream: d.transcriptStream,
+    busy: d.activeTurnId !== null,
+    allowed: Boolean(d.thread) && !d.chatRoom && !d.isBot && !d.readOnly,
+  });
 
   const docks = useThreadDocks({
     threadId,
@@ -394,14 +403,19 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
-                          cloudIdleLine={
-                            d.onCloud || d.idleSandbox ? (
-                              <SandboxIdleLine
-                                sandbox={d.idleSandbox}
-                                retentionSeconds={
-                                  d.cloudConfig?.limits.pausedRetentionSeconds
-                                }
-                              />
+                          afterLastTurn={
+                            answerAd || d.onCloud || d.idleSandbox ? (
+                              <>
+                                <AnswerAdSlot ad={answerAd} />
+                                {(d.onCloud || d.idleSandbox) && (
+                                  <SandboxIdleLine
+                                    sandbox={d.idleSandbox}
+                                    retentionSeconds={
+                                      d.cloudConfig?.limits.pausedRetentionSeconds
+                                    }
+                                  />
+                                )}
+                              </>
                             ) : undefined
                           }
                         />

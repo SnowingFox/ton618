@@ -253,6 +253,8 @@ export interface PlatformAdapter {
     options?: PlatformDirectoryPickerOptions,
   ): Promise<string[]>;
   openExternal(url: string): Promise<void> | void;
+  /** Same-origin route that returns the ad under an answer. Absent (the default): no ads. */
+  adEndpoint?: string;
   notify?(options: PlatformNotificationOptions): Promise<void> | void;
   reportChrome?(state: PlatformChromeState): void;
   daemon?: PlatformDaemonBridge;

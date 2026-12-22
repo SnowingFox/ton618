@@ -2,6 +2,7 @@ export * from "./api";
 export * from "./platform";
 export * from "./protocol";
 export * from "./queries";
+export * from "./queries/answer-ad";
 export * from "./queries/issue-asks";
 export * from "./queries/memory";
 export * from "./queries/memory-keys";

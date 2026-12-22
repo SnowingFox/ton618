@@ -50,9 +50,9 @@ function localSecret(): string | undefined {
   }
 }
 
-/** The paths the dev bridge rewrites (the old matcher: /api/:path*, /ws/:path*). */
+/** The paths the dev bridge rewrites; the ad route checks the same session with the server. */
 function isServerPath(pathname: string): boolean {
-  return /^\/(api|ws)(\/|$)/.test(pathname)
+  return /^\/(api|ws|gravity)(\/|$)/.test(pathname)
 }
 
 export function proxy(request: NextRequest) {

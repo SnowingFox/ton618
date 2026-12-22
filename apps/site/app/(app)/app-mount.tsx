@@ -25,6 +25,7 @@ export function AppMount() {
       devBuild={process.env.NODE_ENV === "development"}
       apiBaseUrl={process.env.NEXT_PUBLIC_API_BASE_URL || undefined}
       wsBaseUrl={process.env.NEXT_PUBLIC_WS_BASE_URL || undefined}
+      adEndpoint={process.env.NEXT_PUBLIC_AD_ENDPOINT || undefined}
     />
   )
 }

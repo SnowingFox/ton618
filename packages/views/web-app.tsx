@@ -31,10 +31,11 @@ export function Ton618WebApp({
   devBuild = false,
   apiBaseUrl,
   wsBaseUrl,
+  adEndpoint,
 }: Ton618WebAppProps): React.JSX.Element {
   const platform = React.useMemo(
-    () => createWebPlatformAdapter({ apiBaseUrl, wsBaseUrl }),
-    [apiBaseUrl, wsBaseUrl],
+    () => createWebPlatformAdapter({ apiBaseUrl, wsBaseUrl, adEndpoint }),
+    [apiBaseUrl, wsBaseUrl, adEndpoint],
   );
 
   return (
