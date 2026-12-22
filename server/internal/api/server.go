@@ -294,6 +294,9 @@ func NewServer(deps Dependencies) *Server {
 	}
 	s.github, s.kv, s.flowState = deps.GitHub, deps.KV, kv.NewMemory()
 	s.wireCloneTokenSources()
+	if s.connectors != nil {
+		s.connectors.SetGitHubMentions(gitHubMentions{s})
+	}
 	if s.authSvc != nil && deps.DB != nil {
 		s.authSvc.SetSessionStore(deps.DB)
 	}
@@ -350,6 +353,8 @@ func NewServer(deps Dependencies) *Server {
 		s.coordinator.SetUserRouteResolver(s.ResolveModelRouteForUser)
 		s.coordinator.SetRouteAvailability(s.routeAvailabilityForTurn)
 		s.coordinator.SetSenderDeviceCheck(s.turnSenderMayUseThreadDevice)
+		s.coordinator.SetQueuedSenderCheck(s.checkQueuedSender)
+		s.coordinator.SetOnTurnHoldChanged(s.auditTurnHold)
 		if s.drive != nil {
 			s.coordinator.SetDriveSyncer(s.drive)
 		}

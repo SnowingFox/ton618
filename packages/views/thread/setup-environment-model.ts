@@ -67,7 +67,7 @@ export interface SetupEnvironmentView {
   /** The reason part of `error` ("permission denied"), shown muted after the headline. */
   errorReason?: string;
   /** Single inline fix action when phase === "error". */
-  fix?: { kind: CheckoutFix; label: string };
+  fix?: { kind: CheckoutFix; label: string; userId?: string };
   /** True when rendering a side thread whose harness & runtime are locked to its parent (TON-217). */
   isSideThread?: boolean;
   /**
@@ -101,10 +101,24 @@ export interface SetupEnvironmentOptions {
 const FIX_LABELS: Record<CheckoutFix, string> = {
   retry: "Retry",
   connect_github: "Connect GitHub",
+  connect_gitlab: "Connect GitLab",
+  install_github_app: "Install the GitHub App",
   add_repo_access: "Add repository access",
   use_cloud: "Continue in cloud",
   add_machine: "Add a machine",
 };
+
+/**
+ * The fix as `viewerId` can do it: a Git account is its owner's to connect (TON-371). Everybody
+ * else reads who has to do what in the message, and gets Retry for when that is done.
+ */
+export function checkoutFixFor(
+  fix: NonNullable<SetupEnvironmentView["fix"]>,
+  viewerId: string | undefined,
+): { kind: CheckoutFix; label: string } {
+  if (fix.userId && viewerId && fix.userId !== viewerId) return { kind: "retry", label: FIX_LABELS.retry };
+  return { kind: fix.kind, label: fix.label };
+}
 
 function clampPercent(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
@@ -449,7 +463,11 @@ export function setupEnvironmentView(
       title,
       error: cleanedError,
       errorReason: reason,
-      fix: { kind, label: FIX_LABELS[kind] },
+      fix: {
+        kind,
+        label: FIX_LABELS[kind] ?? FIX_LABELS.retry,
+        ...(status.fixUserId ? { userId: status.fixUserId } : {}),
+      },
       ...(opts.isSideThread ? { isSideThread: true } : {}),
       ...cloudExtras,
       ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),

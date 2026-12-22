@@ -14,6 +14,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -57,8 +58,8 @@ type WorkspaceOwnerResolver interface {
 	WorkspaceOwnerUserID(ctx context.Context, workspaceID string) (string, error)
 }
 
-// connectorOwner is the ton618 user a message runs as when no person is known (GitHub
-// comments; Lark messages always carry their linked sender). It used to be the server's local
+// connectorOwner is the ton618 user a message runs as when no person is known (Lark messages and
+// GitHub mentions always carry their linked sender). It used to be the server's local
 // default user, which is not even a member of other workspaces on a multi-workspace server.
 func (m *Manager) connectorOwner(ctx context.Context, c protocol.Connector) string {
 	if tg, ok := m.deps.Store.(ThreadGetter); ok {
@@ -156,6 +157,7 @@ type Manager struct {
 	mu       sync.Mutex
 	baseCtx  context.Context
 	cancel   context.CancelFunc
+	mentions atomic.Pointer[GitHubMentions]
 	runners  map[string]*runnerHandle
 	statuses map[string]statusEntry
 	// workspaces maps connector id to its workspace, so connectors.updated reaches that
@@ -569,6 +571,8 @@ type inbound struct {
 	meta        protocol.ExternalConversationMeta
 	// userID is the ton618 user the sender is linked to ("" = the workspace owner).
 	userID string
+	// threadID is the thread the message goes to instead of the captain (a pull request's own).
+	threadID string
 	// attachments are images delivered with the turn.
 	attachments []protocol.TurnAttachment
 	// preview is the conversation's "last message" text when text carries extra context.
@@ -585,6 +589,8 @@ type inbound struct {
 	boundGroupName string
 	// onPaused runs instead of delivery when the conversation is paused.
 	onPaused func()
+	// onHeld runs after the message was stored because an operator holds new turns (TON-386).
+	onHeld func()
 }
 
 // ErrConversationPaused is returned by deliver when the owner paused the conversation: the
@@ -616,6 +622,9 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 	directToBot := boundGroupID != "" || isWorkstream || c.IsWorkstreamsScope()
 	integration := !directToBot && m.integrationsEnabled(ctx, c)
 	threadID := c.BotID
+	if in.threadID != "" {
+		threadID, integration, directToBot, isWorkstream = in.threadID, false, false, false
+	}
 	if integration {
 		threadID = "" // linked to the conversation's integration thread below
 	}
@@ -725,6 +734,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			for attempt := 0; ; attempt++ {
 				qres, qerr := qs.SendOrQueue(ctx, threadID, startInput)
 				if qerr == nil {
+					in.noteHeld(qres.Queued)
 					// Only update the conversation's active ReplyToMessageID when this message
 					// started or steered the live turn; if it was queued behind another member's
 					// turn, keep the running turn's reply target intact.
@@ -750,8 +760,9 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		}
 	}
 	for attempt := 0; ; attempt++ {
-		_, err = m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
-		if err == nil {
+		res, serr := m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
+		if err = serr; err == nil {
+			in.noteHeld(res.Queued)
 			if deferredUpsert {
 				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
 					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
@@ -774,22 +785,6 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		case <-time.After(m.deps.SendRetryDelay):
 		}
 	}
-}
-
-// claim marks an external message as handled; false means it was already delivered.
-func (m *Manager) claim(ctx context.Context, connectorID, externalID string) bool {
-	fresh, err := m.deps.Store.MarkConnectorMessage(ctx, connectorID, externalID)
-	if err != nil {
-		m.log.Printf("connector %s: dedupe %s: %v", connectorID, externalID, err)
-		return false
-	}
-	return fresh
-}
-
-func (m *Manager) unclaim(connectorID, externalID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = m.deps.Store.UnmarkConnectorMessage(ctx, connectorID, externalID)
 }
 
 // --- Test & reply ---
@@ -879,15 +874,6 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	})
 	m.broadcast(c.ID, "")
 	return res, nil
-}
-
-// GitHubLogin returns the login of the server's `gh` account (used to pre-fill allowed logins).
-func (m *Manager) GitHubLogin(ctx context.Context) (string, error) {
-	gh, err := m.gh()
-	if err != nil {
-		return "", err
-	}
-	return ghLogin(ctx, gh)
 }
 
 // NewLarkAPI builds a Lark API client for cfg with the manager's factory (the SDK, or a test fake).

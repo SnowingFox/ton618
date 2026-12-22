@@ -119,21 +119,21 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	if protocol.IsWorkstream(thread) {
 		// Every member's message makes a workstream answer (TON-228): while another member's
 		// turn runs it waits on the server (202 queued) and is sent when that turn ends. A
-		// queued message keeps the thread's settings: per-send overrides apply to own turns only.
+		// queued message keeps the thread's settings: per-send overrides apply to own turns only, and to
+		// messages that wait because new turns are held (TON-386).
 		var qr turn.QueueResult
 		qr, err = s.coordinator.SendOrQueue(s.withSteerSenderOf(r.Context(), r), threadID, input)
-		if err == nil && qr.Queued != nil {
-			writeJSON(w, http.StatusAccepted, struct {
-				Queued *protocol.QueuedMessage `json:"queued"`
-			}{Queued: qr.Queued})
-			return
-		}
 		res = qr.SendResult
+		res.Queued = qr.Queued
 	} else {
 		res, err = s.coordinator.SendOrSteer(s.withSteerSenderOf(r.Context(), r), threadID, input)
 	}
 	if err != nil {
 		writeSendTurnError(w, err)
+		return
+	}
+	if res.Queued != nil {
+		writeQueued(w, res.Queued)
 		return
 	}
 	if res.Steer != nil {
@@ -273,6 +273,10 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.recordCaptainCrewReply(r, target, "tell", &res)
+	if res.Queued != nil {
+		writeQueued(w, res.Queued)
+		return
+	}
 	if res.Steer != nil {
 		writeJSON(w, http.StatusAccepted, struct {
 			Steered bool   `json:"steered"`
@@ -371,6 +375,10 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusInternalServerError, "edit_turn_failed", err.Error())
 		}
+		return
+	}
+	if rec.ID == "" { // stored: turns are held
+		w.WriteHeader(http.StatusAccepted)
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)

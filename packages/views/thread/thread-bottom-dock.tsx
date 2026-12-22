@@ -18,6 +18,7 @@ import type {
   PullRequestInfo,
   QuestionBlock,
   QueuedMessage,
+  WorkstreamMember,
   Thread,
   ThreadFolder,
   TurnAttachment,
@@ -141,6 +142,8 @@ export interface ThreadBottomDockProps {
   usageLoading: boolean;
   subagentUsage: SubagentUsageItem[];
 }
+
+const NO_MEMBERS: readonly WorkstreamMember[] = [];
 
 export function ThreadBottomDock({
   threadId,
@@ -444,13 +447,13 @@ export function ThreadBottomDock({
           />
         )}
 
-        {/* 2b. Workstreams: members' messages waiting for the running turn (TON-228) */}
-        {chatRoom && threadId && queuedMessages && queuedMessages.length > 0 && (
+        {/* 2b. Messages that wait for a member's running turn (TON-228) or an update (TON-386) */}
+        {threadId && queuedMessages && queuedMessages.length > 0 && (
           <QueuedMessages
             threadId={threadId}
             queue={queuedMessages}
-            members={chatRoom.members}
-            canModerate={chatRoom.canModerate}
+            members={chatRoom?.members ?? NO_MEMBERS}
+            canModerate={chatRoom?.canModerate}
           />
         )}
 

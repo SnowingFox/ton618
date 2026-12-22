@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -41,6 +42,27 @@ type APIError struct {
 	Status  int
 	Message string
 	Path    string
+	// Limited: GitHub refused because of how often it was asked. That says nothing about access.
+	Limited bool
+}
+
+var limitMessageRe = regexp.MustCompile(`(?i)rate limit|abuse detection|too many requests|has been spammed`)
+
+// limited reports whether an answer is GitHub's request limit, which it also sends as a 403.
+func limited(status int, h http.Header, message string) bool {
+	switch status {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden, http.StatusUnprocessableEntity:
+		return h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0" || limitMessageRe.MatchString(message)
+	}
+	return false
+}
+
+// IsLimited reports whether err is GitHub limiting requests.
+func IsLimited(err error) bool {
+	var ae *APIError
+	return errors.As(err, &ae) && ae.Limited
 }
 
 func (e *APIError) Error() string {
@@ -51,10 +73,11 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("github %s: %d %s", e.Path, e.Status, msg)
 }
 
-// IsStatus reports whether err is an APIError with one of the statuses.
+// IsStatus reports whether err is an APIError with one of the statuses. A request limit is none of
+// them, whatever its status (IsLimited).
 func IsStatus(err error, statuses ...int) bool {
 	var ae *APIError
-	if !errors.As(err, &ae) {
+	if !errors.As(err, &ae) || ae.Limited {
 		return false
 	}
 	for _, s := range statuses {
@@ -110,7 +133,7 @@ func (p *Platform) call(ctx context.Context, method, url, auth string, body any,
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		return &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url)}
+		return &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url), Limited: limited(resp.StatusCode, resp.Header, e.Message)}
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
@@ -135,6 +158,8 @@ func pathOf(url string) string {
 	return url
 }
 
-func bearer(token string) string { return "Bearer " + token }
+// appBearer is the Authorization value for the App itself: its JWT, or a token of one of its
+// installations. Never a person's token (Person.send).
+func appBearer(token string) string { return "Bearer " + token }
 
 func timePtr(t time.Time) *time.Time { return &t }

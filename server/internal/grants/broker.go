@@ -92,7 +92,6 @@ func (b *CredentialBroker) Credential(ctx context.Context, req Request) (Credent
 		return Credential{}, err
 	}
 
-	// The creator is part of the key: an unbound GitHub mint may hand out their own token.
 	key := strings.Join([]string{norm.WorkspaceID, string(norm.Connector), acct.ID, norm.Resource, string(norm.Action), creatorUser(norm.Principals)}, "\x00")
 	now := b.now()
 	if b.ttl > 0 {
@@ -105,7 +104,7 @@ func (b *CredentialBroker) Credential(ctx context.Context, req Request) (Credent
 		}
 	}
 
-	cred, err := conn.Mint(withMintRequest(ctx, norm, d.AccountBound), *acct, norm.Resource, norm.Action)
+	cred, err := conn.Mint(ctx, *acct, norm.Resource, norm.Action)
 	if err != nil {
 		b.audit(norm, d, "error", err, acct)
 		return Credential{}, err

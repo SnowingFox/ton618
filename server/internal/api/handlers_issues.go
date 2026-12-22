@@ -736,18 +736,20 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 	}
 }
 
-func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
-	// The GitHub App first (no gh, no online device); gh on the target is the fallback.
+func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
+	// The person's GitHub account first (no gh, no online device); gh on their own computer else.
+	noAccess := "Connect GitHub to list this repository's issues."
 	if slug := projectRepoSlug(proj); slug != "" {
-		issues, err := s.appRepoIssues(ctx, proj.WorkspaceID, slug, state)
+		issues, err := s.gitHubIssues(ctx, proj.WorkspaceID, personID, slug, state)
 		if err == nil {
 			return issues, nil
 		}
-		if !errors.Is(err, errNoAppRepo) {
+		if !errors.Is(err, errNoRepoAccess) {
 			return nil, errors.New(githubErrorMessage(err))
 		}
+		noAccess = strings.TrimPrefix(err.Error(), errNoRepoAccess.Error()+": ")
 		if isCloudProject(proj) {
-			return nil, errors.New("Connect GitHub (Settings → Integrations → GitHub) and add " + slug + " to the installation to import its issues.")
+			return nil, errors.New(noAccess)
 		}
 	}
 	cwd := strings.TrimSpace(proj.Cwd)
@@ -755,10 +757,9 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Pro
 		return []protocol.GitHubIssueSummary{}, nil
 	}
 
-	// TON-126: gh on the project's device runs with that device owner's login; never on a
-	// teammate's personal device.
-	if tgt, tErr := s.db.GetTarget(ctx, proj.TargetID); tErr == nil && !s.canAccessTarget(ctx, auth.FromContext(ctx), tgt) {
-		return nil, errTeammateDevice
+	// gh on the project's device is that device owner's login: only for them.
+	if !s.mayUseGitLogin(ctx, proj.TargetID, personID) {
+		return nil, errors.New(noAccess)
 	}
 	_, execTarget, err := s.execTargetFor(ctx, proj.TargetID)
 	if err != nil {
@@ -796,7 +797,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, proj protocol.Pro
 		stdout = res.Stdout
 	} else if fullRepo != "" {
 		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
-		if hostTarget, herr := s.serverHostLocalTarget(); herr == nil {
+		if hostTarget, herr := s.serverHostLocalTarget(personID); herr == nil {
 			hostArgs := append([]string{"issue", "list", "-R", fullRepo}, ghArgs[2:]...)
 			if hres, herr2 := hostTarget.ExecOnce(queryCtx, target.ExecRequest{
 				Command: "gh",
@@ -840,7 +841,7 @@ func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	issues, err := s.fetchProjectGitHubIssues(r.Context(), proj, state)
+	issues, err := s.fetchProjectGitHubIssues(r.Context(), s.requestGitPerson(r), proj, state)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
 		return
@@ -890,7 +891,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	ghIssues, err := s.fetchProjectGitHubIssues(ctx, proj, state)
+	ghIssues, err := s.fetchProjectGitHubIssues(ctx, s.requestGitPerson(r), proj, state)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
 		return

@@ -80,7 +80,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		// No device to read from: the repository's default branch through the GitHub App.
-		if ov, ok := s.appProjectOverview(r.Context(), proj, commitLimit, summaryOnly); ok {
+		if ov, ok := s.gitHubProjectOverview(r.Context(), s.requestGitPerson(r), proj, commitLimit, summaryOnly); ok {
 			writeJSON(w, http.StatusOK, ov)
 			return
 		}
@@ -543,7 +543,7 @@ func looksBinary(b []byte) bool {
 }
 
 var (
-	// errCloudProject: the project has no device; its repository is read through the App.
+	// errCloudProject: the project has no device; its repository is read from GitHub.
 	errCloudProject = errors.New("cloud project")
 	// errDeviceOffline is the actionable copy for a device target whose node is not connected.
 	errDeviceOffline = errors.New("Your device is offline. Use a cloud machine instead, or reconnect the device.")
@@ -551,8 +551,8 @@ var (
 	errTeammateDevice = errors.New("This project runs on a teammate's personal device. Its files are only readable by them.")
 )
 
-// writeNoProjectDevice reports why a project's device couldn't be read (after any GitHub App
-// fallback failed): someone else's personal device (403) or an offline device (503).
+// writeNoProjectDevice reports why a project's device couldn't be read (after
+// reading it from GitHub failed): someone else's personal device (403) or an offline device (503).
 func writeNoProjectDevice(w http.ResponseWriter, err error) {
 	if errors.Is(err, errTeammateDevice) {
 		writeError(w, http.StatusForbidden, "teammate_device", errTeammateDevice.Error())
@@ -561,77 +561,9 @@ func writeNoProjectDevice(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
 }
 
-// appProjectOverview builds the overview of a project's GitHub repository (default branch)
-// through the App: README, latest commits. ok=false when the App doesn't cover it.
-func (s *Server) appProjectOverview(ctx context.Context, proj protocol.Project, commitLimit int, summaryOnly bool) (protocol.ProjectOverview, bool) {
-	slug := projectRepoSlug(proj)
-	ws := proj.WorkspaceID
-	if slug == "" || !s.appRepoReady(ctx, ws, slug) {
-		return protocol.ProjectOverview{}, false
-	}
-	cctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	out := protocol.ProjectOverview{ProjectID: proj.ID, IsGitRepo: true, Branch: proj.DefaultBranch,
-		RemoteURL: "https://github.com/" + slug, Commits: []protocol.ProjectCommit{}}
-	if out.Branch == "" {
-		if info, err := s.github.RepoInfo(cctx, ws, slug); err == nil {
-			out.Branch = info.DefaultBranch
-		}
-	}
-	readmeMax := maxProjectReadmeBytes
-	if summaryOnly {
-		readmeMax = 4096
-	}
-	if path, raw, ok, err := s.github.RepoReadme(cctx, ws, slug, out.Branch, readmeMax); err == nil && ok {
-		out.ReadmePath = path
-		text := string(raw)
-		out.ReadmeExcerpt = extractReadmeExcerpt(text)
-		if !summaryOnly {
-			out.ReadmeContent = text
-		}
-	}
-	if !summaryOnly {
-		if commits, err := s.github.RepoCommits(cctx, ws, slug, out.Branch, commitLimit); err == nil {
-			for _, c := range commits {
-				short := c.SHA
-				if len(short) > 7 {
-					short = short[:7]
-				}
-				out.Commits = append(out.Commits, protocol.ProjectCommit{Hash: c.SHA, ShortHash: short, Subject: c.Subject,
-					AuthorName: c.AuthorName, AuthorEmail: c.AuthorEmail, AuthoredAt: c.AuthoredAt})
-			}
-		}
-	}
-	return out, true
-}
-
-// serveAppProjectFile answers a project file read from GitHub (default branch). false when the
-// App doesn't cover the repository (nothing written).
-func (s *Server) serveAppProjectFile(w http.ResponseWriter, r *http.Request, proj protocol.Project, relPath string) bool {
-	slug := projectRepoSlug(proj)
-	if slug == "" || !s.appRepoReady(r.Context(), proj.WorkspaceID, slug) {
-		return false
-	}
-	raw, size, truncated, ok, err := s.github.RepoFile(r.Context(), proj.WorkspaceID, slug, relPath, proj.DefaultBranch, maxProjectFileBytes)
-	switch {
-	case err != nil:
-		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
-	case !ok:
-		writeError(w, http.StatusNotFound, "not_found", "file not found")
-	default:
-		isBinary := looksBinary(raw)
-		content := ""
-		if !isBinary {
-			content = string(raw)
-		}
-		writeJSON(w, http.StatusOK, protocol.ProjectFileContent{Path: relPath, Content: content, Size: size, Truncated: truncated, Binary: isBinary})
-	}
-	return true
-}
-
 // GET /api/projects/{id}/files?q=&limit=: the project's files. A cloud project (or a device
-// project whose device is offline) lists its GitHub repository's default branch through the
-// App; otherwise the files on its target.
+// project whose device is offline) lists its GitHub repository's default branch as the
+// caller; otherwise the files on its target.
 func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -647,8 +579,8 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
 		slug := projectRepoSlug(proj)
-		if slug != "" && s.appRepoReady(r.Context(), proj.WorkspaceID, slug) {
-			entries, terr := s.github.RepoTree(r.Context(), proj.WorkspaceID, slug, proj.DefaultBranch, query, limit)
+		if who, aerr := s.repoReader(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug); aerr == nil {
+			entries, terr := who.RepoTree(r.Context(), proj.DefaultBranch, query, limit)
 			if terr != nil {
 				writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(terr))
 				return

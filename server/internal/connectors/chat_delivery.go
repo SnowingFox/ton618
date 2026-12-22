@@ -169,6 +169,12 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 		}
 	}
 
+	in.onHeld = func() {
+		if err := p.SendNotice(ctx, c, msg, protocol.TurnHoldMessage); err != nil {
+			m.log.Printf("connector %s: update notice: %v", c.ID, err)
+		}
+	}
+
 	var typing ChatTypingHandle
 	if tp, ok := p.(ChatTypingProvider); ok {
 		// For personal-captain chats (not bound workstreams with queued turns), keep

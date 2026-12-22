@@ -117,7 +117,9 @@ func countLiveByServiceTx(ctx context.Context, tx pgx.Tx, excludeID string) (map
 // per-workspace + sorted per-service pg_advisory_xact_lock, and inserts the row directly into
 // 'creating' with its chosen candidate service_id persisted BEFORE driver.Create runs (TON-272).
 // On limit or service-capacity refusal, the row is inserted directly in 'failed' state so it never
-// occupies a live slot or causes concurrent cold starts to reject each other.
+// occupies a live slot or causes concurrent cold starts to reject each other. While new turns are held,
+// only a turn (evRequested.TurnID) gets a sandbox: anything else is refused with ErrTurnsHeld and
+// leaves no row.
 func (d *DB) AdmitCreateCloudSandbox(
 	ctx context.Context,
 	s CloudSandboxRow,
@@ -134,6 +136,11 @@ func (d *DB) AdmitCreateCloudSandbox(
 	}
 	defer tx.Rollback(ctx)
 
+	if evRequested.TurnID == "" {
+		if err := refuseWhileHeld(ctx, tx); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+	}
 	if err := lockCloudWorkspaceTx(ctx, tx, s.WorkspaceID); err != nil {
 		return CloudAdmissionOutcome{}, err
 	}
@@ -332,7 +339,8 @@ func (d *DB) ClaimNextCloudService(
 
 // AdmitResumeCloudSandbox atomically checks workspace MaxRunning (and pinned service MaxRunning)
 // and transitions a paused/pausing sandbox to 'resuming' under per-workspace + per-service
-// pg_advisory_xact_lock so concurrent resumes cannot bypass MaxRunning (TON-272).
+// pg_advisory_xact_lock so concurrent resumes cannot bypass MaxRunning (TON-272). While new turns are
+// held, only a turn (evResuming.TurnID) wakes a sandbox: anything else is refused with ErrTurnsHeld.
 func (d *DB) AdmitResumeCloudSandbox(
 	ctx context.Context,
 	id string,
@@ -347,6 +355,11 @@ func (d *DB) AdmitResumeCloudSandbox(
 	}
 	defer tx.Rollback(ctx)
 
+	if evResuming.TurnID == "" {
+		if err := refuseWhileHeld(ctx, tx); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+	}
 	if err := lockCloudWorkspaceTx(ctx, tx, workspaceID); err != nil {
 		return CloudAdmissionOutcome{}, err
 	}

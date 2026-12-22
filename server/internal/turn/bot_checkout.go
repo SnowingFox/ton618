@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -64,6 +65,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 		return info, false
 	}
 	rep := c.newCheckoutReporter(thread, proj, tgtCfg)
+	rep.fixUserID = gitperson.From(ctx)
 	coStart := time.Now()
 	// Back off a recent failure: the captain runs without its checkout anyway, so a repository
 	// it can't clone shouldn't cost every message a clone attempt (Retry clears it).
@@ -75,8 +77,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 			c.failLaunch(l, "", nil)
 			return info, true
 		}
-		auth := c.cloneAuth(ctx, thread.WorkspaceID, proj.RepoURL)
-		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, auth, tgtCfg.MachineID != "")
+		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
 		rep.failContinued(line, fix)
 		info.err = line
 		return info, false

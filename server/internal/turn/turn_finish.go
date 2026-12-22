@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -25,7 +26,7 @@ func (c *Coordinator) finishTurn(
 	turnReq harness.TurnRequest,
 ) {
 	finalStatus, finalErr := "completed", ""
-	wakeStatus, wakeSummary := "", ""
+	var update *db.CrewUpdate // for its captain, stored before the turn counts as ended
 	completedStatus := protocol.TurnStatusCompleted
 	completedText := ""
 	broadcastSnapshot := false
@@ -43,23 +44,23 @@ func (c *Coordinator) finishTurn(
 		runBeforeRelease()
 		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
+		// WaitAllIdle and Shutdown wait for m.done, so they never stop a server before this turn's crew
+		// update is on its way.
 		c.mu.Lock()
 		if c.active[thread.ID] == m {
 			delete(c.active, thread.ID)
 		}
+		c.finishing[m] = struct{}{}
 		c.mu.Unlock()
 		if broadcastSnapshot {
 			c.broadcastThreadSnapshot(context.Background(), thread.ID)
 		}
-		// Enqueue any crew-to-bot wake BEFORE closing m.done so WaitAllIdle (used by hot-reload
-		// drain) can never wake up and exit before FlushPendingCrewWakes sees this wake event.
-		if wakeStatus != "" && !m.shutdown.Load() && !thread.IsCaptain && strings.TrimSpace(thread.CaptainID) != "" {
-			latestThread := thread
-			if fresh, err := c.store.GetThread(context.Background(), thread.ID); err == nil {
-				latestThread = fresh
-			}
-			c.maybeNotifyCaptainCrewEvent(context.Background(), latestThread, wakeStatus, wakeSummary)
+		if update != nil {
+			c.sendCrewUpdate(context.Background(), *update)
 		}
+		c.mu.Lock()
+		delete(c.finishing, m)
+		c.mu.Unlock()
 		close(m.done)
 		c.cfgMu.RLock()
 		onFin := c.onTurnFinished
@@ -115,7 +116,7 @@ func (c *Coordinator) finishTurn(
 			if !m.carried.Load() {
 				retryReq.Prompt = c.carryoverPrefix(WithSender(ctx, strings.TrimSpace(turnRecord.UserID)), thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
 			}
-			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, retryReq, makeCallbacks(false)); retryErr == nil {
+			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, forAgent(retryReq, m.projectVars), makeCallbacks(false)); retryErr == nil {
 				c.mu.Lock()
 				m.active = retryActive
 				c.mu.Unlock()
@@ -202,6 +203,11 @@ func (c *Coordinator) finishTurn(
 
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	tell, summary := "", ""
+	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary})
+	}
 
 	switch {
 	case planDecided:
@@ -213,7 +219,7 @@ func (c *Coordinator) finishTurn(
 		if finalUsage == nil {
 			finalUsage = m.normalizer.LastUsage()
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCompleted, "", "", &durMS)
+		end(protocol.TurnStatusCompleted, "", "", protocol.ThreadStatusIdle)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
@@ -235,7 +241,7 @@ func (c *Coordinator) finishTurn(
 		} else {
 			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCancelled, code, msg, &durMS)
+		end(protocol.TurnStatusCancelled, code, msg, protocol.ThreadStatusIdle)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_cancelled",
 			TurnID:      turnRecord.ID,
@@ -249,12 +255,11 @@ func (c *Coordinator) finishTurn(
 	case isFailed:
 		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
-			wakeStatus = "failed"
-			wakeSummary = outcome.ErrorMessage
+			tell, summary = "failed", outcome.ErrorMessage
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusFailed, classified.Code, classified.Message, &durMS)
+		end(protocol.TurnStatusFailed, classified.Code, classified.Message, protocol.ThreadStatusError)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",
 			TurnID:      turnRecord.ID,
@@ -279,7 +284,21 @@ func (c *Coordinator) finishTurn(
 		if finalUsage == nil {
 			finalUsage = m.normalizer.LastUsage()
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, turnRecord.ID, protocol.TurnStatusCompleted, "", "", &durMS)
+		nextThreadStatus, wakeStatus := protocol.ThreadStatusIdle, "completed"
+		if hasProposedPlan {
+			nextThreadStatus, wakeStatus = protocol.ThreadStatusAwaitingPlan, "plan_proposed"
+		}
+		if !m.shutdown.Load() {
+			completedText = strings.TrimSpace(outcome.FinalText)
+			if completedText == "" {
+				completedText = strings.TrimSpace(m.normalizer.AccumulatedText())
+			}
+			if IsSilentReplyText(completedText) {
+				completedText = ""
+			}
+			tell, summary = wakeStatus, completedText
+		}
+		end(protocol.TurnStatusCompleted, "", "", nextThreadStatus)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
 			TurnID:      turnRecord.ID,
@@ -288,28 +307,7 @@ func (c *Coordinator) finishTurn(
 			Usage:       finalUsage,
 			StopReason:  outcome.StopReason,
 		})
-
-		nextThreadStatus := protocol.ThreadStatusIdle
-		if hasProposedPlan {
-			nextThreadStatus = protocol.ThreadStatusAwaitingPlan
-		}
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, nextThreadStatus)
-
-		if !m.shutdown.Load() {
-			wakeSummary = strings.TrimSpace(outcome.FinalText)
-			if wakeSummary == "" {
-				wakeSummary = strings.TrimSpace(m.normalizer.AccumulatedText())
-			}
-			if IsSilentReplyText(wakeSummary) {
-				wakeSummary = ""
-			}
-			completedText = wakeSummary
-			if hasProposedPlan {
-				wakeStatus = "plan_proposed"
-			} else {
-				wakeStatus = "completed"
-			}
-		}
 
 		// Re-title after the first turn only when the launch-time title attempt didn't run or
 		// produced nothing usable (the title is still default). autoTitleAsync also skips a

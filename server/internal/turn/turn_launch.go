@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -47,6 +48,12 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (or a person's computer).
 	var machineCLI machineCLIPath
+
+	l.gitTarget = l.tgtCfg
+	ctx = gitperson.With(ctx, GitPerson(ctx, c.store, thread, input.UserID, input.Source))
+	if !c.checkGitAccess(ctx, l, thread, res) {
+		return
+	}
 
 	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
 	// cold-start/attach setup per owner thread, resume or start the owner's sandbox, inject
@@ -112,6 +119,21 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		}
 	}
 	codexCommand, shellEnv := ownCLI.apply(thread.Harness, extraEnv)
+	if cloud == nil && l.tgtCfg.MachineID == "" {
+		vars, leftOut, verr := c.projectVariablesFor(ctx, thread, extraEnv)
+		if ctx.Err() != nil {
+			c.failLaunch(l, "", nil)
+			return
+		}
+		if verr != nil {
+			c.failLaunch(l, "start_turn_failed", verr)
+			return
+		}
+		l.m.projectVars = vars
+		if note := leftOutVariablesNote(leftOut); note != "" {
+			assembled.systemInstructions = strings.TrimSpace(assembled.systemInstructions + "\n\n" + note)
+		}
+	}
 	c.evictWarmForOtherUser(thread, rc.actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -201,7 +223,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.carried.Store(carry.carried)
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
-	active, err := l.runner.StartTurn(ctx, execTarget, turnReq, makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
+	active, err := l.runner.StartTurn(ctx, execTarget, forAgent(turnReq, l.m.projectVars), makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
 	if err != nil {
 		if ctx.Err() != nil {
 			c.failLaunch(l, "", nil)

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -60,11 +61,17 @@ if ! command -v ton618-daemon >/dev/null 2>&1 && [ ! -x /opt/ton618/bin/ton618-d
   rm -f "$tmp" "$hdr"
 fi
 command -v ton618-daemon >/dev/null 2>&1 || ln -sf /opt/ton618/bin/ton618-daemon /usr/local/bin/ton618-daemon
-git config --system credential.helper "ton618-daemon credential" 2>/dev/null || true
-git config --system credential.useHttpPath true 2>/dev/null || true
-git config --system --add safe.directory '*' 2>/dev/null || true
+` + gitCredentialSetup + `git config --system --add safe.directory '*' 2>/dev/null || true
 echo ok`
 }
+
+// gitCredentialSetup makes git ask the agent for credentials. git runs a helper as written only when it
+// is an absolute path or starts with "!"; it looks for any other as "git credential-<helper>". The
+// absolute path also works when a turn has a PATH of its own.
+const gitCredentialSetup = `daemon=$(command -v ton618-daemon || echo /opt/ton618/bin/ton618-daemon)
+git config --system credential.helper "$daemon credential" 2>/dev/null || true
+git config --system credential.useHttpPath true 2>/dev/null || true
+`
 
 // HarnessInstall maps a harness to the CLI it needs and how to install it globally (as root)
 // when the template doesn't carry it.
@@ -231,6 +238,12 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 		return step
 	}
 	t0 := s.now()
+	done, err := s.beginStart(ctx, db.CloudSandboxRow{RequestID: reqID})
+	if err != nil {
+		step.Error = err.Error()
+		return step
+	}
+	defer done()
 	size, _ := s.sizeFor(e, s.cfg.DefaultSize)
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()

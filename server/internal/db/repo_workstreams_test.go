@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,20 +96,33 @@ func TestQueuedMessagesRunsAndClaims(t *testing.T) {
 		t.Fatalf("list = %+v (%v)", list, err)
 	}
 
-	run, err := store.ClaimThreadQueuedRun(ctx, th.ID)
-	if err != nil || len(run) != 2 || run[0].Message != "one" || run[1].Message != "two" {
-		t.Fatalf("first run = %+v (%v)", run, err)
+	take := func() []protocol.QueuedMessage {
+		t.Helper()
+		run, err := store.NextQueuedRun(ctx, th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, len(run))
+		for i, q := range run {
+			ids[i] = q.ID
+		}
+		tr, err := store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "run"}, ids, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.UpdateTurnStatus(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
+			t.Fatal(err)
+		}
+		return run
 	}
-	// Put back (a race lost): order is unchanged.
-	if err := store.RequeueThreadMessages(ctx, th.WorkspaceID, run); err != nil {
-		t.Fatal(err)
+	// Reading the next run takes nothing.
+	if run, err := store.NextQueuedRun(ctx, th.ID); err != nil || len(run) != 2 {
+		t.Fatalf("next run = %+v (%v)", run, err)
 	}
-	run, _ = store.ClaimThreadQueuedRun(ctx, th.ID)
-	if len(run) != 2 || run[0].Message != "one" {
-		t.Fatalf("after requeue = %+v", run)
+	if run := take(); len(run) != 2 || run[0].Message != "one" || run[1].Message != "two" {
+		t.Fatalf("first run = %+v", run)
 	}
-	run, _ = store.ClaimThreadQueuedRun(ctx, th.ID)
-	if len(run) != 1 || run[0].SenderUserID != "u-cat" {
+	if run := take(); len(run) != 1 || run[0].SenderUserID != "u-cat" {
 		t.Fatalf("second run = %+v", run)
 	}
 
@@ -166,47 +180,41 @@ func TestQueueCapAndConcurrentClaims(t *testing.T) {
 		t.Fatalf("over the cap: %v", err)
 	}
 	seen := make(chan string, db.MaxQueuedMessagesPerThread)
-	done := make(chan struct{})
-	for w := 0; w < 6; w++ {
-		go func() {
-			defer func() { done <- struct{}{} }()
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
 			for {
-				run, err := store.ClaimThreadQueuedRun(ctx, th.ID)
+				run, err := store.NextQueuedRun(ctx, th.ID)
 				if err != nil || len(run) == 0 {
 					return
 				}
-				for _, q := range run {
-					seen <- q.ID
+				var tr protocol.TurnRecord
+				tr, err = store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: run[0].Message, TurnIndex: 1}, []string{run[0].ID}, nil)
+				switch {
+				case err == nil:
+					seen <- run[0].ID
+					if _, err := store.UpdateTurnStatus(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil); err != nil {
+						t.Error(err)
+						return
+					}
+				case !errors.Is(err, db.ErrQueuedMessageGone) && !errors.Is(err, db.ErrThreadBusy):
+					t.Errorf("StartThreadTurn: %v", err)
+					return
 				}
 			}
-		}()
+		})
 	}
-	for w := 0; w < 6; w++ {
-		<-done
-	}
+	wg.Wait()
 	close(seen)
 	got := map[string]bool{}
 	for id := range seen {
 		if got[id] {
-			t.Fatalf("message %s claimed twice", id)
+			t.Fatalf("message %s ran twice", id)
 		}
 		got[id] = true
 	}
-	// SKIP LOCKED may leave a run for a later claim; drain the rest.
-	for {
-		run, _ := store.ClaimThreadQueuedRun(ctx, th.ID)
-		if len(run) == 0 {
-			break
-		}
-		for _, q := range run {
-			if got[q.ID] {
-				t.Fatalf("message %s claimed twice", q.ID)
-			}
-			got[q.ID] = true
-		}
-	}
 	if len(got) != db.MaxQueuedMessagesPerThread {
-		t.Fatalf("claimed %d of %d", len(got), db.MaxQueuedMessagesPerThread)
+		t.Fatalf("ran %d of %d", len(got), db.MaxQueuedMessagesPerThread)
 	}
 }
 

@@ -18,7 +18,7 @@ type UserPreferences struct {
 	DefaultFastMode bool                `json:"defaultFastMode"`
 	ModelGrouping   string              `json:"modelGrouping"` // "route" | "provider"
 	Favorites       []FavoriteModelSlot `json:"favorites"`
-	// DismissedCards: sidebar cards the person closed ("finish-setup", "magpie-guide"; TON-196).
+	// DismissedCards: sidebar cards the person closed ("finish-setup", "magpie-guide", "connect-github"; TON-196).
 	DismissedCards []string `json:"dismissedCards"`
 	UpdatedAt      string   `json:"updatedAt,omitempty"`
 }

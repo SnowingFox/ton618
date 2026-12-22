@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -288,7 +287,7 @@ func (s *Server) handleMyGitHubInstallations(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	p := auth.FromContext(r.Context())
-	list, err := s.github.UserInstallations(r.Context(), s.requestWorkspaceID(r), p.UserID)
+	list, err := s.github.InstallationsWithRepos(r.Context(), s.requestWorkspaceID(r), p.UserID)
 	switch {
 	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize):
 		writeError(w, http.StatusConflict, "github_signin_required", err.Error())
@@ -475,18 +474,14 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		loginFailed(w, r, "exchange_failed")
 		return
 	}
-	var gu githubapp.GitHubUser
-	var verifiedEmail string
-	if s.github != nil {
-		gu, err = s.github.FetchUser(ctx, tok.AccessToken)
-		if err == nil {
-			verifiedEmail = s.github.PrimaryEmail(ctx, tok.AccessToken)
-		}
-	} else {
-		gu, err = fetchGitHubUserDirect(ctx, tok.AccessToken)
-		if err == nil {
-			verifiedEmail = fetchGitHubPrimaryEmailDirect(ctx, tok.AccessToken)
-		}
+	gh := s.github
+	if gh == nil {
+		gh = githubapp.New(githubapp.Options{}) // a standalone OAuth app needs only GitHub's address
+	}
+	who, verifiedEmail := gh.SignedIn(tok), ""
+	gu, err := who.User(ctx)
+	if err == nil {
+		verifiedEmail = who.PrimaryEmail(ctx)
 	}
 	if err != nil {
 		loginFailed(w, r, "github_user_failed")
@@ -498,7 +493,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	if emailVerified {
 		gu.Email = verifiedEmail
 	}
-	user, err := s.admitGitHubUser(ctx, gu, tok.AccessToken, emailVerified)
+	user, err := s.admitGitHubUser(ctx, gu, who, emailVerified)
 	if errors.Is(err, errEmailInUse) {
 		loginFailed(w, r, "email_in_use")
 		return
@@ -538,72 +533,8 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(st.RedirectURI, "https://")})
 	if s.github != nil {
 		s.github.Audit(user.WorkspaceID, "user", user.UserID, "auth.github_login", "allowed", map[string]any{"login": gu.Login, "role": user.Role})
-		if !st.Standalone {
-			// Installations are polled (no webhooks locally): refresh what this user can see.
-			go func(ws, uid string) {
-				c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				defer cancel()
-				_, _ = s.github.UserInstallations(c, ws, uid)
-			}(user.WorkspaceID, user.UserID)
-		}
 	}
 	http.Redirect(w, r, st.Return, http.StatusFound)
-}
-
-func fetchGitHubUserDirect(ctx context.Context, accessToken string) (githubapp.GitHubUser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user", nil)
-	if err != nil {
-		return githubapp.GitHubUser{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return githubapp.GitHubUser{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return githubapp.GitHubUser{}, errors.New("github user fetch failed")
-	}
-	var gu githubapp.GitHubUser
-	if err := json.NewDecoder(resp.Body).Decode(&gu); err != nil {
-		return githubapp.GitHubUser{}, err
-	}
-	return gu, nil
-}
-
-// fetchGitHubPrimaryEmailDirect is githubapp.Platform.PrimaryEmail for the standalone OAuth
-// app (scope user:email): the primary verified address, "" when there is none.
-func fetchGitHubPrimaryEmailDirect(ctx context.Context, accessToken string) string {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
-	if err != nil {
-		return ""
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		return ""
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ""
-	}
-	var emails []struct {
-		Email    string `json:"email"`
-		Primary  bool   `json:"primary"`
-		Verified bool   `json:"verified"`
-	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&emails) != nil {
-		return ""
-	}
-	for _, e := range emails {
-		if e.Primary && e.Verified {
-			return e.Email
-		}
-	}
-	return ""
 }
 
 var errNotInvited = errors.New("not invited")
@@ -617,7 +548,7 @@ var errNotInvited = errors.New("not invited")
 //
 // emailVerified says gu.Email is the account's primary verified address (GitHub /user/emails);
 // only then may it link to an existing account with the same address.
-func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, token string, emailVerified bool) (db.GitHubUserRow, error) {
+func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, who *githubapp.Person, emailVerified bool) (db.GitHubUserRow, error) {
 	// GitHub sign-in off, or an email in the developer mock domain: never signs in.
 	if err := s.githubSignInRefusal(gu); err != nil {
 		return db.GitHubUserRow{}, err
@@ -637,7 +568,7 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 
 	// Respect explicit TON618_GITHUB_ALLOWED allowlist whenever configured.
 	hasAllowlist := strings.TrimSpace(s.cfg.GitHubAllowed) != ""
-	if hasAllowlist && !s.githubAllowed(ctx, gu.Login, token, false) {
+	if hasAllowlist && !s.githubAllowed(ctx, gu.Login, who, false) {
 		return db.GitHubUserRow{}, errNotInvited
 	}
 
@@ -691,7 +622,7 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, t
 }
 
 // githubAllowed checks TON618_GITHUB_ALLOWED. An empty list allows only the first user.
-func (s *Server) githubAllowed(ctx context.Context, login, token string, first bool) bool {
+func (s *Server) githubAllowed(ctx context.Context, login string, who *githubapp.Person, first bool) bool {
 	list := strings.TrimSpace(s.cfg.GitHubAllowed)
 	if list == "" {
 		return first
@@ -701,7 +632,7 @@ func (s *Server) githubAllowed(ctx context.Context, login, token string, first b
 		switch {
 		case entry == "":
 		case strings.HasPrefix(strings.ToLower(entry), "org:"):
-			if s.github.OrgMember(ctx, token, strings.TrimSpace(entry[4:])) {
+			if who.OrgMember(ctx, strings.TrimSpace(entry[4:])) {
 				return true
 			}
 		case strings.EqualFold(entry, login):

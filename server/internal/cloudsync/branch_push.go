@@ -42,6 +42,8 @@ type BranchPush struct {
 	Run func(ctx context.Context, script string, stdin []byte) (ShellOutput, error)
 	// Branch is the thread's own branch. Default is the project's default branch, never pushed to.
 	Branch, Default string
+	// AuthorName and AuthorEmail are who SaveAndPush commits as (both empty = ton618).
+	AuthorName, AuthorEmail string
 }
 
 // PushResult says what reached the remote, and by name what did not.

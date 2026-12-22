@@ -13,12 +13,13 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/grants"
+	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
 // jwtDeviceFixture is a multi-tenant (jwt) server with three people: victim (who runs
@@ -279,17 +280,25 @@ func TestPairStartRateLimitIsPerRealClient(t *testing.T) {
 // TestCredentialFramesOnlyForMachinesAndTheirOwnThreads is the TON-123 regression:
 //   - a paired device (or pool host) gets no credential and no git identity from the server,
 //     whatever thread it names (it can no longer borrow a teammate's GitHub user token);
-//   - a cloud machine names a thread: the thread is passed on only when the server knows it
-//     runs on that machine; a teammate's thread elsewhere is dropped (no creator principal).
+//   - a cloud machine gets one only for a thread the server knows runs on that machine, and as
+//     that thread's person; naming a teammate's thread elsewhere is refused.
 func TestCredentialFramesOnlyForMachinesAndTheirOwnThreads(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	broker := &fakeBroker{}
-	f.srv.grants = broker
+	gh, platform, _ := stubGitHub(t, f.store, telemetry.NoopSink{}, true)
+	f.srv.github, f.srv.grants = platform, nil
+	connectGitHubAs(t, gh, platform, f.wsMallory.ID, f.mallory.ID, "mallory-gh", 401)
+	connectGitHubAs(t, gh, platform, f.wsMallory.ID, f.mate.ID, "mate-gh", 402)
+	gh.SetRepo(githubstub.Repo{FullName: "acme/widgets", Private: true, Access: map[string]githubstub.Perm{"mallory-gh": githubstub.Write, "mate-gh": githubstub.Write}})
+	gh.SetInstallations(githubstub.Installation{ID: 7, Account: "acme", AccountType: "Organization"})
+	proj, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: f.wsMallory.ID, Name: "widgets", RepoURL: "https://github.com/acme/widgets.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	// The victim's thread (and their creator principal) is what an attacker would name.
+	// The victim's thread is what an attacker would name.
 	victimThread, err := f.store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: f.wsMallory.ID, TargetID: db.DefaultLocalTargetID, Title: "Mate's thread", TitleSource: "user",
+		WorkspaceID: f.wsMallory.ID, ProjectID: proj.ID, TargetID: db.DefaultLocalTargetID, Title: "Mate's thread", TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, Visibility: "workspace", CreatedByUserID: f.mate.ID,
 	})
 	if err != nil {
@@ -303,12 +312,11 @@ func TestCredentialFramesOnlyForMachinesAndTheirOwnThreads(t *testing.T) {
 
 	for _, kind := range []string{"device", "pool", "daemon"} {
 		id := node.NodeIdentity{NodeID: kind + "-mallory", WorkspaceID: f.wsMallory.ID, Kind: kind}
-		broker.last = grants.Request{}
 		if _, err := f.srv.HandleNodeFrame(id, frame(cred, node.FrameCredential)); err == nil || !strings.Contains(err.Error(), "only cloud machines") {
 			t.Fatalf("%s credential: err=%v, want refusal", kind, err)
 		}
-		if broker.last.Connector != "" {
-			t.Fatalf("%s request reached the broker: %+v", kind, broker.last)
+		if n := len(gh.ScopedRequests()); n != 0 {
+			t.Fatalf("%s request asked GitHub for %d tokens", kind, n)
 		}
 		reply, err := f.srv.HandleNodeFrame(id, frame(node.GitIdentityRequestPayload{ThreadID: victimThread.ID}, node.FrameGitIdentity))
 		if ident, ok := reply.(node.GitIdentityPayload); err != nil || !ok || ident.Login != "" || ident.Reason == "" {
@@ -329,36 +337,24 @@ func TestCredentialFramesOnlyForMachinesAndTheirOwnThreads(t *testing.T) {
 		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM execution_targets WHERE id = $1`, machineTarget)
 	})
 	ownThread, err := f.store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: f.wsMallory.ID, TargetID: machineTarget, Title: "On the machine", TitleSource: "user",
+		WorkspaceID: f.wsMallory.ID, ProjectID: proj.ID, TargetID: machineTarget, Title: "On the machine", TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, Visibility: "workspace", CreatedByUserID: f.mallory.ID,
 	})
 	if err != nil {
 		t.Fatalf("own thread: %v", err)
 	}
 	mid := node.NodeIdentity{NodeID: "machine-" + m.ID, WorkspaceID: f.wsMallory.ID, Kind: "machine", MachineID: m.ID, Generation: 1}
-	hasThread := func(req grants.Request, threadID string) bool {
-		for _, p := range req.Principals {
-			if p.Type == "thread" && p.ID == threadID {
-				return true
-			}
-		}
-		return false
+	if reply, err := f.srv.HandleNodeFrame(mid, frame(cred, node.FrameCredential)); err == nil {
+		t.Fatalf("a machine borrowed a thread it does not run: %+v", reply)
 	}
-	// A teammate's thread that does not run on this machine is dropped.
-	if _, err := f.srv.HandleNodeFrame(mid, frame(cred, node.FrameCredential)); err != nil {
-		t.Fatalf("machine credential: %v", err)
-	}
-	if hasThread(broker.last, victimThread.ID) {
-		t.Fatalf("a machine borrowed a thread it does not run: %+v", broker.last.Principals)
-	}
-	// Its own thread is kept.
 	own := cred
 	own.ThreadID = ownThread.ID
-	if _, err := f.srv.HandleNodeFrame(mid, frame(own, node.FrameCredential)); err != nil {
+	reply, err := f.srv.HandleNodeFrame(mid, frame(own, node.FrameCredential))
+	if err != nil {
 		t.Fatalf("machine credential for own thread: %v", err)
 	}
-	if !hasThread(broker.last, ownThread.ID) {
-		t.Fatalf("own thread dropped: %+v", broker.last.Principals)
+	if got := gh.Owner(reply.(node.CredentialResultPayload).Password); got != "mallory-gh" {
+		t.Fatalf("own thread got a token of %q", got)
 	}
 }
 

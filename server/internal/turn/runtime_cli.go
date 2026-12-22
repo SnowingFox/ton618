@@ -168,7 +168,7 @@ func (c *Coordinator) ensureRuntimeCLI(ctx context.Context, tgt target.Execution
 	}
 	if ctx.Err() == nil && c.runtimeCLI.note(tgtCfg.ID, use) {
 		c.tonProbe.invalidate(tgtCfg.ID)
-		c.gitCredProbe.invalidate(tgtCfg.ID)
+		c.gitHelper.forget(tgtCfg.ID)
 	}
 	return env, installed, err
 }

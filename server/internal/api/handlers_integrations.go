@@ -11,7 +11,6 @@ import (
 	"html"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
-	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -28,15 +26,15 @@ import (
 // Settings → Integrations. GitHub works like Capy/Multica: the deployment owns one GitHub App
 // (TON618_GITHUB_APP_*, or a manifest-registered app on self-hosted servers); each user
 // connects their GitHub account (user OAuth with PKCE) and installs the app on the accounts and
-// repositories they choose. An installation is linked to a workspace only through the user's
-// own token (GET /user/installations) — never from an installation id in a URL.
+// repositories they choose. Everything here is about the caller alone (TON-371): what is listed
+// comes live from their own token, and nothing is linked to the workspace.
 
 const (
 	kvIntegrationPrefix = "github_integration:state:"
 	// IntegrationCallbackPath is the app's setup URL (and an accepted OAuth callback URL).
 	IntegrationCallbackPath = "/api/integrations/github/callback"
 	integrationHandoffPath  = "/api/integrations/github/handoff"
-	integrationReturnPath   = "/settings/integrations/github"
+	integrationReturnPath   = "/settings/account/integrations/github"
 	webhookGitHubPath       = "/api/webhooks/github"
 )
 
@@ -57,7 +55,6 @@ func (s *Server) mountIntegrationRoutes(api chi.Router) {
 	api.Get("/integrations/github/callback", s.handleGitHubIntegrationCallback)
 	api.Get("/integrations/github/repos", s.handleListGitHubIntegrationRepos)
 	api.Post("/integrations/github/sync", s.handleSyncGitHubIntegration)
-	api.Delete("/integrations/github/installations/{id}", s.handleUnlinkGitHubInstallation)
 	api.Delete("/integrations/github/account", s.handleDisconnectGitHubAccount)
 	api.Post("/webhooks/github", s.handleGitHubWebhook)
 }
@@ -125,28 +122,11 @@ func (s *Server) githubIntegrationSummary(ctx context.Context, ws, uid string) I
 	}
 	out.Status, out.Summary = integrationNotConnected, ""
 	conn, _ := s.github.UserConnectionStatus(ctx, ws, uid)
-	rows, _ := s.db.ListGitHubInstallations(ctx, ws)
-	live := 0
-	for _, r := range rows {
-		if r.SuspendedAt == nil {
-			live++
-		}
-	}
-	parts := []string{}
 	if conn != nil {
-		parts = append(parts, "@"+conn.Login)
-	}
-	if len(rows) > 0 {
-		parts = append(parts, plural(len(rows), "account"))
-	}
-	out.Summary = strings.Join(parts, " · ")
-	switch {
-	case conn != nil && conn.Stale:
-		out.Status = integrationNeedsReconnect
-	case len(rows) > 0 && live == 0:
-		out.Status = integrationNeedsReconnect
-	case live > 0 || conn != nil:
-		out.Status = integrationConnected
+		out.Status, out.Summary = integrationConnected, "@"+conn.Login
+		if conn.Stale {
+			out.Status = integrationNeedsReconnect
+		}
 	}
 	return out
 }
@@ -158,7 +138,7 @@ type GitHubIntegrationAccount struct {
 	Connected bool   `json:"connected"`
 }
 
-// GitHubIntegrationInstallation is an installation linked to the caller's workspace.
+// GitHubIntegrationInstallation is an account the App is installed on, as the caller sees it.
 type GitHubIntegrationInstallation struct {
 	ID                  int64      `json:"id"`
 	Account             string     `json:"account"`
@@ -169,8 +149,8 @@ type GitHubIntegrationInstallation struct {
 	Suspended           bool       `json:"suspended"`
 	SuspendedAt         *time.Time `json:"suspendedAt,omitempty"`
 	ManageURL           string     `json:"manageUrl"`
-	Linked              bool       `json:"linked"`
-	UpdatedAt           time.Time  `json:"updatedAt"`
+	// PendingPermissions the App asks for and an owner of the account hasn't accepted yet.
+	PendingPermissions []string `json:"pendingPermissions,omitempty"`
 }
 
 // GitHubIntegration is GET /api/integrations/github.
@@ -183,7 +163,14 @@ type GitHubIntegration struct {
 	Account       *GitHubIntegrationAccount       `json:"account"`
 	Installations []GitHubIntegrationInstallation `json:"installations"`
 	NeedsUserAuth bool                            `json:"needsUserAuth"`
-	// CanManage: the caller may unlink installations and (self-host) register the app.
+	// WorkspaceUsedApp: this workspace worked through the shared App before access became personal
+	// (TON-371), so its members have to connect their own account once.
+	WorkspaceUsedApp bool `json:"workspaceUsedApp,omitempty"`
+	// InstallRequests: organizations the caller asked to install the App, waiting for an owner.
+	InstallRequests []githubapp.InstallRequest `json:"installRequests"`
+	// InstallationsError: the account is connected but GitHub couldn't be asked for the list.
+	InstallationsError string `json:"installationsError,omitempty"`
+	// CanManage: the caller may register the server's App (self-hosting).
 	CanManage bool `json:"canManage"`
 	// ConfigProblem explains a partly set TON618_GITHUB_APP_* (owners/admins only; no secrets).
 	ConfigProblem string `json:"configProblem,omitempty"`
@@ -193,7 +180,7 @@ func (s *Server) canManageIntegrations(p auth.Principal) bool {
 	return p.IsAdmin() || (p.Kind == auth.PrincipalAnonymous && s.cfg.AuthMode != "jwt")
 }
 
-// GET /api/integrations/github → app, the caller's account, the workspace's installations.
+// GET /api/integrations/github → the App, the caller's account and where the App is installed for them.
 func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.requireHumanActor(w, r)
 	if !ok {
@@ -201,7 +188,7 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 	}
 	ctx := r.Context()
 	ws, uid := s.callerWorkspaceID(r), s.callerUserID(r)
-	out := GitHubIntegration{Installations: []GitHubIntegrationInstallation{}, CanManage: s.canManageIntegrations(p)}
+	out := GitHubIntegration{Installations: []GitHubIntegrationInstallation{}, InstallRequests: []githubapp.InstallRequest{}, CanManage: s.canManageIntegrations(p)}
 	if out.CanManage {
 		out.ConfigProblem = s.cfg.GitHubApp.Problem
 	}
@@ -231,13 +218,24 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 		out.Account = &GitHubIntegrationAccount{Login: conn.Login, AvatarURL: githubAvatarURL(conn.GitHubID), Connected: !conn.Stale}
 	}
 	out.NeedsUserAuth = conn == nil || conn.Stale
-	rows, err := s.db.ListGitHubInstallations(ctx, ws)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not list GitHub installations")
-		return
+	if rows, err := s.db.ListGitHubInstallations(ctx, ws); err == nil {
+		out.WorkspaceUsedApp = len(rows) > 0
 	}
-	for _, row := range rows {
-		out.Installations = append(out.Installations, s.integrationInstallation(row))
+	if conn != nil && !conn.Stale {
+		list, err := s.github.PersonalInstallations(ctx, ws, uid)
+		switch {
+		case errors.Is(err, githubapp.ErrReauthorize): // revoked on github.com since
+			out.Account.Connected, out.NeedsUserAuth = false, true
+		case err != nil:
+			out.InstallationsError = "GitHub didn't answer. Try again in a moment."
+		}
+		for _, in := range list {
+			out.Installations = append(out.Installations, personalInstallation(in))
+		}
+		// Best effort: without it the page shows the App as not installed there, which is true.
+		if asked, err := s.github.InstallRequests(ctx, conn.GitHubID); err == nil {
+			out.InstallRequests = asked
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -249,16 +247,11 @@ func githubAvatarURL(id int64) string {
 	return fmt.Sprintf("https://avatars.githubusercontent.com/u/%d?v=4", id)
 }
 
-func (s *Server) integrationInstallation(row db.GitHubInstallationRow) GitHubIntegrationInstallation {
-	count := len(row.Repositories)
-	if row.RepositorySelection != "selected" {
-		count = 0
-	}
+func personalInstallation(in githubapp.PersonalInstallation) GitHubIntegrationInstallation {
 	return GitHubIntegrationInstallation{
-		ID: row.InstallationID, Account: row.AccountLogin, AccountType: row.AccountType, AvatarURL: githubAvatarURL(row.AccountID),
-		RepositorySelection: row.RepositorySelection, RepositoryCount: count, Suspended: row.SuspendedAt != nil,
-		SuspendedAt: row.SuspendedAt, ManageURL: s.github.InstallationManageURL(row.AccountLogin, row.AccountType, row.InstallationID),
-		Linked: true, UpdatedAt: row.UpdatedAt,
+		ID: in.ID, Account: in.Account, AccountType: in.AccountType, AvatarURL: githubAvatarURL(in.AccountID),
+		RepositorySelection: in.RepositorySelection, RepositoryCount: in.RepositoryCount, Suspended: in.SuspendedAt != nil,
+		SuspendedAt: in.SuspendedAt, ManageURL: in.ManageURL, PendingPermissions: in.PendingPermissions,
 	}
 }
 
@@ -416,7 +409,7 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 	var st integrationState
 	if state == "" || err != nil || !ok || json.Unmarshal(raw, &st) != nil || st.WorkspaceID == "" || st.UserID == "" {
 		writeCalmPage(w, http.StatusBadRequest, "This GitHub link expired",
-			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Integrations → GitHub in TON 618.")
+			"Links to connect GitHub work once, for a few minutes. Start again from Settings → Account → Integrations → GitHub in TON 618.")
 		return
 	}
 	uid := s.browserUserID(r)
@@ -428,13 +421,13 @@ func (s *Server) handleGitHubIntegrationHandoff(w http.ResponseWriter, r *http.R
 			return
 		}
 		writeCalmPage(w, http.StatusUnauthorized, "Sign in to TON 618 in this browser",
-			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Integrations → GitHub.")
+			"Connecting GitHub needs this browser to be signed in to TON 618 as you. Open TON 618 here, then start again from Settings → Account → Integrations → GitHub.")
 		return
 	}
 	if uid != st.UserID {
 		s.github.Audit(st.WorkspaceID, "user", st.UserID, "integrations.github_handoff", "denied", map[string]any{"reason": "different user", "browserUser": uid})
 		writeCalmPage(w, http.StatusForbidden, "This GitHub link belongs to someone else",
-			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Integrations → GitHub while signed in as yourself.")
+			"It was started by a different TON 618 account than the one signed in here, so nothing was connected. To connect your own GitHub account, start from Settings → Account → Integrations → GitHub while signed in as yourself.")
 		return
 	}
 	target, err := s.integrationGitHubURL(ctx, state, st)
@@ -537,7 +530,7 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 			fail("exchange_failed")
 			return
 		}
-		gu, err := s.github.FetchUser(ctx, tok.AccessToken)
+		gu, err := s.github.SignedIn(tok).User(ctx)
 		if err != nil {
 			fail("github_user_failed")
 			return
@@ -551,9 +544,9 @@ func (s *Server) handleGitHubIntegrationCallback(w http.ResponseWriter, r *http.
 		s.finishIntegration(w, r, st, url.Values{"requested": {"1"}})
 		return
 	}
-	// Link what this user can see on GitHub (their token), nothing else: a raw installation_id
-	// in the query is never trusted on its own.
-	list, err := s.github.UserInstallations(ctx, st.WorkspaceID, st.UserID)
+	// What this person sees on GitHub (their token): a raw installation_id in the query is never
+	// trusted on its own.
+	list, err := s.github.PersonalInstallations(ctx, st.WorkspaceID, st.UserID)
 	switch {
 	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize):
 		fail("github_signin_required")
@@ -633,15 +626,14 @@ func withQuery(path string, params url.Values) string {
 	return u.String()
 }
 
-// IntegrationRepo is a repository the caller's workspace reaches through the GitHub App.
+// IntegrationRepo is a repository the caller and the GitHub App both reach.
 type IntegrationRepo struct {
 	protocol.GitHubRepo
 	InstallationID int64 `json:"installationId"`
 }
 
-// GET /api/integrations/github/repos?q=&installationId=&limit= → repositories of the
-// workspace's installations (installation tokens). An installation not linked to the caller's
-// workspace is 404.
+// GET /api/integrations/github/repos?q=&installationId=&limit= → the repositories the caller and
+// the App both reach. Without a connected account the list is empty.
 func (s *Server) handleListGitHubIntegrationRepos(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireHumanActor(w, r); !ok || !s.githubReady(w) {
 		return
@@ -666,9 +658,9 @@ func (s *Server) handleListGitHubIntegrationRepos(w http.ResponseWriter, r *http
 			limit = min(n, 1000)
 		}
 	}
-	repos, err := s.github.WorkspaceRepos(ctx, s.callerWorkspaceID(r), installationID)
-	if errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "installation not found")
+	repos, err := s.github.PersonalRepos(ctx, s.callerWorkspaceID(r), s.callerUserID(r), installationID)
+	if errors.Is(err, githubapp.ErrNoUserToken) || errors.Is(err, githubapp.ErrReauthorize) {
+		writeJSON(w, http.StatusOK, []IntegrationRepo{})
 		return
 	}
 	if err != nil {
@@ -708,14 +700,24 @@ func protocolRepo(repo githubapp.Repo) protocol.GitHubRepo {
 // githubErrorMessage is GitHub's own message (never a credential) or a generic one.
 func githubErrorMessage(err error) string {
 	var ae *githubapp.APIError
-	if errors.As(err, &ae) {
+	switch {
+	case githubapp.IsLimited(err), errors.Is(err, errNoGitHubToken), errors.Is(err, githubapp.ErrAccountChanged):
+		return gitHostProblem("GitHub", err)
+	case errors.Is(err, githubapp.ErrOutcomeUnknown):
+		return "GitHub didn't say whether this worked. Look at the pull request on GitHub before you try again"
+	case errors.Is(err, githubapp.ErrReauthorize):
+		return "GitHub ended this connection. Reconnect it: Settings → Account → Integrations → GitHub"
+	case errors.Is(err, githubapp.ErrRepoUnreachable):
+		return "The connected GitHub account can't use this repository any more: Settings → Account → Integrations → GitHub shows why"
+	case errors.As(err, &ae) && ae.Status == http.StatusForbidden && strings.Contains(ae.Message, "not accessible by integration"):
+		return "GitHub refused this. The ton618 GitHub App has to be installed for this repository, with the permission for it: Settings → Account → Integrations → GitHub"
+	case errors.As(err, &ae):
 		return ae.Error()
 	}
 	return "GitHub request failed"
 }
 
-// POST /api/integrations/github/sync: refresh the workspace's installations from GitHub, and
-// link the ones the caller's own token can see.
+// POST /api/integrations/github/sync: the caller's installations, read again from GitHub.
 func (s *Server) handleSyncGitHubIntegration(w http.ResponseWriter, r *http.Request) {
 	_, ws, uid, ok := s.requireIntegrationUser(w, r)
 	if !ok || !s.githubReady(w) {
@@ -726,62 +728,20 @@ func (s *Server) handleSyncGitHubIntegration(w http.ResponseWriter, r *http.Requ
 		writeError(w, http.StatusConflict, "not_configured", "GitHub App isn't configured on this server")
 		return
 	}
-	needsUserAuth := false
-	if _, err := s.github.UserInstallations(ctx, ws, uid); err != nil {
-		switch {
-		case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize):
-			needsUserAuth = true
-		default:
-			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
-			return
-		}
-	}
-	if _, err := s.github.RefreshLinkedInstallations(ctx, ws); err != nil {
+	rows, err := s.github.PersonalInstallations(ctx, ws, uid)
+	needsUserAuth := errors.Is(err, githubapp.ErrNoUserToken) || errors.Is(err, githubapp.ErrReauthorize)
+	if err != nil && !needsUserAuth {
 		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 		return
 	}
-	rows, err := s.db.ListGitHubInstallations(ctx, ws)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not list GitHub installations")
-		return
-	}
 	list := make([]GitHubIntegrationInstallation, 0, len(rows))
-	for _, row := range rows {
-		list = append(list, s.integrationInstallation(row))
+	for _, in := range rows {
+		list = append(list, personalInstallation(in))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"installations": list, "needsUserAuth": needsUserAuth})
 }
 
-// DELETE /api/integrations/github/installations/{id} (owner/admin): unlink an installation
-// from this workspace. It stays installed on GitHub.
-func (s *Server) handleUnlinkGitHubInstallation(w http.ResponseWriter, r *http.Request) {
-	p, ok := s.requireHumanActor(w, r)
-	if !ok || !s.githubReady(w) {
-		return
-	}
-	if !s.canManageIntegrations(p) {
-		writeError(w, http.StatusForbidden, "forbidden", "Only workspace owners and admins can unlink GitHub installations")
-		return
-	}
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil || id <= 0 {
-		writeError(w, http.StatusBadRequest, "validation_error", "installation id must be a number")
-		return
-	}
-	ws := s.callerWorkspaceID(r)
-	if err := s.github.UnlinkInstallation(r.Context(), ws, id); errors.Is(err, db.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "installation not found")
-		return
-	} else if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal_error", "could not unlink the installation")
-		return
-	}
-	kind, actor := s.requestActor(r)
-	s.github.Audit(ws, kind, actor, "integrations.github_unlink", "allowed", map[string]any{"installationId": id})
-	writeJSON(w, http.StatusOK, map[string]any{"unlinked": true, "id": id})
-}
-
-// DELETE /api/integrations/github/account: forget the caller's GitHub token.
+// DELETE /api/integrations/github/account: end the caller's connection, here and on GitHub.
 func (s *Server) handleDisconnectGitHubAccount(w http.ResponseWriter, r *http.Request) {
 	_, ws, uid, ok := s.requireIntegrationUser(w, r)
 	if !ok || !s.githubReady(w) {
@@ -823,12 +783,23 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		Installation struct {
 			ID int64 `json:"id"`
 		} `json:"installation"`
+		Sender struct {
+			ID int64 `json:"id"`
+		} `json:"sender"`
 	}
 	if err := json.Unmarshal(payload, &ev); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body", "invalid JSON")
 		return
 	}
 	event := r.Header.Get("X-GitHub-Event")
+	if event == "github_app_authorization" && ev.Action == "revoked" { // about a person, not an installation
+		if err := s.github.EndRevokedConnections(ctx, ev.Sender.ID); err != nil {
+			writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"received": true})
+		return
+	}
 	id := ev.Installation.ID
 	if id <= 0 {
 		writeJSON(w, http.StatusOK, map[string]bool{"received": true})
@@ -865,30 +836,4 @@ func validGitHubSignature(secret string, body []byte, header string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 	return hmac.Equal(got, mac.Sum(nil))
-}
-
-// integrationRepos lists the caller workspace's repositories through the GitHub App when it is
-// configured and the workspace linked a live installation (ok=false: use the gh CLI instead).
-func (s *Server) integrationRepos(r *http.Request) ([]githubapp.Repo, bool, error) {
-	if s.github == nil || s.db == nil {
-		return nil, false, nil
-	}
-	ws := s.callerWorkspaceID(r)
-	if !s.github.HasLiveInstallations(r.Context(), ws) {
-		return nil, false, nil
-	}
-	repos, err := s.github.WorkspaceRepos(r.Context(), ws, 0)
-	return repos, true, err
-}
-
-// sortedInstallationAccounts is the workspace's installation accounts, for status messages.
-func sortedInstallationAccounts(rows []db.GitHubInstallationRow) []string {
-	out := []string{}
-	for _, r := range rows {
-		if r.SuspendedAt == nil {
-			out = append(out, r.AccountLogin)
-		}
-	}
-	sort.Strings(out)
-	return out
 }

@@ -1,6 +1,7 @@
 import type { BotMemory } from "../protocol/fleet";
 import { createCaptainMemoryApi } from "./memory";
 import { createGitHostsApi } from "./git-hosts";
+import { createTurnHoldApi } from "./turn-hold";
 import { createSandboxPreviewsApi } from "./previews";
 import { Ton618ApiError, Ton618ApiTransport } from "./client-transport";
 import { authWorkspaceClientMethods, type AuthWorkspaceClientMethods } from "./client-auth-workspaces";
@@ -140,6 +141,7 @@ export type {
 export class Ton618ApiClient extends Ton618ApiTransport {
   readonly memory = createCaptainMemoryApi((path, options) => this.request(path, options));
   readonly gitHosts = createGitHostsApi((path, options) => this.request(path, options));
+  readonly turnHold = createTurnHoldApi((path, options) => this.request(path, options));
   readonly previews = createSandboxPreviewsApi(
     (path, options) => this.request(path, options),
     {

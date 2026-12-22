@@ -140,4 +140,17 @@ Attachments, checkpoints and [Captain Drive](/docs/workspace/drive) use the same
 
 `ton618-server` doesn't terminate TLS: put a reverse proxy or a tunnel in front of it. In production one domain serves the site, the app and the API. Send `/api`, `/ws` and `/gateway` to `ton618-server` and everything else to the site (`apps/site`), and set `TON618_PUBLIC_URL` to that origin. The README section [One domain for the site, the app and the API](https://github.com/SnowingFox/ton618#one-domain-for-the-site-the-app-and-the-api) and [`apps/site/ROUTING.md`](https://github.com/SnowingFox/ton618/blob/main/apps/site/ROUTING.md) have the route table and a `cloudflared` example.
 
+To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or **Admin → Updates**. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
+
+A deploy script without a sign-in can do the same in the database, as the role that owns it:
+
+```sql
+SELECT * FROM turn_hold_start('deploy script', 60, 'install 1.4.2');
+SELECT * FROM turn_hold_status;            -- wait until "ready" is true
+SELECT * FROM turn_hold_start('deploy script', 60, 'install 1.4.2', change_end => TRUE);
+SELECT * FROM turn_hold_end('deploy script');
+```
+
+The rules are the same, and **Admin → Updates** shows who holds and why. End the hold from a `trap`, so it also ends when the script fails.
+
 A shared server usually also sets `TON618_AUTH_MODE=jwt` and `TON618_ENV=production`, turns on at least one [sign-in method](/docs/account/teams#sign-in-methods), and backs up the database together with the secret key file.

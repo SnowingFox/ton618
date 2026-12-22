@@ -49,6 +49,8 @@ describe("decision primary (TON-181)", () => {
       "workstreams/new-workstream-dialog.tsx",
       "captains/captain-dialog.tsx",
       "shell/create-workspace-dialog.tsx",
+      // Connect GitLab / replace its token: a dialog with one submit (TON-371).
+      "settings/integrations/git-host-token-form.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

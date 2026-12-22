@@ -677,7 +677,7 @@ func (s *Server) handleRebuildCloudSnapshot(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	snap, err := s.cloud.RebuildSnapshot(r.Context(), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
+	snap, err := s.cloud.RebuildSnapshot(s.withGitPerson(r), proj.ID, proj.WorkspaceID, s.CloudRepoInfo(r.Context(), proj), strings.TrimSpace(in.Branch))
 	if err != nil {
 		writeError(w, http.StatusConflict, "rebuild_failed", err.Error())
 		return

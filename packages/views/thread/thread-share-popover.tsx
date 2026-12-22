@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, Link2, Lock, Plus, Users, X } from "lucide-react";
 import {
+  isWorkstream,
   useAuthMe,
   useBootstrap,
   useThreadAccess,
@@ -195,6 +196,12 @@ export function ThreadSharePanel({ thread }: { thread: Thread }): React.JSX.Elem
                 );
               })}
             </ul>
+          )}
+          {thread.isCaptain && !isWorkstream(thread) && (
+            <p data-slot="captain-git-access" className="pt-1 text-micro text-muted-foreground-3">
+              People who can message it can work in its project repository with{" "}
+              {thread.createdByUserId === me.data?.userId ? "your" : `${memberLabel(creator) || "its owner"}'s`} access.
+            </p>
           )}
           {!canShare && (
             <p className="pt-1 text-micro text-muted-foreground-3">Only the owner can change who can edit.</p>

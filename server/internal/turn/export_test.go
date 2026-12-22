@@ -22,7 +22,49 @@ func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Unlock()
 }
 
+// SweepQueues is one round of RunQueueSweeper that doesn't wait for its turn among the servers.
+func (c *Coordinator) SweepQueues(ctx context.Context) { c.SweepQueuesAfter(ctx, 0) }
+
+// SweepQueuesAfter is one round, only when the last one on any server is at least gap ago.
+func (c *Coordinator) SweepQueuesAfter(ctx context.Context, gap time.Duration) {
+	c.sweepQueues(ctx, map[string]time.Time{}, gap)
+}
+
+// SendLeftCrewUpdates and RetryTurnEnds are the other parts of a round.
+func (c *Coordinator) SendLeftCrewUpdates(ctx context.Context) { c.sendLeftCrewUpdates(ctx) }
+func (c *Coordinator) RetryTurnEnds(ctx context.Context)       { c.retryTurnEnds(ctx) }
+
 // CompleteOutOfTurnForTest is the call that summarizes a conversation.
 func (c *Coordinator) CompleteOutOfTurnForTest(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
 	return c.completeOutOfTurn(ctx, th, prompt)
 }
+
+// SaveCrewTurnEnd saves how a crew turn ended, now, and passes it on.
+func (c *Coordinator) SaveCrewTurnEnd(ctx context.Context, tr protocol.TurnRecord, tell string) error {
+	u, err := c.storeCrewUpdate(ctx, turnEnd{threadID: tr.ThreadID, turnID: tr.ID, turnIndex: tr.TurnIndex, tell: tell})
+	if err == nil && u != nil {
+		c.sendCrewUpdate(ctx, *u)
+	}
+	return err
+}
+
+// ReportCrewProgress is something that happens while tr runs.
+func (c *Coordinator) ReportCrewProgress(ctx context.Context, captainID string, tr protocol.TurnRecord, status string) {
+	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, Status: status})
+}
+
+// SetProjectVariablePausesForTest shortens the waits between reads of a project's variables.
+func SetProjectVariablePausesForTest(d time.Duration) func() {
+	old := projectVariablePauses
+	projectVariablePauses = []time.Duration{d, d}
+	return func() { projectVariablePauses = old }
+}
+
+// SetStoreForTest replaces the store before any turn runs.
+func (c *Coordinator) SetStoreForTest(s Store) { c.store = s }
+
+// AutoWakes is how many turns botID's thread has started on crew updates since a person wrote.
+func (c *Coordinator) AutoWakes(botID string) int { return c.crewWaker.ConsecutiveCount(botID) }
+
+// WaitCrewWakes returns when no delivery is under way.
+func (c *Coordinator) WaitCrewWakes(ctx context.Context) { c.crewWaker.Wait(ctx) }

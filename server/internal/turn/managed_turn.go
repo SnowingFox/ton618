@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -14,7 +15,9 @@ import (
 )
 
 type managedTurn struct {
+	projectVars    map[string]string // for this turn's agent on someone's computer (forAgent)
 	turnID         string
+	turnIndex      int
 	threadID       string
 	parentThreadID string
 	active         harness.ActiveTurn
@@ -260,6 +263,7 @@ type turnLaunch struct {
 	turnRecord      protocol.TurnRecord
 	input           StartTurnInput
 	tgtCfg          protocol.ExecutionTarget
+	gitTarget       protocol.ExecutionTarget // tgtCfg as the thread names it (a sandbox re-points it)
 	execTarget      target.ExecutionTarget
 	runner          harness.Runner
 	norm            *Normalizer
@@ -362,29 +366,34 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	}
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
+	var update *db.CrewUpdate
+	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
+		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg})
+	}
 	if code == "" {
 		cCode, cMsg, reason := "", "", "cancelled"
 		if l.m.shutdown.Load() {
 			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		}
-		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusCancelled, cCode, cMsg, &durMS)
+		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, "")
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusIdle)
 	} else {
-		_, _ = c.store.UpdateTurnStatus(ctx, l.turnRecord.ID, protocol.TurnStatusFailed, code, launchErr.Error(), &durMS)
+		tell := "failed"
+		if l.m.shutdown.Load() {
+			tell = ""
+		}
+		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_failed", TurnID: l.turnRecord.ID, Code: code, Message: launchErr.Error(), CompletedAt: completedAt,
 		})
 		_ = c.store.UpdateThreadStatus(ctx, l.thread.ID, protocol.ThreadStatusError)
 	}
-	if code != "" && !l.m.shutdown.Load() && !l.thread.IsCaptain && strings.TrimSpace(l.thread.CaptainID) != "" {
-		errText := ""
-		if launchErr != nil {
-			errText = launchErr.Error()
-		}
-		c.maybeNotifyCaptainCrewEvent(ctx, l.thread, "failed", errText)
+	if update != nil {
+		c.sendCrewUpdate(ctx, *update)
 	}
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)

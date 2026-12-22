@@ -22,12 +22,15 @@ const (
 )
 
 type crewWakeEvent struct {
-	ThreadID string
-	Code     string
-	Title    string
-	Status   string
-	Branch   string
-	Summary  string
+	UpdateID  string // the turn whose stored update this is ("" = none)
+	TurnIndex int    // the crew thread's turn it is about
+	ended     bool   // how that turn ended, not something on the way
+	ThreadID  string
+	Code      string
+	Title     string
+	Status    string
+	Branch    string
+	Summary   string
 	// IssueCode / IssueStatus are the crew thread's assigned issue, when it has one.
 	IssueCode   string
 	IssueStatus string
@@ -54,10 +57,13 @@ type crewWakeCoalescer struct {
 	stopped        bool
 	pending        map[string]*botWakeBucket
 	consecutive    map[string]int
-	deliver        func(botID, message string, source *protocol.MessageSource)
+	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
+	dropped        func(updateIDs []string) // stored updates that will never be delivered
+	delivering     int
+	idle           chan struct{} // closed when delivering is 0 again
 }
 
-func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string, source *protocol.MessageSource)) *crewWakeCoalescer {
+func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver func(botID, message string, source *protocol.MessageSource) (started bool)) *crewWakeCoalescer {
 	if debounce <= 0 {
 		debounce = defaultCrewWakeDebounce
 	}
@@ -104,8 +110,10 @@ func (w *crewWakeCoalescer) Enqueue(botID string, ev crewWakeEvent) {
 		}
 		w.pending[botID] = b
 	}
-	if _, exists := b.events[ev.ThreadID]; !exists {
+	if old, exists := b.events[ev.ThreadID]; !exists {
 		b.order = append(b.order, ev.ThreadID)
+	} else if !ev.replaces(old) {
+		return
 	}
 	b.events[ev.ThreadID] = ev
 
@@ -135,33 +143,31 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 		return
 	}
 	delete(w.pending, botID)
+	w.delivering++
+	w.mu.Unlock()
+	defer w.delivered()
+	w.send(botID, cur)
+}
 
-	limit := w.maxConsecutive
-	if limit <= 0 {
-		limit = maxConsecutiveAutoWakes
-	}
-	if w.consecutive == nil {
-		w.consecutive = make(map[string]int)
-	}
-	if w.consecutive[botID] >= limit {
-		w.mu.Unlock()
+// send delivers a batch that was taken out of pending. Only a turn that it starts counts toward the cap, and
+// it is counted here only. Two batches for one bot at the same moment may go over the cap by one.
+func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
+	w.mu.Lock()
+	over := w.consecutive[botID] >= w.maxConsecutive
+	w.mu.Unlock()
+	if over {
+		w.drop(b)
 		return
 	}
-	w.consecutive[botID]++
-
-	evs := make([]crewWakeEvent, 0, len(cur.order))
-	for _, tid := range cur.order {
-		if ev, ok := cur.events[tid]; ok {
+	evs := make([]crewWakeEvent, 0, len(b.order))
+	for _, tid := range b.order {
+		if ev, ok := b.events[tid]; ok {
 			evs = append(evs, ev)
 		}
 	}
-	deliver := w.deliver
-	w.mu.Unlock()
-
-	if len(evs) == 0 || deliver == nil {
-		return
+	if len(evs) > 0 && w.deliver != nil && w.deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs)) {
+		w.count(botID)
 	}
-	deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs))
 }
 
 // crewWakeSource is the structured form of a [crew update] message for the UI.
@@ -181,6 +187,7 @@ func crewWakeSource(evs []crewWakeEvent) *protocol.MessageSource {
 			StackParent:     strings.TrimSpace(ev.StackParent),
 			StackBehind:     ev.StackBehind,
 			RestackChildren: ev.RestackChildren,
+			UpdateID:        ev.UpdateID,
 		})
 	}
 	return src
@@ -206,7 +213,8 @@ func (w *crewWakeCoalescer) ConsecutiveCount(botID string) int {
 	return w.consecutive[strings.TrimSpace(botID)]
 }
 
-// Stop cancels all pending debounce timers and prevents further auto-wakes during shutdown.
+// Stop cancels all pending debounce timers and prevents further auto-wakes during shutdown. Stored
+// updates stay for the next server.
 func (w *crewWakeCoalescer) Stop() {
 	if w == nil {
 		return
@@ -234,47 +242,16 @@ func (w *crewWakeCoalescer) FlushPending() {
 		w.mu.Unlock()
 		return
 	}
-	limit := w.maxConsecutive
-	if limit <= 0 {
-		limit = maxConsecutiveAutoWakes
+	batches := w.pending
+	w.pending = make(map[string]*botWakeBucket)
+	for _, b := range batches {
+		b.timer.Stop()
 	}
-	if w.consecutive == nil {
-		w.consecutive = make(map[string]int)
-	}
-	type delivery struct {
-		botID   string
-		message string
-		source  *protocol.MessageSource
-	}
-	var out []delivery
-	for botID, b := range w.pending {
-		if b != nil && b.timer != nil {
-			b.timer.Stop()
-		}
-		delete(w.pending, botID)
-		if b == nil || len(b.order) == 0 || w.consecutive[botID] >= limit {
-			continue
-		}
-		evs := make([]crewWakeEvent, 0, len(b.order))
-		for _, tid := range b.order {
-			if ev, ok := b.events[tid]; ok {
-				evs = append(evs, ev)
-			}
-		}
-		if len(evs) == 0 {
-			continue
-		}
-		w.consecutive[botID]++
-		out = append(out, delivery{botID: botID, message: formatCrewWakeMessage(evs), source: crewWakeSource(evs)})
-	}
-	deliver := w.deliver
+	w.delivering++
 	w.mu.Unlock()
-
-	if deliver == nil {
-		return
-	}
-	for _, d := range out {
-		deliver(d.botID, d.message, d.source)
+	defer w.delivered()
+	for botID, b := range batches {
+		w.send(botID, b)
 	}
 }
 
@@ -387,51 +364,15 @@ func (c *Coordinator) SetCrewWakeForwarder(fn func(botID, message string, source
 // draining process shuts down, ensuring a crew turn that finished right as WaitAllIdle returned
 // still wakes its Captain.
 func (c *Coordinator) FlushPendingCrewWakes() {
-	if c.crewWaker != nil {
-		c.crewWaker.FlushPending()
-	}
+	c.retryTurnEnds(context.Background())
+	c.crewWaker.FlushPending()
+	c.logLostUpdates()
 }
 
 // DeliverForwardedCrewWake receives a crew-to-bot wake forwarded from a draining older server
 // generation and delivers it into the Captain thread on this active generation.
 func (c *Coordinator) DeliverForwardedCrewWake(botID, message string, source *protocol.MessageSource) {
 	c.deliverCrewWakeLocal(botID, message, source)
-}
-
-func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread protocol.Thread, status, summary string) {
-	if c.crewWaker == nil || thread.IsCaptain {
-		return
-	}
-	botID := strings.TrimSpace(thread.CaptainID)
-	if botID == "" {
-		return
-	}
-	bot, err := c.store.GetThread(ctx, botID)
-	if err != nil || !shouldAutoWakeBot(bot) {
-		return
-	}
-	// Crew started by an integration thread (TON-75) report back to that thread, so the work
-	// for a Lark conversation never lands in the captain's main chat.
-	wakeID := bot.ID
-	if origin := strings.TrimSpace(thread.OriginThreadID); origin != "" {
-		if o, oErr := c.store.GetThread(ctx, origin); oErr == nil && !o.Archived && o.IntegrationBotID == bot.ID {
-			wakeID = o.ID
-		}
-	}
-	ev := crewWakeEvent{
-		ThreadID: thread.ID,
-		Code:     thread.Code,
-		Title:    thread.Title,
-		Status:   status,
-		Branch:   thread.Branch,
-		Summary:  lastLineSummary(summary, 180),
-	}
-	if iss, ok := c.crewAssignedIssue(ctx, thread); ok {
-		ev.IssueCode = strings.TrimSpace(iss.Code)
-		ev.IssueStatus = string(iss.Status)
-	}
-	ev.StackParent, ev.StackBehind, ev.RestackChildren = c.crewStackState(ctx, thread)
-	c.crewWaker.Enqueue(wakeID, ev)
 }
 
 // crewStackState reads the crew branch's stacked-diff layer from git (branch.<b>.ton-parent):
@@ -545,42 +486,15 @@ func (c *Coordinator) crewAssignedIssue(ctx context.Context, thread protocol.Thr
 	return protocol.Issue{}, false
 }
 
-func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) {
+func (c *Coordinator) deliverCrewWake(botID, message string, source *protocol.MessageSource) (started bool) {
 	c.cfgMu.RLock()
 	forward := c.crewWakeForward
 	c.cfgMu.RUnlock()
 	if forward != nil {
 		forward(botID, message, source)
-		return
+		return false
 	}
-	c.deliverCrewWakeLocal(botID, message, source)
-}
-
-func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protocol.MessageSource) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	bot, err := c.store.GetThread(ctx, botID)
-	if err != nil {
-		return
-	}
-	if bot.IntegrationBotID != "" && !bot.IsCaptain {
-		// An integration thread: wake it while its captain auto-wakes on crew.
-		if bot.Archived {
-			return
-		}
-		cap, cErr := c.store.GetThread(ctx, bot.IntegrationBotID)
-		if cErr != nil || !shouldAutoWakeBot(cap) {
-			return
-		}
-	} else if !shouldAutoWakeBot(bot) {
-		return
-	}
-	_, _ = c.SendOrSteer(ctx, botID, StartTurnInput{
-		Message:  message,
-		AutoWake: true,
-		Source:   source,
-	})
+	return c.deliverCrewWakeLocal(botID, message, source)
 }
 
 func canWakeThreadOnIssueComment(th protocol.Thread) bool {
@@ -842,7 +756,7 @@ func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID str
 	if c == nil || c.store == nil {
 		return nil
 	}
-	if c.crewWaker != nil && c.crewWaker.Stopped() {
+	if c.crewWaker != nil && c.crewWaker.Stopped() && !c.TurnsHeld(ctx) { // held: it is stored
 		return nil
 	}
 	targetThreadID = strings.TrimSpace(targetThreadID)

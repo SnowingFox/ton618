@@ -5,7 +5,7 @@ import { useLocation } from "react-router-dom";
 import { AppLink } from "../navigation";
 import { parseManifestCallback } from "./github-model";
 
-// The GitHub settings now live in Settings → Integrations → GitHub
+// The GitHub settings live in Settings → Account → Integrations → GitHub
 // (integrations/github-integration-page.tsx). This file keeps the self-host manifest callback.
 
 /** /settings/github-app/callback: GitHub's manifest redirect. Completes the registration. */
@@ -32,7 +32,7 @@ export function GitHubAppCallback(): React.JSX.Element {
             <div className="flex flex-col gap-2">
               <span className="text-label font-medium text-destructive">Couldn't finish setting up the app</span>
               <span className="text-caption text-muted-foreground-2">{error}</span>
-              <AppLink to="/settings/integrations/github" className="text-caption text-foreground underline">
+              <AppLink to="/settings/account/integrations/github" className="text-caption text-foreground underline">
                 Back to GitHub settings
               </AppLink>
             </div>
@@ -45,7 +45,7 @@ export function GitHubAppCallback(): React.JSX.Element {
                   Owned by {complete.data.owner}. Install it on the repositories agents should work on.
                 </span>
               </div>
-              <AppLink to="/settings/integrations/github" className={buttonVariants({ size: "sm", variant: "outline" })}>
+              <AppLink to="/settings/account/integrations/github" className={buttonVariants({ size: "sm", variant: "outline" })}>
                 Continue
               </AppLink>
             </>

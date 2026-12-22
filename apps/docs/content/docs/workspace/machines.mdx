@@ -43,8 +43,8 @@ The server stores model keys and saved Git host tokens encrypted at rest. What r
 | Operation | What the sandbox receives |
 | --- | --- |
 | Model call | A turn token for the [gateway](/docs/get-started/models#the-gateway). The gateway attaches the provider key on the server. |
-| GitHub access | After checking the project repository, action and [grants](/docs/account/security#credential-broker-and-grants), the server can return credentials to `git` or `gh`. Git prefers a short-lived, single-repository installation token. See [GitHub credential sources](/docs/integrations/github#credentials-for-git-on-machines). |
-| GitLab or self-hosted Git over HTTPS | Git can receive the saved token itself if it is enabled for Cloud. Use a narrowly scoped token and review [Allow in cloud machines](/docs/workspace/projects#git-host-tokens) before saving it. |
+| GitHub access | After checking the project repository, action and [grants](/docs/account/security#credential-broker-and-grants), the server can return credentials to `git` or `gh`. They are a short-lived, single-repository token of the person the turn works for. See [GitHub credentials](/docs/integrations/github#credentials-for-git-on-machines). |
+| GitLab or self-hosted Git over HTTPS | Git can receive that person’s saved token itself if they enabled it for Cloud. Use a narrowly scoped token and review [Git host tokens](/docs/workspace/projects#git-host-tokens) before saving it. |
 
 The sandbox checks out a [Cloud project](/docs/workspace/projects#adding-a-project) under `/workspace/<name>`. You can start there without pairing a device.
 

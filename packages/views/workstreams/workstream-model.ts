@@ -161,6 +161,25 @@ export function formatChatTimeFull(iso: string | undefined): string {
   });
 }
 
+/**
+ * The queued messages people wrote. While turns are held, crew updates, timers and automations wait
+ * in the same queue; a thread's page shows them only once they run.
+ */
+export function peopleQueue(queue: readonly QueuedMessage[]): QueuedMessage[] {
+  return queue.filter((q) => !q.source || q.source.kind === "connector" || q.source.kind === "thread");
+}
+
+/** Why the queue waits, or null when it waits for a running turn. */
+export function holdNotice(queue: readonly QueuedMessage[], viewerId: string | undefined): string | null {
+  const held = queue.filter((q) => q.held);
+  if (held.length === 0) return null;
+  const mine = peopleQueue(held).filter((q) => !q.source && viewerId && q.senderUserId === viewerId).length;
+  if (mine === 0) return "Updates are being installed. Waiting messages run afterwards.";
+  return mine === 1
+    ? "Updates are being installed. Your message is saved and will run afterwards."
+    : "Updates are being installed. Your messages are saved and will run afterwards.";
+}
+
 /** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */
 export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] {
   const out: QueuedMessage[][] = [];
@@ -172,7 +191,8 @@ export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] 
       (head.source?.kind ?? "") === (q.source?.kind ?? "") &&
       (head.source?.via ?? "") === (q.source?.via ?? "") &&
       (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "");
-    if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin) {
+    const sameState = (head?.startError ?? "") === (q.startError ?? "");
+    if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin && sameState) {
       last.push(q);
     } else {
       out.push([q]);

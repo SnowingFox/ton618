@@ -18,6 +18,7 @@ import { withApiHints } from '../cli/api-errors';
 import { oneOf, optInt, optString } from '../cli/args';
 import { resolveMachineId } from '../cli/resolve';
 import { SilentError } from '../errors';
+import { runTurnHoldCommand } from './admin-turn-hold';
 import {
   resolveThreadId,
   type GlobalCliOptions,
@@ -53,9 +54,10 @@ export type AdminCommandOptions = GlobalCliOptions & {
   severity?: string;
   action?: string;
   apiKey?: string | number;
+  minutes?: number | string;
 };
 
-const USAGE = 'ton admin <overview|runs|trace|events|stability|gateway|audit> [...args]';
+const USAGE = 'ton admin <overview|runs|trace|events|stability|gateway|audit|hold|resume|status> [...args]';
 const RANGES: readonly AdminRange[] = ['24h', '7d', '30d'];
 const SEVERITIES = ['info', 'warn', 'error'] as const;
 
@@ -450,6 +452,11 @@ export const runAdminCommand = async (
         return 0;
       }
 
+      case 'hold':
+      case 'resume':
+      case 'status':
+        return runTurnHoldCommand(subcommand, options, runtime);
+
       default:
         throw new SilentError(`Unknown admin subcommand "${subcommand}". Usage: ${USAGE}`);
     }
@@ -458,7 +465,7 @@ export const runAdminCommand = async (
 
 export const registerAdminCommand = (cli: CAC, runtime: TonCommandRuntime) => {
   cli
-    .command('admin [...args]', 'Workspace observability: overview, runs, traces, events, audit')
+    .command('admin [...args]', 'Workspace observability: overview, runs, traces, events, audit. Hold new turns for an update')
     .usage(USAGE)
     .option('--range <range>', '24h | 7d | 30d (overview, stability)')
     .option('--status <status>', 'Run status filter (runs)')
@@ -469,6 +476,8 @@ export const registerAdminCommand = (cli: CAC, runtime: TonCommandRuntime) => {
     .option('--severity <level>', 'info | warn | error (events)')
     .option('--action <action>', 'Audit action filter (audit)')
     .option('--api-key <id>', 'API key ID filter (gateway)')
+    .option('--minutes <n>', 'How long new turns are held (hold; default 15, max 60)')
+    .option('--change-end', 'Move the end of the hold that is on (hold)')
     .action((args: string[] | undefined, options: AdminCommandOptions) =>
       runAdminCommand((args ?? []).map(String), options, runtime)
     );

@@ -48,7 +48,7 @@ export function useIntegrations(
   });
 }
 
-/** The GitHub App, the caller's GitHub account and the workspace's installations. */
+/** The GitHub App, the caller's GitHub account and where the app is installed for them. */
 export function useGitHubIntegration(
   options?: Overrides<GitHubIntegration, ReturnType<typeof integrationKeys.github>>,
 ) {
@@ -61,7 +61,7 @@ export function useGitHubIntegration(
   });
 }
 
-/** Repositories the workspace's installations reach (installation tokens). */
+/** Repositories the caller's own GitHub account and the app both reach. */
 export function useGitHubIntegrationRepos(
   q: string,
   installationId?: number,
@@ -103,20 +103,6 @@ export function useSyncGitHubIntegration() {
   });
 }
 
-export function useUnlinkGitHubInstallation() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<{ unlinked: boolean; id: number }, Error, number>({
-    mutationFn: (id) => api.unlinkGitHubInstallation(id),
-    onSuccess: (_res, id) => {
-      queryClient.setQueryData<GitHubIntegration>(integrationKeys.github(), (prev) =>
-        prev ? { ...prev, installations: prev.installations.filter((i) => i.id !== id) } : prev,
-      );
-      invalidateGitHub(queryClient);
-    },
-  });
-}
-
 export function useDisconnectGitHubAccount() {
   const api = useApi();
   const queryClient = useQueryClient();
@@ -124,7 +110,7 @@ export function useDisconnectGitHubAccount() {
     mutationFn: () => api.disconnectGitHubAccount(),
     onSuccess: () => {
       queryClient.setQueryData<GitHubIntegration>(integrationKeys.github(), (prev) =>
-        prev ? { ...prev, account: null, needsUserAuth: true } : prev,
+        prev ? { ...prev, account: null, installations: [], installRequests: [], needsUserAuth: true } : prev,
       );
       invalidateGitHub(queryClient);
       void queryClient.invalidateQueries({ queryKey: ["auth"] });
@@ -171,6 +157,20 @@ export function useDeleteGitHostToken() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: integrationKeys.gitHostTokens() });
       void queryClient.invalidateQueries({ queryKey: integrationKeys.list() });
+    },
+  });
+}
+
+/** Where the saved token may be used: the cloud and shared computers, or only the person's own. */
+export function useUpdateGitHostToken() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<GitHostToken, Error, { id: string; allowSandbox: boolean }>({
+    mutationFn: ({ id, allowSandbox }) => api.gitHosts.updateToken(id, { allowSandbox }),
+    onSuccess: (token) => {
+      queryClient.setQueryData<GitHostToken[]>(integrationKeys.gitHostTokens(), (prev) =>
+        prev?.map((t) => (t.id === token.id ? token : t)),
+      );
     },
   });
 }

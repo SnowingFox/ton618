@@ -57,7 +57,9 @@ type Store interface {
 	UpdateThreadSessionID(ctx context.Context, threadID, sessionID string, clearResumeAt bool) error
 	UpdateThreadTitleAuto(ctx context.Context, threadID, title string) (protocol.Thread, bool, error)
 	UpdateThreadStatus(ctx context.Context, threadID string, status protocol.ThreadStatus) error
-	CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol.TurnRecord, error)
+	// StartThreadTurn creates a turn, takes the queued messages it is made of out of the queue and marks
+	// its thread as running with settings (nil = unchanged), all or nothing.
+	StartThreadTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string, settings *protocol.Thread) (protocol.TurnRecord, error)
 	GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error)
 	ListTurns(ctx context.Context, threadID string) ([]protocol.TurnRecord, error)
 	DeleteTurnsFrom(ctx context.Context, threadID string, fromTurnIndex int) error

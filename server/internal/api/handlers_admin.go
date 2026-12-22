@@ -36,6 +36,7 @@ func (s *Server) mountAdminRoutes(api chi.Router) {
 		r.Post("/billing/plan", s.handleChangeBillingPlan)
 		// TON-203: cloud services and every workspace's sandboxes (operator only).
 		s.mountCloudAdminRoutes(r)
+		s.mountTurnHoldRoutes(r)
 	})
 }
 

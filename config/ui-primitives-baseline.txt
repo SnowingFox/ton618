@@ -66,7 +66,6 @@ packages/views/settings/api-keys-settings.tsx 1
 packages/views/settings/connectors/captain-lark-pane.tsx 3
 packages/views/settings/connectors/lark-connect-dialog.tsx 1
 packages/views/settings/connectors/lark-integration-page.tsx 1
-packages/views/settings/integrations/github-integration-page.tsx 2
 packages/views/settings/local-dev-skip.tsx 1
 packages/views/settings/mcp-settings.tsx 4
 packages/views/settings/models-settings.tsx 1

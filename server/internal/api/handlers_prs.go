@@ -345,9 +345,9 @@ func matchBranchPR(prs []protocol.PullRequestInfo, branch string) *protocol.Pull
 	return &cp
 }
 
-func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh bool) ([]protocol.PullRequestInfo, string) {
+func (s *Server) fetchRepoPRs(ctx context.Context, personID, targetID, cwd string, refresh bool) ([]protocol.PullRequestInfo, string) {
 	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
+	if cwd == "" || !s.mayUseGitLogin(ctx, targetID, personID) {
 		return []protocol.PullRequestInfo{}, ""
 	}
 	cacheKey := targetID + "\x00" + cwd
@@ -408,7 +408,7 @@ func (s *Server) fetchRepoPRs(ctx context.Context, targetID, cwd string, refresh
 	stdout := runGHPRList(queryCtx, execTarget, cwd, "")
 	if strings.TrimSpace(stdout) == "" && fullRepo != "" {
 		// Fall back to host local `gh -R owner/repo` (e.g. Docker/SSH devboxes without gh auth).
-		if hostTarget, herr := s.serverHostLocalTarget(); herr == nil {
+		if hostTarget, herr := s.serverHostLocalTarget(personID); herr == nil {
 			stdout = runGHPRList(queryCtx, hostTarget, "", fullRepo)
 		}
 	}
@@ -502,15 +502,15 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	// The GitHub App first (server-side, no gh, no online device); GitLab / self-hosted hosts via
-	// the project creator's sealed token next; the gh CLI on the project's target stays the fallback.
+	// The caller's own GitHub or GitLab account first (server-side, no gh, no online device); gh on
+	// the project's target only when that is their own computer (fetchRepoPRs).
 	if slug := projectRepoSlug(proj); slug != "" {
-		if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+		if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
 			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
 			return
 		}
 	}
-	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: repo, PullRequests: prs})
 		return
 	}
@@ -518,12 +518,7 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
 		return
 	}
-	// gh on the project's device: never on a teammate's personal device (TON-126).
-	if !s.callerMayAccessTarget(r, proj.TargetID) {
-		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
-		return
-	}
-	prs, repo := s.fetchRepoPRs(r.Context(), proj.TargetID, proj.Cwd, refresh)
+	prs, repo := s.fetchRepoPRs(r.Context(), s.requestGitPerson(r), proj.TargetID, proj.Cwd, refresh)
 	writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{
 		ProjectID:    proj.ID,
 		Repo:         repo,
@@ -551,18 +546,18 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		}
 		cancel()
 	}
-	// The project's repository through the GitHub App or GitLab provider: works while the machine
+	// The project's repository through the caller's own account: works while the machine
 	// sleeps and with no gh anywhere.
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
 			if slug := projectRepoSlug(proj); slug != "" {
-				if prs, aerr := s.appRepoPRs(r.Context(), proj.WorkspaceID, slug, refresh); aerr == nil {
+				if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
 					writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: slug,
 						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 					return
 				}
 			}
-			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.callerUserID(r), refresh); ok {
+			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
 				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: repo,
 					BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
 				return
@@ -576,7 +571,7 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	prs, repo := s.fetchRepoPRs(r.Context(), thread.TargetID, cwd, refresh)
+	prs, repo := s.fetchRepoPRs(r.Context(), s.requestGitPerson(r), thread.TargetID, cwd, refresh)
 	writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{
 		ThreadID:     thread.ID,
 		Branch:       branch,
@@ -789,7 +784,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	// Every GitHub project repository the bot and its crew work in, through the GitHub App first.
 	appRepos := map[string]bool{}
 	addAppPRs := func(projectID string) {
 		proj, ok := getProject(projectID)
@@ -802,7 +796,7 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		appRepos[key] = true
-		prs, aerr := s.appRepoPRs(ctx, wsID, slug, refresh)
+		prs, aerr := s.gitHubPRs(ctx, wsID, s.requestGitPerson(r), slug, refresh)
 		if aerr != nil {
 			return
 		}
@@ -820,15 +814,11 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 		projectIDs = append(projectIDs, th.ProjectID)
 		addAppPRs(th.ProjectID)
 	}
-	combined = s.appendBotHostMRs(ctx, s.callerUserID(r), projectIDs, getProject, refresh, seenPRs, combined)
+	combined = s.appendBotHostMRs(ctx, s.requestGitPerson(r), projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {
-		// gh runs on each root's device: skip a teammate's personal device (TON-126).
-		if !s.callerMayAccessTarget(r, root.targetID) {
-			continue
-		}
-		prs, repo := s.fetchRepoPRs(ctx, root.targetID, root.cwd, refresh)
+		prs, repo := s.fetchRepoPRs(ctx, s.requestGitPerson(r), root.targetID, root.cwd, refresh)
 		rootRepo[root.targetID+"\x00"+root.cwd] = repo
 		for _, pr := range prs {
 			prKey := prDedupKey(pr)

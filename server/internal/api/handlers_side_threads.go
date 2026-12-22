@@ -96,7 +96,7 @@ func (s *Server) handleCreateSideThread(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		_, callerUserID := s.machineWorkspace(r)
-		if _, err := s.coordinator.StartTurn(r.Context(), created.ID, turn.StartTurnInput{
+		if _, err := s.coordinator.StartOrHold(r.Context(), created.ID, turn.StartTurnInput{
 			Message:     in.Message,
 			Attachments: atts,
 			UserID:      callerUserID,

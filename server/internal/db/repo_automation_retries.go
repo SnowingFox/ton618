@@ -195,6 +195,7 @@ func (d *DB) ListQueuedAutomationRetries(ctx context.Context, limit int) ([]Auto
 		FROM automation_runs r
 		JOIN automations a ON a.id = r.automation_id
 		WHERE r.trigger_kind = 'retry' AND r.status = 'queued' AND r.turn_id IS NULL
+			AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.source->>'runId' = r.id)
 			AND a.enabled AND a.approval IN ('', 'approved')
 		ORDER BY r.created_at ASC
 		LIMIT $1

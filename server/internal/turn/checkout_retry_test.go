@@ -56,7 +56,7 @@ func isCloneExec(r target.ExecRequest) bool {
 	return r.Shell && strings.Contains(r.Command, "git") && strings.Contains(r.Command, " clone")
 }
 func isFetchExec(r target.ExecRequest) bool {
-	return r.Command == "git" && len(r.Args) > 0 && r.Args[0] == "fetch"
+	return (r.Command == "git" && len(r.Args) > 0 && r.Args[0] == "fetch") || (r.Shell && strings.Contains(r.Command, " fetch --quiet --prune "))
 }
 
 func shortRetryBackoff(t *testing.T) {
@@ -354,7 +354,7 @@ func TestFetchOnceSanitizesHostileRemoteStderr(t *testing.T) {
 		left:              2,
 		stderr:            "remote: echoed " + canary + "\nfatal: early EOF\n",
 	}
-	err := fetchOnce(context.Background(), m, m.home)
+	err := fetchOnce(context.Background(), m, m.home, GitAccess{OwnComputer: true})
 	if err == nil {
 		t.Fatal("expected fetchOnce error")
 	}

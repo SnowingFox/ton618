@@ -31,6 +31,9 @@ func (s *Server) recordCaptainCrewReply(r *http.Request, target protocol.Thread,
 	if res != nil && res.Steer != nil {
 		reply.TurnID, reply.SteerID = res.Steer.TurnID, res.Steer.SteerID
 	}
+	if res != nil && res.Queued != nil {
+		reply.QueuedID = res.Queued.ID
+	}
 	s.coordinator.RecordCrewReply(r.Context(), sender.ID, reply)
 }
 
@@ -91,7 +94,26 @@ func (s *Server) handleGetCrewReply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
-	view.Status, view.Text, view.Attachments = s.crewReplyMessage(r, crew.ID, str("turnId"), str("steerId"))
+	turnID := str("turnId")
+	if queuedID := str("queuedId"); queuedID != "" {
+		// It waited for an update (TON-386): delivered once its turn has started, cancelled when it was
+		// taken back or could not start.
+		waiting, started, err := s.db.FindQueuedMessage(r.Context(), crew.ID, queuedID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if started == "" {
+			view.Status = crewReplyCancelled
+			if waiting {
+				view.Status, view.Pending = crewReplyPending, true
+			}
+			writeJSON(w, http.StatusOK, view)
+			return
+		}
+		turnID = started
+	}
+	view.Status, view.Text, view.Attachments = s.crewReplyMessage(r, crew.ID, turnID, str("steerId"))
 	view.Pending = view.Status == crewReplyPending
 	writeJSON(w, http.StatusOK, view)
 }

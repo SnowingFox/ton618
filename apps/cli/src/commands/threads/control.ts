@@ -12,6 +12,9 @@ import {
 import { formatStatus, shortId } from '../../ui/format';
 import type { ThreadsControlOptions } from './types';
 
+/** An operator holds new turns (TON-386): the message is stored, so nobody has to send it again. */
+const HELD_NOTE = 'Updates are being installed. The message is saved and will run afterwards.';
+
 export const runThreadsSendCommand = async (
   rawId: string | undefined,
   messageParts: string[],
@@ -50,6 +53,10 @@ export const runThreadsSendCommand = async (
     return 0;
   }
   if (isQueuedSendResponse(turn)) {
+    if (turn.queued.held) {
+      writeLine(runtime, `${HELD_NOTE}  id=${turn.queued.id}`);
+      return 0;
+    }
     // A workstream: another member's turn runs; this message goes next (TON-228).
     writeLine(runtime, `Queued on workstream ${shortId(threadId)}: it sends when the running turn ends  id=${turn.queued.id}`);
     return 0;
@@ -103,6 +110,10 @@ export const runThreadsTellCommand = async (
     return 0;
   }
   if (isQueuedSendResponse(res)) {
+    if (res.queued.held) {
+      writeLine(runtime, `Told thread ${shortId(threadId)}: ${HELD_NOTE}`);
+      return 0;
+    }
     writeLine(runtime, `Told thread ${shortId(threadId)}: queued until the running turn ends.`);
     return 0;
   }

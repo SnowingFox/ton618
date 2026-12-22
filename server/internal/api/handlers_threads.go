@@ -235,9 +235,9 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 			}
 			detail.Reactions = reactions
 		}
-		if s.coordinator != nil && protocol.IsWorkstream(th) {
-			detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
-		}
+	}
+	if s.coordinator != nil {
+		detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
 	}
 	writeJSON(w, http.StatusOK, detail)
 }

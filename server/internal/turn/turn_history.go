@@ -392,5 +392,9 @@ func (c *Coordinator) EditTurn(
 		}
 	}
 	input.Message = newMessage
-	return c.StartTurn(ctx, threadID, input)
+	res, err := c.StartOrHold(ctx, threadID, input)
+	if err != nil || res.Turn == nil {
+		return protocol.TurnRecord{}, err // stored: turns are held
+	}
+	return *res.Turn, nil
 }

@@ -338,16 +338,6 @@ func (s *Server) handleCreateConnector(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := protocol.Connector{Kind: in.Kind, WorkspaceID: s.callerWorkspaceID(r), Enabled: true}
-	// GitHub: default allowed logins to the server's own `gh` account.
-	if c.Kind == protocol.ConnectorKindGitHub && s.connectors != nil &&
-		(in.GitHub == nil || in.GitHub.AllowedLogins == nil || len(trimList(*in.GitHub.AllowedLogins)) == 0) {
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-		login, err := s.connectors.GitHubLogin(ctx)
-		cancel()
-		if err == nil && login != "" {
-			c.GitHub = &protocol.GitHubConnectorConfig{Repos: []string{}, AllowedLogins: []string{login}}
-		}
-	}
 	if err := applyConnectorInput(&c, in); err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return

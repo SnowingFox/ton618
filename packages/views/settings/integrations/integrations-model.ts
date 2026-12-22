@@ -1,4 +1,4 @@
-import type { GitHubIntegrationInstallation, IntegrationStatus } from "@ton618/core";
+import type { GitHubInstallRequest, GitHubIntegrationInstallation, IntegrationStatus } from "@ton618/core";
 
 /** Pill copy for an integration status. */
 export function integrationStatusLabel(status: IntegrationStatus | undefined): string {
@@ -42,7 +42,7 @@ export function gitHubErrorMessage(code: string): string {
     case "exchange_failed":
       return "GitHub didn't accept the authorization. Try again.";
     case "installation_not_visible":
-      return "That installation isn't visible to your GitHub account, so it wasn't linked.";
+      return "That installation isn't visible to your GitHub account, so nothing changed here.";
     case "github_signin_required":
       return "Connect your GitHub account first, then install the app.";
     case "not_a_member":
@@ -58,11 +58,31 @@ export function gitHubErrorMessage(code: string): string {
   }
 }
 
-/** "All repositories" or "3 repositories". */
-export function installationReach(inst: GitHubIntegrationInstallation): string {
-  if (inst.repositorySelection === "all") return "All repositories";
-  const n = inst.repositoryCount;
-  return `${n} ${n === 1 ? "repository" : "repositories"}`;
+/** "User" is GitHub's word for a personal account. */
+export function accountKind(type: string): string {
+  return type === "Organization" ? "Organization" : "Personal account";
+}
+
+/** What is wrong with an installation, in one line ("" when nothing is). */
+export function installationNote(inst: GitHubIntegrationInstallation): string {
+  if (inst.suspended) return "Suspended on GitHub. Its repositories can't be used until an owner unsuspends it.";
+  if (inst.pendingPermissions?.length) {
+    return inst.accountType === "Organization"
+      ? `Asks for new permissions. An owner of ${inst.account} has to accept them.`
+      : "Asks for new permissions. Accept them on GitHub.";
+  }
+  return "";
+}
+
+/** Open requests by account; one for an account that has the app by now is over. */
+export function openInstallRequests(
+  requests: readonly GitHubInstallRequest[] | undefined,
+  installations: readonly GitHubIntegrationInstallation[],
+): GitHubInstallRequest[] {
+  const installed = new Set(installations.map((i) => i.account.toLowerCase()));
+  return [...(requests ?? [])]
+    .filter((r) => !installed.has(r.account.toLowerCase()))
+    .sort((a, b) => a.account.toLowerCase().localeCompare(b.account.toLowerCase()));
 }
 
 /** Stable order: account login, then id (never by activity). */

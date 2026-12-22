@@ -404,14 +404,16 @@ func (f *integrationFixture) authorize(b *browser, login, state, challenge, extr
 	return f.get(b, "/api/auth/github/callback?code="+code+"&state="+url.QueryEscape(state)+extra)
 }
 
-func (f *integrationFixture) linked(ws string) []int64 {
-	rows, err := f.store.ListGitHubInstallations(context.Background(), ws)
-	if err != nil {
+// sees is the installation ids a session's settings page lists.
+func (f *integrationFixture) sees(session string) []int64 {
+	f.t.Helper()
+	var out GitHubIntegration
+	if err := json.Unmarshal(f.do("GET", "/api/integrations/github", "", session).Body.Bytes(), &out); err != nil {
 		f.t.Fatal(err)
 	}
 	ids := []int64{}
-	for _, r := range rows {
-		ids = append(ids, r.InstallationID)
+	for _, in := range out.Installations {
+		ids = append(ids, in.ID)
 	}
 	return ids
 }
@@ -439,37 +441,37 @@ func TestIntegrationsGitHubStateMismatchRejected(t *testing.T) {
 	if rec := f.authorize(ab, "alice-gh", "forged-state", challenge, ""); rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "error=") {
 		t.Fatalf("forged state: %d %s", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := f.do("GET", "/api/integrations/github/callback?code=x&state=forged", "", ""); rec.Header().Get("Location") != "/settings/integrations/github?error=invalid_state" {
+	if rec := f.do("GET", "/api/integrations/github/callback?code=x&state=forged", "", ""); rec.Header().Get("Location") != "/settings/account/integrations/github?error=invalid_state" {
 		t.Fatalf("forged integration state: %s", rec.Header().Get("Location"))
 	}
 	// A wrong PKCE verifier (stolen code replayed elsewhere) fails the exchange.
 	rec = f.authorize(ab, "alice-gh", state, "not-the-challenge", "")
-	if loc := rec.Header().Get("Location"); !strings.HasSuffix(loc, "/settings/integrations/github?error=exchange_failed") {
+	if loc := rec.Header().Get("Location"); !strings.HasSuffix(loc, "/settings/account/integrations/github?error=exchange_failed") {
 		t.Fatalf("bad verifier: %s", loc)
 	}
 	// The state is single use, even after a failure.
 	if rec := f.authorize(ab, "alice-gh", state, challenge, ""); !strings.Contains(rec.Header().Get("Location"), "error=") {
 		t.Fatalf("reused state: %s", rec.Header().Get("Location"))
 	}
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("nothing may be linked: %v", got)
+	if got := f.sees(f.alice); len(got) != 0 {
+		t.Fatalf("nothing may be connected: %v", got)
 	}
 	if _, err := f.store.GetUserGitHubToken(context.Background(), "alice-"+strings.TrimPrefix(f.wsA, "intg-a-")); err == nil {
 		t.Fatal("no token may be stored")
 	}
 }
 
-func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
+func TestIntegrationsGitHubIsTheCallersOwnView(t *testing.T) {
 	f := newIntegrationFixture(t)
 	state, challenge, ab := f.connect(f.alice)
-	// The query names an installation alice can't see: it must not be linked.
+	// The query names an installation alice can't see: it stays out.
 	rec := f.authorize(ab, "alice-gh", state, challenge, fmt.Sprintf("&installation_id=%d&setup_action=install", f.instHidden))
 	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:5178/settings/integrations/github?") || !strings.Contains(loc, "error=installation_not_visible") {
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "http://localhost:5178/settings/account/integrations/github?") || !strings.Contains(loc, "error=installation_not_visible") {
 		t.Fatalf("callback: %d %s", rec.Code, loc)
 	}
-	if got := f.linked(f.wsA); len(got) != 1 || got[0] != f.instAlice {
-		t.Fatalf("linked = %v, want only %d", got, f.instAlice)
+	if got := f.sees(f.alice); len(got) != 1 || got[0] != f.instAlice {
+		t.Fatalf("alice sees %v, want only %d", got, f.instAlice)
 	}
 	// Connected: the token is sealed, and the detail page shows the account and installation.
 	rec = f.do("GET", "/api/integrations/github", "", f.alice)
@@ -488,103 +490,63 @@ func TestIntegrationsGitHubCallbackLinksOnlyVisibleInstallations(t *testing.T) {
 	if intent != "install" || !strings.HasSuffix(installURL.Path, "/apps/ton618-env/installations/new") {
 		t.Fatalf("install url: %s %s", intent, installURL)
 	}
-	// The install round trip (setup URL) links again through alice's token only.
+	// The install round trip (setup URL) reads alice's installations with her token only.
 	installState := installURL.Query().Get("state")
 	rec = f.get(ab, fmt.Sprintf("/api/integrations/github/callback?installation_id=%d&setup_action=install&state=%s", f.instAlice, installState))
 	if loc := rec.Header().Get("Location"); !strings.Contains(loc, "connected=1") || !strings.Contains(loc, "installed=1") {
 		t.Fatalf("setup callback: %s", loc)
 	}
-	// Repositories come from the installation token; the repo picker endpoint uses them too.
 	rec = f.do("GET", "/api/integrations/github/repos?q=api", "", f.alice)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"fullName":"acme/api"`) || strings.Contains(rec.Body.String(), "acme/web") {
 		t.Fatalf("repos: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do("GET", "/api/github/repos", "", f.bob)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"nameWithOwner":"acme/web"`) {
-		t.Fatalf("workspace member repo picker: %d %s", rec.Code, rec.Body)
+	// Bob is in the same workspace and hasn't connected: he sees none of it.
+	for _, path := range []string{"/api/integrations/github", "/api/integrations/github/repos", "/api/github/repos", "/api/github/status", "/api/integrations"} {
+		if rec := f.do("GET", path, "", f.bob); strings.Contains(rec.Body.String(), "acme") || strings.Contains(rec.Body.String(), "alice-gh") || strings.Contains(rec.Body.String(), `"authenticated":true`) {
+			t.Fatalf("%s shows bob alice's access: %s", path, rec.Body)
+		}
 	}
-	if rec := f.do("GET", "/api/github/status", "", f.bob); !strings.Contains(rec.Body.String(), `"authenticated":true`) || !strings.Contains(rec.Body.String(), `"source":"app"`) {
-		t.Fatalf("status: %s", rec.Body)
-	}
-	// Disconnect forgets the token; the workspace keeps its installation.
 	if rec := f.do("DELETE", "/api/integrations/github/account", "", f.alice); rec.Code != 200 {
 		t.Fatalf("disconnect: %d %s", rec.Code, rec.Body)
 	}
-	if rec := f.do("GET", "/api/integrations/github", "", f.alice); !strings.Contains(rec.Body.String(), `"account":null`) {
+	if rec := f.do("GET", "/api/integrations/github", "", f.alice); !strings.Contains(rec.Body.String(), `"account":null`) || strings.Contains(rec.Body.String(), "acme") {
 		t.Fatalf("after disconnect: %s", rec.Body)
 	}
 }
 
-func TestIntegrationsGitHubCrossWorkspaceReposDenied(t *testing.T) {
+func TestIntegrationsGitHubStaysInsideOnePerson(t *testing.T) {
 	f := newIntegrationFixture(t)
 	state, challenge, ab := f.connect(f.alice)
 	f.authorize(ab, "alice-gh", state, challenge, "")
-	if got := f.linked(f.wsA); len(got) != 1 {
-		t.Fatalf("alice linked %v", got)
-	}
-	// Carol (another workspace) can't read alice's installation, by id or by listing.
-	if rec := f.do("GET", fmt.Sprintf("/api/integrations/github/repos?installationId=%d", f.instAlice), "", f.carol); rec.Code != 404 {
-		t.Fatalf("cross-workspace installation: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do("GET", "/api/integrations/github/repos", "", f.carol); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
-		t.Fatalf("cross-workspace listing: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do("GET", "/api/integrations/github", "", f.carol); strings.Contains(rec.Body.String(), "acme") {
-		t.Fatalf("carol sees alice's installation: %s", rec.Body)
-	}
-	// Carol can't unlink it either (404, not 200), and sync never links it into her workspace.
-	if rec := f.do("DELETE", fmt.Sprintf("/api/integrations/github/installations/%d", f.instAlice), "", f.carol); rec.Code != 404 {
-		t.Fatalf("cross-workspace unlink: %d", rec.Code)
+	// Carol (another workspace, not connected) names alice's installation.
+	if rec := f.do("GET", fmt.Sprintf("/api/integrations/github/repos?installationId=%d", f.instAlice), "", f.carol); strings.Contains(rec.Body.String(), "acme") {
+		t.Fatalf("carol reads alice's installation: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("POST", "/api/integrations/github/sync", `{}`, f.carol); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"needsUserAuth":true`) {
 		t.Fatalf("carol sync: %d %s", rec.Code, rec.Body)
 	}
-	if got := f.linked(f.wsB); len(got) != 0 {
-		t.Fatalf("carol's workspace linked %v", got)
-	}
-	if got := f.linked(f.wsA); len(got) != 1 || got[0] != f.instAlice {
-		t.Fatalf("alice's link must survive: %v", got)
-	}
-	// Carol connects her own account: only her installation joins her workspace.
+	// She connects her own account and sees only what it sees, by id too.
 	state, challenge, cb := f.connect(f.carol)
 	f.authorize(cb, "carol-gh", state, challenge, "")
-	if got := f.linked(f.wsB); len(got) != 1 || got[0] != f.instCarol {
-		t.Fatalf("carol linked %v", got)
+	if got := f.sees(f.carol); len(got) != 1 || got[0] != f.instCarol {
+		t.Fatalf("carol sees %v", got)
+	}
+	if rec := f.do("GET", fmt.Sprintf("/api/integrations/github/repos?installationId=%d", f.instAlice), "", f.carol); strings.Contains(rec.Body.String(), "acme") {
+		t.Fatalf("carol reads alice's installation: %s", rec.Body)
 	}
 	if rec := f.do("GET", "/api/integrations/github/repos", "", f.carol); strings.Contains(rec.Body.String(), "acme/") || !strings.Contains(rec.Body.String(), "carol-gh/notes") {
 		t.Fatalf("carol repos: %s", rec.Body)
 	}
-}
-
-func TestIntegrationsGitHubUnlinkNeedsAdmin(t *testing.T) {
-	f := newIntegrationFixture(t)
-	state, challenge, ab := f.connect(f.alice)
-	f.authorize(ab, "alice-gh", state, challenge, "")
-	path := fmt.Sprintf("/api/integrations/github/installations/%d", f.instAlice)
-	if rec := f.do("DELETE", path, "", f.bob); rec.Code != 403 {
-		t.Fatalf("member unlink: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do("GET", "/api/integrations/github", "", f.bob); !strings.Contains(rec.Body.String(), `"canManage":false`) {
-		t.Fatalf("member canManage: %s", rec.Body)
-	}
-	if got := f.linked(f.wsA); len(got) != 1 {
-		t.Fatalf("member must not unlink: %v", got)
-	}
-	if rec := f.do("DELETE", path, "", f.alice); rec.Code != 200 {
-		t.Fatalf("owner unlink: %d %s", rec.Code, rec.Body)
-	}
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("after unlink: %v", got)
-	}
-	if rec := f.do("DELETE", path, "", f.alice); rec.Code != 404 {
-		t.Fatalf("second unlink: %d", rec.Code)
+	if got := f.sees(f.alice); len(got) != 1 || got[0] != f.instAlice {
+		t.Fatalf("alice sees %v", got)
 	}
 }
 
 func TestIntegrationsGitHubWebhook(t *testing.T) {
 	f := newIntegrationFixture(t)
-	state, challenge, ab := f.connect(f.alice)
-	f.authorize(ab, "alice-gh", state, challenge, "")
+	// A workspace link from before TON-371: servers of that version may still read it.
+	mustExecAPI(t, f.store, `INSERT INTO github_installations (installation_id, workspace_id, account_login, account_id, account_type, repository_selection)
+		VALUES ($1, $2, 'acme', 9, 'Organization', 'all')`, f.instAlice, f.wsA)
 	send := func(event, body, secret string) int {
 		req := httptest.NewRequest("POST", "/api/webhooks/github", strings.NewReader(body))
 		req.Header.Set("X-GitHub-Event", event)
@@ -607,18 +569,14 @@ func TestIntegrationsGitHubWebhook(t *testing.T) {
 	if len(rows) != 1 || rows[0].SuspendedAt == nil {
 		t.Fatalf("suspended: %+v", rows)
 	}
-	if rec := f.do("GET", "/api/integrations", "", f.alice); !strings.Contains(rec.Body.String(), `"id":"github","status":"needs_reconnect"`) {
-		// the only installation is suspended: the row asks for attention
-		t.Fatalf("list after suspend: %s", rec.Body)
-	}
 	f.gh.mu.Lock()
 	f.gh.deleted[f.instAlice] = true
 	f.gh.mu.Unlock()
 	if code := send("installation", fmt.Sprintf(`{"action":"deleted","installation":{"id":%d}}`, f.instAlice), f.webhook); code != 200 {
 		t.Fatalf("deleted: %d", code)
 	}
-	if got := f.linked(f.wsA); len(got) != 0 {
-		t.Fatalf("after uninstall: %v", got)
+	if rows, _ := f.store.ListGitHubInstallations(context.Background(), f.wsA); len(rows) != 0 {
+		t.Fatalf("after uninstall: %+v", rows)
 	}
 }
 

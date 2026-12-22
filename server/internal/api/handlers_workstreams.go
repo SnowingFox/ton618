@@ -316,7 +316,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	}
 	// Goal is optional: only fire an initial turn when the caller supplied one.
 	if goal != "" && s.coordinator != nil {
-		if _, err := s.coordinator.StartTurn(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}); err != nil {
+		if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}); err != nil {
 			log.Printf("workstream %s: first turn not started: %v", created.ID, err)
 			writeJSON(w, http.StatusCreated, struct {
 				protocol.WorkstreamDetail
