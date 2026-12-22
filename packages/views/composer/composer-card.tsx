@@ -16,7 +16,7 @@ import {
   type TurnAttachment,
   type TurnReplyRef,
 } from "@ton618/core";
-import { AutoHeight, cn, toast } from "@ton618/ui";
+import { cn, toast } from "@ton618/ui";
 import {
   clampEffort,
   findModelEntry,
@@ -49,7 +49,7 @@ import {
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
-import { PastedCards, UnsavedDraftNote } from "./pasted-card";
+import { ComposerCardRow, PastedCards, UnsavedDraftNote } from "./pasted-card";
 import { SlashMenu } from "./slash-menu";
 import { useComposerMenus } from "./use-composer-menus";
 import { inOrder, usePastedDraft } from "./use-pasted-draft";
@@ -609,19 +609,17 @@ export function ComposerCard({
       )}
 
       {/* Attachments: image thumbnails, file cards and large pastes, in one row */}
-      <AutoHeight>
-        <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 empty:hidden">
-          <ComposerAttachmentStrip
-            items={intake.items}
-            onRemove={canRemoveAttachments ? intake.remove : undefined}
-            onRetry={intake.retry}
-            onPreview={openLightbox}
-            className="contents"
-          />
-          <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
-          {pasted.unsaved && <UnsavedDraftNote />}
-        </div>
-      </AutoHeight>
+      <ComposerCardRow>
+        <ComposerAttachmentStrip
+          items={intake.items}
+          onRemove={canRemoveAttachments ? intake.remove : undefined}
+          onRetry={intake.retry}
+          onPreview={openLightbox}
+          className="contents"
+        />
+        <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
+        {pasted.unsaved && <UnsavedDraftNote />}
+      </ComposerCardRow>
 
       <ComposerEditorSurface
         textareaRef={textareaRef}
