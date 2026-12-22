@@ -135,6 +135,9 @@ func (s *State) closeStreaming(closeText, closeThinking bool, ts string) {
 	}
 }
 
+// Clone returns a copy of b that shares nothing a State changes.
+func Clone(b protocol.ChatBlock) protocol.ChatBlock { return cloneChatBlock(&b) }
+
 func cloneChatBlock(blk *protocol.ChatBlock) protocol.ChatBlock {
 	if blk == nil {
 		return protocol.ChatBlock{}

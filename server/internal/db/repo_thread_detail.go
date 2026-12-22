@@ -46,8 +46,8 @@ func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts Th
 		return err
 	}
 	err := d.readAtOneMoment(ctx, read)
-	if err == nil && d.repairInterruptedTurns(ctx, out.Turns) {
-		err = d.readAtOneMoment(ctx, read)
+	if err == nil {
+		d.keepCutShortTurns(ctx, out.Turns)
 	}
 	if err != nil {
 		return protocol.ThreadDetail{}, err
@@ -137,8 +137,8 @@ func (d *DB) ListThreadHistoryPage(ctx context.Context, threadID string, beforeT
 		return err
 	}
 	err := d.readAtOneMoment(ctx, read)
-	if err == nil && d.repairInterruptedTurns(ctx, out.Turns) {
-		err = d.readAtOneMoment(ctx, read)
+	if err == nil {
+		d.keepCutShortTurns(ctx, out.Turns)
 	}
 	return out, err
 }

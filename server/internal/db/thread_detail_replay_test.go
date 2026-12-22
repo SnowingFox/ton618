@@ -468,7 +468,7 @@ func TestThreadHistoryPageAppliesUnstoredEvents(t *testing.T) {
 	next.complete()
 	if _, err := f.store.Pool().Exec(f.ctx, `
 		WITH t AS (UPDATE turns SET blocks_through_seq = $2 WHERE id = $1)
-		UPDATE thread_blocks SET payload = jsonb_set(payload, '{content}', '"whole "') WHERE turn_id = $1`, lt.id, through); err != nil {
+		UPDATE thread_blocks SET payload = jsonb_set(payload, '{content}', '"whole "'), updated_at = NOW() - INTERVAL '1 hour' WHERE turn_id = $1`, lt.id, through); err != nil {
 		t.Fatal(err)
 	}
 	f.wantShown("detail", th, "whole reply|next")

@@ -252,11 +252,16 @@ func decodeChatBlock(id, threadID, turnID, kind string, seq int64, rawPayload []
 	b.Seq = seq
 	b.CreatedAt = formatTS(createdAt)
 	b.UpdatedAt = formatTS(updatedAt)
-	protocol.StampToolBlock(&b)
+	finishDecodedBlock(&b)
+	return b
+}
+
+// finishDecodedBlock fills what a block's reader relies on and a stored or replayed one may lack.
+func finishDecodedBlock(b *protocol.ChatBlock) {
+	protocol.StampToolBlock(b)
 	if b.Kind == protocol.BlockKindToolCall && b.Input == nil {
 		b.Input = map[string]any{} // Open pages with older web code read it unchecked.
 	}
-	return b
 }
 
 func getThreadLatestSeq(ctx context.Context, q rowQuerier, threadID string, threadLastSeq int64) (int64, error) {
