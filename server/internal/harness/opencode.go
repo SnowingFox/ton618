@@ -48,53 +48,35 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 
 func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	env := BuildRouteEnv(protocol.HarnessOpenCode, req)
-	key := WarmSessionKey{
-		Harness:   protocol.HarnessOpenCode,
-		SessionID: strings.TrimSpace(req.ProviderSessionID),
-		TargetID:  req.TargetID,
+	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
+	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
+		Command: "opencode",
+		Args:    []string{"acp"},
+		Cwd:     req.Cwd,
+		Env:     env,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start opencode acp: %w", err)
 	}
+	conn := newJSONRPCConn(proc)
 
-	var conn *jsonRPCConn
-	if r.pool != nil && key.SessionID != "" {
-		if warm, ok := r.pool.Acquire(key); ok {
-			if existing, ok := warm.Handle.(*jsonRPCConn); ok && existing.Alive() {
-				conn = existing
-			} else {
-				_ = warm.Close()
-			}
-		}
-	}
-
-	if conn == nil {
-		proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
-			Command: "opencode",
-			Args:    []string{"acp"},
-			Cwd:     req.Cwd,
-			Env:     env,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("start opencode acp: %w", err)
-		}
-		conn = newJSONRPCConn(proc)
-
-		initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
-		_, err = conn.Call(initCtx, "initialize", map[string]any{
-			"protocolVersion": 1,
-			"clientInfo": map[string]any{
-				"name":    "ton618",
-				"version": "0.2.1",
+	initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
+	_, err = conn.Call(initCtx, "initialize", map[string]any{
+		"protocolVersion": 1,
+		"clientInfo": map[string]any{
+			"name":    "ton618",
+			"version": "0.2.1",
+		},
+		"clientCapabilities": map[string]any{
+			"elicitation": map[string]any{
+				"form": map[string]any{},
 			},
-			"clientCapabilities": map[string]any{
-				"elicitation": map[string]any{
-					"form": map[string]any{},
-				},
-			},
-		})
-		cancelInit()
-		if err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("opencode acp initialize: %w", err)
-		}
+		},
+	})
+	cancelInit()
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("opencode acp initialize: %w", err)
 	}
 
 	sessionID := strings.TrimSpace(req.ProviderSessionID)
