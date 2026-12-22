@@ -74,7 +74,7 @@ export function useCrewTurnView(args: {
   const { room, inbound, turn, segments, blocks, chronological, hasSetupView, isActiveTurn } = args;
   const inChat = Boolean(room);
   const view = React.useMemo(
-    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, decision: FULL_TURN }),
+    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, offerTrace: false, decision: FULL_TURN }),
     [inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn],
   );
   const labelled = inChat && view.mode === "full" && view.segments.some((seg) => seg.steerAfter?.source);

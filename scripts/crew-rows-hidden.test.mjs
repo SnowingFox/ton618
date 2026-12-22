@@ -136,6 +136,55 @@ describe.skipIf(!hasChromium())("crew messages stay out of the captain chat (TON
       }
     });
 
+    test(`${width}px: the row a silent turn keeps opens onto what the captain said (review M2)`, async () => {
+      const page = await mountChat(browser, { script, css, width, height: h });
+      try {
+        const blocks = [text("cw", 1, "TH-7 forgot the down migration."), shell("cw", 2, "pwd"), text("cw", 3, "[no-reply]")];
+        await page.evaluate(([t, b]) => window.fixture.hydrate([t], b), [fromCrew("cw"), blocks]);
+        await page.getByRole("button", { name: "Show what the captain did" }).click();
+        await page.getByText(/View steps/).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.getByText("TH-7 forgot the down migration.").waitFor();
+        expect(await dialog.innerText()).toContain("pwd");
+      } finally {
+        await page.close();
+      }
+    });
+
+    test(`${width}px: a retry timer that fires a little early still retries, once per failure (review L1)`, async () => {
+      const requests = [];
+      const at = (i) => ({ turn: i > 6 ? fromCrew(`t${i}`, { turnIndex: i }) : turn(`t${i}`, `Question ${i}`, { turnIndex: i }), blocks: [text(`t${i}`, i * 10, i > 6 ? "[no-reply]" : `Answer ${i}.`)] });
+      const range = (from, to) => Array.from({ length: to - from + 1 }, (_, k) => at(from + k));
+      const page = await mountChat(browser, {
+        script, css, width, height: h,
+        onHistory: (route, params) => {
+          requests.push(Date.now());
+          if (requests.length <= 2) return route.fulfill({ status: 503, json: { error: "x" } });
+          const before = Number(params.get("beforeTurnIndex"));
+          const from = Math.max(1, before - Number(params.get("limit")));
+          const rows = range(from, before - 1);
+          return route.fulfill({ json: { turns: rows.map((p) => p.turn), blocks: rows.flatMap((p) => p.blocks), hasMoreTurns: from > 1, oldestTurnIndex: from, totalTurns: 24 } });
+        },
+      });
+      try {
+        await page.evaluate(() => {
+          const real = window.setTimeout.bind(window);
+          window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 1500 ? 1480 : ms, ...rest);
+        });
+        const latest = range(19, 24);
+        await page.evaluate(([t, b]) => window.fixture.hydrateLatest(t, b, 24), [latest.map((p) => p.turn), latest.flatMap((p) => p.blocks)]);
+        await page.getByText("Answer 6.").waitFor({ timeout: 8000 });
+        // Two failures, each followed by one retry about 1.5 s later.
+        expect(requests[1] - requests[0]).toBeGreaterThan(1300);
+        expect(requests[2] - requests[1]).toBeGreaterThan(1300);
+        const settled = requests.length;
+        await page.waitForTimeout(1800);
+        expect(requests.length).toBe(settled);
+      } finally {
+        await page.close();
+      }
+    }, 20_000);
+
     test.each([120, 420])(`${width}px: %i silent turns load through to the last message, with no blink, gap or jump`, async (silentTurns) => {
       const total = silentTurns + 6;
       const at = (i) => {

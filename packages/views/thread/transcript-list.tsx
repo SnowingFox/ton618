@@ -325,7 +325,11 @@ export function TranscriptList({
       setEarlierFailed(true);
       earlierRetryAtRef.current = Date.now() + EARLIER_RETRY_MS;
       window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = window.setTimeout(() => maybeLoadEarlierRef.current(), EARLIER_RETRY_MS);
+      retryTimerRef.current = window.setTimeout(() => {
+        // Timers may fire a few ms before their time; waiting for the clock would end the retries.
+        earlierRetryAtRef.current = 0;
+        maybeLoadEarlierRef.current();
+      }, EARLIER_RETRY_MS);
     };
     void Promise.resolve(load(quietHistoryRequest(scrollRef.current, oldestIndexRef.current)))
       .then((loaded) => {

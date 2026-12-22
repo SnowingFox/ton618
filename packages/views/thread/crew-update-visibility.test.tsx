@@ -7,6 +7,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ChatRoomContext, type ChatRoom } from "../workstreams/chat-presentation";
 import { traceSteps } from "./chat-trace-steps";
+import { isRoutineCrewMessage } from "./crew-update-visibility";
 import { TurnView } from "./turn-view";
 
 // TON-357 (owner, image-10): crew messages stay out of the captain chat. What the captain wrote, a
@@ -50,6 +51,8 @@ const turnFrom = (source: MessageSource | undefined, over: Partial<TurnRecord> =
   id: "t1", threadId: "cap-1", turnIndex: 4, source, userMessage: source?.kind === "thread" ? '[message from TH-7 "Fix migrations"]\nPR is up.' : "[crew update]",
   harness: "claude-code", modelKey: "claude-opus-5-5", routeId: "official", status: "completed", startedAt: "2026-12-22T01:00:00Z", completedAt: "2026-12-22T01:00:20Z", ...over,
 });
+const PROPOSAL = '[message from TH-7 "Fix migrations"]\n[flow proposal] FL-20 Rollout: approve a new step\nDecide with `ton flows accept FL-20 1234abcd` or `ton flows decline FL-20 1234abcd`.';
+const proposal = wrote;
 const live = { status: "running" as const, completedAt: undefined };
 const file = { id: "a1", kind: "file" as const, name: "report.pdf", path: "/tmp/report.pdf" };
 
@@ -128,13 +131,78 @@ describe("what keeps the crew row", () => {
   });
 });
 
+// Review of #324 (TH-2783).
+describe("only a stored sender and a known routine status hide a crew row (review M1)", () => {
+  const silent = [text("[no-reply]")];
+  const inOwnersTurn = (block: SteerBlock) => render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), block, text("Done.")]);
+  const TEXT = '[message from TH-7 "Fix migrations"]\nPR is up.';
+
+  test.each([
+    { label: "no sender", source: { kind: "thread" } },
+    { label: "a blank sender id", source: { kind: "thread", threadId: "  ", threadCode: "TH-7" } },
+    { label: "only a code", source: { kind: "thread", threadCode: "TH-7" } },
+  ])("a crew message whose stored source has $label", ({ source }) => {
+    expect(render(turnFrom(source as MessageSource, { userMessage: TEXT }), silent)).not.toContain(EMPTY);
+    expect(render(turnFrom(source as MessageSource, { userMessage: TEXT }), silent)).toContain("TH-7");
+    expect(inOwnersTurn(steer({ text: TEXT, source: source as MessageSource }))).toContain(ROW);
+  });
+
+  test.each([
+    { label: "no items", items: undefined },
+    { label: "items that are no list", items: { 0: { threadId: "crew-1", status: "completed" } } },
+    { label: "an item without a thread id", items: [{ threadCode: "TH-1", status: "completed" }] },
+    { label: "an item with a blank thread id", items: [{ threadId: " ", threadCode: "TH-1", status: "completed" }] },
+    { label: "an item without a status", items: [{ threadId: "crew-1", threadCode: "TH-1" }] },
+    { label: "a status nobody knows", items: [{ threadId: "crew-1", threadCode: "TH-1", status: "paused" }] },
+    { label: "one good and one unclear item", items: [{ threadId: "crew-1", threadCode: "TH-1", status: "completed" }, { threadId: "", threadCode: "TH-2", status: "completed" }] },
+  ])("a crew update with $label", ({ items }) => {
+    const source = { kind: "crew_update", items } as unknown as MessageSource;
+    const message = '[crew update]\n- TH-1 "Work" [completed] — done';
+    expect(isRoutineCrewMessage(source, message, undefined)).toBe(false);
+    if (Array.isArray(items) || items === undefined) {
+      expect(render(turnFrom(source, { userMessage: message }), silent)).not.toContain(EMPTY);
+      expect(inOwnersTurn(steer({ text: message, source }))).toContain(ROW);
+    }
+  });
+});
+
+test("a flow proposal asks for a decision: its row stays, as a prompt and as a steer (review M3)", () => {
+  expect(render(turnFrom(proposal, { userMessage: PROPOSAL }), [text("[no-reply]")])).toContain(LINE);
+  const html = render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), steer({ text: PROPOSAL, source: proposal }), text("Done.")]);
+  expect(html).toContain(ROW);
+});
+
+describe("the captain's own words and files are never lost (review M2)", () => {
+  const FILES = "The export:\n\n```files\nreports/q4.csv\n```";
+
+  test("a files block before a tool shows like an image does", () => {
+    const html = render(turnFrom(wrote), [text(FILES), bash("pwd"), text("[no-reply]")]);
+    expect(html).toContain("q4.csv");
+    expect(html).not.toContain(ROW);
+    const done = render(turnFrom(wrote), [text(FILES), bash("pwd"), text("Finished.")]);
+    expect(done).toContain("q4.csv");
+    expect(done).toContain("Finished.");
+  });
+
+  test("a silent turn a person joined offers its trace when only the trace has the captain's words", () => {
+    const joined = [text("TH-7 forgot the migration."), bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")];
+    expect(render(turnFrom(wrote), joined)).toContain("View trace");
+    expect(render(turnFrom(wrote), [bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")])).not.toContain("View trace");
+  });
+});
+
 describe("a running turn", () => {
-  test("started by crew: only the captain's Working line, whatever the crew reported", () => {
-    for (const source of [wrote, update("completed"), update("failed")]) {
+  test("started by crew: only the captain's Working line", () => {
+    for (const source of [wrote, update("completed")]) {
       const html = render(turnFrom(source, live), [bash("ton threads peek TH-7"), crewSteer()], { live: true });
       expect(html).toContain("Working");
       for (const gone of [LINE, ROW, EMPTY, "CI is red."]) expect(html).not.toContain(gone);
     }
+  });
+
+  test("a crew report that needs a look shows from the start, not only once the turn ends", () => {
+    expect(render(turnFrom(update("failed"), live), [bash("ls")], { live: true })).toContain(ROW);
+    expect(render(turnFrom(proposal, { ...live, userMessage: PROPOSAL }), [bash("ls")], { live: true })).toContain(ROW);
   });
 
   test("a [no-reply] that is still arriving never shows", () => {
