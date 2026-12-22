@@ -83,7 +83,11 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 	// A branch pinned on the thread without a worktree yet: check it out. A failure ends the
 	// turn with the reason; it never runs on another branch (TON-346).
 	if thread.Branch != "" && thread.WorktreePath == "" && repoCwd != "" {
-		wt, wtErr := c.pinThreadWorktree(ctx, thread, execTarget, repoCwd, rep)
+		wt, wtErr := c.pinThreadWorktree(ctx, thread, execTarget, tgtCfg, proj, repoCwd, rep)
+		if isProjectFolderError(wtErr) {
+			c.refuseProjectFolder(ctx, l, rep, wtErr)
+			return false
+		}
 		if wtErr != nil {
 			if ctx.Err() != nil {
 				rep.cancelled()

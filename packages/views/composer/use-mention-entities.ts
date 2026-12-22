@@ -34,7 +34,8 @@ export interface MentionSources {
   query: string;
   threadId?: string | null;
   targetId?: string;
-  cwd?: string;
+  /** null: the thread's folder isn't known, so its files and skills aren't asked for. */
+  cwd?: string | null;
   harness: HarnessId;
 }
 
@@ -57,7 +58,7 @@ export function useMentionEntities(src: MentionSources): {
   const threads = useThreads({ archived: false, limit: 200 }, { enabled: want("threads"), staleTime: 30_000 });
   const issues = useIssues({ status: "open", limit: 200 }, { enabled: want("issues"), staleTime: 30_000 });
   const prs = useThreadPRs(src.threadId ?? undefined, { enabled: Boolean(src.threadId) && want("prs") });
-  const skills = useTargetSkills(src.targetId, src.cwd, src.harness, { enabled: Boolean(src.targetId) && want("skills") });
+  const skills = useTargetSkills(src.targetId, src.cwd ?? undefined, src.harness, { enabled: Boolean(src.targetId) && src.cwd !== null && want("skills") });
   const machines = useMachines(undefined, { enabled: want("devices"), staleTime: 30_000 });
   const devices = useDevices({ enabled: want("devices"), staleTime: 30_000 });
 
@@ -67,7 +68,7 @@ export function useMentionEntities(src: MentionSources): {
     const id = window.setTimeout(() => setFileQuery(q), 120);
     return () => window.clearTimeout(id);
   }, [q]);
-  const files = useTargetFiles(src.targetId, src.cwd, fileQuery || undefined, {
+  const files = useTargetFiles(src.targetId, src.cwd ?? undefined, fileQuery || undefined, {
     enabled: Boolean(src.targetId && src.cwd) && want("files"),
     limit: 40,
   });

@@ -54,7 +54,8 @@ export interface UseComposerMenusParams {
   focusInputAt: (pos: number) => void;
   resolvedThreadId?: string | null;
   target?: ExecutionTarget;
-  effectiveCwd?: string;
+  /** null: the thread's folder isn't known. */
+  effectiveCwd?: string | null;
   harness: HarnessId;
   models?: readonly ModelCatalogEntry[];
   modelKey: string;
@@ -146,8 +147,8 @@ export function useComposerMenus({
     harness,
   });
 
-  const skillsQuery = useTargetSkills(target?.id, effectiveCwd, harness, {
-    enabled: Boolean(target?.id),
+  const skillsQuery = useTargetSkills(target?.id, effectiveCwd ?? undefined, harness, {
+    enabled: Boolean(target?.id) && effectiveCwd !== null,
   });
   const availableSkills = skillsQuery.data ?? [];
   const knownSkillNames = React.useMemo(

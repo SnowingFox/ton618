@@ -16,6 +16,7 @@ import {
   type Project,
   type PullRequestInfo,
   type Thread,
+  type ThreadFolder,
   type TurnRecord,
 } from "@ton618/core";
 import { Pressable,
@@ -76,6 +77,8 @@ function targetKindLabel(kind: ExecutionTarget["kind"]): string {
 export interface TargetFooterPopoverProps {
   target?: ExecutionTarget;
   thread?: Thread;
+  /** Where the thread works, as every other view of it has it (TON-367). */
+  folder?: ThreadFolder;
   project?: Project;
   branch?: string;
   /** PR matching this thread's active branch, if any. */
@@ -130,6 +133,7 @@ export function TargetFooterPopover(props: TargetFooterPopoverProps): React.JSX.
 function DeviceTargetFooter({
   target,
   thread,
+  folder,
   project,
   branch,
   branchPr,
@@ -153,8 +157,11 @@ function DeviceTargetFooter({
     (project?.cwd && (!project.targetId || !thread.targetId || project.targetId === thread.targetId)
       ? project.cwd
       : undefined);
+  // The server names a project's folder (TON-367); without its answer there is no folder to show.
   const effectiveCwd =
-    thread.worktreePath || thread.cwd || projectCwdForTarget || target?.defaultCwd || "";
+    (folder?.byServer
+      ? folder.cwd
+      : thread.worktreePath || thread.cwd || projectCwdForTarget || target?.defaultCwd) || "";
   const targetReachable = !legacyMachine;
   const gitQuery = useTargetGit(thread.targetId, effectiveCwd, {
     enabled: Boolean(thread.targetId && effectiveCwd) && targetReachable,
@@ -163,7 +170,8 @@ function DeviceTargetFooter({
   const isFolder = gitQuery.data?.isRepo === false;
 
   // Until git status is known (for the branch), hold the strip's space with a skeleton.
-  const gitPending = gitQuery.isLoading && !gitQuery.data && !branch && !thread.branch;
+  const gitPending =
+    (folder?.isLoading || gitQuery.isLoading) && !gitQuery.data && !branch && !thread.branch;
   if (gitPending) return <TargetFooterSkeleton />;
   if (!target && !thread.branch && !thread.cwd) {
     return (

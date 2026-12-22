@@ -55,10 +55,6 @@ export interface PendingNeedsYou {
 export interface OverviewTabProps {
   threadId: string;
   thread?: Thread;
-  /** Target-validated working directory for the file tree & git status. */
-  cwd?: string;
-  /** Directory the file tree browses (project checkout on a shared machine). Defaults to cwd. */
-  filesCwd?: string;
   isBot: boolean;
   /** A workstream, known from the route before `thread` loads (TON-345). Defaults to the thread's kind. */
   isWorkstream?: boolean;

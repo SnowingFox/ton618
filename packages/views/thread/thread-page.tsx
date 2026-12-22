@@ -2,6 +2,7 @@ import * as React from "react";
 import { useParams } from "react-router-dom";
 import {
   EMPTY_ATTACHMENTS,
+  hasNoFolder,
   useApi,
   useComposerStore,
   useLoadEarlierTurns,
@@ -216,7 +217,7 @@ function ThreadPageContent({
       diffStats={d.diffStats}
       isStreaming={d.isStreaming}
       fileTreeOpen={ws.showingFilesTab || ws.showingFileTab}
-      hasWorkspaceFiles={Boolean(d.thread?.targetId && d.effectiveCwd)}
+      hasWorkspaceFiles={Boolean(d.thread?.targetId) && !hasNoFolder(d.folder)}
       onToggleFileTree={ws.handleToggleFileTree}
       workspacePanelOpen={docks.effectiveWorkspacePanelOpen}
       workspacePanelAttention={docks.workspacePanelAttention}
@@ -256,7 +257,7 @@ function ThreadPageContent({
                 isLoading={isLoading}
                 readOnly={d.readOnly}
                 statusMeta={d.statusMeta}
-                effectiveCwd={d.effectiveCwd}
+                hasFolder={!hasNoFolder(d.folder)}
                 diffStats={d.diffStats}
                 editingTitle={ws.editingTitle}
                 titleInput={ws.titleInput}
@@ -300,7 +301,7 @@ function ThreadPageContent({
               ) : ws.showingChangesTab && threadId ? (
                 <GitDiffDrawer
                   targetId={d.thread?.targetId}
-                  cwd={d.effectiveCwd}
+                  folder={d.folder}
                   focusedFile={ws.focusedDiffFile}
                   onSelectFile={ws.setFocusedDiffFile}
                   onClose={() => ws.closeWorkspaceTab(threadId, { kind: "changes" })}
@@ -319,7 +320,7 @@ function ThreadPageContent({
               ) : ws.showingFilesTab && threadId ? (
                 <WorkspaceFilesBrowser
                   targetId={d.thread?.targetId}
-                  cwd={d.filesCwd}
+                  folder={d.filesFolder}
                   focusFilterNonce={ws.workspace.focusFilesFilterNonce}
                   initialDir={ws.filesInitialDir}
                   initialDirNonce={ws.filesInitialDirNonce}
@@ -331,7 +332,7 @@ function ThreadPageContent({
                 ws.activeWorkspaceTab.kind === "file" ? (
                 <WorkspaceFileTabView
                   targetId={d.thread?.targetId}
-                  cwd={d.filesCwd}
+                  folder={d.filesFolder}
                   filePath={ws.activeWorkspaceTab.path}
                   onOpenFileTab={(path) => ws.openFileTab(threadId, path)}
                   onReferenceInChat={ws.handleReferenceInChat}
@@ -372,7 +373,7 @@ function ThreadPageContent({
                           threadId={threadId ?? ""}
                           targetId={d.thread?.targetId}
                           isCloud={d.onCloud}
-                          cwd={d.effectiveCwd || d.thread?.cwd}
+                          cwd={d.effectiveCwd}
                           stream={d.transcriptStream}
                           tasks={d.threadTasks}
                           activeTurnId={d.activeTurnId}
@@ -420,6 +421,8 @@ function ThreadPageContent({
                       readOnly={d.readOnly}
                       ownerName={d.ownerName}
                       effectiveCwd={d.effectiveCwd}
+                      composerCwd={d.composerCwd}
+                      folder={d.folder}
                       onCloud={d.onCloud}
                       isStreaming={d.isStreaming}
                       isSubmitting={send.isSubmitting}

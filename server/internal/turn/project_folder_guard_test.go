@@ -193,6 +193,55 @@ func TestProjectInAGitHomeFolderDoesNotStart(t *testing.T) {
 	wantInLine(t, refusedTurn(t, store, run, c), "MacBook", "home folder")
 }
 
+// A pinned branch is checked out from the project's folder, so that folder passes the check before
+// anything is made in it: the worktree would be a fine folder, its source is the home folder.
+func TestPinnedBranchIsNotMadeInAGitHomeFolder(t *testing.T) {
+	store, gt, run, c := setupFolderProject(t)
+	runGit(t, gt.home, "init", "--initial-branch=main")
+	runGit(t, gt.home, "commit", "--allow-empty", "-m", "init")
+	store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", TargetID: "laptop", Cwd: gt.home + "/."}
+	setThread(store, func(th *protocol.Thread) { th.Branch = "feat/probe" })
+	wantInLine(t, refusedTurn(t, store, run, c), "MacBook", "home folder")
+	wantNothingMadeIn(t, store, gt.home)
+}
+
+// PrepareThreadCheckout, before the first message, keeps the same rule with and without a branch.
+func TestPrepareRefusesACheckoutInTheHomeFolder(t *testing.T) {
+	for _, branch := range []string{"", "feat/probe"} {
+		t.Run("branch="+branch, func(t *testing.T) {
+			store, gt, _, c := setupFolderProject(t)
+			remote := newRemoteRepo(t)
+			runGit(t, gt.home, "init", "--initial-branch=main")
+			runGit(t, gt.home, "remote", "add", "origin", remote)
+			runGit(t, gt.home, "pull", "origin", "main")
+			store.projects["p1"] = protocol.Project{ID: "p1", WorkspaceID: "ws", Name: "web", RepoURL: remote, DefaultBranch: "main"}
+			store.paths["p1/laptop"] = gt.home
+			setThread(store, func(th *protocol.Thread) { th.Branch = branch })
+			c.PrepareThreadCheckout(context.Background(), "thr")
+			thr, _ := store.GetThread(context.Background(), "thr")
+			if thr.CheckoutStatus == nil || thr.CheckoutStatus.Phase != protocol.CheckoutPhaseError {
+				t.Fatalf("status = %+v, want the home folder refused", thr.CheckoutStatus)
+			}
+			wantInLine(t, thr.CheckoutStatus.Error, "MacBook", "home folder")
+			wantNothingMadeIn(t, store, gt.home)
+		})
+	}
+}
+
+// wantNothingMadeIn checks that no feat/probe branch and no worktree came out of repo.
+func wantNothingMadeIn(t *testing.T, store *checkoutTestStore, repo string) {
+	t.Helper()
+	if out := runGit(t, repo, "branch", "--list", "feat/probe"); out != "" {
+		t.Errorf("a branch was made in %s: %q", repo, out)
+	}
+	if out := runGit(t, repo, "worktree", "list", "--porcelain"); strings.Count(out, "worktree ") != 1 {
+		t.Errorf("a worktree was made from %s:\n%s", repo, out)
+	}
+	if thr, _ := store.GetThread(context.Background(), "thr"); thr.WorktreePath != "" {
+		t.Errorf("worktree recorded on the thread: %q", thr.WorktreePath)
+	}
+}
+
 // noHomeTarget runs commands without HOME, as a bare service or container may.
 type noHomeTarget struct{ target.ExecutionTarget }
 

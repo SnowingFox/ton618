@@ -12,6 +12,7 @@ import type {
 import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
+import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
@@ -146,6 +147,10 @@ export function applyWorkspaceEventToQueryClient(
           );
         },
       );
+      // A finished clone is the folder the thread had none of before.
+      if (checkoutStatus?.phase === "ready") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.threads.git(event.threadId) });
+      }
       break;
     }
 
@@ -195,10 +200,12 @@ export function applyWorkspaceEventToQueryClient(
       );
       void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+      refreshThreadFolders(queryClient, event.targetId);
       break;
     }
 
     case "node.status": {
+      if (event.status === "online") refreshThreadFolders(queryClient);
       queryClient.setQueryData<NodeInfo[]>(queryKeys.nodes.all, (prev) => {
         if (!Array.isArray(prev)) return prev;
         return prev.map((node) =>
@@ -266,6 +273,7 @@ export function applyWorkspaceEventToQueryClient(
 
     case "projects.updated": {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      refreshThreadFolders(queryClient);
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
       break;
     }

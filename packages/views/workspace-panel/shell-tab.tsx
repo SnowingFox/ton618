@@ -403,7 +403,7 @@ export function ShellTab({
       if (event.data instanceof ArrayBuffer) {
         const bytes = new Uint8Array(event.data);
         if (bytes.length > 0) {
-          appendCachedShellBytes(sessionKey, scopeId, bytes, fallbackCwd);
+          appendCachedShellBytes(sessionKey, scopeId, bytes, cwdRef.current);
           termRef.current?.write(bytes);
           setHasOutput(true);
         }
@@ -580,7 +580,7 @@ export function ShellTab({
       }
       closeShellSocket(ws, SHELL_WS_CLOSE_DETACH, "detached");
     };
-  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, fallbackCwd, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery, fitAndSync]);
+  }, [isDevice, scopeId, threadId, termReady, connectSeq, deviceLoaded, deviceOnline, platform.wsBaseUrl, sessionKey, tabId, updateTooltip, refreshSandboxRecovery, fitAndSync]);
 
   const handleReconnect = React.useCallback(async () => {
     if (reconnectTimerRef.current) {

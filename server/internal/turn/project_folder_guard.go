@@ -26,6 +26,11 @@ type ProjectFolderError struct {
 
 func (e *ProjectFolderError) Error() string { return e.Message }
 
+func isProjectFolderError(err error) bool {
+	var folder *ProjectFolderError
+	return errors.As(err, &folder)
+}
+
 // projectPlace is where a thread's project is on the thread's target.
 type projectPlace struct {
 	// sameTarget: the project's own folder (proj.Cwd) is a path on this target.
@@ -420,15 +425,25 @@ func folderUnchecked(proj protocol.Project, tgtCfg protocol.ExecutionTarget, err
 // refuseProjectFolder ends the turn before the agent starts, with the reason on the thread and
 // on the turn.
 func (c *Coordinator) refuseProjectFolder(ctx context.Context, l turnLaunch, rep *checkoutReporter, err error) {
-	if ctx.Err() != nil {
-		rep.cancelled()
+	folder := rep.refuseFolder(ctx, err)
+	if folder == nil {
 		c.failLaunch(l, "", nil)
 		return
+	}
+	c.failLaunch(l, ErrorCodeCheckoutFailed, folder)
+}
+
+// refuseFolder shows on the thread why its project's folder can't be used, and returns that
+// reason. A cancelled start shows nothing and returns nil.
+func (r *checkoutReporter) refuseFolder(ctx context.Context, err error) *ProjectFolderError {
+	if ctx.Err() != nil {
+		r.cancelled()
+		return nil
 	}
 	var folder *ProjectFolderError
 	if !errors.As(err, &folder) {
 		folder = projectUnreadable()
 	}
-	rep.failStep("project_folder", "Open project folder", "", folder.Message, folder.Fix)
-	c.failLaunch(l, ErrorCodeCheckoutFailed, folder)
+	r.failStep("project_folder", "Open project folder", "", folder.Message, folder.Fix)
+	return folder
 }
