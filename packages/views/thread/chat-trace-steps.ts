@@ -1,0 +1,34 @@
+import type { ChatBlock } from "@ton618/core";
+import { isSilentReplyText } from "./chat-silent-turn-model";
+import { presentToolCall } from "./tool-presentation";
+
+/**
+ * What a chat turn's trace lists, in order: the tools the captain used and everything it said that the
+ * chat does not show (TON-357). It mirrors how a turn is drawn (`finalizeTurnSegment`): between two
+ * mid-turn messages, a stretch of only text is shown whole; in a stretch with work, only its last
+ * block can be on screen. A closing `[no-reply]` or blank text takes that last place without being
+ * shown, so the words before it are listed. Bookkeeping calls and `[no-reply]` itself never are.
+ */
+export function traceSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
+  const steps: ChatBlock[] = [];
+  let stretch: ChatBlock[] = [];
+  const close = () => {
+    const last = stretch[stretch.length - 1];
+    if (stretch.some((b) => b.kind !== "text")) {
+      steps.push(...stretch.filter((b) => b.kind === "tool_call" || (b.kind === "text" && b !== last && !isSilentReplyText(b.content))));
+    }
+    stretch = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "steer") close();
+    // Diffs and errors are drawn on their own; bookkeeping calls are not part of the turn at all.
+    else if (block.kind !== "diff" && block.kind !== "error" && !(block.kind === "tool_call" && presentToolCall(block)?.kind === "hidden")) stretch.push(block);
+  }
+  close();
+  return steps;
+}
+
+/** How many of the listed steps are tools. */
+export function traceToolCount(steps: readonly ChatBlock[]): number {
+  return steps.filter((block) => block.kind === "tool_call").length;
+}

@@ -40,6 +40,7 @@ import { CrewSteerLabels, CrewUpdateTurn, useCrewTurnView } from "./crew-update-
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { TurnRetryLine } from "./machine-turn-status";
+import { TEXT_SETTLED_WORKING_MS, useMainAgentBusy, useQuietFor } from "./main-agent-activity";
 import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
@@ -61,8 +62,10 @@ import {
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
-import { ChatRowGap, chatPromptRow, useChatTail } from "./chat-row-rhythm";
+import { ChatTraceDialog } from "./chat-trace-dialog";
+import { ChatRowGap, ChatTailPublisher, chatPromptRow, useChatTail } from "./chat-row-rhythm";
 import { ChatSendEnter } from "./chat-send-enter";
+import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
 import { buildAggregateSummary } from "./work-aggregate-summary";
 import { TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
@@ -76,77 +79,6 @@ export {
   buildAggregateSummary,
   rewoundToast,
 };
-
-/**
- * Fallback gap after the main agent's last output before an active turn without
- * a server `turn_waiting` signal reads as "waiting". Must exceed long LLM
- * thinking/reasoning pauses between tool calls so `WorkGroup` never flips
- * Working ↔ Worked and makes subagent cards twitch. Real idle waits after an
- * intermediate `result` set `turn.waitingOnTasks` and switch immediately.
- */
-const MAIN_AGENT_QUIET_MS = 90_000;
-
-/**
- * Is the main agent itself working (streaming, running a tool, or between two
- * of those moments)? Settles to false a few seconds after its last output so
- * the header can switch to "Waiting for N subagents" without flickering.
- *
- * `sinceMs` is when the segment began (turn start or the last steer): a segment
- * where the main agent hasn't produced anything yet counts from then, so a fresh
- * turn reads "Working" rather than "Waiting for" an earlier turn's subagents.
- */
-function useMainAgentBusy(
-  blocks: readonly ChatBlock[],
-  active: boolean,
-  sinceMs?: number,
-): boolean {
-  const streaming = active && isMainAgentStreaming(blocks);
-  const lastMs = active ? (lastMainAgentActivityMs(blocks) ?? sinceMs) : undefined;
-  const [, forceTick] = React.useState(0);
-  const quietForMs = lastMs !== undefined ? Date.now() - lastMs : Infinity;
-  const recentlyActive = quietForMs < MAIN_AGENT_QUIET_MS;
-  // Keyed on `lastMs`, not the render-time gap: that changed on every render and re-armed
-  // the timer each time (TON-45).
-  React.useEffect(() => {
-    if (!active || streaming || !recentlyActive || lastMs === undefined) return;
-    const timer = window.setTimeout(
-      () => forceTick((n) => n + 1),
-      Math.max(50, MAIN_AGENT_QUIET_MS - (Date.now() - lastMs)),
-    );
-    return () => window.clearTimeout(timer);
-  }, [active, streaming, recentlyActive, lastMs]);
-  return streaming || (active && recentlyActive);
-}
-
-/**
- * How long a live turn must stay quiet after a finished message before a Working line shows
- * under it. Most turns end within ~3s of their last text (p90 2.8s); this keeps that normal
- * ending from flashing a line, while a turn that keeps going says so.
- */
-const TEXT_SETTLED_WORKING_MS = 4_000;
-
-/**
- * True once `when` has held and `sinceMs` is at least `quietMs` old. Never sets state per
- * render: one timer re-arms when its inputs change (TON-95).
- */
-function useQuietFor(
-  when: boolean,
-  sinceMs: number | undefined,
-  quietMs: number,
-): boolean {
-  const [, forceTick] = React.useState(0);
-  const quietForMs = when && sinceMs !== undefined ? Date.now() - sinceMs : 0;
-  const reached = when && sinceMs !== undefined && quietForMs >= quietMs;
-  React.useEffect(() => {
-    if (!when || sinceMs === undefined || reached) return;
-    const timer = window.setTimeout(
-      () => forceTick((n) => n + 1),
-      Math.max(50, quietMs - (Date.now() - sinceMs)),
-    );
-    return () => window.clearTimeout(timer);
-  }, [when, sinceMs, reached, quietMs]);
-  return reached;
-}
 
 export interface TurnViewProps {
   threadId: string;
@@ -248,7 +180,6 @@ export const TurnView = React.memo(function TurnView({
   );
   // Message rhythm (TON-335): who spoke right above this turn, and who its prompt is from.
   const prevTail = useChatTail(room ? prevTurnId : undefined);
-  const promptRow = room ? chatPromptRow(turn, Boolean(inboundMessage), chatSender) : undefined;
 
   // Retry a failed turn (F14): the same message and attachments, sent again in its place with
   // the composer's current model (so a model or connection fixed meanwhile is used). The
@@ -374,16 +305,19 @@ export const TurnView = React.memo(function TurnView({
 
   // 2. Split chronologically at mid-turn steer blocks so prior work settles
   //    above the steer bubble and post-steer work renders live below it.
-  const segments = React.useMemo(
+  const allSegments = React.useMemo(
     () => splitTurnIntoSegments(partition, startedAtMs, completedAtMs, !isLatestTurn),
     [partition, startedAtMs, completedAtMs, isLatestTurn],
   );
+  const hasChronologicalSteers = allSegments.length > 1;
+  // The captain chat leaves crew messages out; everything else in the turn is drawn (TON-357).
+  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments: allSegments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView), isActiveTurn });
+  const segments = crew.segments;
+  const promptRow = room && !crew.hidePrompt ? chatPromptRow(turn, Boolean(inboundMessage), chatSender) : undefined;
   const steerKeysAtMount = useKeysAtMount(
     segments.flatMap((seg) => (seg.steerAfter ? [seg.steerAfter.id] : [])),
   );
   const blockKeysAtMount = useKeysAtMount(blocks.map((b) => b.id));
-  const hasChronologicalSteers = segments.length > 1;
-  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView) });
   // The first work group of the first segment (setup's settled row folds into it)
   const firstWorkChunkId = segments[0]?.chunks.find((c) => c.kind === "work")?.id;
   const hasAnyErrorBlock = React.useMemo(
@@ -663,7 +597,15 @@ export const TurnView = React.memo(function TurnView({
     />
   );
 
-  const userPrompt = (
+  // Nothing but crew messages here: no row, gap or avatar, just the turn's anchor.
+  if (crew.hidePrompt && silentChatTurn && !crew.offerTrace && !segments.some((seg) => seg.steerAfter)) {
+    return (
+      <TurnArticle turnId={turn.id} quiet>
+        <ChatTailPublisher turnId={turn.id} above={prevTurnId} />
+      </TurnArticle>
+    );
+  }
+  const userPrompt = crew.hidePrompt ? null : (
     <TurnUserPrompt
       threadId={threadId}
       turn={turn}
@@ -682,19 +624,21 @@ export const TurnView = React.memo(function TurnView({
     />
   );
   const fullTurn = (
-    <article
-      data-slot="turn-view"
-      data-turn-id={turn.id}
-      id={`turn-${turn.id}`}
-      className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}
-    >
+    <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}>
       {room && promptRow && <ChatRowGap prev={prevTail} next={promptRow} />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
-      <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>
+      {userPrompt && <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>}
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
+        <>
+          <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
+          {crew.offerTrace && (
+            <div className="pl-8">
+              <ChatTraceDialog turnId={turn.id} threadId={threadId} blocks={blocks} captainName={captainTitle} />
+            </div>
+          )}
+        </>
       ) : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
@@ -703,10 +647,10 @@ export const TurnView = React.memo(function TurnView({
           {turnFooterNode}
         </WorkstreamCaptainFrame>
       )}
-    </article>
+    </TurnArticle>
   );
-  // Crew traffic in the captain chat is one update line, not a whole turn (TON-349); an error
-  // while drawing the line shows the full turn instead (review v5 M15).
-  if (crew.decision.draw && room && !isActiveTurn) return <CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={segments} decision={crew.decision} isActiveTurn={isActiveTurn} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
+  // A crew message that needs a look (a failure, a question, a file) is one update line; an error
+  // while drawing it shows the full turn (review v5 M15).
+  if (crew.mode === "row" && room) return <CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} segments={allSegments} decision={crew.decision} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />;
   return fullTurn;
 });

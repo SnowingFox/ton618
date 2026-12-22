@@ -14,6 +14,7 @@ import {
   registerLocalSteer,
   createIndexedDbSnapshotCache,
   resetLocalSends,
+  useLoadEarlierTurns,
   useThreadStreamStore,
   type ChatBlock,
   type ThreadDetail,
@@ -86,13 +87,22 @@ function Transcript(): React.JSX.Element | null {
   };
   setHookMounted = setHookOn;
   const stream = useThreadStreamStore((s) => s.threads[THREAD]);
+  const history = useLoadEarlierTurns(THREAD);
   if (!hookMounted) return null;
   if (!mounted) return <SendHook />;
   return (
     <ChatRoomContext.Provider value={room}>
       <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
         <SendHook />
-        <TranscriptList threadId={THREAD} stream={stream} activeTurnId={stream?.activeTurnId ?? null} />
+        <TranscriptList
+          threadId={THREAD}
+          stream={stream}
+          activeTurnId={stream?.activeTurnId ?? null}
+          hasMoreTurns={history.hasMoreTurns}
+          loadingEarlier={history.loadingEarlier}
+          totalTurns={history.totalTurns}
+          onLoadEarlier={history.loadEarlier}
+        />
         <div data-testid="after-marker" style={{ height: 1 }} />
       </div>
     </ChatRoomContext.Provider>
@@ -118,6 +128,8 @@ declare global {
   interface Window {
     fixture: {
       hydrate: (turns: TurnRecord[], blocks: ChatBlock[], activeTurnId?: string) => void;
+      /** A long thread: its latest turns, with older ones left on the server (GET …/history). */
+      hydrateLatest: (turns: TurnRecord[], blocks: ChatBlock[], totalTurns: number) => void;
       addOptimistic: (turn: TurnRecord) => void;
       replaceOptimistic: (tempId: string, real: TurnRecord) => void;
       event: (event: Record<string, unknown>) => void;
@@ -148,6 +160,8 @@ declare global {
 }
 
 window.fixture = {
+  hydrateLatest: (turns, blocks, totalTurns) =>
+    store().hydrate(THREAD, { ...detail(turns, blocks), totalTurns, hasMoreTurns: true, oldestTurnIndex: turns[0]!.turnIndex } as ThreadDetail),
   hydrate: (turns, blocks, activeTurnId) => store().hydrate(THREAD, detail(turns, blocks, activeTurnId)),
   addOptimistic: (turn) => store().addOptimisticTurn(THREAD, turn),
   replaceOptimistic: (tempId, real) => store().replaceOptimisticTurn(THREAD, tempId, real),

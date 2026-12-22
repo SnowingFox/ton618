@@ -28,8 +28,8 @@ Choose a pixel avatar in the dialog or change it later in **Captain settings →
 
 A captain's thread works like any thread: send a message, and it answers and acts. Ask it for status, give it new work ("ship the billing page as three PRs"), or redirect it ("hold the migration until Monday").
 
-- When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. It does not repeat every update to you.
-- It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each wake shows as a quiet row above the turn it started: **Crew update from TH-…**, **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
+- When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. Crew messages stay in the crew threads. You see what the captain writes to you, plus a line when a crew thread fails, asks something or sends a file.
+- It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each of these shows as a quiet row above the turn it started: **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
 - When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the captain says exactly what it needs. Outcome and automation decisions come as cards in its chat.
 - Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
 

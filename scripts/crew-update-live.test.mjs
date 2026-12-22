@@ -4,7 +4,7 @@ import { buildAppCss, buildFixture, hasChromium, iso, mountChat, shell, turn } f
 
 // TON-349 review v2 M9 in a real browser (real TranscriptList/TurnView, the app's compiled CSS):
 // a crew-started captain turn streams through the normal live path while it runs (text visible
-// after the first deltas), and folds into the compact crew update line only once it has ended.
+// after the first deltas) and keeps only what the captain wrote once it has ended (TON-357).
 
 let browser;
 let script;
@@ -28,7 +28,7 @@ describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-34
     [1440, 900],
     [390, 844],
   ]) {
-    test(`${width}px: two deltas are visible while live; completion folds into the line + owner bubble`, async () => {
+    test(`${width}px: two deltas are visible while live; completion keeps just the owner bubble`, async () => {
       const page = await mountChat(browser, { script, css, width, height });
       try {
         const live = turn("cw", '[crew update]\n- TH-7 "Fix migrations" [completed] — Merged TON-342.', {
@@ -46,14 +46,12 @@ describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-34
         expect(await page.locator('[data-slot="crew-update-row"]').count()).toBe(0);
 
         await page.evaluate(() => window.fixture.event({ type: "turn_completed", turnId: "cw", completedAt: new Date().toISOString(), durationMs: 4000 }));
-        // Ended + qualifies: the compact line, with the owner text kept as a captain bubble.
-        await page.locator('[data-slot="crew-update-row"]').waitFor({ timeout: 4000 });
+        // Ended: the owner text stays a captain bubble, with no crew line above it (TON-357).
+        await page.waitForTimeout(400);
         const turnText = await page.locator('[data-transcript-turn="cw"]').innerText();
         expect(turnText).toContain("TON-342 merged; TON-345 is next.");
         expect(await page.locator('[data-transcript-turn="cw"] [data-slot="chat-answer"]').count()).toBe(1);
-        // The line fits the column (no horizontal overflow at either width).
-        const overflow = await page.locator('[data-slot="crew-update-row"]').evaluate((el) => el.scrollWidth - el.clientWidth);
-        expect(overflow).toBeLessThanOrEqual(1);
+        expect(await page.locator('[data-slot="crew-update-row"], [data-slot="inbound-message"]').count()).toBe(0);
       } finally {
         await page.close();
       }

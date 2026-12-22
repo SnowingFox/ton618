@@ -187,7 +187,7 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
       expect(count(html, THUMB)).toBe(1);
     });
 
-    test(`${layout}: M2 v2 a direct agent steer next to the owner's is the agent's row, never "mine"`, () => {
+    test(`${layout}: M2 v2 a direct agent steer next to the owner's is never "mine"`, () => {
       const agentSrc: MessageSource = { kind: "thread", threadId: "crew-77", threadCode: "TH-77", title: "Build checks" };
       const html = render(
         [
@@ -198,11 +198,11 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
       );
       const area = steerArea(html);
       expect(count(area, BUBBLE)).toBe(1);
-      expect(count(area, ROW)).toBe(1);
-      expect(area.indexOf("fix the sidebar")).toBeLessThan(area.indexOf(ROW));
-      // The agent's text lives in its row's hover card, not in an owner bubble.
-      expect(area.slice(area.indexOf(BUBBLE), area.indexOf(ROW))).not.toContain("Checking build output");
-      expect(area).toContain("TH-77");
+      // The agent's message is never "mine": a quiet row in a transcript, not in a chat at all (TON-357).
+      expect(count(area, ROW)).toBe(room ? 0 : 1);
+      expect(area).toContain("fix the sidebar");
+      expect(area).not.toContain("Checking build output");
+      if (!room) expect(area).toContain("TH-77");
       if (room) expect(count(area, 'data-mine="true"')).toBe(1);
     });
 
@@ -212,7 +212,7 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
       expectNeutralGroup(html, ["Track goal approved for OC-3"], 0);
     });
 
-    test(`${layout}: live owner steer + crew steer render as the owner's bubble with the image and a quiet row`, () => {
+    test(`${layout}: live owner steer + crew steer render as the owner's bubble with its image, the crew's at most as a quiet row`, () => {
       const html = render(
         [
           steer({ id: "steer-own", steerId: "own", seq: 2, text: HUMAN, steerText: HUMAN, fromPerson: true, attachments: [img("img37")] }),
@@ -221,9 +221,8 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
         room,
       );
       expect(count(html, BUBBLE)).toBe(1);
-      expect(count(html, ROW)).toBe(1);
+      expect(count(html, ROW)).toBe(room ? 0 : 1);
       expect(html).not.toContain(GROUP);
-      expect(html.indexOf(HUMAN)).toBeLessThan(html.indexOf(ROW));
       expect(count(html, THUMB)).toBe(1);
       expect(html).not.toContain("PR #294 is CONFLICTING.");
       if (room) expect(steerArea(html)).toContain('data-mine="true"');
@@ -238,7 +237,7 @@ describe("TON-332: sender comes from stored data, not from text shape", () => {
   }
 
   test("a pure crew steer still renders as the one-line Message from row", () => {
-    const html = render([steer({ id: "steer-crew", steerId: "crew", text: crew("TH-2783", "body"), source: thread("TH-2783") })], CAPTAIN_ROOM);
+    const html = render([steer({ id: "steer-crew", steerId: "crew", text: crew("TH-2783", "body"), source: thread("TH-2783") })], null);
     expect(count(html, ROW)).toBe(1);
     expect(html).toContain("Message from");
     expect(html).not.toContain(BUBBLE);
