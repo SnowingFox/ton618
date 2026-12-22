@@ -117,7 +117,11 @@ func TestSandboxGitSignsInThroughTheAgent(t *testing.T) {
 
 	// A sandbox from before has the value git can't run. The setup repairs it at the next start.
 	must(dir, `git config --system credential.helper "ton618-daemon credential"`)
-	if out, err := run(dir, "git ls-remote "+url, "PATH="+bin+":/usr/bin:/bin"); err == nil || len(asked) != 0 {
+	out, err := run(dir, "git ls-remote "+url, "PATH="+bin+":/usr/bin:/bin")
+	mu.Lock()
+	before := len(asked)
+	mu.Unlock()
+	if err == nil || before != 0 {
 		t.Fatalf("the old value works, so this test shows nothing: %s", out)
 	}
 	for range 2 {
