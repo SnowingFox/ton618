@@ -83,7 +83,7 @@ packages/views/thread/changes-pill.tsx 1
 packages/views/thread/cloud-footer.tsx 1
 packages/views/thread/plan-tray.tsx 2
 packages/views/thread/question-tray.tsx 1
-packages/views/threads/new-thread-palette.tsx 3
+packages/views/threads/new-thread-palette.tsx 2
 packages/views/threads/threads-page.tsx 7
 packages/views/updates/update-notification.tsx 6
 packages/views/workspace-panel/crew-popovers.tsx 2

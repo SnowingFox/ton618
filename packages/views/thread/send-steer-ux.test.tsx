@@ -152,7 +152,6 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
         chatRoomViewerId: "u-me",
         questionRouting: { answerAsOther: false, submitText: () => false },
         sendMessage: send.sendMessage,
-        restoreToComposer: send.restoreToComposer,
         enqueueLocalPending: send.enqueueLocalPending,
       });
       api = { handleSteer: steer.handleSteer, fundingOpen: send.fundingOpen };
@@ -258,7 +257,6 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
         chatRoomViewerId: "u-me",
         questionRouting: { answerAsOther: false, submitText: () => false },
         sendMessage: send.sendMessage,
-        restoreToComposer: send.restoreToComposer,
         enqueueLocalPending: send.enqueueLocalPending,
       });
       handleSteerFn = steer.handleSteer;
@@ -343,7 +341,6 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
         chatRoomViewerId: "u-me",
         questionRouting: { answerAsOther: false, submitText: () => false },
         sendMessage: () => undefined,
-        restoreToComposer: () => undefined,
         enqueueLocalPending: () => undefined,
       });
       handleSendNow = steer.handleSendNowQueued;

@@ -1,4 +1,5 @@
 import type {
+  EffortLevel,
   FavoriteModelSlot,
   HarnessId,
   ModelCatalogEntry,
@@ -210,4 +211,12 @@ export function findModelEntry(
     models.find((m) => m.key === modelKey && m.routeId === routeId) ??
     models.find((m) => m.key === modelKey)
   );
+}
+
+export function clampEffort(
+  efforts: readonly EffortLevel[],
+  effort: EffortLevel,
+): EffortLevel {
+  if (efforts.length === 0 || efforts.includes(effort)) return effort;
+  return efforts[Math.min(efforts.length - 1, 2)] ?? efforts[0] ?? effort;
 }

@@ -135,6 +135,7 @@ describe("rewind puts the prompt back (TON-128)", () => {
     );
     // Without the marker the text is just text.
     assert.equal(rewoundDraftText({ userMessage: "New outcome: cut CI time" }), "New outcome: cut CI time");
+    assert.equal(rewoundDraftText({ userMessage: "    if a:\n        b()", planMode: true }), "/plan\n    if a:\n        b()");
   });
 
   it("forgets queued steers sent into the removed turns (TON-129)", () => {

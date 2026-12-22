@@ -7,8 +7,9 @@ export function createMemoryStorage(): StorageAdapter {
     getItem(key: string): string | null {
       return store.get(key) ?? null;
     },
-    setItem(key: string, value: string): void {
+    setItem(key: string, value: string): boolean {
       store.set(key, value);
+      return true;
     },
     removeItem(key: string): void {
       store.delete(key);
@@ -56,16 +57,15 @@ export function createBrowserStorage(prefix = ""): StorageAdapter {
       return fallback.get(k) ?? null;
     },
 
-    setItem(key: string, value: string): void {
+    setItem(key: string, value: string): boolean {
       const k = prefixed(key);
       fallback.set(k, value);
-      const ls = getLocalStorage();
-      if (ls) {
-        try {
-          ls.setItem(k, value);
-        } catch {
-          // Ignore quota/security errors; in-memory fallback already updated.
-        }
+      try {
+        const ls = getLocalStorage();
+        ls?.setItem(k, value);
+        return ls !== null;
+      } catch {
+        return false; // quota or security error; this tab still has it in memory
       }
     },
 

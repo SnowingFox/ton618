@@ -110,7 +110,7 @@ export interface WorkspacePanelProps {
   onNavigateThread?: (threadId: string) => void;
   onOpenEditBotDialog?: () => void;
   /** Open a new side thread of this thread (TON-163), optionally with its first message. */
-  onNewSideThread?: (question?: string) => void;
+  onNewSideThread?: (question?: string, composerId?: string) => void;
   /** Bring the main thread's conversation into view (the side thread's parent link). */
   onFocusMainThread?: () => void;
   /** Optional override for the Changes tab content. */
@@ -592,7 +592,7 @@ export function WorkspacePanel({
                 sideThreadId={activeSideId}
                 parent={thread}
                 onOpenParent={onFocusMainThread}
-                onNewSideThread={onNewSideThread ? (q) => onNewSideThread(q) : undefined}
+                onNewSideThread={onNewSideThread}
               />
             </ErrorBoundary>
           )}

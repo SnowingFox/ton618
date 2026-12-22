@@ -15,10 +15,7 @@ import {
   type PermissionMode,
   type PlanBlock,
 } from "@ton618/core";
-import {
-  hasLeadingPlanToken,
-  stripLeadingPlanToken,
-} from "../composer/composer-logic";
+import { exitPlanDraft } from "../composer/use-pasted-draft";
 import { Pressable,
   Button,
   CollapsibleStep,
@@ -120,12 +117,7 @@ export function PlanTray({
     const composer = useComposerStore.getState();
     composer.setPlanMode(false);
     composer.setPermissionMode(overrideMode);
-    const currentDraft = composer.draftsByThread[threadId] ?? "";
-    if (hasLeadingPlanToken(currentDraft)) {
-      const stripped = stripLeadingPlanToken(currentDraft);
-      if (stripped.trim()) composer.setDraft(threadId, stripped);
-      else composer.clearDraft(threadId);
-    }
+    exitPlanDraft(threadId);
     if (onPlanApproved) {
       onPlanApproved(overrideMode);
     } else {

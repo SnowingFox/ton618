@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Copy, FileCode2, History, ImagePlus, Pencil, X } from "lucide-react";
 import {
+  trimBlankLines,
   useComposerStore,
   useEditTurn,
   useRewindTurn,
@@ -230,7 +231,7 @@ export function TurnUserPrompt({
     // Read at submit time: subscribing re-rendered every mounted turn on each composer change.
     const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } =
       useComposerStore.getState();
-    const trimmed = editDraft.trim();
+    const trimmed = trimBlankLines(editDraft);
     const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
     // Reuse already-stored images/files by ID (and blobId for uploads) without re-sending their

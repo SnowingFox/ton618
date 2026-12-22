@@ -46,7 +46,8 @@ import { useMentionEntities } from "./use-mention-entities";
 
 export interface UseComposerMenusParams {
   value: string;
-  onChange: (next: string) => void;
+  /** `caret`: nothing behind it was changed. */
+  onChange: (next: string, caret?: number) => void;
   caretPos: number;
   setCaretPos: (pos: number) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -334,7 +335,7 @@ export function useComposerMenus({
   /** Leave plan mode from the toolbar icon: drop the leading `/plan` and the mode. */
   const exitPlanMode = () => {
     const next = stripLeadingPlanToken(value);
-    if (next !== value) onChange(next);
+    if (next !== value) onChange(next, 0);
     prevPlanModeRef.current = false;
     if (planMode) onPlanModeChange(false);
     focusInputAt(0);

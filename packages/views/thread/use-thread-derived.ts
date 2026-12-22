@@ -24,6 +24,7 @@ import {
   hasLeadingPlanToken,
   stripLeadingPlanToken,
 } from "../composer/composer-logic";
+import { exitPlanDraft } from "../composer/use-pasted-draft";
 import {
   extractPullRequestRefsFromBlocks,
   resolvePullRequestRefs,
@@ -220,12 +221,7 @@ export function useThreadDerived({
   const exitThreadPlanMode = React.useCallback((targetThreadId: string) => {
     const composer = useComposerStore.getState();
     composer.setPlanMode(false);
-    const currentDraft = composer.draftsByThread[targetThreadId] ?? "";
-    if (hasLeadingPlanToken(currentDraft)) {
-      const stripped = stripLeadingPlanToken(currentDraft);
-      if (stripped.trim()) composer.setDraft(targetThreadId, stripped);
-      else composer.clearDraft(targetThreadId);
-    }
+    exitPlanDraft(targetThreadId);
   }, []);
 
   // Sync composer state whenever switching to a different thread (useLayoutEffect
