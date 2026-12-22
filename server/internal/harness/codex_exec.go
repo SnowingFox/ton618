@@ -23,7 +23,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	} else {
 		args = append(args, "--json")
 	}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	normPerm := NormalizePermissionMode(req.PermissionMode)
 	if req.Mode == "plan" || req.ReadOnly {
 		args = append(args, "--sandbox", "read-only")
@@ -69,10 +69,10 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
 	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		cancelCtx()

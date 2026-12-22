@@ -111,6 +111,25 @@ describe("TurnView with the setup line (TON-88)", () => {
     expect(html).toContain("permission denied");
   });
 
+  test("a computer without the server's ton CLI says why above the work, not inside it (TON-370)", () => {
+    const call = { id: "c1", threadId: "th1", turnId: "turn_1", kind: "tool_call", status: "completed", createdAt: at(19_000) };
+    const blocks = [
+      { ...call, callId: "runtime-cli-turn_1", toolName: "ton618_runtime_cli", input: { reason: "no space left on MacBook", ownCli: true } },
+      { ...call, id: "c2", callId: "c2", toolName: "Bash", category: "shell", input: { command: "ls" } },
+      { id: "x1", threadId: "th1", turnId: "turn_1", kind: "text", content: "All done", createdAt: at(18_500) },
+    ] as unknown as ChatBlock[];
+    const html = render(
+      <TurnView threadId="th1" turn={makeTurn({ status: "completed", completedAt: at(18_000) })} blocks={blocks} />,
+    );
+    const noteAt = html.indexOf('data-slot="setup-error-line"');
+    expect(noteAt).toBeGreaterThan(html.indexOf(MESSAGE));
+    expect(html.indexOf("All done")).toBeGreaterThan(noteAt);
+    expect(html.match(/data-slot="setup-error-line"/g)?.length).toBe(1);
+    expect(html).toContain("no space left on MacBook. The agent uses the one installed there, if any");
+    expect(html).toContain('data-slot="setup-error-reason"'); // whole, never cut off
+    expect(html).not.toContain("ton618_runtime_cli");
+  });
+
   test("an earlier failed turn keeps the same line without a fix", () => {
     const html = render(
       <TurnView

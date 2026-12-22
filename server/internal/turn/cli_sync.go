@@ -93,15 +93,15 @@ func regularFile(p string) bool {
 // path, size and sha256, or why there is none (no `ton` in sandboxes until there is one).
 func DescribeCLIBundle(path string) string {
 	if strings.TrimSpace(path) == "" {
-		return fmt.Sprintf("ton CLI bundle: none (no %s, no %s beside the binary, no source checkout); cloud sandboxes and machines get no `ton` unless their image has one", CLIBundleEnv, PackagedCLIBundleRel)
+		return fmt.Sprintf("ton CLI bundle: none (no %s, no %s beside the binary, no source checkout); cloud sandboxes and machines get no `ton` unless their image has one, and agents on other computers use the `ton` installed there", CLIBundleEnv, PackagedCLIBundleRel)
 	}
 	var src cliBundleSource
 	src.setPath(path)
 	b, ok := src.current()
 	if !ok {
-		return fmt.Sprintf("ton CLI bundle: %s is not built yet (make build-cli); cloud sandboxes and machines get no `ton` until it is", path)
+		return fmt.Sprintf("ton CLI bundle: %s is not built yet (make build-cli); agents get no current `ton` until it is", path)
 	}
-	return fmt.Sprintf("ton CLI bundle: %s (%d bytes, sha256 %s); synced to cloud sandboxes and machines at turn start", path, len(b.data), shortSHA(b.sha))
+	return fmt.Sprintf("ton CLI bundle: %s (%d bytes, sha256 %s); given to agents on every runtime at turn start", path, len(b.data), shortSHA(b.sha))
 }
 
 // SetCLIBundlePath sets the `ton` CLI bundle synced to cloud machines at turn start ("" disables
@@ -121,6 +121,7 @@ type cliBundle struct {
 // when the file changed, so a `make build-cli` reaches machines without a server restart.
 type cliBundleSource struct {
 	mu      sync.Mutex
+	sought  bool // the server looked for a bundle at boot (SetCLIBundlePath)
 	path    string
 	modTime time.Time
 	size    int64
@@ -130,8 +131,15 @@ type cliBundleSource struct {
 func (s *cliBundleSource) setPath(p string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.path = p
+	s.path, s.sought = p, true
 	s.modTime, s.size, s.bundle = time.Time{}, 0, cliBundle{}
+}
+
+// wasSought is false for a coordinator nobody gave a bundle path.
+func (s *cliBundleSource) wasSought() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sought
 }
 
 // current returns the bundle to sync. While the file is missing or unreadable (a rebuild
@@ -186,6 +194,7 @@ func (k *keyedLocks) lock(key string) func() {
 // leave PATH alone (no synced CLI on the machine).
 type machineCLIPath struct {
 	home, path string
+	bin        string // the folder to put first ("" = $HOME/.ton618/bin); set on personal computers
 }
 
 // apply puts $HOME/.ton618/bin first on env's PATH (an explicit PATH in env, else the
@@ -197,6 +206,10 @@ func (p machineCLIPath) apply(env map[string]string) {
 	base := strings.TrimSpace(env["PATH"])
 	if base == "" {
 		base = p.path
+	}
+	if p.bin != "" {
+		env["PATH"] = joinPaths(p.bin, base)
+		return
 	}
 	if v := machineAgentPath(p.home, base); v != "" {
 		env["PATH"] = v

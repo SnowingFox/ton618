@@ -424,4 +424,16 @@ describe("TON-349 review v3", () => {
     expect(html).toContain('data-label="needs_captain"');
     expect(html).not.toContain('data-label="answered"');
   });
+
+  test("TON-370: a crew question keeps the note about the ton CLI, which is said only once", () => {
+    const note = {
+      ...bash("unused"), callId: "runtime-cli", toolName: "ton618_runtime_cli", toolKind: "runtime_cli", display: "hidden", category: "other",
+      input: { reason: "no space left on MacBook", ownCli: true },
+    } as ToolCallBlock;
+    for (const room of [null, ROOM]) {
+      const html = render(CREW_TURN, [note, bash("ls"), text("[no-reply]")], room);
+      expect(html.split("no space left on MacBook. The agent uses").length).toBe(3); // the line and its tooltip
+    }
+    expect(render(CREW_TURN, [bash("ls"), text("[no-reply]")], ROOM)).toContain(ROW);
+  });
 });

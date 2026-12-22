@@ -64,16 +64,16 @@ func completeOnceClaude(ctx context.Context, execTarget target.ExecutionTarget, 
 
 func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
 	args := []string{"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"}
-	args = append(args, codexRouteProviderArgs(req)...)
+	args = append(args, codexConfigArgs(req)...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
 	args = append(args, "-")
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 		Stdin:   []byte(prompt),
 		Timeout: timeout,
 	})

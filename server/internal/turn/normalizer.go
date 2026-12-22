@@ -103,8 +103,8 @@ func (n *Normalizer) HasVisibleOutput() bool {
 	n.blocks.Each(func(blk *protocol.ChatBlock) bool {
 		switch blk.Kind {
 		case protocol.BlockKindToolCall:
-			// The carry-over status line is ton618's, not the harness's output (TON-141).
-			visible = blk.ToolName != protocol.CarryoverToolName
+			// Status lines are ton618's, not the harness's output (TON-141, TON-370).
+			visible = blk.ToolName != protocol.CarryoverToolName && blk.ToolName != protocol.RuntimeCLIToolName
 		case protocol.BlockKindText, protocol.BlockKindThinking,
 			protocol.BlockKindTask, protocol.BlockKindPlan:
 			visible = true

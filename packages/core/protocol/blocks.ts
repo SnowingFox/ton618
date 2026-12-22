@@ -41,6 +41,8 @@ export type ToolKind =
   | "compaction"
   /** ton618 carried the conversation into a new native session, or moved the session file (TON-141). */
   | "carryover"
+  /** Why the agent has no current `ton` CLI on someone's computer (TON-370); hidden, one line above the turn's work. */
+  | "runtime_cli"
   | "image_view"
   | "schedule"
   /** A decision card ton618 adds to a captain's turn (outcome / automation request). */

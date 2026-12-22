@@ -52,8 +52,9 @@ type Coordinator struct {
 	peers                 PeerProxy
 	tonProbe              tonCLIProbe
 	gitCredProbe          gitCredentialProbe      // TON-348: the runtime's ton can serve as the git helper
-	cliBundle             cliBundleSource         // `ton` CLI synced to cloud machines (SetCLIBundlePath)
+	cliBundle             cliBundleSource         // the server's `ton` CLI for agents (SetCLIBundlePath)
 	cliSync               cliSyncer               // per machine: which CLI bundle is installed
+	runtimeCLI            runtimeCLIs             // TON-370: `ton` for agents on personal computers
 	checkouts             projectCheckouts        // per foreign target: where a project's repo is checked out
 	cloneTokens           CloneTokenSource        // GitHub App tokens for device/machine clones (optional)
 	projectCloneTokens    ProjectCloneTokenSource // project-aware clone tokens (GitHub App + GitLab/self-hosted creator tokens)
