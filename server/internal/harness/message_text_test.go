@@ -18,6 +18,11 @@ func TestPromptWithFileKeepsFirstLineIndentation(t *testing.T) {
 		{"indented first line", indentedSnippet, indentedSnippet + "\n\n@main.go"},
 		{"blank lines around it", "\n  \r\n" + indentedSnippet + "\n \n", indentedSnippet + "\n\n@main.go"},
 		{"a space before a command", " /compact", "/compact\n\n@main.go"},
+		{"an indented // comment", "    // note\n    x()", "    // note\n    x()\n\n@main.go"},
+		{"an indented /* comment", "\n    /* note */\n    x()", "    /* note */\n    x()\n\n@main.go"},
+		{"an indented path", "    /usr/bin/env\n    x", "    /usr/bin/env\n    x\n\n@main.go"},
+		{"an indented lone slash", "    / x", "    / x\n\n@main.go"},
+		{"a space before a plugin command", " /docs:write-page now", "/docs:write-page now\n\n@main.go"},
 		{"only whitespace", " \n\t\n ", "@main.go"},
 	} {
 		if got := harness.FormatPromptWithFileAttachments(tc.text, file); got != tc.want {

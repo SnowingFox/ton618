@@ -403,7 +403,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	}
 	replyPrefix := ""
 	promptText := text
-	if !strings.HasPrefix(text, "/") {
+	if !harness.IsSlashCommand(text) {
 		replyPrefix = formatReplyPromptPrefix(replyTo)
 		if replyPrefix != "" {
 			promptText = replyPrefix + text

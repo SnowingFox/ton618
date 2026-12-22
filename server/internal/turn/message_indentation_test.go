@@ -29,6 +29,11 @@ func TestQueuedSteersKeepFirstLineIndentation(t *testing.T) {
 	if len(pending) != 3 || pending[0].text != snippet || pending[2].text != "/compact" {
 		t.Fatalf("queued = %+v", pending)
 	}
+	comment := StartTurnInput{Message: "start"}
+	foldPending(context.Background(), nil, "t1", &comment, []pendingSend{{text: "    // note", replyTo: reply}})
+	if want := "start\n\n[Replying to Ada: hi]\n    // note"; comment.Message != want {
+		t.Fatalf("folded comment = %q, want %q", comment.Message, want)
+	}
 	in := StartTurnInput{Message: "start"}
 	// Folding drops the blank lines around a message by itself.
 	pending[0].text = "\n" + snippet + "\n"

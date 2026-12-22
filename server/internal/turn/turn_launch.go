@@ -170,7 +170,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	}
 	res.addCleanup(cleanupAttachments)
 
-	isSlashCmd := strings.HasPrefix(strings.TrimSpace(input.Message), "/")
+	isSlashCmd := harness.IsSlashCommand(input.Message)
 	prompt := input.Message
 	if !isSlashCmd {
 		if replyPrefix := formatReplyPromptPrefix(input.ReplyTo); replyPrefix != "" {

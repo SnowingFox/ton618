@@ -97,7 +97,7 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 	for _, p := range pending {
 		text := harness.MessageText(p.text)
 		promptChunk := text
-		if replyPrefix := formatReplyPromptPrefix(p.replyTo); replyPrefix != "" && !strings.HasPrefix(text, "/") {
+		if replyPrefix := formatReplyPromptPrefix(p.replyTo); replyPrefix != "" && !harness.IsSlashCommand(text) {
 			promptChunk = replyPrefix + text
 		}
 		if promptChunk != "" {
