@@ -184,11 +184,9 @@ test("a nudge about idle flows has no row; what the captain has to say shows as 
   shows(chat(opened(flow, [text("Looking."), tool(), text("FL-1 waits for you.")])), "FL-1 waits for you.");
 });
 
-// The captain list previews the newest of these messages; the server's query runs on the same cases
-// (repo_captain_previews_test.go).
-describe("the last message on screen, by the cases shared with the server", () => {
+describe("the last message on screen, case by case", () => {
   type Case = { name: string; source: MessageSource | null; status?: TurnRecord["status"]; last: string; blocks: Array<["text" | "mark", string] | ["tool", string?] | ["thinking"] | ["steer", MessageSource | null]> };
-  const cases = JSON.parse(readFileSync(join(import.meta.dir, "../../../server/internal/db/testdata/captain_chat_cases.json"), "utf8")) as Case[];
+  const cases = JSON.parse(readFileSync(join(import.meta.dir, "fixtures/captain-chat-cases.json"), "utf8")) as Case[];
   test.each(cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
     const blocks = c.blocks.map((b): ChatBlock => {
       if (b[0] === "text") return text(b[1]);
