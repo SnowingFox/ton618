@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -56,6 +57,11 @@ func TestManagedOfficialGatewayMasksInternalErrors(t *testing.T) {
 			name:    "401 invalid token with subtype success",
 			rawCode: "success",
 			rawMsg:  "Failed to authenticate. API Error: 401 unauthorized: invalid or unknown token",
+		},
+		{
+			name:    "a call after the turn's token ended",
+			rawCode: "gateway_auth_error",
+			rawMsg:  "Failed to authenticate. API Error: 401 " + auth.TurnEndedMessage,
 		},
 		{
 			name:    "gateway_auth_error 401",

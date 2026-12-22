@@ -90,6 +90,8 @@ export type TonCommandRuntime = {
    * for that server, or the local secret on this computer). Used to explain a 401.
    */
   hasCredential?: (options?: GlobalCliOptions) => boolean;
+  /** The token calls are sent with, if any. Only to tell what kind it is; never print it. */
+  resolveToken?: (options?: GlobalCliOptions) => string | undefined;
   cwd: string;
   env: Record<string, string | undefined>;
   stdout: (chunk: string) => void;
@@ -362,6 +364,7 @@ export const createTonCommandRuntime = (
 
   return {
     hasCredential: (options?: GlobalCliOptions) => Boolean(resolveToken(options)),
+    resolveToken,
     cwd,
     env,
     stdout: overrides.stdout ?? ((chunk: string) => {
