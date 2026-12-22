@@ -76,7 +76,7 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 				}
 				if m.RouteKind == protocol.RouteKindMagpie {
 					meta.BaseURL = magpieBaseURL
-					return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: meta}
+					return turn.RouteInfo{RouteKind: protocol.RouteKindMagpie, Meta: meta, MagpieNodeID: disc.NodeID}
 				}
 				if m.RouteKind == protocol.RouteKindOfficial {
 					meta.BaseURL = s.officialGatewayBaseURL()
@@ -105,7 +105,8 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 
 		if routeID == "magpie" && !disabled["magpie"] && magpieBaseURL != "" {
 			return turn.RouteInfo{
-				RouteKind: protocol.RouteKindMagpie,
+				RouteKind:    protocol.RouteKindMagpie,
+				MagpieNodeID: disc.NodeID,
 				Meta: harness.RouteMeta{
 					RouteID:         "magpie",
 					BaseURL:         magpieBaseURL,

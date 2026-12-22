@@ -76,6 +76,18 @@ func TestClassifyRouteFailure(t *testing.T) {
 	}
 }
 
+// TON-378: the computer Magpie runs on drops during the turn.
+func TestClassifyMagpieComputerOffline(t *testing.T) {
+	res := classifyTurnFailure(turnFailureInput{
+		Harness: protocol.HarnessClaudeCode, RouteKind: protocol.RouteKindMagpie, UsedPlatformRelay: true,
+		RouteMeta: harness.RouteMeta{RouteID: "magpie", ProviderModelID: "auto/claude-sonnet-5-5"}, Code: "llm_error",
+		Message: `API Error: 503 {"error":"daemon_offline","message":"Your Desktop Magpie relay is offline"}`,
+	})
+	if res.Code != ErrorCodeMagpieUnavailable || !strings.Contains(res.Message, "Check that the computer is online") || strings.Contains(res.Message, "daemon_offline") {
+		t.Fatalf("got %+v", res)
+	}
+}
+
 func TestClassifyTurnFailureRouteErrorsAreSanitizedAndActionable(t *testing.T) {
 	res := classifyTurnFailure(turnFailureInput{
 		Harness:   protocol.HarnessClaudeCode,

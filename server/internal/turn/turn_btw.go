@@ -82,6 +82,9 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	if answer == "" {
 		execTarget, _, turnReq := c.buildAuxTurnRequest(btwCtx, thread)
 		if execTarget == nil {
+			if turnReq.RouteKind == protocol.RouteKindMagpie {
+				return protocol.BtwAnswer{}, MagpieUnavailable(thread.ModelKey)
+			}
 			return protocol.BtwAnswer{}, errors.New("execution target unavailable")
 		}
 		// The side question runs the thread's model like a turn: never one its route can't serve.
@@ -218,6 +221,15 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	viaGateway := cloud || tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
 		(actingUserID != ownerUserID && ownerUserID != "" &&
 			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	magpieElsewhere := false
+	if !viaGateway {
+		var rerr *RouteError
+		if magpieElsewhere, rerr = c.placeMagpie(ctx, thread.WorkspaceID, actingUserID, tgtCfg, &routeInfo); rerr != nil {
+			// No target: a call without an address would run on the harness's own login.
+			return nil, "", harness.TurnRequest{RouteKind: routeInfo.RouteKind}
+		}
+		viaGateway = magpieElsewhere
+	}
 	if viaGateway && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		// Brain/hands: provider keys never enter a cloud sandbox, machine, or another member's
 		// computer, for out-of-band work either. Proxy through the gateway with a short-lived token.
@@ -232,6 +244,10 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		}
 		if tok == "" {
 			return nil, "", harness.TurnRequest{}
+		}
+		if magpieElsewhere {
+			// On a device the token ends with this one call.
+			context.AfterFunc(ctx, func() { tokens.RevokeTurnToken(context.WithoutCancel(ctx), tok) })
 		}
 		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 		if cloud {

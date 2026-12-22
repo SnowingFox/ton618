@@ -286,6 +286,7 @@ func main() {
 	coordinator.SetStrictNodeTenancy(cfg.AuthMode == "jwt")
 	coordinator.SetPeerProxy(peerHub)
 	coordinator.SetGatewayRelay(gatewayRelay.RelayURLForTarget)
+	coordinator.SetMagpieLocator(gatewayRelay.MagpieFor)
 	coordinator.SetTurnTokenIssuer(authSvc) // W4
 	coordinator.SetSubscriptionCredentials(subscriptionSvc)
 	// W11: machines reach the server through the machine listener (TON618_MACHINE_ADDR) or

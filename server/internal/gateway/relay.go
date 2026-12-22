@@ -416,6 +416,39 @@ func (r *Relay) MagpieOnNode(ctx context.Context, nodeID string) bool {
 	return reachable
 }
 
+// MagpieFor tells a turn of userID on device nodeID how it reaches Magpie (turn.MagpieLocator,
+// TON-378). The device and the Magpie must belong to the same person: on another member's device
+// a turn gets neither that member's Magpie nor its own through the server.
+func (r *Relay) MagpieFor(ctx context.Context, workspaceID, userID, nodeID string) (localURL string, viaServer bool) {
+	if r == nil || r.nodeHub == nil {
+		return "", false
+	}
+	if r.magpieURLOverride != "" {
+		// TON618_MAGPIE_URL: the operator's address, the same for every computer.
+		return strings.TrimSuffix(r.magpieURLOverride, "/v1"), false
+	}
+	owns := r.ownsNode(workspaceID, userID, nodeID)
+	if !owns && !r.localMode {
+		return "", false
+	}
+	if rt, ok := r.nodeHub.GetNode(nodeID); ok && rt != nil {
+		if magpieURL, reachable := r.probeNodeMagpie(ctx, nodeID, rt, false); reachable {
+			return strings.TrimSuffix(strings.TrimRight(magpieURL, "/"), "/v1"), false
+		}
+	}
+	return "", owns && r.StatusFor(ctx, workspaceID, userID).MagpieReachable
+}
+
+// ownsNode reports whether nodeID is registered to exactly this person in this workspace.
+func (r *Relay) ownsNode(workspaceID, userID, nodeID string) bool {
+	workspaceID, userID, nodeID = strings.TrimSpace(workspaceID), strings.TrimSpace(userID), strings.TrimSpace(nodeID)
+	if workspaceID == "" || userID == "" || nodeID == "" || r.nodeOwners == nil {
+		return false
+	}
+	owner, ok := r.nodeOwners(nodeID)
+	return ok && strings.TrimSpace(owner.WorkspaceID) == workspaceID && strings.TrimSpace(owner.OwnerUserID) == userID
+}
+
 func (r *Relay) probeNodeMagpie(ctx context.Context, nodeID string, rt node.NodeRuntime, force bool) (string, bool) {
 	if !force {
 		r.mu.RLock()
