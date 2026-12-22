@@ -132,6 +132,24 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	return ans, nil
 }
 
+// LacksMagpie reports whether req is on a Magpie route no Magpie serves. A model call with it
+// would run on the harness's own login.
+func LacksMagpie(req harness.TurnRequest) bool {
+	return req.RouteKind == protocol.RouteKindMagpie && strings.TrimSpace(req.RouteMeta.BaseURL) == ""
+}
+
+// completeOutOfTurn answers prompt once on the thread's own harness, model and machine.
+func (c *Coordinator) completeOutOfTurn(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
+	execTarget, _, req := c.buildAuxTurnRequest(ctx, th)
+	if execTarget == nil {
+		return "", errors.New("execution target unavailable")
+	}
+	if LacksMagpie(req) {
+		return "", MagpieUnavailable(th.ModelKey)
+	}
+	return harness.CompleteOnce(ctx, th.Harness, execTarget, req, prompt, carryoverSummaryTimeout)
+}
+
 // BuildAuxTurnRequest resolves execution target, effective CWD, and route metadata for out-of-band
 // thread operations (context probe, /btw, rewind, auto-titling).
 func (c *Coordinator) BuildAuxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest) {
@@ -218,6 +236,16 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 	viaGateway := cloud || tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
 		(actingUserID != ownerUserID && ownerUserID != "" &&
 			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	magpieElsewhere := false
+	if !viaGateway {
+		var rerr *RouteError
+		if magpieElsewhere, rerr = c.placeMagpie(ctx, thread.WorkspaceID, actingUserID, tgtCfg, &routeInfo); rerr != nil {
+			// Rewind needs the device but no model, so the target stays. Callers that do call a
+			// model check LacksMagpie or RouteCoherence first.
+			routeInfo.Meta.BaseURL = ""
+		}
+		viaGateway = magpieElsewhere
+	}
 	if viaGateway && routeInfo.RouteKind != protocol.RouteKindSubscription {
 		// Brain/hands: provider keys never enter a cloud sandbox, machine, or another member's
 		// computer, for out-of-band work either. Proxy through the gateway with a short-lived token.
@@ -230,8 +258,12 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 		} else if tokens != nil {
 			tok, _ = tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, "", routeInfo.Meta.RouteID, string(routeInfo.RouteKind), 15*time.Minute)
 		}
-		if tok == "" {
+		if tok == "" && !magpieElsewhere {
 			return nil, "", harness.TurnRequest{}
+		}
+		if tok != "" && magpieElsewhere {
+			// On a device the token ends with this one call.
+			context.AfterFunc(ctx, func() { tokens.RevokeTurnToken(context.WithoutCancel(ctx), tok) })
 		}
 		base := ResolveWorkspaceAPIURL(c.serverAPIURLSnapshot(), tgtCfg.Kind)
 		if cloud {
@@ -244,6 +276,9 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 			}
 		}
 		routeInfo.Meta.BaseURL = MachineGatewayURL(base, routeInfo.RouteKind, routeInfo.Meta.RouteID)
+		if tok == "" {
+			routeInfo.Meta.BaseURL = "" // as above: no way to this Magpie
+		}
 		routeInfo.Meta.APIKey = tok
 		routeInfo.Meta.Headers = nil
 	}

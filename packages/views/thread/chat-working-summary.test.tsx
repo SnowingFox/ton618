@@ -3,7 +3,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ChatBlock, ToolCallBlock } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
-import { chatActivity, shouldShowChatWorking } from "./chat-working-model";
+import { chatActivity, msToNextTurnSecond, nextTurnElapsedMs, shouldShowChatWorking } from "./chat-working-model";
 import { ChatWorkingSummary } from "./chat-working-summary";
 import { ChatWorkingTrace } from "./chat-working-trace";
 
@@ -19,12 +19,18 @@ function text(seq: number, content: string): ChatBlock {
   return { kind: "text", id: `x${seq}`, seq, turnId: "t", content };
 }
 
+/** What is on screen: no tags, and no invisible slot sizers. */
+const visible = (html: string) =>
+  html
+    .replace(/<span aria-hidden="true" class="(?:invisible|ton-shimmer-sweep)[^>]*>[^<]*<\/span>/g, "")
+    .replace(/<[^>]+>/g, "");
+
 const render = (node: React.ReactNode) => renderToStaticMarkup(<TooltipProvider>{node}</TooltipProvider>);
 
 describe("chat working summary", () => {
   test("before tools, shimmers with a stable elapsed slot and no idle disclosure or dot grid", () => {
     const html = render(<ChatWorkingSummary threadId="th" blocks={[]} startedAtMs={Date.now() - 5000} />);
-    expect(html).toContain("Working");
+    expect(visible(html)).toBe("Thinking for 5s");
     expect(html).toContain("ton-shimmer-sweep");
     expect(html).toContain("duration-roll");
     expect(html).not.toContain("dot-grid-loader");
@@ -48,6 +54,41 @@ describe("chat working summary", () => {
     expect(chatActivity([tool(1, "shell", "running")]).summary).toBe("Running 1 command");
     expect(chatActivity([tool(1, "shell")]).summary).toBe("Ran 1 command");
     expect(chatActivity([tool(1, "shell", "error")]).activities[0]?.label).toContain("failed");
+  });
+});
+
+describe("how long the turn has run (TON-375)", () => {
+  const start = Date.parse("2026-12-22T10:00:00Z");
+  const words = (blocks: ChatBlock[], ago: number) =>
+    visible(render(<ChatWorkingSummary threadId="th" blocks={blocks} startedAtMs={Date.now() - ago} />));
+
+  test("thinking alone is still Thinking; the first step makes it Working, on the same clock", () => {
+    const thought: ChatBlock = { kind: "thinking", id: "th", seq: 0, turnId: "t", content: "private", streaming: true };
+    expect(words([thought], 8_200)).toBe("Thinking for 8s");
+    expect(words([thought, tool(1, "read"), ...[2, 3, 4, 5].map((n) => tool(n, "shell"))], 72_200))
+      .toBe("Working for 1m 12s·Explored 1 file, ran 4 commands");
+    expect(words([tool(1, "shell", "running")], 72_200)).toBe("Working for 1m 12s·Running 1 command");
+  });
+  test("the clock counts whole seconds from the turn's start and never runs backwards", () => {
+    expect(nextTurnElapsedMs(0, start, start + 9_999)).toBe(9_000);
+    expect(nextTurnElapsedMs(9_000, start, start + 10_000)).toBe(10_000);
+    // The server confirms the send with a later start; the system clock is set back.
+    expect(nextTurnElapsedMs(3_000, start + 1_500, start + 3_100)).toBe(3_000);
+    expect(nextTurnElapsedMs(9_000, start, start - 60_000)).toBe(9_000);
+    expect(nextTurnElapsedMs(0, start, start - 60_000)).toBe(0);
+    // After sleep it shows the real time at once.
+    expect(nextTurnElapsedMs(9_000, start, start + 3_600_500)).toBe(3_600_000);
+  });
+  test("the next tick lands on the turn's next second", () => {
+    expect(msToNextTurnSecond(start, start)).toBe(1_000);
+    expect(msToNextTurnSecond(start, start + 8_750)).toBe(250);
+    expect(msToNextTurnSecond(start, start - 400)).toBe(1_000);
+  });
+  test("screen readers get a silent timer, and the button's name holds still", () => {
+    const html = render(<ChatWorkingSummary threadId="th" blocks={[tool(1, "shell")]} startedAtMs={Date.now() - 72_200} />);
+    expect(html).toContain('role="timer" aria-label="1m 12s"');
+    expect(html).not.toContain("aria-live");
+    expect(html.match(/<button[^>]*>/)?.[0]).toContain('aria-label="Ran 1 command"');
   });
 });
 

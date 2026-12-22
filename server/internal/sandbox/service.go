@@ -173,6 +173,7 @@ type Service struct {
 	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
 	building       map[string]bool        // snapshot ids being built in this process
+	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
 	deletingSnaps  bool                   // background released-snapshot delete worker is active
 	deleteDirty    bool                   // another release arrived while the delete worker ran
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
@@ -314,9 +315,17 @@ func (s *Service) transition(ctx context.Context, r db.CloudSandboxRow, to proto
 	return out, nil
 }
 
-// forceTransition ignores the version (policy/reconciler decisions made on a fresh read).
+// anyVersion acts on a sandbox whatever changed since it was read.
+const anyVersion int64 = -1
+
+// forceTransition ignores the version (a person's action, or a decision made on a fresh read).
 func (s *Service) forceTransition(ctx context.Context, id string, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
-	out, err := s.db.TransitionCloudSandbox(ctx, id, -1, to, patch, ev)
+	return s.transitionAt(ctx, id, anyVersion, to, patch, ev)
+}
+
+// transitionAt moves a sandbox only when it is still at version (db.ErrCloudStateConflict otherwise).
+func (s *Service) transitionAt(ctx context.Context, id string, version int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
+	out, err := s.db.TransitionCloudSandbox(ctx, id, version, to, patch, ev)
 	if err != nil {
 		return out, err
 	}

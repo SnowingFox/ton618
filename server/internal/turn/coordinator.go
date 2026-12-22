@@ -41,6 +41,7 @@ type Coordinator struct {
 	workstreamPeople      WorkstreamPeopleProvider
 	relatedProvider       RelatedThreadsProvider
 	relayResolver         GatewayRelayURLResolver
+	magpieLocator         MagpieLocator // SetMagpieLocator (TON-378)
 	onTurnStarted         func(threadID, turnID string)
 	onTurnFinished        func(threadID string)
 	onTurnCompleted       func(thread protocol.Thread, turn protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource)
@@ -204,6 +205,13 @@ func (c *Coordinator) serverAPIURLSnapshot() string {
 	c.cfgMu.RLock()
 	defer c.cfgMu.RUnlock()
 	return c.serverAPIURL
+}
+
+// SetMagpieLocator wires how a turn on a paired device finds its user's Magpie (TON-378).
+func (c *Coordinator) SetMagpieLocator(fn MagpieLocator) {
+	c.cfgMu.Lock()
+	c.magpieLocator = fn
+	c.cfgMu.Unlock()
 }
 
 // SetGatewayRelay configures the Magpie relay URL resolver used when running Magpie models

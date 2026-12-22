@@ -1100,13 +1100,7 @@ func (c *Coordinator) summarizerFor(thread protocol.Thread) ContextSummarizer {
 	if fn != nil {
 		return fn
 	}
-	return func(ctx context.Context, th protocol.Thread, prompt string) (string, error) {
-		execTarget, _, req := c.buildAuxTurnRequest(ctx, th)
-		if execTarget == nil {
-			return "", fmt.Errorf("execution target unavailable")
-		}
-		return harness.CompleteOnce(ctx, th.Harness, execTarget, req, prompt, carryoverSummaryTimeout)
-	}
+	return c.completeOutOfTurn
 }
 
 // moveSessionHere moves the thread's last native session file from the machine it ran on to

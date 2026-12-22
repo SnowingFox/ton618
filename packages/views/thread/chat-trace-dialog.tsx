@@ -3,6 +3,7 @@ import { Activity, Clock3 } from "lucide-react";
 import { useAdminTrace, type ChatBlock } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, cn } from "@ton618/ui";
 import { formatDurationMs } from "../common/format";
+import { traceToolCount, useTraceSteps } from "./chat-trace-steps";
 import { TranscriptStepList } from "./transcript-steps";
 
 export interface ChatTraceDialogProps {
@@ -33,13 +34,10 @@ export function ChatTraceDialog({
   const controlled = open !== undefined;
   const isOpen = controlled ? open : internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
-  const toolBlocks = React.useMemo(
-    () => (blocks ?? []).filter((block) => block.kind === "tool_call"),
-    [blocks],
-  );
-  const trace = useAdminTrace(isOpen && toolBlocks.length === 0 ? turnId : null);
+  const steps = useTraceSteps(blocks);
+  const trace = useAdminTrace(isOpen && steps.length === 0 ? turnId : null);
   const spans = trace.data?.spans ?? [];
-  const visibleStepCount = stepCount ?? toolBlocks.length;
+  const visibleStepCount = stepCount ?? traceToolCount(steps);
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -75,11 +73,11 @@ export function ChatTraceDialog({
           </DialogDescription>
         </div>
         <div className="min-h-0 overflow-auto px-4 pb-4">
-          {toolBlocks.length > 0 ? (
+          {steps.length > 0 ? (
             <div className="py-1">
               <TranscriptStepList
                 threadId={threadId ?? ""}
-                blocks={toolBlocks}
+                blocks={steps}
                 turnActive={false}
               />
             </div>

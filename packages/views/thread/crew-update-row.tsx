@@ -17,17 +17,16 @@ import { useIsMobile } from "../composer/use-is-mobile";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
+import { traceToolCount, useTraceSteps } from "./chat-trace-steps";
 import { CrewReplyPreview, CrewReplyRow } from "./crew-reply-text";
 import {
   crewStatusWord,
-  isCrewReplyBlock,
   type CrewReplyEntry,
   type CrewRequestPair,
   type CrewUpdateItem,
   type CrewUpdateLabel,
 } from "./crew-update-model";
 import { useResolvedThreadRef } from "./inbound-message";
-import { presentToolCall } from "./tool-presentation";
 import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A crew thread chip: opens the crew beside the captain chat, or on its full page on a phone. */
@@ -100,11 +99,6 @@ function RequestBody({ item, captainId }: { item: CrewUpdateItem; captainId: str
   );
 }
 
-/** Steps the trace dialog can actually show (the hidden crew-reply records don't count, L1). */
-function displayableSteps(blocks: readonly ChatBlock[]): ChatBlock[] {
-  return blocks.filter((b) => b.kind === "tool_call" && !isCrewReplyBlock(b) && presentToolCall(b)?.kind !== "hidden");
-}
-
 export interface CrewUpdateRowProps {
   room: ChatRoom;
   turn: TurnRecord;
@@ -137,7 +131,7 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
   const extra = pairs.length - 1;
   const endIso = turn.completedAt ?? turn.startedAt;
   const time = formatChatTime(endIso);
-  const steps = React.useMemo(() => displayableSteps(blocks), [blocks]);
+  const steps = useTraceSteps(blocks);
   const status = first ? crewStatusWord(first.status) : "";
   const summary = pairs.length === 1 ? first?.summary : undefined;
   const bodyId = `crew-update-${turn.id}`;
@@ -204,7 +198,7 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
                 onClick={() => setTraceOpen(true)}
                 className="w-fit cursor-pointer text-micro text-muted-foreground-3 outline-none hover:text-foreground focus-visible:underline"
               >
-                View steps · {steps.length}
+                View steps · {traceToolCount(steps)}
               </Pressable>
             )}
           </div>
@@ -215,11 +209,10 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
           open
           onOpenChange={setTraceOpen}
           turnId={turn.id}
-          blocks={steps}
+          blocks={blocks}
           threadId={captainId}
           captainName={room.captain.name}
           timestamp={time}
-          stepCount={steps.length}
           durationMs={durationMs}
         />
       )}

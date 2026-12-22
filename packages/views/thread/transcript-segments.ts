@@ -86,14 +86,15 @@ export interface TurnSegment {
   durationMs?: number;
 }
 
-/** A text block this long, or one with an image, reads as a report rather than narration. */
+/** A text block this long, or one with an image or a drawn block, reads as a report rather than narration. */
 const REPORT_TEXT_MIN_CHARS = 280;
 
-const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\([^)]+\)/;
+/** An image, or a fenced block Markdown draws as one: a file list, a chart, a diagram. */
+const DELIVERABLE_RE = /!\[[^\]]*\]\([^)]+\)|^ {0,3}(?:`{3,}|~{3,})[ \t]*(?:files|tree|svg|chart|viz|mermaid)\b/im;
 
 function isReportText(block: TextBlock): boolean {
   const text = block.content.trim();
-  return text.length >= REPORT_TEXT_MIN_CHARS || MARKDOWN_IMAGE_RE.test(text);
+  return text.length >= REPORT_TEXT_MIN_CHARS || DELIVERABLE_RE.test(text);
 }
 
 /**
@@ -355,14 +356,14 @@ function buildSegmentChunks(
   });
 }
 
-/** Indexes of text blocks with a markdown image, other than the final answer (pure). */
+/** Indexes of text blocks with an image or a drawn block, other than the final answer (pure). */
 export function findImageTextIndexes(
   content: readonly ChatBlock[],
   finalIdx: number,
 ): number[] {
   const out: number[] = [];
   content.forEach((block, i) => {
-    if (i !== finalIdx && block.kind === "text" && MARKDOWN_IMAGE_RE.test(block.content)) {
+    if (i !== finalIdx && block.kind === "text" && DELIVERABLE_RE.test(block.content)) {
       out.push(i);
     }
   });

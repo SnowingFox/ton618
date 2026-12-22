@@ -332,7 +332,7 @@ func TestReclaimOrphansAndStuckRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(900 * time.Millisecond) // well past StuckAfter (DB and app clocks may differ slightly)
-	e.svc.Reconcile(ctx)
+	reconcileTwice(ctx, e.svc)
 	refs := map[string]bool{}
 	for _, r := range d.Refs() {
 		refs[r] = true

@@ -41,6 +41,7 @@ import {
 } from "../composer/composer-reply-banner";
 import { useChatRoom } from "../workstreams/chat-presentation";
 import { ChatTraceDialog } from "./chat-trace-dialog";
+import { useTraceSteps } from "./chat-trace-steps";
 
 const EMOJIS = ["👍", "❤️", "🎉", "👀", "✅", "😂"] as const;
 
@@ -100,7 +101,7 @@ export function ChatMessageActions({
   const [traceOpen, setTraceOpen] = React.useState(false);
   const [reactOpen, setReactOpen] = React.useState(false);
   const [menuOpen, setMenuOpen] = React.useState(false);
-  const canViewTrace = Boolean(blocks?.some((block) => block.kind === "tool_call"));
+  const canViewTrace = useTraceSteps(blocks).length > 0;
   const viewerId = room?.viewerId || me.data?.userId;
   const myEmojis = React.useMemo(() => {
     const out = new Set<string>();

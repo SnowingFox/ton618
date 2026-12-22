@@ -3,7 +3,8 @@ import { useDeliveredCrewReplyIds, type ChatBlock, type TurnRecord } from "@ton6
 import { ErrorBoundary, StreamingMarkdown } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn, type ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
-import { crewRequests, crewSteerLabels, decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
+import { crewRequests, crewSteerLabels, type CrewUpdateDecision } from "./crew-update-decision";
+import { crewTurnView, type CrewTurnView } from "./crew-update-visibility";
 import {
   captainOwnerText,
   collectCrewReplies,
@@ -17,32 +18,18 @@ import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
 
-/** The captain's last text in the turn, the part it wrote for the owner. */
-function lastCaptainText(segments: readonly TurnSegment[]): string {
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const seg = segments[i]!;
-    const text = seg.finalTextBlock?.content ?? seg.pureTextBlocks[seg.pureTextBlocks.length - 1]?.content;
-    if (text !== undefined) return captainOwnerText(text);
-  }
-  return "";
-}
-
-/** Earlier captain narration in the turn (everything but the last text), for the expanded line. */
-function narrationText(segments: readonly TurnSegment[], last: string): string {
-  const parts: string[] = [];
-  for (const seg of segments) {
-    for (const b of seg.pureTextBlocks) parts.push(b.content);
-    if (seg.finalTextBlock) parts.push(seg.finalTextBlock.content);
-  }
-  return parts
-    .map((p) => captainOwnerText(p))
-    .filter((p) => p && p !== last)
-    .join("\n\n");
+/** The captain's texts in the turn that `keep` picks, in order, without the silent ones. */
+function captainTexts(blocks: readonly ChatBlock[], keep: (block: ChatBlock) => boolean): Array<{ id: string; text: string }> {
+  return blocks.flatMap((b) => {
+    const text = b.kind === "text" && keep(b) ? captainOwnerText(b.content) : "";
+    return text ? [{ id: b.id, text }] : [];
+  });
 }
 
 /** The full turn, as on main: what any doubt (or error) about the crew line falls back to. */
 const FULL_TURN: CrewUpdateDecision = { draw: false, requests: [] };
 const NO_REPLIES: CrewReplyEntry[] = [];
+const NO_BLOCKS: readonly ChatBlock[] = [];
 
 /** Crew-line derivation never breaks a turn (review v5 M15): on any error the turn draws in full. */
 function orFullTurn<T>(derive: () => T, fallback: T): T {
@@ -55,9 +42,9 @@ function orFullTurn<T>(derive: () => T, fallback: T): T {
 }
 
 /**
- * How TurnView draws crew traffic in the captain chat (TON-349): whether the turn is one update
- * line (conservative, see crew-update-decision), and the Needs captain / Answered label of each
- * crew steer when the turn keeps its full view (L3). Any error here draws the full turn (M15).
+ * How TurnView treats the crew messages of a turn: left out, or one update line when they need a look
+ * (crew-update-visibility), and the Needs captain / Answered label of each crew steer still drawn in a
+ * full turn (L3). Any error here draws the whole turn (M15).
  */
 export function useCrewTurnView(args: {
   room: ChatRoom | null;
@@ -67,18 +54,21 @@ export function useCrewTurnView(args: {
   blocks: readonly ChatBlock[];
   chronological: boolean;
   hasSetupView: boolean;
-}): { decision: CrewUpdateDecision; steerLabels: ReturnType<typeof crewSteerLabels> | null } {
-  const { room, inbound, turn, segments, blocks, chronological, hasSetupView } = args;
-  const delivered = useDeliveredCrewReplies(room?.captain.id, blocks);
-  const decision = React.useMemo(
-    () => (delivered.failed ? FULL_TURN : orFullTurn(() => decideCrewUpdate({ roomPresent: Boolean(room), inbound, turn, segments, chronological, hasSetupView }), FULL_TURN)),
-    [delivered.failed, room, inbound, turn, segments, chronological, hasSetupView],
+  isActiveTurn: boolean;
+}): CrewTurnView & { steerLabels: ReturnType<typeof crewSteerLabels> | null } {
+  const { room, inbound, turn, segments, blocks, chronological, hasSetupView, isActiveTurn } = args;
+  const inChat = Boolean(room);
+  const view = React.useMemo(
+    () => orFullTurn<CrewTurnView>(() => crewTurnView({ inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn }), { mode: "full", hidePrompt: false, segments, decision: FULL_TURN }),
+    [inChat, inbound, turn, segments, chronological, hasSetupView, isActiveTurn],
   );
+  const labelled = inChat && view.mode === "full" && view.segments.some((seg) => seg.steerAfter?.source);
+  const delivered = useDeliveredCrewReplies(room?.captain.id, labelled ? blocks : NO_BLOCKS);
   const steerLabels = React.useMemo(
-    () => (room && !decision.draw && !delivered.failed ? orFullTurn(() => crewSteerLabels(crewRequests(inbound, turn, segments), delivered.replies), null) : null),
-    [room, decision.draw, delivered.failed, inbound, turn, segments, delivered.replies],
+    () => (labelled && !delivered.failed ? orFullTurn(() => crewSteerLabels(crewRequests(inbound, turn, segments), delivered.replies), null) : null),
+    [labelled, delivered.failed, inbound, turn, segments, delivered.replies],
   );
-  return { decision, steerLabels };
+  return { ...view, steerLabels };
 }
 
 /**
@@ -104,8 +94,9 @@ type CrewUpdateTurnProps = {
   room: ChatRoom;
   turn: TurnRecord;
   blocks: readonly ChatBlock[];
-  segments: readonly TurnSegment[];
   decision: CrewUpdateDecision;
+  /** The captain's texts the turn shows (`shownTexts`). */
+  shown: ReadonlySet<ChatBlock> | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
   onUrlClick: (url: string) => void;
@@ -113,7 +104,7 @@ type CrewUpdateTurnProps = {
 };
 
 /**
- * A crew-triggered captain turn in the captain chat (TON-349): one update line (crew, status,
+ * A crew message the captain chat keeps (TON-349, TON-357): one update line (crew, status,
  * Needs captain / Answered, a preview of the last reply, expand for every request and reply). When
  * the captain also wrote something for the owner, that text stays a normal captain bubble below.
  * An error while drawing the line shows `fullTurn` (the turn as on main) instead (review v5 M15).
@@ -130,8 +121,8 @@ function CrewUpdateLine({
   room,
   turn,
   blocks,
-  segments,
   decision,
+  shown,
   isActiveTurn,
   durationMs,
   onUrlClick,
@@ -144,8 +135,8 @@ function CrewUpdateLine({
   const extra = React.useMemo(() => unpairedReplies(pairs, allReplies), [pairs, allReplies]);
   const label = crewUpdateLabel(pairs);
   const working = isActiveTurn || turn.status === "running" || turn.status === "queued";
-  const ownerText = working ? "" : lastCaptainText(segments);
-  const narration = working ? "" : narrationText(segments, ownerText);
+  const answers = working ? [] : captainTexts(blocks, (b) => Boolean(shown?.has(b)));
+  const narration = working ? "" : captainTexts(blocks, (b) => !shown?.has(b)).map((n) => n.text).join("\n\n");
   const endIso = turn.completedAt ?? turn.startedAt;
   return (
     <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1.5 py-1">
@@ -160,7 +151,7 @@ function CrewUpdateLine({
         durationMs={durationMs}
         narration={narration || undefined}
       />
-      {ownerText && (
+      {answers.length > 0 && (
         <ChatCaptainColumn
           room={room}
           working={false}
@@ -168,16 +159,16 @@ function CrewUpdateLine({
           timestampTooltip={formatChatTimeFull(endIso) || undefined}
           timestampIso={endIso}
         >
-          <ChatAnswerBubble>
+          {answers.map(({ id, text }) => <ChatAnswerBubble key={id}>
             <StreamingMarkdown
-              content={ownerText}
+              content={text}
               isStreaming={false}
               mode="full"
               onUrlClick={onUrlClick}
               onFileClick={onFileClick}
               className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
             />
-          </ChatAnswerBubble>
+          </ChatAnswerBubble>)}
         </ChatCaptainColumn>
       )}
     </article>

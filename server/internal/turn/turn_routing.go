@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -277,6 +279,44 @@ func MachineGatewayURL(machineServerURL string, kind protocol.ModelRouteKind, ro
 		routeID = string(kind)
 	}
 	return strings.TrimRight(base, "/") + "/gateway/r/" + routeID
+}
+
+// placeMagpie fixes a Magpie route for a turn on a paired device that is not the computer the
+// route's address was found on (TON-378): that address is loopback there. The device's own Magpie
+// is used when it has one; viaServer means the turn must go through the server gateway to the
+// user's other computer. With neither, the turn fails here instead of on a dead address.
+func (c *Coordinator) placeMagpie(ctx context.Context, workspaceID, userID string, tgt protocol.ExecutionTarget, route *RouteInfo) (viaServer bool, rerr *RouteError) {
+	nodeID, magpieNode := strings.TrimSpace(tgt.NodeID), strings.TrimSpace(route.MagpieNodeID)
+	if route.RouteKind != protocol.RouteKindMagpie || tgt.Kind != protocol.TargetKindLocal ||
+		nodeID == "" || magpieNode == "" || nodeID == magpieNode {
+		return false, nil
+	}
+	c.cfgMu.RLock()
+	locate, serverURL := c.magpieLocator, c.serverAPIURL
+	c.cfgMu.RUnlock()
+	if locate == nil {
+		return false, nil
+	}
+	localURL, viaServer := locate(ctx, workspaceID, userID, nodeID)
+	if localURL != "" {
+		route.Meta.BaseURL = localURL
+		return false, nil
+	}
+	if viaServer && !isLoopbackURL(serverURL) {
+		return true, nil
+	}
+	return false, MagpieUnavailable(route.Meta.ProviderModelID)
+}
+
+// isLoopbackURL reports whether raw only works on the server's own computer.
+func isLoopbackURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return true
+	}
+	host := strings.ToLower(u.Hostname())
+	ip := net.ParseIP(host)
+	return host == "" || host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 func (c *Coordinator) isCloudThread(ctx context.Context, thread protocol.Thread) bool {
