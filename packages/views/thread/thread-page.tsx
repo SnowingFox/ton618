@@ -30,6 +30,7 @@ import {
   WorkspaceFilesBrowser,
 } from "./file-workspace";
 import { GitDiffDrawer } from "./git-diff-drawer";
+import { ScrollTopFade } from "./scroll-top-fade";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { ThreadBottomDock } from "./thread-bottom-dock";
 import { ThreadReadOnlyContext } from "./thread-read-only";
@@ -346,11 +347,10 @@ function ThreadPageContent({
                       threadLayout.mode === "docked" && "min-w-[420px]",
                     )}
                   >
-                    {/* Soft top scroll fade directly below the borderless TopBar */}
-                    <div
-                      aria-hidden="true"
+                    {/* Soft scroll fade directly below the borderless TopBar; nothing at rest */}
+                    <ScrollTopFade
                       data-slot="transcript-top-fade"
-                      className="pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-gradient-to-b from-panel from-15% via-panel/65 via-55% to-transparent"
+                      scroller='[data-slot="transcript-scroll"]'
                     />
                     {conversation.endsWith("skeleton") && !error ? (
                       // No stream state yet (cold load, or cached detail before its hydrate effect),

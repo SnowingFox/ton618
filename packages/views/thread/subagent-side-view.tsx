@@ -30,6 +30,7 @@ import {
   formatCompactTokens,
   type SideSheetPresentation,
 } from "@ton618/ui";
+import { ScrollTopFade } from "./scroll-top-fade";
 import { SubagentConversation } from "./subagent-conversation";
 import {
   SubagentOverview,
@@ -389,10 +390,10 @@ export function SubagentSideView({
       {/* Active tab content */}
       {activeTab.kind === "overview" ? (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div
-            aria-hidden="true"
+          <ScrollTopFade
             data-slot="subagent-overview-top-fade"
-            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-7 bg-gradient-to-b from-panel from-15% via-panel/70 via-55% to-transparent"
+            scroller='[data-slot="side-sheet-body"]'
+            className="h-7 via-panel/70"
           />
           <SideSheetBody className="px-0 pt-2 pb-0">
             <SubagentOverview
