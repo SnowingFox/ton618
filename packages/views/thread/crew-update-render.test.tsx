@@ -320,8 +320,8 @@ describe("TON-349 review L3: crew steers in a person's turn get the label, not f
     const ownerTurn: TurnRecord = { ...CREW_TURN, id: "turn-owner", userMessage: "Ship wave 1", source: undefined, senderUserId: "u-owner", status: "completed" };
     const q: SteerBlock = {
       id: "s-q", turnId: ownerTurn.id, seq: 50, kind: "steer", steerId: "st-q", createdAt: at,
-      text: '[message from TH-7 "Fix migrations"]\nWhich migration number?',
-      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+      text: '[crew update]\n- TH-7 "Fix migrations" [question_requested] — Which migration number?',
+      source: { kind: "crew_update", items: [{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", status: "question_requested", summary: "Which migration number?" }] },
     };
     const before = render(ownerTurn, [text("Merging."), q, text("Still merging.")], ROOM);
     expect(before).not.toContain(ROW);
@@ -363,8 +363,8 @@ describe("TON-349 review v2", () => {
     // so the second one is still waiting.
     const q2: SteerBlock = {
       id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, createdAt: at,
-      text: '[message from TH-7 "Fix migrations"]\nAnd the down migration?',
-      source: { kind: "thread", threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" },
+      text: '[crew update]\n- TH-7 "Fix migrations" [question_requested] — And the down migration?',
+      source: { kind: "crew_update", items: [{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", status: "question_requested", summary: "And the down migration?" }] },
     };
     const r = reply("Use 087.");
     const person: SteerBlock = { id: `s-${++seq}`, turnId: CREW_TURN.id, seq, kind: "steer", steerId: `st-${seq}`, text: "keep it short", fromPerson: true, createdAt: at };

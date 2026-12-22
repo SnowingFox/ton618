@@ -30,7 +30,7 @@ export interface CrewUpdateDecision {
 const NO: CrewUpdateDecision = { draw: false, requests: [] };
 
 /** A crew steer's inbound view, or null when the steer is anything else or uncertain. */
-function crewSteer(steer: SteerBlock): InboundMessage | null {
+export function crewSteer(steer: SteerBlock): InboundMessage | null {
   if (steerPresentation(steer) !== "inbound" || !steer.source) return null;
   const inbound = resolveInboundMessage(steer.steerText || steer.text || "", steer.source, steer.attachments?.some((a) => a.kind === "file"));
   return isCrewTraffic(inbound) ? inbound : null;

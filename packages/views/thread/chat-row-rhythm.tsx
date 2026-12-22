@@ -60,36 +60,50 @@ export function ChatRowGap({ prev, next }: { prev: ChatRowSender | undefined; ne
  * The last row's sender per rendered turn, so the next turn knows who spoke right above its first
  * row. Written while the turn renders (siblings render in order, so the next turn reads it on its
  * first paint, no shift) and announced after commit for turns whose last row changes later.
+ *
+ * A turn that draws nothing (TON-357) only links to the turn above it. Reads and announcements
+ * follow the links in a loop, never through a render per turn: a captain can have hundreds of silent
+ * turns in a row, and a chain of 50 nested updates makes React drop the whole transcript.
  */
-const tails = new Map<string, ChatRowSender>();
+interface TailRecord {
+  tail?: ChatRowSender;
+  /** Set when the turn draws nothing: the turn whose tail stands for it. */
+  above?: string;
+  owner: object;
+}
+const records = new Map<string, TailRecord>();
+/** The silent turn right below a turn: the reverse of `above`. */
+const silentBelow = new Map<string, string>();
 const listeners = new Map<string, Set<() => void>>();
 
-export function recordChatTail(turnId: string, tail: ChatRowSender | undefined): void {
-  if (tail === undefined) tails.delete(turnId);
-  else tails.set(turnId, tail);
+function forget(turnId: string): void {
+  const above = records.get(turnId)?.above;
+  if (above && silentBelow.get(above) === turnId) silentBelow.delete(above);
+  records.delete(turnId);
+}
+
+function record(turnId: string, next: TailRecord): void {
+  forget(turnId);
+  records.set(turnId, next);
+  if (next.above) silentBelow.set(next.above, turnId);
 }
 
 export function readChatTail(turnId: string | undefined): ChatRowSender | undefined {
-  return turnId ? tails.get(turnId) : undefined;
+  let id = turnId;
+  for (let hops = records.size; id && hops >= 0; hops -= 1) {
+    const rec = records.get(id);
+    if (!rec?.above) return rec?.tail;
+    id = rec.above;
+  }
+  return undefined;
 }
 
-function notifyChatTail(turnId: string): void {
-  listeners.get(turnId)?.forEach((fn) => fn());
-}
-
-/** Records a turn's last row sender and tells the turn below when it changes. */
-export function usePublishChatTail(turnId: string, tail: ChatRowSender | undefined): void {
-  recordChatTail(turnId, tail);
-  React.useLayoutEffect(() => {
-    recordChatTail(turnId, tail);
-    notifyChatTail(turnId);
-  }, [turnId, tail]);
-  React.useEffect(
-    () => () => {
-      tails.delete(turnId);
-    },
-    [turnId],
-  );
+function announce(turnId: string): void {
+  let id: string | undefined = turnId;
+  for (let hops = records.size; id && hops >= 0; hops -= 1) {
+    listeners.get(id)?.forEach((fn) => fn());
+    id = silentBelow.get(id);
+  }
 }
 
 /** The last row sender of another rendered turn (the one above), re-read when it changes. */
@@ -111,8 +125,23 @@ export function useChatTail(turnId: string | undefined): ChatRowSender | undefin
   return React.useSyncExternalStore(subscribe, read, read);
 }
 
-/** Publishes a turn's last chat row sender for the turn below. Renders nothing. */
-export function ChatTailPublisher({ turnId, tail }: { turnId: string; tail?: ChatRowSender }): null {
-  usePublishChatTail(turnId, tail);
+/**
+ * Publishes a turn's last chat row sender for the turn below, or, for a turn that draws nothing,
+ * which turn stands above it. Renders nothing. When a silent turn gets its final message another
+ * publisher takes over, so a publisher only removes what is still its own.
+ */
+export function ChatTailPublisher({ turnId, tail, above }: { turnId: string; tail?: ChatRowSender; above?: string }): null {
+  const [owner] = React.useState(() => ({}));
+  record(turnId, { tail, above, owner });
+  React.useLayoutEffect(() => {
+    record(turnId, { tail, above, owner });
+    announce(turnId);
+  }, [turnId, tail, above, owner]);
+  React.useEffect(
+    () => () => {
+      if (records.get(turnId)?.owner === owner) forget(turnId);
+    },
+    [turnId, owner],
+  );
   return null;
 }

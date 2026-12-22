@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
-import type { ChatBlock, Thread, ThreadStreamState, TurnRecord } from "@ton618/core";
+import type { ChatBlock, LoadEarlierOptions, Thread, ThreadStreamState, TurnRecord } from "@ton618/core";
 import { Pressable, cn, DotGridLoader } from "@ton618/ui";
 import {
   SCROLL_KEYS,
@@ -26,6 +26,8 @@ import {
   type RevealTurnDetail,
 } from "./transcript-paging";
 import { ConversationSkeleton } from "./chat-transcript-skeleton";
+import { PrependScrollAnchor } from "./prepend-scroll-anchor";
+import { quietHistoryRequest, useQuietHistory } from "./quiet-history";
 import { useStableTurnKeys } from "./turn-row-keys";
 import { TurnView, type TurnViewProps } from "./turn-view";
 import { SetupEnvironmentLine } from "./setup-environment-block";
@@ -41,11 +43,6 @@ function sameBlocks(a: readonly ChatBlock[] | undefined, b: readonly ChatBlock[]
   if (!a || a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
   return true;
-}
-
-function findTurnRow(scroller: HTMLElement, turnId: string): HTMLElement | null {
-  const id = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(turnId) : turnId;
-  return scroller.querySelector<HTMLElement>(`[data-transcript-turn="${id}"]`);
 }
 
 /**
@@ -79,64 +76,6 @@ const TranscriptTurnRow = React.memo(function TranscriptTurnRow(
   );
 });
 
-interface PrependAnchorProps {
-  /** First rendered turn: when it changes, turns were added (or removed) above. */
-  firstTurnId: string | undefined;
-  scrollRef: React.RefObject<HTMLDivElement | null>;
-  /** Called after the scroll position was corrected (so the scroll it causes is ignored). */
-  onCorrected: () => void;
-  children: React.ReactNode;
-}
-
-interface PrependAnchorSnapshot {
-  turnId: string;
-  top: number;
-}
-
-/**
- * Keeps the reading position when a page is added above. Right before React changes the DOM it
- * notes the first turn on screen and where it sits; right after (before paint) it scrolls so
- * that turn sits there again. Taken at commit time, not when the page was asked for, so a scroll
- * made while a page loads is never undone. The browser's own scroll anchoring usually already
- * did the same; this covers what it skips (a scroller sitting at offset 0).
- */
-class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
-  override getSnapshotBeforeUpdate(prevProps: PrependAnchorProps): PrependAnchorSnapshot | null {
-    if (!prevProps.firstTurnId || prevProps.firstTurnId === this.props.firstTurnId) return null;
-    const el = this.props.scrollRef.current;
-    if (!el) return null;
-    const elTop = el.getBoundingClientRect().top;
-    const rows = el.querySelectorAll<HTMLElement>("[data-transcript-turn]");
-    for (let i = 0; i < rows.length; i += 1) {
-      const rect = rows[i]!.getBoundingClientRect();
-      if (rect.bottom > elTop + 1) {
-        return { turnId: rows[i]!.dataset.transcriptTurn!, top: rect.top - elTop };
-      }
-    }
-    return null;
-  }
-
-  override componentDidUpdate(
-    _prevProps: PrependAnchorProps,
-    _prevState: unknown,
-    snapshot: PrependAnchorSnapshot | null,
-  ): void {
-    const el = this.props.scrollRef.current;
-    if (!snapshot || !el) return;
-    const node = findTurnRow(el, snapshot.turnId);
-    if (!node) return;
-    const delta = node.getBoundingClientRect().top - el.getBoundingClientRect().top - snapshot.top;
-    if (Math.abs(delta) > 0.5) {
-      el.scrollTop += delta;
-      this.props.onCorrected();
-    }
-  }
-
-  override render(): React.ReactNode {
-    return this.props.children;
-  }
-}
-
 export interface TranscriptListProps {
   threadId: string;
   targetId?: string;
@@ -168,7 +107,7 @@ export interface TranscriptListProps {
    * Fetches and prepends the next page of earlier turns. Resolving to `false` means no page
    * came back (an error, or not possible yet); scrolling asks again after a short wait.
    */
-  onLoadEarlier?: () => void | Promise<unknown>;
+  onLoadEarlier?: (options?: LoadEarlierOptions) => void | Promise<unknown>;
   /** The repository is still being cloned / prepared: the active turn waits for it. */
   waitingForRepo?: string;
   /**
@@ -354,6 +293,9 @@ export function TranscriptList({
   onLoadEarlierRef.current = onLoadEarlier;
   const earlierRetryAtRef = React.useRef(0);
   const fetchInFlightRef = React.useRef(false);
+  const [earlierFailed, setEarlierFailed] = React.useState(false);
+  const oldestIndexRef = React.useRef(0);
+  oldestIndexRef.current = stream?.oldestTurnIndex ?? turns[0]?.turnIndex ?? 0;
   /** A jump to a turn is scrolling there: adding pages above would move its target. */
   const focusUntilRef = React.useRef(0);
 
@@ -378,12 +320,14 @@ export function TranscriptList({
     const load = onLoadEarlierRef.current;
     if (!load || fetchInFlightRef.current) return;
     fetchInFlightRef.current = true;
+    setEarlierFailed(false);
     const failed = () => {
+      setEarlierFailed(true);
       earlierRetryAtRef.current = Date.now() + EARLIER_RETRY_MS;
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = window.setTimeout(() => maybeLoadEarlierRef.current(), EARLIER_RETRY_MS);
     };
-    void Promise.resolve(load())
+    void Promise.resolve(load(quietHistoryRequest(scrollRef.current, oldestIndexRef.current)))
       .then((loaded) => {
         if (loaded === false) failed();
       }, failed)
@@ -716,6 +660,7 @@ export function TranscriptList({
         ? windowStart
         : null;
   const hasEarlier = windowStart > 0 || hasMoreTurns;
+  const quiet = useQuietHistory({ scrollRef, hasEarlier, failed: earlierFailed, wantsEarlier, deps: [landed, firstVisibleId, loadingEarlier, turns.length, activeTurnId] });
 
   // Setup belongs to a turn (shown under its message) or stands alone at the end of the
   // thread (a new thread getting ready before its first message, or a failed prepare).
@@ -801,7 +746,7 @@ export function TranscriptList({
                   data-slot="transcript-load-earlier"
                   className="mb-3 flex h-8 items-center justify-center"
                 >
-                  {loadingEarlier ? (
+                  {loadingEarlier || quiet.searching ? (
                     <span className="inline-flex items-center gap-2 text-caption text-muted-foreground-2">
                       <DotGridLoader size={10} label="Loading earlier turns" />
                       <span>Loading earlier turns…</span>
@@ -869,7 +814,7 @@ export function TranscriptList({
       </div>
 
       {/* Same placeholder as the page's cold load, kept up while the first layout settles */}
-      {!landed && (
+      {(!landed || quiet.blank) && (
         <ConversationSkeleton className="pointer-events-none absolute inset-0 z-[1] bg-panel" />
       )}
 
