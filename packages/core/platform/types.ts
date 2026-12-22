@@ -253,6 +253,8 @@ export interface PlatformAdapter {
     options?: PlatformDirectoryPickerOptions,
   ): Promise<string[]>;
   openExternal(url: string): Promise<void> | void;
+  /** Show the built-in sample ad under answers. Off unless the host switched it on. */
+  answerAdSample?: boolean;
   notify?(options: PlatformNotificationOptions): Promise<void> | void;
   reportChrome?(state: PlatformChromeState): void;
   daemon?: PlatformDaemonBridge;

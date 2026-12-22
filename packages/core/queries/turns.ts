@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import {
+  isQueuedSendResponse,
   isSteeredTurnResponse,
   type AnswerQuestionInput,
   type DecidePlanInput,
@@ -16,6 +17,7 @@ import {
   type SendTurnResult,
   type Ton618ApiClient,
 } from "../api/client";
+import { noteOwnTurn } from "../ads/own-turns";
 import {
   confirmLocalSteer,
   convertLocalSendToSteer,
@@ -91,6 +93,7 @@ export function useSendTurn() {
       } else if (localSendId) {
         settleParkedSend(localSendId);
       }
+      if (!isSteeredTurnResponse(res) && !isQueuedSendResponse(res)) noteOwnTurn(res.id);
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.detail(threadId),
       });

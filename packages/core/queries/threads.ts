@@ -19,6 +19,7 @@ import type {
   SetThreadWorktreeInput,
   UpdateThreadInput,
 } from "../api/client";
+import { noteOwnTurn } from "../ads/own-turns";
 import {
   useApi,
 } from "../platform/context";
@@ -382,7 +383,8 @@ export function useCreateThread() {
   const queryClient = useQueryClient();
   return useMutation<Thread, Error, CreateThreadInput>({
     mutationFn: (input) => api.createThread(input),
-    onSuccess: () => {
+    onSuccess: (created, input) => {
+      if (input.initialMessage) noteOwnTurn(created.lastTurnId);
       void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
     },
   });
