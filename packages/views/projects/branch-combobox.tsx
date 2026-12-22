@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, GitBranch, Plus } from "lucide-react";
 import type { BranchList } from "@ton618/core";
-import { SpinningLoader, cn, fieldFocusWithin } from "@ton618/ui";
+import { SpinningLoader, cn } from "@ton618/ui";
 import { useIsPhone } from "../settings/responsive";
 import {
   ComboboxFooterHints,
@@ -131,7 +131,6 @@ export function BranchCombobox({
         ref={anchorRef}
         className={cn(
           "flex h-[var(--h-control-base)] min-w-0 items-center gap-2 rounded-md border-[0.5px] border-input bg-field-bg px-2.5",
-          fieldFocusWithin,
           disabled && "opacity-50",
         )}
       >

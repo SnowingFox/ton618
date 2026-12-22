@@ -133,7 +133,7 @@ export function InlineIssueComposer({
           rows={2}
           placeholder="Description (optional, markdown supported)…"
           onKeyDown={onKeyDown}
-          className="w-full resize-none rounded-md border-[0.5px] border-border-1 bg-panel/60 px-2 py-1.5 text-caption text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:border-border-3"
+          className="w-full resize-none rounded-md border-[0.5px] border-border-1 bg-panel/60 px-2 py-1.5 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
         />
       )}
       <div className="flex items-center gap-1.5">

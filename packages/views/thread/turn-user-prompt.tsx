@@ -17,7 +17,6 @@ import {
   Textarea,
   cn,
   copyText,
-  fieldFocusWithin,
   toast,
 } from "@ton618/ui";
 import {
@@ -334,7 +333,6 @@ export function TurnUserPrompt({
           data-slot="user-message-editor"
           className={cn(
             "flex w-full max-w-[85%] flex-col gap-2 rounded-2xl border-[0.5px] border-border-2 bg-card px-3.5 py-2.5",
-            fieldFocusWithin,
           )}
         >
           <input

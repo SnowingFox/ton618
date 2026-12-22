@@ -542,7 +542,7 @@ export function QuestionTray({
                         listRef.current?.focus({ preventScroll: true });
                       }
                     }}
-                    className="h-8 w-full rounded-md border border-border-2 bg-field-bg px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground-3 focus:border-border-3"
+                    className="h-8 w-full rounded-md border border-border-2 bg-field-bg px-2.5 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground-3"
                   />
                 )}
               </div>
@@ -757,7 +757,7 @@ export function QuestionTray({
         sheet
           ? "glass-rise-in fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-2xl border-t-[0.5px] border-border-2 bg-card px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[var(--sh-sheet)]"
           : variant === "dock"
-            ? "animate-transcript-enter rounded-2xl border-[0.5px] border-border-2 bg-card px-3.5 pt-3 pb-3 shadow-composer"
+            ? "animate-transcript-enter rounded-2xl border-[0.5px] border-card-hairline bg-card px-3.5 pt-3 pb-3 shadow-card"
             : "rounded-xl border-[0.5px] border-border-2 bg-card px-3.5 pt-3 pb-3",
         className,
       )}

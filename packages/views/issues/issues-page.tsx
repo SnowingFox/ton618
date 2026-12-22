@@ -27,7 +27,6 @@ import {
   Skeleton,
   Switch,
   cn,
-  fieldFocus,
   toast,
 } from "@ton618/ui";
 import { ThreadEntityResolverProvider } from "../entities";
@@ -421,7 +420,7 @@ export function IssuesPage(): React.JSX.Element {
                   }}
                   placeholder="Search issues by code, title, or label…"
                   aria-label="Search issues"
-                  className={cn("h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3", fieldFocus)}
+                  className="h-8 w-full rounded-md border-[0.5px] border-border-2 bg-card pr-7 pl-8 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
                 />
                 {search && (
                   <Pressable

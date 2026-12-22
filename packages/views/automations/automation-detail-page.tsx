@@ -1002,7 +1002,7 @@ export function AutomationDetailPage({ automationId }: { automationId: string })
             {/* Instructions */}
             <section className="flex flex-col gap-2" data-slot="automation-instructions">
               <SectionLabel>Instructions</SectionLabel>
-              <div className={cn(CARD_CLASS, "focus-within:ring-1 focus-within:ring-border-3")}>
+              <div className={CARD_CLASS}>
                 <textarea
                   aria-label="Instructions"
                   value={draft.instructions}

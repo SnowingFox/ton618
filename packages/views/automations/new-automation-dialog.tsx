@@ -81,7 +81,7 @@ export function NewAutomationDialog({
   };
 
   const field =
-    "w-full rounded-[6px] border-[0.5px] border-border-2 bg-card px-3 py-2 text-label text-foreground outline-none transition-colors duration-150 focus:border-border-3 placeholder:text-muted-foreground-3";
+    "w-full rounded-[6px] border-[0.5px] border-border-2 bg-card px-3 py-2 text-label text-foreground outline-none transition-colors duration-150 placeholder:text-muted-foreground-3";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">

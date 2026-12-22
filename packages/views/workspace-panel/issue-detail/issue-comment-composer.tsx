@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUp } from "lucide-react";
 import { useAddIssueComment, type Issue, type Thread } from "@ton618/core";
-import { cn, toast, fieldFocusWithin } from "@ton618/ui";
+import { cn, toast } from "@ton618/ui";
 import { getActiveMentionToken } from "../../composer/composer-logic";
 import { BotAvatar, ThreadChip, type BotIdentity } from "../issue-primitives";
 
@@ -201,7 +201,7 @@ export function IssueCommentComposer({
           e.preventDefault();
           submit();
         }}
-        className={cn("flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-2 bg-card px-2.5 py-1.5", fieldFocusWithin)}
+        className="flex items-end gap-1.5 rounded-lg border-[0.5px] border-border-2 bg-card px-2.5 py-1.5"
       >
         <textarea
           ref={ref}

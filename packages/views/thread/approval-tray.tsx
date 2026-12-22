@@ -6,7 +6,7 @@ import {
   type ApprovalBlock,
   type ApprovalDecision,
 } from "@ton618/core";
-import { Pressable, ApprovalStack, Button, cn, toast } from "@ton618/ui";
+import { Pressable, ApprovalStack, Button, toast } from "@ton618/ui";
 
 export interface ApprovalTrayProps {
   threadId: string;
@@ -96,7 +96,7 @@ export function ApprovalTray({
         return (
           <div
             data-slot="approval-tray"
-            className="rounded-2xl border-[0.5px] border-border-2 bg-card px-4 pt-3.5 pb-3 text-card-foreground shadow-composer"
+            className="rounded-2xl border-[0.5px] border-card-hairline bg-card px-4 pt-3.5 pb-3 text-card-foreground shadow-card"
           >
             {/* Header row */}
             <div className="flex items-center justify-between gap-2">

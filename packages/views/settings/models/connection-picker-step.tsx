@@ -63,7 +63,7 @@ export function ConnectionPickerStep({
       </div>
 
       <div className="shrink-0 px-6 pt-4 pb-2">
-        <div className="flex h-10 items-center gap-2.5 rounded-xl bg-secondary/55 px-3.5 transition-all focus-within:bg-secondary/75 focus-within:ring-2 focus-within:ring-ring/15">
+        <div className="flex h-10 items-center gap-2.5 rounded-xl bg-secondary/55 px-3.5 transition-all focus-within:bg-secondary/75">
           <Search className="size-3.5 shrink-0 text-muted-foreground-2" />
           <Input
             type="text"
