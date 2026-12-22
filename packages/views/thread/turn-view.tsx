@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   localSendIdFor,
   useApi,
-  useComposerStore,
   useEditTurn,
   usePlatform,
   useShellStore,
@@ -46,6 +45,7 @@ import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
+import { useThreadRunSettings } from "./thread-run-settings";
 import {
   estimateTokensFromBlocks,
   isMainAgentStreaming,
@@ -204,10 +204,10 @@ export const TurnView = React.memo(function TurnView({
     !inboundMessage &&
     turn.errorCode !== "checkout_failed" &&
     (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
+  const runSettings = useThreadRunSettings();
   const retryTurn = () => {
     if (editTurn.isPending) return;
-    const { harness, modelKey, routeId, effort, fastMode, permissionMode } =
-      useComposerStore.getState();
+    const { harness, modelKey, routeId, effort, fastMode, permissionMode } = runSettings.read();
     editTurn.mutate(
       {
         threadId,

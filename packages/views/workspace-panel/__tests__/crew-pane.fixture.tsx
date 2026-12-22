@@ -6,6 +6,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { CoreProvider, createDefaultQueryClient, useShellStore, type Thread } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
+import { ThreadPageScope } from "../../entities/open-thread-beside";
 import { NavigationProvider } from "../../navigation";
 import { CrewChip } from "../../thread/crew-update-row";
 import { SideThreadView } from "../side-thread-view";
@@ -29,7 +30,7 @@ window.crewPane = {
   pushed,
   opened: () => {
     const panel = useShellStore.getState().rightPanel;
-    return panel?.kind === "crew" ? panel.crewId : null;
+    return panel?.kind === "thread" ? panel.openThreadId : null;
   },
 };
 
@@ -37,7 +38,9 @@ createRoot(document.getElementById("root")!).render(
   <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
     <NavigationProvider adapter={navigation}>
       <TooltipProvider>
-        <CrewChip item={{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" }} captainId="cap-1" />
+        <ThreadPageScope threadId="cap-1">
+          <CrewChip item={{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations" }} />
+        </ThreadPageScope>
         <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
           <SideThreadView sideThreadId="crew-7" parent={captain} />
         </div>

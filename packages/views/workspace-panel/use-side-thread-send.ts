@@ -28,7 +28,7 @@ import { planRefusedMessage } from "../thread/plan-send-refusal";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
 
-const NOOP_QUESTION_ROUTING = {
+const NOOP_QUESTION_ROUTING: { answerAsOther: boolean; submitText: (text: string) => boolean } = {
   answerAsOther: false,
   submitText: () => false,
 };
@@ -45,8 +45,10 @@ export interface UseSideThreadSendParams {
   routeId: string;
   effort: EffortLevel;
   fastMode: boolean;
-  /** A crew pane (TON-349): `/plan` starts a planning turn. Side threads never plan. */
+  /** Any thread but a side thread (TON-349): `/plan` starts a planning turn. */
   allowPlanMode?: boolean;
+  /** Text typed here answers the thread's open question when that takes free text (TON-219). */
+  questionRouting?: typeof NOOP_QUESTION_ROUTING;
 }
 
 /**
@@ -68,6 +70,7 @@ export function useSideThreadSend({
   effort,
   fastMode,
   allowPlanMode = false,
+  questionRouting = NOOP_QUESTION_ROUTING,
 }: UseSideThreadSendParams) {
   const sendTurn = useSendTurn();
   const rememberQueued = useRememberQueuedMessage();
@@ -119,8 +122,9 @@ export function useSideThreadSend({
       const extraAttachments = options.attachments ?? [];
       const outgoing = options.fromComposer ? [...uploads, ...extraAttachments] : extraAttachments;
       if (!text.trim() && outgoing.length === 0) return;
-      // A crew pane carries /plan (TON-349 H2); a read-only side thread never plans.
-      const planMode = allowPlanMode && Boolean(options.planMode);
+      // /plan starts a planning turn (TON-349 H2), and a thread that is planning keeps planning: a
+      // message from here never ends its plan mode. A read-only side thread never plans.
+      const planMode = allowPlanMode && Boolean(options.planMode || thread.planMode);
       const replyTo = options.fromComposer
         ? (composer.replyToByThread[sideThreadId] ?? undefined)
         : options.replyTo;
@@ -332,6 +336,11 @@ export function useSideThreadSend({
 
   const handleSubmit = React.useCallback(
     (text: string, meta?: ComposerSubmitMeta) => {
+      if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+        clearDraft(sideThreadId);
+        clearReplyTo(sideThreadId);
+        return;
+      }
       const skills: TurnAttachment[] = (meta?.skills ?? []).map((sk) => ({
         id: `skill:${sk.name}`,
         kind: "skill",
@@ -340,7 +349,7 @@ export function useSideThreadSend({
       }));
       sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent, pasted: meta?.pasted });
     },
-    [sendMessage],
+    [sendMessage, questionRouting, sideThreadId, clearDraft, clearReplyTo],
   );
 
   const queue = useThreadSteerQueue({
@@ -353,7 +362,7 @@ export function useSideThreadSend({
     isStreaming,
     hasChatRoom: false,
     chatRoomViewerId: undefined,
-    questionRouting: NOOP_QUESTION_ROUTING,
+    questionRouting,
     sendMessage,
     enqueueLocalPending,
     getSendSettings: () => ({ modelKey, routeId, effort, fastMode }),

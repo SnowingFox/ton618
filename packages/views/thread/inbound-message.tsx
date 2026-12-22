@@ -21,7 +21,8 @@ import { Pressable,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { IssueEntityChip, ThreadEntityChip } from "../entities/entity-chips";
-import { AppLink, captainRoutePath } from "../navigation";
+import { ThreadLink } from "../entities/open-thread-beside";
+import { AppLink } from "../navigation";
 
 export {
   parseCrewUpdateLine,
@@ -244,9 +245,9 @@ function MessageFromLine({
       if (captain) {
         icon = <CaptainAvatar avatar={captain.avatar} name={captain.name} seed={captain.id || captain.name} size={16} />;
         from = captain.id ? (
-          <AppLink to={captainRoutePath(captain)} className={senderLink}>
+          <ThreadLink thread={{ id: captain.id, isCaptain: true, captainKind: captain.captainKind }} className={senderLink}>
             <span className="truncate">{captain.name}</span>
-          </AppLink>
+          </ThreadLink>
         ) : (
           <span className="truncate text-muted-foreground-1">{captain.name}</span>
         );

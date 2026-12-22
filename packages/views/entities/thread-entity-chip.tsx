@@ -15,6 +15,7 @@ import {
 } from "@ton618/ui";
 import { threadRoutePath, useOptionalNavigation } from "../navigation";
 import { INLINE_ENTITY_CHIP_CLASS } from "./entity-chip-styles";
+import { useOpenThread } from "./open-thread-beside";
 import { ThreadGlyph } from "./thread-glyph";
 import {
   ThreadHoverCardBody,
@@ -53,6 +54,7 @@ export interface ThreadEntityChipProps {
   issues?: readonly Issue[];
   projectName?: string;
   target?: ExecutionTarget;
+  /** Only for a side effect of the click (closing a card): by default the link follows the one rule. */
   onNavigateThread?: (threadId: string, isCaptain?: boolean) => void;
   onSelectIssue?: (issue: Issue) => void;
   /** Extra section at the bottom of the hover card (a wake row's message, TON-168). */
@@ -76,7 +78,11 @@ export function ThreadEntityChip({
   className,
 }: ThreadEntityChipProps): React.JSX.Element {
   const nav = useOptionalNavigation();
+  const openThread = useOpenThread();
   const [open, setOpen] = React.useState(false);
+  // The click opens the thread beside the page, so the pointer rests on this link: its card stays
+  // away until the pointer comes back, or it would cover the links around it (TON-219).
+  const clicked = React.useRef(false);
 
   const threadId = getThreadId(thread);
   const isCaptain = getThreadIsCaptain(thread);
@@ -103,16 +109,17 @@ export function ThreadEntityChip({
     linkProps?.onClick?.(e as React.MouseEvent<HTMLAnchorElement>);
     e.preventDefault();
     e.stopPropagation();
+    clicked.current = true;
     setOpen(false);
     if (onNavigateThread) {
       onNavigateThread(threadId, isCaptain);
-    } else if (nav) {
-      nav.push(href);
+    } else {
+      openThread({ id: threadId, isCaptain, captainKind });
     }
   };
 
   return (
-    <PreviewCard open={open} onOpenChange={setOpen}>
+    <PreviewCard open={open} onOpenChange={(next) => setOpen(next && !clicked.current)}>
       <PreviewCardTrigger
         delay={220}
         closeDelay={160}
@@ -131,6 +138,14 @@ export function ThreadEntityChip({
                 : undefined
             }
             onClick={handleNavigate}
+            onMouseEnter={(e) => {
+              clicked.current = false;
+              linkProps?.onMouseEnter?.(e);
+            }}
+            onBlur={(e) => {
+              clicked.current = false;
+              linkProps?.onBlur?.(e);
+            }}
             className={cn(
               children
                 ? "outline-none hover:bg-secondary/50 focus-visible:bg-secondary/60"

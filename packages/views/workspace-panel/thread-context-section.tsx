@@ -8,7 +8,7 @@ import {
   type Thread,
 } from "@ton618/core";
 import { Pressable, Skeleton, cn } from "@ton618/ui";
-import { AppLink, captainRoutePath } from "../navigation";
+import { ThreadLink } from "../entities/open-thread-beside";
 import { ISSUE_STATUS_LABEL, issueNeedsYou, isIssueClosed } from "./issue-model";
 import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives";
 
@@ -36,8 +36,8 @@ function ContextRowSkeleton({ label, avatar }: { label: string; avatar?: boolean
 function CaptainRow({ captain }: { captain: BotIdentity & { code?: string; captainKind?: string } }) {
   const prefetchThread = usePrefetchThread();
   return (
-    <AppLink
-      to={captainRoutePath(captain)}
+    <ThreadLink
+      thread={{ id: captain.id, isCaptain: true, captainKind: captain.captainKind }}
       data-slot="thread-context-captain"
       onMouseEnter={() => prefetchThread(captain.id)}
       onFocus={() => prefetchThread(captain.id)}
@@ -54,7 +54,7 @@ function CaptainRow({ captain }: { captain: BotIdentity & { code?: string; capta
           {captain.code}
         </span>
       )}
-    </AppLink>
+    </ThreadLink>
   );
 }
 
