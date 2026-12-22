@@ -183,9 +183,16 @@ const (
 	CloudEventSnapshotExpired = "snapshot_expired"
 	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
 	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
+	// Files on the secret deny list never go along: not_saved (at most 50 names, never content)
+	// and not_saved_count say what stayed behind.
 	CloudEventWIPPushed = "wip_pushed"
-	// CloudEventWIPFailed: the WIP push before a kill failed (data: branch, error).
+	// CloudEventWIPFailed: the WIP push before a kill, or the push at the end of a turn, did not
+	// happen (data: branch, error, and not_saved, not_saved_count as above).
 	CloudEventWIPFailed = "wip_failed"
+	// CloudStateNotPushed (stateReason; error says why): ton618 refused to push the thread's branch,
+	// for example because its commits contain a secret file. The sandbox has the only copy of the
+	// work, so it is paused instead of ended.
+	CloudStateNotPushed = "not_pushed"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
 	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
 	CloudEventCreateAttemptFailed = "create_attempt_failed"

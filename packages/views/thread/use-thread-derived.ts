@@ -326,6 +326,7 @@ export function useThreadDerived({
     canEdit: access.canEdit,
     isStreaming,
     sandboxStatus: activeTurnId ? stream?.turnsById[activeTurnId]?.sandboxStatus : undefined,
+    usedCloud: detail?.turns?.some((t) => Boolean(t.sandboxRequestId)),
   });
   const statusMeta = getThreadStatusMeta(effectiveStatus);
 

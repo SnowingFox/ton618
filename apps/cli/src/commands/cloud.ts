@@ -3,7 +3,6 @@ import type {
   CloudProjectSnapshots,
   CloudSandbox,
   CloudSandboxDetail,
-  CloudSandboxEvent,
   CloudSandboxLogLine,
   CloudSandboxStateFilter,
   CloudSize,
@@ -26,7 +25,8 @@ import {
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
-import { paint, summarizeEventData, type Tone } from '../ui/cloud';
+import { paint, type Tone } from '../ui/cloud';
+import { sandboxEventLine } from '../ui/sandbox-event-line';
 import {
   formatBytes,
   formatDuration,
@@ -258,16 +258,6 @@ export const formatSandboxListText = (
 
 // ── Detail ───────────────────────────────────────────────────────────────
 
-const eventDetail = (e: CloudSandboxEvent): string => {
-  const parts: string[] = [];
-  if (e.serviceName) parts.push(e.serviceName);
-  if (e.reason) parts.push(endReasonLabel(e.reason) || e.reason);
-  const data = summarizeEventData({ data: e.data }, 60);
-  if (data !== '-') parts.push(data);
-  if (e.providerRequestId) parts.push(`provider ${e.providerRequestId}`);
-  return parts.join(' · ') || '-';
-};
-
 export const formatSandboxDetailText = (
   detail: CloudSandboxDetail,
   colorize: boolean,
@@ -326,7 +316,7 @@ export const formatSandboxDetailText = (
           e.toState ? `${e.fromState ? `${e.fromState} → ` : ''}${e.toState}` : '-',
           e.actorName || e.actorKind || '-',
           e.requestId || '-',
-          truncate(eventDetail(e), 70),
+          sandboxEventLine(e, endReasonLabel),
         ]),
         colorize
       )

@@ -394,7 +394,7 @@ function ThreadPageContent({
                           setupView={d.setupView}
                           setupThread={d.thread}
                           cloudIdleLine={
-                            d.onCloud ? (
+                            d.onCloud || d.idleSandbox ? (
                               <SandboxIdleLine
                                 sandbox={d.idleSandbox}
                                 retentionSeconds={
