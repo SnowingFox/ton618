@@ -66,6 +66,25 @@ describe("signing out (TON-383)", () => {
     }
   });
 
+  test("a late answer leaves the page of somebody who signed in meanwhile as it is (TON-394)", async () => {
+    const answer = Promise.withResolvers<Response>();
+    let act = () => {};
+    const page = open("/captains/c1", (path) => (path === "/api/auth/logout" ? answer.promise : json({ ok: true })), () => ((act = useSignOut().signOut), null));
+    try {
+      act();
+      await tick();
+      useWorkspaceStore.getState().setLastUserId("u-ben");
+      page.queryClient.setQueryData(queryKeys.auth.me(), { userId: "u-ben", signedIn: true });
+      answer.resolve(json({ ok: true, revoked: true }));
+      await tick();
+      expect(page.where.current).toBe("/captains/c1");
+      expect(page.queryClient.getQueryData<{ userId: string }>(queryKeys.auth.me())?.userId).toBe("u-ben");
+      expect(useWorkspaceStore.getState().lastUserId).toBe("u-ben");
+    } finally {
+      page.root.unmount();
+    }
+  });
+
   test("a server that could not end the session keeps the person where they are and says so", async () => {
     const error = spyOn(toast, "error").mockImplementation(() => 1);
     try {

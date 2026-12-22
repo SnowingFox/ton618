@@ -1,10 +1,10 @@
-import { getCoreStorageAdapter, registerClientStateResetListener } from "@ton618/core";
+import { personStorage, registerClientStateResetListener } from "@ton618/core";
 import { questionFlowStore, type QuestionDraft } from "./question-model";
 
 /**
  * Half-written answers of the captain chats (TON-387): one storage key per ask, written only when the
  * person at this tab changes that question. A tab that merely receives new questions writes nothing.
- * Signing out removes them all (session-isolation.ts).
+ * They are kept per person, and signing out removes them.
  */
 export const REQUEST_DRAFT_PREFIX = "needs-you:";
 const FORGOTTEN_MS = 24 * 60 * 60 * 1000;
@@ -18,7 +18,7 @@ const hasContent = (d: QuestionDraft) => d.selected.length > 0 || d.otherText.tr
 
 function read(key: string): StoredDraft | null {
   try {
-    const d = JSON.parse(getCoreStorageAdapter().getItem(key) ?? "null") as Partial<StoredDraft> | null;
+    const d = JSON.parse(personStorage.getItem(key) ?? "null") as Partial<StoredDraft> | null;
     if (!d || typeof d !== "object") return null;
     return {
       captainId: String(d.captainId),
@@ -44,22 +44,22 @@ export function readRequestDraft(askId: string): QuestionDraft | null {
 export function saveRequestDraft(captainId: string, askId: string, draft: QuestionDraft, before: QuestionDraft): void {
   if (hasContent(draft)) {
     const { held: _held, ...rest } = draft;
-    getCoreStorageAdapter().setItem(REQUEST_DRAFT_PREFIX + askId, JSON.stringify({ ...rest, captainId, at: Date.now() } satisfies StoredDraft));
+    personStorage.setItem(REQUEST_DRAFT_PREFIX + askId, JSON.stringify({ ...rest, captainId, at: Date.now() } satisfies StoredDraft));
   } else if (hasContent(before)) {
     dropRequestDraft(askId);
   }
 }
 
 export function dropRequestDraft(askId: string): void {
-  getCoreStorageAdapter().removeItem(REQUEST_DRAFT_PREFIX + askId);
+  personStorage.removeItem(REQUEST_DRAFT_PREFIX + askId);
 }
 
 /** Drafts of this captain's asks that closed while no tab was looking. Fresh ones may be another tab's. */
 export function dropForgottenDrafts(captainId: string, openAskIds: ReadonlySet<string>): void {
-  for (const key of getCoreStorageAdapter().keys()) {
+  for (const key of personStorage.keys()) {
     if (!key.startsWith(REQUEST_DRAFT_PREFIX) || openAskIds.has(key.slice(REQUEST_DRAFT_PREFIX.length))) continue;
     const draft = read(key);
-    if (draft?.captainId === captainId && draft.at < Date.now() - FORGOTTEN_MS) getCoreStorageAdapter().removeItem(key);
+    if (draft?.captainId === captainId && draft.at < Date.now() - FORGOTTEN_MS) personStorage.removeItem(key);
   }
 }
 

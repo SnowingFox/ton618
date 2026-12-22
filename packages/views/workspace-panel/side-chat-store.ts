@@ -1,7 +1,7 @@
 import {
-  createCoreZustandStorage,
   isInlineAttachmentData,
-  registerClientStateResetListener,
+  personStorage,
+  registerPersonStore,
   type BtwAnswer,
   type BtwQuestionInput,
   type TurnAttachment,
@@ -442,7 +442,7 @@ const sideChatStore = createStore<SideChatStore>()(
     {
       name: SIDE_CHAT_PERSIST_KEY,
       version: 1,
-      storage: createJSONStorage(() => createCoreZustandStorage()),
+      storage: createJSONStorage(() => personStorage),
       partialize: (state): PersistedSideChatState =>
         partializeSideChatState(state.byThread),
       merge: (persisted, current) => ({
@@ -460,10 +460,9 @@ export function getSideChatStore(): SideChatStore {
   return sideChatStore.getState();
 }
 
-registerClientStateResetListener((scope) => {
-  if (scope !== "auth") return;
-  sideChatStore.getState().resetAll();
-  void sideChatStore.persist.clearStorage();
+registerPersonStore({
+  reset: () => sideChatStore.getState().resetAll(),
+  load: () => void sideChatStore.persist.rehydrate(),
 });
 
 export function useSideChatStore<T>(selector: (store: SideChatStore) => T): T {
