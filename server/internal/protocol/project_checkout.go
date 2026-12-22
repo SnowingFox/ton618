@@ -202,6 +202,8 @@ const (
 const (
 	CheckoutFixRetry         = "retry"
 	CheckoutFixConnectGitHub = "connect_github"
+	CheckoutFixConnectGitLab = "connect_gitlab"
+	CheckoutFixInstallApp    = "install_github_app"
 	CheckoutFixRepoAccess    = "add_repo_access"
 	CheckoutFixUseCloud      = "use_cloud"
 )

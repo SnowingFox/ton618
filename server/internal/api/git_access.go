@@ -1,0 +1,233 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// Personal Git access (TON-371). Whether a repository can be used, and with which credential, is
+// decided by one person's own GitHub or GitLab account. gitAccessFor is the only place that hands
+// out a Git credential: checking an address, cloning, fetching, pushing, reading files and
+// opening pull requests all go through it. There is no fallback to another member's token, to
+// the project creator's, or to the GitHub App's own.
+
+// gitAccessState says what a person can do with a repository.
+type gitAccessState string
+
+const (
+	gitAccessOK            gitAccessState = "ok"             // Token is set
+	gitAccessPublic        gitAccessState = "public"         // anyone can clone it, without a token; no push
+	gitAccessNotConnected  gitAccessState = "not_connected"  // connect the account
+	gitAccessReconnect     gitAccessState = "reconnect"      // the connection expired or was revoked
+	gitAccessAppMissing    gitAccessState = "app_missing"    // GitHub: the App isn't on the owner's account
+	gitAccessAppSuspended  gitAccessState = "app_suspended"  // GitHub: it is, but suspended
+	gitAccessNotIncluded   gitAccessState = "not_included"   // GitHub: it is, for other repositories
+	gitAccessNone          gitAccessState = "no_access"      // the account can't reach it
+	gitAccessNotForShared  gitAccessState = "not_for_shared" // GitLab: the token may not leave the person's own computer
+	gitAccessNotConfigured gitAccessState = "not_configured" // this server has no GitHub App, or can't tell the host's kind
+)
+
+// gitAccessRequest asks for one person's access to one repository.
+type gitAccessRequest struct {
+	WorkspaceID string
+	PersonID    string // the ton618 user; "" = nobody (a server without sign-in: its owner)
+	RepoURL     string
+	Write       bool
+	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
+	// cloud). A GitLab token can't be narrowed to a repository, so its owner has to allow that.
+	Shared bool
+}
+
+// gitAccess is the answer. Token is set only for gitAccessOK.
+type gitAccess struct {
+	State     gitAccessState
+	PersonID  string
+	Login     string // the account on the Git host
+	Ref       githost.RepoRef
+	Username  string
+	Token     string
+	ExpiresAt time.Time
+	// Certain is false when the Git host doesn't say why it refused (githubapp.RepoAccess).
+	Certain   bool
+	ManageURL string
+}
+
+// usable reports whether the repository can be read with (or, when public, without) the token.
+func (a gitAccess) usable() bool { return a.State == gitAccessOK || a.State == gitAccessPublic }
+
+// gitPersonIn is the member whose access counts: personID while they belong to the workspace. On
+// a server without sign-in nobody in particular is its owner.
+func (s *Server) gitPersonIn(ctx context.Context, workspaceID, personID string) string {
+	if strings.TrimSpace(personID) == "" && s.cfg.AuthMode != "jwt" {
+		return s.userID
+	}
+	return s.verifiedWorkspaceUser(ctx, workspaceID, personID)
+}
+
+// gitAccessFor resolves a person's access to a repository and, when they have it, a credential:
+// on GitHub one limited to that repository, on GitLab their own token. An error means the host
+// or the database couldn't be asked, never that access is missing.
+func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAccess, error) {
+	ref, err := githost.ParseURL(in.RepoURL)
+	if err != nil {
+		return gitAccess{}, err
+	}
+	out := gitAccess{Ref: ref, PersonID: s.gitPersonIn(ctx, in.WorkspaceID, in.PersonID), Certain: true}
+	if ref.HostKind == githost.HostGitHub {
+		return s.gitHubAccess(ctx, in, out)
+	}
+	return s.gitHostAccess(ctx, in, out)
+}
+
+func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
+	if s.github == nil || s.db == nil || !s.github.Configured(ctx) {
+		out.State = gitAccessNotConfigured
+		return out, nil
+	}
+	repo := out.Ref.RepoPath
+	tok, who, err := s.github.ScopedUserToken(ctx, in.WorkspaceID, out.PersonID, repo, in.Write)
+	if err == nil {
+		out.State, out.Login = gitAccessOK, who.Login
+		out.Username, out.Token, out.ExpiresAt = "x-access-token", tok.Value, tok.ExpiresAt
+		return out, nil
+	}
+	if !errors.Is(err, githubapp.ErrNoUserToken) && !errors.Is(err, githubapp.ErrReauthorize) && !errors.Is(err, githubapp.ErrRepoUnreachable) {
+		return out, err
+	}
+	why, err := s.github.CheckRepoAccess(ctx, in.WorkspaceID, out.PersonID, repo)
+	if err != nil {
+		return out, err
+	}
+	out.Login, out.Certain, out.ManageURL = why.Login, why.Certain, why.ManageURL
+	// The state names are githubapp's. "ok" here means access appeared between the two questions.
+	if out.State = gitAccessState(why.State); why.State == githubapp.AccessOK {
+		return out, fmt.Errorf("github changed its answer about %s; try again", repo)
+	}
+	return out, nil
+}
+
+// gitHostAccess is gitAccessFor for GitLab and other HTTPS hosts: the person's saved token.
+func (s *Server) gitHostAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {
+	reg := s.gitHostRegistry()
+	auth := githost.AuthContext{WorkspaceID: in.WorkspaceID, ActingUserID: out.PersonID, Write: in.Write, ForSandbox: in.Shared}
+	ref, prov, err := reg.Resolve(ctx, in.RepoURL, auth)
+	if err == nil {
+		out.Ref = ref
+		var cred githost.GitCredential
+		if cred, err = prov.GitCredentials(ctx, ref, auth); err == nil {
+			out.State, out.Username, out.Token = gitAccessOK, cred.Username, cred.Secret
+			if cred.ExpiresAt != nil {
+				out.ExpiresAt = *cred.ExpiresAt
+			}
+			return out, nil
+		}
+	}
+	switch {
+	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
+		out.State = gitAccessNotForShared
+	case errors.Is(err, githost.ErrAuthRequired), errors.Is(err, githost.ErrHostUnsupported):
+		out.State = gitAccessNotConnected
+		if s.savedTokenExpired(ctx, out.PersonID, out.Ref.Host) {
+			out.State = gitAccessReconnect
+		}
+	default:
+		return out, err
+	}
+	if s.publicOnHost(ctx, reg, out.Ref) {
+		out.State = gitAccessPublic
+	}
+	return out, nil
+}
+
+func (s *Server) savedTokenExpired(ctx context.Context, personID, host string) bool {
+	if s.db == nil || personID == "" {
+		return false
+	}
+	row, err := s.db.GetUserGitHostToken(ctx, personID, host)
+	return err == nil && row.ExpiresAt != nil && !time.Now().Before(*row.ExpiresAt)
+}
+
+// publicOnHost asks a non-GitHub host, without credentials, whether it lets anyone read ref.
+func (s *Server) publicOnHost(ctx context.Context, reg *githost.Registry, ref githost.RepoRef) bool {
+	if !reg.Policy().AllowsProbePort(ref.Host) {
+		return false
+	}
+	resp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, "", "")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// gitPersonName is how messages name someone: their name, else the part of their email before @.
+func (s *Server) gitPersonName(ctx context.Context, personID string) string {
+	if s.db == nil || personID == "" {
+		return ""
+	}
+	u, err := s.db.GetUser(ctx, personID)
+	if err != nil {
+		return ""
+	}
+	if n := strings.TrimSpace(u.Name); n != "" {
+		return n
+	}
+	name, _, _ := strings.Cut(u.Email, "@")
+	return strings.TrimSpace(name)
+}
+
+// gitAccessHelp is one line that says what is missing and what to do, plus the fix the thread
+// offers for it ("" when there is nothing to fix). It names the person, because someone else may
+// read it: a member looking at a run that uses its owner's account.
+func (s *Server) gitAccessHelp(ctx context.Context, a gitAccess) (message, fix string) {
+	repo, owner := a.Ref.RepoPath, a.Ref.Owner
+	person := s.gitPersonName(ctx, a.PersonID)
+	if person == "" {
+		person = "The person this runs for"
+	}
+	host, page := "GitHub", "Settings → Account → Integrations → GitHub"
+	if a.Ref.HostKind != githost.HostGitHub {
+		host, page = a.Ref.Host, "Settings → Account → Integrations → GitLab"
+	}
+	connect := protocol.CheckoutFixConnectGitHub
+	if a.Ref.HostKind != githost.HostGitHub {
+		connect = protocol.CheckoutFixConnectGitLab
+	}
+	account := person + "'s GitHub account"
+	if a.Login != "" {
+		account += " (@" + a.Login + ")"
+	}
+	either := ", or that account has no access to it"
+	if a.Certain {
+		either = ""
+	}
+	switch a.State {
+	case gitAccessNotConnected:
+		return fmt.Sprintf("%s has to connect %s to use %s: %s", person, host, repo, page), connect
+	case gitAccessReconnect:
+		return fmt.Sprintf("%s's %s connection expired. Reconnect it to use %s: %s", person, host, repo, page), connect
+	case gitAccessAppMissing:
+		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App isn't installed on %s%s", account, repo, owner, either), protocol.CheckoutFixInstallApp
+	case gitAccessAppSuspended:
+		return fmt.Sprintf("The ton618 GitHub App is suspended on %s. An owner of %s has to unsuspend it on GitHub", owner, owner), protocol.CheckoutFixRepoAccess
+	case gitAccessNotIncluded:
+		return fmt.Sprintf("%s can't use %s: the ton618 GitHub App on %s doesn't include it%s", account, repo, owner, either), protocol.CheckoutFixRepoAccess
+	case gitAccessNone:
+		return fmt.Sprintf("%s has no access to %s, or it doesn't exist", account, repo), protocol.CheckoutFixRetry
+	case gitAccessNotForShared:
+		return fmt.Sprintf("%s's %s token may only be used on their own computer. Allow it for the cloud and shared computers in %s", person, host, page), connect
+	case gitAccessNotConfigured:
+		return "GitHub isn't set up on this server, so private repositories can't be used in the cloud or on shared computers", protocol.CheckoutFixRetry
+	case gitAccessPublic:
+		return fmt.Sprintf("%s is public: it can be cloned, but not pushed to with %s", repo, account), connect
+	}
+	return "", ""
+}
