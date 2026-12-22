@@ -166,7 +166,7 @@ func (s *Service) lead(ctx context.Context) (held bool, err error) {
 		if _, err := conn.Exec(ctx, `SELECT 1`); err != nil {
 			return true, fmt.Errorf("leader connection lost: %w", err)
 		}
-		s.tickOn(ctx, conn)
+		s.Tick(ctx)
 		timer.Reset(s.tick)
 	}
 }
