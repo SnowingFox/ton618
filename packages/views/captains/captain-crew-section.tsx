@@ -2,12 +2,11 @@ import * as React from "react";
 import { ChevronRight, RotateCcw } from "lucide-react";
 import {
   MAX_CONCURRENT_CREW,
-  projectPlaceProblem,
   type EffortLevel,
   type ExecutionTarget,
   type HarnessId,
   type MachineView,
-  type Project,
+  type ProjectPlace,
 } from "@ton618/core";
 import {
   Button,
@@ -49,8 +48,8 @@ export interface CaptainCrewSectionProps {
   modelKey: string;
   routeId: string;
   effort: EffortLevel;
-  /** The captain's project: its crew works there. */
-  project?: Project | null;
+  /** Why the crew can't run on a computer: it works in the captain's project. */
+  problemAt: (place: ProjectPlace) => string | undefined;
   crewRuntime: string;
   /** Why the crew can't run there in the project. */
   crewProblem?: string;
@@ -91,7 +90,7 @@ export function CaptainCrewSection({
   modelKey,
   routeId,
   effort,
-  project,
+  problemAt,
   crewRuntime,
   crewProblem,
   onCrewRuntimeChange,
@@ -184,7 +183,7 @@ export function CaptainCrewSection({
                           <SelectItem
                             key={t.id}
                             value={`${TARGET_PREFIX}${t.id}`}
-                            disabled={Boolean(projectPlaceProblem(project, t))}
+                            disabled={Boolean(problemAt(t))}
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <TargetIcon kind={t.kind} />

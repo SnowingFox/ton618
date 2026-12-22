@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import { projectPlaceProblem, type HarnessId } from "@ton618/core";
+import type { HarnessId } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -250,7 +250,7 @@ export function CaptainForm({
                             <SelectItem
                               key={t.id}
                               value={`${TARGET_PREFIX}${t.id}`}
-                              disabled={Boolean(projectPlaceProblem(f.placesProject, t))}
+                              disabled={Boolean(f.problemAt(t))}
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 <span
@@ -366,7 +366,7 @@ export function CaptainForm({
                 modelKey={f.modelKey}
                 routeId={f.routeId}
                 effort={f.effort}
-                project={f.placesProject}
+                problemAt={f.problemAt}
                 crewRuntime={f.crewRuntime}
                 crewProblem={f.crewProblem}
                 onCrewRuntimeChange={f.setCrewRuntime}

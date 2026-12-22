@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { act } from "react";
-import type { CaptainAvatar } from "@ton618/core";
+import { useComposerStore, type CaptainAvatar } from "@ton618/core";
 import { CAPTAIN_ID, DOM_KEYS, useCaptainHookFixture } from "./captain-hook-fixtures";
 import { useCaptainForm } from "./use-captain-form";
 
@@ -83,6 +83,28 @@ describe("useCaptainForm keeps the stored avatar on unrelated edits (TON-337 M1)
 const PLUM = "oklch(32% 0.081 337)";
 const IRIS = "oklch(32% 0.092 298)";
 const NEPTUNE: CaptainAvatar = { kind: "pixel", value: "neptune", background: IRIS };
+
+// The composer's last project and device are for new work. Filled into a captain that has none, they
+// would show as its own, and decide where it may run (TON-369).
+describe("editing starts from the captain, not from what the composer remembers", () => {
+  for (const deferred of [false, true]) {
+    test(deferred ? "after a late load" : "when loaded", async () => {
+      const composer = useComposerStore.getState();
+      composer.setSelectedProjectId("other-project");
+      composer.setSelectedTargetId("other-device");
+      try {
+        const box = await mountEditForm(undefined, deferred);
+        expect(box.form.projectId).toBe("__none__");
+        expect(box.form.runtimeValue).not.toContain("other-device");
+        await act(async () => box.form.setName("Renamed"));
+        expect(await submit(box)).toEqual({ name: "Renamed" });
+      } finally {
+        composer.setSelectedProjectId(null);
+        composer.setSelectedTargetId(null);
+      }
+    });
+  }
+});
 
 describe("sky-only edits keep the stored body (TON-337 review v2 M1)", () => {
   const stored = (value: string): CaptainAvatar => ({ kind: "pixel", value, background: PLUM });

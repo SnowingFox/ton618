@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
-  projectPlaceProblem,
   useBotCard,
   useCaptains,
   useComposerStore,
@@ -16,6 +15,7 @@ import {
   type EffortLevel,
   type HarnessId,
   type Project,
+  type ProjectPlace,
   type UpdateCaptainInput,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
@@ -83,9 +83,11 @@ export function useCaptainForm(captainId: string | null) {
   const updateCaptain = useUpdateCaptain();
   const deleteBot = useDeleteBot();
 
-  // The composers' "Cloud" isn't a computer a captain runs on, so it counts as no choice here.
+  // What the composers remember is only for a new captain: an edited one has its own project and
+  // computer. Their "Cloud" isn't a computer a captain runs on, so it counts as no choice.
+  const rememberedProjectId = isEdit ? undefined : composer.selectedProjectId;
   const rememberedTargetId =
-    composer.selectedTargetId === CLOUD_AUTO_TARGET_ID ? undefined : composer.selectedTargetId || undefined;
+    isEdit || composer.selectedTargetId === CLOUD_AUTO_TARGET_ID ? undefined : composer.selectedTargetId || undefined;
   const resolveInitialRuntime = React.useCallback(
     (targetId?: string) => runtimeValueFor(targetId, targets, machines),
     [targets, machines],
@@ -111,7 +113,7 @@ export function useCaptainForm(captainId: string | null) {
   );
   const previewAvatar = avatarDraft.avatar;
   const [projectId, setProjectId] = React.useState<string>(
-    existing?.projectId || composer.selectedProjectId || NO_PROJECT,
+    existing?.projectId || rememberedProjectId || NO_PROJECT,
   );
   const [runtimeValue, setRuntimeValue] = React.useState<string>(() =>
     resolveInitialRuntime(
@@ -416,16 +418,16 @@ export function useCaptainForm(captainId: string | null) {
   const retryRecord = () => void (listMissed ? cardQuery.refetch() : captainsQuery.refetch());
   // A stored or remembered computer that doesn't fit the project stays shown, as not valid, until the
   // person changes it (TON-369). A default that nobody chose fits from the start.
-  const placesProject = isEdit ? places.project : selectedProject;
-  const problemOf = (value: string) => {
-    const place = runtimePlace(value, targets);
-    return place && targetsQuery.isSuccess ? projectPlaceProblem(placesProject, place) : undefined;
-  };
+  // A new captain without the remembered project has none, and says so; an edited one keeps its own.
+  const withoutProject = !isEdit && !selectedProject;
+  const problemAt = (place: ProjectPlace) => (withoutProject ? undefined : places.problemAt(place));
+  const problemOf = (value: string) =>
+    targetsQuery.isSuccess && !withoutProject ? places.choiceProblem(runtimePlace(value, targets)) : undefined;
   const runtimeProblem = problemOf(runtimeValue);
   const crewProblem = isEdit ? problemOf(crewRuntime) : undefined;
   const nothingChosen = !isEdit && !runtimeTouched && !rememberedTargetId;
   const fitting = nothingChosen && runtimeProblem
-    ? startPlace({ project: placesProject, devices: standaloneTargets, cloudEnabled: false }).target?.id
+    ? startPlace({ project: selectedProject, devices: standaloneTargets, cloudEnabled: false }).target?.id
     : undefined;
   React.useEffect(() => {
     if (fitting) setRuntimeValue(`${TARGET_PREFIX}${fitting}`);
@@ -582,7 +584,7 @@ export function useCaptainForm(captainId: string | null) {
     projectId,
     selectedProject,
     noProjectsYet,
-    placesProject,
+    problemAt,
     runtimeProblem,
     crewProblem,
     applyProject,

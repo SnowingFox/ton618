@@ -81,7 +81,7 @@ async function open(place, { projects, saved, orphan, device, cloud = true, mach
   });
   if (blocked) await page.addInitScript(() => { window.open = () => null; });
   await page.goto(`https://fixture.invalid/${place}${device ? `?device=${device}` : ""}`);
-  if (place !== "footer" && place !== "settings") await page.getByRole("button", { name: "Open it" }).click();
+  if (!["footer", "settings", "captain-card"].includes(place)) await page.getByRole("button", { name: "Open it" }).click();
   const posted = (path) => sent.filter((s) => s.path === path).map((s) => s.body);
   return { context, page, checked, posted, errors, close: () => context.close() };
 }
@@ -362,6 +362,35 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await pickNotes(t.page);
     await t.page.locator('[data-slot="new-workstream-footer"]').getByText(`${REMOVED}.`).waitFor();
     expect(await t.page.getByRole("button", { name: "Create workstream" }).isDisabled()).toBe(true);
+    await t.close();
+  }, 30_000);
+
+  test("the captain settings card marks a crew computer that doesn't fit, and saves the changed one", async () => {
+    const t = await open("captain-card");
+    await t.page.getByText(`${STAYS}.`).waitFor();
+    const branch = t.page.getByPlaceholder("ton618");
+    await branch.fill("lee2");
+    const save = t.page.getByRole("button", { name: "Save defaults" });
+    expect(await save.isDisabled()).toBe(true);
+    await t.page.getByRole("combobox").nth(1).click();
+    expect(await t.page.getByRole("option", { name: "Linux", exact: true }).isDisabled()).toBe(true);
+    await t.page.getByRole("option", { name: "Same as bot" }).click();
+    await save.click();
+    await settle(t.page);
+    const [patch] = t.posted("/api/captains/c");
+    expect(patch.botConfig.crewTargetId).toBeUndefined();
+    expect(patch.botConfig.branchPrefix).toBe("lee2");
+    await t.close();
+  }, 30_000);
+
+  test("the captain settings card saves nothing while its project can't be found", async () => {
+    const t = await open("captain-card", { projects: { list: [] } });
+    await t.page.getByText("Its project isn't available.").first().waitFor();
+    await t.page.getByPlaceholder("ton618").fill("lee2");
+    expect(await t.page.getByRole("button", { name: "Save defaults" }).isDisabled()).toBe(true);
+    await t.page.getByRole("combobox").first().click();
+    expect(await t.page.getByRole("option", { name: "Linux", exact: true }).isDisabled()).toBe(true);
+    expect(t.posted("/api/captains/c")).toEqual([]);
     await t.close();
   }, 30_000);
 });

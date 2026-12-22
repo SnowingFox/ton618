@@ -97,7 +97,8 @@ func (s *Server) askAboutGitAddress(ctx context.Context, r *http.Request, worksp
 }
 
 // folderOrigin reads the origin of the Git folder at path, without credentials ("" = it has none).
-// An error means the device didn't answer.
+// It has to be the folder's own: Git also answers for a plain folder inside a repository, but that
+// address belongs to the repository around it. An error means the device didn't answer.
 func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string) (string, error) {
 	if exec == nil {
 		return "", errDeviceOffline
@@ -105,7 +106,7 @@ func folderOrigin(ctx context.Context, exec target.ExecutionTarget, path string)
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	res, err := exec.ExecOnce(cctx, target.ExecRequest{
-		Command: `p=` + target.ShellPathExpr(path) + `; git -C "$p" remote get-url origin 2>/dev/null || true`,
+		Command: `p=` + target.ShellPathExpr(path) + `; [ -n "$(git -C "$p" rev-parse --show-prefix 2>/dev/null)" ] || git -C "$p" remote get-url origin 2>/dev/null || true`,
 		Shell:   true,
 		Timeout: 5 * time.Second,
 	})
@@ -271,7 +272,7 @@ func originToCheck(ctx context.Context, exec target.ExecutionTarget, path string
 	case err != nil:
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckDeviceOffline, Message: "The folder's device didn't answer, so its Git remote is unknown"}
 	case origin == "":
-		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoRemote, Message: "The folder has no Git remote, so the cloud has nothing to clone"}
+		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoRemote, Message: "The folder has no Git remote of its own, so the cloud has nothing to clone"}
 	}
 	return origin, check
 }

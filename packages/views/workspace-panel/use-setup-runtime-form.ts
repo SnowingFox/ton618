@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   MAX_CONCURRENT_CREW,
-  projectPlaceProblem,
   useMachines,
   useModels,
   useTargets,
@@ -10,7 +9,6 @@ import {
   type BotConfig,
   type EffortLevel,
   type HarnessId,
-  type ProjectPlace,
   type Thread,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
@@ -175,13 +173,13 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
 
   // Where the captain's project may run (TON-369): a computer that doesn't fit has to be changed first.
   const places = useProjectPlaces(bot?.projectId);
-  const problemAt = (place: ProjectPlace | undefined) =>
-    place && targetsQuery.isSuccess ? projectPlaceProblem(places.project, place) : undefined;
-  const botProblem = problemAt(runtimePlace(botRuntime, targets));
-  const crewProblem = problemAt(runtimePlace(crewRuntime, targets));
+  const botProblem = targetsQuery.isSuccess ? places.choiceProblem(runtimePlace(botRuntime, targets)) : undefined;
+  const crewProblem = targetsQuery.isSuccess ? places.choiceProblem(runtimePlace(crewRuntime, targets)) : undefined;
+  const canSave =
+    !updateCaptain.isPending && places.state !== "loading" && places.state !== "gone" && !botProblem && !crewProblem;
 
   const saveRuntimeConfig = () => {
-    if (botProblem || crewProblem) return;
+    if (!canSave) return;
     const clampedMax = Math.min(
       MAX_CONCURRENT_CREW,
       Math.max(1, Math.round(maxConcurrentCrew || MAX_CONCURRENT_CREW)),
@@ -260,10 +258,10 @@ export function useSetupRuntimeForm(botId: string, bot?: Thread) {
     envEntries,
     dirty,
     saving: updateCaptain.isPending,
-    problemAt,
+    problemAt: places.problemAt,
     botProblem,
     crewProblem,
-    canSave: !updateCaptain.isPending && places.state !== "loading" && !botProblem && !crewProblem,
+    canSave,
     wakingMachine: wakeMachine.isPending,
     activeBotMachine,
     activeBotMachineStatus,

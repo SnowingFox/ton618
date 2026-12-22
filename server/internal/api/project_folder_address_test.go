@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -132,6 +134,42 @@ func TestRelocatingAFolderChecksItsRepository(t *testing.T) {
 	f.srv.nodeHub.RegisterRuntime(&dirNode{id: strings.TrimPrefix(device, "tgt-"), dirs: map[string]bool{"/home/bob/web2": true}, nonGit: map[string]bool{"/home/bob/web2": true}})
 	if rec := f.as(f.bob, "PUT", "/api/projects/"+shared.ID+"/folders/"+ids[0]+"/paths/"+device, map[string]any{"path": "/home/bob/web2"}); rec.Code != http.StatusForbidden {
 		t.Errorf("a member changed the folder's repository: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A plain folder inside a repository has no address of its own: it never gets the one of the repository
+// around it, however it comes into the project (the first case is TH-2784's).
+func TestAFolderInsideARepositoryHasNoAddress(t *testing.T) {
+	f := newGitFolders(t)
+	inside := func(repository, name string) string {
+		dir := filepath.Join(repository, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	first, second := f.folder("first", gitHubPrivate), f.folder("second", gitHubPublic)
+	shared := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.target, "folders": []string{first, second}}), http.StatusCreated)
+	folder := "/api/projects/" + shared.ID + "/folders/" + extraOf(t, shared).ID
+	for name, docs := range map[string]string{"another repository": inside(f.folder("other", onlyBobsRepo), "docs"), "its own": inside(second, "docs")} {
+		located := f.read(f.as(f.ada, "PUT", folder+"/paths/"+f.target, map[string]any{"path": docs}), http.StatusOK)
+		if extra := extraOf(t, located); extra.RepoURL != "" || extra.Paths[0].Path != docs {
+			t.Errorf("located in %s: %+v", name, extra)
+		}
+	}
+	docs := inside(second, "docs")
+	if got := f.read(f.as(f.ada, "POST", folder+"/primary", nil), http.StatusOK); got.RepoURL != "" || (got.Cwd != docs && got.Cwd != inside(filepath.Join(f.dir, "other"), "docs")) {
+		t.Errorf("made primary: %q in %q", got.RepoURL, got.Cwd)
+	}
+	added := f.read(f.as(f.ada, "POST", "/api/projects/"+f.create(f.ada, "third", gitHubPublic).ID+"/folders", map[string]any{"targetId": f.target, "path": docs}), http.StatusOK)
+	if extra := extraOf(t, added); extra.RepoURL != "" {
+		t.Errorf("added: %q", extra.RepoURL)
+	}
+	// In a project that stays on its device it keeps the project there, although the repository around it is public.
+	own := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "own", "targetId": f.target, "cwd": f.folder("own", "")}), http.StatusCreated)
+	f.read(f.as(f.ada, "POST", "/api/projects/"+own.ID+"/folders", map[string]any{"targetId": f.target, "path": docs}), http.StatusOK)
+	if rec := f.as(f.ada, "PATCH", "/api/projects/"+own.ID, map[string]any{"repoUrl": gitHubPrivate}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "docs: The folder has no Git remote of its own") {
+		t.Errorf("opened with it: %d %s", rec.Code, rec.Body)
 	}
 }
 

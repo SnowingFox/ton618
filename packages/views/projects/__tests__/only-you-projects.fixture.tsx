@@ -11,6 +11,7 @@ import { TargetFooterPopover } from "../../thread/target-footer-popover";
 import { NewThreadPalette, openNewThreadPalette } from "../../threads/new-thread-palette";
 import { NewWorkstreamDialogHost } from "../../workstreams/new-workstream-dialog";
 import { openNewWorkstreamDialog } from "../../workstreams/workstream-dialog-store";
+import { SetupRuntimeCard } from "../../workspace-panel/setup-runtime-card";
 import { NewProjectDialog } from "../new-project-dialog";
 import { ProjectGitAddressRow } from "../project-git-address-row";
 
@@ -26,6 +27,7 @@ const platform: PlatformAdapter = {
   },
 };
 const MAC = { id: "mac", kind: "local", name: "Mac", status: "online", defaultCwd: "/home/mac" } as ExecutionTarget;
+const CAPTAIN = { id: "c", title: "Review", targetId: "mac", projectId: "p", harness: "claude-code", modelKey: "m", routeId: "r", botConfig: { crewTargetId: "linux", branchPrefix: "lee" } } as Thread;
 const THREAD = { id: "t", targetId: "mac", projectId: "p", runOn: "target", cwd: "/w/notes", branch: "main" } as Thread;
 
 function Opened({ open, children }: { open: () => void; children: React.ReactNode }): React.JSX.Element {
@@ -83,6 +85,8 @@ function Page(): React.JSX.Element {
       return <Opened open={() => { remember(); openNewCaptainDialog(); }}><CaptainDialogHost /></Opened>;
     case "edit-captain":
       return <Opened open={() => openEditCaptainDialog("c")}><CaptainDialogHost /></Opened>;
+    case "captain-card":
+      return <SetupRuntimeCard botId="c" bot={CAPTAIN} loadingCaptains={false} />;
     case "settings":
       return <Settings />;
     case "footer":
