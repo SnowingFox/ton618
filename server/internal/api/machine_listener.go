@@ -98,7 +98,7 @@ func (s *Server) allowMachineRelay(w http.ResponseWriter, r *http.Request) bool 
 			return false
 		}
 		s.auditDenied(r, p, err.Error())
-		writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+		writeError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 		return false
 	}
 	if (p.Kind == auth.PrincipalTurn && p.RouteID != "" && p.RouteKind == string(protocol.RouteKindMagpie)) ||
@@ -137,7 +137,7 @@ func (s *Server) wsAuthMiddleware(next http.Handler) http.Handler {
 					return
 				}
 				s.auditDenied(r, p, err.Error())
-				writeError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+				writeError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 				return
 			}
 		}

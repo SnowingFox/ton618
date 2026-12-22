@@ -539,7 +539,7 @@ func (g *ModelGateway) authenticate(w http.ResponseWriter, r *http.Request) (aut
 				Time: g.now(), ActorKind: string(auth.PrincipalAnonymous), ActorID: auth.DisplayPrefix(tok), Action: "auth.denied",
 				Resource: "gateway:" + r.URL.Path, Outcome: "denied", Detail: map[string]any{"reason": err.Error()},
 			})
-			writeGatewayError(w, http.StatusUnauthorized, "unauthorized", err.Error())
+			writeGatewayError(w, http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error())
 			return auth.Principal{}, false
 		}
 		writeGatewayError(w, http.StatusServiceUnavailable, "auth_unavailable", "could not verify the token")

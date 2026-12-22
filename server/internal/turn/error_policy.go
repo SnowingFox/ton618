@@ -334,7 +334,7 @@ func isInternalPlatformRelayError(msg string) bool {
 	if low == "" {
 		return false
 	}
-	return strings.Contains(low, "invalid or unknown token") ||
+	return strings.Contains(low, "invalid or unknown token") || strings.Contains(low, "this turn is over, so its access has ended") ||
 		strings.Contains(low, "route gateways accept turn tokens only") ||
 		strings.Contains(low, "this turn token is for another route") ||
 		strings.Contains(low, "this token cannot use the official gateway") ||
