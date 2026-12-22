@@ -2,14 +2,12 @@ import * as React from "react";
 import {
   useShellStore,
   useWorkingThreadCount,
-  type ApprovalBlock,
-  type QuestionBlock,
   type Thread,
   type ThreadStreamState,
 } from "@ton618/core";
 import { usePresence, type SideSheetPresentation } from "@ton618/ui";
 import { needsAttention } from "../captains/fleet-shared";
-import { useNavigation } from "../navigation";
+import { useOpenThread } from "../entities/open-thread-beside";
 import {
   getWorkspacePanelStore,
   useThreadWorkspacePanelState,
@@ -18,11 +16,10 @@ import {
 } from "../workspace-panel";
 import { useWorkspacePanelOpenState } from "../workspace-panel/use-workspace-panel-open";
 import { activityDockState, type ActivitySummary, type ActivityTab } from "./activity-tray";
-import { isPlanStale, resolvePlanDockState } from "./dock-model";
 import { useCaptainRequests } from "./captain-requests-pill";
 import { useIntegrationNeedsYou } from "./integration-needs-you";
-import { useQuestionComposerRouting } from "./question-tray";
 import type { DiffChangeStats } from "./thread-metrics";
+import { useRequestTrays } from "./use-request-trays";
 import type { ThreadWorkspaceTab } from "./workspace-tabs";
 
 export interface UseThreadDocksParams {
@@ -50,7 +47,7 @@ export function useThreadDocks({
   diffStats,
   setActiveWorkspaceTab,
 }: UseThreadDocksParams) {
-  const nav = useNavigation();
+  const openThread = useOpenThread();
   const rightPanel = useShellStore((s) => s.rightPanel);
   const openRightPanel = useShellStore((s) => s.openRightPanel);
   const closeRightPanel = useShellStore((s) => s.closeRightPanel);
@@ -60,28 +57,12 @@ export function useThreadDocks({
     ((behavior?: ScrollBehavior) => void) | null
   >(null);
 
-  // Per-item minimized tracking so new plans/questions/approvals always pop open cleanly
-  const [minimizedPlanId, setMinimizedPlanId] = React.useState<string | null>(
-    null,
-  );
-  const [minimizedQuestionId, setMinimizedQuestionId] = React.useState<
-    string | null
-  >(null);
-  const [minimizedApprovalId, setMinimizedApprovalId] = React.useState<
-    string | null
-  >(null);
-  // A plan whose pill was dismissed stays out of the dock until a new plan arrives
-  const [dismissedPlanId, setDismissedPlanId] = React.useState<string | null>(null);
   // The captain's open requests (TON-387): only a click on their pill opens the tray.
   const [requestsOpen, setRequestsOpen] = React.useState(false);
 
-  // Reset per-thread transient UI state cleanly on thread switch so trays and
-  // scroll-pin pills never carry stale state or flash between threads.
+  // Reset per-thread transient UI state cleanly on thread switch so scroll-pin pills never carry
+  // stale state or flash between threads.
   React.useLayoutEffect(() => {
-    setMinimizedPlanId(null);
-    setMinimizedQuestionId(null);
-    setMinimizedApprovalId(null);
-    setDismissedPlanId(null);
     setRequestsOpen(false);
     setPinnedToBottom(true);
   }, [threadId]);
@@ -104,55 +85,14 @@ export function useThreadDocks({
   );
   const handleToggleWorkspacePanel = workspacePanelOpen.toggle;
 
-  // Pending interactive trays from live stream
-  const pendingApprovals = React.useMemo<ApprovalBlock[]>(() => {
-    if (!stream) return [];
-    return Object.values(stream.pendingApprovals).sort((a, b) => a.seq - b.seq);
-  }, [stream]);
-
-  const pendingQuestions = React.useMemo<QuestionBlock[]>(() => {
-    if (!stream) return [];
-    return Object.values(stream.pendingQuestions).sort((a, b) => a.seq - b.seq);
-  }, [stream]);
-
-  const activeApproval = pendingApprovals[0] ?? null;
-  const activeQuestion = pendingQuestions[0] ?? null;
-  // A proposed plan from an earlier turn was never reviewed: no tray or pill
-  const activePlan =
-    stream?.pendingPlan &&
-    stream.pendingPlan.status === "proposed" &&
-    !isPlanStale(stream.pendingPlan.turnId, stream.turnOrder)
-      ? stream.pendingPlan
-      : null;
-
-  const approvalMinimized = Boolean(
-    activeApproval && minimizedApprovalId === activeApproval.approvalId,
-  );
-  const questionMinimized = Boolean(
-    activeQuestion && minimizedQuestionId === activeQuestion.questionId,
-  );
-
   const captainRequests = useCaptainRequests(thread?.isCaptain ? threadId : undefined);
 
-  // Priority stack above composer: ApprovalTray > QuestionTray > the captain's requests > PlanTray
-  const planDock = resolvePlanDockState(
-    activePlan?.planId,
-    minimizedPlanId,
-    dismissedPlanId,
-    Boolean(
-      (activeApproval && !approvalMinimized) || (activeQuestion && !questionMinimized) || requestsOpen,
-    ),
-  );
-  const activeTrayKind: "approval" | "question" | "requests" | "plan" | null =
-    activeApproval && !approvalMinimized
-      ? "approval"
-      : activeQuestion && !questionMinimized
-        ? "question"
-        : requestsOpen
-          ? "requests"
-          : planDock === "open"
-            ? "plan"
-            : null;
+  // What the live turn waits for: ApprovalTray > QuestionTray > the captain's requests > PlanTray
+  const { questionRouting, ...trays } = useRequestTrays({ threadId, stream, harness: thread?.harness, requestsOpen });
+  const {
+    activeApproval, activeQuestion, activePlan, activeTrayKind,
+    setMinimizedApprovalId, setMinimizedQuestionId, setMinimizedPlanId, setDismissedPlanId,
+  } = trays;
   const openCaptainRequests = () => {
     if (activeApproval) setMinimizedApprovalId(activeApproval.approvalId);
     if (activeQuestion) setMinimizedQuestionId(activeQuestion.questionId);
@@ -180,15 +120,15 @@ export function useThreadDocks({
     closeRightPanel,
   ]);
 
-  // A crew thread opened from the captain chat (TON-349): a tab in the captain's right pane.
-  const crewPanel =
-    rightPanel?.kind === "crew" && rightPanel.threadId === threadId ? rightPanel : null;
+  // Another thread opened from a link on this page (TON-219): a tab in the right pane.
+  const threadPanel =
+    rightPanel?.kind === "thread" && rightPanel.threadId === threadId ? rightPanel : null;
   React.useEffect(() => {
-    if (!crewPanel || !threadId) return;
-    getWorkspacePanelStore().openCrewTab(threadId, crewPanel.crewId, panelDefaults);
+    if (!threadPanel || !threadId) return;
+    getWorkspacePanelStore().openThreadTab(threadId, threadPanel.openThreadId, panelDefaults);
     openWorkspacePanel();
     closeRightPanel();
-  }, [crewPanel, threadId, panelDefaults, openWorkspacePanel, closeRightPanel]);
+  }, [threadPanel, threadId, panelDefaults, openWorkspacePanel, closeRightPanel]);
 
   const activityTab: ActivityTab | null =
     rightPanel?.kind === "tasks" && rightPanel.threadId === threadId
@@ -216,12 +156,6 @@ export function useThreadDocks({
     // A stopped or expired last wake-up must not reopen the drawer on the next one.
     if (activityTab && !activityVisible) handleActivityTabChange(null);
   }, [activityTab, activityVisible, handleActivityTabChange]);
-
-  const questionRouting = useQuestionComposerRouting(
-    threadId,
-    activeTrayKind === "question" ? activeQuestion : null,
-    thread?.harness,
-  );
 
   const workspacePanelAttention = React.useMemo(() => {
     if (activeApproval || activeQuestion || activePlan) return true;
@@ -278,11 +212,6 @@ export function useThreadDocks({
     setActiveWorkspaceTab,
   ]);
 
-  const hasMinimizedPill =
-    (activeApproval && approvalMinimized) ||
-    (activeQuestion && questionMinimized) ||
-    planDock === "pill" ||
-    (activeQuestion && activeTrayKind !== "question");
   const showJumpToLatest =
     !pinnedToBottom && (stream?.turnOrder.length ?? 0) > 0;
 
@@ -310,7 +239,7 @@ export function useThreadDocks({
   const openIntegrationNotice = () => {
     if (!threadId || !integrationNotice) return;
     if (integrationNotice.threadId) {
-      nav.push(`/threads/${integrationNotice.threadId}`);
+      openThread({ id: integrationNotice.threadId });
       return;
     }
     getWorkspacePanelStore().openTab(threadId, "integrations", panelDefaults);
@@ -338,7 +267,7 @@ export function useThreadDocks({
   };
 
   const showOtherPills = Boolean(
-    hasMinimizedPill ||
+    trays.hasPill ||
       jumpPresence.value ||
       activityPillPresence.value ||
       integrationNotice ||
@@ -350,30 +279,17 @@ export function useThreadDocks({
   );
 
   return {
+    trays,
     pinnedToBottom,
     setPinnedToBottom,
     scrollToBottomRef,
-    minimizedPlanId,
-    setMinimizedPlanId,
-    minimizedQuestionId,
-    setMinimizedQuestionId,
-    minimizedApprovalId,
-    setMinimizedApprovalId,
-    setDismissedPlanId,
     effectiveWorkspacePanelOpen,
     openWorkspacePanel,
     closeWorkspacePanel,
     handleToggleWorkspacePanel,
     closeRightPanel,
     subagentPanel,
-    pendingApprovals,
-    activeApproval,
     activeQuestion,
-    activePlan,
-    approvalMinimized,
-    questionMinimized,
-    planDock,
-    activeTrayKind,
     activityTab,
     activityVisible,
     handleActivityTabChange,

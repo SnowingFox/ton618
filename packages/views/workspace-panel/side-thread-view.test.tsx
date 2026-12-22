@@ -6,7 +6,8 @@ import { CoreProvider, type PlatformAdapter, type Thread } from "@ton618/core";
 import { ComposerCard } from "../composer/composer-card";
 import { WebNavigationProvider } from "../navigation/web";
 import { isLegacySideChatId } from "./side-chat-store";
-import { SideThreadDivider, SideThreadView } from "./side-thread-view";
+import { SideThreadDivider } from "./side-thread-divider";
+import { SideThreadView } from "./side-thread-view";
 
 const STUB_PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -44,17 +45,27 @@ function wrap(node: React.ReactNode): string {
 
 describe("side threads (TON-163)", () => {
   test("the divider names the parent, with its title as the only link", () => {
-    const html = wrap(<SideThreadDivider parent={parent} onOpenParent={() => undefined} />);
+    const html = wrap(<SideThreadDivider relation="side" parent={parent} onOpenParent={() => undefined} />);
     expect(html).toContain('data-slot="side-thread-divider"');
     expect(html).toContain("Side thread of");
     expect(html).toContain("Starting a conversation");
     expect(html).toContain("text-[var(--text-link)]");
   });
 
-  test("while the parent loads the divider keeps its footprint (skeleton, no pop-in)", () => {
-    const html = wrap(<SideThreadDivider />);
-    expect(html).toContain("Side thread of");
-    expect(html).toContain("animate-pulse");
+  test("while the thread is unknown the line keeps its place and names nobody", () => {
+    for (const html of [wrap(<SideThreadDivider relation={undefined} parent={parent} />), wrap(<SideThreadDivider relation="side" />)]) {
+      expect(html).toContain("min-h-[34px]");
+      expect(html).toContain('data-slot="skeleton"');
+      expect(html).not.toMatch(/Side thread of|Crew of|Starting a conversation/);
+    }
+  });
+
+  test("any other thread is named itself, never as the page's side thread (TON-219)", () => {
+    const html = wrap(<SideThreadDivider relation="other" parent={parent} thread={{ code: "TH-9", title: "Slow query" }} fullPageHref="/threads/th-9" />);
+    expect(html).toContain("TH-9");
+    expect(html).toContain("Slow query");
+    expect(html).toContain('aria-label="Open full page"');
+    expect(html).not.toMatch(/Side thread of|Crew of|Starting a conversation/);
   });
 
   test("a side thread composer shows the parent's harness locked and read-only", () => {
@@ -111,7 +122,6 @@ describe("side threads (TON-163)", () => {
     const html = wrap(<SideThreadView sideThreadId="th-side" parent={parent} />);
     expect(html).toContain('data-slot="side-thread-view"');
     expect(html).toContain('data-slot="side-thread-divider"');
-    expect(html).toContain("Starting a conversation");
   });
 
   test("old local /btw side chats keep their own view", () => {

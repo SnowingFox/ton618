@@ -11,6 +11,7 @@ import { WebNavigationProvider } from "../navigation/web";
 import { summarizeActivity } from "./activity-tray";
 import { captainRequests } from "./captain-requests-model";
 import { ThreadBottomDock, type ThreadBottomDockProps } from "./thread-bottom-dock";
+import type { RequestTraysState } from "./use-request-trays";
 
 const platform: PlatformAdapter = {
   isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1",
@@ -43,6 +44,13 @@ const usage = {
   reasoningTokens: 0, totalCostUsd: 0, turnCount: 0, byModel: [],
 };
 
+const trays = {
+  pendingApprovals: [], activeApproval: null, approvalMinimized: false, setMinimizedApprovalId: noop,
+  activeQuestion: null, questionMinimized: false, setMinimizedQuestionId: noop,
+  activePlan: null, planDock: "hidden", setMinimizedPlanId: noop, setDismissedPlanId: noop,
+  activeTrayKind: null, hasPill: false,
+} as unknown as RequestTraysState;
+
 function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
   return (
     <ThreadBottomDock
@@ -55,9 +63,7 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
       showingChangesTab={false} onToggleDiff={noop} showPillStrip={false} showOtherPills={false}
       activitySummary={summarizeActivity([])} activityTab={null} activityVisible={false} onActivityTabChange={noop}
       crewPillValue={null} crewPillLeaving={false} onOpenCrewOverview={noop} integrationNotice={null}
-      onOpenIntegrationNotice={noop} captainRequests={[]} requestsOpen={false} onOpenCaptainRequests={noop} onCloseCaptainRequests={noop} onOpenIssue={noop} pendingApprovals={[]} activeApproval={null} approvalMinimized={false}
-      onSetMinimizedApprovalId={noop} activeQuestion={null} questionMinimized={false} onSetMinimizedQuestionId={noop}
-      activePlan={null} planDock="hidden" activeTrayKind={null} onSetMinimizedPlanId={noop} onSetDismissedPlanId={noop}
+      onOpenIntegrationNotice={noop} captainRequests={[]} requestsOpen={false} onOpenCaptainRequests={noop} onCloseCaptainRequests={noop} onOpenIssue={noop} trays={trays}
       onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop} chatRoom={null}
       queuedMessages={undefined} steerQueue={[]} onEditQueued={noop} onSendNowQueued={noop} onRemoveQueued={noop}
       composerPlaceholder="Reply to Atlas" harness="claude-code" onHarnessChange={noop} modelKey="claude-opus-5-6"
@@ -99,13 +105,13 @@ describe("ThreadBottomDock with requests waiting on the owner (TON-387)", () => 
   });
 
   test("no button without requests, or while the questions are open", () => {
-    for (const patch of [{ captainRequests: [] }, { captainRequests: undefined }, { requestsOpen: true, activeTrayKind: "requests" as const }]) {
+    for (const patch of [{ captainRequests: [] }, { captainRequests: undefined }, { requestsOpen: true, trays: { ...trays, activeTrayKind: "requests" as const } }]) {
       expect(render(dock({ ...waiting, ...patch }))).not.toContain("captain-requests-pill");
     }
   });
 
   test("the live turn's own question still docks above the composer", () => {
-    const html = render(dock({ activeQuestion: question, activeTrayKind: "question" }));
+    const html = render(dock({ trays: { ...trays, activeQuestion: question, activeTrayKind: "question" } }));
     expect(html).toContain('data-slot="question-tray"');
     expect(html.indexOf("Which region?")).toBeLessThan(html.indexOf('data-slot="composer-card"'));
   });

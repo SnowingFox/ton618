@@ -9,7 +9,7 @@ import { Pressable,
   cn,
 } from "@ton618/ui";
 import { formatTokens } from "../common/format";
-import { useNavigation } from "../navigation";
+import { useOpenThread } from "../entities/open-thread-beside";
 import {
   formatCompactCost,
   usageTotalTokens,
@@ -64,7 +64,7 @@ export function ThreadUsagePopover({
   placement = "header",
   className,
 }: ThreadUsagePopoverProps): React.JSX.Element | null {
-  const nav = useNavigation();
+  const openThread = useOpenThread();
   const [open, setOpen] = React.useState(false);
   const [tab, setTab] = React.useState<UsageTab>("breakdown");
   const [hoveredSeg, setHoveredSeg] = React.useState<DistributionKey | null>(null);
@@ -292,7 +292,7 @@ export function ThreadUsagePopover({
           subagentCount={subagents?.length ?? 0}
           onNavigateThread={(id) => {
             setOpen(false);
-            nav.push(`/threads/${id}`);
+            openThread({ id });
           }}
         />
       </PopoverContent>

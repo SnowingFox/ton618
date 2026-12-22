@@ -1,23 +1,14 @@
 import * as React from "react";
-import {
-  ArrowDown,
-  FileText,
-  HelpCircle,
-  ShieldAlert,
-  X,
-} from "lucide-react";
+import { ArrowDown } from "lucide-react";
 import type {
-  ApprovalBlock,
   EffortLevel,
   ExecutionTarget,
   HarnessId,
   Issue,
   ModelCatalogEntry,
   PermissionMode,
-  PlanBlock,
   Project,
   PullRequestInfo,
-  QuestionBlock,
   QueuedMessage,
   WorkstreamMember,
   Thread,
@@ -38,12 +29,10 @@ import {
   type ActivitySummary,
   type ActivityTab,
 } from "./activity-tray";
-import { ApprovalTray } from "./approval-tray";
 import { ComposerChangesPill } from "./changes-pill";
 import { isCheckoutPreparing } from "./checkout-status-model";
 import { ComposerFooterStrip } from "./composer-footer-strip";
 import { CrewWorkingPill } from "./crew-working-pill";
-import type { PlanDockState } from "./dock-model";
 import {
   IntegrationNeedsYouPill,
   type useIntegrationNeedsYou,
@@ -51,12 +40,12 @@ import {
 import type { CaptainRequest } from "./captain-requests-model";
 import { CaptainRequestsPill } from "./captain-requests-pill";
 import { CaptainRequestsTray } from "./captain-requests-tray";
-import { PlanTray } from "./plan-tray";
-import { QuestionTray } from "./question-tray";
 import { ReadOnlyComposer } from "./read-only-composer";
+import { RequestTrayPills, RequestTrays } from "./request-trays";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import type { SubagentUsageItem } from "./thread-usage-popover";
+import type { RequestTraysState } from "./use-request-trays";
 
 export interface ThreadBottomDockProps {
   threadId: string | undefined;
@@ -101,18 +90,7 @@ export interface ThreadBottomDockProps {
   onOpenCaptainRequests: () => void;
   onCloseCaptainRequests: () => void;
   onOpenIssue: (issue: Issue) => void;
-  pendingApprovals: ApprovalBlock[];
-  activeApproval: ApprovalBlock | null;
-  approvalMinimized: boolean;
-  onSetMinimizedApprovalId: (id: string | null) => void;
-  activeQuestion: QuestionBlock | null;
-  questionMinimized: boolean;
-  onSetMinimizedQuestionId: (id: string | null) => void;
-  activePlan: PlanBlock | null;
-  planDock: PlanDockState;
-  activeTrayKind: "approval" | "question" | "requests" | "plan" | null;
-  onSetMinimizedPlanId: (id: string | null) => void;
-  onSetDismissedPlanId: (id: string | null) => void;
+  trays: RequestTraysState;
   onPlanApproved: (mode: PermissionMode) => void;
   jumpVisible: boolean;
   jumpLeaving: boolean;
@@ -196,18 +174,7 @@ export function ThreadBottomDock({
   onOpenCaptainRequests,
   onCloseCaptainRequests,
   onOpenIssue,
-  pendingApprovals,
-  activeApproval,
-  approvalMinimized,
-  onSetMinimizedApprovalId,
-  activeQuestion,
-  questionMinimized,
-  onSetMinimizedQuestionId,
-  activePlan,
-  planDock,
-  activeTrayKind,
-  onSetMinimizedPlanId,
-  onSetDismissedPlanId,
+  trays,
   onPlanApproved,
   jumpVisible,
   jumpLeaving,
@@ -307,7 +274,7 @@ export function ThreadBottomDock({
                   />
                 )}
 
-                {captainRequests && captainRequests.length > 0 && activeTrayKind !== "requests" && (
+                {captainRequests && captainRequests.length > 0 && trays.activeTrayKind !== "requests" && (
                   <CaptainRequestsPill ref={requestsPill} count={captainRequests.length} onOpen={onOpenCaptainRequests} />
                 )}
 
@@ -318,71 +285,7 @@ export function ThreadBottomDock({
                   />
                 )}
 
-                {activeApproval && approvalMinimized && (
-                  <Pressable
-                    type="button"
-                    onClick={() => onSetMinimizedApprovalId(null)}
-                    className={DOCK_PILL_CLASS}
-                  >
-                    <ShieldAlert className="size-3.5 text-muted-foreground-2" />
-                    <span>
-                      Approval
-                      {pendingApprovals.length > 1
-                        ? ` (${pendingApprovals.length})`
-                        : ""}
-                    </span>
-                  </Pressable>
-                )}
-
-                {activeQuestion &&
-                  (questionMinimized || activeTrayKind !== "question") && (
-                    <Pressable
-                      type="button"
-                      onClick={() => {
-                        onSetMinimizedQuestionId(null);
-                        if (activeApproval) {
-                          onSetMinimizedApprovalId(activeApproval.approvalId);
-                        }
-                      }}
-                      className={DOCK_PILL_CLASS}
-                    >
-                      <HelpCircle className="size-3.5 text-muted-foreground-2" />
-                      <span>Question</span>
-                    </Pressable>
-                  )}
-
-                {activePlan && planDock === "pill" && (
-                  <span
-                    data-slot="plan-pill"
-                    className={cn(DOCK_PILL_CLASS, "group/plan-pill gap-1 pr-1")}
-                  >
-                    <Pressable
-                      type="button"
-                      onClick={() => {
-                        onSetMinimizedPlanId(null);
-                        if (activeApproval) {
-                          onSetMinimizedApprovalId(activeApproval.approvalId);
-                        }
-                        if (activeQuestion) {
-                          onSetMinimizedQuestionId(activeQuestion.questionId);
-                        }
-                      }}
-                      className="inline-flex cursor-pointer items-center gap-1.5 outline-none"
-                    >
-                      <FileText className="size-3.5 text-foreground/75" />
-                      <span>Plan</span>
-                    </Pressable>
-                    <Pressable
-                      type="button"
-                      aria-label="Dismiss plan"
-                      title="Dismiss until the next plan"
-                      onClick={() => onSetDismissedPlanId(activePlan.planId)}
-                      className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 opacity-60 outline-none transition-[opacity,background-color] group-hover/plan-pill:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
-                    >
-                      <X className="size-3" />
-                    </Pressable>
-                  </span>
-                )}
+                <RequestTrayPills trays={trays} />
 
                 {jumpVisible && (
                   <Pressable
@@ -430,28 +333,13 @@ export function ThreadBottomDock({
         )}
 
         {/* 2. Active Floating Dock Tray (Approval > Question > Plan) */}
-        {activeTrayKind === "approval" && activeApproval && !readOnly && (
-          <ApprovalTray
+        {!readOnly && (
+          <RequestTrays
             threadId={threadId ?? ""}
-            targetId={thread?.targetId}
+            thread={thread}
             cwd={effectiveCwd}
-            approvals={pendingApprovals}
-            minimized={approvalMinimized}
-            onMinimizedChange={(min) =>
-              onSetMinimizedApprovalId(min ? activeApproval.approvalId : null)
-            }
-          />
-        )}
-
-        {activeTrayKind === "question" && activeQuestion && !readOnly && (
-          <QuestionTray
-            threadId={threadId ?? ""}
-            block={activeQuestion}
-            harness={thread?.harness}
-            minimized={questionMinimized}
-            onMinimizedChange={(min) =>
-              onSetMinimizedQuestionId(min ? activeQuestion.questionId : null)
-            }
+            trays={trays}
+            onPlanApproved={onPlanApproved}
           />
         )}
 
@@ -461,7 +349,7 @@ export function ThreadBottomDock({
             captainId={threadId}
             requests={captainRequests}
             open={requestsOpen}
-            covered={activeTrayKind !== "requests"}
+            covered={trays.activeTrayKind !== "requests"}
             onOpenIssue={onOpenIssue}
             onClose={() => {
               onCloseCaptainRequests();
@@ -470,18 +358,6 @@ export function ThreadBottomDock({
                 if (document.activeElement === document.body) requestsPill.current?.focus({ preventScroll: true });
               });
             }}
-          />
-        )}
-
-        {activePlan && planDock !== "hidden" && !readOnly && (
-          <PlanTray
-            threadId={threadId ?? ""}
-            plan={activePlan}
-            minimized={activeTrayKind !== "plan"}
-            onMinimizedChange={(min) =>
-              onSetMinimizedPlanId(min ? activePlan.planId : null)
-            }
-            onPlanApproved={onPlanApproved}
           />
         )}
 

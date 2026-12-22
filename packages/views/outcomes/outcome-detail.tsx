@@ -50,7 +50,7 @@ import { Pressable,
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
-import { captainRoutePath, useOptionalNavigation } from "../navigation";
+import { useOpenThread } from "../entities/open-thread-beside";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { ThreadEntityChip } from "../entities";
 import { CaptainAvatar } from "../captains/captain-avatar";
@@ -780,10 +780,10 @@ function OutcomeActivity({
   onNavigateThread?: (threadId: string) => void;
 }): React.JSX.Element {
   const [all, setAll] = React.useState(false);
-  const nav = useOptionalNavigation();
+  const openThread = useOpenThread();
   const openTurn = (t: { threadId: string; turnId: string }) => {
     requestFocusTurn(t);
-    nav?.push(captainRoutePath(t.threadId));
+    openThread({ id: t.threadId, isCaptain: true });
   };
   const rows = React.useMemo(
     () => activityRows(events.slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), outcome, readings, allEvents),
@@ -808,7 +808,7 @@ function OutcomeActivity({
         return (
           <div key={row.id} className="flex min-h-10 min-w-0 items-center gap-2.5 px-3.5 py-1.5">
             <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground-2" />
-            {row.turn && nav ? (
+            {row.turn ? (
               <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-1">
                 <Pressable
                   type="button"

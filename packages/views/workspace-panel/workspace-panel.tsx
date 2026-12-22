@@ -586,7 +586,7 @@ export function WorkspacePanel({
           )}
 
           {activeSideId && !isLegacySideChatId(activeSideId) && (
-            <ErrorBoundary resetKeys={[activeSideId]} title="Couldn't show this side thread">
+            <ErrorBoundary resetKeys={[activeSideId]} title="Couldn't show this thread">
               <SideThreadView
                 key={activeSideId}
                 sideThreadId={activeSideId}

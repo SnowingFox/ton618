@@ -18,7 +18,9 @@ export function requestFocusTurn(detail: FocusTurnDetail): void {
 
 const HIGHLIGHT_MS = 1600;
 
-/** A focus request for a thread that is not open yet; the next page for it picks it up. */
+/** The threads on screen (the page's and the pane's): each answers its own focus requests. */
+const onScreen = new Map<string, number>();
+/** A focus request for a thread that is not open yet; the next view of it picks it up. */
 let pendingFocus: FocusTurnDetail | null = null;
 const MAX_PAGES = 30;
 
@@ -38,6 +40,8 @@ const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)))
 export function useFocusTurn(
   threadId: string | undefined,
   loadEarlier: (options?: LoadEarlierOptions) => Promise<boolean>,
+  /** The address's `#turn-…` is about this thread: off in the right pane. */
+  followHash = true,
 ): void {
   const loadRef = React.useRef(loadEarlier);
   loadRef.current = loadEarlier;
@@ -92,8 +96,8 @@ export function useFocusTurn(
       const detail = (e as CustomEvent<FocusTurnDetail>).detail;
       if (!detail?.turnId) return;
       if (detail.threadId !== threadId) {
-        // Navigating there first: run once that thread's page is mounted.
-        pendingFocus = detail;
+        // Opening it first: run once a view of that thread is mounted.
+        if (!onScreen.has(detail.threadId)) pendingFocus = detail;
         return;
       }
       void run(detail);
@@ -101,6 +105,16 @@ export function useFocusTurn(
     window.addEventListener(FOCUS_TURN_EVENT, onFocus);
     return () => window.removeEventListener(FOCUS_TURN_EVENT, onFocus);
   }, [threadId, run]);
+
+  React.useEffect(() => {
+    if (!threadId) return;
+    onScreen.set(threadId, (onScreen.get(threadId) ?? 0) + 1);
+    return () => {
+      const left = (onScreen.get(threadId) ?? 1) - 1;
+      if (left > 0) onScreen.set(threadId, left);
+      else onScreen.delete(threadId);
+    };
+  }, [threadId]);
 
   React.useEffect(() => {
     const detail = pendingFocus;
@@ -112,7 +126,7 @@ export function useFocusTurn(
   }, [threadId, run]);
 
   React.useEffect(() => {
-    if (!threadId) return;
+    if (!threadId || !followHash) return;
     const fromHash = (): FocusTurnDetail | null => {
       const hash = window.location.hash;
       if (!hash.startsWith("#turn-")) return null;
@@ -137,5 +151,5 @@ export function useFocusTurn(
       if (timer !== undefined) window.clearTimeout(timer);
       window.removeEventListener("hashchange", focusHash);
     };
-  }, [threadId, run]);
+  }, [threadId, run, followHash]);
 }

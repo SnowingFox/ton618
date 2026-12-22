@@ -142,8 +142,12 @@ export interface WorkspacePanelThreadState {
   focusedBotFilePath?: string | null;
   focusedDrivePath?: string | null;
   focusedWorkspaceDir?: string | null;
-  /** Set for bot pages; only bot entries are persisted. */
+  /** Set for bot pages: all their tabs are saved, of other threads only the thread tabs. */
   isBot?: boolean;
+  /** Tabs opened from a link to a thread, newest first; the saved ones are limited (TON-219). */
+  linkedTabs?: readonly SideTabId[];
+  /** Thread tabs that came back from a reload and were not opened again since. Never saved. */
+  restoredTabs?: readonly SideTabId[];
 }
 
 function makeDefaultPanelState(
@@ -352,18 +356,27 @@ export function openSideTabState(
 }
 
 /**
- * Opens a crew thread in its captain's right pane as the tab next to Overview (TON-357). The strip
- * scrolls, so a tab added at its end pushed Overview out of view; side by side, the way back is
- * always one click. Tabs opened from the strip itself keep their place.
+ * Opens a linked thread in the page's right pane as the tab next to Overview (TON-357, TON-219).
+ * The strip scrolls, so a tab added at its end pushed Overview out of view; side by side, the way
+ * back is always one click. Tabs opened from the strip itself keep their place.
  */
-export function openCrewTabState(prev: WorkspacePanelThreadState, crewId: string): WorkspacePanelThreadState {
-  const opened = openSideTabState(prev, crewId);
-  const tab = sideTabId(crewId.trim());
-  const at = opened.openTabs.indexOf("overview");
-  if (at < 0 || !opened.openTabs.includes(tab) || opened.openTabs[at + 1] === tab) return opened;
-  const rest = opened.openTabs.filter((t) => t !== tab);
+export function openThreadTabState(prev: WorkspacePanelThreadState, openThreadId: string): WorkspacePanelThreadState {
+  if (!openThreadId.trim()) return prev;
+  const tab = sideTabId(openThreadId);
+  const rest = prev.openTabs.filter((t) => t !== tab);
   rest.splice(rest.indexOf("overview") + 1, 0, tab);
-  return { ...opened, openTabs: rest };
+  return {
+    ...prev,
+    activeTab: tab,
+    openTabs: rest,
+    linkedTabs: [tab, ...(prev.linkedTabs ?? []).filter((t) => t !== tab)],
+    restoredTabs: prev.restoredTabs?.filter((t) => t !== tab),
+  };
+}
+
+/** A tab from before a reload whose thread was closed since: it goes without a word (TON-219). */
+export function dropRestoredTabState(prev: WorkspacePanelThreadState, sideId: string): WorkspacePanelThreadState {
+  return prev.restoredTabs?.includes(sideTabId(sideId)) ? closeSideTabState(prev, sideId) : prev;
 }
 
 export function closeSideTabState(
@@ -633,7 +646,8 @@ export interface WorkspacePanelStore {
     sideId: string,
     defaults?: WorkspacePanelDefaults,
   ) => void;
-  openCrewTab: (threadId: string, crewId: string, defaults?: WorkspacePanelDefaults) => void;
+  openThreadTab: (threadId: string, openThreadId: string, defaults?: WorkspacePanelDefaults) => void;
+  dropRestoredTab: (threadId: string, sideId: string) => void;
   closeSideTab: (
     threadId: string,
     sideId: string,
@@ -766,8 +780,10 @@ const workspacePanelStore = createStore<WorkspacePanelStore>()(
           updateThread(threadId, (cur) => closeIssueTabState(cur, issueIdOrCode, defaults), defaults),
         openSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => openSideTabState(cur, sideId), defaults),
-        openCrewTab: (threadId, crewId, defaults) =>
-          updateThread(threadId, (cur) => openCrewTabState(cur, crewId), defaults),
+        openThreadTab: (threadId, openThreadId, defaults) =>
+          updateThread(threadId, (cur) => openThreadTabState(cur, openThreadId), defaults),
+        dropRestoredTab: (threadId, sideId) =>
+          updateThread(threadId, (cur) => dropRestoredTabState(cur, sideId)),
         closeSideTab: (threadId, sideId, defaults) =>
           updateThread(threadId, (cur) => closeSideTabState(cur, sideId, defaults), defaults),
         openFlowTab: (threadId, flowIdOrCode, defaults) =>

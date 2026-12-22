@@ -8,7 +8,6 @@ import {
   X,
 } from "lucide-react";
 import {
-  useComposerStore,
   useDecidePlan,
   type PlanBlock,
   type PlanStatus,
@@ -16,6 +15,7 @@ import {
 import { Badge, Button, Markdown, Textarea, cn, toast } from "@ton618/ui";
 import { showPlanDecisionError } from "./plan-decision";
 import { exitPlanDraft } from "../composer/use-pasted-draft";
+import { useThreadRunSettings } from "./thread-run-settings";
 
 export interface PlanCardProps {
   threadId: string;
@@ -75,6 +75,7 @@ export function PlanCard({
   className,
 }: PlanCardProps): React.JSX.Element {
   const decidePlan = useDecidePlan();
+  const runSettings = useThreadRunSettings();
   const [editing, setEditing] = React.useState(false);
   const [editedMarkdown, setEditedMarkdown] = React.useState(block.markdown);
   const [showFeedback, setShowFeedback] = React.useState(false);
@@ -92,9 +93,7 @@ export function PlanCard({
 
   const handleApprove = () => {
     const wasEdited = hasEdits;
-    const composer = useComposerStore.getState();
-    composer.setPlanMode(false);
-    composer.setPermissionMode("bypassPermissions");
+    runSettings.planApproved("bypassPermissions");
     exitPlanDraft(threadId);
     decidePlan.mutate(
       {
