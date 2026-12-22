@@ -32,11 +32,17 @@ Settings → Models (`settings/models/connections-section.tsx`), Usage
 | 1 Card | Settings card, usage card, plan card | `bg-card`, `rounded-[var(--radius-card)]`, `border-[0.5px] border-card-hairline`, `shadow-card` (`SettingsCard`, `UsageCard`) |
 | 2 Group | List/option group *inside* a panel | transparent, `rounded-[var(--radius-card)] border-[0.5px] border-border-2`, rows `divide-y-[0.5px] divide-border-1` |
 | 2 Well | Non-interactive info, group headers, footers | `bg-section` (3.8% ink), no border, `rounded-[var(--radius-card)]` |
+| 1 Composer | Chat composers, approval and question trays | the card recipe: `border-[0.5px] border-card-hairline shadow-card`, the same focused and at rest |
 | Tile | Leading icon / logo frame | `IconTile`: `size-8 rounded-md bg-secondary` (sm `size-7`, lg `size-10 rounded-lg`) |
 
-Hover on rows: `hover:bg-card-hover/50` or `hover:bg-secondary/35`. Elevated
-emphasis (recommended plan): keep the card surface, add `shadow-overlay` and an
-`border-ring/40` hairline; do not invert it to a solid block.
+In-page surfaces are flat: a card edge or a well, never both, and no drop shadow. `shadow-overlay`
+and `shadow-sheet` are for things that float (menus, popovers, dialogs, sheets).
+
+Hover on rows: `hover:bg-card-hover/50` or `hover:bg-secondary/35`. Hover on a well: `bg-section`
+to `bg-secondary`. Nothing lifts or moves.
+
+Emphasis inside a page (recommended plan): keep the flat card surface and use a `border-ring/40`
+hairline, without a shadow; do not invert it to a solid block.
 
 ## Borders
 
@@ -54,7 +60,11 @@ emphasis (recommended plan): keep the card surface, add `shadow-overlay` and an
 - **Segmented choice:** `SegmentedControl` — `bg-secondary` track, active segment
   `bg-card shadow-plate`. Same as `TabsList`.
 - **Current item** (current plan): `border-ring/45` hairline + `Pill tone="neutral"`.
-- **Focus:** `focus-visible:ring-2 ring-ring/25–40`; never remove the outline.
+- **Focus, controls without a caret** (buttons, select triggers, switches, rows):
+  `focus-visible:ring-2 ring-ring/25–40`; never remove it.
+- **Focus, text fields** (composers, `Input`, `Textarea`, search boxes, comboboxes): no change. No
+  darker border, ring, halo or shadow; the caret shows where typing goes. Errors still use the
+  `aria-invalid` ring.
 - **Disabled:** `opacity-50/60`, `cursor-not-allowed`; no colour change.
 
 ## Radii
@@ -113,10 +123,15 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
   font-semibold`, price `text-display-sm tabular-nums` + `/mo`, a hairline, then
   label/value rows (`text-caption`, values `font-medium text-foreground`) with
   compact figures (`30k`, `128 GB`) so nothing wraps. One CTA at the bottom.
-  Recommended plan: `Pill tone="neutral"`, `shadow-overlay`, `border-ring/40`; its CTA
+  Recommended plan: `Pill tone="neutral"` and `border-ring/40`, no shadow; its CTA
   is the only `default` button on the screen.
 - **Callout:** Well (`bg-section`) with a muted leading icon, `text-caption` copy
   and an optional `outline size="xs"` action.
+
+- **Embedded third-party UI** (`views/ads/answer-ad-card.tsx`): a well with `px-3.5 py-2.5`. Meta
+  line (14px icon, name, required label) in `text-caption` / `text-micro` `muted-foreground-1`,
+  title `text-label font-medium`, text `text-caption`, and one `outline size="sm"` Button on the
+  right. Turn off the provider's own colours, borders, shadows and hover motion.
 
 ## Progress
 

@@ -49,7 +49,7 @@ export function AdminSandboxSearch(): React.JSX.Element {
       description="Every workspace. Search by request ID, sandbox ID, thread or workspace."
     >
       <div ref={layout.containerRef} className="flex flex-col gap-2">
-        <label className="flex h-8 items-center gap-2 rounded-[var(--radius-button)] border-[0.5px] border-border-2 bg-field-bg px-2.5 text-caption focus-within:border-border-3">
+        <label className="flex h-8 items-center gap-2 rounded-[var(--radius-button)] border-[0.5px] border-border-2 bg-field-bg px-2.5 text-caption">
           <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
           <Input
             value={q}

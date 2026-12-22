@@ -188,7 +188,7 @@ export function ProjectFilesTab({
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter files..."
-              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg py-0 pr-2 pl-7 text-micro text-foreground outline-none placeholder:text-muted-foreground-3 focus:border-ring focus-visible:border-ring focus-visible:shadow-none"
+              className="h-7 w-full rounded-md border-[0.5px] border-border-2 bg-field-bg py-0 pr-2 pl-7 text-micro text-foreground outline-none placeholder:text-muted-foreground-3 focus-visible:shadow-none"
             />
           </div>
         </div>

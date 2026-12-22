@@ -326,13 +326,9 @@ describe("ComposerCard flat border styling", () => {
     );
     expect(html).toContain('data-slot="composer-card"');
     expect(html).toContain("border-[0.5px]");
-    expect(html).toContain("border-border-1");
-    // TON-171: hairline + soft lift; focus darkens the hairline and grows the lift (no ring).
-    expect(html).toContain("focus-within:border-(--focus-border)");
-    expect(html).toContain("shadow-composer");
-    expect(html).toContain("focus-within:shadow-(--sh-composer-focus)");
-    expect(html).toContain("motion-reduce:transition-none");
-    expect(html).not.toContain("focus-within:shadow-[0_0_0_1px");
+    // The flat card edge, and no darker border or shadow while typing.
+    expect(html).toContain("shadow-card");
+    expect(html).not.toMatch(/focus-within:(border|shadow|ring)/);
     expect(html).not.toContain("0_2px_10px");
   });
 });
