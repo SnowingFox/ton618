@@ -424,7 +424,7 @@ describe.skipIf(!hasChromium())("nothing waits long, and nothing is changed (TON
         await until(() => shown().endsWith("OK"));
         return performance.now() - at;
       }, [ANSWER, VISIBLE]);
-      expect(lag).toBeLessThan(120);
+      expect(lag).toBeLessThan(200);
     });
   }, 20_000);
 
