@@ -65,7 +65,7 @@ const PastedTextCard = React.memo(function PastedTextCard({
       <div
         data-slot="pasted-card"
         title={lost ? text : undefined}
-        className="inline-flex h-[56px] min-w-[208px] max-w-[272px] shrink-0 items-center rounded-lg border-[0.5px] border-border-2 bg-card pr-2.5 shadow-none transition-colors hover:border-border-3 has-aria-expanded:border-border-3"
+        className="inline-flex h-[56px] min-w-[208px] max-w-[272px] shrink-0 items-center rounded-lg border-[0.5px] border-border-2 bg-card pr-2.5 shadow-none transition-colors hover:bg-card-hover/50 has-aria-expanded:bg-card-hover/50"
       >
         {lost ? (
           <div className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-2.5">{face}</div>
