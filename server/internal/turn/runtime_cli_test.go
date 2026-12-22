@@ -103,7 +103,7 @@ func TestRuntimeCLIReusesAnIntactCopyAndRepairsADamagedOne(t *testing.T) {
 	if _, installed, err := ensureCLI(t, serverWithCLI(t, testBundleV1), m); err != nil || installed || m.uploads() != 1 {
 		t.Fatalf("installed=%v err=%v uploads=%d, want the copy reused", installed, err, m.uploads())
 	}
-	for _, file := range []string{"cli.js", "bin/ton", "zsh/.zshenv", "package.json"} {
+	for _, file := range []string{"cli.js", "bin/ton", "zsh/.zshenv", "package.json", "bash-env", "start-codex", "shell-env.js"} {
 		if err := os.WriteFile(filepath.Join(env.path.bin, "..", file), []byte("changed"), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -248,7 +248,7 @@ func TestRuntimeCLIUploadThatTimedOutIsNotRepeatedEveryTurn(t *testing.T) {
 	}
 }
 
-// Codex and OpenCode start zsh, which reads the person's .zshenv after our PATH is set.
+// OpenCode starts zsh, which reads the person's .zshenv after our PATH is set.
 func TestRuntimeCLIStaysFirstWhenZshenvSetsPath(t *testing.T) {
 	if _, err := exec.LookPath("zsh"); err != nil {
 		t.Skip("zsh not installed")
@@ -259,46 +259,165 @@ func TestRuntimeCLIStaysFirstWhenZshenvSetsPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []protocol.HarnessID{protocol.HarnessCodex, protocol.HarnessOpenCode} {
-		vars := map[string]string{}
-		env.apply(h, vars)
-		res, rerr := m.ExecOnce(context.Background(), target.ExecRequest{
-			Command: `zsh -c 'ton; echo $OWN_ZSHENV; zsh -c ton'`, Shell: true, Env: vars})
-		if rerr != nil || res.Stdout != "ton v1\nread\nton v1\n" {
-			t.Fatalf("%s: %+v %v", h, res, rerr)
-		}
+	vars := map[string]string{}
+	env.apply(protocol.HarnessOpenCode, vars)
+	res, rerr := m.ExecOnce(context.Background(), target.ExecRequest{
+		Command: `zsh -c 'ton; echo $OWN_ZSHENV; zsh -c ton'`, Shell: true, Env: vars})
+	if rerr != nil || res.Stdout != "ton v1\nread\nton v1\n" {
+		t.Fatalf("%+v %v", res, rerr)
 	}
 }
 
 func TestRuntimeCLIEnvPerHarness(t *testing.T) {
-	e := runtimeCLIEnv{path: machineCLIPath{home: "/h", path: "/usr/bin:/bin", bin: "/copy/bin"}, login: "/h/.local/bin:/brew/bin:/usr/bin"}
-	claude := map[string]string{}
-	if shell := e.apply(protocol.HarnessClaudeCode, claude); shell != nil || claude["PATH"] != "/copy/bin:/usr/bin:/bin" {
-		t.Fatalf("claude: PATH=%s shell=%v", claude["PATH"], shell)
+	e := runtimeCLIEnv{path: machineCLIPath{home: "/h", path: "/usr/bin:/bin", bin: "/copy/bin"}, dir: "/copy", ready: true}
+	for _, h := range []protocol.HarnessID{protocol.HarnessClaudeCode, protocol.HarnessOpenCode} {
+		env := map[string]string{}
+		if codex, shell := e.apply(h, env); codex != "" || shell != nil || len(env) != 1 || env["PATH"] != "/copy/bin:/usr/bin:/bin" {
+			t.Fatalf("%s: env=%v codex=%q shell=%v", h, env, codex, shell)
+		}
 	}
-	codex := map[string]string{"TON618_TOKEN": "secret"}
-	shell := e.apply(protocol.HarnessCodex, codex)
-	if want := "/copy/bin:/h/.local/bin:/brew/bin:/usr/bin:/bin"; codex["PATH"] != want || shell["PATH"] != want {
-		t.Fatalf("codex: PATH=%s shell=%v", codex["PATH"], shell)
+	env := map[string]string{"TON618_TOKEN": "secret"}
+	e.path.apply(env) // the launch puts the copy first before the harness is known
+	codex, shell := e.apply(protocol.HarnessCodex, env)
+	if codex != "/copy/start-codex" || env["PATH"] != "/copy/bin:/usr/bin:/bin" || env["TON618_KEEP_PATH"] != "" {
+		t.Fatalf("codex = %q env = %v", codex, env)
 	}
-	if len(shell) != 1 {
-		t.Fatalf("shell values are visible in the process list and must hold nothing else: %v", shell)
-	}
-	// The launch has already put the copy first when Codex's shells are prepared.
-	launched := map[string]string{}
-	e.path.apply(launched)
-	e.apply(protocol.HarnessCodex, launched)
-	if launched["PATH"] != codex["PATH"] {
-		t.Fatalf("codex at launch: PATH=%s, want %s", launched["PATH"], codex["PATH"])
+	for k, v := range shell {
+		if strings.Contains(v, "secret") || !strings.HasPrefix(v, "/copy/") {
+			t.Fatalf("the process list shows %s=%s", k, v)
+		}
 	}
 	// A PATH set for the target or the captain keeps its order behind the copy.
 	set := map[string]string{"PATH": "/venv/bin:/bin"}
 	e.apply(protocol.HarnessCodex, set)
-	if set["PATH"] != "/copy/bin:/venv/bin:/bin:/h/.local/bin:/brew/bin:/usr/bin" {
-		t.Fatalf("explicit PATH = %s", set["PATH"])
+	if set["PATH"] != "/copy/bin:/venv/bin:/bin" || set["TON618_KEEP_PATH"] != "1" {
+		t.Fatalf("explicit PATH: %v", set)
+	}
+	// Without a copy that runs, Codex starts as before.
+	e.ready = false
+	if codex, shell := e.apply(protocol.HarnessCodex, map[string]string{}); codex != "" || shell != nil {
+		t.Fatalf("not ready: %q %v", codex, shell)
 	}
 	untouched := map[string]string{"PATH": "/bin"}
-	if (runtimeCLIEnv{}).apply(protocol.HarnessCodex, untouched) != nil || untouched["PATH"] != "/bin" {
+	if codex, _ := (runtimeCLIEnv{}).apply(protocol.HarnessCodex, untouched); codex != "" || untouched["PATH"] != "/bin" {
 		t.Fatal("without a copy the environment stays as it is")
+	}
+}
+
+// interleavedUpload lets another launch finish first, then uploads only half the bundle.
+type interleavedUpload struct {
+	*fakeMachineTarget
+	first func()
+	bytes func([]byte) []byte
+}
+
+func (s interleavedUpload) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
+	if len(req.Stdin) > 0 {
+		s.first()
+		req.Stdin = s.bytes(req.Stdin)
+	}
+	return s.fakeMachineTarget.ExecOnce(ctx, req)
+}
+
+func TestRuntimeCLILateUploadNeverTouchesACopyThatWorks(t *testing.T) {
+	for name, cut := range map[string]func([]byte) []byte{
+		"half": func(b []byte) []byte { return b[:len(b)/2] },
+		"full": func(b []byte) []byte { return b },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _ := newLaptop(t)
+			var active runtimeCLIEnv
+			var before os.FileInfo
+			_, _, _ = ensureCLI(t, serverWithCLI(t, testBundleV1), interleavedUpload{m, func() {
+				var err *runtimeCLIError
+				if active, _, err = ensureCLI(t, serverWithCLI(t, testBundleV1), m); err != nil {
+					t.Fatal(err)
+				}
+				before, _ = os.Stat(filepath.Join(active.dir, "cli.js"))
+			}, cut})
+			after, err := os.Stat(filepath.Join(active.dir, "cli.js"))
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("the copy in use was replaced (%v)", err)
+			}
+			if got := runTon(t, m, active); got != "ton v1" {
+				t.Fatalf("ton = %q", got)
+			}
+			left, _ := filepath.Glob(filepath.Join(m.home, ".ton618", "agent-cli", ".*"))
+			if len(left) != 0 {
+				t.Fatalf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+func TestRuntimeCLIDamagedUploadLeavesNothing(t *testing.T) {
+	m, _ := newLaptop(t)
+	_, _, err := ensureCLI(t, serverWithCLI(t, testBundleV1), interleavedUpload{m, func() {}, func(b []byte) []byte { return b[:len(b)/2] }})
+	if err == nil || err.reason != "the copy arrived damaged" {
+		t.Fatalf("err = %v", err)
+	}
+	if left, _ := os.ReadDir(filepath.Join(m.home, ".ton618", "agent-cli")); len(left) != 0 {
+		t.Fatalf("left behind: %v", left)
+	}
+}
+
+func TestRuntimeCLINoticesWhenTheSameNodeStopsWorking(t *testing.T) {
+	m, _ := newLaptop(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.path = toolsWithout(t, map[string]string{"node": "#!/bin/sh\nexec " + target.ShellQuote(node) + " \"$@\"\n"})
+	c := serverWithCLI(t, testBundleV1)
+	if _, _, cerr := ensureCLI(t, c, m); cerr != nil {
+		t.Fatal(cerr)
+	}
+	// A version manager keeps the same program file but now selects an old version.
+	writeBundle(t, filepath.Join(m.path, "node"), "#!/bin/sh\n[ \"$1\" = --version ] && echo v18.2.0 && exit 0\nexit 1\n")
+	if _, _, cerr := ensureCLI(t, c, m); cerr == nil || cerr.reason != "it needs Node.js 20.19 or later, MacBook has 18.2.0" {
+		t.Fatalf("err = %v", cerr)
+	}
+	// Another one that works is picked up again.
+	old := systemNodes
+	systemNodes = node
+	defer func() { systemNodes = old }()
+	env, _, cerr := ensureCLI(t, c, m)
+	if cerr != nil || runTon(t, m, env) != "ton v1" {
+		t.Fatalf("err = %v", cerr)
+	}
+}
+
+func TestRuntimeCLICleanupKeepsWhatItDidNotMake(t *testing.T) {
+	m, _ := newLaptop(t)
+	root := filepath.Join(m.home, ".ton618", "agent-cli")
+	ago := time.Now().Add(-20 * 24 * time.Hour)
+	key := strings.Repeat("a", 64)
+	folder := func(name string, marked bool) string {
+		dir := filepath.Join(root, name)
+		writeBundle(t, filepath.Join(dir, "notes.txt"), "keep")
+		if marked {
+			writeBundle(t, filepath.Join(dir, ".ton618-cli"), "")
+		}
+		used := filepath.Join(dir, ".used")
+		writeBundle(t, used, "")
+		if err := os.Chtimes(used, ago, ago); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	keep := []string{folder(strings.Repeat("x", 64), true), folder(key, false), folder(".old-backup", true), folder(".old-"+key+"-", true), folder(".new-"+key, true), folder("notes", true)}
+	gone := []string{folder(strings.Repeat("b", 64), true), folder(".new-"+key+"-123", true), folder(".old-"+key+"-123", true)}
+	if _, _, err := ensureCLI(t, serverWithCLI(t, testBundleV1), m); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range keep {
+		if _, err := os.Stat(filepath.Join(dir, "notes.txt")); err != nil {
+			t.Errorf("removed %s", filepath.Base(dir))
+		}
+	}
+	for _, dir := range gone {
+		if _, err := os.Stat(dir); err == nil {
+			t.Errorf("kept %s", filepath.Base(dir))
+		}
 	}
 }

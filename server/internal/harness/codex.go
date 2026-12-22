@@ -94,11 +94,11 @@ func codexEffectiveModelID(req TurnRequest) string {
 }
 
 func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
-	env := BuildRouteEnv(protocol.HarnessCodex, req)
+	env := codexEnv(req)
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
 	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
 		Env:     env,
@@ -108,7 +108,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	}
 	conn := newJSONRPCConn(proc)
 
-	initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout)
+	initCtx, cancelInit := context.WithTimeout(ctx, r.handshakeTimeout+shellFilesLimit(req))
 	_, err = conn.Call(initCtx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "ton618",

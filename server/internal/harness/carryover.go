@@ -70,10 +70,10 @@ func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, r
 	}
 	args = append(args, "-")
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 		Stdin:   []byte(prompt),
 		Timeout: timeout,
 	})

@@ -81,9 +81,13 @@ Every agent thread ton618 starts gets `ton` on its `PATH` along with `TON618_API
 
 ### The ton CLI your agents use
 
-Agents always run the version that belongs to their server, in Cloud, on your devices and on SSH hosts. At the start of a turn the server puts a copy in `~/.ton618/agent-cli` on that computer and adds it to the agent's `PATH` only. The `ton` you installed yourself, your shell files and `~/.local/bin` stay as they are. Copies that nothing used for two weeks are removed when a new version arrives.
+Agents always run the version that belongs to their server.
 
-The copy needs Node.js 20.19 or later on the computer. When it can't be set up (no Node.js, no space, no access to the folder), the turn runs anyway and says why.
+**On your own computers** (devices, SSH hosts and the computer the server runs on), the server puts a copy in `~/.ton618/agent-cli` at the start of a turn and adds it to the agent's `PATH` only. The `ton` you installed yourself, `~/.local/bin` and your shell files stay as they are. Copies that nothing used for two weeks are removed when a new version arrives. The copy needs Node.js 20.19 or later. When it can't be set up (no Node.js, no space, no access to the folder), the turn runs anyway and says why.
+
+**In Cloud** the copy is in `~/.ton618/cli`, and `ton` in `~/.local/bin` points to it. Nothing there is yours to keep.
+
+Codex on your own computers gets everything your `.zshenv`, `.zprofile`, `.zshrc`, `.profile` and `.bashrc` export, such as `JAVA_HOME` or proxy settings. The values stay on that computer. Aliases and shell functions from those files are not available to it.
 
 ### Signing the CLI in
 

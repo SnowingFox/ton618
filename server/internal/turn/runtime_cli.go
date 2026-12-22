@@ -21,62 +21,46 @@ import (
 const (
 	runtimeCLIPrepareTimeout = 20 * time.Second
 	runtimeCLIInstallTimeout = 90 * time.Second
-	loginPathTimeout         = 6 * time.Second
-	loginPathCachedFor       = 10 * time.Minute
 )
 
 // runtimeCLIEnv is what an agent's process needs to run the copy. Zero = leave its environment
 // alone.
 type runtimeCLIEnv struct {
 	path    machineCLIPath
-	zshDir  string // set when the person has a .zshenv, which every zsh reads
+	dir     string // the copy's folder
+	zshenv  bool   // the person has a .zshenv, which every zsh reads
 	zdotdir string // the person's own ZDOTDIR
-	login   string // PATH of the person's own shell (Codex)
+	ready   bool   // the copy runs here
 }
 
-// apply puts the copy first on env's PATH and returns the variables the harness must also hold
-// on to in the shells it starts (harness.TurnRequest.ShellEnv).
+// apply puts the copy first on env's PATH. Checked with the real CLIs: Claude Code runs commands
+// with the PATH we give it. OpenCode does too, except that zsh reads the person's .zshenv, so
+// ours runs after it.
 //
-// Checked with the real CLIs: Claude Code runs commands with the PATH we give it. OpenCode does
-// too, except that zsh reads the person's .zshenv, so ours runs after it. Codex starts the
-// person's login shell or restores a snapshot of it, so its shells need the values themselves.
-func (e runtimeCLIEnv) apply(h protocol.HarnessID, env map[string]string) map[string]string {
+// Codex runs them in the person's login shell, or restores a snapshot of it, which it also writes
+// to disk with every variable in it. Both are off here (harness.TurnRequest.ShellEnv, the returned
+// values). It is started through start-codex instead, which hands what the person's shell files
+// export to the shells Codex starts, below this turn's own values.
+func (e runtimeCLIEnv) apply(h protocol.HarnessID, env map[string]string) (codex string, shellEnv map[string]string) {
 	if e.path.bin == "" || env == nil {
-		return nil
+		return "", nil
 	}
 	// A PATH set for the target or the captain, not the one the launch already took from e.path.
 	explicit := env["PATH"] != "" && env["PATH"] != joinPaths(e.path.bin, e.path.path)
 	e.path.apply(env)
-	if h == protocol.HarnessCodex && e.login != "" {
-		if explicit {
-			env["PATH"] = joinPaths(env["PATH"], e.login)
-		} else {
-			env["PATH"] = joinPaths(e.path.bin, e.login, e.path.path)
-		}
-	}
-	if h == protocol.HarnessClaudeCode {
-		return nil
-	}
-	if e.zshDir != "" {
-		env["TON618_CLI_BIN"] = e.path.bin
+	if h == protocol.HarnessOpenCode && e.zshenv {
 		env["TON618_USER_ZDOTDIR"] = firstNonEmptyStr(env["ZDOTDIR"], e.zdotdir, e.path.home)
-		env["ZDOTDIR"] = e.zshDir
+		env["TON618_CLI_BIN"], env["ZDOTDIR"] = e.path.bin, e.dir+"/zsh"
 	}
-	if h != protocol.HarnessCodex {
-		return nil
+	if h != protocol.HarnessCodex || !e.ready {
+		return "", nil
 	}
-	shell := map[string]string{}
-	for _, k := range []string{"PATH", "TON618_CLI_BIN", "TON618_USER_ZDOTDIR", "ZDOTDIR"} {
-		if v := env[k]; v != "" {
-			shell[k] = v
-		}
+	if explicit {
+		env["TON618_KEEP_PATH"] = "1"
 	}
-	return shell
-}
-
-type loginPathEntry struct {
-	epoch, path string
-	at          time.Time
+	return e.dir + "/start-codex", map[string]string{
+		"PATH": env["PATH"], "TON618_CLI_BIN": e.path.bin, "ZDOTDIR": e.dir + "/zsh", "BASH_ENV": e.dir + "/bash-env",
+	}
 }
 
 type runtimeCLIUse struct {
@@ -89,12 +73,11 @@ type runtimeCLIUse struct {
 	slowAt time.Time
 }
 
-// runtimeCLIs remembers, per target, the copy its last turn used and its login shell's PATH.
+// runtimeCLIs remembers, per target, the copy its last turn used.
 type runtimeCLIs struct {
-	mu    sync.Mutex
-	used  map[string]runtimeCLIUse
-	login map[string]loginPathEntry
-	told  map[string]string // per thread: the reason its transcript already gives
+	mu   sync.Mutex
+	used map[string]runtimeCLIUse
+	told map[string]string // per thread: the reason its transcript already gives
 }
 
 // tell reports whether threadID still has to hear reason ("" = its agent has the CLI again).
@@ -131,7 +114,7 @@ func (r *runtimeCLIs) note(targetID string, u runtimeCLIUse) bool {
 
 // prepareRuntimeCLI makes the server's `ton` ready for one turn. When it can't, the turn still
 // runs and its transcript says why.
-func (c *Coordinator) prepareRuntimeCLI(ctx context.Context, l turnLaunch, h protocol.HarnessID, res *turnResources) runtimeCLIEnv {
+func (c *Coordinator) prepareRuntimeCLI(ctx context.Context, l turnLaunch, res *turnResources) runtimeCLIEnv {
 	start := time.Now()
 	b, ok := c.cliBundle.current()
 	if !ok {
@@ -152,9 +135,6 @@ func (c *Coordinator) prepareRuntimeCLI(ctx context.Context, l turnLaunch, h pro
 	}
 	c.noteNoCLI(ctx, l, reason, env.path.bin == "")
 	res.addSpan("runtime.cli", start, err, map[string]any{"installed": installed})
-	if h == protocol.HarnessCodex && env.path.bin != "" {
-		env.login = c.loginShellPath(ctx, l.execTarget, l.tgtCfg)
-	}
 	return env
 }
 
@@ -179,11 +159,8 @@ func (c *Coordinator) ensureRuntimeCLI(ctx context.Context, tgt target.Execution
 		// Without Node.js the folder still goes on PATH: its `ton` says why it can't run.
 		home := strings.TrimRight(facts["home"], "/")
 		dir := home + "/.ton618/agent-cli/" + key
-		env = runtimeCLIEnv{path: machineCLIPath{home: home, path: facts["path"], bin: dir + "/bin"}, zdotdir: facts["zdotdir"]}
-		if facts["zshenv"] == "1" {
-			env.zshDir = dir + "/zsh"
-		}
-		if facts["state"] == "ready" {
+		env = runtimeCLIEnv{path: machineCLIPath{home: home, path: facts["path"], bin: dir + "/bin"}, dir: dir, zshenv: facts["zshenv"] == "1", zdotdir: facts["zdotdir"], ready: facts["state"] == "ready"}
+		if env.ready {
 			use.key, use.env = key, env
 		} else {
 			err = nodeReason(device, facts["tried"])
@@ -216,6 +193,8 @@ type runtimeCLIError struct{ reason, detail string }
 
 func (e *runtimeCLIError) Error() string { return e.reason }
 
+var reExitStatus = regexp.MustCompile(`^exit \d+: `)
+
 var reNoWrite = regexp.MustCompile(`(?i)permission denied|read-only file system|operation not permitted`)
 
 func copyReason(device, detail string) *runtimeCLIError {
@@ -230,7 +209,7 @@ func copyReason(device, detail string) *runtimeCLIError {
 	case reTimedOut.MatchString(detail):
 		e.reason = "copying it to " + device + " timed out"
 	default:
-		e.reason = shortCheckoutReason(sanitizeSetupDetail(detail))
+		e.reason = shortCheckoutReason(sanitizeSetupDetail(reExitStatus.ReplaceAllString(detail, "")))
 	}
 	return e
 }
@@ -274,45 +253,12 @@ func (c *Coordinator) noteNoCLI(ctx context.Context, l turnLaunch, reason string
 	})
 }
 
-// loginShellPath is the PATH of the person's own shell on the target ("" = unknown).
-func (c *Coordinator) loginShellPath(ctx context.Context, tgt target.ExecutionTarget, tgtCfg protocol.ExecutionTarget) string {
-	epoch, r := c.nodeEpoch(tgtCfg.NodeID), &c.runtimeCLI
-	r.mu.Lock()
-	e, ok := r.login[tgtCfg.ID]
-	r.mu.Unlock()
-	if ok && e.epoch == epoch && time.Since(e.at) < loginPathCachedFor {
-		return e.path
-	}
-	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: loginPathScript, Shell: true, Cwd: "/", Timeout: loginPathTimeout})
-	if ctx.Err() != nil {
-		return ""
-	}
-	e = loginPathEntry{epoch: epoch, at: time.Now()}
-	if err == nil && res != nil {
-		e.path = parseKeyValues(res.Stdout)["ton618_login_path"]
-	}
-	r.mu.Lock()
-	if r.login == nil {
-		r.login = make(map[string]loginPathEntry)
-	}
-	r.login[tgtCfg.ID] = e
-	r.mu.Unlock()
-	return e.path
-}
-
 // lastRuntimeCLI is what the last turn on the target used, for side requests that start an agent
 // without a turn (/btw, titles). Zero when that turn had none.
 func (c *Coordinator) lastRuntimeCLI(tgtCfg protocol.ExecutionTarget) runtimeCLIEnv {
 	u := c.runtimeCLI.last(tgtCfg.ID)
-	c.runtimeCLI.mu.Lock()
-	e := c.runtimeCLI.login[tgtCfg.ID]
-	c.runtimeCLI.mu.Unlock()
-	epoch := c.nodeEpoch(tgtCfg.NodeID)
-	if u.key == "" || u.epoch != epoch {
+	if u.key == "" || u.epoch != c.nodeEpoch(tgtCfg.NodeID) {
 		return runtimeCLIEnv{}
-	}
-	if e.epoch == epoch {
-		u.env.login = e.path
 	}
 	return u.env
 }

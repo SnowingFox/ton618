@@ -69,10 +69,10 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
 	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		cancelCtx()

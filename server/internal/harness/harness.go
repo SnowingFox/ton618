@@ -84,9 +84,11 @@ type TurnRequest struct {
 	MCPServers         []protocol.MCPServer
 	PermissionMode     string
 	ExtraEnv           map[string]string
-	// ShellEnv are the ExtraEnv values that must also hold in the shells the harness starts,
-	// whatever the person's shell files set (the agent's `ton` first on PATH, TON-370). Only a
-	// harness that starts its commands from the person's login shell needs it (Codex).
+	// CodexCommand starts Codex on someone's own computer ("" = codex): a script in the folder
+	// ton618 keeps there, which also brings what the person's shell files export (TON-370).
+	CodexCommand       string
+	// ShellEnv are the values Codex must set itself in the shells it starts, whatever the
+	// person's shell files say. They show in the process list, so none may be a secret.
 	ShellEnv           map[string]string
 	// UsageBaseline is the harness session's cumulative usage after the thread's previous
 	// turn (nil when unknown). Harnesses whose usage counters are running session totals

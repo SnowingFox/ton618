@@ -70,7 +70,7 @@ import { ChatSendEnter } from "./chat-send-enter";
 import { TurnArticle } from "./turn-article";
 import { TurnSegmentStream } from "./turn-segment-stream";
 import { buildAggregateSummary } from "./work-aggregate-summary";
-import { turnSetupNote } from "./turn-setup-note";
+import { runtimeCliReason, turnSetupNote } from "./turn-setup-note";
 import { ReconnectingLine, TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
 
@@ -316,7 +316,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const hasChronologicalSteers = allSegments.length > 1;
   // The captain chat leaves crew messages out; everything else in the turn is drawn (TON-357).
-  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments: allSegments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView), isActiveTurn });
+  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments: allSegments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView) || runtimeCliReason(blocks) !== null, isActiveTurn });
   const segments = crew.segments;
   const steerKeysAtMount = useKeysAtMount(
     segments.flatMap((seg) => (seg.steerAfter ? [seg.steerAfter.id] : [])),

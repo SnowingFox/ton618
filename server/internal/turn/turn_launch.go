@@ -85,7 +85,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// Someone's own computer: the server's `ton` for this agent only (TON-370).
 	var ownCLI runtimeCLIEnv
 	if cloud == nil && l.tgtCfg.MachineID == "" {
-		ownCLI = c.prepareRuntimeCLI(ctx, l, thread.Harness, res)
+		ownCLI = c.prepareRuntimeCLI(ctx, l, res)
 		machineCLI = ownCLI.path
 	}
 
@@ -111,7 +111,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 			}
 		}
 	}
-	shellEnv := ownCLI.apply(thread.Harness, extraEnv)
+	codexCommand, shellEnv := ownCLI.apply(thread.Harness, extraEnv)
 	c.evictWarmForOtherUser(thread, rc.actingUserID)
 	turnReq := harness.TurnRequest{
 		ThreadID:           thread.ID,
@@ -134,6 +134,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		MCPServers:         rc.mcpServers,
 		PermissionMode:     thread.PermissionMode,
 		ExtraEnv:           extraEnv,
+		CodexCommand:       codexCommand,
 		ShellEnv:           shellEnv,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
 	}

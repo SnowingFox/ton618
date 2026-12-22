@@ -43,10 +43,10 @@ func RewindCodexThread(
 
 	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		return "", false
@@ -145,10 +145,10 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	}
 
 	res, err := execTarget.ExecOnce(ctx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 		Stdin:   stdin,
 		Timeout: 110 * time.Second,
 	})
@@ -187,10 +187,10 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 
 	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
-		Command: "codex",
+		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
-		Env:     BuildRouteEnv(protocol.HarnessCodex, req),
+		Env:     codexEnv(req),
 	})
 	if err != nil {
 		return "", err

@@ -3,6 +3,8 @@ package harness
 import (
 	"strings"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // TON-370: Codex restores the person's own shell before each command and writes the environment
@@ -20,5 +22,17 @@ func TestCodexShellEnvArgs(t *testing.T) {
 	}, "\n")
 	if got != want {
 		t.Fatalf("args:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestCodexEnvNamesWhatTheTurnSets(t *testing.T) {
+	req := TurnRequest{RouteKind: protocol.RouteKindBYOK, RouteMeta: RouteMeta{BaseURL: "http://route", APIKey: "k"},
+		ExtraEnv: map[string]string{"TON618_TOKEN": "t", "PATH": "/bin"}}
+	if _, ok := codexEnv(req)["TON618_OWN_VARS"]; ok || codexCommand(req) != "codex" {
+		t.Fatal("Cloud turns start codex itself, as before")
+	}
+	req.CodexCommand = "/copy/start-codex"
+	if got := codexEnv(req)["TON618_OWN_VARS"]; got != "OPENAI_API_KEY OPENAI_BASE_URL TON618_TOKEN" || codexCommand(req) != "/copy/start-codex" {
+		t.Fatalf("own variables = %q, command = %q", got, codexCommand(req))
 	}
 }

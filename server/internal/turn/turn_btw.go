@@ -312,9 +312,9 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 	if tgtCfg.MachineID != "" {
 		c.cachedMachineCLIPath(tgtCfg).apply(extraEnv)
 	}
-	var shellEnv map[string]string
+	codexCommand, shellEnv := "", map[string]string(nil)
 	if !cloud && tgtCfg.MachineID == "" {
-		shellEnv = c.lastRuntimeCLI(tgtCfg).apply(thread.Harness, extraEnv)
+		codexCommand, shellEnv = c.lastRuntimeCLI(tgtCfg).apply(thread.Harness, extraEnv)
 	}
 
 	return execTarget, effectiveCwd, harness.TurnRequest{
@@ -328,6 +328,7 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 		ProviderSessionID: thread.HarnessSessionID,
 		PermissionMode:    thread.PermissionMode,
 		ExtraEnv:          extraEnv,
+		CodexCommand:      codexCommand,
 		ShellEnv:          shellEnv,
 	}, nil
 }

@@ -1,0 +1,18 @@
+# ton618: read once by a bash that Codex starts. The person's own BASH_ENV, what their other shell
+# files export (start-codex), then this turn's own values and the agent's ton first on PATH.
+_ton618_own=
+for _ton618_name in HOME $TON618_OWN_VARS; do
+  if [ -n "${!_ton618_name+x}" ]; then
+    printf -v _ton618_line 'export %s=%q\n' "$_ton618_name" "${!_ton618_name}"
+    _ton618_own+=$_ton618_line
+  fi
+done
+unset BASH_ENV
+if [ -n "$TON618_USER_BASH_ENV" ]; then
+  export BASH_ENV="$TON618_USER_BASH_ENV"
+  [ -f "$BASH_ENV" ] && . "$BASH_ENV"
+fi
+[ -n "$TON618_SHELL_ENV" ] && eval "$TON618_SHELL_ENV"
+eval "$_ton618_own"
+[ -n "$TON618_CLI_BIN" ] && export PATH="$TON618_CLI_BIN:$PATH"
+unset TON618_SHELL_ENV TON618_USER_BASH_ENV _ton618_own _ton618_name _ton618_line
