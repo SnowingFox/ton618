@@ -113,6 +113,7 @@ type DrainServer struct {
 	// tokenLookup answers GET /turn-tokens/{hash} for turn tokens this process minted, so the
 	// active generation accepts them while this one drains (TON-145).
 	tokenLookup func(hash string) (json.RawMessage, time.Time, bool)
+	nodes       DrainingNodes // see node_resume.go
 }
 
 // SetTurnTokenLookup installs the lookup for turn tokens this process minted (by sha256 hex).
@@ -187,6 +188,7 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 	r.Post("/threads/{id}/btw", d.handleAskBtw)
 	r.Get("/threads/{id}/context", d.handleGetContext)
 	r.Get("/turn-tokens/{hash}", d.handleTurnToken)
+	d.mountNodes(r)
 
 	d.httpSrv = &http.Server{
 		Handler:           r,
@@ -496,6 +498,8 @@ func writePeerTurnErr(w http.ResponseWriter, err error) {
 		writePeerErr(w, http.StatusConflict, "turn_owner_only", err.Error())
 	case errors.Is(err, turn.ErrNoActiveTurn):
 		writePeerErr(w, http.StatusNotFound, "no_active_turn", err.Error())
+	case errors.Is(err, harness.ErrInputUnknown):
+		writePeerErr(w, http.StatusConflict, "input_unknown", err.Error())
 	case errors.Is(err, harness.ErrSteerNotFound):
 		writePeerErr(w, http.StatusNotFound, "steer_not_found", err.Error())
 	case errors.Is(err, harness.ErrSteerAlreadyDelivered):

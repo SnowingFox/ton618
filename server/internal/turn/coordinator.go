@@ -67,6 +67,7 @@ type Coordinator struct {
 	turnTracer            TurnTracer
 	userRouteFn           UserRouteResolver
 	routeAvailability     RouteAvailability
+	reconnectNotice       time.Duration     // see reconnectNoticeDelay
 	senderDeviceCheck     SenderDeviceCheck // SetSenderDeviceCheck (TON-120)
 	skillsStore           SkillsStore
 	blobs                 blobstore.Store
@@ -100,13 +101,14 @@ func NewCoordinator(
 	routeResolver RouteResolver,
 ) *Coordinator {
 	c := &Coordinator{
-		store:         store,
-		nodes:         nodes,
-		registry:      registry,
-		broadcaster:   broadcaster,
-		routeResolver: routeResolver,
-		interactions:  NewInteractionBroker(),
-		active:        make(map[string]*managedTurn),
+		store:           store,
+		nodes:           nodes,
+		registry:        registry,
+		broadcaster:     broadcaster,
+		routeResolver:   routeResolver,
+		interactions:    NewInteractionBroker(),
+		active:          make(map[string]*managedTurn),
+		reconnectNotice: reconnectNoticeDelay,
 	}
 	c.crewWaker = newCrewWakeCoalescer(defaultCrewWakeDebounce, maxConsecutiveAutoWakes, c.deliverCrewWake)
 	return c
@@ -365,6 +367,12 @@ func (c *Coordinator) ActiveTurnWaitingOn(threadID string) int {
 		return 0
 	}
 	return norm.WaitingOnTasks()
+}
+
+// ActiveTurnReconnecting reports whether the active turn waits for its device to reconnect.
+func (c *Coordinator) ActiveTurnReconnecting(threadID string) bool {
+	norm, _ := c.activeTurnNormalizer(threadID)
+	return norm != nil && norm.Reconnecting()
 }
 
 // activeTurnNormalizer reads the active turn's normalizer and turnID under c.mu.RLock so

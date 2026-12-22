@@ -1,6 +1,6 @@
 import * as React from "react";
 import { steerEnterKey } from "@ton618/core";
-import { ChatRowGap, type ChatRowSender } from "./chat-row-rhythm";
+import { ChatRowGap } from "./chat-row-rhythm";
 import { ChatSendEnter } from "./chat-send-enter";
 
 /**
@@ -10,21 +10,19 @@ import { ChatSendEnter } from "./chat-send-enter";
  */
 export function ChatSteerSlot({
   steerId,
-  gapPrev,
-  sender,
+  gap,
   entering,
   children,
 }: {
   steerId?: string;
-  gapPrev?: ChatRowSender;
-  sender?: ChatRowSender;
+  gap: boolean;
   entering: boolean;
   children: React.ReactNode;
 }): React.JSX.Element | null {
   if (!children) return null;
   return (
     <>
-      {sender && <ChatRowGap prev={gapPrev} next={sender} />}
+      {gap && <ChatRowGap />}
       {entering && steerId ? (
         <ChatSendEnter enterKey={steerEnterKey(steerId)} fade={false}>
           {children}

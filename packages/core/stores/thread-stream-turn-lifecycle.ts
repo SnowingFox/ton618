@@ -101,14 +101,18 @@ export function reduceTurnLifecycleEvent(
         return { ...prev, lastAppliedSeq: seq };
       }
       const waitingOn = event.waitingOn ?? 0;
-      const { waitingOnTasks: _previous, ...rest } = existingTurn;
+      const { waitingOnTasks: _previous, reconnecting: wasReconnecting, ...rest } = existingTurn;
+      const reconnecting = event.reconnecting ?? wasReconnecting ?? false;
       return {
         ...prev,
         lastAppliedSeq: seq,
         turnsById: {
           ...prev.turnsById,
-          [event.turnId]:
-            waitingOn > 0 ? { ...rest, waitingOnTasks: waitingOn } : rest,
+          [event.turnId]: {
+            ...rest,
+            ...(waitingOn > 0 ? { waitingOnTasks: waitingOn } : {}),
+            ...(reconnecting ? { reconnecting } : {}),
+          },
         },
       };
     }

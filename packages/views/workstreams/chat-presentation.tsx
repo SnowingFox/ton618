@@ -19,6 +19,8 @@ import {
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { formatRelativeTimeAgo } from "../common/format";
+import type { RowPlace } from "../thread/chat-row-groups";
+import { useGroupEnd } from "../thread/chat-row-rhythm";
 import {
   groupQueued,
   messageOrigin,
@@ -160,7 +162,8 @@ export function useTouchReveal(): {
 
 interface ChatRowRevealContextValue {
   revealed: boolean;
-  bubbleTouchProps: TouchRevealHandlers;
+  /** The row has no name line, so its messages show their time in the hover actions (TON-382). */
+  continues: boolean;
 }
 
 const ChatRowRevealContext = React.createContext<ChatRowRevealContextValue | null>(null);
@@ -237,6 +240,34 @@ export function MessageOriginMark({
   );
 }
 
+/** The avatar beside a group's last message. Its place stays, so no bubble moves when it does. */
+function GroupAvatar({ place, children }: { place?: RowPlace; children: React.ReactNode }) {
+  const last = useGroupEnd(place);
+  return (
+    <span data-slot="chat-avatar" className="col-start-1 row-start-2 flex min-h-6.5 w-6 self-end pb-0.5">
+      {last && children}
+    </span>
+  );
+}
+
+/**
+ * The time of a message without a name line (TON-382), in the corner of its row on hover, focus or
+ * tap. Messages with hover actions show it there instead.
+ */
+function RowTime({ timestamp, tooltip, iso }: { timestamp?: string; tooltip?: string; iso?: string }) {
+  if (!timestamp) return null;
+  return (
+    <time
+      data-slot="chat-timestamp"
+      dateTime={iso}
+      title={tooltip || timestamp}
+      className="pointer-events-none absolute right-0 bottom-0 z-10 rounded-sm bg-panel px-1 text-[10.5px] leading-4 text-muted-foreground-2 tabular-nums opacity-0 transition-opacity duration-150 group-hover/chatgroup:opacity-100 group-focus-within/chatgroup:opacity-100 group-data-[revealed=true]/chatgroup:opacity-100 group-has-[[data-slot=chat-action-timestamp]]/chatgroup:hidden"
+    >
+      {timestamp}
+    </time>
+  );
+}
+
 /** The name line above a teammate's chat message: name, origin mark, hover-only timestamp. */
 function SenderLine({
   person,
@@ -296,6 +327,7 @@ export function ChatHumanMessage({
   children,
   actions,
   reactions,
+  place,
 }: {
   person: ChatPerson;
   origin?: { via: "lark" | "slack" | ""; where?: string };
@@ -306,8 +338,11 @@ export function ChatHumanMessage({
   children: React.ReactNode;
   actions?: React.ReactNode;
   reactions?: React.ReactNode;
+  /** Where the message sits in its group (TON-382); on its own without one. */
+  place?: RowPlace;
 }) {
   const mine = person.isYou;
+  const continues = place?.name === false;
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
 
   if (mine) {
@@ -346,24 +381,28 @@ export function ChatHumanMessage({
       data-slot="chat-human-message"
       data-sender={person.userId || undefined}
       data-revealed={revealed ? "true" : undefined}
-      className="group/chatmsg group/prompt grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
+      className="group/chatmsg group/prompt group/chatgroup relative grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
     >
-      <div className="col-start-2 row-start-1 min-w-0">
-        <SenderLine
-          person={person}
-          origin={origin}
-          timestamp={timestamp}
-          timestampTooltip={timestampTooltip}
-          timestampIso={timestampIso}
-        />
-      </div>
-      <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">
+      {continues ? (
+        <span className="sr-only">{person.name}</span>
+      ) : (
+        <div className="col-start-2 row-start-1 min-w-0">
+          <SenderLine
+            person={person}
+            origin={origin}
+            timestamp={timestamp}
+            timestampTooltip={timestampTooltip}
+            timestampIso={timestampIso}
+          />
+        </div>
+      )}
+      <GroupAvatar place={place}>
         <ChatPersonAvatar
           person={person}
           size={24}
           className="size-6 rounded-(--radius-inner)"
         />
-      </span>
+      </GroupAvatar>
       <div className="col-start-2 row-start-2 flex min-w-0 flex-col items-start">
         {replyHeader}
         <div
@@ -376,6 +415,7 @@ export function ChatHumanMessage({
         </div>
         {reactions}
       </div>
+      {continues && <RowTime timestamp={timestamp} tooltip={timestampTooltip} iso={timestampIso} />}
     </div>
   );
 }
@@ -392,7 +432,8 @@ export function chatBubbleClass(mine: boolean): string {
 
 /**
  * The captain's side of a chat turn: bottom-aligned avatar beside a small name line and the
- * secondary answer bubble. Hover/focus/tap reveals the time.
+ * secondary answer bubble. Hover/focus/tap reveals the time. In a group (`place`, TON-382) only the
+ * first row has the name line and only the last the avatar.
  */
 export function ChatCaptainColumn({
   room,
@@ -401,6 +442,7 @@ export function ChatCaptainColumn({
   timestampTooltip,
   timestampIso,
   alwaysShowTime = false,
+  place,
   children,
 }: {
   room: Pick<ChatRoom, "captain">;
@@ -410,13 +452,12 @@ export function ChatCaptainColumn({
   timestampIso?: string;
   /** Keep the time visible at rest (a captain's message inside a crew thread, TON-349). */
   alwaysShowTime?: boolean;
+  place?: RowPlace;
   children: React.ReactNode;
 }) {
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
-  const revealContext = React.useMemo(
-    () => ({ revealed, bubbleTouchProps }),
-    [revealed, bubbleTouchProps],
-  );
+  const continues = place?.name === false;
+  const revealContext = React.useMemo(() => ({ revealed, continues }), [revealed, continues]);
 
   return (
     <ChatRowRevealContext.Provider value={revealContext}>
@@ -424,9 +465,9 @@ export function ChatCaptainColumn({
         ref={containerRef}
         data-slot="chat-captain"
         data-revealed={revealed ? "true" : undefined}
-        className="group/chatrow grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
+        className="group/chatrow group/chatgroup relative grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
       >
-        <div className="col-start-2 row-start-1 mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro">
+        {continues ? <span className="sr-only">{room.captain.name}</span> : <div className="col-start-2 row-start-1 mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro">
           <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
           {!working && timestamp && (
             <time
@@ -442,8 +483,8 @@ export function ChatCaptainColumn({
               {timestamp}
             </time>
           )}
-        </div>
-        <span className="col-start-1 row-start-2 flex w-6 self-end pb-0.5">
+        </div>}
+        <GroupAvatar place={place}>
           <CaptainAvatar
             avatar={room.captain.avatar}
             name={room.captain.name}
@@ -451,11 +492,12 @@ export function ChatCaptainColumn({
             size={24}
             className="size-6 rounded-(--radius-inner)"
           />
-        </span>
+        </GroupAvatar>
         {/* Cards don't outdent here: it would eat the gap to the avatar (TON-380). */}
-        <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1 [--ui-tool-call-card-outdent:0px]">
+        <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1 [--ui-tool-call-card-outdent:0px]" {...bubbleTouchProps}>
           {children}
         </div>
+        {continues && !working && <RowTime timestamp={timestamp} tooltip={timestampTooltip} iso={timestampIso} />}
       </div>
     </ChatRowRevealContext.Provider>
   );

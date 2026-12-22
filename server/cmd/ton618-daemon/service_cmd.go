@@ -143,6 +143,9 @@ func printStatus(w io.Writer, rep statusReport) {
 			conn = "not connected: " + d.LastError
 		}
 		fmt.Fprintf(w, "Daemon:     %s %s, pid %d, %s\n", d.RunsAs, d.Version, d.PID, conn)
+		if drops := summarizeDrops(d.Drops, time.Now()); drops != nil {
+			fmt.Fprintf(w, "            connection lost %d time(s) in 24 h, last %s: %s\n", drops.Last24h, shortTime(drops.LastAt), drops.LastReason)
+		}
 		if d.UpgradePending {
 			fmt.Fprintln(w, "            a new version is installed; it restarts on it once no agent is running")
 		}

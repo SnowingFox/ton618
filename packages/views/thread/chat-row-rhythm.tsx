@@ -1,145 +1,143 @@
 import * as React from "react";
-import type { SteerBlock, TurnRecord } from "@ton618/core";
-import type { ChatRoom } from "../workstreams/chat-presentation";
-import { messageOrigin, type ChatPerson } from "../workstreams/workstream-model";
-import { resolveInboundMessage } from "./inbound-message";
+import { joinsGroup, type ChatRow, type RowPlace } from "./chat-row-groups";
 
 /**
- * Chat message rhythm (TON-335): consecutive rows from the same sender sit close together (4px),
- * a change of sender (you ↔ captain, crew updates ↔ people, one teammate ↔ another) gets clearly
- * more room (18px). The chat turn article has a 4px top padding and a 4px flex gap; a spacer adds
- * the extra room before a row whose sender differs from the row above it.
- *
- * A sender key is "captain", "inbound" (crew, issue, automation and wake rows) or `u:<userId>`.
+ * Chat message rhythm (TON-335): rows of one group sit 4px apart, a new group gets clearly more room
+ * (18px). The chat turn article has a 4px top padding and a 4px flex gap; this spacer adds the rest:
+ * 4px gap + 10px + 4px gap.
  */
-export type ChatRowSender = string;
-
-export const CAPTAIN_ROW: ChatRowSender = "captain";
-export const INBOUND_ROW: ChatRowSender = "inbound";
-
-export function personRow(userId: string | undefined): ChatRowSender {
-  return `u:${userId ?? ""}`;
-}
-
-/** Who the turn's first row (its prompt) is from, or undefined when the prompt draws nothing. */
-export function chatPromptRow(
-  turn: Pick<TurnRecord, "userMessage" | "attachments">,
-  inbound: boolean,
-  sender: ChatPerson | null | undefined,
-): ChatRowSender | undefined {
-  if (inbound) return INBOUND_ROW;
-  if (!turn.userMessage && !(turn.attachments && turn.attachments.length > 0)) return undefined;
-  return personRow(sender?.userId);
-}
-
-/** Who a mid-turn steer row is from, matching how `TurnSteerBlockRow` draws it. */
-export function steerRowSender(
-  steer: SteerBlock,
-  room: ChatRoom,
-  sender: ChatPerson | null | undefined,
-): ChatRowSender {
-  if (messageOrigin(steer.source).via && sender) return personRow(sender.userId);
-  const text = (steer.steerText || steer.text || "").trim();
-  const files = Boolean(steer.attachments?.some((a) => a.kind === "file"));
-  if (resolveInboundMessage(text, steer.source, files)) return INBOUND_ROW;
-  return personRow(sender?.userId ?? room.viewerId);
-}
-
-/** True when a row needs the larger sender-change gap above it. */
-export function isSenderChange(prev: ChatRowSender | undefined, next: ChatRowSender): boolean {
-  return prev !== undefined && prev !== next;
-}
-
-/** The extra room above a row whose sender changed: 4px gap + 10px + 4px gap = 18px between bubbles. */
-export function ChatRowGap({ prev, next }: { prev: ChatRowSender | undefined; next: ChatRowSender }) {
-  if (!isSenderChange(prev, next)) return null;
+export function ChatRowGap() {
   return <div aria-hidden="true" data-slot="chat-row-gap" className="h-2.5 shrink-0" />;
 }
 
-/*
- * The last row's sender per rendered turn, so the next turn knows who spoke right above its first
- * row. Written while the turn renders (siblings render in order, so the next turn reads it on its
- * first paint, no shift) and announced after commit for turns whose last row changes later.
- *
- * A turn that draws nothing (TON-357) only links to the turn above it. Reads and announcements
- * follow the links in a loop, never through a render per turn: a captain can have hundreds of silent
- * turns in a row, and a chain of 50 nested updates makes React drop the whole transcript.
- */
-interface TailRecord {
-  tail?: ChatRowSender;
-  /** Set when the turn draws nothing: the turn whose tail stands for it. */
-  above?: string;
+interface EdgeRecord {
+  row?: ChatRow;
+  /** Set when the turn draws nothing: the turn whose row stands for it. */
+  through?: string;
   owner: object;
 }
-const records = new Map<string, TailRecord>();
-/** The silent turn right below a turn: the reverse of `above`. */
-const silentBelow = new Map<string, string>();
-const listeners = new Map<string, Set<() => void>>();
 
-function forget(turnId: string): void {
-  const above = records.get(turnId)?.above;
-  if (above && silentBelow.get(above) === turnId) silentBelow.delete(above);
-  records.delete(turnId);
-}
+const sameRow = (a: ChatRow | undefined, b: ChatRow | undefined) =>
+  a === b || Boolean(a && b && a.sender === b.sender && a.named === b.named && a.startMs === b.startMs && a.endMs === b.endMs && a.origin === b.origin);
 
-function record(turnId: string, next: TailRecord): void {
-  forget(turnId);
-  records.set(turnId, next);
-  if (next.above) silentBelow.set(next.above, turnId);
-}
+/**
+ * One end of every rendered turn: its last row, for the turn below, or its first, for the turn above.
+ * Written while the turn renders and announced after commit when it changed.
+ *
+ * A turn that draws nothing (TON-357) only points on to its neighbour. Reads and announcements follow
+ * those links in a loop, never through a render per turn: a captain can have hundreds of silent turns
+ * in a row, and a chain of 50 nested updates makes React drop the whole transcript.
+ */
+class TurnEdge {
+  private records = new Map<string, EdgeRecord>();
+  /** The silent turn that points to a turn: the reverse of `through`. */
+  private pointing = new Map<string, string>();
+  private listeners = new Map<string, Set<() => void>>();
 
-export function readChatTail(turnId: string | undefined): ChatRowSender | undefined {
-  let id = turnId;
-  for (let hops = records.size; id && hops >= 0; hops -= 1) {
-    const rec = records.get(id);
-    if (!rec?.above) return rec?.tail;
-    id = rec.above;
+  write(turnId: string, next: EdgeRecord): void {
+    const old = this.records.get(turnId);
+    if (old && old.owner === next.owner && old.through === next.through && sameRow(old.row, next.row)) return;
+    this.drop(turnId);
+    this.records.set(turnId, next);
+    if (next.through) this.pointing.set(next.through, turnId);
   }
-  return undefined;
-}
 
-function announce(turnId: string): void {
-  let id: string | undefined = turnId;
-  for (let hops = records.size; id && hops >= 0; hops -= 1) {
-    listeners.get(id)?.forEach((fn) => fn());
-    id = silentBelow.get(id);
+  private drop(turnId: string): void {
+    const through = this.records.get(turnId)?.through;
+    if (through && this.pointing.get(through) === turnId) this.pointing.delete(through);
+    this.records.delete(turnId);
+  }
+
+  forget(turnId: string, owner: object): void {
+    if (this.records.get(turnId)?.owner === owner) this.drop(turnId);
+  }
+
+  read(turnId: string | undefined): ChatRow | undefined {
+    let id = turnId;
+    for (let hops = this.records.size; id && hops >= 0; hops -= 1) {
+      const rec = this.records.get(id);
+      if (!rec?.through) return rec?.row;
+      id = rec.through;
+    }
+    return undefined;
+  }
+
+  announce(turnId: string): void {
+    let id: string | undefined = turnId;
+    for (let hops = this.records.size; id && hops >= 0; hops -= 1) {
+      this.listeners.get(id)?.forEach((fn) => fn());
+      id = this.pointing.get(id);
+    }
+  }
+
+  subscribe(turnId: string | undefined, fn: () => void): () => void {
+    if (!turnId) return () => undefined;
+    let set = this.listeners.get(turnId);
+    if (!set) this.listeners.set(turnId, (set = new Set()));
+    set.add(fn);
+    return () => {
+      set.delete(fn);
+      if (set.size === 0 && this.listeners.get(turnId) === set) this.listeners.delete(turnId);
+    };
   }
 }
 
-/** The last row sender of another rendered turn (the one above), re-read when it changes. */
-export function useChatTail(turnId: string | undefined): ChatRowSender | undefined {
-  const subscribe = React.useCallback(
-    (fn: () => void) => {
-      if (!turnId) return () => undefined;
-      let set = listeners.get(turnId);
-      if (!set) listeners.set(turnId, (set = new Set()));
-      set.add(fn);
-      return () => {
-        set.delete(fn);
-        if (set.size === 0) listeners.delete(turnId);
-      };
-    },
-    [turnId],
-  );
-  const read = () => readChatTail(turnId);
+const tails = new TurnEdge();
+const heads = new TurnEdge();
+
+/** The last row of the turn above. Siblings render in order, so it is right on the first paint. */
+export function useChatTail(turnId: string | undefined): ChatRow | undefined {
+  const subscribe = React.useCallback((fn: () => void) => tails.subscribe(turnId, fn), [turnId]);
+  const read = () => tails.read(turnId);
   return React.useSyncExternalStore(subscribe, read, read);
 }
 
 /**
- * Publishes a turn's last chat row sender for the turn below, or, for a turn that draws nothing,
- * which turn stands above it. Renders nothing. When a silent turn gets its final message another
- * publisher takes over, so a publisher only removes what is still its own.
+ * True for the last row of its group, the one that carries the avatar (TON-382). The turn below renders
+ * after this one, so its first row is read again before paint. Used only by the avatar itself: a
+ * change below never renders the message again.
  */
-export function ChatTailPublisher({ turnId, tail, above }: { turnId: string; tail?: ChatRowSender; above?: string }): null {
-  const [owner] = React.useState(() => ({}));
-  record(turnId, { tail, above, owner });
+export function useGroupEnd(place: RowPlace | undefined): boolean {
+  const turnId = place?.belowTurnId;
+  const [head, setHead] = React.useState(() => heads.read(turnId));
   React.useLayoutEffect(() => {
-    record(turnId, { tail, above, owner });
-    announce(turnId);
-  }, [turnId, tail, above, owner]);
+    const look = () => setHead(heads.read(turnId));
+    look();
+    return heads.subscribe(turnId, look);
+  }, [turnId]);
+  return !place || !joinsGroup(place.row, turnId ? head : place.below);
+}
+
+/**
+ * Publishes a turn's first and last row for the turns around it, or, for a turn that draws nothing,
+ * which turns stand above and below it. Renders nothing. When a silent turn gets its final message
+ * another publisher takes over, so a publisher only removes what is still its own.
+ */
+export function ChatRowsPublisher({ turnId, head, tail, above, below }: {
+  turnId: string;
+  head?: ChatRow;
+  tail?: ChatRow;
+  above?: string;
+  below?: string;
+}): null {
+  const [owner] = React.useState(() => ({}));
+  const write = () => {
+    tails.write(turnId, { row: tail, through: above, owner });
+    heads.write(turnId, { row: head, through: below, owner });
+  };
+  write();
+  const announced = React.useRef<{ turnId: string; tail?: ChatRow; head?: ChatRow } | null>(null);
+  React.useLayoutEffect(() => {
+    write();
+    const was = announced.current;
+    announced.current = { turnId, tail: tails.read(turnId), head: heads.read(turnId) };
+    if (was?.turnId !== turnId || !sameRow(was.tail, announced.current.tail)) tails.announce(turnId);
+    if (was?.turnId !== turnId || !sameRow(was.head, announced.current.head)) heads.announce(turnId);
+  });
   React.useEffect(
     () => () => {
-      if (records.get(turnId)?.owner === owner) forget(turnId);
+      tails.forget(turnId, owner);
+      heads.forget(turnId, owner);
     },
     [turnId, owner],
   );

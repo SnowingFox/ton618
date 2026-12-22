@@ -195,6 +195,16 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
 }
 
 /**
+ * True only when the server stamped the message as from the RECEIVING crew's own captain
+ * (`relation: "captain"`, TON-349 review v2 M4). Never inferred from cached thread data: a
+ * thread recruited later must not change who sent an older message. Anything unstamped keeps
+ * the neutral inbound row.
+ */
+export function isFromOwnCaptain(message: InboundMessage | null): boolean {
+  return Boolean(message && message.kind === "thread" && message.relation === "captain");
+}
+
+/**
  * Returns the inbound-message view of a turn or steer message, or `null` when the owner typed
  * it. Prefers the server's structured `source`; falls back to parsing the agent-facing header
  * so history written before `source` existed renders the same way. Steers are classified first

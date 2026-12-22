@@ -55,6 +55,15 @@ function drawer(role: "admin" | "member", overrides: Partial<PairedDevice> = {})
   );
 }
 
+describe("Device connection (TON-374)", () => {
+  test("shows how often and why the connection dropped, and nothing without drops", () => {
+    const html = drawer("member", { drops: { last24h: 3, lastAt: new Date().toISOString(), lastReason: "the server is restarting" } });
+    expect(html).toContain("3 in the last 24 hours");
+    expect(html).toContain("just now · the server is restarting");
+    expect(drawer("member")).not.toContain("Connection drops");
+  });
+});
+
 describe("Device access", () => {
   test("invited members get a summary without configuration controls", () => {
     const html = drawer("member");

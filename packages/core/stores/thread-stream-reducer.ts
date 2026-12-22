@@ -36,11 +36,11 @@ export function reduceThreadEvent(
   if (
     !turnId ||
     !turn ||
-    (turn.waitingOnTasks === undefined && turn.retrying === undefined)
+    (turn.waitingOnTasks === undefined && turn.retrying === undefined && turn.reconnecting === undefined)
   ) {
     return next;
   }
-  const { waitingOnTasks: _cleared, retrying: _retrying, ...rest } = turn;
+  const { waitingOnTasks: _cleared, retrying: _retrying, reconnecting: _back, ...rest } = turn;
   return { ...next, turnsById: { ...next.turnsById, [turnId]: rest } };
 }
 

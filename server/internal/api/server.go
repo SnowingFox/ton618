@@ -170,6 +170,7 @@ type Server struct {
 }
 
 type cachedDiscoveryEntry struct {
+	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
 	disc *provider.AggregatedDiscovery
 	at   time.Time
 }
