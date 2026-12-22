@@ -31,35 +31,32 @@ func underway(r db.CloudSandboxRow) bool {
 func unclear(err error) bool {
 	var pe *ProviderError
 	if errors.As(err, &pe) {
-		return pe.Status == 0 && errors.Is(pe.Kind, ErrRetryable) || pe.Status >= 500 && !errors.Is(pe.Kind, ErrUnsupported)
+		return pe.Status == 0 && errors.Is(pe.Kind, ErrRetryable) || pe.Status >= 500 && !errors.Is(pe.Kind, ErrUnsupported) && !errors.Is(pe.Kind, ErrNoRoom)
 	}
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
-// finishPause asks the provider to pause r, whose claim this server holds, and writes how it ended. again:
-// an earlier try had no clear answer. When this one has none either and the provider still runs the
-// sandbox, it counts as refused.
-func (s *Service) finishPause(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, actor Actor, reason, reqID string, again bool) (db.CloudSandboxRow, error) {
+// finishPause asks the provider to pause r, whose claim this server holds, and writes how it ended. Without a clear
+// answer the state stays: a pause that comes late must find nobody at work.
+func (s *Service) finishPause(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, actor Actor, reason, reqID string) (db.CloudSandboxRow, error) {
 	ctx = context.WithoutCancel(ctx) // whoever asked may be gone, the answer still counts
 	cctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	pr, res, perr := e.driver.Pause(cctx, CallMeta{RequestID: reqID}, r.ProviderRef)
 	cancel()
 	if perr == nil {
-		return s.markPausedBy(ctx, r, pr.Mode, actor, reason, reqID, res.ProviderRequestID)
+		return s.markPausedBy(ctx, r, Info{PauseMode: pr.Mode}, actor, reason, reqID, res.ProviderRequestID)
 	}
 	s.recordCallFailure(ctx, e, perr)
 	if unclear(perr) {
-		info, err := s.providerInfo(ctx, e, r)
-		if err == nil && (info.State == ProviderPaused || info.State == ProviderStopped) {
-			return s.markPausedBy(ctx, r, firstNonEmpty(info.PauseMode, "filesystem"), actor, reason, reqID, res.ProviderRequestID)
+		if info, err := s.providerInfo(ctx, e, r); err == nil && (info.State == ProviderPaused || info.State == ProviderStopped) {
+			return s.markPausedBy(ctx, r, info, actor, reason, reqID, res.ProviderRequestID)
 		}
-		if err != nil || info.State != ProviderRunning || !again {
-			// The next pass finds out.
-			if _, err := s.transition(ctx, r, "", db.CloudSandboxPatch{ClaimFor: durp(0)}, nil); err != nil {
-				s.logSandbox(r, "leave the pause open: %v", err)
-			}
-			return r, fmt.Errorf("the pause has no clear answer yet: %w", perr)
+		out, err := s.transition(ctx, r, "", db.CloudSandboxPatch{ClaimFor: durp(0), PauseError: strp(perr.Error())}, nil)
+		if err != nil {
+			s.logSandbox(r, "leave the pause open: %v", err)
+			out = r
 		}
+		return out, fmt.Errorf("the pause has no clear answer yet: %w", perr)
 	}
 	r, err := s.backToRunning(ctx, r, perr.Error(), &db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
 		ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(perr), res.ProviderRequestID), Data: map[string]any{"error": perr.Error()}})
@@ -90,14 +87,14 @@ func (s *Service) settleOperation(ctx context.Context, e *svcEntry, r db.CloudSa
 			_, err = s.markGone(ctx, r, r.StateVersion, protocol.CloudEndLost, "", nil)
 			return err
 		case ProviderPaused, ProviderStopped:
-			_, err = s.markPausedBy(ctx, r, firstNonEmpty(info.PauseMode, "filesystem"), Actor{Kind: protocol.CloudActorProvider}, "idle", r.RequestID, "")
+			_, err = s.markPausedBy(ctx, r, info, Actor{Kind: protocol.CloudActorProvider}, "idle", r.RequestID, "")
 			return err
 		}
 		if !e.driver.Capabilities().Pause {
 			_, err = s.backToRunning(ctx, r, ErrUnsupported.Error(), nil)
 			return err
 		}
-		_, err = s.finishPause(ctx, e, r, system, "idle", r.RequestID, true)
+		_, err = s.finishPause(ctx, e, r, system, "idle", r.RequestID)
 		return err
 	}
 	s.recordCallFailure(ctx, e, err)

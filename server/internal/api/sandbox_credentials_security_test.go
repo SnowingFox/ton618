@@ -463,7 +463,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	}
 
 	// Kill() must disconnect the open /ws/nodes socket and revoke the token so it cannot reconnect.
-	if _, err := svc.Kill(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID}, protocol.CloudEndRequest); err != nil {
+	if _, err := svc.Kill(ctx, st.Row.ID, seenNow(t, f.store, st.Row.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill live sandbox: %v", err)
 	}
 	select {

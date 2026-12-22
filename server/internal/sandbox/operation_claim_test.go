@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"testing"
 	"time"
 
@@ -26,7 +27,7 @@ func TestPauseWithoutAnAnswer(t *testing.T) {
 		"it did not, a turn comes": {false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			svc, hook := e.sweeper(e.store)
 			hook.pauseAnswer = func() error {
 				if tc.tookEffect {
@@ -70,7 +71,7 @@ func TestLatePauseAnswerChangesNothing(t *testing.T) {
 	ctx := context.Background()
 	for name, late := range map[string]error{"it worked": nil, "it was refused": errors.New("too many paused")} {
 		t.Run(name, func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			svc, hook := e.sweeper(e.store)
 			hook.pauseAnswer = func() error {
 				_, _, _ = d.Pause(ctx, sandbox.CallMeta{}, r.ProviderRef)
@@ -91,7 +92,7 @@ func TestLatePauseAnswerChangesNothing(t *testing.T) {
 // A turn that comes while a pause is on its way waits for it and then wakes the sandbox.
 func TestTurnWaitsForAnOpenPause(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 	svc, hook := e.sweeper(e.store)
 	started := make(chan *sandbox.Started, 1)
 	hook.pauseAnswer = func() error {
@@ -122,7 +123,7 @@ func TestOpenOperationOfADeadServer(t *testing.T) {
 	ctx := context.Background()
 	for _, state := range []protocol.CloudSandboxState{protocol.CloudSandboxPausing, protocol.CloudSandboxResuming} {
 		t.Run(string(state), func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			e.sql(`UPDATE cloud_sandboxes SET state = '`+string(state)+`', op_seq = op_seq + 1, op_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
 			e.svc.Reconcile(ctx)
 			if got := e.get(r.ID); got.State != state {
@@ -137,5 +138,60 @@ func TestOpenOperationOfADeadServer(t *testing.T) {
 				t.Fatalf("the next turn = %+v, %v, want the same sandbox", st, err)
 			}
 		})
+	}
+}
+
+// pausingStore lets another server begin a pause right after a use was counted.
+type pausingStore struct{ *db.DB }
+
+func (st pausingStore) UseCloudSandbox(ctx context.Context, id, holder string) (db.CloudSandboxRow, error) {
+	r, err := st.DB.UseCloudSandbox(ctx, id, holder)
+	if err != nil {
+		return r, err
+	}
+	// A second server claims a pause after incrementing use but before the first server acquires its lease.
+	d := time.Minute
+	_, err = st.TransitionCloudSandbox(ctx, id, r.StateVersion, protocol.CloudSandboxPausing, db.CloudSandboxPatch{ClaimFor: &d}, nil)
+	if err != nil {
+		return r, err
+	}
+	return st.DB.GetCloudSandbox(ctx, id)
+}
+
+// A turn gets its lease and counts its use in one step, or not at all.
+func TestNoLeaseDuringAPause(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, longLived, "a")
+	st, err := e.ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := e.sweeper(pausingStore{e.store})
+	release, err := svc.HoldChecked(ctx, st, "turn", "turn")
+	if err == nil {
+		got := e.get(st.Row.ID)
+		release(ctx)
+		t.Errorf("turn got a lease during %s, claim open=%t", got.State, got.OpOpen)
+	}
+}
+
+// However often the answer is unclear: a pause that comes late must find nobody at work.
+func TestAPauseStaysOpenUntilItsAnswerIsClear(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.CircuitAfter = 20; c.IdleAction = sandbox.IdlePause }, "a")
+	st, err := e.ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := e.use(st)
+	e.idle(r.ID)
+	svc, hook := e.sweeper(e.store)
+	for i := 0; i < 2; i++ {
+		hook.pauseAnswer = noAnswer
+		svc.Reconcile(ctx)
+	}
+	got := e.get(r.ID)
+	if got.State == protocol.CloudSandboxRunning && got.KeepUntil == nil {
+		t.Errorf("two uncertain provider answers, state=%s claim=%t pause error=%q keep until=%v", got.State, got.OpOpen, got.PauseError, got.KeepUntil)
 	}
 }

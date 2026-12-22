@@ -71,14 +71,14 @@ func (e *liveEnv) meta() sandbox.CallMeta { return sandbox.CallMeta{RequestID: s
 
 var liveLarge = sandbox.Size{ID: "large", Label: "Large", VCPU: 4, MemoryMB: 8192, DiskMB: 40960}
 
-func (e *liveEnv) create(t *testing.T, label, fromSnapshot string, timeout time.Duration, onTimeout sandbox.TimeoutAction) (sandbox.Conn, sandbox.Info) {
+func (e *liveEnv) create(t *testing.T, label, fromSnapshot string, timeout time.Duration) (sandbox.Conn, sandbox.Info) {
 	t.Helper()
 	meta := e.meta()
 	if timeout == 0 {
 		timeout = 3 * time.Minute
 	}
 	spec := sandbox.CreateSpec{Key: "sbx_" + liveRand(8), Template: e.tpl, FromSnapshot: fromSnapshot, Size: liveLarge,
-		Timeout: timeout, OnTimeout: onTimeout, PausedRetention: time.Hour,
+		Timeout:  timeout,
 		Metadata: map[string]string{"ton618.scope": e.scope, "ton618.test": label}}
 	t0 := time.Now()
 	conn, info, res, err := e.d.Create(context.Background(), meta, spec)
@@ -96,7 +96,7 @@ func (e *liveEnv) create(t *testing.T, label, fromSnapshot string, timeout time.
 
 func (e *liveEnv) kill(ref string) {
 	meta := e.meta()
-	if _, err := e.d.Kill(context.Background(), meta, ref); err != nil {
+	if _, err := e.d.Kill(context.Background(), meta, permitOn(ref)); err != nil {
 		e.t.Errorf("kill %s (request_id=%s): %v", ref, meta.RequestID, err)
 	}
 	e.mu.Lock()
@@ -170,7 +170,7 @@ func TestLiveE2B(t *testing.T) {
 
 	var main sandbox.Conn
 	t.Run("2_create_exec", func(t *testing.T) {
-		conn, _ := e.create(t, "main", "", 0, sandbox.OnTimeoutKill)
+		conn, _ := e.create(t, "main", "", 0)
 		main = conn
 		meta := e.meta()
 		info, err := e.d.Info(context.Background(), meta, conn.Ref)
@@ -247,7 +247,7 @@ func TestLiveE2B(t *testing.T) {
 		if strings.TrimSpace(r.Stdout) != "marker-1" {
 			t.Fatalf("source after snapshot: %q %q", r.Stdout, r.Stderr)
 		}
-		c2, _ := e.create(t, "from-snapshot", snapRef, 0, sandbox.OnTimeoutKill)
+		c2, _ := e.create(t, "from-snapshot", snapRef, 0)
 		t0 = time.Now()
 		r = e.exec(t, c2, sandbox.ExecSpec{Cmd: sh(`cat "$HOME/proj/marker"`)})
 		t.Logf("first exec after snapshot start in %s", time.Since(t0).Round(time.Millisecond))
@@ -272,7 +272,7 @@ func TestLiveE2B(t *testing.T) {
 		e.mu.Unlock()
 		t.Logf("rebuild ref=%s (first %s) same=%v provider_request_id=%s", ref2.Ref, snapRef, ref2.Ref == snapRef, res.ProviderRequestID)
 		// Starting from the ref now gives the new build.
-		c3, _ := e.create(t, "from-rebuild", ref2.Ref, 0, sandbox.OnTimeoutKill)
+		c3, _ := e.create(t, "from-rebuild", ref2.Ref, 0)
 		r := e.exec(t, c3, sandbox.ExecSpec{Cmd: sh(`cat "$HOME/proj/marker"`)})
 		if strings.TrimSpace(r.Stdout) != "marker-2" {
 			t.Errorf("rebuild content: %q", r.Stdout)
@@ -332,7 +332,7 @@ func TestLiveE2B(t *testing.T) {
 		e.mu.Lock()
 		delete(e.snaps, featRef.Ref)
 		e.mu.Unlock()
-		c, _ := e.create(t, "main-after-feat-delete", mainRef.Ref, 0, sandbox.OnTimeoutKill)
+		c, _ := e.create(t, "main-after-feat-delete", mainRef.Ref, 0)
 		r := e.exec(t, c, sandbox.ExecSpec{Cmd: sh(`cat "$HOME/proj/marker"`)})
 		if strings.TrimSpace(r.Stdout) != "branch-main" {
 			t.Errorf("main snapshot content: %q", r.Stdout)
@@ -378,7 +378,7 @@ func TestLiveE2B(t *testing.T) {
 	})
 
 	t.Run("5_timeout_kill", func(t *testing.T) {
-		c, _ := e.create(t, "timeout", "", time.Minute, sandbox.OnTimeoutKill)
+		c, _ := e.create(t, "timeout", "", time.Minute)
 		meta := e.meta()
 		if _, err := e.d.SetTimeout(context.Background(), meta, c.Ref, 8*time.Second); err != nil {
 			t.Fatalf("set timeout (request_id=%s): %v", meta.RequestID, err)
@@ -389,22 +389,18 @@ func TestLiveE2B(t *testing.T) {
 			if err != nil {
 				t.Fatalf("info: %v", err)
 			}
-			if info.State == sandbox.ProviderGone {
+			if info.State == sandbox.ProviderPaused {
 				break
+			}
+			if info.State == sandbox.ProviderGone {
+				t.Fatal("the provider deleted it at its timeout")
 			}
 			if time.Now().After(deadline) {
 				t.Fatalf("still %s 45s after an 8s timeout", info.State)
 			}
 			time.Sleep(2 * time.Second)
 		}
-		e.mu.Lock()
-		delete(e.alive, c.Ref)
-		e.mu.Unlock()
-		_, _, _, err := e.d.Connect(context.Background(), e.meta(), c.Ref, time.Minute)
-		if !errors.Is(err, sandbox.ErrNotFound) {
-			t.Fatalf("connect after timeout kill: want ErrNotFound, got %v", err)
-		}
-		t.Logf("timeout kill observed; connect → not found")
+		t.Logf("paused at its timeout, nothing is deleted")
 	})
 
 	t.Run("6_pause_resume_filesystem", func(t *testing.T) {
@@ -510,7 +506,7 @@ func TestLiveE2BPTY(t *testing.T) {
 	e := newLiveEnv(t)
 	defer e.cleanup()
 
-	conn, _ := e.create(t, "pty", "", 2*time.Minute, sandbox.OnTimeoutKill)
+	conn, _ := e.create(t, "pty", "", 2*time.Minute)
 	// Ensure /workspace exists on bare templates.
 	_ = e.exec(t, conn, sandbox.ExecSpec{Cmd: sh(`mkdir -p /workspace && chown user:user /workspace`), User: "root", Cwd: "/"})
 

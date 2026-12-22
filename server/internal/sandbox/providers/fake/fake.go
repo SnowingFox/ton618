@@ -32,6 +32,8 @@ type Options struct {
 	TickEvery time.Duration
 	// MemoryPause: pretend pause keeps memory (default false: filesystem-only like a stop).
 	MemoryPause bool
+	// Retention (tests): a provider that deletes a paused sandbox by itself after that long. 0 = it keeps it.
+	Retention time.Duration
 	// Path is the only PATH sandbox processes see (TON618_FAKE_SANDBOX_PATH; "" = the server's).
 	// The fake runs harnesses on this host: point it at stub CLIs so no real claude/codex/opencode
 	// (and no login of yours) is reachable. See docs/cloud/LOCAL.md.
@@ -50,8 +52,6 @@ type box struct {
 	dir       string
 	state     sandbox.ProviderState
 	endAt     time.Time
-	onTimeout sandbox.TimeoutAction
-	retention time.Duration
 	pausedAt  time.Time
 	meta      map[string]string
 	size      sandbox.Size
@@ -212,17 +212,11 @@ func (d *Driver) tick() {
 		switch b.state {
 		case sandbox.ProviderRunning:
 			if !b.endAt.IsZero() && now.After(b.endAt) {
-				if b.onTimeout == sandbox.OnTimeoutPause {
-					killAll(b)
-					b.state = sandbox.ProviderPaused
-					b.pausedAt = now
-				} else {
-					killAll(b)
-					delete(d.box, ref)
-				}
+				killAll(b)
+				b.state, b.pausedAt = sandbox.ProviderPaused, now
 			}
 		case sandbox.ProviderPaused:
-			if b.retention > 0 && now.Sub(b.pausedAt) > b.retention {
+			if d.opts.Retention > 0 && now.Sub(b.pausedAt) > d.opts.Retention {
 				d.removeDir(b)
 				delete(d.box, ref)
 			}
@@ -265,7 +259,7 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 		Pause:           true,
 		MemoryPause:     d.opts.MemoryPause,
 		TimeoutAction:   true,
-		PausedRetention: true,
+		KeepsPaused:     d.opts.Retention == 0,
 		Isolation:       sandbox.IsolationNone,
 		Snapshots:       true,
 		MemorySnapshot:  false,
@@ -305,8 +299,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	}
 	d.seq++
 	ref := fmt.Sprintf("fake%04d", d.seq)
-	b := &box{ref: ref, state: sandbox.ProviderRunning, endAt: d.opts.Clock().Add(spec.Timeout), onTimeout: spec.OnTimeout,
-		retention: spec.PausedRetention, meta: spec.Metadata, size: spec.Size, template: firstNonEmpty(spec.FromSnapshot, spec.Template), snapshot: spec.FromSnapshot}
+	b := &box{ref: ref, state: sandbox.ProviderRunning, endAt: d.opts.Clock().Add(spec.Timeout), meta: spec.Metadata, size: spec.Size, template: firstNonEmpty(spec.FromSnapshot, spec.Template), snapshot: spec.FromSnapshot}
 	if !d.opts.Record {
 		b.dir = filepath.Join(d.opts.Root, ref)
 		for _, sub := range []string{"workspace", "home"} {
@@ -333,8 +326,15 @@ func (d *Driver) info(b *box) sandbox.Info {
 			mode = "full"
 		}
 	}
-	return sandbox.Info{Ref: b.ref, State: b.state, EndAt: b.endAt, VCPU: b.size.VCPU, MemoryMB: b.size.MemoryMB, DiskMB: b.size.DiskMB,
+	info := sandbox.Info{Ref: b.ref, State: b.state, EndAt: b.endAt, VCPU: b.size.VCPU, MemoryMB: b.size.MemoryMB, DiskMB: b.size.DiskMB,
 		Template: b.template, AgentVersion: "fake", PauseMode: mode, Metadata: b.meta}
+	if b.state == sandbox.ProviderPaused {
+		info.PausedAt = b.pausedAt
+		if d.opts.Retention > 0 {
+			info.DeletesAt = b.pausedAt.Add(d.opts.Retention)
+		}
+	}
+	return info
 }
 
 // Connect implements sandbox.Driver.
@@ -395,7 +395,8 @@ func (d *Driver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (
 }
 
 // Kill implements sandbox.Driver.
-func (d *Driver) Kill(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.CallResult, error) {
+func (d *Driver) Kill(ctx context.Context, meta sandbox.CallMeta, permit sandbox.EndPermit) (sandbox.CallResult, error) {
+	ref := permit.Ref()
 	if err := d.failed("kill"); err != nil {
 		return sandbox.CallResult{}, err
 	}

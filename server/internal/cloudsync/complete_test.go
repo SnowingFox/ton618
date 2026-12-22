@@ -2,6 +2,7 @@ package cloudsync_test
 
 import (
 	"context"
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,7 @@ func TestCompletePush(t *testing.T) {
 		"everything is pushed": {func(*pushRig, string) {}, true},
 		"ignored files that can be rebuilt": {func(r *pushRig, _ string) {
 			r.write("node_modules/dep/index.js", "x")
+			r.write("node_modules/dep/test/server.key", "x")
 		}, true},
 		"ton618's own folders": {func(_ *pushRig, root string) {
 			_ = os.MkdirAll(filepath.Join(root, ".drive"), 0o755)
@@ -85,5 +87,33 @@ func TestCompletePush(t *testing.T) {
 	}
 	if ok, _ := newPushRig(t).push().Complete(context.Background(), ""); ok {
 		t.Fatal("complete without a known workspace")
+	}
+}
+
+// Git names an ignored folder as a whole. A secret file inside it is still only in the sandbox.
+func TestCompletePushLooksIntoIgnoredFolders(t *testing.T) {
+	r := newPushRig(t)
+	root := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.work, filepath.Join(root, "work")); err != nil {
+		t.Fatal(err)
+	}
+	r.work = filepath.Join(root, "work")
+	r.write(".gitignore", "generated/\n")
+	r.write("app.txt", "v2\n")
+	if res := r.save(); res.Commit == "" {
+		t.Fatal("nothing pushed")
+	}
+	if ok, why := r.push().Complete(context.Background(), root); !ok {
+		t.Fatalf("setup: %s", why)
+	}
+	if !cloudsync.IsSecretPath("generated/.env") {
+		t.Fatal("fixture mismatch")
+	}
+	r.write("generated/.env", "synthetic fixture\n")
+	if ok, why := r.push().Complete(context.Background(), root); ok {
+		t.Errorf("reported complete with only local generated/.env (%s)", why)
 	}
 }

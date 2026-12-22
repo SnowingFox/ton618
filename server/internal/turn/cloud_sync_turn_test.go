@@ -356,7 +356,7 @@ func TestCloudSyncFolderUploadBaselineRebuildAndConflictApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Kill(ctx, live.ID, sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
+	if _, err := e.svc.Kill(ctx, live.ID, seenNow(t, e.pg, live.ID), sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
 		t.Fatal(err)
 	}
 	// Fresh sandbox filesystem (new home dir).
@@ -691,7 +691,7 @@ func TestCloudSyncSideColdStartPreservesCarriedGitOverlay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Kill(ctx, live1.ID, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
+	if _, err := e.svc.Kill(ctx, live1.ID, seenNow(t, e.pg, live1.ID), sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
 		t.Fatal(err)
 	}
 	// Destroy sandbox 1's filesystem so sandbox 2 is genuinely a fresh empty container.
@@ -855,7 +855,7 @@ func TestCloudSyncSideThreadOnFolderMainSeesFolderAndBrief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Kill(ctx, live.ID, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
+	if _, err := e.svc.Kill(ctx, live.ID, seenNow(t, e.pg, live.ID), sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); err != nil {
 		t.Fatal(err)
 	}
 	_ = os.RemoveAll(e.sbHome)

@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func newFailingSaves(t *testing.T, err error) (*env, *countingSaver, *fake.Drive
 	t.Helper()
 	e := newEnv(t, func(c *sandbox.Config) {
 		longLived(c)
-		c.IdleAction = sandbox.OnTimeoutKill
+		c.IdleAction = sandbox.IdleEnd
 		c.SaveRetryGap = time.Millisecond
 	}, "a")
 	sv := &countingSaver{err: err}
@@ -64,8 +65,9 @@ func (e *env) wantTries(sv *countingSaver, want int, when string) {
 	}
 }
 
-func (e *env) near(id string, left string) {
-	e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() + $2::interval, expires_at = CASE WHEN state = 'paused' THEN NOW() + $2::interval ELSE NOW() - INTERVAL '1 minute' END WHERE id = $1`, id, left)
+func (e *env) near(id, left string) {
+	e.setDate(id, left)
+	e.sql(`UPDATE cloud_sandboxes SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1 AND state = 'running'`, id)
 }
 
 var errNoAgent = errors.New("the sandbox's agent is not connected")
@@ -155,7 +157,7 @@ func TestLastSaveBeforeTheDate(t *testing.T) {
 			if got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused {
 				t.Fatalf("sandbox %s, provider %q", got.State, d.State(r.ProviderRef))
 			}
-			if works && (got.StateReason != "" || !got.KeepUntil.After(date)) {
+			if works && (got.StateReason != "" || got.SaveFailedAt != nil || got.SaveOutcome != db.CloudSaveSaved) {
 				t.Fatalf("reason %q, date %v, want it settled", got.StateReason, got.KeepUntil)
 			}
 			if !works && (got.StateReason != protocol.CloudStateNotPushed || !got.KeepUntil.Equal(date)) {
@@ -165,7 +167,8 @@ func TestLastSaveBeforeTheDate(t *testing.T) {
 	}
 }
 
-// A wake that fails near the date is not repeated in every pass, and the date still ends the sandbox.
+// The last save can't run, because the sandbox can't be woken. That is no failed save: it isn't repeated in every pass, and
+// the sandbox stays, however late it is. When the wake works again, the save runs and the date ends the sandbox.
 func TestLastSaveWhenTheWakeFails(t *testing.T) {
 	ctx := context.Background()
 	e, sv, d, r := newFailingSaves(t, errNoAgent)
@@ -180,8 +183,20 @@ func TestLastSaveWhenTheWakeFails(t *testing.T) {
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveTries != 3 {
 		t.Fatalf("sandbox %s, %d tries", got.State, got.SaveTries)
 	}
-	e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() - INTERVAL '1 day' WHERE id = $1`, r.ID)
-	e.svc.Reconcile(ctx)
+	e.setDate(r.ID, "-1 day")
+	again := func() { e.sql(`UPDATE cloud_sandboxes SET save_until = NULL WHERE id = $1`, r.ID) }
+	again()
+	d.FailNext("connect", errors.New("no answer"))
+	passes(e.svc, 3)
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+		t.Fatalf("sandbox %s (%s), want it kept: its last save never ran", got.State, got.EndReason)
+	}
+	if kept, err := e.svc.KeptOverview(ctx); err != nil || !slices.ContainsFunc(kept.CantSave, func(sb protocol.CloudSandbox) bool { return sb.ID == r.ID }) {
+		t.Fatalf("the operator is not told: %+v, %v", kept.CantSave, err)
+	}
+	again()
+	sv.works()
+	passes(e.svc, 2)
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention {
 		t.Fatalf("sandbox %s (%s), want ended at its date", got.State, got.EndReason)
 	}
@@ -190,7 +205,7 @@ func TestLastSaveWhenTheWakeFails(t *testing.T) {
 // The provider refuses the pause for 25 hours: the sandbox runs on, with one date, and says why.
 func TestPauseRefusedFor25Hours(t *testing.T) {
 	ctx := context.Background()
-	for _, action := range []sandbox.TimeoutAction{sandbox.OnTimeoutPause, sandbox.OnTimeoutKill} {
+	for _, action := range []sandbox.IdleAction{sandbox.IdlePause, sandbox.IdleEnd} {
 		t.Run(string(action), func(t *testing.T) {
 			e, d, r := newUsedEnv(t, action, fixedSaver{err: errNoAgent})
 			refuse := func() { d.FailNext("pause", errors.New("too many paused")) }
@@ -218,8 +233,9 @@ func TestPauseRefusedFor25Hours(t *testing.T) {
 // A provider that can't pause at all: a used sandbox runs on until its date and says why. Then it ends.
 func TestProviderWithoutPauseKeepsRunning(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.OnTimeoutKill, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdleEnd, fixedSaver{})
 	svc, hook := e.sweeper(e.store)
+	svc.SetWorkSaver(fixedSaver{})
 	hook.noPause = true
 	e.idle(r.ID)
 	svc.Reconcile(ctx)
@@ -237,7 +253,7 @@ func TestProviderWithoutPauseKeepsRunning(t *testing.T) {
 // Opening a thread wakes its sandbox. That alone is no use, so a sandbox made for it is not kept for days.
 func TestWakingAloneIsNoUse(t *testing.T) {
 	ctx := context.Background()
-	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.OnTimeoutKill }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.IdleEnd }, "a")
 	r, err := e.svc.WakeForThread(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID}, person)
 	if err != nil || e.get(r.ID).UseCount != 0 {
 		t.Fatalf("%d uses after a wake, %v", e.get(r.ID).UseCount, err)
@@ -288,4 +304,106 @@ func (e *env) events(id string) []db.CloudEventRow {
 		e.t.Fatal(err)
 	}
 	return evs
+}
+
+// overlapSaver fails, and lets another server end the sandbox during its first save.
+type overlapSaver struct {
+	calls   int
+	onFirst func()
+}
+
+func (s *overlapSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SavedWork, error) {
+	s.calls++
+	if s.calls == 1 {
+		s.onFirst()
+	}
+	return sandbox.SavedWork{}, errors.New("remote unavailable")
+}
+
+// Two servers save the same work at the same time: together they have three tries.
+func TestTwoServersShareTheTries(t *testing.T) {
+	ctx := context.Background()
+	e, _, _, r := newFailingSaves(t, errors.New("remote unavailable"))
+	other, _ := e.sweeper(e.store)
+	sv := &overlapSaver{onFirst: func() { other.EndThread(ctx, e.thread.ID, protocol.CloudEndMoved) }}
+	e.svc.SetWorkSaver(sv)
+	other.SetWorkSaver(sv)
+	e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest)
+	got := e.get(r.ID)
+	if sv.calls > 3 {
+		t.Errorf("same use %d, %d attempts before last-save window, db reports %d, state=%s", got.UseCount, sv.calls, got.SaveTries, got.State)
+	}
+}
+
+// While new turns are held, nothing is woken, also not for the last save.
+func TestNoLastSaveWhileTurnsAreHeld(t *testing.T) {
+	ctx := context.Background()
+	e, sv, d, r := newFailingSaves(t, errors.New("network"))
+	e.idle(r.ID)
+	e.svc.Reconcile(ctx)
+	if e.get(r.ID).State != protocol.CloudSandboxPaused {
+		t.Fatal("not paused")
+	}
+	e.near(r.ID, "1 minute")
+	if _, err := e.store.StartTurnHold(ctx, "operator", 10); err != nil {
+		t.Fatal(err)
+	}
+	defer e.store.EndTurnHold(ctx, "operator")
+	e.svc.Reconcile(ctx)
+	if sv.count() != 3 || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+		t.Errorf("last attempt woke a held device")
+	}
+}
+
+// The last save starts and nobody hears how it ended: the server crashed, or the connection broke. That proves nothing about
+// the work, so the sandbox stays, and the save begins again (TH-2784).
+func TestLastSaveWithoutAResultKeepsTheSandbox(t *testing.T) {
+	ctx := context.Background()
+	e, sv, d, r := newFailingSaves(t, errNoAgent)
+	e.idle(r.ID)
+	e.svc.Reconcile(ctx)
+	e.warned(r.ID) // the person knows for days, and that alone allows nothing
+	e.setDate(r.ID, "-20 days")
+	// A server began the last save and died in the middle.
+	if _, err := e.svc.Resume(ctx, r.ID, person); err == nil {
+		t.Fatal("woken after its date")
+	}
+	e.sql(`UPDATE cloud_sandboxes SET save_use = use_count, save_outcome = '', save_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
+	passes(e.svc, 3)
+	e.wantTries(sv, 3, "while the other server's save may still run")
+	e.sql(`UPDATE cloud_sandboxes SET save_until = NOW() - INTERVAL '1 second' WHERE id = $1`, r.ID)
+	passes(e.svc, 3)
+	e.wantTries(sv, 4, "the last save again, which fails without a reason in the work")
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveOutcome != db.CloudSaveNoResult || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+		t.Fatalf("sandbox %s (%s), result %q", got.State, got.EndReason, got.SaveOutcome)
+	}
+}
+
+// Work that can't be saved ends at its date only when the person has known for three days.
+func TestRefusedWorkNeedsAWarningBeforeItEnds(t *testing.T) {
+	ctx := context.Background()
+	e, _, _, r := newFailingSaves(t, sandbox.SecretsInCommits([]string{".env"}))
+	e.idle(r.ID)
+	e.svc.Reconcile(ctx)
+	e.setDate(r.ID, "-20 days")
+	passes(e.svc, 2)
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused {
+		t.Fatalf("sandbox %s (%s) although nobody was told", got.State, got.EndReason)
+	}
+	if err := e.store.CloudPersonWarned(ctx, r.ID); err != nil { // they look at last
+		t.Fatal(err)
+	}
+	passes(e.svc, 2)
+	got := e.get(r.ID)
+	if left := time.Until(*got.KeepUntil); got.State != protocol.CloudSandboxPaused || left < 71*time.Hour || left > 72*time.Hour {
+		t.Fatalf("sandbox %s (%s), kept for %s more, want three days", got.State, got.EndReason, left)
+	}
+	if err := e.store.CloudPersonWarned(ctx, r.ID); err != nil || !e.get(r.ID).KeepUntil.Equal(*got.KeepUntil) {
+		t.Fatalf("a second look moved the date: %v", err)
+	}
+	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '73 hours' WHERE id = $1`, r.ID)
+	passes(e.svc, 1)
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention {
+		t.Fatalf("sandbox %s (%s), want ended", got.State, got.EndReason)
+	}
 }

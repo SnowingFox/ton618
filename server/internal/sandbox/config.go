@@ -17,15 +17,15 @@ type Config struct {
 	Sizes       []Size
 	DefaultSize string
 
-	IdleAction      TimeoutAction // kill (default, like E2B) | pause
+	IdleAction      IdleAction // what happens to an idle sandbox that nobody used
 	IdleAfter       time.Duration
 	PausedRetention time.Duration
 	MaxRun          time.Duration
 	MaxRunning      int // per workspace
-	// MaxKept and MaxKeptService bound the sandboxes that have a disk, running or paused, per workspace and
-	// per service. A provider refuses pauses above its own limit (300 on E2B-compatible ones we know), and
+	// MaxKept, MaxKeptPerson and MaxKeptService bound the sandboxes that have a disk, running or paused, per
+	// workspace, per person (over all workspaces) and per service. A provider refuses pauses above its own limit (300 on E2B-compatible ones we know), and
 	// then nothing could be kept: stay below it.
-	MaxKept, MaxKeptService int
+	MaxKept, MaxKeptPerson, MaxKeptService int
 	// SnapshotExpireAfter: a snapshot that started no sandbox for this long is deleted.
 	SnapshotExpireAfter time.Duration
 
@@ -148,7 +148,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		MaxRun:              dur("TON618_CLOUD_MAX_RUN", 24*time.Hour, time.Second),
 		MaxRunning:          integer("TON618_CLOUD_MAX_RUNNING", 5),
 		MaxKept:             integer("TON618_CLOUD_MAX_KEPT", 100),
-		MaxKeptService:      integer("TON618_CLOUD_MAX_KEPT_SERVICE", 250),
+		MaxKeptService:      integer("TON618_CLOUD_MAX_KEPT_SERVICE", 60),
+		MaxKeptPerson:       integer("TON618_CLOUD_MAX_KEPT_PERSON", 20),
 		SnapshotExpireAfter: dur("TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER", 7*24*time.Hour, time.Second),
 		TurnLeaseTTL:        dur("TON618_CLOUD_TURN_TTL", 5*time.Minute, time.Second),
 		TurnLeaseHeartbeat:  dur("TON618_CLOUD_TURN_HEARTBEAT", time.Minute, 100*time.Millisecond),
@@ -183,12 +184,12 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	// (files, and memory where the endpoint supports it) for the paused retention.
 	switch strings.ToLower(get("TON618_CLOUD_IDLE_ACTION")) {
 	case "", "kill":
-		c.IdleAction = OnTimeoutKill
+		c.IdleAction = IdleEnd
 	case "pause":
-		c.IdleAction = OnTimeoutPause
+		c.IdleAction = IdlePause
 	default:
 		errs = append(errs, "TON618_CLOUD_IDLE_ACTION must be kill or pause")
-		c.IdleAction = OnTimeoutKill
+		c.IdleAction = IdleEnd
 	}
 	switch c.Provider {
 	case "", string(ProviderE2B), string(ProviderFake):

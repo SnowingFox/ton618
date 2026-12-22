@@ -104,7 +104,7 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	svc := sandbox.New(sandbox.Options{
 		Store:  f.store,
 		Config: cfg,
@@ -554,7 +554,7 @@ func setupShellTestEnv(t *testing.T, e2bURL string) (*sharingFixture, *httptest.
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	svc := sandbox.New(sandbox.Options{
 		Store:  f.store,
 		Config: cfg,

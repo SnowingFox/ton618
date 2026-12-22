@@ -2,8 +2,14 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/go-chi/chi/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 // stateOnly strips what a thread viewer who is not the owner may not see. That the work is not saved, and until
@@ -20,7 +26,25 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 	return out
 }
 
-// GET /api/admin/cloud/kept: sandboxes that can't be paused, and those without a live record.
+// POST /api/cloud/sandboxes/{id}/warned: the app shows its person that work in their sandbox is not saved. Only after
+// that, and three days, may such work end at its date (TON-362). Somebody else's look is no warning.
+func (s *Server) handleCloudWarned(w http.ResponseWriter, r *http.Request) {
+	row, c, ok, _, _ := s.loadCloudSandbox(w, r)
+	if !ok {
+		return
+	}
+	if c.p.Kind == auth.PrincipalTurn || (row.OwnerUserID != "" && row.OwnerUserID != c.userID) {
+		writeError(w, http.StatusForbidden, "forbidden", "only the sandbox's owner can confirm that")
+		return
+	}
+	if err := s.cloud.PersonWarned(r.Context(), row.ID); err != nil {
+		handleDBError(w, err, "could not record it")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GET /api/admin/cloud/kept: sandboxes that need an operator.
 func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 	if !s.requireCloudOperator(w, r) {
 		return
@@ -31,4 +55,30 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// POST /api/admin/cloud/sandboxes/{id}/end {ref, use}: an operator ends a disk that no thread uses any more. Like
+// everybody, they decide about exactly the disk and use they saw.
+func (s *Server) handleAdminCloudEnd(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCloudOperator(w, r) {
+		return
+	}
+	var seen protocol.CloudDiskUse
+	if err := decodeJSON(r, &seen); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	id := strings.TrimSpace(chi.URLParam(r, "id"))
+	row, err := s.db.GetCloudSandbox(r.Context(), id)
+	if err != nil || !row.Spare {
+		writeError(w, http.StatusNotFound, "not_found", "no such sandbox without a thread")
+		return
+	}
+	out, err := s.cloud.Kill(r.Context(), id, sandbox.Seen{Disk: db.CloudDiskUse{Ref: seen.Ref, Use: seen.Use}, NoSave: true},
+		sandbox.Actor{Kind: protocol.CloudActorUser, ID: s.callerUserID(r)}, protocol.CloudEndAdmin)
+	if err != nil {
+		writeCloudActionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cloud.View(out))
 }

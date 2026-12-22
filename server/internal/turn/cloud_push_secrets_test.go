@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -93,4 +94,14 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seenNow is a sandbox as a person sees it at this moment.
+func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
+	t.Helper()
+	r, err := store.GetCloudSandbox(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
 }

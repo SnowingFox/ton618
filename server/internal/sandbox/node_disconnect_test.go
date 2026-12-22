@@ -169,7 +169,7 @@ func TestSandboxNodeDisconnectOnKillMarkKilledAndRetire(t *testing.T) {
 		t.Fatalf("Ensure 1: %v", err)
 	}
 	node1 := sandbox.NodeIDFor(st1.Row.ID)
-	if _, err := svc.Kill(ctx, st1.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
+	if _, err := svc.Kill(ctx, st1.Row.ID, seenNow(t, store, st1.Row.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill 1: %v", err)
 	}
 	if tn.disconnects(node1) == 0 || tt.revocations(node1) == 0 {
@@ -183,9 +183,7 @@ func TestSandboxNodeDisconnectOnKillMarkKilledAndRetire(t *testing.T) {
 		t.Fatalf("Ensure 2: %v", err)
 	}
 	node2 := sandbox.NodeIDFor(st2.Row.ID)
-	if _, err := drvA.Kill(ctx, sandbox.CallMeta{RequestID: st2.Row.RequestID}, st2.Row.ProviderRef); err != nil {
-		t.Fatalf("provider kill 2: %v", err)
-	}
+	drvA.Forget(st2.Row.ProviderRef)
 	svc.Reconcile(ctx)
 	if tn.disconnects(node2) == 0 || tt.revocations(node2) == 0 {
 		t.Fatalf("markKilled via Reconcile did not disconnect/revoke %s: disconnects=%d revocations=%d", node2, tn.disconnects(node2), tt.revocations(node2))
@@ -268,7 +266,7 @@ func TestSandboxSideThreadLeaseTracking(t *testing.T) {
 	if !e.svc.HasSideThreadHolder(sbID) {
 		t.Fatal("expected HasSideThreadHolder=true after HoldSide")
 	}
-	if _, err := e.svc.Kill(ctx, sbID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
+	if _, err := e.svc.Kill(ctx, sbID, seenNow(t, e.store, sbID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	if e.svc.HasSideThreadHolder(sbID) {

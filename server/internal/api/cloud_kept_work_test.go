@@ -100,8 +100,12 @@ func (k *keptWork) wait(id string, state protocol.CloudSandboxState) {
 }
 
 func (k *keptWork) as(tok, method, path string, want int) string {
+	return k.send(tok, method, path, nil, want)
+}
+
+func (k *keptWork) send(tok, method, path string, in any, want int) string {
 	k.t.Helper()
-	rec := k.do(tok, k.teamWS.ID, method, path, nil)
+	rec := k.do(tok, k.teamWS.ID, method, path, in)
 	if rec.Code != want {
 		k.t.Fatalf("%s %s: %d %s, want %d", method, path, rec.Code, rec.Body, want)
 	}
@@ -125,7 +129,14 @@ func TestDeletingAThreadAsksAboutItsSandbox(t *testing.T) {
 		if _, err := k.store.GetThread(k.ctx, th.ID); err != nil || k.row(r.ID).State != protocol.CloudSandboxRunning {
 			t.Fatalf("captain %v: something was deleted: %v, sandbox %s", captain, err, k.row(r.ID).State)
 		}
-		k.as(k.creatorTok, http.MethodDelete, path+"?deleteSandbox=true", http.StatusNoContent)
+		if !strings.Contains(body, fmt.Sprintf(`"disks":[{"ref":%q,"use":1}]`, r.ProviderRef)) {
+			t.Fatalf("captain %v: the answer must name the disk and its use: %s", captain, body)
+		}
+		// Only exactly these disks and uses count as the person's decision.
+		for _, other := range []string{"?deleteSandbox=true", "?disks=" + r.ProviderRef + ":2", "?disks=other:1", "?disks=" + r.ProviderRef + ":1,other:1"} {
+			k.as(k.creatorTok, http.MethodDelete, path+other, http.StatusConflict)
+		}
+		k.as(k.creatorTok, http.MethodDelete, path+"?disks="+r.ProviderRef+":1", http.StatusNoContent)
 		k.wait(r.ID, protocol.CloudSandboxKilled)
 	}
 	unused := k.thread("workspace", false)
@@ -164,7 +175,13 @@ func TestEndExplainsAKeptSandbox(t *testing.T) {
 	k.svc.SetWorkSaver(failingSaver{})
 	th := k.thread("workspace", false)
 	r := k.sandboxFor(th, true)
-	body := k.as(k.creatorTok, http.MethodPost, "/api/cloud/sandboxes/"+r.ID+"/kill", http.StatusConflict)
+	end := "/api/cloud/sandboxes/" + r.ID + "/kill"
+	seen := protocol.CloudEndSeen{CloudDiskUse: protocol.CloudDiskUse{Ref: r.ProviderRef, Use: 1}}
+	// Without the disk and use they saw, nobody ends work.
+	if body := k.as(k.creatorTok, http.MethodPost, end, http.StatusConflict); !strings.Contains(body, `"sandbox_has_work"`) || k.row(r.ID).State != protocol.CloudSandboxRunning {
+		t.Fatal(body)
+	}
+	body := k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusConflict)
 	if !strings.Contains(body, "Not saved: no network. The sandbox is paused and keeps the work until ") {
 		t.Fatal(body)
 	}
@@ -176,8 +193,40 @@ func TestEndExplainsAKeptSandbox(t *testing.T) {
 			t.Fatalf("owner %v: %s", owner, body)
 		}
 	}
-	k.as(k.creatorTok, http.MethodPost, "/api/cloud/sandboxes/"+r.ID+"/kill", http.StatusOK)
+	// Somebody who still looks at the running sandbox was told that its work is saved first. That is not true any more.
+	if body := k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusConflict); !strings.Contains(body, `"sandbox_has_work"`) || k.row(r.ID).State != protocol.CloudSandboxPaused {
+		t.Fatal(body)
+	}
+	seen.NoSave = true
+	k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusOK)
 	k.wait(r.ID, protocol.CloudSandboxKilled)
+}
+
+// Only the sandbox's own person can say that they have seen the warning, and only while there is one.
+func TestSeeingTheWarningCountsForTheOwnerOnly(t *testing.T) {
+	k := newKeptWork(t)
+	k.svc.SetWorkSaver(failingSaver{})
+	r := k.sandboxFor(k.thread("workspace", false), true)
+	path := "/api/cloud/sandboxes/" + r.ID + "/warned"
+	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	if k.row(r.ID).WarnedAt != nil {
+		t.Fatal("nothing is wrong with the work yet, so nobody was warned")
+	}
+	k.send(k.creatorTok, http.MethodPost, "/api/cloud/sandboxes/"+r.ID+"/kill",
+		protocol.CloudDiskUse{Ref: r.ProviderRef, Use: 1}, http.StatusConflict)
+	k.as(k.viewerTok, http.MethodPost, path, http.StatusForbidden)
+	if k.row(r.ID).WarnedAt != nil {
+		t.Fatal("somebody else's look is no warning")
+	}
+	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	first := k.row(r.ID).WarnedAt
+	if first == nil {
+		t.Fatal("the owner saw it")
+	}
+	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	if again := k.row(r.ID).WarnedAt; again == nil || !again.Equal(*first) {
+		t.Fatalf("a later look moved the first one: %v, %v", first, again)
+	}
 }
 
 // A request that may change files counts as a use before it reaches the sandbox. A read doesn't.
@@ -203,4 +252,63 @@ func TestBrowserEditsCountAsUse(t *testing.T) {
 	if err := k.srv.countCloudEdit(withCloudEdit(k.ctx, req), r.ID); !errors.Is(err, errSandboxNotRunning) {
 		t.Fatalf("an edit in a paused sandbox = %v", err)
 	}
+}
+
+// The first use comes after the route looked and before the thread is deleted: the deletion asks again.
+func TestAUseDuringTheDeletionStopsIt(t *testing.T) {
+	for _, path := range []string{"/api/threads/", "/api/bots/"} {
+		t.Run(path, func(t *testing.T) {
+			k := newKeptWork(t)
+			th := k.thread("workspace", path == "/api/bots/")
+			r := k.sandboxFor(th, false)
+			ctx, cancel := context.WithTimeout(k.ctx, 12*time.Second)
+			defer cancel()
+			tx, err := k.store.Pool().Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback(context.Background())
+			if _, err = tx.Exec(ctx, "SELECT id FROM threads WHERE id=$1 FOR UPDATE", th.ID); err != nil {
+				t.Fatal(err)
+			}
+			reply := make(chan int, 1)
+			go func() { reply <- k.do(k.creatorTok, k.teamWS.ID, http.MethodDelete, path+th.ID, nil).Code }()
+			var waiting bool
+			for until := time.Now().Add(4 * time.Second); !waiting && time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+				if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pg_backend_pid()=ANY(pg_blocking_pids(pid)) AND pid <> pg_backend_pid())").Scan(&waiting); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !waiting {
+				_ = tx.Rollback(ctx)
+				t.Fatalf("delete did not wait, response %d", <-reply)
+			}
+			if err = k.svc.Use(ctx, r.ID); err != nil {
+				_ = tx.Rollback(ctx)
+				<-reply
+				t.Fatal(err)
+			}
+			if err = tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			code := <-reply
+			if code == http.StatusNoContent {
+				k.wait(r.ID, protocol.CloudSandboxKilled)
+			}
+			got := k.row(r.ID)
+			if code != http.StatusConflict || got.State == protocol.CloudSandboxKilled {
+				t.Errorf("unconfirmed delete returned %d, uses=%d permit=%s state=%s provider=%q", code, got.UseCount, got.EndPermit, got.State, k.drv.State(got.ProviderRef))
+			}
+		})
+	}
+}
+
+// seenNow is a sandbox as a person sees it at this moment.
+func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
+	t.Helper()
+	r, err := store.GetCloudSandbox(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
 }

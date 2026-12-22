@@ -389,7 +389,6 @@ func (s *Server) handlePutBotFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	bot, ok := s.loadDeletableThread(w, r, strings.TrimSpace(chi.URLParam(r, "id")))
 	if !ok {
 		return
@@ -398,24 +397,9 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "bot not found")
 		return
 	}
-	if s.refuseSandboxLoss(w, r, bot) {
+	if !s.deleteThreadAndSandboxes(w, r, bot, "bot not found") {
 		return
 	}
-	if s.coordinator != nil && s.coordinator.IsTurnActive(bot.ID) {
-		_ = s.coordinator.CancelTurn(ctx, bot.ID)
-	}
-	s.cancelSideTurns(ctx, bot.WorkspaceID, bot.ID)
-	if err := s.archiveBotCrew(ctx, bot.WorkspaceID, bot.ID); err != nil {
-		handleDBError(w, err, "archive crew failed")
-		return
-	}
-	driveBlobKeys, err := s.db.DeleteThreadReturningDriveBlobs(ctx, bot.ID)
-	if err != nil {
-		handleDBError(w, err, "bot not found")
-		return
-	}
-	s.cleanupOrphanDriveBlobs(ctx, driveBlobKeys)
-	s.endCloudSandbox(ctx, bot.ID, protocol.CloudEndThreadDeleted)
 	if s.realtimeHub != nil {
 		ev := protocol.WorkspaceEvent{
 			WorkspaceID: bot.WorkspaceID,

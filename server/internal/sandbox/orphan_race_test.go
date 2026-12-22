@@ -24,6 +24,8 @@ type passHookDriver struct {
 	// pauseAnswer replaces the next pause: it decides what happens and what the answer is.
 	pauseAnswer func() error
 	noPause     bool // a provider without pause
+	deletes     bool // a provider that does not confirm that it keeps paused sandboxes
+	diskFree    *float64
 }
 
 func once(fn *func()) {
@@ -43,7 +45,14 @@ func (d *passHookDriver) Info(ctx context.Context, meta sandbox.CallMeta, ref st
 func (d *passHookDriver) Capabilities() sandbox.Capabilities {
 	c := d.Driver.Capabilities()
 	c.Pause = c.Pause && !d.noPause
+	c.KeepsPaused = c.KeepsPaused && !d.deletes
 	return c
+}
+
+func (d *passHookDriver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.CheckResult {
+	res := d.Driver.Check(ctx, meta)
+	res.DiskFree = d.diskFree
+	return res
 }
 
 func (d *passHookDriver) List(ctx context.Context, meta sandbox.CallMeta, scope string) ([]sandbox.Info, error) {
@@ -170,7 +179,7 @@ func TestStuckCreateThatFinishedDuringThePassIsKept(t *testing.T) {
 // Its paused retention is over in the pass's rows, but a turn resumed it meanwhile.
 func TestRetentionKillSparesSandboxResumedDuringThePass(t *testing.T) {
 	ctx := context.Background()
-	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.OnTimeoutPause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.IdlePause }, "a")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatal(err)
@@ -303,20 +312,20 @@ func TestOrphanSweepKillsOnTheSecondPassInARow(t *testing.T) {
 	hook.FailNext("list", errors.New("503"))
 	pass("provider didn't answer", true)
 	pass("first sighting again", true)
-	pass("second in a row", false)
+	pass("second in a row: it gets a row", true)
+	pass("nobody used it, so it ends", false)
 }
 
-// A create that timed out on one provider call but went through leaves a second sandbox behind: it
-// goes, and the one the row lives in stays.
-func TestOrphanSweepRemovesLeftoverOfALiveRow(t *testing.T) {
-	ctx := context.Background()
+// A second sandbox of a live row: nobody knows whether something ran in it, so it is paused and gets a row of its own.
+// The one the row lives in stays as it is.
+func TestSecondSandboxOfALiveRowIsKept(t *testing.T) {
 	e := newEnv(t, longLived, "a")
 	st := e.work()
 	sweep, hook := e.sweeper(e.store)
 	hook.Inject("leftover", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.sandbox": st.Row.ID})
-	reconcileTwice(ctx, sweep)
-	if got := hook.State("leftover"); got != "" {
-		t.Fatalf("the leftover is still %q", got)
+	passes(sweep, 3)
+	if got := hook.State("leftover"); got != sandbox.ProviderPaused {
+		t.Fatalf("the leftover is %q, want it paused and kept", got)
 	}
 	e.assertWorking(sweep, hook, st.Row.ID)
 }
@@ -334,5 +343,26 @@ func TestOrphanSweepSparesCreateInFlight(t *testing.T) {
 	reconcileTwice(ctx, sweep)
 	if got := hook.State(st.Row.ProviderRef); got != sandbox.ProviderRunning {
 		t.Fatalf("provider sandbox %q, want it kept for the create in flight", got)
+	}
+}
+
+// setDate moves the date of a used sandbox, the way time would: through its last use, or its first failed save.
+func (e *env) setDate(id, in string) {
+	e.sql(`UPDATE cloud_sandboxes SET last_used_at = NOW() + $2::interval - keep_for,
+		save_failed_at = save_failed_at - (keep_until - (NOW() + $2::interval)), warned_at = warned_at - INTERVAL '30 days' WHERE id = $1`, id, in)
+}
+
+// warned is a person who saw that work is not saved, long ago.
+func (e *env) warned(id string) {
+	if err := e.store.CloudPersonWarned(context.Background(), id); err != nil {
+		e.t.Fatal(err)
+	}
+	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '4 days' WHERE id = $1`, id)
+}
+
+// passes runs that many reconcile passes.
+func passes(svc *sandbox.Service, n int) {
+	for range n {
+		svc.Reconcile(context.Background())
 	}
 }

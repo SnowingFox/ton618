@@ -121,33 +121,18 @@ func (s *Service) pruneEventData(ctx context.Context, now time.Time) {
 // version it looked at. When that conflicts, the next pass looks again.
 func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now time.Time) {
 	e := s.entry(r.ServiceID)
-	// Stuck in a transient state.
-	stuck := now.Sub(r.UpdatedAt) > s.cfg.StuckAfter
 	switch r.State {
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
-		if stuck {
-			// A create that never finished (process died mid-create). If the provider made it,
-			// orphan GC kills it by scope; the row ends as failed.
-			end := now
-			reason := protocol.CloudEndCreateFailed
-			if _, err := s.transition(ctx, r, protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, Error: strp("create did not finish")},
-				&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"error": "create did not finish (re-driven by the reconciler)"}}); err == nil {
-				s.teardownNode(ctx, r.ID)
-			}
-		}
-		return
+		return // its server is at it, or the sweep settles it from the service's list
 	case protocol.CloudSandboxKilling:
 		system := Actor{Kind: protocol.CloudActorSystem}
-		reason := firstNonEmpty(r.EndReason, protocol.CloudEndRequest)
+		_, perr := PermitOf(r)
 		switch {
-		case r.ProviderRef == "" || ((e == nil || e.driver == nil) && permitted(r)):
-			_, _ = s.markKilled(ctx, r.ID, r.StateVersion, reason, system, r.RequestID, "")
-		case e == nil || e.driver == nil || !s.reachable(e, now):
-		case permitted(r):
-			_, _ = s.endAt(ctx, r.ID, r.StateVersion, r.EndPermit, system, reason)
+		case perr == nil || (r.ProviderRef == "" && r.EndPermit != ""):
+			_, _ = s.finishEnd(ctx, r, system, r.RequestID)
 		case r.UseCount == 0:
-			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitUnused, system, reason)
-		default:
+			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitUnused, db.CloudDiskUse{}, system, firstNonEmpty(r.EndReason, protocol.CloudEndRequest))
+		case e != nil && e.driver != nil && s.reachable(e, now):
 			s.recoverUnpermitted(ctx, e, r)
 		}
 		return
@@ -190,198 +175,96 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		s.recordCallFailure(ctx, e, err)
 		return
 	}
-	caps := e.driver.Capabilities()
 	switch info.State {
 	case ProviderGone:
 		reason := protocol.CloudEndLost
-		// A paused sandbox the provider deleted at its date is its paused retention (the provider's clock
-		// starts at its own pause, which may be a little earlier than when we recorded it). Before that, it is lost.
-		if r.State == protocol.CloudSandboxPaused && r.ExpiresAt != nil && r.ExpiresAt.Sub(now) <= s.lastSaveWindow() {
-			reason = protocol.CloudEndRetention
-		} else if r.State == protocol.CloudSandboxRunning && r.BusyHolder == "" && !s.Busy(r.ID) && r.ExpiresAt != nil && !now.Before(*r.ExpiresAt) {
-			reason = protocol.CloudEndIdle // the provider ended it at its timeout (onTimeout kill)
+		if until := shownDate(r); r.State == protocol.CloudSandboxPaused && !until.IsZero() && until.Sub(now) <= s.lastSaveWindow() {
+			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date
 		}
 		_, _ = s.markGone(ctx, r, r.StateVersion, reason, "", nil)
 		return
 	case ProviderPaused, ProviderStopped:
 		if r.State == protocol.CloudSandboxRunning {
-			// The provider paused it on its own (idle timeout, or the heartbeat stopped).
-			mode := firstNonEmpty(info.PauseMode, "filesystem")
-			if info.State == ProviderPaused && info.PauseMode == "" && caps.MemoryPause {
-				mode = "full"
-			}
-			_, _ = s.markPaused(ctx, r.ID, r.StateVersion, mode, Actor{Kind: protocol.CloudActorProvider}, "idle", r.RequestID, "")
+			_, _ = s.markPaused(ctx, r.ID, r.StateVersion, info, Actor{Kind: protocol.CloudActorProvider}, "idle", r.RequestID, "")
 			return
 		}
 	}
+	if r.State == protocol.CloudSandboxPaused {
+		s.restPaused(ctx, r, info)
+		return
+	}
+	busy := r.BusyHolder != "" || s.Busy(r.ID)
+	tooLong := s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun
+	// The provider's own timeout trails ExpiresAt by idleGrace, so ton618 acts first, with time to save.
+	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
+	if !tooLong && !idle {
+		return
+	}
+	if r.ThreadID != "" && !r.Spare && r.Kind == string(protocol.CloudSandboxKindThread) && !busy {
+		unlock, err := s.tryLockThread(ctx, r.ThreadID)
+		if err != nil {
+			return // a turn is starting
+		}
+		defer unlock()
+		if s.Busy(r.ID) {
+			return
+		}
+	}
+	switch {
+	case s.lastSaveDue(r):
+		s.lastSave(ctx, r)
+	case !busy && s.endPastDate(ctx, r):
+	case tooLong:
+		s.rest(ctx, r, protocol.CloudEndMaxRun)
+	default:
+		s.rest(ctx, r, protocol.CloudEndIdle)
+	}
+}
 
+// restPaused looks after a paused sandbox: what the provider says about its own timer, the last save, and the date.
+func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Info) {
+	until := s.providerUntil(r, info)
+	if (until == nil) != (r.ProviderUntil == nil) || (until != nil && until.Sub(*r.ProviderUntil).Abs() > time.Minute) {
+		r.ProviderUntil = until
+		patch := db.CloudSandboxPatch{ProviderUntil: timepp(until)}
+		if d := shownDate(r); !d.IsZero() {
+			patch.ExpiresAt = timepp(&d)
+		}
+		out, err := s.transition(ctx, r, "", patch, nil)
+		if err != nil {
+			return
+		}
+		r = out
+	}
+	policy := Actor{Kind: protocol.CloudActorPolicy}
+	if r.UseCount == 0 {
+		if r.ExpiresAt == nil || s.now().After(*r.ExpiresAt) || r.Spare {
+			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitUnused, db.CloudDiskUse{}, policy, protocol.CloudEndRetention)
+		}
+		return
+	}
 	if s.lastSaveDue(r) {
-		s.saveBeforeTheDate(ctx, r)
+		if unlock, err := s.tryLockThread(ctx, r.ThreadID); err == nil {
+			defer unlock()
+			s.lastSave(ctx, r)
+		}
 		return
 	}
-	switch r.State {
-	case protocol.CloudSandboxRunning:
-		busy := r.BusyHolder != "" || s.Busy(r.ID)
-		// Longest continuous run.
-		if s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun {
-			if caps.Pause && s.cfg.IdleAction == OnTimeoutPause {
-				s.pauseByPolicy(ctx, r, protocol.CloudEndMaxRun)
-			} else {
-				s.saveThenEnd(ctx, r, protocol.CloudEndMaxRun)
-			}
-			return
-		}
-		// Idle: providers with a timeout action act on their own; for the others (and as a
-		// backstop when the provider missed it), apply it here.
-		// The provider's own timeout trails ExpiresAt by idleGrace (release), so ton618 acts at
-		// ExpiresAt itself, with time to save work first.
-		if !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt) {
-			if s.cfg.IdleAction == OnTimeoutKill || !caps.Pause {
-				// Serialize with Ensure via lockThread so a turn cannot attach and race on the
-				// git working tree while saveWorkBeforeKill runs WIPScript. Back off immediately
-				// if a turn is currently starting on this thread.
-				unlockThread := func() {}
-				if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
-					u, lerr := s.tryLockThread(ctx, r.ThreadID)
-					if lerr != nil {
-						return
-					}
-					unlockThread = u
-				}
-				defer unlockThread()
-				if s.Busy(r.ID) {
-					return
-				}
-				s.saveThenEnd(ctx, r, protocol.CloudEndIdle)
-			} else {
-				s.pauseByPolicy(ctx, r, protocol.CloudEndIdle)
-			}
-		}
-	case protocol.CloudSandboxPaused:
-		// Its date. A provider with paused retention deletes on its own, later (the Gone branch above
-		// records it). A row that an older server paused has no date yet.
-		switch {
-		case r.KeepUntil == nil && r.PausedAt != nil:
-			at := r.PausedAt.Add(s.cfg.PausedRetention)
-			_, _ = s.transition(ctx, r, "", db.CloudSandboxPatch{KeepUntil: timepp(&at), ExpiresAt: timepp(&at)}, nil)
-		case s.datePassed(r):
-			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitDate, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
-		}
-	}
+	s.endPastDate(ctx, r)
 }
 
-// sweepOrphans looks at provider sandboxes in this server's scope that no live row owns. It deletes one only
-// when its row has a permit for it, or when nobody can have used it. The others may have work: they are
-// paused and kept, and the provider's own retention removes them. The rows are read
-// again after the provider answered: a turn may have started a sandbox since the pass read them (at
-// readAt). Each one is also checked against its own row right before the kill, and goes only when
-// two passes in a row found it orphaned. A failed read proves nothing.
-func (s *Service) sweepOrphans(ctx context.Context, readAt time.Time) {
-	if s.scope == "" {
-		return
+// endPastDate ends a used sandbox whose date has passed, when the database permits it. A spare one has no date: it
+// stays until an operator decides.
+func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
+	if r.UseCount == 0 || r.Spare || r.KeepUntil == nil || s.now().Before(*r.KeepUntil) {
+		return false
 	}
-	now := s.now()
-	s.mu.Lock()
-	before := s.orphansSeen
-	s.mu.Unlock()
-	seen := map[string]bool{}
-	defer func() {
-		s.mu.Lock()
-		s.orphansSeen = seen
-		s.mu.Unlock()
-	}()
-	for _, e := range s.entries() {
-		if e == nil || e.driver == nil || !s.reachable(e, now) {
-			continue
-		}
-		list, err := e.driver.List(ctx, CallMeta{RequestID: NewRequestID()}, s.scope)
-		if err != nil {
-			continue
-		}
-		rows, err := s.db.ListLiveCloudSandboxes(ctx)
-		if err != nil {
-			s.logf("cloud: orphan check on %s: %v", e.row.ID, err)
-			continue
-		}
-		owned := map[string]bool{}
-		for _, r := range rows {
-			if r.ServiceID == e.row.ID && r.ProviderRef != "" {
-				owned[r.ProviderRef] = true
-			}
-		}
-		for _, info := range list {
-			if owned[info.Ref] {
-				continue
-			}
-			// Defense in depth (TON-273): never kill a sandbox unless its metadata explicitly
-			// carries this server's scope.
-			if info.Metadata["ton618.scope"] != s.scope {
-				continue
-			}
-			// An admin connectivity test sandbox (ton618.kind="test") has no DB row: give it
-			// StuckAfter before reaping.
-			if info.Metadata["ton618.kind"] == "test" && !info.StartedAt.IsZero() && now.Sub(info.StartedAt) < s.cfg.StuckAfter {
-				continue
-			}
-			row, orphan := s.orphaned(ctx, info, readAt)
-			if !orphan {
-				continue
-			}
-			key := e.row.ID + "\x00" + info.Ref
-			seen[key] = true
-			if !before[key] {
-				continue
-			}
-			reqID := info.Metadata["ton618.request"]
-			if reqID == "" {
-				reqID = NewRequestID()
-			}
-			if !mayDeleteOrphan(row, info) {
-				if info.State == ProviderRunning && e.driver.Capabilities().Pause {
-					_, _, err := e.driver.Pause(ctx, CallMeta{RequestID: reqID}, info.Ref)
-					s.logf("cloud: orphan %s on %s may have work: paused and kept (sandbox=%s err=%v)", info.Ref, e.row.ID, info.Metadata["ton618.sandbox"], err)
-				}
-				continue
-			}
-			if err := s.discardFresh(e, reqID, info.Ref); err != nil {
-				s.logf("cloud: orphan %s on %s: kill: %v (request_id=%s)", info.Ref, e.row.ID, err, reqID)
-				continue
-			}
-			s.logf("cloud: killed orphan %s on %s (sandbox=%s request_id=%s)", info.Ref, e.row.ID, info.Metadata["ton618.sandbox"], reqID)
-			if id := info.Metadata["ton618.sandbox"]; id != "" {
-				_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: id, Type: protocol.CloudEventKilled, Reason: protocol.CloudEndOrphan,
-					ActorKind: protocol.CloudActorSystem, ServiceID: e.row.ID, RequestID: reqID, Data: map[string]any{"provider_ref": info.Ref}})
-			}
-		}
+	_, err := s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
+	if errors.Is(err, db.ErrCloudNoPermit) {
+		s.logSandbox(r, "past its date and kept (last save %q, person told: %v)", r.SaveOutcome, r.WarnedAt != nil)
+		return false
 	}
-}
-
-// orphaned reports whether the row a provider sandbox was made for proves that nothing uses it now: the
-// row is gone, it ended, or it lives in another sandbox (a create that timed out here and went on
-// elsewhere). A row that can't be read, was made after the pass read the rows (readAt), or has no
-// provider sandbox yet proves nothing. row is nil when there is none.
-func (s *Service) orphaned(ctx context.Context, info Info, readAt time.Time) (row *db.CloudSandboxRow, orphan bool) {
-	id := info.Metadata["ton618.sandbox"]
-	if id == "" {
-		return nil, true // not made for a thread or a build
-	}
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, true
-	}
-	if err != nil || !r.RequestedAt.Before(readAt) {
-		return nil, false
-	}
-	return &r, r.State.Terminal() || (r.ProviderRef != "" && r.ProviderRef != info.Ref)
-}
-
-// mayDeleteOrphan: a connection test, a create that nobody got (its row names another sandbox or none), a
-// sandbox that nobody ever used, or one whose row has a permit.
-func mayDeleteOrphan(row *db.CloudSandboxRow, info Info) bool {
-	if row == nil {
-		return info.Metadata["ton618.kind"] == "test"
-	}
-	return row.ProviderRef != info.Ref || row.UseCount == 0 || permitted(*row)
+	return true
 }
 
 // ---------------------------------------------------------------------------

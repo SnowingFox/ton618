@@ -78,7 +78,7 @@ func TestRefusedPushKeepsTheSandbox(t *testing.T) {
 		"moved":    func(e *env, _ string) error { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndMoved); return nil },
 		"archived": func(e *env, _ string) error { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest); return nil },
 		"End": func(e *env, id string) error {
-			_, err := e.svc.Kill(ctx, id, person, protocol.CloudEndRequest)
+			_, err := e.svc.Kill(ctx, id, seenNow(t, e.store, id), person, protocol.CloudEndRequest)
 			if !errors.Is(err, sandbox.ErrNotPushed) || !strings.Contains(err.Error(), "contain .env. The sandbox is paused and keeps the work until ") {
 				return errors.Join(errors.New("End must say why the sandbox is kept"), err)
 			}
@@ -106,13 +106,20 @@ func TestKeptSandboxEnds(t *testing.T) {
 		reason string
 	}{
 		"End again": {func(e *env, id string) {
-			if _, err := e.svc.Kill(ctx, id, person, protocol.CloudEndRequest); err != nil {
+			if _, err := e.svc.Kill(ctx, id, seenNow(t, e.store, id), person, protocol.CloudEndRequest); err != nil {
 				e.t.Fatal(err)
 			}
 		}, protocol.CloudEndRequest},
-		"thread deleted": {func(e *env, _ string) { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndThreadDeleted) }, protocol.CloudEndThreadDeleted},
+		"thread deleted": {func(e *env, id string) {
+			gone, err := e.store.DeleteThreadTree(ctx, e.thread.ID, []db.CloudDiskUse{seenNow(t, e.store, id).Disk})
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			e.svc.EndDeletedThreads(ctx, gone.Sandboxes)
+		}, protocol.CloudEndThreadDeleted},
 		"paused retention": {func(e *env, id string) {
-			e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, id)
+			e.warned(id)
+			e.setDate(id, "-1 minute")
 			e.svc.Reconcile(ctx)
 		}, protocol.CloudEndRetention},
 	} {
@@ -210,7 +217,12 @@ func TestRefusedPauseEndsAtTheDate(t *testing.T) {
 					t.Fatalf("before the date: sandbox %s (%s), reason %q, date %v, first %v", got.State, got.EndReason, got.StateReason, got.KeepUntil, first.KeepUntil)
 				}
 			}
-			e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() - INTERVAL '1 second' WHERE id = $1`, r.ID)
+			e.setDate(r.ID, "-1 minute")
+			if got := pass(); got.State != protocol.CloudSandboxRunning {
+				t.Fatalf("sandbox %s (%s): the person was never told that work is not saved", got.State, got.EndReason)
+			}
+			e.warned(r.ID)
+			e.setDate(r.ID, "-1 minute")
 			if killFails {
 				d.FailNext("kill", errors.New("unavailable"))
 				if got := pass(); got.State != protocol.CloudSandboxKilling {
@@ -282,7 +294,7 @@ func (f saverFunc) SaveWork(context.Context, *sandbox.Started, string) (sandbox.
 func TestNotePushMarksTheSandbox(t *testing.T) {
 	ctx := context.Background()
 	e, _, d, r := newRefusedEnv(t)
-	e.svc.NotePush(ctx, r.ID, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"}))
+	e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"}))
 	if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -292,12 +304,12 @@ func TestNotePushMarksTheSandbox(t *testing.T) {
 	if _, err := e.ensure(); err != nil {
 		t.Fatal(err)
 	}
-	e.svc.NotePush(ctx, r.ID, "ton/x", nil, false, errors.New("no network"))
-	e.svc.NotePush(ctx, r.ID, "ton/x", nil, false, nil)
+	e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", nil, false, errors.New("no network"))
+	e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", nil, false, nil)
 	if !e.svc.HasUnsavedWork(ctx, r.ID) {
 		t.Fatalf("a failed or partial push cleared the mark: %+v", e.get(r.ID))
 	}
-	e.svc.NotePush(ctx, r.ID, "ton/x", nil, true, nil)
+	e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", nil, true, nil)
 	if got := e.get(r.ID); got.StateReason != "" || got.Error != "" {
 		t.Fatalf("reason %q, error %q after a push that worked", got.StateReason, got.Error)
 	}

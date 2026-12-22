@@ -224,6 +224,9 @@ func lastLine(s string) string {
 // ErrNoServerURL: sandboxes on a remote endpoint have no address to reach this server at.
 var ErrNoServerURL = errors.New("TON618_CLOUD_SERVER_URL (or TON618_PUBLIC_URL) is not set: sandboxes can't reach this server")
 
+// cloudKindTest is the kind of a connection test's sandbox. Nobody works in it.
+const cloudKindTest = "test"
+
 // testServerReachable starts a short-lived sandbox on the service and checks, from inside it,
 // that TON618_CLOUD_SERVER_URL answers /api/health and /ws/nodes upgrades (the admin "Test
 // connection"; it costs a few seconds of sandbox time).
@@ -247,13 +250,25 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 	size, _ := s.sizeFor(e, s.cfg.DefaultSize)
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	id := NewSandboxID()
 	conn, _, _, err := e.driver.Create(cctx, CallMeta{RequestID: reqID}, CreateSpec{Key: "test-" + reqID, Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
-		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test", "ton618.request": reqID}})
+		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": cloudKindTest, "ton618.request": reqID}})
 	if err != nil {
 		step.Error = "start a test sandbox: " + err.Error()
 		return step
 	}
-	defer func() { _ = s.discardFresh(e, reqID, conn.Ref) }()
+	defer func() {
+		// It gets a row and ends with a permit, like any other. When that fails here, the sweep does the same.
+		kctx, kcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer kcancel()
+		r, err := s.db.KeepCloudDisk(kctx, db.CloudDisk{ServiceID: e.row.ID, Provider: e.row.Provider, Ref: conn.Ref, Running: true, StartedAt: t0, Kind: cloudKindTest, Fresh: true, NewID: id, NewRequestID: reqID})
+		if err == nil {
+			_, err = s.endAt(kctx, r.ID, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndOrphan)
+		}
+		if err != nil {
+			s.logf("cloud: end the test sandbox %s: %v (request_id=%s)", conn.Ref, err, reqID)
+		}
+	}()
 	base := s.serverBase
 	script := `set -u
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/dev/null || wget -q -S -O /dev/null -T 15 "$1/api/health" 2>&1 | awk '/HTTP\//{c=$2} END{print c}')

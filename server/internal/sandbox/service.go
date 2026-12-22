@@ -25,7 +25,6 @@ type Store interface {
 
 	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
 	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, limits db.CloudLimits, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
-	ClaimNextCloudService(ctx context.Context, id string, expectVersion int64, serviceKept int, candidates []db.CloudServiceAdmission) (db.CloudSandboxRow, bool, error)
 	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	GetTurnHold(ctx context.Context) (db.TurnHold, error)
 	BeginCloudStart(ctx context.Context, id string) error
@@ -34,9 +33,14 @@ type Store interface {
 	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 	CloudThreadWorksOnFolder(ctx context.Context, threadID string) (bool, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
-	// MarkCloudSandboxUsed and PermitCloudSandboxEnd: see end_permit.go.
-	MarkCloudSandboxUsed(ctx context.Context, id string) (db.CloudSandboxRow, error)
-	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
+	// The rules about used sandboxes live in the database (repo_cloud_end.go, _save.go, _inventory.go).
+	UseCloudSandbox(ctx context.Context, id, holder string) (db.CloudSandboxRow, error)
+	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
+	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
+	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
+	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration) error
+	CloudPersonWarned(ctx context.Context, id string) error
+	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
@@ -241,10 +245,13 @@ func SandboxIDFromNode(nodeID string) string {
 
 // Errors the gate returns (wrapped); the coordinator maps them to turn error codes.
 var (
-	ErrCloudOff       = errors.New("cloud is not set up on this server")
-	ErrOutOfCredits   = errors.New("out of credits")
-	ErrLimitReached   = errors.New("too many running cloud sandboxes")
-	ErrKeptLimit      = errors.New("too many sandboxes keep unsaved work")
+	ErrCloudOff     = errors.New("cloud is not set up on this server")
+	ErrOutOfCredits = errors.New("out of credits")
+	ErrLimitReached = errors.New("too many running cloud sandboxes")
+	// ErrServiceDeletes: a service that does not say that it keeps paused sandboxes gets nobody's work.
+	ErrServiceDeletes = errors.New("the cloud service does not confirm that it keeps paused sandboxes, so it gets no work")
+	ErrCloudFull      = errors.New("Cloud is full right now")
+	ErrKeptLimit      = errors.New("too many sandboxes are kept")
 	ErrNoService      = errors.New("no cloud service can start a sandbox right now")
 	ErrStartFailed    = errors.New("couldn't start a cloud sandbox")
 	ErrAgentTimeout   = errors.New("the agent inside the sandbox did not connect")
@@ -281,8 +288,14 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		LastRunningAt: rfcPtr(r.LastRunningAt), LastActiveAt: rfcPtr(r.LastActiveAt), ExpiresAt: rfcPtr(r.ExpiresAt),
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
-		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread),
-		KeepUntil: rfcPtr(r.KeepUntil), SavedAt: rfcPtr(r.SavedAt), PauseError: r.PauseError,
+		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount,
+		SavedAt: rfcPtr(r.SavedAt), PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
+	}
+	if d := shownDate(r); !d.IsZero() && !r.Spare {
+		v.KeepUntil = rfc(d)
+		if r.State == protocol.CloudSandboxPaused {
+			v.ExpiresAt = v.KeepUntil // the date can have moved since the pause
+		}
 	}
 	v.WorkLost = v.Used && r.EndPermit == db.CloudPermitGone && r.EndReason != protocol.CloudEndRetention
 	if v.ServiceName == "" && e != nil {

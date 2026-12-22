@@ -80,16 +80,16 @@ func ValidHostname(s string) bool {
 
 // Capabilities tell the service which lifecycle strategy and interactive features a provider supports.
 type Capabilities struct {
-	Pause           bool
-	MemoryPause     bool          // pause keeps RAM + processes
-	TimeoutAction   bool          // provider pauses/kills on its own at the TTL
-	PausedRetention bool          // provider deletes paused sandboxes after a retention
-	MaxRun          time.Duration // 0 = unlimited
-	Isolation       Isolation
-	Snapshots       bool
-	MemorySnapshot  bool
-	Metrics         bool
-	Logs            bool
+	Pause          bool
+	MemoryPause    bool          // pause keeps RAM + processes
+	TimeoutAction  bool          // provider pauses/kills on its own at the TTL
+	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
+	MaxRun         time.Duration // 0 = unlimited
+	Isolation      Isolation
+	Snapshots      bool
+	MemorySnapshot bool
+	Metrics        bool
+	Logs           bool
 	// Interactive & template capabilities (TON-223/224/225):
 	// PTY: interactive terminal sessions via envd (gates the Shell tab).
 	// Desktop: template ships an on-demand graphical desktop stack (XFCE + VNC/websockify; gates the Desktop tab).
@@ -102,12 +102,13 @@ type Capabilities struct {
 	OS          string // base template OS slug when reported (e.g. "ubuntu-24.04")
 }
 
-// TimeoutAction is what the provider does at a sandbox's TTL.
-type TimeoutAction string
+// IdleAction is what this server does with an idle sandbox that nobody used. A used one is always paused. The
+// provider itself never deletes: it pauses at a sandbox's timeout and keeps it (TON-362).
+type IdleAction string
 
 const (
-	OnTimeoutPause TimeoutAction = "pause"
-	OnTimeoutKill  TimeoutAction = "kill"
+	IdleEnd   IdleAction = "kill"
+	IdlePause IdleAction = "pause"
 )
 
 // CallMeta travels with every provider call: the ton618 request id (sent as X-Request-Id).
@@ -123,16 +124,14 @@ type CallResult struct {
 
 // CreateSpec asks for a new sandbox. Create is idempotent on Key.
 type CreateSpec struct {
-	Key             string // cloud_sandboxes.id
-	Template        string
-	FromSnapshot    string // start from this snapshot instead of Template ("" = template)
-	Hostname        string // neutral hostname set at create time ("" = DefaultSandboxHostname)
-	Size            Size
-	Timeout         time.Duration
-	OnTimeout       TimeoutAction
-	PausedRetention time.Duration
-	Metadata        map[string]string // never secrets
-	Env             map[string]string // non-secret env only
+	Key          string // cloud_sandboxes.id
+	Template     string
+	FromSnapshot string // start from this snapshot instead of Template ("" = template)
+	Hostname     string // neutral hostname set at create time ("" = DefaultSandboxHostname)
+	Size         Size
+	Timeout      time.Duration
+	Metadata     map[string]string // never secrets
+	Env          map[string]string // non-secret env only
 }
 
 // ProviderState is what the provider reports.
@@ -157,7 +156,9 @@ type Info struct {
 	DiskMB       int
 	Template     string
 	AgentVersion string
-	PauseMode    string // full | filesystem
+	PauseMode    string    // full | filesystem
+	PausedAt     time.Time // since when it is paused (zero = the provider does not say)
+	DeletesAt    time.Time // when the provider itself would delete it (zero = never, or it does not say)
 	Metadata     map[string]string
 }
 
@@ -244,7 +245,8 @@ type Driver interface {
 	// SetTimeout sets the TTL to timeout from now; may shorten.
 	SetTimeout(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (CallResult, error)
 	Pause(ctx context.Context, meta CallMeta, ref string) (PauseResult, CallResult, error)
-	Kill(ctx context.Context, meta CallMeta, ref string) (CallResult, error)
+	// Kill deletes the sandbox and its disk. Only a stored permit gives an EndPermit (end_permit.go).
+	Kill(ctx context.Context, meta CallMeta, permit EndPermit) (CallResult, error)
 	Info(ctx context.Context, meta CallMeta, ref string) (Info, error)
 	// List returns sandboxes carrying metadata ton618.scope = scope.
 	List(ctx context.Context, meta CallMeta, scope string) ([]Info, error)
@@ -282,6 +284,7 @@ type CheckResult struct {
 	LatencyMS int64
 	Steps     []CheckStep
 	Caps      *Capabilities // when detection learned something
+	DiskFree  *float64      // percent of the provider's disk that is free (nil = it does not say)
 }
 
 // Errors drivers return (wrapped). The service decides failover and state from them.
@@ -294,6 +297,8 @@ var (
 	ErrUnsupported = errors.New("not supported by this endpoint")
 	// ErrAuth: the key was rejected.
 	ErrAuth = errors.New("provider rejected the API key")
+	// ErrNoRoom: the provider works, but has no room for this sandbox (disk, memory, CPU or number).
+	ErrNoRoom = errors.New("no room at the provider")
 	// ErrConflict: the sandbox is changing state (409); retry shortly.
 	ErrConflict = errors.New("sandbox is changing state")
 )
@@ -304,7 +309,8 @@ type ProviderError struct {
 	Status            int
 	Message           string
 	ProviderRequestID string
-	Kind              error // one of the sentinel errors above, or nil
+	Kind              error  // one of the sentinel errors above, or nil
+	Reason            string // of ErrNoRoom: disk | memory | cpu | count
 }
 
 func (e *ProviderError) Error() string {

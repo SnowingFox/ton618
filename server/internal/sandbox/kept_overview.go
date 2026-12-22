@@ -2,53 +2,41 @@ package sandbox
 
 import (
 	"context"
-	"sort"
-	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// KeptOverview lists what the reconciler keeps and nobody sees in a thread: sandboxes that can't be paused, and
-// those at a service that no live record owns (sweepOrphans).
+// KeptOverview lists what an operator should look at: sandboxes that can't be paused, those whose last save can't run,
+// and disks that no thread uses any more (sweepOrphans).
 func (s *Service) KeptOverview(ctx context.Context) (protocol.CloudKept, error) {
-	out := protocol.CloudKept{CantPause: []protocol.CloudSandbox{}, Leftovers: []protocol.CloudLeftover{}}
-	readAt := s.now()
+	out := protocol.CloudKept{CantPause: []protocol.CloudSandbox{}, CantSave: []protocol.CloudSandbox{}, Leftovers: []protocol.CloudSandbox{}}
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
 		return out, err
 	}
-	owned := map[string]bool{}
+	now := s.now()
 	for _, r := range rows {
-		owned[r.ServiceID+"\x00"+r.ProviderRef] = true
-		if r.State == protocol.CloudSandboxRunning && r.PauseError != "" {
+		switch {
+		case r.Spare && (r.ProviderRef == "" || r.UseCount == 0 || r.State == protocol.CloudSandboxKilling): // it ends or is settled by itself
+		case r.Spare:
+			out.Leftovers = append(out.Leftovers, s.View(r))
+		case r.State == protocol.CloudSandboxRunning && r.PauseError != "":
 			out.CantPause = append(out.CantPause, s.View(r))
+		case r.UseCount > 0 && r.KeepUntil != nil && !now.Before(*r.KeepUntil):
+			out.CantSave = append(out.CantSave, s.View(r))
 		}
 	}
-	for _, e := range s.entries() {
-		if s.scope == "" || e == nil || e.driver == nil {
-			continue
-		}
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		list, err := e.driver.List(cctx, CallMeta{RequestID: NewRequestID()}, s.scope)
-		cancel()
-		if err != nil {
-			out.Problems = append(out.Problems, e.row.Name+": "+err.Error())
-			continue
-		}
-		for _, info := range list {
-			if owned[e.row.ID+"\x00"+info.Ref] || info.Metadata["ton618.scope"] != s.scope || info.Metadata["ton618.kind"] == "test" {
-				continue
-			}
-			row, orphan := s.orphaned(ctx, info, readAt)
-			if !orphan || mayDeleteOrphan(row, info) {
-				continue
-			}
-			out.Leftovers = append(out.Leftovers, protocol.CloudLeftover{ServiceID: e.row.ID, ServiceName: e.row.Name, ProviderRef: info.Ref,
-				State: string(info.State), StartedAt: rfc(info.StartedAt), SandboxID: info.Metadata["ton618.sandbox"]})
-		}
-	}
-	sort.Slice(out.Leftovers, func(i, j int) bool { return out.Leftovers[i].StartedAt > out.Leftovers[j].StartedAt })
 	return out, nil
+}
+
+// NeedsOperator is how many sandboxes an operator should look at. It is in the server's health answer, so a monitor
+// can raise an alert.
+func (s *Service) NeedsOperator(ctx context.Context) int {
+	kept, err := s.KeptOverview(ctx)
+	if err != nil {
+		return 0
+	}
+	return len(kept.CantPause) + len(kept.CantSave) + len(kept.Leftovers)
 }
 
 // KeepProjectSandboxes saves and pauses the sandboxes of a deleted project. Their threads stay, and so does the
@@ -67,7 +55,7 @@ func (s *Service) KeepProjectSandboxes(ctx context.Context, projectID string) {
 		if err != nil {
 			continue // a turn is starting: it is paused when it is idle
 		}
-		s.saveThenEnd(ctx, r, protocol.CloudEndIdle)
+		s.rest(ctx, r, protocol.CloudEndIdle)
 		unlock()
 	}
 }

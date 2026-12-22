@@ -43,13 +43,20 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {
+		wakeReason := ""
+		if req.lastSave {
+			wakeReason = db.CloudWakeLastSave
+		}
+		if !s.hasDisk(e, wakeDiskFloor) {
+			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
+		}
 		if code, aerr := s.admitBilling(ctx, r.WorkspaceID); aerr != nil {
 			req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
 			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
 			return nil, gateErr(code, r, aerr)
 		}
 		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.cfg.MaxRunning, e.row.MaxRunning,
-			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
+			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID, Reason: wakeReason})
 		if err != nil {
 			return nil, heldStart(err, r)
 		}
@@ -113,7 +120,11 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		// A transient failure (timeout, 5xx) leaves the sandbox as it was: the turn fails with
 		// the request id and the next message tries again. Only a gone sandbox or an
 		// unreachable service retires it.
-		return nil, &GateError{Code: protocol.CloudErrSandboxStartFailed, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
+		code := protocol.CloudErrSandboxStartFailed
+		if errors.Is(err, ErrNoRoom) {
+			code, err = protocol.CloudErrFull, fmt.Errorf("%w (%w)", ErrCloudFull, err)
+		}
+		return nil, &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
 	}
 	now = s.now()
 	expires := now.Add(s.cfg.TurnLeaseTTL)
@@ -128,9 +139,6 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	if wasPaused {
 		patch.ExpiresAt = timepp(&expires)
-		if !notPushed(r) {
-			patch.KeepUntil = nilTime() // counted again from the next pause
-		}
 		patch.BumpExecution = true
 		patch.Op = &r.OpSeq
 		patch.LastRunningAt = &now

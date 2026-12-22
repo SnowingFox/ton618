@@ -3,167 +3,166 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// The saves before an end are counted on the row (TON-362), so all servers and all reasons to end a sandbox
-// share them: saveTries for the work of one use, then one last try shortly before its date. A new use
-// starts a new count, and a save that works sets it to 0.
+// A save of a sandbox's work is reserved in the database before it runs (TON-362), so all servers and all
+// reasons to end a sandbox share the tries: db.CloudSaveTries for the work of one use, then one last save
+// shortly before its date. That one may begin again until it has a result.
 const (
-	saveTries   = 3
-	lastSaveTry = saveTries + 1
 	// saveBudget is for all tries of one end, so whoever waits for it waits no longer than for one save.
 	saveBudget = 90 * time.Second
+	// saveReserve is how long a save keeps others out. It is longer than a save can take.
+	saveReserve = 2 * saveBudget
 )
 
-// saveWorkBeforeKill runs the WorkSaver for a running thread sandbox and records the outcome as an event. It
-// returns the row to act on, and why the work is not saved. With no try left it saves nothing: the row
-// says already why, or the server that tried is gone. When the sandbox changed since version, the error is
-// db.ErrCloudStateConflict.
-func (s *Service) saveWorkBeforeKill(ctx context.Context, r db.CloudSandboxRow, version int64) (db.CloudSandboxRow, error) {
-	if s.workSaver() == nil || r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID == "" || r.State != protocol.CloudSandboxRunning {
-		return r, nil
+// errSaving: another server saves this work now. Whoever saves also pauses or ends the sandbox.
+var errSaving = fmt.Errorf("%w: its work is being saved right now", db.ErrConflict)
+
+func (s *Service) canSave(r db.CloudSandboxRow) bool {
+	return s.workSaver() != nil && r.Kind == string(protocol.CloudSandboxKindThread) && r.ThreadID != "" && !r.Spare && r.State == protocol.CloudSandboxRunning
+}
+
+// saveOutcome says whether a failure is the last word. Only a reason that lies in the work itself is: the same
+// save gives the same answer again. A service that is down, a lost connection or a full disk is not.
+func saveOutcome(why error) db.CloudSaveOutcome {
+	switch {
+	case why == nil:
+		return db.CloudSaveSaved
+	case errors.Is(why, ErrInTheWork), errors.Is(why, ErrProtectedBranch), errors.Is(why, ErrNothingToPushTo):
+		return db.CloudSaveRefused
 	}
-	e := s.entry(r.ServiceID)
-	if e == nil || e.driver == nil || !s.reachable(e, s.now()) {
-		return r, errors.New(s.serviceProblem(e))
+	return db.CloudSaveNoResult
+}
+
+// saveOnce reserves and makes one save of the work of r's last use. began is false when none may begin now.
+func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version int64, last bool) (out db.CloudSandboxRow, why error, began bool) {
+	if e := s.entry(r.ServiceID); e == nil || e.driver == nil || !s.reachable(e, s.now()) {
+		return r, errors.New(s.serviceProblem(e)), false
+	}
+	out, ok, err := s.db.BeginCloudSave(ctx, r.ID, version, r.UseCount, last, saveReserve)
+	if err != nil || !ok {
+		return out, err, false
+	}
+	s.emit(out)
+	saved, why := s.workSaver().SaveWork(ctx, &Started{Row: out, Conn: s.conn(out), NodeID: NodeIDFor(out.ID)}, out.ThreadID)
+	ctx = context.WithoutCancel(ctx) // the outcome counts also when the time is over
+	s.recordSavedWork(ctx, out, saved, why)
+	res := db.CloudSaveResult{Use: r.UseCount, Outcome: saveOutcome(why), Complete: why == nil && saved.Complete}
+	if why != nil {
+		res.Why = notSavedText(why)
+	}
+	if last && res.Outcome == db.CloudSaveNoResult {
+		res.Wait = s.lastSaveGap()
+	}
+	fin, err := s.db.FinishCloudSave(ctx, r.ID, res)
+	if err != nil {
+		return out, errors.Join(why, err), true
+	}
+	s.emit(fin)
+	return fin, why, true
+}
+
+// saveWork saves the work of a running sandbox before its end, with the tries that are left. It returns the row to
+// act on, and why the work is not saved. db.ErrCloudStateConflict: the sandbox changed since version.
+func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version int64) (db.CloudSandboxRow, error) {
+	if !s.canSave(r) {
+		return r, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, saveBudget)
 	defer cancel()
-	if r.SaveTries >= saveTries && !notPushed(r) {
-		return r, errors.New("the earlier tries to save it did not finish")
-	}
+	use := r.UseCount
 	var why error
-	for r.SaveTries < saveTries {
-		if why != nil {
-			select {
-			case <-cctx.Done():
-				return r, why
-			case <-time.After(s.cfg.SaveRetryGap):
+	for {
+		out, err, began := s.saveOnce(cctx, r, version, false)
+		if !began {
+			switch {
+			case err != nil:
+				return r, err
+			case out.UseCount != use || out.State != protocol.CloudSandboxRunning || (version != anyVersion && out.StateVersion != version):
+				return out, db.ErrCloudStateConflict
+			case out.SaveWaits:
+				return out, errSaving
+			case why == nil && out.SaveFailedAt != nil:
+				why = errors.New(savedText(out)) // no try is left: the row says why
 			}
+			return out, why
 		}
-		var err error
-		if r, err = s.countSaveTry(ctx, r, version, r.SaveTries+1); err != nil {
-			return r, err
+		if out.UseCount != use || out.State != protocol.CloudSandboxRunning {
+			return out, db.ErrCloudStateConflict // somebody used it during the save, or it ended
 		}
+		r, why = out, err
 		if version != anyVersion {
 			version = r.StateVersion
 		}
-		if r, why = s.saveOnce(cctx, r, version); why == nil || r.SaveTries >= saveTries || cctx.Err() != nil || errors.Is(why, db.ErrCloudStateConflict) {
+		if why == nil || saveOutcome(why) != db.CloudSaveNoResult {
 			return r, why
 		}
-	}
-	return r, nil
-}
-
-// countSaveTry stores the number of a try before it begins, so a server that dies in the middle has used it.
-func (s *Service) countSaveTry(ctx context.Context, r db.CloudSandboxRow, version int64, try int) (db.CloudSandboxRow, error) {
-	out, err := s.transitionAt(ctx, r.ID, version, "", db.CloudSandboxPatch{SaveTries: &try}, nil)
-	if err != nil {
-		return r, err
-	}
-	return out, nil
-}
-
-// saveOnce is one try. A save that worked sets the count to 0. A refused push, or a thread without a branch of
-// its own, gives the same answer every time, so it uses up all tries.
-func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version int64) (db.CloudSandboxRow, error) {
-	st := &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}
-	saved, why := s.workSaver().SaveWork(ctx, st, r.ThreadID)
-	ctx = context.WithoutCancel(ctx) // the outcome counts also when the time is over
-	s.recordSavedWork(ctx, r, saved, why)
-	var patch db.CloudSandboxPatch
-	switch {
-	case errors.Is(why, ErrNotPushed) || errors.Is(why, ErrProtectedBranch):
-		patch.SaveTries = intp(lastSaveTry)
-	case why != nil:
-		return r, why
-	default:
-		if saved.Complete && notPushed(r) {
-			patch = notPushedPatch(nil)
+		select {
+		case <-cctx.Done():
+			return r, why
+		case <-time.After(s.cfg.SaveRetryGap):
 		}
-		patch.SaveTries, patch.SavedAt = intp(0), timep(s.now())
 	}
-	// Only for the work that was saved: after a use that began meanwhile, this outcome says nothing.
-	out, err := s.transition(ctx, r, "", patch, nil)
-	if err == nil {
-		return out, why
-	}
-	if version == anyVersion && errors.Is(err, db.ErrCloudStateConflict) {
-		return r, why
-	}
-	return r, errors.Join(why, err)
 }
 
-// lastSaveWindow is how long before its date a sandbox gets the last try.
+// lastSaveWindow is how long before its date a sandbox gets the last save, lastSaveGap how long until that one
+// may begin again.
 func (s *Service) lastSaveWindow() time.Duration { return min(time.Hour, s.cfg.PausedRetention/8) }
+func (s *Service) lastSaveGap() time.Duration    { return s.lastSaveWindow() / 4 }
 
-// lastSaveDue reports whether it is time for the last try: the saves of this work failed, but not because of
-// what is in it, the date is near, and nobody uses the sandbox. When it runs past its date, the last try comes
-// before its end.
+// lastSaveDue reports whether it is time for the last save: this work was never saved, nothing in it stands
+// against that, its date is near or has passed, and no turn uses the sandbox. For a running one the caller knows that
+// it is idle, or that somebody waits for the end of its date.
 func (s *Service) lastSaveDue(r db.CloudSandboxRow) bool {
-	if r.SaveTries == 0 || r.SaveTries >= lastSaveTry || r.KeepUntil == nil || r.KeepUntil.Sub(s.now()) > s.lastSaveWindow() {
+	if r.UseCount == 0 || r.Spare || r.SaveOutcome != db.CloudSaveNoResult || r.SaveWaits || r.KeepUntil == nil || r.KeepUntil.Sub(s.now()) > s.lastSaveWindow() ||
+		r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID == "" || s.workSaver() == nil {
 		return false
 	}
 	if r.State == protocol.CloudSandboxRunning {
-		return r.BusyHolder == "" && !s.Busy(r.ID) && r.ExpiresAt != nil && s.now().After(*r.ExpiresAt)
+		return r.BusyHolder == "" && !s.Busy(r.ID)
 	}
-	// Also when the server was down at the date.
-	return r.State == protocol.CloudSandboxPaused && s.now().Sub(*r.KeepUntil) < s.lastSaveWindow()
+	return r.State == protocol.CloudSandboxPaused
 }
 
-// saveBeforeTheDate makes the last try and pauses the sandbox. A paused one is woken for it. When that does not
-// work, for example because no sandbox may start now, it is woken again later in the window.
-func (s *Service) saveBeforeTheDate(ctx context.Context, r db.CloudSandboxRow) {
-	unlock, err := s.tryLockThread(ctx, r.ThreadID)
-	if err != nil {
-		return // a turn is starting
-	}
-	defer unlock()
-	if r.State == protocol.CloudSandboxPaused {
-		if !s.mayWakeToSave(r.ID) {
-			return
+// lastSave makes the last save and pauses the sandbox. A paused one is woken for it, under the same rules as any
+// wake: the hold, the running limit and the room at the provider. When it can't run or gets no result, the
+// sandbox stays, also after its date, and the save begins again later.
+func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSandboxRow {
+	later := func(why error) db.CloudSandboxRow {
+		s.logSandbox(r, "its last save can't run now, it is kept: %v", why)
+		if err := s.db.DelayCloudSave(ctx, r.ID, r.UseCount, s.lastSaveGap()); err != nil {
+			s.logSandbox(r, "%v", err)
 		}
-		st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID}, r)
+		return r
+	}
+	if r.State == protocol.CloudSandboxPaused {
+		st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID, lastSave: true}, r)
 		if err != nil {
-			s.logSandbox(r, "wake it to save its work before its date: %v", err)
-			return
+			return later(err)
 		}
 		r = st.Row
 	}
-	if r, err = s.countSaveTry(ctx, r, r.StateVersion, lastSaveTry); err != nil {
-		return // somebody uses it
-	}
 	cctx, cancel := context.WithTimeout(ctx, saveBudget)
 	defer cancel()
-	r, why := s.saveOnce(cctx, r, r.StateVersion)
-	if errors.Is(why, db.ErrCloudStateConflict) {
-		return
+	out, why, began := s.saveOnce(cctx, r, anyVersion, true)
+	if !began && why != nil {
+		later(why)
+		out = r
 	}
-	_, _ = s.keepUsed(ctx, r, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle, why)
-}
-
-// mayWakeToSave limits the wakes for a last try to four in its window.
-func (s *Service) mayWakeToSave(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	for old, at := range s.wokenToSave {
-		if now.Sub(at) > s.lastSaveWindow() {
-			delete(s.wokenToSave, old)
-		}
+	if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err != nil || cur.UseCount != r.UseCount || cur.BusyHolder != "" {
+		return out // somebody uses it
+	} else {
+		out = cur
 	}
-	if at, ok := s.wokenToSave[id]; ok && now.Sub(at) < s.lastSaveWindow()/4 {
-		return false
+	if kept, err := s.keepUsed(ctx, out, out.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle, nil); err == nil {
+		return kept
 	}
-	if s.wokenToSave == nil {
-		s.wokenToSave = map[string]time.Time{}
-	}
-	s.wokenToSave[id] = now
-	return true
+	return out
 }
 
 // tryLockThread is lockThread for the reconciler: it does not wait for a turn that is starting.
@@ -171,4 +170,16 @@ func (s *Service) tryLockThread(ctx context.Context, threadID string) (func(), e
 	cctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	return s.lockThread(cctx, threadID)
+}
+
+// PersonWarned records that a sandbox's person has seen that work in it is not saved. Its date can move for that.
+func (s *Service) PersonWarned(ctx context.Context, id string) error {
+	if err := s.db.CloudPersonWarned(ctx, id); err != nil {
+		return err
+	}
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		s.emit(r)
+	}
+	return err
 }

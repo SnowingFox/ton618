@@ -29,10 +29,12 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if cl.folderMode || cl.gitImported {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
+		_, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd)
+		if err != nil {
 			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
-		} else if svc, _ := c.cloudService(); svc != nil {
-			svc.NotePush(ctx, cl.started.Row.ID, "", nil, false, nil)
+		}
+		if svc, _ := c.cloudService(); svc != nil {
+			svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, "", nil, false, err)
 		}
 		return
 	}
@@ -52,7 +54,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if svc, _ := c.cloudService(); svc != nil {
 		// Only a complete push settles an earlier failure, so look only when there is one.
 		complete := err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) && pushIsComplete(ctx, cl.exec, cwd, thread, branch, def)
-		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, complete, err)
+		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
 	if err != nil {
 		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
@@ -128,7 +130,7 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
 	}
 	if cwd == "" {
-		return sandbox.SavedWork{Branch: branch}, errors.New("the thread has no checkout in its sandbox")
+		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
 	}
 	push := branchPush(tgt, cwd, thread.ID, branch, def)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)

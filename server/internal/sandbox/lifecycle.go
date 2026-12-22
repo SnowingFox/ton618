@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -31,6 +32,8 @@ type StartRequest struct {
 	// SkipAgentBootstrap skips starting/waiting for the ton618-daemon over /ws/nodes (used by
 	// interactive wakes when the server has no inbound URL sandboxes can dial, e.g. local dev).
 	SkipAgentBootstrap bool
+	// lastSave: the wake is for the last save, which may come after the date.
+	lastSave bool
 }
 
 // Started is a ready sandbox: connected, daemon registered.
@@ -164,9 +167,9 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 
 		for attempt := 0; attempt < 2; attempt++ {
 			live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID)
-			if err == nil && s.datePassed(live) && !s.Busy(live.ID) && live.BusyHolder == "" && !underway(live) {
+			if err == nil && live.KeepUntil != nil && !s.now().Before(*live.KeepUntil) && !s.Busy(live.ID) && live.BusyHolder == "" && !underway(live) {
 				// Its date has passed: no new turn starts on it. It ends, and this one gets a fresh one.
-				if _, eerr := s.endAt(ctx, live.ID, live.StateVersion, db.CloudPermitDate, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention); eerr != nil {
+				if eerr := s.endAtDate(ctx, live); eerr != nil {
 					return nil, eerr
 				}
 				break
@@ -200,7 +203,7 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
 				s.logSandbox(live, "unusable (%v); starting a fresh sandbox", rerr)
 				req.progress(protocol.SandboxStageUnavailable, "Sandbox unavailable · starting a fresh one", &live)
-				s.retire(ctx, live, protocol.CloudEndMoved, rerr.Error())
+				s.discard(live, protocol.CloudEndMoved, rerr.Error())
 				break
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, err
@@ -212,28 +215,22 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 	return s.create(ctx, req)
 }
 
-// retire marks a sandbox that nobody ever used as ended without waiting for its service, which may be down.
-// The orphan sweep deletes it once the service is back.
-func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, detail string) {
-	unlockOp := s.lockSandboxOp(r.ID)
-	end := s.now()
-	patch := db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime(), Error: strp(detail)}
-	out, err := s.db.PermitCloudSandboxEnd(ctx, r.ID, anyVersion, db.CloudPermitUnused, patch, nil)
-	if err == nil {
-		out, err = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, patch,
-			&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"detail": detail}})
+// endAtDate ends a sandbox whose date has passed, after its last save. Without a result of that save, or when the
+// person was never told that work is not saved, it stays, and the error says what can be done.
+func (s *Service) endAtDate(ctx context.Context, r db.CloudSandboxRow) error {
+	if s.lastSaveDue(r) {
+		r = s.lastSave(ctx, r)
 	}
-	if err != nil {
-		unlockOp()
-		s.logSandbox(r, "retire: %v", err)
-		return
+	_, err := s.endAt(ctx, r.ID, anyVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
+	if !errors.Is(err, db.ErrCloudNoPermit) {
+		return err
 	}
-	s.releaseLease(r.ID)
-	unlockOp()
-	s.teardownNode(ctx, r.ID)
-	if e := s.entry(r.ServiceID); e != nil && s.reachable(e, s.now()) {
-		s.settleLeftover(ctx, out, e, "delete after a failed start")
+	why := "Its last save has no result yet"
+	if r.Error != "" {
+		why = r.Error
 	}
+	return &GateError{Code: protocol.CloudErrSandboxStartFailed, RequestID: r.RequestID, SandboxID: r.ID, transient: true,
+		Err: fmt.Errorf("%w, and work in it may be only there. %s. Try again later, or end the sandbox to go on without that work", db.ErrCloudPastDate, why)}
 }
 
 // Exec runs a command in a sandbox (prebuild setup, checkout helpers).

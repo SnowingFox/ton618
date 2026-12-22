@@ -127,7 +127,7 @@ func TestRefcountedHoldReleaseAndHeartbeat(t *testing.T) {
 		releaseAgain(ctx)
 		t.Fatalf("Pause while busy: err=%v, want db.ErrConflict", perr)
 	}
-	if _, kerr := e.svc.Kill(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); !errors.Is(kerr, db.ErrConflict) {
+	if _, kerr := e.svc.Kill(ctx, st.Row.ID, seenNow(t, e.store, st.Row.ID), sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle); !errors.Is(kerr, db.ErrConflict) {
 		releaseAgain(ctx)
 		t.Fatalf("idle Kill while busy: err=%v, want db.ErrConflict", kerr)
 	}
@@ -278,10 +278,9 @@ func (w *countWorkSaver) SaveWork(context.Context, *sandbox.Started, string) (sa
 	return sandbox.SavedWork{Branch: "ton618/wip", Commit: "abc1234"}, nil
 }
 
-// TON-213 x TON-217 risk #3: POST /pause on a provider without pause falls back to Kill(..., user, CloudEndIdle).
-// When the sandbox is busy with an active turn, Pause/Kill must return db.ErrConflict BEFORE running
-// saveWorkBeforeKill so WIP commit/capture never runs against the live checkout mid-turn.
-func TestBusyUserPauseFallbackKillNeverSavesWorkMidTurn(t *testing.T) {
+// TON-213 x TON-217 risk #3: a person pauses a sandbox while a turn works in it. That is refused before any save, so
+// nothing touches the checkout in the middle of a turn, also on a provider that has lost its pause since.
+func TestBusyPauseNeverSavesWorkMidTurn(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, nil, "a")
 	var svcRow db.CloudServiceRow
@@ -316,7 +315,7 @@ func TestBusyUserPauseFallbackKillNeverSavesWorkMidTurn(t *testing.T) {
 	ws := &countWorkSaver{}
 	noPauseSvc.SetWorkSaver(ws)
 
-	st, err := noPauseSvc.Ensure(ctx, sandbox.StartRequest{
+	st, err := e.svc.Ensure(ctx, sandbox.StartRequest{
 		WorkspaceID: e.ws,
 		OwnerUserID: "u1",
 		ThreadID:    e.thread.ID,

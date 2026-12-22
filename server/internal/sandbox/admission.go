@@ -2,7 +2,6 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -23,6 +22,32 @@ func (s *Service) admitBilling(ctx context.Context, workspaceID string) (code st
 		return c, fmt.Errorf("%w: %s", ErrOutOfCredits, msg)
 	}
 	return "", nil
+}
+
+// keepsWork reports whether a service may get somebody's work (TON-362): it can pause, and it says that no timer of
+// its own deletes a paused sandbox. One that has not said so yet is asked now.
+func (s *Service) keepsWork(ctx context.Context, e *svcEntry) bool {
+	if c := e.driver.Capabilities(); c.Pause && !c.KeepsPaused {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		e.driver.Check(cctx, CallMeta{RequestID: NewRequestID()})
+	}
+	c := e.driver.Capabilities()
+	return c.Pause && c.KeepsPaused
+}
+
+// createDiskFloor is how much of a provider's disk must be free for a new sandbox, wakeDiskFloor for a wake: kept
+// ones can always be woken, and saved, when no new one starts any more.
+const (
+	createDiskFloor = 30.0
+	wakeDiskFloor   = 5.0
+)
+
+// hasDisk reports whether the service has that much of its disk free, as far as it says so.
+func (s *Service) hasDisk(e *svcEntry, percent float64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return e.diskFree == nil || *e.diskFree >= percent
 }
 
 // orderedHealthyServices returns enabled, healthy services sorted with prefer first, then by
@@ -89,55 +114,45 @@ func (s *Service) recordRefusedCreate(
 	return row
 }
 
-// retireFailedBootstrap ends a fresh sandbox whose agent never came up, so it holds no slot and no
-// thread, and costs nothing (TON-272). Nobody has used it.
-func (s *Service) retireFailedBootstrap(r db.CloudSandboxRow, detail string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
-	if err == nil && cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID)) {
-		return
-	}
-	if err == nil && cur.State == protocol.CloudSandboxRunning {
-		s.meter(ctx, cur, s.now())
-	}
-	s.retire(ctx, r, protocol.CloudEndCreateFailed, detail)
-}
-
-// cleanupFailedPausedResume puts a sandbox back to sleep whose provider woke it, when the wake could not be
-// recorded or its agent did not come up (TON-272), so it costs nothing and holds no slot. Its own context,
-// because the caller may be gone. One that nobody ever used is ended when forceRetire says so or when it
-// can't be paused.
-func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, detail string, forceRetire bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), pauseClaim)
+// discard ends a sandbox that nobody ever used: its agent never came up, or its service is down. The thread is free
+// at once; the reconciler goes on when the provider doesn't answer. A used one stays.
+func (s *Service) discard(r db.CloudSandboxRow, reason, detail string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
 	if err != nil || (cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID))) {
 		return
 	}
+	s.logSandbox(cur, "discard it (%s): %s", reason, detail)
+	if _, err := s.endAt(ctx, r.ID, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {
+		s.logSandbox(cur, "discard: %v", err)
+	}
+}
+
+// cleanupFailedPausedResume puts a sandbox back to sleep whose provider woke it, when the wake could not be
+// recorded or its agent did not come up (TON-272), so it costs nothing and holds no slot. Its own context,
+// because the caller may be gone. One that nobody ever used is ended when forceRetire says so.
+func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, detail string, forceRetire bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), pauseClaim)
+	defer cancel()
+	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+	if err != nil || cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling ||
+		(cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID))) {
+		return // the sweep looks at what the provider still has
+	}
 	s.releaseLease(r.ID)
 	s.teardownNode(ctx, r.ID)
-	if cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling {
-		s.settleLeftover(ctx, cur, e, "end after a failed wake")
-		return
-	}
 	if forceRetire && cur.UseCount == 0 {
-		s.retireFailedBootstrap(cur, detail)
+		s.discard(cur, protocol.CloudEndCreateFailed, detail)
 		return
 	}
 	if cur.OpSeq != r.OpSeq {
 		return // another server is at it
 	}
 	if cur, err = s.transition(ctx, cur, protocol.CloudSandboxPausing, db.CloudSandboxPatch{BusyHolder: strp(""), ClaimFor: durp(pauseClaim)}, nil); err == nil {
-		cur, err = s.finishPause(ctx, e, cur, Actor{Kind: protocol.CloudActorSystem}, "resume_failed", r.RequestID, false)
+		_, err = s.finishPause(ctx, e, cur, Actor{Kind: protocol.CloudActorSystem}, "resume_failed", r.RequestID)
 	}
-	if err == nil {
-		return
-	}
-	s.logSandbox(r, "couldn't wake it (%s) or pause it again: %v", detail, err)
-	if fresh, gerr := s.db.GetCloudSandbox(ctx, r.ID); gerr == nil && (fresh.State.Terminal() || fresh.State == protocol.CloudSandboxKilling) {
-		s.settleLeftover(ctx, fresh, e, "end after a failed wake")
-	} else if cur.UseCount == 0 && !errors.Is(err, db.ErrCloudStateConflict) {
-		s.retireFailedBootstrap(cur, detail)
+	if err != nil {
+		s.logSandbox(r, "couldn't wake it (%s) or pause it again: %v", detail, err)
 	}
 }

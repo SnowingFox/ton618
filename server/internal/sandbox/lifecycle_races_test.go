@@ -93,7 +93,9 @@ func TestConcurrentColdStartsMaxRunningNoFalseRejectAndNoBypass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 
 	threads := make([]protocol.Thread, callers)
 	for i := 0; i < callers; i++ {
@@ -192,7 +194,7 @@ func TestConcurrentResumesRespectWorkspaceMaxRunning(t *testing.T) {
 
 	e := newEnv(t, func(c *sandbox.Config) {
 		c.MaxRunning = total
-		c.IdleAction = sandbox.OnTimeoutPause
+		c.IdleAction = sandbox.IdlePause
 		c.IdleAfter = time.Hour
 		c.PausedRetention = time.Hour
 	}, "a")
@@ -285,7 +287,9 @@ func TestConcurrentCreatesRespectPerServiceMaxRunningAndFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 
 	threads := make([]protocol.Thread, 3)
 	for i := range threads {
@@ -429,7 +433,9 @@ func TestTouchInteractiveAndExtendSafetyAndMaxRunBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "clock", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
@@ -613,7 +619,9 @@ func TestResumeForInteractiveSerializesWithEnsureViaLockThread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "rfi", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
@@ -646,7 +654,7 @@ func TestResumeForInteractiveSerializesWithEnsureViaLockThread(t *testing.T) {
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	cfg.IdleAfter = time.Hour
 
 	svc := sandbox.New(sandbox.Options{
@@ -715,7 +723,9 @@ func TestFailedBootstrapImmediatelyKillsSandboxAndFreesSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "boot", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)

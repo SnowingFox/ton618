@@ -89,6 +89,7 @@ func newCloudSideEnv(t *testing.T, repoURL string, runFn func(context.Context, h
 		Title: "Side Chat", Harness: protocol.HarnessClaudeCode, ModelKey: "deepseek-flash", RouteID: "byok-test",
 		ParentThreadID: "th-cloud", PermissionMode: "bypassPermissions", Status: protocol.ThreadStatusIdle,
 	}
+	cloudThreadRow(t, pg, wsID, "th-cloud")
 	proj := f.store.projects["p-skills"]
 	proj.WorkspaceID, proj.TargetID = wsID, ""
 	f.store.projects["p-skills"] = proj
@@ -421,7 +422,7 @@ func TestCloudSideThreadStartsIdleOrEndedMainSandboxKeyedToMain(t *testing.T) {
 	if _, err := e.svc.Pause(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, "user"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	if _, err := e.svc.Kill(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
+	if _, err := e.svc.Kill(ctx, sb1.ID, seenNow(t, e.pg, sb1.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	rec2, err := e.coord.StartTurn(ctx, "th-side", turn.StartTurnInput{Message: "inspect after end"})
@@ -555,6 +556,7 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 
 	// Pre-kill WIP save defense-in-depth: even if a legacy sandbox row were keyed to a side thread,
 	// cloudWorkSaver refuses with ErrProtectedBranch and never runs a WIP commit/push.
+	cloudThreadRow(t, e.pg, e.wsID, "th-side")
 	legacySideSt, err := e.svc.Ensure(ctx, sandbox.StartRequest{
 		WorkspaceID: e.wsID, OwnerUserID: "u1", ThreadID: "th-side", Kind: protocol.CloudSandboxKindThread,
 	})

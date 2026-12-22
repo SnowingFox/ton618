@@ -101,7 +101,7 @@ func TestThreadCloudUsageAndDefaultSize(t *testing.T) {
 			id = live.ID
 		}
 		if id != "" {
-			_, _ = svc.Kill(ctx, id, sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
+			_, _ = svc.Kill(ctx, id, seenNow(t, f.store, id), sandbox.Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle)
 		}
 	}
 	rec := f.do(f.creatorTok, f.teamWS.ID, "GET", "/api/threads/"+th.ID+"/cloud-usage", nil)

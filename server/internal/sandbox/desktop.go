@@ -303,7 +303,7 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	if r.State != protocol.CloudSandboxRunning {
 		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	if r, err = s.markUsed(ctx, r); err != nil {
+	if r, err = s.countUse(ctx, r, ""); err != nil {
 		return DesktopStatus{}, err
 	}
 	conn, err := s.ensureDesktopConn(ctx, r, e)

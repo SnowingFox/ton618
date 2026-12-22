@@ -3,10 +3,8 @@ package sandbox_test
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -25,7 +23,7 @@ func (s fixedSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox
 }
 
 // newUsedEnv has a running, idle sandbox that a turn has used.
-func newUsedEnv(t *testing.T, action sandbox.TimeoutAction, save fixedSaver) (*env, *fake.Driver, db.CloudSandboxRow) {
+func newUsedEnv(t *testing.T, action sandbox.IdleAction, save fixedSaver) (*env, *fake.Driver, db.CloudSandboxRow) {
 	t.Helper()
 	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = action }, "a")
 	e.svc.SetWorkSaver(save)
@@ -65,7 +63,7 @@ func TestUsedSandboxKeepsItsDisk(t *testing.T) {
 		"moved":    func(e *env, _ db.CloudSandboxRow) { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndMoved) },
 		"archived": func(e *env, _ db.CloudSandboxRow) { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest) },
 	}
-	for _, action := range []sandbox.TimeoutAction{sandbox.OnTimeoutKill, sandbox.OnTimeoutPause} {
+	for _, action := range []sandbox.IdleAction{sandbox.IdleEnd, sandbox.IdlePause} {
 		for endName, end := range ends {
 			for saveName, save := range saves {
 				t.Run(string(action)+"/"+endName+"/"+saveName, func(t *testing.T) {
@@ -83,7 +81,7 @@ func TestUsedSandboxKeepsItsDisk(t *testing.T) {
 func TestRowsOfAnOlderServerKeepTheirDisk(t *testing.T) {
 	for _, state := range []protocol.CloudSandboxState{protocol.CloudSandboxKilling, protocol.CloudSandboxKilled} {
 		t.Run(string(state), func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			// Written before the upgrade: the guard was not there yet.
 			e.sql(`UPDATE cloud_sandboxes SET use_count = 0, state = '`+string(state)+`', end_reason = 'idle', updated_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 			e.sql(`UPDATE cloud_sandboxes SET use_count = 1 WHERE id = $1`, r.ID)
@@ -98,13 +96,13 @@ func TestUpgradeKeepsEverySandbox(t *testing.T) {
 	ctx := context.Background()
 	for _, state := range []protocol.CloudSandboxState{protocol.CloudSandboxRunning, protocol.CloudSandboxPaused, protocol.CloudSandboxPausing, protocol.CloudSandboxResuming} {
 		t.Run(string(state), func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			if state == protocol.CloudSandboxPaused {
 				if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 					t.Fatal(err)
 				}
 			}
-			e.sql(`UPDATE cloud_sandboxes SET state = '`+string(state)+`', use_count = 1, keep_until = NULL, op_seq = 0, op_until = NULL, saved_at = NULL,
+			e.sql(`UPDATE cloud_sandboxes SET state = '`+string(state)+`', use_count = 1, last_used_at = NOW() - INTERVAL '30 minutes', op_seq = 0, op_until = NULL, saved_at = NULL,
 				expires_at = NOW() + INTERVAL '1 minute', updated_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 			e.wantDisk(d, r)
 			want := protocol.CloudSandboxPaused
@@ -124,7 +122,7 @@ func TestUpgradeKeepsEverySandbox(t *testing.T) {
 // A used sandbox that can't be woken, because its agent doesn't come up, keeps its disk.
 func TestFailedWakeKeepsAUsedDisk(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 	if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,22 +133,70 @@ func TestFailedWakeKeepsAUsedDisk(t *testing.T) {
 	e.wantDisk(d, r)
 }
 
-// Only one place asks a provider to delete a sandbox: the one that checks the permit.
-func TestOnlyOnePlaceKillsAtTheProvider(t *testing.T) {
-	files, err := filepath.Glob("*.go")
+// At its timeout a provider without pause can only delete. So it gets no sandbox for work.
+func TestNoSandboxWhereTheProviderCannotPause(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.TurnLeaseTTL = 800 * time.Millisecond }, "a")
+	svc, hook := e.sweeper(e.store)
+	hook.noPause = true
+	st, err := svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, TurnID: "test-turn", SkipAgentBootstrap: true})
+	if err != nil {
+		t.Log("correctly refused unsafe creation", err)
+		return
+	}
+	if err = svc.Use(ctx, st.Row.ID); err != nil {
+		t.Fatal(err)
+	}
+	// No reconciler or further calls, as when the server goes down.
+	time.Sleep(1200 * time.Millisecond)
+	r := e.get(st.Row.ID)
+	if hook.State(r.ProviderRef) == "" {
+		t.Errorf("provider discarded disk after TTL, uses=%d permit=%q date=%v db=%s", r.UseCount, r.EndPermit, r.KeepUntil, r.State)
+	}
+}
+
+// lostReplyStore publishes a created sandbox, lets another server use it, and then loses the answer.
+type lostReplyStore struct {
+	*db.DB
+	other *env
+	used  db.CloudSandboxRow
+}
+
+func (s *lostReplyStore) TransitionCloudSandbox(ctx context.Context, id string, v int64, to protocol.CloudSandboxState, p db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
+	r, err := s.DB.TransitionCloudSandbox(ctx, id, v, to, p, ev)
+	if err != nil || to != protocol.CloudSandboxRunning || ev == nil || ev.Type != protocol.CloudEventCreated {
+		return r, err
+	}
+	st, err := s.other.ensure()
+	if err != nil || st.Row.ID != id {
+		s.other.t.Fatalf("second server ensure failed: %v", err)
+	}
+	s.used = s.other.use(st)
+	return db.CloudSandboxRow{}, errors.New("post-commit read unavailable")
+}
+
+// A create was stored, but its server never learned that. It must not clean up: somebody may use the sandbox already.
+func TestCreateWhoseAnswerIsLostKeepsTheDisk(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, longLived, "a")
+	store := &lostReplyStore{DB: e.store, other: e}
+	svc, d := e.sweeper(store)
+	_, err := svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, TurnID: "create", SkipAgentBootstrap: true})
+	if store.used.UseCount == 0 {
+		t.Fatalf("second service never used the disk: %v", err)
+	}
+	r := e.get(store.used.ID)
+	if d.State(r.ProviderRef) == "" {
+		t.Errorf("cleanup deleted the other service's disk, uses=%d permit=%q state=%s err=%v", r.UseCount, r.EndPermit, r.State, err)
+	}
+}
+
+// seenNow is a sandbox as a person sees it at this moment.
+func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
+	t.Helper()
+	r, err := store.GetCloudSandbox(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "end_permit.go" {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := strings.Count(string(src), "driver.Kill("); n > 0 {
-			t.Errorf("%s calls driver.Kill %d times: end the sandbox through end_permit.go", f, n)
-		}
-	}
+	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
 }

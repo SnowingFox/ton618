@@ -13,12 +13,12 @@ import (
 // The operator sees what is kept and has no thread that shows it (TON-362).
 func TestKeptOverview(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 	d.Inject("left1", map[string]string{"ton618.scope": e.svc.Scope()})
 	d.Inject("other1", map[string]string{"ton618.scope": "someone-else"})
 	d.FailNext("pause", errors.New("too many paused"))
 	e.idle(r.ID)
-	e.svc.Reconcile(ctx)
+	passes(e.svc, 2)
 	got, err := e.svc.KeptOverview(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -35,12 +35,28 @@ func TestKeptOverview(t *testing.T) {
 	if len(got.Leftovers) != 1 || got.Leftovers[0].ProviderRef != "left1" {
 		t.Fatalf("leftovers: %+v", got.Leftovers)
 	}
+	// Past its date without a result of the last save: it is in the list and in the number for the monitor.
+	before := e.svc.NeedsOperator(ctx)
+	e.sql(`UPDATE cloud_sandboxes SET pause_error = '' WHERE id = $1`, r.ID)
+	e.setDate(r.ID, "-1 minute")
+	if got, err = e.svc.KeptOverview(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var late int
+	for _, sb := range got.CantSave {
+		if sb.ID == r.ID {
+			late++
+		}
+	}
+	if after := e.svc.NeedsOperator(ctx); late != 1 || before < 2 || after != before {
+		t.Fatalf("past its date %d times in %+v; needs an operator: %d, then %d", late, got.CantSave, before, after)
+	}
 }
 
 // Deleting a project leaves its threads, so their sandboxes are paused and kept.
 func TestDeletedProjectKeepsItsSandboxes(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.OnTimeoutKill, fixedSaver{saved: sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef"}})
+	e, d, r := newUsedEnv(t, sandbox.IdleEnd, fixedSaver{saved: sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef"}})
 	e.sql(`UPDATE cloud_sandboxes SET project_id = 'p-gone' WHERE id = $1`, r.ID)
 	e.svc.KeepProjectSandboxes(ctx, "p-other")
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxRunning {
@@ -60,15 +76,15 @@ func TestLostWorkIsReported(t *testing.T) {
 		"never pushed": {lost: true}, "pushed": {pushed: true, lost: true}, "at its date": {atDate: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, d, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 			if tc.pushed {
-				e.svc.NotePush(ctx, r.ID, "ton/x", nil, false, nil)
+				e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", nil, false, nil)
 			}
 			if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 				t.Fatal(err)
 			}
 			if tc.atDate {
-				e.sql(`UPDATE cloud_sandboxes SET keep_until = NOW() + INTERVAL '1 minute', expires_at = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
+				e.setDate(r.ID, "1 minute")
 			}
 			d.Forget(r.ProviderRef)
 			e.svc.Reconcile(ctx)
@@ -83,8 +99,10 @@ func TestLostWorkIsReported(t *testing.T) {
 // A refusal at the end of a turn sets the date at once, so the thread can show it while the sandbox still runs.
 func TestRefusedPushAtTheEndOfATurnSetsTheDate(t *testing.T) {
 	ctx := context.Background()
-	e, _, r := newUsedEnv(t, sandbox.OnTimeoutPause, fixedSaver{})
-	refuse := func() { e.svc.NotePush(ctx, r.ID, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"})) }
+	e, _, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
+	refuse := func() {
+		e.svc.NotePush(ctx, r.ID, e.get(r.ID).UseCount, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"}))
+	}
 	refuse()
 	first := e.get(r.ID)
 	if first.KeepUntil == nil || time.Until(*first.KeepUntil) < 50*time.Minute {

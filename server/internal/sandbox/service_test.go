@@ -152,6 +152,7 @@ func newEnv(t *testing.T, mutate func(*sandbox.Config), services ...string) *env
 	if err := e.svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
+	e.svc.SetWorkSaver(fixedSaver{saved: sandbox.SavedWork{Branch: "ton/x"}})
 	// Only this test's services: disable any others (another test's leftovers).
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, Title: "cloud " + suffix, Harness: protocol.HarnessClaudeCode})
 	if err != nil {
@@ -221,7 +222,7 @@ func assertRequestIDs(t *testing.T, r db.CloudSandboxRow, evs []db.CloudEventRow
 }
 
 func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.OnTimeoutPause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.IdlePause }, "a")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
@@ -259,7 +260,7 @@ func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
 }
 
 func TestReclaimMissedHeartbeatProviderPausesOnItsOwn(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.OnTimeoutPause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.IdlePause }, "a")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +326,7 @@ func TestReclaimOrphansAndStuckRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(900 * time.Millisecond) // well past StuckAfter (DB and app clocks may differ slightly)
-	reconcileTwice(ctx, e.svc)
+	passes(e.svc, 3)                   // found twice, then paused
 	refs := map[string]bool{}
 	for _, r := range d.Refs() {
 		refs[r] = true
@@ -368,7 +369,7 @@ func TestFailoverToNextServiceWithAttemptEvents(t *testing.T) {
 		}
 	}
 	first, second = order[0], order[1]
-	e.drivers[first].FailNext("create", &sandbox.ProviderError{Op: "create sandbox", Status: 503, Message: "no capacity", ProviderRequestID: "prov-503", Kind: sandbox.ErrRetryable})
+	e.drivers[first].FailNext("create", &sandbox.ProviderError{Op: "create sandbox", Status: 429, Message: "slow down", ProviderRequestID: "prov-503", Kind: sandbox.ErrRetryable})
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatalf("Ensure must fail over: %v", err)
@@ -377,10 +378,15 @@ func TestFailoverToNextServiceWithAttemptEvents(t *testing.T) {
 		t.Fatalf("created on %s (attempts %d), want %s with 2 attempts", st.Row.ServiceID, st.Row.Attempts, second)
 	}
 	evs := e.events(st.Row.ID)
-	if !hasEvent(evs, protocol.CloudEventCreateAttemptFailed, func(ev db.CloudEventRow) bool {
-		return ev.ServiceID == first && ev.RequestID == st.Row.RequestID && ev.ProviderRequestID == "prov-503"
+	// The refused try has a row of its own, which has ended: it holds no place.
+	tries, _, err := e.store.ListCloudSandboxes(context.Background(), db.CloudSandboxFilter{ThreadID: e.thread.ID, States: []string{string(protocol.CloudSandboxFailed)}})
+	if err != nil || len(tries) != 1 || tries[0].ServiceID != first {
+		t.Fatalf("the refused try = %+v, %v", tries, err)
+	}
+	if !hasEvent(e.events(tries[0].ID), protocol.CloudEventCreateAttemptFailed, func(ev db.CloudEventRow) bool {
+		return ev.ServiceID == first && ev.RequestID == tries[0].RequestID && ev.ProviderRequestID == "prov-503"
 	}) {
-		t.Fatalf("create_attempt_failed with service + request id + provider request id: %+v", evs)
+		t.Fatalf("create_attempt_failed with service + request id + provider request id: %+v", e.events(tries[0].ID))
 	}
 	// The failure opened the first service's circuit (CircuitAfter = 1): the next create skips it.
 	e.svc.EndThread(context.Background(), e.thread.ID, protocol.CloudEndRequest)
@@ -467,7 +473,7 @@ func TestOutOfCreditsRefusesWithRequestID(t *testing.T) {
 }
 
 func TestResumeAfterPauseAndMetering(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.OnTimeoutPause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.IdlePause }, "a")
 	ctx := context.Background()
 	st, err := e.ensure()
 	if err != nil {
@@ -503,7 +509,7 @@ func TestResumeAfterPauseAndMetering(t *testing.T) {
 }
 
 func TestUnavailableServiceStartsFreshElsewhere(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.OnTimeoutPause }, "a", "b")
+	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.IdlePause }, "a", "b")
 	ctx := context.Background()
 	st, err := e.ensure()
 	if err != nil {
@@ -531,64 +537,18 @@ func TestUnavailableServiceStartsFreshElsewhere(t *testing.T) {
 	if st2.Row.ID == st.Row.ID || st2.Row.ServiceID == pinned {
 		t.Fatalf("want a new sandbox on another service: %+v", st2.Row)
 	}
-	if old := e.get(st.Row.ID); old.State != protocol.CloudSandboxKilled || old.EndReason != protocol.CloudEndMoved {
-		t.Fatalf("the old one ends as moved: %+v", old)
+	// Nobody used the old one, so it may go. It counts until its service has confirmed that.
+	if old := e.get(st.Row.ID); old.State != protocol.CloudSandboxKilling || old.EndReason != protocol.CloudEndMoved || !old.Spare {
+		t.Fatalf("the old one is ending as moved: %+v", old)
 	}
-}
-
-// The idle action "kill" ends only a sandbox that nobody used.
-func TestIdleActionKill(t *testing.T) {
-	for _, used := range []bool{false, true} {
-		e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.OnTimeoutKill }, "a")
-		st, err := e.ensure()
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := protocol.CloudSandboxKilled
-		if used {
-			e.use(st)
-			want = protocol.CloudSandboxPaused
-		}
-		e.idle(st.Row.ID)
-		e.svc.Reconcile(context.Background())
-		if r := e.get(st.Row.ID); r.State != want {
-			t.Fatalf("used %v: sandbox %s (%s), want %s", used, r.State, r.EndReason, want)
-		}
-	}
-}
-
-// The server dies: the provider pauses the sandbox at its timeout, whatever the idle action is.
-func TestMissedHeartbeatWithIdleActionKillPauses(t *testing.T) {
-	e := newEnv(t, nil, "a")
-	st, err := e.ensure()
-	if err != nil {
+	e.svc.HealthCheckAll(ctx)
+	e.sql(`UPDATE cloud_services SET circuit_open_until = NULL, health = 'healthy' WHERE id = $1`, pinned)
+	if err := e.svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = e.svc.Hold(context.Background(), st, "trn_1", "trn_1")
-	e.svc.Stop() // the server died: no more heartbeats
-	for _, d := range e.drivers {
-		d.Expire(st.Row.ProviderRef)
-	}
-	time.Sleep(100 * time.Millisecond)
-	for _, d := range e.drivers {
-		if got := d.State(st.Row.ProviderRef); got != sandbox.ProviderPaused {
-			t.Fatalf("the provider has it as %q, want paused", got)
-		}
-	}
-	svc2 := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Factories: map[sandbox.ProviderID]sandbox.DriverFactory{
-		sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
-			if d, ok := e.drivers[row.ID]; ok {
-				return d, nil
-			}
-			return nil, errors.New("not a test service")
-		}},
-		Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope()})
-	if err := svc2.LoadServices(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	svc2.Reconcile(context.Background())
-	if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxPaused {
-		t.Fatalf("after restart: %s (events %v)", r.State, eventTypes(e.events(st.Row.ID)))
+	e.svc.Reconcile(ctx)
+	if old := e.get(st.Row.ID); old.State != protocol.CloudSandboxKilled || e.drivers[pinned].State(old.ProviderRef) != "" {
+		t.Fatalf("after its service came back: %+v", old)
 	}
 }
 
@@ -912,7 +872,9 @@ func TestWakePreservesManualTimeExtension(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "wake-ext", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
@@ -1011,7 +973,9 @@ func TestTouchInteractiveRefreshesShortIdleAndRespectsMaxRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "touch", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
@@ -1096,7 +1060,9 @@ func TestServiceDesktopCapabilitiesConnRefreshAndEnvdPort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 
 	e2bSrv := e2btest.New(e2btest.Options{
 		APIKey:  "e2b_k",
@@ -1335,7 +1301,9 @@ func TestEnsureDesktopConnRefreshesMissingTrafficTokenAndInvalidateConn(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "conn", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)

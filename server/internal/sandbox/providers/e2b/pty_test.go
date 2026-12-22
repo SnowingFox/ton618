@@ -54,11 +54,10 @@ func TestE2BPTYStartInputResizeConnectExit(t *testing.T) {
 	ctx := context.Background()
 	meta := sandbox.CallMeta{RequestID: "req_pty1"}
 	conn, _, _, err := d.Create(ctx, meta, sandbox.CreateSpec{
-		Key:       "sbx_pty1",
-		Size:      sandbox.Size{VCPU: 2, MemoryMB: 2048},
-		Timeout:   time.Minute,
-		OnTimeout: sandbox.OnTimeoutKill,
-		Metadata:  map[string]string{"ton618.scope": "pty-test"},
+		Key:      "sbx_pty1",
+		Size:     sandbox.Size{VCPU: 2, MemoryMB: 2048},
+		Timeout:  time.Minute,
+		Metadata: map[string]string{"ton618.scope": "pty-test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -149,11 +148,10 @@ func TestE2BPTYSignalTerminates(t *testing.T) {
 	ctx := context.Background()
 	meta := sandbox.CallMeta{RequestID: "req_pty2"}
 	conn, _, _, err := d.Create(ctx, meta, sandbox.CreateSpec{
-		Key:       "sbx_pty2",
-		Size:      sandbox.Size{VCPU: 2, MemoryMB: 2048},
-		Timeout:   time.Minute,
-		OnTimeout: sandbox.OnTimeoutKill,
-		Metadata:  map[string]string{"ton618.scope": "pty-test"},
+		Key:      "sbx_pty2",
+		Size:     sandbox.Size{VCPU: 2, MemoryMB: 2048},
+		Timeout:  time.Minute,
+		Metadata: map[string]string{"ton618.scope": "pty-test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -302,11 +300,10 @@ func TestE2BPTYStartupTimeoutOnStallingStream(t *testing.T) {
 	defer liveSrv.Close()
 	liveDriver := newDriver(t, liveSrv, "auto")
 	liveConn, _, _, err := liveDriver.Create(context.Background(), sandbox.CallMeta{RequestID: "req_live"}, sandbox.CreateSpec{
-		Key:       "sbx_live_after_startup",
-		Size:      sandbox.Size{VCPU: 2, MemoryMB: 2048},
-		Timeout:   time.Minute,
-		OnTimeout: sandbox.OnTimeoutKill,
-		Metadata:  map[string]string{"ton618.scope": "pty-test"},
+		Key:      "sbx_live_after_startup",
+		Size:     sandbox.Size{VCPU: 2, MemoryMB: 2048},
+		Timeout:  time.Minute,
+		Metadata: map[string]string{"ton618.scope": "pty-test"},
 	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

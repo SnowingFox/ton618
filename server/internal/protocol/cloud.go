@@ -242,6 +242,7 @@ type CloudProviderInfo struct {
 	// Capability flags the UI reads (pause, snapshots, metrics, logs, pty, desktop, ports).
 	Pause          bool   `json:"pause"`
 	MemoryPause    bool   `json:"memoryPause"`
+	KeepsPaused    bool   `json:"keepsPaused"` // no timer of its own deletes a paused sandbox; else it gets none (TON-362)
 	Snapshots      bool   `json:"snapshots"`
 	MemorySnapshot bool   `json:"memorySnapshot"`
 	Metrics        bool   `json:"metrics"`
@@ -491,10 +492,14 @@ type CloudSandbox struct {
 	// a person says so or at KeepUntil. WorkLost: the provider lost it. SavedAt: the last push or copy of its
 	// work. PauseError: why it can't be paused now.
 	Used       bool   `json:"used,omitempty"`
+	UseCount   int64  `json:"useCount,omitempty"` // with ProviderRef: what a person decides about when they end it
+	Spare      bool   `json:"spare,omitempty"`    // no thread uses it any more, but its service still has it
 	KeepUntil  string `json:"keepUntil,omitempty"`
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
+	// Warned: its person has seen that work in it is not saved.
+	Warned bool `json:"warned,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`
@@ -552,25 +557,28 @@ type CloudSandboxPage struct {
 	Next      string         `json:"next,omitempty"`
 }
 
-// CloudKept is what a server operator should know about kept sandboxes (GET /api/admin/cloud/kept).
-type CloudKept struct {
-	// CantPause: running sandboxes whose last pause the provider refused. They run on until their date.
-	CantPause []CloudSandbox `json:"cantPause"`
-	// Leftovers: sandboxes that a service has and no live record owns. They may have work, so they are paused
-	// and the provider's own retention removes them.
-	Leftovers []CloudLeftover `json:"leftovers"`
-	// Problems: services that did not answer.
-	Problems []string `json:"problems,omitempty"`
+// CloudDiskUse is a disk as a person saw it: which one, and how often it was used by then. A request to delete it carries
+// that back, so it never deletes another disk or later work.
+type CloudDiskUse struct {
+	Ref string `json:"ref"`
+	Use int64  `json:"use"`
 }
 
-// CloudLeftover is one sandbox at a service without a live record here.
-type CloudLeftover struct {
-	ServiceID   string `json:"serviceId"`
-	ServiceName string `json:"serviceName"`
-	ProviderRef string `json:"providerRef"`
-	State       string `json:"state"`
-	StartedAt   string `json:"startedAt,omitempty"`
-	SandboxID   string `json:"sandboxId,omitempty"` // of the record it was made for, which has ended or is gone
+// CloudEndSeen is what a person saw when they chose to end a sandbox (POST /api/cloud/sandboxes/{id}/kill). NoSave: they were
+// told that its work is not saved first, because it does not run or because a save has failed.
+type CloudEndSeen struct {
+	CloudDiskUse
+	NoSave bool `json:"noSave,omitempty"`
+}
+
+// CloudKept is what a server operator should know about kept sandboxes (GET /api/admin/cloud/kept).
+type CloudKept struct {
+	// CantPause: running sandboxes whose last pause the provider refused.
+	CantPause []CloudSandbox `json:"cantPause"`
+	// CantSave: past their date, but their last save has no result yet. They are kept until it has one.
+	CantSave []CloudSandbox `json:"cantSave"`
+	// Leftovers: disks that no thread uses any more and that may have work. Only an operator ends them.
+	Leftovers []CloudSandbox `json:"leftovers"`
 }
 
 // CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type, plus deployment
@@ -743,7 +751,9 @@ const (
 	CloudErrLimitReached       = "limit_reached"
 	// CloudErrKeptLimitReached: too many sandboxes keep unsaved work. No kept one is deleted for a new one.
 	CloudErrKeptLimitReached = "kept_limit_reached"
-	CloudErrUnavailable      = "cloud_unavailable"
+	// CloudErrFull: the services have no place left for anybody. The person can do nothing about it.
+	CloudErrFull        = "cloud_full"
+	CloudErrUnavailable = "cloud_unavailable"
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
 	CloudErrHarnessMissing = "harness_missing"

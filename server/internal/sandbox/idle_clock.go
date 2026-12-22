@@ -120,6 +120,10 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 // paused/killed rows or clobbers an active turn lease (TON-272).
 // When preserveExtended is true, a longer valid deadline (such as a manual Extend) is kept.
 func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended bool) (db.CloudSandboxRow, error) {
+	return s.restartIdleClock(ctx, id, preserveExtended, false)
+}
+
+func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExtended, inUse bool) (db.CloudSandboxRow, error) {
 	unlockOp := s.lockSandboxOp(id)
 	defer unlockOp()
 
@@ -132,9 +136,13 @@ func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended 
 			return r, nil
 		}
 		now := s.now()
+		var used *time.Time // the date counts from the end of a use
+		if inUse && r.UseCount > 0 {
+			used = &now
+		}
 		if r.BusyHolder != "" || s.Busy(r.ID) {
 			// Active turn lease owns ExpiresAt and provider TTL; only record activity via CAS.
-			out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
+			out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{LastActiveAt: &now, LastUsedAt: used}, nil)
 			if errors.Is(terr, db.ErrCloudStateConflict) {
 				continue
 			}
@@ -157,7 +165,7 @@ func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended 
 		exp := now.Add(d)
 		if preserveExtended && r.ExpiresAt != nil && r.ExpiresAt.After(exp) && (maxDeadline.IsZero() || !r.ExpiresAt.After(maxDeadline)) {
 			// Respect a longer user-extended deadline (e.g. +1h); only bump LastActiveAt via CAS.
-			out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{LastActiveAt: &now}, nil)
+			out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{LastActiveAt: &now, LastUsedAt: used}, nil)
 			if errors.Is(terr, db.ErrCloudStateConflict) {
 				continue
 			}
@@ -172,7 +180,7 @@ func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended 
 			_, _ = e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, providerTTL)
 			cancel()
 		}
-		out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now}, nil)
+		out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now, LastUsedAt: used}, nil)
 		if errors.Is(terr, db.ErrCloudStateConflict) {
 			continue
 		}
@@ -191,7 +199,7 @@ func (s *Service) setIdleClock(ctx context.Context, id string, preserveExtended 
 // TouchInteractive refreshes a running sandbox's idle timer while an interactive session
 // (Shell or Desktop) is active, bounded by MaxRun.
 func (s *Service) TouchInteractive(ctx context.Context, id string) error {
-	_, err := s.setIdleClock(ctx, id, true)
+	_, err := s.restartIdleClock(ctx, id, true, true)
 	return err
 }
 
@@ -214,7 +222,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 		}
 	}
 	if r.State == protocol.CloudSandboxRunning {
-		if r, err = s.markUsed(ctx, r); err != nil {
+		if r, err = s.countUse(ctx, r, ""); err != nil {
 			return r, err
 		}
 		return s.setIdleClock(ctx, r.ID, true)
@@ -233,7 +241,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 	if err != nil {
 		return r, err
 	}
-	if r, err = s.markUsed(ctx, st.Row); err != nil {
+	if r, err = s.countUse(ctx, st.Row, ""); err != nil {
 		return r, err
 	}
 	return s.setIdleClock(ctx, st.Row.ID, !st.Resumed)

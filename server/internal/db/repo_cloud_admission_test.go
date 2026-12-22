@@ -110,7 +110,6 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 			admittedA.Load(), admittedB.Load(), refusedWS.Load())
 	}
 
-	// 2) ClaimNextCloudService on svcA's row while svcB is at MaxRunning=1 must NOT exceed svcB's cap.
 	var rowA db.CloudSandboxRow
 	for _, id := range admittedIDs {
 		r, err := store.GetCloudSandbox(ctx, id)
@@ -121,11 +120,8 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 			rowA = r
 		}
 	}
-	if _, claimed, err := store.ClaimNextCloudService(ctx, rowA.ID, rowA.StateVersion, 0, []db.CloudServiceAdmission{cands[1]}); err != nil || claimed {
-		t.Fatalf("ClaimNextCloudService onto full svcB: claimed=%v err=%v, want false, nil", claimed, err)
-	}
 
-	// 3) Pause both sandboxes on svcA (move rowB to svcA then pause both), then concurrently resume
+	// 2) Pause both sandboxes on svcA (move rowB to svcA then pause both), then concurrently resume
 	//    both under service MaxRunning=1 (workspace MaxRunning=5): only 1 may transition to resuming.
 	var rowB db.CloudSandboxRow
 	for _, id := range admittedIDs {

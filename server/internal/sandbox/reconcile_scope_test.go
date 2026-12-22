@@ -64,6 +64,17 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 			}
 			killedMu.Unlock()
 			_ = json.NewEncoder(w).Encode(live)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/sandboxes/"):
+			id := strings.TrimPrefix(r.URL.Path, "/sandboxes/")
+			killedMu.Lock()
+			state := map[bool]string{false: "running", true: "paused"}[paused[id]]
+			gone := killed[id]
+			killedMu.Unlock()
+			if gone {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sandboxID": id, "state": state, "startedAt": startedAt})
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/sandboxes/"):
 			id := strings.TrimPrefix(r.URL.Path, "/sandboxes/")
 			killedMu.Lock()
@@ -121,12 +132,11 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// Two passes (at t+30s < StuckAfter): only real_orphan_sbx is touched. No row knows it, so it may have
-	// somebody's work: it is paused, not deleted.
+	// At t+30s (< StuckAfter) only real_orphan_sbx is touched. No row knows it, so it may have somebody's work: two
+	// passes find it and give it a row, the next one pauses it. It is not deleted.
 	// Unrelated sandboxes and the fresh ton618.kind=test sandbox MUST survive.
 	advance(30 * time.Second)
-	svc.Reconcile(ctx)
-	svc.Reconcile(ctx)
+	passes(svc, 3)
 
 	killedMu.Lock()
 	if killed["real_orphan_sbx"] || len(paused) != 1 || !paused["real_orphan_sbx"] {
@@ -141,10 +151,9 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 	}
 	killedMu.Unlock()
 
-	// Two more (at t+3m > StuckAfter): stale test_probe_sbx IS reaped, while unrelated sandboxes STILL survive.
+	// At t+3m30s (> StuckAfter) stale test_probe_sbx IS reaped, through a row and a permit of its own, while unrelated sandboxes STILL survive.
 	advance(3 * time.Minute)
-	svc.Reconcile(ctx)
-	svc.Reconcile(ctx)
+	passes(svc, 3)
 
 	killedMu.Lock()
 	defer killedMu.Unlock()

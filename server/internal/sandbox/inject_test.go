@@ -305,7 +305,7 @@ func TestConfigDefaultsFollowE2B(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.IdleAction != sandbox.OnTimeoutKill || c.IdleAfter != 5*time.Minute || c.TurnLeaseTTL != 5*time.Minute {
+	if c.IdleAction != sandbox.IdleEnd || c.IdleAfter != 5*time.Minute || c.TurnLeaseTTL != 5*time.Minute {
 		t.Fatalf("E2B defaults: %+v", c)
 	}
 	if c.SnapshotExpireAfter != 7*24*time.Hour || c.DefaultSize != "large" {
@@ -314,7 +314,7 @@ func TestConfigDefaultsFollowE2B(t *testing.T) {
 	c2, err := sandbox.LoadConfig(func(k string) string {
 		return map[string]string{"TON618_CLOUD_IDLE_ACTION": "pause", "TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER": "2s", "E2B_API_KEY": "k"}[k]
 	})
-	if err != nil || c2.IdleAction != sandbox.OnTimeoutPause || c2.SnapshotExpireAfter != 2*time.Second || c2.Provider != "e2b" {
+	if err != nil || c2.IdleAction != sandbox.IdlePause || c2.SnapshotExpireAfter != 2*time.Second || c2.Provider != "e2b" {
 		t.Fatalf("env overrides: %+v %v", c2, err)
 	}
 	if _, err := sandbox.LoadConfig(func(k string) string { return map[string]string{"TON618_CLOUD_DEFAULT_SIZE": "huge"}[k] }); err == nil {

@@ -559,7 +559,7 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 				status = http.StatusPaymentRequired
 			case protocol.CloudErrLimitReached, protocol.CloudErrKeptLimitReached:
 				status = http.StatusTooManyRequests
-			case protocol.CloudErrUnavailable:
+			case protocol.CloudErrUnavailable, protocol.CloudErrFull:
 				status = http.StatusServiceUnavailable
 			}
 		} else if errors.Is(err, db.ErrConflict) {

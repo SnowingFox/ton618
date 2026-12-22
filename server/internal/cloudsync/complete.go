@@ -27,11 +27,28 @@ func (p BranchPush) Complete(ctx context.Context, root string) (ok bool, why str
 		return false, err.Error()
 	}
 	for _, name := range ignored {
+		if installed(name) {
+			continue
+		}
+		if strings.HasSuffix(name, "/") { // git doesn't look into a repository inside this one
+			return false, "there is another repository in " + name
+		}
 		if IsSecretPath(name) {
 			return false, "a secret file is only here: " + name
 		}
 	}
 	return true, ""
+}
+
+// installed reports whether a package manager put the file there. Test keys and the like are in many packages, and
+// nobody keeps work in one.
+func installed(name string) bool {
+	for _, part := range strings.Split(name, "/") {
+		if part == "node_modules" || part == "site-packages" {
+			return true
+		}
+	}
+	return false
 }
 
 // completeScript prints what stands against a complete push, or "complete" and the ignored files. A git
@@ -48,7 +65,7 @@ while IFS= read -r tree; do
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
   done
-  git -C "$tree" ls-files -z --others --ignored --exclude-standard --directory >> "$tmp/ignored"
+  git -C "$tree" ls-files -z --others --ignored --exclude-standard >> "$tmp/ignored"
   if [ -n "$(git -C "$tree" ls-files --stage | grep '^160000' || :)" ]; then no "there are submodules"; fi
 done < "$tmp/trees"
 if git rev-parse -q --verify refs/stash > /dev/null; then no "there is a stash"; fi

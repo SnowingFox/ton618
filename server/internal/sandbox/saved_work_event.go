@@ -42,7 +42,7 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 
 // SecretsInCommits is why a branch was not pushed: its unpublished commits contain secret files.
 func SecretsInCommits(files []string) error {
-	return fmt.Errorf("%w: commits on this branch contain %s", ErrNotPushed, FileNames(files))
+	return inTheWork{fmt.Errorf("%w: commits on this branch contain %s", ErrNotPushed, FileNames(files))}
 }
 
 // FileNames lists a few file names on one line: ".env, config/id_rsa and 3 more". A name with
@@ -62,3 +62,11 @@ func FileNames(files []string) string {
 	}
 	return list
 }
+
+// inTheWork adds ErrInTheWork to an error without changing its text.
+type inTheWork struct{ error }
+
+func (e inTheWork) Unwrap() []error { return []error{e.error, ErrInTheWork} }
+
+// RefusedForTheWork marks a refusal whose reason lies in the work itself.
+func RefusedForTheWork(err error) error { return inTheWork{err} }

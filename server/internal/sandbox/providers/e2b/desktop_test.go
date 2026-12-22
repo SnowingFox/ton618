@@ -244,12 +244,11 @@ func TestLiveDesktop(t *testing.T) {
 
 	reqID := sandbox.NewRequestID()
 	conn, info, _, err := drv.Create(ctx, sandbox.CallMeta{RequestID: reqID}, sandbox.CreateSpec{
-		Key:       "livedesk-" + reqID,
-		Template:  tpl,
-		Size:      sandbox.Size{ID: "large", VCPU: 2, MemoryMB: 2048},
-		Timeout:   3 * time.Minute,
-		OnTimeout: sandbox.OnTimeoutKill,
-		Metadata:  map[string]string{"ton618.scope": "ton-225-live"},
+		Key:      "livedesk-" + reqID,
+		Template: tpl,
+		Size:     sandbox.Size{ID: "large", VCPU: 2, MemoryMB: 2048},
+		Timeout:  3 * time.Minute,
+		Metadata: map[string]string{"ton618.scope": "ton-225-live"},
 	})
 	if err != nil {
 		t.Fatalf("create sandbox: %v", err)
@@ -257,7 +256,7 @@ func TestLiveDesktop(t *testing.T) {
 	t.Cleanup(func() {
 		kctx, kcancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer kcancel()
-		_, _ = drv.Kill(kctx, sandbox.CallMeta{RequestID: reqID}, conn.Ref)
+		_, _ = drv.Kill(kctx, sandbox.CallMeta{RequestID: reqID}, permitOn(conn.Ref))
 	})
 	t.Logf("created ref=%s template=%s hasEnvdToken=%v hasTrafficToken=%v",
 		conn.Ref, info.Template, conn.AccessToken != "", conn.TrafficAccessToken != "")

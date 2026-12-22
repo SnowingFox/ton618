@@ -37,7 +37,7 @@ func pushRefusal(res cloudsync.PushResult, err error) error {
 	}
 	text := err.Error()
 	if m := workflowRefusalRe.FindStringSubmatch(text); m != nil {
-		return fmt.Errorf("%w: GitHub refused it because it changes %s. ton618 doesn't ask for permission to change workflow files, so push that file yourself", sandbox.ErrNotPushed, m[1])
+		return sandbox.RefusedForTheWork(fmt.Errorf("%w: GitHub refused it because it changes %s. ton618 doesn't ask for permission to change workflow files, so push that file yourself", sandbox.ErrNotPushed, m[1]))
 	}
 	if m := noCredentialRe.FindStringSubmatch(text); m != nil {
 		return fmt.Errorf("%w: %s", sandbox.ErrNotPushed, strings.TrimSpace(m[1]))
