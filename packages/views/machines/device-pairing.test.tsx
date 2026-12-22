@@ -79,13 +79,13 @@ function render(
 describe("a computer added again (TON-367)", () => {
   const again = (reason: "old_daemon" | "no_proof"): PairedDevice => ({
     ...MAC,
-    addedAgain: { nodeId: "device-old", name: "Studio Mac", reason },
+    addedAgain: { nodeId: "device-old", name: "Studio Mac", reason, ...(reason === "old_daemon" ? { updateTo: "v0.2.8" } : {}) },
   });
   test("an old daemon is asked to update, and the projects have a way back", () => {
     const html = render(<PairingConnected device={again("old_daemon")} />, FACTS);
     expect(html).toContain('data-slot="device-added-again"');
     expect(html).toContain("too old");
-    expect(html).toContain("Update it");
+    expect(html).toContain("Update it to v0.2.8 or newer");
     expect(html).toContain("Add a machine");
   });
   test("no proof: no update advice; a normal pairing shows nothing", () => {

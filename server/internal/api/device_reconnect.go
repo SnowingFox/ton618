@@ -9,6 +9,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
@@ -135,11 +136,17 @@ type deviceAddedAgain struct {
 	NodeID string `json:"nodeId"`
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// UpdateTo is the daemon version to update to, while the device still runs an older one. It
+	// is advice only: what a daemon can do is what it announces, never its version.
+	UpdateTo string `json:"updateTo,omitempty"`
 }
+
+// deviceProofSince is the first release whose daemon can prove an earlier pairing.
+const deviceProofSince = "v0.2.8"
 
 // addedAgain returns that hint for device n, only to its owner. rows are the workspace's devices.
 func (s *Server) addedAgain(caller auth.Principal, n db.PairedDeviceRow, rows []db.PairedDeviceRow) *deviceAddedAgain {
-	if n.PairedDaemonVersion == nil || n.Kind != "device" || n.RevokedAt != nil || n.Hostname == "" || caller.UserID == "" || n.OwnerUserID != caller.UserID {
+	if n.PairedWithProof == nil || n.Kind != "device" || n.RevokedAt != nil || n.Hostname == "" || caller.UserID == "" || n.OwnerUserID != caller.UserID {
 		return nil
 	}
 	var before *db.PairedDeviceRow
@@ -160,17 +167,20 @@ func (s *Server) addedAgain(caller auth.Principal, n db.PairedDeviceRow, rows []
 	if before == nil {
 		return nil
 	}
-	reason := addedAgainNoProof
-	if *n.PairedDaemonVersion == "" {
-		reason = addedAgainOldDaemon
+	again := &deviceAddedAgain{NodeID: before.NodeID, Name: before.Name, Reason: addedAgainNoProof}
+	if !*n.PairedWithProof {
+		again.Reason = addedAgainOldDaemon
+		if !selfupdate.Same(n.Version, deviceProofSince) && !selfupdate.IsNewer(n.Version, deviceProofSince) {
+			again.UpdateTo = deviceProofSince
+		}
 	}
-	return &deviceAddedAgain{NodeID: before.NodeID, Name: before.Name, Reason: reason}
+	return again
 }
 
 // deviceWithHistory is deviceForCaller plus the addedAgain hint, for one device.
 func (s *Server) deviceWithHistory(ctx context.Context, caller auth.Principal, n db.PairedDeviceRow) pairedDevice {
 	out := s.deviceForCaller(caller, n)
-	if n.PairedDaemonVersion != nil {
+	if n.PairedWithProof != nil {
 		if rows, err := s.db.ListPairedDevices(ctx, n.WorkspaceID, false); err == nil {
 			out.AddedAgain = s.addedAgain(caller, n, rows)
 		}

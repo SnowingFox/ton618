@@ -23,7 +23,7 @@ type pairServer struct {
 	name     string
 	issued   []string
 	previous []string // the tokens the last pair/start presented
-	version  string
+	proof    bool
 	redirect string
 	raw      string
 	old      bool // a server from before this change
@@ -40,10 +40,10 @@ func newPairServer(t *testing.T, name string) *pairServer {
 			p.raw = string(body)
 			var in struct {
 				PreviousTokens []string `json:"previousTokens"`
-				DaemonVersion  string   `json:"daemonVersion"`
+				DeviceProof    bool     `json:"deviceProof"`
 			}
 			_ = json.Unmarshal(body, &in)
-			p.previous, p.version = in.PreviousTokens, in.DaemonVersion
+			p.previous, p.proof = in.PreviousTokens, in.DeviceProof
 			if p.redirect != "" {
 				http.Redirect(w, r, p.redirect+r.URL.Path, http.StatusPermanentRedirect)
 				return
@@ -92,8 +92,8 @@ func TestSwitchingServersAndBackKeepsTheDevice(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "daemon.json")
 	a, b := newPairServer(t, "a"), newPairServer(t, "b")
 	first, _ := pairNoRun(t, cfg, a)
-	if len(a.previous) != 0 || a.version != version {
-		t.Fatalf("first pairing sent %v, version %q", a.previous, a.version)
+	if len(a.previous) != 0 || !a.proof {
+		t.Fatalf("first pairing sent %v, deviceProof %v", a.previous, a.proof)
 	}
 	pairNoRun(t, cfg, b)
 	if len(b.previous) != 0 || strings.Contains(b.raw, "ton_nt_a") {

@@ -52,7 +52,8 @@ type pairStartRequest struct {
 	// PreviousTokens are this computer's earlier tokens from this same server: its proof that it
 	// is the same computer (TON-367).
 	PreviousTokens []string `json:"previousTokens,omitempty"`
-	DaemonVersion  string   `json:"daemonVersion,omitempty"`
+	// DeviceProof announces that this daemon can send them, also when it has none.
+	DeviceProof bool `json:"deviceProof,omitempty"`
 }
 
 type pairStartResponse struct {
@@ -249,7 +250,7 @@ func runPairTo(args []string, out io.Writer) int {
 		SetupKey: strings.TrimSpace(*key),
 
 		PreviousTokens: previous,
-		DaemonVersion:  version,
+		DeviceProof:    true,
 	})
 	if err != nil {
 		return fatalf("pair: %v", err)

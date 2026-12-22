@@ -245,8 +245,11 @@ export interface PairedDevice {
   version?: string;
   /** Self-update state and the latest version (TON-198). Absent for SSH hosts. */
   update?: PairedDeviceUpdate;
-  /** This computer had an earlier entry it couldn't keep when it paired again (TON-367). Owner only. */
-  addedAgain?: { nodeId: string; name: string; reason: "old_daemon" | "no_proof" };
+  /**
+   * This computer had an earlier entry it couldn't keep when it paired again (TON-367). Owner only.
+   * `updateTo`: the daemon version to update to, while it still runs an older one.
+   */
+  addedAgain?: { nodeId: string; name: string; reason: "old_daemon" | "no_proof"; updateTo?: string };
 }
 
 /**

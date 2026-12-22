@@ -158,8 +158,8 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		// PreviousTokens are node tokens of the computer's earlier pairings with this server: its
 		// proof that it is the same computer (TON-367). Never logged or answered.
 		PreviousTokens []string `json:"previousTokens"`
-		// DaemonVersion is absent from daemons too old to send that proof.
-		DaemonVersion string `json:"daemonVersion"`
+		// DeviceProof is announced by daemons that can send that proof, whatever their version.
+		DeviceProof bool `json:"deviceProof"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "invalid request body")
@@ -288,7 +288,6 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to create pairing")
 		return
 	}
-	daemonVersion := clip(in.DaemonVersion, 64)
 	var created db.DevicePairing
 	for attempt := 0; ; attempt++ {
 		code, err := newPairingCode()
@@ -311,7 +310,7 @@ func (s *Server) handlePairStart(w http.ResponseWriter, r *http.Request) {
 			Kind:           kind,
 			ExpiresAt:      now.Add(pairingTTL),
 			ProofTokenIDs:  proof,
-			DaemonVersion:  &daemonVersion,
+			DeviceProof:    &in.DeviceProof,
 		})
 		if errors.Is(err, db.ErrPairingCodeTaken) && attempt < 5 {
 			continue

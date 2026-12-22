@@ -8,7 +8,7 @@ export function addedAgainText(device: Pick<PairedDevice, "addedAgain">): string
   if (!again) return null;
   const projects = "To use its projects here, open Projects and choose Add a machine.";
   return again.reason === "old_daemon"
-    ? `Added as a new device: its ton618-daemon is too old to keep the earlier entry. Update it so this doesn't happen again. ${projects}`
+    ? `Added as a new device: its ton618-daemon was too old to keep the earlier entry. ${again.updateTo ? `Update it to ${again.updateTo} or newer so this doesn't happen again. ` : ""}${projects}`
     : `Added as a new device: it couldn't prove it is the earlier entry. ${projects}`;
 }
 

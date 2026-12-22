@@ -77,7 +77,7 @@ func (s *Server) approvePairingForNode(ctx context.Context, caller auth.Principa
 		MemberUserIDs: ids,
 		OwnerUserID:   caller.UserID,
 
-		PairedDaemonVersion: p.DaemonVersion,
+		PairedWithProof: p.DeviceProof,
 	}, setupKeyID)
 	if err != nil {
 		_ = s.auth.RevokeNodeTokens(context.WithoutCancel(ctx), nodeID)

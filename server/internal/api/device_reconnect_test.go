@@ -21,7 +21,8 @@ type repairInput struct {
 	access   string // "" = personal
 	name     string
 	host     string
-	version  string // "" = a daemon from before this change
+	proof    bool   // the daemon announces that it can prove an earlier pairing
+	version  string // what the daemon calls itself; never decides anything
 	previous []string
 	byCode   bool // approve by typing the code instead of a setup key
 }
@@ -44,7 +45,13 @@ func (f *jwtDeviceFixture) startPairing(t *testing.T, in repairInput) (startResp
 	if in.host == "" {
 		in.host = "rv121-mac"
 	}
-	body := map[string]any{"hostname": in.host, "os": "darwin", "arch": "arm64", "name": in.host, "previousTokens": in.previous, "daemonVersion": in.version}
+	body := map[string]any{"hostname": in.host, "os": "darwin", "arch": "arm64", "name": in.host, "previousTokens": in.previous}
+	if in.proof {
+		body["deviceProof"] = true
+	}
+	if in.version != "" {
+		body["daemonVersion"] = in.version
+	}
 	keyID := ""
 	if !in.byCode {
 		key := decodeBody[setupKeyRespWithID](t, f.do(t, in.as, "", http.MethodPost, "/api/devices/setup-keys", map[string]any{"access": in.access}))
@@ -104,14 +111,12 @@ func (f *jwtDeviceFixture) tokenRevoked(t *testing.T, token string) bool {
 	return row.RevokedAt != nil
 }
 
-const newDaemon = "v0.2.7"
-
 func TestPairingAgainKeepsTheDeviceAndItsProjects(t *testing.T) {
 	for name, byCode := range map[string]bool{"setup key": false, "typed code": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newJWTDeviceFixture(t)
 			ctx := context.Background()
-			first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon, byCode: byCode})
+			first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true, byCode: byCode})
 			if first.Reconnected {
 				t.Fatal("a first pairing is not a reconnect")
 			}
@@ -135,7 +140,7 @@ func TestPairingAgainKeepsTheDeviceAndItsProjects(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			again := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{first.Token}, byCode: byCode})
+			again := f.pairAgain(t, repairInput{as: f.victimTok, proof: true, previous: []string{first.Token}, byCode: byCode})
 			if again.NodeID != first.NodeID || !again.Reconnected || again.Token == first.Token {
 				t.Fatalf("paired again as %+v, want device %s with a new token", again, first.NodeID)
 			}
@@ -175,10 +180,10 @@ func TestPairingAgainKeepsTheDeviceAndItsProjects(t *testing.T) {
 func TestPairingAgainWithoutProofIsANewDevice(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	pair := func(as string) repairResult { return f.pairAgain(t, repairInput{as: as, version: newDaemon}) }
+	pair := func(as string) repairResult { return f.pairAgain(t, repairInput{as: as, proof: true}) }
 
 	ofMallory := func(token string) repairInput {
-		return repairInput{as: f.malloryTok, version: newDaemon, previous: []string{token}}
+		return repairInput{as: f.malloryTok, proof: true, previous: []string{token}}
 	}
 	expired := pair(f.victimTok)
 	if _, err := f.store.Pool().Exec(ctx, `UPDATE node_tokens SET expires_at = NOW() - INTERVAL '1 minute' WHERE secret_hash = $1`, auth.HashSecret(expired.Token)); err != nil {
@@ -199,7 +204,7 @@ func TestPairingAgainWithoutProofIsANewDevice(t *testing.T) {
 	otherWS := pair(f.victimTok)
 	sameHost := pair(f.victimTok)
 	// mate is a member of mallory's workspace: same workspace, other owner.
-	ofMate := f.pairAgain(t, repairInput{as: f.mateTok, version: newDaemon})
+	ofMate := f.pairAgain(t, repairInput{as: f.mateTok, proof: true})
 	machineTok, err := f.authSvc.IssueNodeToken(ctx, f.wsVictim.ID, sameHost.NodeID, "machine", "m1", 1, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -209,15 +214,16 @@ func TestPairingAgainWithoutProofIsANewDevice(t *testing.T) {
 		old repairResult
 		in  repairInput
 	}{
-		"same host name, no token":       {sameHost, repairInput{as: f.victimTok, version: newDaemon}},
-		"unknown token":                  {sameHost, repairInput{as: f.victimTok, version: newDaemon, previous: []string{auth.NodeTokenPrefix + "guess"}}},
-		"device id as the token":         {sameHost, repairInput{as: f.victimTok, version: newDaemon, previous: []string{sameHost.NodeID}}},
-		"a machine's token":              {sameHost, repairInput{as: f.victimTok, version: newDaemon, previous: []string{machineTok}}},
+		"same host name, no token":       {sameHost, repairInput{as: f.victimTok, proof: true}},
+		"unknown token":                  {sameHost, repairInput{as: f.victimTok, proof: true, previous: []string{auth.NodeTokenPrefix + "guess"}}},
+		"device id as the token":         {sameHost, repairInput{as: f.victimTok, proof: true, previous: []string{sameHost.NodeID}}},
+		"a machine's token":              {sameHost, repairInput{as: f.victimTok, proof: true, previous: []string{machineTok}}},
 		"old daemon":                     {sameHost, repairInput{as: f.victimTok}},
-		"revoked token":                  {tokenRevoked, repairInput{as: f.victimTok, version: newDaemon, previous: []string{tokenRevoked.Token}}},
-		"expired token":                  {expired, repairInput{as: f.victimTok, version: newDaemon, previous: []string{expired.Token}}},
-		"removed device":                 {removed, repairInput{as: f.victimTok, version: newDaemon, previous: []string{removed.Token}}},
-		"removed device, token row left": {removedRowOnly, repairInput{as: f.victimTok, version: newDaemon, previous: []string{removedRowOnly.Token}}},
+		"old daemon named v0.2.7":        {sameHost, repairInput{as: f.victimTok, version: "v0.2.7"}},
+		"revoked token":                  {tokenRevoked, repairInput{as: f.victimTok, proof: true, previous: []string{tokenRevoked.Token}}},
+		"expired token":                  {expired, repairInput{as: f.victimTok, proof: true, previous: []string{expired.Token}}},
+		"removed device":                 {removed, repairInput{as: f.victimTok, proof: true, previous: []string{removed.Token}}},
+		"removed device, token row left": {removedRowOnly, repairInput{as: f.victimTok, proof: true, previous: []string{removedRowOnly.Token}}},
 		"other owner, other workspace":   {otherWS, ofMallory(otherWS.Token)},
 		"other owner, same workspace":    {ofMate, ofMallory(ofMate.Token)},
 	} {
@@ -244,7 +250,7 @@ func TestPairingAgainWithoutProofIsANewDevice(t *testing.T) {
 func TestPairingAgainInAnotherWorkspaceIsANewDevice(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
+	first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
 	if err := f.store.AddWorkspaceMember(ctx, f.wsMallory.ID, f.victim.ID, "admin"); err != nil {
 		t.Fatal(err)
 	}
@@ -252,12 +258,12 @@ func TestPairingAgainInAnotherWorkspaceIsANewDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := f.pairAgain(t, repairInput{as: elsewhere, version: newDaemon, previous: []string{first.Token}})
+	second := f.pairAgain(t, repairInput{as: elsewhere, proof: true, previous: []string{first.Token}})
 	if second.NodeID == first.NodeID || second.Reconnected {
 		t.Fatal("a device moved to another workspace")
 	}
 	// Both tokens on file: each workspace gets its own device back, whatever the order.
-	back := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{second.Token, first.Token}})
+	back := f.pairAgain(t, repairInput{as: f.victimTok, proof: true, previous: []string{second.Token, first.Token}})
 	if back.NodeID != first.NodeID {
 		t.Fatalf("back in the first workspace as %s, want %s", back.NodeID, first.NodeID)
 	}
@@ -266,8 +272,8 @@ func TestPairingAgainInAnotherWorkspaceIsANewDevice(t *testing.T) {
 // A device removed between the pairing's start and its approval does not come back.
 func TestDeviceRemovedWhileItsPairingWaitsIsNotRestored(t *testing.T) {
 	f := newJWTDeviceFixture(t)
-	first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
-	started, _ := f.startPairing(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{first.Token}, byCode: true})
+	first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
+	started, _ := f.startPairing(t, repairInput{as: f.victimTok, proof: true, previous: []string{first.Token}, byCode: true})
 	if rec := f.do(t, f.victimTok, "", http.MethodDelete, "/api/devices/"+first.NodeID, nil); rec.Code != http.StatusOK {
 		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
 	}
@@ -284,8 +290,8 @@ func TestDeviceRemovedWhileItsPairingWaitsIsNotRestored(t *testing.T) {
 func TestApprovalRechecksTheProofInItsTransaction(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
-	started, _ := f.startPairing(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{first.Token}, byCode: true})
+	first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
+	started, _ := f.startPairing(t, repairInput{as: f.victimTok, proof: true, previous: []string{first.Token}, byCode: true})
 	dev, err := f.store.GetPairedDevice(ctx, first.NodeID)
 	if err != nil {
 		t.Fatal(err)
@@ -308,9 +314,9 @@ func TestApprovalRechecksTheProofInItsTransaction(t *testing.T) {
 // leave the computer able to prove itself.
 func TestPairingAgainSurvivesALostReplyAndARestart(t *testing.T) {
 	f := newJWTDeviceFixture(t)
-	first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
-	f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{first.Token}}) // its reply is lost
-	started, _ := f.startPairing(t, repairInput{as: f.victimTok, version: newDaemon, previous: []string{first.Token}})
+	first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
+	f.pairAgain(t, repairInput{as: f.victimTok, proof: true, previous: []string{first.Token}}) // its reply is lost
+	started, _ := f.startPairing(t, repairInput{as: f.victimTok, proof: true, previous: []string{first.Token}})
 	f.srv.pairing = newPairingState() // the server restarts: the minted token is gone
 	got := f.claimPairing(t, started, "")
 	if got.NodeID != first.NodeID || !got.Reconnected {
@@ -329,18 +335,18 @@ func TestPairingAgainSurvivesALostReplyAndARestart(t *testing.T) {
 func TestPairingAgainKeepsSharingRules(t *testing.T) {
 	f := newJWTDeviceFixture(t)
 	ctx := context.Background()
-	shared := f.pairAgain(t, repairInput{as: f.malloryTok, access: "shared", version: newDaemon})
-	personal := f.pairAgain(t, repairInput{as: f.malloryTok, version: newDaemon, previous: []string{shared.Token}})
+	shared := f.pairAgain(t, repairInput{as: f.malloryTok, access: "shared", proof: true})
+	personal := f.pairAgain(t, repairInput{as: f.malloryTok, proof: true, previous: []string{shared.Token}})
 	if dev, _ := f.store.GetPairedDevice(ctx, shared.NodeID); personal.NodeID != shared.NodeID || dev.Access != "personal" {
 		t.Fatalf("an admin's device = %+v, want the same one, personal now", dev)
 	}
 
-	mine := f.pairAgain(t, repairInput{as: f.mateTok, version: newDaemon})
+	mine := f.pairAgain(t, repairInput{as: f.mateTok, proof: true})
 	if _, err := f.store.UpdatePairedDevice(ctx, mine.NodeID, "", "shared"); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := f.store.GetPairedDevice(ctx, mine.NodeID)
-	got := f.pairAgain(t, repairInput{as: f.mateTok, version: newDaemon, previous: []string{mine.Token}})
+	got := f.pairAgain(t, repairInput{as: f.mateTok, proof: true, previous: []string{mine.Token}})
 	after, _ := f.store.GetPairedDevice(ctx, mine.NodeID)
 	if got.NodeID != mine.NodeID || got.Access != "shared" || after.Access != "shared" || after.SharingVersion != before.SharingVersion {
 		t.Fatalf("a member's shared device: %+v, %+v; want the same device, still shared", got, after)
@@ -351,7 +357,7 @@ func TestPairingAgainKeepsSharingRules(t *testing.T) {
 // is removed. An old daemon can't send the proof at all.
 func TestDeviceAddedAgainIsMarked(t *testing.T) {
 	f := newJWTDeviceFixture(t)
-	first := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
+	first := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
 	device := func(id string) pairedDevice {
 		t.Helper()
 		for _, d := range decodeBody[[]pairedDevice](t, f.do(t, f.victimTok, "", http.MethodGet, "/api/devices", nil)) {
@@ -366,14 +372,28 @@ func TestDeviceAddedAgainIsMarked(t *testing.T) {
 		t.Fatalf("a first pairing is marked: %+v", d.AddedAgain)
 	}
 	old := f.pairAgain(t, repairInput{as: f.victimTok})
-	if m := device(old.NodeID).AddedAgain; m == nil || m.NodeID != first.NodeID || m.Reason != addedAgainOldDaemon {
+	if m := device(old.NodeID).AddedAgain; m == nil || m.NodeID != first.NodeID || m.Reason != addedAgainOldDaemon || m.UpdateTo != "v0.2.8" {
 		t.Fatalf("old daemon: mark = %+v", m)
+	}
+	// Only the announced capability counts: a daemon without it is old whatever it calls itself.
+	// Once that device runs a release that has it, only the advice to update goes away.
+	for version, updateTo := range map[string]string{"v0.2.7": "v0.2.8", "dev": "v0.2.8", "v0.2.8": "", "v0.10.0": ""} {
+		if _, err := f.store.Pool().Exec(context.Background(), `UPDATE nodes SET version = $2 WHERE id = $1`, old.NodeID, version); err != nil {
+			t.Fatal(err)
+		}
+		if m := device(old.NodeID).AddedAgain; m == nil || m.Reason != addedAgainOldDaemon || m.UpdateTo != updateTo {
+			t.Fatalf("added by an old daemon, now on %s: mark = %+v, want update advice %q", version, m, updateTo)
+		}
+	}
+	named := f.pairAgain(t, repairInput{as: f.victimTok, version: "v0.2.7"})
+	if m := device(named.NodeID).AddedAgain; m == nil || m.Reason != addedAgainOldDaemon {
+		t.Fatalf("an old daemon that calls itself v0.2.7: mark = %+v", m)
 	}
 	status := decodeBody[setupKeyStatusResp](t, f.do(t, f.victimTok, "", http.MethodGet, "/api/devices/setup-keys/"+old.keyID, nil))
 	if status.Device == nil || status.Device.AddedAgain == nil {
 		t.Fatalf("the Add a device dialog doesn't get the mark: %+v", status)
 	}
-	noProof := f.pairAgain(t, repairInput{as: f.victimTok, version: newDaemon})
+	noProof := f.pairAgain(t, repairInput{as: f.victimTok, proof: true})
 	if m := device(noProof.NodeID).AddedAgain; m == nil || m.Reason != addedAgainNoProof {
 		t.Fatalf("no proof: mark = %+v", m)
 	}
