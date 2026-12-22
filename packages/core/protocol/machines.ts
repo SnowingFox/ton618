@@ -250,6 +250,8 @@ export interface PairedDevice {
    * `updateTo`: the daemon version to update to, while it still runs an older one.
    */
   addedAgain?: { nodeId: string; name: string; reason: "old_daemon" | "no_proof"; updateTo?: string };
+  /** How often its connection dropped in the last 24 hours and why (TON-374). Absent for none. */
+  drops?: { last24h: number; lastAt?: string; lastReason?: string };
 }
 
 /**

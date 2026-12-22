@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,16 +246,29 @@ func TestNoGraceKillsStreamsOnDisconnect(t *testing.T) {
 	}
 }
 
+// While the server is away a stream keeps at most one window of output, then the process waits.
+// Nothing is thrown away.
 func TestDetachedBufferIsBounded(t *testing.T) {
-	st := &daemonStream{id: "s"}
+	st := &daemonStream{id: "s", link: newStreamLink("s", true, nil)}
 	chunk := make([]byte, 1<<20)
-	for i := 0; i < 20; i++ {
-		st.emit(FrameExecStreamStdout, StreamChunkPayload{Data: chunk})
+	var pushed atomic.Int32
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 20; i++ {
+			_ = st.send(FrameExecStreamStdout, StreamChunkPayload{Data: chunk}, len(chunk), true)
+			pushed.Add(1)
+		}
+	}()
+	waitFor(t, "the window to fill", 3*time.Second, func() bool { return pushed.Load() == 7 })
+	time.Sleep(50 * time.Millisecond)
+	if _, held := st.link.detached(); held > streamWindowBytes || pushed.Load() != 7 {
+		t.Fatalf("held=%d after %d chunks, want the producer to wait at %d", held, pushed.Load(), streamWindowBytes)
 	}
-	held, dropped := st.Buffered()
-	if held != MaxDetachedStreamBuffer || dropped != 4<<20 || len(st.buffer) != 16 {
-		t.Fatalf("held=%d dropped=%d frames=%d", held, dropped, len(st.buffer))
-	}
+	st.link.peerAt(7)
+	waitFor(t, "the producer to go on", 3*time.Second, func() bool { return pushed.Load() == 14 })
+	st.link.close()
+	<-done
 }
 
 func TestRequestCredentialWaitsForSession(t *testing.T) {

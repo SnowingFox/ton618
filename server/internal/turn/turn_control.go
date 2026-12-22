@@ -136,8 +136,9 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 		return c.reconcileStuckThread(ctx, threadID)
 	}
 	// If background subagents or shells are running, interrupt only the main turn so
-	// those background tasks keep running (matches Claude Code ESC behaviour).
-	if active != nil {
+	// those background tasks keep running (matches Claude Code ESC behaviour). A device that is
+	// away can't answer an interrupt: Stop then ends the whole turn at once (TON-374).
+	if active != nil && !m.device.waiting() {
 		if interruptible, ok := active.(harness.InterruptibleTurn); ok {
 			if keptAlive, err := interruptible.InterruptMain(ctx); err == nil && keptAlive {
 				return nil
@@ -465,7 +466,8 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			FromPerson:  sentByPerson(source),
 			Origin:      steerOrigin(source, person, sender, trimmed),
 		})
-		if err != nil {
+		unknown := errors.Is(err, harness.ErrInputUnknown) // it may still arrive: keep what belongs to it
+		if err != nil && !unknown {
 			if cleanupSteerAtts != nil {
 				cleanupSteerAtts(context.Background())
 			}
@@ -485,6 +487,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 			}
 		}
 		steerAccepted = true
+		if unknown {
+			return protocol.SteerReceipt{}, err
+		}
 		status := receipt.Status
 		if status == "" {
 			status = "queued"

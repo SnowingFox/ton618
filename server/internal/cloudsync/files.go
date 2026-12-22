@@ -182,13 +182,8 @@ func secret(p string) bool {
 			return true
 		}
 		// .env and .env.* (allowing template/example files only).
-		if part == ".env" || part == ".envrc" || strings.HasPrefix(part, ".env.") {
-			switch part {
-			case ".env.example", ".env.sample", ".env.template":
-				// Safe template files.
-			default:
-				return true
-			}
+		if (part == ".env" || part == ".envrc" || strings.HasPrefix(part, ".env.")) && !envTemplate(part) {
+			return true
 		}
 		// Terraform state files often embed plaintext credentials.
 		if strings.HasPrefix(part, "terraform.tfstate") {
@@ -220,6 +215,15 @@ func secret(p string) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// envTemplate reports whether a file name is one of the documented .env templates.
+func envTemplate(name string) bool {
+	switch strings.ToLower(name) {
+	case ".env.example", ".env.sample", ".env.template":
+		return true
 	}
 	return false
 }

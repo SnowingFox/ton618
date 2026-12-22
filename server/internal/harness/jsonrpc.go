@@ -191,7 +191,9 @@ func canonicalRPCID(raw json.RawMessage) string {
 	return trimmed
 }
 
-func (c *jsonRPCConn) writeLine(v any) error {
+func (c *jsonRPCConn) writeLine(v any) error { return c.writeLineAs(nil, v) }
+
+func (c *jsonRPCConn) writeLineAs(w *inputWrite, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -203,11 +205,15 @@ func (c *jsonRPCConn) writeLine(v any) error {
 	if c.proc.Stdin == nil {
 		return errors.New("stdin closed")
 	}
+	if !w.begin() {
+		return errInputDropped
+	}
 	_, err = c.proc.Stdin.Write(data)
 	return err
 }
 
-// Call sends a JSON-RPC 2.0 request and waits for its matching response.
+// Call sends a JSON-RPC 2.0 request and waits for its matching response. When ctx ends first, the
+// error is ctx's own if the request was never sent, else ErrInputUnknown.
 func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	idNum := c.nextID.Add(1)
 	idRaw := json.RawMessage(strconv.FormatInt(idNum, 10))
@@ -233,10 +239,13 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 		req["params"] = params
 	}
 
-	if err := c.writeLine(req); err != nil {
+	if err := writeWithin(ctx, func(w *inputWrite) error { return c.writeLineAs(w, req) }); err != nil {
 		c.pendingMu.Lock()
 		delete(c.pending, key)
 		c.pendingMu.Unlock()
+		if errors.Is(err, ErrInputUnknown) || errors.Is(err, ctx.Err()) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("jsonrpc send %s (id=%s): %w", method, string(idRaw), err)
 	}
 
@@ -256,7 +265,7 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 		c.pendingMu.Lock()
 		delete(c.pending, key)
 		c.pendingMu.Unlock()
-		return nil, ctx.Err()
+		return nil, ErrInputUnknown
 	}
 }
 

@@ -117,7 +117,9 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 		params["expectedTurnId"] = tid
 	}
 	if _, err := t.conn.Call(ctx, "turn/steer", params); err != nil {
-		cleanup()
+		if !errors.Is(err, ErrInputUnknown) { // it may still arrive and read its images
+			cleanup()
+		}
 		return SteerReceipt{}, err
 	}
 	t.cb.emit(protocol.StreamEvent{

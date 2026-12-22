@@ -556,7 +556,7 @@ func (s *Service) lookupNodeToken(ctx context.Context, token string) (db.NodeTok
 		return db.NodeTokenRow{}, ErrInvalidToken
 	}
 	if err != nil {
-		return db.NodeTokenRow{}, fmt.Errorf("resolve node token: %w", err)
+		return db.NodeTokenRow{}, fmt.Errorf("%w: resolve node token: %w", node.ErrAuthUnavailable, err)
 	}
 	now := s.now()
 	if row.RevokedAt != nil {
@@ -872,7 +872,7 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 	if claimed := strings.TrimSpace(reg.NodeID); claimed != "" && claimed != row.NodeID {
 		return node.NodeIdentity{}, fmt.Errorf("%w: token is for node %s, not %s", ErrUnauthorized, row.NodeID, claimed)
 	}
-	id := node.NodeIdentity{NodeID: row.NodeID, WorkspaceID: row.WorkspaceID, Kind: row.Kind}
+	id := node.NodeIdentity{NodeID: row.NodeID, WorkspaceID: row.WorkspaceID, Kind: row.Kind, CredentialID: row.ID}
 	if row.Kind == "machine" {
 		if reg.Generation != row.Generation {
 			return node.NodeIdentity{}, fmt.Errorf("%w: stale machine generation %d (token is for %d)", ErrUnauthorized, reg.Generation, row.Generation)

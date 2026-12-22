@@ -7,6 +7,7 @@ import type {
   CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
+import { savedWorkLine } from "./saved-work-line";
 
 /**
  * Pure view model for Cloud (TON-204): sandbox state chips, live run time, cost, the lifecycle
@@ -536,17 +537,9 @@ export function cloudTimeline(
         break;
       }
       case "wip_pushed":
-      case "work_saved": {
-        const branch = dataString(d, "branch");
-        const commit = dataString(d, "commit");
-        label = "Saved work";
-        detail = join(branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit);
-        break;
-      }
+      case "work_saved":
       case "wip_failed":
-        label = "Couldn't save work";
-        detail = join(dataString(d, "branch"), dataString(d, "error"));
-        tone = "error";
+        ({ label, detail, tone } = savedWorkLine(e));
         break;
       case "snapshot_failed":
         label = "Snapshot failed";

@@ -505,10 +505,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
-			out, err = s.cloud.Kill(ctx, row.ID, actor, protocol.CloudEndRequest)
-			if err == nil {
-				s.flushSandboxShellSessions(row.ID, "sandbox_ended")
-			}
+			out, err = s.endSandboxOnRequest(ctx, row.ID, actor)
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`

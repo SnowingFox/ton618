@@ -31,6 +31,7 @@ import {
 } from "../workstreams/workstream-message-row";
 import type { ChatPerson, messageOrigin } from "../workstreams/workstream-model";
 import { ThreadPromptRow } from "./captain-message-bubble";
+import type { RowPlace } from "./chat-row-groups";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, type InboundMessage } from "./inbound-message";
 import { OutcomeCommandStatus, OutcomeCommandToken } from "./outcome-command";
@@ -136,6 +137,7 @@ export interface TurnUserPromptProps {
   chatSender: ChatPerson | null;
   chatOrigin: ReturnType<typeof messageOrigin> | undefined;
   chatMeta: WorkstreamTurnMeta;
+  place?: RowPlace;
   onOpenDrivePath: (drivePath: string) => void;
 }
 
@@ -153,6 +155,7 @@ export function TurnUserPrompt({
   chatSender,
   chatOrigin,
   chatMeta,
+  place,
   onOpenDrivePath,
 }: TurnUserPromptProps): React.JSX.Element | null {
   const editTurn = useEditTurn();
@@ -297,6 +300,7 @@ export function TurnUserPrompt({
         timestampLabel={timestampLabel}
         attachments={turn.attachments}
         onOpenDrivePath={onOpenDrivePath}
+        place={place}
       />
     );
   }
@@ -454,6 +458,7 @@ export function TurnUserPrompt({
       ) : chatSender ? (
         <WorkstreamHumanTurnRow
           person={chatSender}
+          place={place}
           origin={chatOrigin}
           meta={chatMeta}
           threadId={threadId}

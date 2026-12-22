@@ -17,10 +17,10 @@ import (
 // a sandbox because of what its row said earlier (TON-362).
 
 // passHookDriver runs a hook once at a chosen moment of a pass: before a provider Info call, after
-// it answered, or before the provider lists its sandboxes.
+// it answered, before the provider lists its sandboxes, or after it answered a pause.
 type passHookDriver struct {
 	*fake.Driver
-	onInfo, afterInfo, onList func()
+	onInfo, afterInfo, onList, afterPause func()
 }
 
 func once(fn *func()) {
@@ -40,6 +40,12 @@ func (d *passHookDriver) Info(ctx context.Context, meta sandbox.CallMeta, ref st
 func (d *passHookDriver) List(ctx context.Context, meta sandbox.CallMeta, scope string) ([]sandbox.Info, error) {
 	once(&d.onList)
 	return d.Driver.List(ctx, meta, scope)
+}
+
+func (d *passHookDriver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.PauseResult, sandbox.CallResult, error) {
+	pr, res, err := d.Driver.Pause(ctx, meta, ref)
+	once(&d.afterPause)
+	return pr, res, err
 }
 
 // sweeper is a second service on e's database, provider and scope that only reconciles, so a test

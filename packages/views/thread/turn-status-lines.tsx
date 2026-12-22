@@ -76,6 +76,25 @@ export interface TurnFooterProps {
   timestampLabel: string;
   tailWaiting: boolean;
   waitingHint?: WaitingHint | null;
+  /** The turn's device lost its connection; the agent keeps running (TON-374). */
+  reconnecting: boolean;
+}
+
+export const RECONNECTING_LABEL = "Reconnecting";
+
+/** The same quiet line in a chat, where the footer only shows for a retry. */
+export function ReconnectingLine(): React.JSX.Element {
+  return (
+    <div
+      data-slot="turn-reconnecting"
+      aria-live="polite"
+      className="glass-rise-in flex min-h-6 items-center text-[13px] leading-[18px]"
+    >
+      <TextShimmer tone="secondary" className="font-medium">
+        {RECONNECTING_LABEL}
+      </TextShimmer>
+    </div>
+  );
 }
 
 export function TurnFooter({
@@ -90,13 +109,16 @@ export function TurnFooter({
   timestampLabel,
   tailWaiting,
   waitingHint,
+  reconnecting,
 }: TurnFooterProps): React.JSX.Element {
   const [copiedAssistant, setCopiedAssistant] = React.useState(false);
 
   const hintPresence = usePresence(
-    tailWaiting && waitingHint
-      ? formatWaitingLabel(waitingHint.subagents, waitingHint.shells)
-      : null,
+    reconnecting
+      ? RECONNECTING_LABEL
+      : tailWaiting && waitingHint
+        ? formatWaitingLabel(waitingHint.subagents, waitingHint.shells)
+        : null,
     220,
   );
 

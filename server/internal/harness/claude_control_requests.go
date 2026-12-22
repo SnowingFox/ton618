@@ -41,7 +41,11 @@ func (t *claudeActiveTurn) sendControlRequest(ctx context.Context, reqPayload ma
 		"request_id": reqID,
 		"request":    reqPayload,
 	}
-	if err := t.writeJSONLine(frame); err != nil {
+	line, err := marshalJSONLines(frame)
+	if err == nil {
+		err = writeWithin(ctx, func(w *inputWrite) error { return t.writeRawLineAs(w, line) })
+	}
+	if err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -60,7 +64,7 @@ func (t *claudeActiveTurn) sendControlRequest(ctx context.Context, reqPayload ma
 		return rep.payload, nil
 	case <-ctx.Done():
 		cleanup()
-		return nil, ctx.Err()
+		return nil, ErrInputUnknown
 	case <-t.doneCh:
 		cleanup()
 		return nil, errors.New("claude turn already completed")

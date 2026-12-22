@@ -63,7 +63,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     'Aliases: "sandbox", "sandboxes".',
     'A sandbox reference is an id (sbx_…, a unique prefix works), a request id (req_…) or a thread (TH-12, me, id): a thread means its live sandbox, else its latest one. With no reference inside a thread, `me` is used.',
     'Every sandbox has a request id (req_…) sent with each call to its service. Quote it when something goes wrong; `ton cloud show` lists the request id of each step.',
-    'A sandbox keeps nothing on its own: commit and push before a turn ends. Before an idle sandbox is ended, uncommitted work is committed as WIP on the thread\'s own branch and pushed.',
+    'A sandbox keeps nothing on its own: commit and push before a turn ends. Before an idle sandbox is ended, uncommitted work is committed as WIP on the thread\'s own branch and pushed. Files that look like secrets (.env, keys, credentials) are left out and named in `ton cloud show`; a branch whose new commits contain one is not pushed, and its sandbox is paused instead of ended.',
     'Members see their own sandboxes; workspace owners and admins see every sandbox in the workspace. Ending and extending need the owner or an admin; turn tokens can only read their own thread\'s sandbox.',
     'Errors: out_of_credits (402) → `ton billing account`; limit_reached → end a running sandbox or wait; cloud_unavailable → the service is down, the next message starts a fresh sandbox elsewhere.',
   ],

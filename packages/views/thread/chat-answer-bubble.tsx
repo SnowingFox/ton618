@@ -54,7 +54,6 @@ export function MaybeAnswerBubble({
       <div
         data-slot="chat-bubble-anchor"
         className="relative flex w-fit max-w-[92%] min-w-0 flex-col items-start sm:max-w-[77%]"
-        {...rowReveal?.bubbleTouchProps}
       >
         <ChatAnswerBubble bubbleRef={bubbleRef} growing={growing}>
           {growing ? (
@@ -78,6 +77,7 @@ export function MaybeAnswerBubble({
             timestamp={timestamp}
             timestampTooltip={timestampTooltip}
             timestampIso={timestampIso}
+            showTimestamp={rowReveal?.continues}
           />
         ) : null}
       </div>

@@ -26,7 +26,6 @@ import {
   useAuthMe,
   useBootstrap,
   useHealth,
-  useLogout,
   usePlatform,
   useSwitchWorkspace,
   useThemeStore,
@@ -54,6 +53,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { CreateWorkspaceDialog } from "./create-workspace-dialog";
+import { useSignOut } from "../settings/use-sign-out";
 import { useNavigation } from "../navigation";
 import { openSetupChecklist, useSetupState } from "../setup/use-setup-state";
 
@@ -115,7 +115,7 @@ export function SidebarAccountMenu({
   const bootstrapQuery = useBootstrap();
   const meQuery = useAuthMe();
   const me = meQuery.data;
-  const logout = useLogout();
+  const { signOut } = useSignOut({ onSignedOut: onCloseMobile });
   const switchWorkspace = useSwitchWorkspace();
   const themeMode = useThemeStore((s) => s.mode);
   const setThemeMode = useThemeStore((s) => s.setMode);
@@ -352,14 +352,7 @@ export function SidebarAccountMenu({
           {me?.signedIn && (
             <DropdownMenuItem
               variant="destructive"
-              onClick={() =>
-                logout.mutate(undefined, {
-                  onSettled: () => {
-                    onCloseMobile?.();
-                    window.location.assign("/signin");
-                  },
-                })
-              }
+              onClick={signOut}
             >
               <LogOut />
               <span>Log out</span>

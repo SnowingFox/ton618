@@ -30,14 +30,6 @@ const (
 	ManagedGatewayErrorMessage = "Couldn't connect to the AI gateway. Please try again."
 )
 
-// ErrorCodeDeviceOffline: the device the turn ran on went offline mid-turn (TON-144).
-const ErrorCodeDeviceOffline = "device_offline"
-
-// DeviceOfflineMessage is the thread copy for a turn whose device dropped mid-turn.
-func DeviceOfflineMessage(device string) string {
-	return DeviceLabel(device) + " went offline during this turn, so the agent stopped. Send again once it's back online."
-}
-
 func isProcessExitCode(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case "process_exit_error", "process_exited_unexpectedly", "stream_read_error", "wait_error":
@@ -106,6 +98,11 @@ func (c *Coordinator) classifyErrorForTurn(
 	}
 	// The device dropped mid-turn (its daemon stopped, the computer slept): the agent process
 	// died with it, and whatever it last printed (a stray CLI warning) is not the reason.
+	if m != nil && (isProcessExitCode(rawCode) || isGenericHarnessErrorCode(rawCode) || rawCode == "codex_disconnected") {
+		if res, ok := m.deviceLoss(targetName, isCloudMachine); ok {
+			return res
+		}
+	}
 	if nodeID != "" && isProcessExitCode(rawCode) && c.nodes != nil {
 		if _, online := c.nodes.GetNode(nodeID); !online {
 			return turnFailureResult{Code: ErrorCodeDeviceOffline, Message: DeviceOfflineMessage(targetName), Sanitized: true}

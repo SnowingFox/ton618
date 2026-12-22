@@ -22,14 +22,9 @@ import {
 import { ActionCardRow } from "./action-card-row";
 import { isSilentReplyText } from "./chat-silent-turn-model";
 import type { SetupEnvironmentView } from "./setup-environment-model";
-import {
-  CAPTAIN_ROW,
-  ChatRowGap,
-  ChatTailPublisher,
-  steerRowSender,
-  type ChatRowSender,
-} from "./chat-row-rhythm";
-import { shouldShowChatWorking } from "./chat-working-model";
+import type { ChatTurnPlaces, ThreadRowPlace } from "./chat-row-groups";
+import { ChatRowGap } from "./chat-row-rhythm";
+import type { SegmentContent } from "./chat-segment-content";
 import { ChatLiveSlot } from "./chat-live-slot";
 import { ChatSteerSlot } from "./chat-steer-slot";
 import { SubagentGroup } from "./subagent-group";
@@ -91,8 +86,11 @@ export interface TurnSegmentStreamProps {
   captainTitle?: string;
   steerKeysAtMount: ReadonlySet<string>;
   blockKeysAtMount: ReadonlySet<string>;
-  /** Chat rhythm: the sender of the row right above this stream (its prompt or the turn above). */
-  chatLeadRow?: ChatRowSender;
+  /** What each segment draws. */
+  contents: readonly SegmentContent[];
+  /** Where each row sits in its message group: in a chat, and a captain's steers in a crew thread. */
+  places: ChatTurnPlaces | null;
+  threadPlaces?: ReadonlyArray<{ steer?: ThreadRowPlace }>;
   onOpenDiff?: (filePath?: string) => void;
   onUrlClick: (url: string) => void;
   onFileClick: (path: string, opts?: { isDir?: boolean }) => void;
@@ -141,15 +139,15 @@ export function TurnSegmentStream({
   captainTitle,
   steerKeysAtMount,
   blockKeysAtMount,
-  chatLeadRow,
+  contents,
+  places,
+  threadPlaces,
   onOpenDiff,
   onUrlClick,
   onFileClick,
   onOpenDrivePath,
 }: TurnSegmentStreamProps): React.JSX.Element {
-  // Chat rhythm (TON-335): the sender of the last row drawn so far, in render order.
-  let lastRow = chatLeadRow;
-  const nodes = (
+  return (
     <>
       {segments.map((seg, segIdx) => {
         const isFirstSegment = segIdx === 0;
@@ -161,12 +159,13 @@ export function TurnSegmentStream({
         const segRunningSubagents = seg.subagentTasks.filter((t) =>
           isTaskActive(t.task),
         ).length;
-        const pendingInteractiveBlocks = seg.blocks.filter(
-          (b) =>
-            (b.kind === "approval" && b.status === "pending") ||
-            (b.kind === "question" && b.status === "pending") ||
-            (b.kind === "plan" && b.status === "proposed"),
-        );
+        const {
+          pendingInteractive: pendingInteractiveBlocks,
+          hasAnswer: segHasAnswer,
+          working: showChatWorking,
+          drawn: segHasCaptainContent,
+        } = contents[segIdx]!;
+        const place = places?.segments[segIdx];
         const lastChunk = seg.chunks[seg.chunks.length - 1];
         const lastChunkHasActiveSubagents =
           lastChunk?.kind === "subagents" &&
@@ -202,26 +201,6 @@ export function TurnSegmentStream({
           ? startedAtMs
           : seg.startedAtMs;
 
-        const segHasVisiblePureText = seg.pureTextBlocks.some(
-          (b) => !(room && isSilentReplyText(b.content)),
-        );
-        const segHasVisibleLiftedText = seg.liftedTextBlocks.some(
-          (b) => !(room && isSilentReplyText(b.content)),
-        );
-        const segHasVisibleFinalText = Boolean(
-          seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)),
-        );
-        const segHasAnswer = Boolean(
-          segHasFinalAnswer || segHasVisiblePureText || segHasVisibleLiftedText,
-        );
-        const showChatWorking = shouldShowChatWorking({
-          inChat: Boolean(room),
-          isLastSegment,
-          tailWaiting,
-          pendingInteractive: pendingInteractiveBlocks.length > 0,
-          captainLive: chatMeta.showThinkingLine || chatMeta.showInlineThinking,
-          segmentHasReply: segHasAnswer,
-        });
         const segEndIso =
           seg.endedAtMs !== undefined ? new Date(seg.endedAtMs).toISOString() : undefined;
         const segMeta: WorkstreamTurnMeta =
@@ -251,25 +230,6 @@ export function TurnSegmentStream({
                   hasActiveCrew: hasActiveCrewInChat(room, [seg]),
                 })
               : chatMeta;
-
-        const segHasVisibleChunks = seg.chunks.some((c) =>
-          c.kind === "work" ? !room : !chatFolded,
-        );
-        const segHasCaptainContent = Boolean(
-          (isFirstSegment && hasSetupPreStream) ||
-            (isLastSegment && hasRetryingPreStream) ||
-            segHasVisibleChunks ||
-            segHasVisiblePureText ||
-            segHasVisibleLiftedText ||
-            segHasVisibleFinalText ||
-            seg.actionCardBlocks.length > 0 ||
-            seg.endDiffBlocks.length > 0 ||
-            seg.errorBlocks.length > 0 ||
-            (isLastSegment && hasTurnLevelFailure) ||
-            (isLastSegment && Boolean(cancelledNote)) ||
-            (isLastSegment && canRetry) ||
-            showChatWorking,
-        );
 
         // The segment's reply blocks; in chat, the last segment's live slot swaps them with Working.
         const answerNodes = (
@@ -574,25 +534,22 @@ export function TurnSegmentStream({
             steerKeysAtMount={steerKeysAtMount}
             room={room}
             chatSender={chatSender}
+            place={place?.steer}
+            threadPlace={threadPlaces?.[segIdx]?.steer}
             onOpenDrivePath={onOpenDrivePath}
           />
         ) : null;
 
         if (room) {
-          const captainShown = segHasCaptainContent && !silentChatTurn;
-          const captainGapPrev = lastRow;
-          if (captainShown) lastRow = CAPTAIN_ROW;
-          const steerSender = seg.steerAfter ? steerRowSender(seg.steerAfter, room, chatSender) : undefined;
-          const steerGapPrev = lastRow;
-          if (steerSender) lastRow = steerSender;
           return (
             <React.Fragment key={seg.id}>
-              {captainShown && <ChatRowGap prev={captainGapPrev} next={CAPTAIN_ROW} />}
+              {place?.captain?.gap && <ChatRowGap />}
               {segHasCaptainContent && (
                 <WorkstreamCaptainFrame
                   room={room}
                   meta={segMeta}
                   silent={silentChatTurn}
+                  place={place?.captain}
                   cancelledNote={isLastSegment ? cancelledNote : undefined}
                 >
                   {isFirstSegment && hasSetupPreStream && setupPreStream}
@@ -604,8 +561,7 @@ export function TurnSegmentStream({
               )}
               <ChatSteerSlot
                 steerId={seg.steerAfter?.steerId}
-                gapPrev={steerGapPrev}
-                sender={steerSender}
+                gap={Boolean(place?.steer?.gap)}
                 entering={isActiveTurn}
               >
                 {steerRow}
@@ -628,14 +584,9 @@ export function TurnSegmentStream({
           steers={turn.steers}
           room={room}
           chatSender={chatSender}
+          places={places?.legacy}
         />
       )}
-    </>
-  );
-  return (
-    <>
-      {nodes}
-      <ChatTailPublisher turnId={turn.id} tail={room ? lastRow : undefined} />
     </>
   );
 }

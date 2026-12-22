@@ -92,9 +92,18 @@ func (s *Service) Inject(ctx context.Context, inj Injector, ic *InjectContext) e
 // --- nothing may live only in a sandbox ---
 
 // WorkSaver saves a thread's uncommitted work before its sandbox is killed: commit as WIP on
-// the thread's own branch and push. It must never touch the default branch or another branch.
+// the thread's own branch and push. It must never touch the default branch or another branch,
+// and never publish a file on the cloud secret deny list.
 type WorkSaver interface {
-	SaveWork(ctx context.Context, st *Started, threadID string) (branch, commit string, err error)
+	SaveWork(ctx context.Context, st *Started, threadID string) (SavedWork, error)
+}
+
+// SavedWork is what a WorkSaver did. Nothing pushed and nothing left out = there was nothing to save.
+type SavedWork struct {
+	Branch string
+	Commit string // the pushed commit ("" = nothing was pushed)
+	// NotSaved names the secret files that stayed behind. Names only, never content.
+	NotSaved []string
 }
 
 type checkoutHintKey struct{}
@@ -132,34 +141,33 @@ func (s *Service) workSaver() WorkSaver {
 // ErrProtectedBranch is returned by a WorkSaver asked to commit on a branch it must not touch.
 var ErrProtectedBranch = errors.New("refusing to commit work on the default branch or another person's branch")
 
-// saveWorkBeforeKill runs the WorkSaver for a running thread sandbox before a policy kill and
-// records the outcome as an event. It never blocks the kill on failure.
-func (s *Service) saveWorkBeforeKill(ctx context.Context, r db.CloudSandboxRow) {
+// saveWorkBeforeKill runs the WorkSaver for a running thread sandbox before a kill and records the
+// outcome as an event. It returns the row to act on, and an ErrNotPushed when the kill must not
+// happen (see keepNotPushed). Any other failure never blocks the kill.
+func (s *Service) saveWorkBeforeKill(ctx context.Context, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
 	if r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID == "" || r.State != protocol.CloudSandboxRunning {
-		return
+		return r, nil
 	}
 	saver := s.workSaver()
 	if saver == nil {
-		return
+		return r, nil
 	}
 	e := s.entry(r.ServiceID)
 	if e == nil || e.driver == nil || !s.reachable(e, s.now()) {
-		return
+		return r, stillNotPushed(r)
 	}
 	st := &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	branch, commit, err := saver.SaveWork(cctx, st, r.ThreadID)
+	saved, err := saver.SaveWork(cctx, st, r.ThreadID)
+	s.recordSavedWork(ctx, r, saved, err)
 	switch {
+	case errors.Is(err, ErrNotPushed):
+		return r, err
 	case err != nil:
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventWIPFailed, ActorKind: protocol.CloudActorPolicy,
-			Data: map[string]any{"branch": branch, "error": err.Error()}})
-		s.logSandbox(r, "save work before kill: %v", err)
-	case commit != "":
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventWIPPushed, ActorKind: protocol.CloudActorPolicy,
-			Data: map[string]any{"branch": branch, "commit": commit}})
-		s.logSandbox(r, "saved work as %s on %s", shortSHA(commit), branch)
+		return r, stillNotPushed(r)
 	}
+	return s.clearNotPushed(ctx, r), nil
 }
 
 func shortSHA(s string) string {
@@ -167,25 +175,4 @@ func shortSHA(s string) string {
 		return s[:7]
 	}
 	return s
-}
-
-// WIPScript commits uncommitted work on the current branch as "WIP: <msg>" and pushes it, but
-// only when the current branch is the expected thread branch and not the default branch. It
-// prints "pushed <sha>" or "clean". Exit 3 = refused (wrong branch).
-func WIPScript(expectBranch, defaultBranch, message string) []string {
-	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }
-	script := `set -eu
-cur=$(git rev-parse --abbrev-ref HEAD)
-if [ "$cur" != ` + q(expectBranch) + ` ] || [ "$cur" = ` + q(defaultBranch) + ` ] || [ "$cur" = HEAD ]; then
-  echo "refused: on $cur" >&2; exit 3
-fi
-if [ -z "$(git status --porcelain)" ]; then
-  if git rev-parse --verify -q "@{u}" >/dev/null && [ -z "$(git log @{u}.. --oneline)" ]; then echo clean; exit 0; fi
-else
-  git add -A
-  git -c user.name="ton618" -c user.email="noreply@ton618.dev" commit -q --no-verify -m ` + q("WIP: "+message) + `
-fi
-git push -q -u origin "HEAD:refs/heads/$cur"
-echo "pushed $(git rev-parse HEAD)"`
-	return []string{"/bin/bash", "-c", script}
 }

@@ -103,6 +103,18 @@ The code is the proof that you're at that computer: whoever types it adds the co
 
 An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
 
+### When the connection drops
+
+A lost connection doesn't end running agents. They keep working on the computer, and when it reconnects the thread catches up: no output is missing or repeated, and messages, approvals and Stop work again. During a longer gap the thread shows **Reconnecting**.
+
+Agents continue for up to 3 hours without the server, then they stop and the thread says why. Set `TON618_STREAM_GRACE` (for example `30m`, or `0` to stop them at once) and run `ton618-daemon pair --server https://your-server` again to change that. Removing a device in **Devices** stops its agents, also while it is offline.
+
+A restart of the server process itself still ends running turns; send a message to continue them. Hot reloads don't.
+
+This needs a server and a `ton618-daemon` that both support it. With an older version on either side, a lost connection stops the running agents as before.
+
+**Devices** shows how often a computer lost its connection in the last 24 hours and why. `ton618-daemon status` shows the same.
+
 Pool nodes (servers that hosted the retired docker cloud machines) are no longer added. An existing one shows as a shared device.
 
 The computer running the server is already connected as the **embedded local node** (`TON618_EMBEDDED_LOCAL_NODE=true`), so you only add *other* computers.

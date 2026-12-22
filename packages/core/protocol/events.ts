@@ -223,6 +223,8 @@ export interface TurnWaitingEvent {
   type: "turn_waiting";
   turnId: string;
   waitingOn?: number;
+  /** The turn's device lost its connection and the turn waits for it (true), or it is back. */
+  reconnecting?: boolean;
 }
 
 /**

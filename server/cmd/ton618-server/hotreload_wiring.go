@@ -109,6 +109,7 @@ type hotReloadController struct {
 	coordinator      *turn.Coordinator
 	relayBroadcaster *hotreload.RelayBroadcaster
 	authSvc          *auth.Service
+	nodeHub          *node.NodeHub
 }
 
 func newHotReloadController(
@@ -118,6 +119,7 @@ func newHotReloadController(
 	coordinator *turn.Coordinator,
 	relayBroadcaster *hotreload.RelayBroadcaster,
 	authSvc *auth.Service,
+	nodeHub *node.NodeHub,
 ) *hotReloadController {
 	return &hotReloadController{
 		drainStartCh:     make(chan drainStart, 1),
@@ -129,6 +131,7 @@ func newHotReloadController(
 		coordinator:      coordinator,
 		relayBroadcaster: relayBroadcaster,
 		authSvc:          authSvc,
+		nodeHub:          nodeHub,
 	}
 }
 
@@ -145,6 +148,8 @@ func (hc *hotReloadController) trigger(_ context.Context) (hotreload.ReloadResul
 		hc.reloading.Store(false)
 		return hotreload.ReloadResult{}, err
 	}
+	// Before the successor starts: a device may reconnect to it at any moment.
+	drainSrv.SetNodes(hc.nodeHub)
 	hc.activeDrain.Store(drainSrv)
 	hc.relayBroadcaster.SetDrain(drainSrv)
 	// Hand off crew-to-bot wakes to the new active server generation so a draining crew
@@ -404,6 +409,7 @@ func runServeLoop(d serveLoopDeps) {
 			d.jobManager.Close()
 			d.warmPool.CloseAll()
 			d.apiServer.CloseInteractiveShells("server_shutdown")
+			d.nodeHub.Shutdown()
 			d.realtimeHub.Close()
 			shutdownHTTPServers(shutCtx, httpServer, machineServer, d.logger, "graceful")
 			d.telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
