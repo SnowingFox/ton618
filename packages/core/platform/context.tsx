@@ -15,6 +15,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
+import { listenForInvites } from "../queries/only-viewer-cache";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -122,6 +123,7 @@ export function CoreProvider({
     () => bindThreadSnapshots(platform.snapshotCache, queryClient, platform.apiBaseUrl),
     [platform.snapshotCache, queryClient, platform.apiBaseUrl],
   );
+  useEffect(() => listenForInvites(queryClient), [queryClient]);
 
   // The events socket needs a session: connect once `auth/me` answers (local mode answers for the
   // local owner), and close it again when that answer is a 401 or is dropped (sign-out). Before,

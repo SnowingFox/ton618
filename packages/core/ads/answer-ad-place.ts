@@ -19,7 +19,7 @@ export interface AnswerAdPlace {
  * answer to a message they sent from this tab. Anything unknown is a no; who may write in the
  * thread plays no part.
  */
-export function mayShowAnswerAd({ viewer, detail, turn, busy }: AnswerAdPlace, isOwnTurn: (turnId: string) => boolean): boolean {
+export function mayShowAnswerAd({ viewer, detail, turn, busy }: AnswerAdPlace, isOwnTurn: (turnId: string, userId: string) => boolean): boolean {
   if (busy || !viewer?.userId || !detail?.onlyViewer || !turn) return false;
   if (viewer.kind !== "user" && viewer.kind !== "local_owner") return false;
   const { thread } = detail;
@@ -27,5 +27,5 @@ export function mayShowAnswerAd({ viewer, detail, turn, busy }: AnswerAdPlace, i
   if (thread.createdByUserId !== viewer.userId || (thread.editorUserIds?.length ?? 0) > 0) return false;
   // Captains and workstreams, their crew, chat integrations and side threads
   if (thread.isCaptain || thread.captainId || thread.integrationBotId || thread.originThreadId || thread.parentThreadId) return false;
-  return turn.status === "completed" && !turn.source && isOwnTurn(turn.id);
+  return turn.status === "completed" && !turn.source && isOwnTurn(turn.id, viewer.userId);
 }

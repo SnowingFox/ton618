@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it as test } from "node:test";
 import { mayShowAnswerAd, type AnswerAdPlace } from "./answer-ad-place";
-import { isOwnTurn, noteOwnTurn } from "./own-turns";
+import { forgetAllOwnTurns, forgetOwnTurn, isOwnTurn, noteOwnTurn } from "./own-turns";
 
 type Thread = NonNullable<AnswerAdPlace["detail"]>["thread"];
 type Turn = NonNullable<AnswerAdPlace["turn"]>;
@@ -51,13 +51,22 @@ describe("mayShowAnswerAd", () => {
 });
 
 describe("own turns", () => {
-  test("only what a send here returned, oldest dropped first", () => {
-    noteOwnTurn(undefined);
-    noteOwnTurn("first");
-    assert.equal(isOwnTurn("first"), true);
-    assert.equal(isOwnTurn("someone-elses"), false);
-    for (let i = 0; i < 200; i += 1) noteOwnTurn(`t${i}`);
-    assert.equal(isOwnTurn("first"), false);
-    assert.equal(isOwnTurn("t199"), true);
+  test("count only for the person who sent them", () => {
+    noteOwnTurn(undefined, "me");
+    noteOwnTurn("unknown-sender", undefined);
+    noteOwnTurn("first", "me");
+    assert.equal(isOwnTurn("first", "me"), true);
+    assert.equal(isOwnTurn("first", "you"), false);
+    assert.equal(isOwnTurn("unknown-sender", "me"), false);
+  });
+  test("are forgotten one by one, all at once, and oldest first", () => {
+    noteOwnTurn("a", "me");
+    noteOwnTurn("b", "me");
+    forgetOwnTurn("a");
+    assert.deepEqual([isOwnTurn("a", "me"), isOwnTurn("b", "me")], [false, true]);
+    forgetAllOwnTurns();
+    assert.equal(isOwnTurn("b", "me"), false);
+    for (let n = 0; n <= 200; n += 1) noteOwnTurn(`t${n}`, "me");
+    assert.deepEqual([isOwnTurn("t0", "me"), isOwnTurn("t200", "me")], [false, true]);
   });
 });

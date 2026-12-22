@@ -34,6 +34,7 @@ import type { MCPServer, User, Workspace } from "../protocol/providers";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { retryCacheClear } from "./cache-clear";
 import { queryKeys } from "./keys";
+import { announceInvite } from "./only-viewer-cache";
 import {
   resetClientStateForAuthChange,
   resetClientStateForWorkspaceSwitch,
@@ -334,6 +335,7 @@ export function useCreateWorkspaceInvitation() {
   >({
     mutationFn: ({ workspaceId, input }) =>
       api.createWorkspaceInvitation(workspaceId, input),
+    onSettled: () => announceInvite(queryClient),
     onSuccess: (_inv, { workspaceId }) => {
       void queryClient.invalidateQueries({
         queryKey: workspaceKeys.invitations(workspaceId),
@@ -440,6 +442,7 @@ export function useCreateWorkspaceInviteLink() {
   >({
     mutationFn: ({ workspaceId, input }) =>
       api.createWorkspaceInviteLink(workspaceId, input),
+    onSettled: () => announceInvite(queryClient),
     onSuccess: (link, { workspaceId }) => {
       queryClient.setQueryData<WorkspaceInviteLink[]>(
         workspaceKeys.inviteLinks(workspaceId),

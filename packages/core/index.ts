@@ -1,5 +1,5 @@
 export * from "./ads/answer-ad-place";
-export { isOwnTurn } from "./ads/own-turns";
+export { forgetOwnTurn, isOwnTurn } from "./ads/own-turns";
 export * from "./api";
 export * from "./platform";
 export * from "./protocol";
