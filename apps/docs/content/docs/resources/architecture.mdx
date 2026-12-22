@@ -69,7 +69,7 @@ Output is normalized into one block model (text, thinking, tool calls, file chan
 - Provider keys and connector secrets are encrypted at rest on the server.
 - Each turn gets a **turn token** (`ton_tt_…`) scoped to the gateway and to the API calls agents need.
 - Model calls go through the **gateway**, which attaches the real key.
-- In [Cloud](/docs/cli/cloud), `git` and `gh` can receive credentials at runtime. The [broker](/docs/account/security#credential-broker-and-grants) checks the project repository and requested action. GitHub App installation tokens are short-lived. GitLab and self-hosted Git can use [saved tokens enabled for Cloud](/docs/workspace/projects#git-host-tokens).
+- In [Cloud](/docs/cli/cloud), `git` and `gh` can receive credentials at runtime. The [broker](/docs/account/security#credential-broker-and-grants) checks the project repository and requested action. They are the access of the person the turn works for: on GitHub a short-lived token for one repository, on GitLab and self-hosted Git [their saved token, if they enabled it for Cloud](/docs/workspace/projects#git-host-tokens).
 
 ## Repository layout
 
