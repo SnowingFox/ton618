@@ -14,7 +14,10 @@ import {
   type CrewReplyEntry,
 } from "./crew-update-model";
 import { CrewUpdateRow } from "./crew-update-row";
+import { CAPTAIN_ROW, INBOUND_ROW, placeTurnRows, type ChatRow } from "./chat-row-groups";
+import { ChatRowGap, ChatRowsPublisher } from "./chat-row-rhythm";
 import { CrewSteerLabelsContext } from "./crew-steer-labels";
+import { parseTimeMs } from "./transcript-task-resolution";
 import type { InboundMessage } from "./inbound-message-model";
 import type { TurnSegment } from "./transcript-model";
 
@@ -97,6 +100,9 @@ type CrewUpdateTurnProps = {
   decision: CrewUpdateDecision;
   /** The captain's texts the turn shows (`shownTexts`). */
   shown: ReadonlySet<ChatBlock> | undefined;
+  /** The row above the turn, and the turn below it (message groups, TON-382). */
+  prev: ChatRow | undefined;
+  nextTurnId: string | undefined;
   isActiveTurn: boolean;
   durationMs?: number;
   onUrlClick: (url: string) => void;
@@ -123,6 +129,8 @@ function CrewUpdateLine({
   blocks,
   decision,
   shown,
+  prev,
+  nextTurnId,
   isActiveTurn,
   durationMs,
   onUrlClick,
@@ -138,8 +146,14 @@ function CrewUpdateLine({
   const answers = working ? [] : captainTexts(blocks, (b) => Boolean(shown?.has(b)));
   const narration = working ? "" : captainTexts(blocks, (b) => !shown?.has(b)).map((n) => n.text).join("\n\n");
   const endIso = turn.completedAt ?? turn.startedAt;
+  const startMs = parseTimeMs(turn.startedAt);
+  const rows: ChatRow[] = [{ sender: INBOUND_ROW, named: false, startMs, endMs: startMs }];
+  if (answers.length > 0) rows.push({ sender: CAPTAIN_ROW, named: true, startMs, endMs: parseTimeMs(endIso) });
+  const [line, answer] = placeTurnRows(rows, prev, nextTurnId);
   return (
-    <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1.5 py-1">
+    <article data-slot="turn-view" data-turn-id={turn.id} data-crew-update="true" id={`turn-${turn.id}`} className="flex flex-col gap-1 pt-1">
+      <ChatRowsPublisher turnId={turn.id} head={rows[0]} tail={rows[rows.length - 1]} />
+      {line?.gap && <ChatRowGap />}
       <CrewUpdateRow
         room={room}
         turn={turn}
@@ -151,9 +165,11 @@ function CrewUpdateLine({
         durationMs={durationMs}
         narration={narration || undefined}
       />
-      {answers.length > 0 && (
+      {answer?.gap && <ChatRowGap />}
+      {answer && (
         <ChatCaptainColumn
           room={room}
+          place={answer}
           working={false}
           timestamp={formatChatTime(endIso) || undefined}
           timestampTooltip={formatChatTimeFull(endIso) || undefined}

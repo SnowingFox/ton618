@@ -9,6 +9,7 @@ import { StreamingMarkdown } from "@ton618/ui";
 import { MaybeAnswerBubble } from "../thread/chat-answer-bubble";
 import { ChatMessageActions } from "../thread/chat-message-actions";
 import { ChatReactionChips } from "../thread/chat-reaction-chips";
+import type { RowPlace } from "../thread/chat-row-groups";
 import { isSilentReplyText } from "../thread/chat-silent-turn-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import { TurnReplyHeader } from "../thread/turn-reply-header";
@@ -107,6 +108,7 @@ export function WorkstreamHumanTurnRow({
   blocks,
   captainName,
   outcomeCommand,
+  place,
   children,
 }: {
   person: ChatPerson;
@@ -122,12 +124,14 @@ export function WorkstreamHumanTurnRow({
   blocks: readonly ChatBlock[];
   captainName?: string;
   outcomeCommand: boolean;
+  place?: RowPlace;
   children: React.ReactNode;
 }): React.JSX.Element {
   const locked = readOnly || Boolean(origin?.via);
   return (
     <ChatHumanMessage
       person={person}
+      place={place}
       origin={origin}
       timestamp={meta.humanTime}
       timestampTooltip={meta.humanTimeFull}
@@ -156,7 +160,7 @@ export function WorkstreamHumanTurnRow({
           timestamp={meta.humanTime}
           timestampTooltip={meta.humanTimeFull}
           timestampIso={meta.humanTimeIso}
-          showTimestamp={person.isYou}
+          showTimestamp={person.isYou || place?.name === false}
         />
       }
       reactions={
@@ -201,6 +205,7 @@ export function WorkstreamCaptainFrame({
   meta,
   cancelledNote,
   silent = false,
+  place,
   children,
 }: {
   room: ChatRoom | null;
@@ -208,6 +213,7 @@ export function WorkstreamCaptainFrame({
   cancelledNote?: string;
   /** Suppress the empty captain row/avatar for completed emoji-only / silent turns (TON-317). */
   silent?: boolean;
+  place?: RowPlace;
   children: React.ReactNode;
 }): React.JSX.Element | null {
   if (!room) {
@@ -217,6 +223,7 @@ export function WorkstreamCaptainFrame({
   return (
     <ChatCaptainColumn
       room={room}
+      place={place}
       working={meta.captainWorking}
       timestamp={meta.assistantTime}
       timestampTooltip={meta.assistantTimeFull}

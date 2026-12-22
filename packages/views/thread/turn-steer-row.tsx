@@ -14,6 +14,8 @@ import {
   type ChatPerson,
 } from "../workstreams/workstream-model";
 import { ThreadSteerRow } from "./captain-message-bubble";
+import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
+import { ChatRowGap } from "./chat-row-rhythm";
 import { CrewSteerLabel } from "./crew-steer-label";
 import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
@@ -51,6 +53,9 @@ export interface TurnSteerBlockRowProps {
   steerKeysAtMount: ReadonlySet<string>;
   room: ChatRoom | null;
   chatSender?: ChatPerson | null;
+  /** Where the message sits in its group: in a chat, and for a captain writing into its crew thread. */
+  place?: RowPlace;
+  threadPlace?: ThreadRowPlace;
   onOpenDrivePath: (drivePath: string) => void;
 }
 
@@ -92,6 +97,8 @@ function TurnSteerMessage({
   steerKeysAtMount,
   room,
   chatSender,
+  place,
+  threadPlace,
   onOpenDrivePath,
 }: TurnSteerBlockRowProps): React.JSX.Element | null {
   const rawSteerText = (steer.steerText || steer.text || "").trim();
@@ -122,6 +129,7 @@ function TurnSteerMessage({
         attachments={steerAttachments}
         animate={animateSteer}
         onOpenDrivePath={onOpenDrivePath}
+        place={threadPlace}
       />
     );
   }
@@ -192,6 +200,7 @@ function TurnSteerMessage({
     return (
       <ChatHumanMessage
         person={person}
+        place={place}
         origin={steerOrigin}
         timestamp={timestamp}
         timestampTooltip={timestampTooltip}
@@ -270,6 +279,7 @@ export interface TurnLegacySteersProps {
   steers: readonly string[];
   room: ChatRoom | null;
   chatSender?: ChatPerson | null;
+  places?: readonly RowPlace[];
 }
 
 /** Legacy fallback when steer texts exist on the turn record without chronological steer blocks. */
@@ -277,6 +287,7 @@ export function TurnLegacySteers({
   steers,
   room,
   chatSender,
+  places,
 }: TurnLegacySteersProps): React.JSX.Element | null {
   const nonEmpty = steers.filter((steerText) => steerText.trim().length > 0);
   if (nonEmpty.length === 0) return null;
@@ -305,12 +316,15 @@ export function TurnLegacySteers({
       </div>
     );
     return person ? (
-      <ChatHumanMessage key={`steer-${idx}`} person={person}>
+      <ChatHumanMessage key={`steer-${idx}`} person={person} place={places?.[idx]}>
         {bubble}
       </ChatHumanMessage>
     ) : (
       <React.Fragment key={`steer-${idx}`}>{bubble}</React.Fragment>
     );
   });
-  return room ? <>{rows}</> : <div className="flex flex-col items-end gap-2 py-1">{rows}</div>;
+  if (room) {
+    return <>{rows.map((row, idx) => <React.Fragment key={`steer-row-${idx}`}>{places?.[idx]?.gap && <ChatRowGap />}{row}</React.Fragment>)}</>;
+  }
+  return <div className="flex flex-col items-end gap-2 py-1">{rows}</div>;
 }

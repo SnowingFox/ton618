@@ -3,7 +3,8 @@ import type { CaptainAvatar as CaptainAvatarValue, SteerBlock, TurnAttachment } 
 import { StreamingMarkdown, cn } from "@ton618/ui";
 import { ChatAnswerBubble, ChatCaptainColumn } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
-import type { InboundMessage } from "./inbound-message-model";
+import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
+import { isFromOwnCaptain, type InboundMessage } from "./inbound-message-model";
 import { InboundMessageBubble, useCaptainSender } from "./inbound-message";
 import { AttachmentThumbnails } from "./turn-attachments";
 
@@ -12,16 +13,6 @@ export interface CaptainMessageSender {
   id: string;
   name: string;
   avatar?: CaptainAvatarValue;
-}
-
-/**
- * True only when the server stamped the message as from the RECEIVING crew's own captain
- * (`relation: "captain"`, TON-349 review v2 M4). Never inferred from cached thread data: a
- * thread recruited later must not change who sent an older message. Anything unstamped keeps
- * the neutral inbound row.
- */
-export function isFromOwnCaptain(message: InboundMessage | null): boolean {
-  return Boolean(message && message.kind === "thread" && message.relation === "captain");
 }
 
 /**
@@ -35,12 +26,16 @@ export function CaptainMessageBubble({
   attachments,
   onOpenDrivePath,
   animate = false,
+  place,
+  className = "px-[var(--conversation-text-inset)]",
 }: {
   message: InboundMessage;
   sentAt?: string;
   attachments?: readonly TurnAttachment[];
   onOpenDrivePath?: (drivePath: string) => void;
   animate?: boolean;
+  place?: RowPlace;
+  className?: string;
 }): React.JSX.Element | null {
   const captain = useCaptainSender(message);
   const sender: CaptainMessageSender = captain ?? {
@@ -54,10 +49,11 @@ export function CaptainMessageBubble({
     <div
       data-slot="captain-message"
       data-captain-id={sender.id || undefined}
-      className={cn("px-[var(--conversation-text-inset)] py-1", animate && "glass-rise-in")}
+      className={cn("py-1", className, animate && "glass-rise-in")}
     >
       <ChatCaptainColumn
         room={{ captain: sender }}
+        place={place}
         working={false}
         timestamp={time}
         timestampTooltip={formatChatTimeFull(sentAt) || undefined}
@@ -93,6 +89,7 @@ export function ThreadSteerRow({
   attachments,
   animate,
   onOpenDrivePath,
+  place,
 }: {
   threadId: string;
   message: InboundMessage;
@@ -100,6 +97,7 @@ export function ThreadSteerRow({
   attachments: readonly TurnAttachment[];
   animate: boolean;
   onOpenDrivePath?: (drivePath: string) => void;
+  place?: ThreadRowPlace;
 }): React.JSX.Element {
   const fromCaptain = isFromOwnCaptain(message);
   if (fromCaptain) {
@@ -110,6 +108,9 @@ export function ThreadSteerRow({
         attachments={attachments}
         onOpenDrivePath={onOpenDrivePath}
         animate={animate}
+        place={place}
+        // The turn's column already has the inset. In a group, 4px from the message above (TON-382).
+        className={cn(place?.name === false && (place.after === "prompt" ? "-mt-3.5" : "-mt-2.5"))}
       />
     );
   }
@@ -135,6 +136,7 @@ export function ThreadPromptRow({
   timestampLabel,
   attachments,
   onOpenDrivePath,
+  place,
 }: {
   threadId: string;
   message: InboundMessage;
@@ -142,10 +144,11 @@ export function ThreadPromptRow({
   timestampLabel?: string;
   attachments?: readonly TurnAttachment[];
   onOpenDrivePath?: (drivePath: string) => void;
+  place?: RowPlace;
 }): React.JSX.Element {
   const fromCaptain = isFromOwnCaptain(message);
   if (fromCaptain) {
-    return <CaptainMessageBubble message={message} sentAt={sentAt} attachments={attachments} onOpenDrivePath={onOpenDrivePath} />;
+    return <CaptainMessageBubble message={message} sentAt={sentAt} attachments={attachments} onOpenDrivePath={onOpenDrivePath} place={place} />;
   }
   return (
     <div className="flex min-w-0 justify-end">
