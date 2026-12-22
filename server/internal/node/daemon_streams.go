@@ -17,15 +17,21 @@ import (
 // next one (TON-374).
 type daemonStream struct {
 	id string
-	// serverID is the server process that owns the stream, "" for a server from before TON-374.
-	serverID  string
-	startedOn frameConn
-	link      *streamLink
+	// serverID is the server process that owns the stream, "" for a server from before TON-374;
+	// handedOver: that one is gone and its successor will take the stream over. Both under
+	// DaemonClient.streamMu.
+	serverID    string
+	startedOn   frameConn
+	handedOver  bool
+	released    chan struct{} // the server is done with a finished durable stream
+	releaseOnce sync.Once
+	link        *streamLink
 
 	mu        sync.Mutex
 	proc      *target.StreamProcess // nil until started
 	stopped   bool
-	failure   string // why the daemon itself stopped the process
+	failure   string   // why the daemon itself stopped the process
+	tags      []string // the tagged input it got
 	graceStop *time.Timer
 
 	inputMu   sync.Mutex
@@ -71,6 +77,7 @@ func (st *daemonStream) stop() {
 	}
 	st.mu.Unlock()
 	st.link.close()
+	st.release()
 	if p != nil {
 		_ = p.Cancel()
 	}
@@ -180,7 +187,7 @@ func giveInput(stdin io.WriteCloser, f Frame) error {
 }
 
 func newDaemonStream(id, serverID string, numbered bool, conn frameConn) *daemonStream {
-	st := &daemonStream{id: id, serverID: serverID, startedOn: conn, link: newStreamLink(id, numbered, conn), inputMax: maxInputQueueBytes}
+	st := &daemonStream{id: id, serverID: serverID, startedOn: conn, link: newStreamLink(id, numbered, conn), inputMax: maxInputQueueBytes, released: make(chan struct{})}
 	st.inputCond = sync.NewCond(&st.inputMu)
 	return st
 }
@@ -238,6 +245,14 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 	if req.Once {
 		s.runOnce(procCtx, st, tgt, req.Request)
 		return
+	}
+	if req.Request.Durable && st.link.numbered && c.cfg.JournalDir != "" {
+		if j, err := createStreamJournal(c.cfg.JournalDir, st.id, maxJournalBytes); err != nil {
+			c.cfg.Logger.Printf("process %s has no journal, so a new server can't take it over: %v", st.id, err)
+		} else {
+			defer j.remove()
+			st.link.keepJournal(j)
+		}
 	}
 	proc, err := tgt.ExecStream(procCtx, req.Request)
 	if err != nil {
@@ -306,6 +321,7 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 	// The result counts as work until the server has it, so an update never restarts the daemon
 	// between the end of a process and its delivery.
 	st.link.waitConfirmed()
+	st.waitReleased()
 }
 
 // stoppedOutputWait is how long a stopped process's output may stay open after its exit.
@@ -361,6 +377,10 @@ func (s *daemonSession) handleStreamFrame(f Frame) {
 	switch f.Type {
 	case FrameExecStreamAck:
 		st.link.peerAt(f.Seq)
+		c.claim(st, s.serverID)
+		return
+	case FrameExecStreamRelease:
+		st.release()
 		return
 	case FrameExecStreamCancel:
 		st.cancel("") // at once, whatever input still waits
@@ -374,6 +394,7 @@ func (s *daemonSession) handleStreamFrame(f Frame) {
 	if !fresh {
 		return
 	}
+	st.rememberTag(f)
 	if !st.queueInput(f) {
 		st.endInput()
 		st.cancel(fmt.Sprintf("stopped: the process did not read its input and %d MB of it were waiting", st.inputMax>>20))
@@ -503,7 +524,10 @@ func (s *daemonSession) resumeStreams(list []StreamPosition) {
 	}
 	var gone []*daemonStream
 	resumed := 0
-	for _, st := range c.streamsWhere(func(st *daemonStream) bool { return st.ofServer(s.serverID) }) {
+	for _, st := range c.streamsWhere(func(st *daemonStream) bool {
+		_, listed := held[st.id]
+		return listed || st.ofServer(s.serverID)
+	}) {
 		at, ok := held[st.id]
 		if ok {
 			st.mu.Lock()
@@ -518,6 +542,7 @@ func (s *daemonSession) resumeStreams(list []StreamPosition) {
 			continue
 		}
 		delete(held, st.id)
+		c.claim(st, s.serverID)
 		resumed++
 	}
 	for id := range held {
@@ -541,7 +566,11 @@ func (c *DaemonClient) resumeElsewhere(ctx context.Context, current string) {
 	c.streamMu.Lock()
 	defer c.streamMu.Unlock()
 	for _, st := range c.streams {
-		if st.serverID == "" || st.ofServer(current) || !isDetached(st) || c.resuming[st.serverID] {
+		if st.serverID == "" || st.ofServer(current) || !isDetached(st) {
+			continue
+		}
+		st.handedOver = false // whoever answers now decides again
+		if c.resuming[st.serverID] {
 			continue
 		}
 		c.resuming[st.serverID] = true
@@ -550,7 +579,7 @@ func (c *DaemonClient) resumeElsewhere(ctx context.Context, current string) {
 }
 
 func (c *DaemonClient) resumeOn(ctx context.Context, serverID string) {
-	theirs := func(st *daemonStream) bool { return st.ofServer(serverID) && isDetached(st) }
+	theirs := func(st *daemonStream) bool { return st.ofServer(serverID) && !st.handedOver && isDetached(st) }
 	for {
 		c.streamMu.Lock()
 		waiting := false
@@ -564,8 +593,7 @@ func (c *DaemonClient) resumeOn(ctx context.Context, serverID string) {
 		}
 		c.streamMu.Unlock()
 		if err := c.runSession(ctx, serverID); errors.Is(err, errUnknownServer) {
-			c.cfg.Logger.Printf("the server that started them is gone; stopping its processes")
-			stopStreams(c.streamsWhere(theirs))
+			c.serverGone(serverID, err)
 			continue
 		}
 		select {

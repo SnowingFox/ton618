@@ -28,6 +28,11 @@ const (
 	// FrameExecStreamStdinFailed (daemon -> server): the process did not take its input (it
 	// closed it). Input that is not confirmed did not reach it.
 	FrameExecStreamStdinFailed = "node.exec_stream.stdin_failed"
+	// Takeover by a new server process: adopt (server -> daemon) asks for a running stream,
+	// adopted is the answer, release (server -> daemon) says its result is saved.
+	FrameExecStreamAdopt   = "node.exec_stream.adopt"
+	FrameExecStreamAdopted = "node.exec_stream.adopted"
+	FrameExecStreamRelease = "node.exec_stream.release"
 
 	FrameReadFile       = "node.read_file"
 	FrameReadFileResult = "node.read_file.result"
@@ -116,6 +121,28 @@ const (
 	streamGone      = "gone"  // it ran here and was given up: the server must not start it again
 )
 
+// streamBusy: the stream's own server is still connected (StreamAdoptedPayload.Missing).
+const streamBusy = "busy"
+
+// StreamAdoptPayload asks for a stream from message From on (1 is the first).
+type StreamAdoptPayload struct {
+	From uint64 `json:"from,omitempty"`
+}
+
+// StreamAdoptedPayload answers it: the number of the last input message the daemon has, and the
+// tags of the tagged ones. Missing: it can't be taken over (gone), or not now (busy).
+type StreamAdoptedPayload struct {
+	Input   uint64   `json:"input,omitempty"`
+	Tags    []string `json:"tags,omitempty"`
+	Missing string   `json:"missing,omitempty"`
+}
+
+// UnknownServerPayload comes with unknown_server: the streams of that server process this one
+// takes over. The daemon stops the others.
+type UnknownServerPayload struct {
+	Adopt []string `json:"adopt,omitempty"`
+}
+
 // StreamAckPayload is set on a confirmation only for a stream the daemon does not run.
 type StreamAckPayload struct {
 	Missing string `json:"missing,omitempty"`
@@ -160,6 +187,9 @@ type RegisterPayload struct {
 	// DaemonInstance names this daemon process. A start that was sent to one process and not
 	// confirmed is never sent to another: it may have run.
 	DaemonInstance string `json:"daemonInstance,omitempty"`
+	// StreamAdopt: the daemon keeps a journal of durable processes, so another server process can
+	// take them over.
+	StreamAdopt bool `json:"streamAdopt,omitempty"`
 	// Drops is this daemon's own record of lost connections.
 	Drops *ConnectionDrops `json:"drops,omitempty"`
 }
@@ -264,6 +294,8 @@ type ExecStreamStartPayload struct {
 type StreamChunkPayload struct {
 	Data []byte `json:"data,omitempty"`
 	EOF  bool   `json:"eof,omitempty"`
+	// Tag names a piece of input (stdin only), see target.TaggedWriter.
+	Tag string `json:"tag,omitempty"`
 }
 
 // StreamExitPayload notifies the server that a streamed remote process has terminated.

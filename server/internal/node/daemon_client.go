@@ -58,6 +58,9 @@ type DaemonConfig struct {
 	// OnDisconnected runs (synchronously, keep it short) every time a session ends or a dial
 	// fails, with the reason, before the reconnect backoff (TON-143: the state file).
 	OnDisconnected func(err error)
+	// JournalDir is where the output of durable processes is kept while they run, so that a new
+	// server process can take them over. It belongs to this daemon alone. "" turns that off.
+	JournalDir string
 	// Drops, when set, is this daemon's record of lost connections, sent on every connect.
 	Drops func() *ConnectionDrops
 	// RunsAs tells the server how this daemon is kept running: service (launchd/systemd unit
@@ -150,6 +153,9 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 	}
 	if cfg.MetricsInterval <= 0 {
 		cfg.MetricsInterval = 15 * time.Second
+	}
+	if cfg.JournalDir != "" {
+		removeOldJournals(cfg.JournalDir)
 	}
 	return &DaemonClient{
 		sessChange: make(chan struct{}),
@@ -290,6 +296,7 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 		StreamGraceMS:  c.cfg.StreamGrace.Milliseconds(),
 		ResumeServerID: resumeServerID,
 		DaemonInstance: c.instance,
+		StreamAdopt:    c.cfg.JournalDir != "",
 		Drops:          drops,
 	}, "")
 	if err != nil {
@@ -307,7 +314,9 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 	}
 	_ = conn.SetReadDeadline(time.Time{})
 	if ack.Type == FrameError && ack.Error == unknownServer {
-		return errUnknownServer
+		var gone UnknownServerPayload
+		_ = json.Unmarshal(ack.Payload, &gone)
+		return goneServer{adopt: gone.Adopt}
 	}
 	// (Servers before TON-374 also say "unauthorized" when their database is down.)
 	if ack.Type == FrameError && strings.HasPrefix(ack.Error, "unauthorized:") && !strings.Contains(ack.Error, "resolve node token") {
@@ -760,7 +769,10 @@ func (s *daemonSession) dispatch(f Frame) {
 	case FrameExecStreamStart:
 		s.startStream(f)
 
-	case FrameExecStreamStdin, FrameExecStreamCancel, FrameExecStreamAck:
+	case FrameExecStreamAdopt:
+		s.adoptStream(f)
+
+	case FrameExecStreamStdin, FrameExecStreamCancel, FrameExecStreamAck, FrameExecStreamRelease:
 		s.handleStreamFrame(f)
 
 	case FrameReadFile:

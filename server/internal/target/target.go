@@ -33,6 +33,9 @@ type ExecRequest struct {
 	Stdin   []byte            `json:"stdin,omitempty"`
 	Timeout time.Duration     `json:"timeout,omitempty"`
 	Shell   bool              `json:"shell,omitempty"`
+	// Durable: the process must outlive this server process, so that the next one can take it over
+	// (an agent's turn). Only devices that keep a journal can; see StreamProcess.Durable.
+	Durable bool `json:"durable,omitempty"`
 }
 
 // ExecResult captures buffered stdout, stderr, exit code, and duration for ExecOnce.
@@ -48,6 +51,8 @@ type StreamProcess struct {
 	Stdout io.ReadCloser
 	Stderr io.ReadCloser
 	Stdin  io.WriteCloser
+	// Durable is set when another server process can take this process over.
+	Durable *DurableStream
 
 	waitFn   func() error
 	cancelFn func() error
@@ -57,6 +62,25 @@ type StreamProcess struct {
 
 	cancelOnce sync.Once
 	cancelErr  error
+}
+
+// DurableStream is what another server process needs to take a running process over (TON-374).
+type DurableStream struct {
+	NodeID       string
+	WorkspaceID  string
+	CredentialID string
+	ServerID     string // the server process it belongs to
+	StreamID     string
+	// Position is the number of the last output message received so far.
+	Position func() uint64
+	// Release says that the result is saved: the device may forget the process.
+	Release func()
+}
+
+// TaggedWriter is a StreamProcess.Stdin that names a piece of input. After a takeover the tags say
+// which input the process already got.
+type TaggedWriter interface {
+	WriteTagged(p []byte, tag string) (int, error)
 }
 
 // NewStreamProcess constructs a StreamProcess with thread-safe Wait and Cancel methods.

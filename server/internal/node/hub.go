@@ -68,6 +68,7 @@ type NodeHub struct {
 	epochs        map[string]uint64 // see ConnectionEpoch
 	onDisconnect  func(nodeID string)
 	forwardResume ResumeForwarder
+	adoptable     func(id NodeIdentity, serverID string) []string // see SetAdoptable
 }
 
 // ServerID names this server process to daemons.
@@ -451,7 +452,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 		forward := h.forwardResume
 		h.mu.RUnlock()
 		if forward == nil || !forward(want, identity, regFrame, conn) {
-			_ = conn.WriteJSON(Frame{ID: regFrame.ID, Type: FrameError, Error: unknownServer})
+			_ = conn.WriteJSON(h.unknownServerFrame(regFrame.ID, identity, want))
 		}
 		_ = conn.Close()
 		return
@@ -549,6 +550,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 	remote := NewRemoteDaemonNode(conn, info, frameHandler, onDisconnect)
 	remote.identity, remote.keeper, remote.resumes, remote.grace = identity, h.keeper, resumes, grace
 	remote.daemon, remote.timing = reg.DaemonInstance, h.timing
+	remote.adopts, remote.serverID = resumes && reg.StreamAdopt, h.serverID
 	remote.successor = func() *RemoteDaemonNode {
 		h.mu.RLock()
 		defer h.mu.RUnlock()

@@ -159,17 +159,7 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 		return nil, err
 	}
 
-	stdin := &remoteStdinWriter{st: st}
-	go func() {
-		select {
-		case <-ctx.Done():
-			st.cancel()
-		case <-st.done:
-		}
-	}()
-	// Never through stdin: a write there may wait for the very process this stops.
-	cancelFn := func() error { st.cancel(); return nil }
-	return target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn), nil
+	return n.process(ctx, st, req.Durable), nil
 }
 
 func (r *remoteExecutionTarget) ProbeHarnesses(ctx context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {

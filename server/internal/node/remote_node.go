@@ -70,6 +70,8 @@ type RemoteDaemonNode struct {
 	timing   nodeTiming
 	resumes  bool          // both sides continue streams after a reconnect
 	daemon   string        // the daemon process on the other end (RegisterPayload.DaemonInstance)
+	adopts   bool          // it keeps journals, so its processes can be taken over
+	serverID string        // the hub's server process
 	grace    time.Duration // how long streams wait for this device
 	// successor returns the device's current connection, once it has a newer one.
 	successor func() *RemoteDaemonNode

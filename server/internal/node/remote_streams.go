@@ -52,6 +52,7 @@ type remoteStream struct {
 	stderr   *asyncPipe
 	recvMu   sync.Mutex         // one message at a time, also while connections change
 	started  chan error         // the start reply, once
+	tags     []string           // input the process got before this server took it over
 	result   *target.ExecResult // of a one-shot command, set before done closes
 
 	once sync.Once
@@ -60,6 +61,7 @@ type remoteStream struct {
 
 	mu        sync.Mutex
 	cancelled bool
+	adopting  bool // asked for, not answered yet
 	holdTimer *time.Timer
 }
 
@@ -94,16 +96,19 @@ func (s *remoteStream) fail(err error) {
 func (s *remoteStream) hold(grace time.Duration) {
 	s.mu.Lock()
 	s.link.detach()
-	cancelled := s.cancelled
+	cancelled, adopting := s.cancelled, s.adopting
 	if s.holdTimer != nil {
 		s.holdTimer.Stop()
 	}
-	if !cancelled {
+	if !cancelled && !adopting {
 		s.holdTimer = time.AfterFunc(grace, func() { s.fail(ErrDeviceAway) })
 	}
 	s.mu.Unlock()
-	if cancelled {
+	switch {
+	case cancelled:
 		s.finish(errStreamCancelled)
+	case adopting:
+		s.finish(ErrAdoptLater) // the device still has it; ask again on its next connection
 	}
 }
 
@@ -155,7 +160,10 @@ type remoteStdinWriter struct {
 	closed bool
 }
 
-func (w *remoteStdinWriter) Write(p []byte) (int, error) {
+func (w *remoteStdinWriter) Write(p []byte) (int, error) { return w.WriteTagged(p, "") }
+
+// WriteTagged implements target.TaggedWriter. The tag goes with the last part.
+func (w *remoteStdinWriter) WriteTagged(p []byte, tag string) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
@@ -164,7 +172,11 @@ func (w *remoteStdinWriter) Write(p []byte) (int, error) {
 	written := 0
 	for written < len(p) {
 		n := min(len(p)-written, maxStdinFrameBytes)
-		f, err := marshalFrame(w.st.id, FrameExecStreamStdin, StreamChunkPayload{Data: append([]byte(nil), p[written:written+n]...)}, "")
+		chunk := StreamChunkPayload{Data: append([]byte(nil), p[written:written+n]...)}
+		if written+n == len(p) {
+			chunk.Tag = tag
+		}
+		f, err := marshalFrame(w.st.id, FrameExecStreamStdin, chunk, "")
 		if err != nil {
 			return written, err
 		}
@@ -334,8 +346,12 @@ func (k *streamKeeper) end(nodeID string, err error) {
 
 // openStream registers a new stream on this connection.
 func (n *RemoteDaemonNode) openStream(oneShot bool) (*remoteStream, error) {
+	return n.addStream(uuid.NewString(), oneShot, func(*remoteStream) {})
+}
+
+func (n *RemoteDaemonNode) addStream(id string, oneShot bool, prepare func(*remoteStream)) (*remoteStream, error) {
 	st := &remoteStream{
-		id:       uuid.NewString(),
+		id:       id,
 		identity: n.identity,
 		keeper:   n.keeper,
 		daemon:   n.daemon,
@@ -347,6 +363,7 @@ func (n *RemoteDaemonNode) openStream(oneShot bool) (*remoteStream, error) {
 	}
 	st.link = newStreamLink(st.id, n.resumes, n)
 	st.stdout.drained, st.stderr.drained = st.confirmIfRoom, st.confirmIfRoom
+	prepare(st)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed || n.superseded {
@@ -384,7 +401,7 @@ func (n *RemoteDaemonNode) releaseStreams(hold bool, err error) (kept, ended int
 // handleStreamFrame handles a frame that belongs to a stream; false means it doesn't.
 func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 	switch f.Type {
-	case FrameExecStreamStarted, FrameExecStreamStdout, FrameExecStreamStderr, FrameExecStreamExit, FrameExecStreamAck, FrameExecStreamStdinFailed, FrameExecOnceResult:
+	case FrameExecStreamStarted, FrameExecStreamStdout, FrameExecStreamStderr, FrameExecStreamExit, FrameExecStreamAck, FrameExecStreamStdinFailed, FrameExecStreamAdopted, FrameExecOnceResult:
 		if f.Type == FrameExecOnceResult && f.Seq == 0 {
 			return false // the reply to a plain node.exec_once
 		}
@@ -404,6 +421,10 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 	defer st.recvMu.Unlock()
 	if !st.link.on(n) {
 		return true // continued on a newer connection
+	}
+	if f.Type == FrameExecStreamAdopted {
+		st.adopted(f)
+		return true
 	}
 	if f.Type == FrameExecStreamAck {
 		var ack StreamAckPayload

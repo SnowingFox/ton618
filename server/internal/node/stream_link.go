@@ -55,6 +55,9 @@ func WriteLimit(size int) time.Duration {
 type linkFrame struct {
 	f    Frame
 	size int
+	// stored: the message is in the journal at pos, not in f.
+	stored bool
+	pos    journalPos
 }
 
 type streamLink struct {
@@ -89,6 +92,11 @@ type streamLink struct {
 	refused   error // why push takes nothing any more
 	draining  bool  // never wait in push; what does not fit is cut
 
+	// journal holds every message on disk (saved, from number 1), so the stream can start over for
+	// a server process that has none of it, and the process never waits while the server is away.
+	journal *streamJournal
+	saved   []linkFrame
+
 	closing bool // send the last confirmation, then close
 	closed  bool
 }
@@ -104,7 +112,7 @@ func (l *streamLink) push(f Frame, size int, wait bool) error {
 	size += frameOverhead
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for wait && !l.closed && !l.closing && l.refused == nil && l.outBytes > 0 && l.outBytes+size > streamWindowBytes {
+	for wait && !l.closed && !l.closing && l.refused == nil && !l.spillsLocked() && l.outBytes > 0 && l.outBytes+size > streamWindowBytes {
 		if l.draining {
 			return errOutputCut
 		}
@@ -120,7 +128,7 @@ func (l *streamLink) push(f Frame, size int, wait bool) error {
 	if l.numbered {
 		f.Seq = l.last
 	}
-	l.out = append(l.out, linkFrame{f: f, size: size})
+	l.out = append(l.out, l.storeLocked(f, size))
 	l.outBytes += size
 	l.cond.Broadcast()
 	return nil
@@ -155,6 +163,80 @@ func (l *streamLink) drain() {
 	l.draining = true
 	l.cond.Broadcast()
 	l.mu.Unlock()
+}
+
+func (l *streamLink) keepJournal(j *streamJournal) {
+	l.mu.Lock()
+	l.journal = j
+	l.mu.Unlock()
+}
+
+// spillsLocked: nobody is connected and the journal takes the output, so there is no need to wait.
+func (l *streamLink) spillsLocked() bool {
+	return l.conn == nil && l.journal != nil && l.journal.takes()
+}
+
+func (l *streamLink) storeLocked(f Frame, size int) linkFrame {
+	if l.journal != nil {
+		if pos, err := l.journal.append(f); err == nil {
+			lf := linkFrame{size: size, stored: true, pos: pos}
+			l.saved = append(l.saved, lf)
+			return lf
+		}
+	}
+	return linkFrame{f: f, size: size}
+}
+
+func (l *streamLink) load(lf linkFrame, seq uint64) Frame {
+	f, err := l.journal.read(lf.pos)
+	if err != nil {
+		return Frame{ID: l.id, Type: FrameError, Seq: seq, Error: "the daemon could not read the output it stored: " + err.Error()}
+	}
+	return f
+}
+
+func (l *streamLink) wholeLocked() bool {
+	return !l.closed && !l.draining && l.journal != nil && uint64(len(l.saved)) == l.last
+}
+
+// canStartOver reports whether the journal has the whole stream.
+func (l *streamLink) canStartOver() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.wholeLocked()
+}
+
+// startOver makes the stream begin again at message from, for a server process that has none of
+// it (attachAt then sends it). It returns the number of the last input message received.
+func (l *streamLink) startOver(from uint64) (input uint64, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.wholeLocked() || from == 0 || from > l.last+1 {
+		return 0, false
+	}
+	l.out = append([]linkFrame(nil), l.saved[from-1:]...)
+	l.outBytes = 0
+	for _, lf := range l.out {
+		l.outBytes += lf.size
+	}
+	l.conn, l.awaiting = nil, false
+	l.confirmed, l.sent = from-1, from-1
+	l.cancelDue, l.mute, l.refused = false, false, nil
+	return l.received, true
+}
+
+// continueAfter is the other end of startOver: this side's own messages go on after number input.
+func (l *streamLink) continueAfter(input uint64) {
+	l.mu.Lock()
+	l.last, l.sent, l.confirmed, l.forceAck = input, input, input, true
+	l.cond.Broadcast()
+	l.mu.Unlock()
+}
+
+func (l *streamLink) lastReceived() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.received
 }
 
 // unsent reports that no connection was ever given a message of this stream.
@@ -199,6 +281,7 @@ func (l *streamLink) run() {
 		conn := l.conn
 		var f Frame
 		var seq uint64
+		var next linkFrame
 		switch {
 		case l.cancelDue:
 			f = Frame{ID: l.id, Type: FrameExecStreamCancel}
@@ -208,11 +291,15 @@ func (l *streamLink) run() {
 			l.ackSent, l.forceAck = l.acked, false
 		default:
 			l.wrote = true
-			f = l.out[l.sent-l.confirmed].f
+			next = l.out[l.sent-l.confirmed]
+			f = next.f
 			l.sent++
 			seq = l.sent
 		}
 		l.mu.Unlock()
+		if next.stored {
+			f = l.load(next, seq)
+		}
 		err := conn.writeFrame(f)
 		if err != nil {
 			conn.lost(err)
