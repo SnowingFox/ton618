@@ -28,36 +28,39 @@ func (s *memAnswers) TakeChatAnswers(context.Context, time.Duration, int) ([]db.
 	s.waiting = nil
 	for i := range out {
 		out[i].Tries = 1
-		out[i].Replied = slices.ContainsFunc(s.replies, func(r db.ChatAnswer) bool {
-			return r.TurnID == out[i].TurnID && r.ConversationID == out[i].ConversationID
-		})
+		for _, r := range s.replies {
+			if r.ConversationID == out[i].ConversationID && slices.ContainsFunc(r.MessageIDs, func(id string) bool { return slices.Contains(out[i].MessageIDs, id) }) {
+				out[i].Parts = []string{r.Entry("said")}
+			}
+		}
 	}
 	return out, nil
 }
 
-func (s *memAnswers) BeginChatReply(_ context.Context, a db.ChatAnswer, _ time.Duration) (db.ChatAnswer, error) {
+func (s *memAnswers) BeginChatReply(_ context.Context, a db.ChatAnswer, _ string, _ time.Duration) (db.ChatAnswer, error) {
 	s.amu.Lock()
 	defer s.amu.Unlock()
-	a.ID = fmt.Sprintf("reply-%d", len(s.replies))
+	a.ID, a.Reply = fmt.Sprintf("reply-%d", len(s.replies)), 1
 	s.replies = append(s.replies, a)
 	return a, nil
 }
 
-func (s *memAnswers) KeepChatAnswer(context.Context, string, int, time.Duration) (bool, error) {
+func (s *memAnswers) EndChatReply(context.Context, db.ChatAnswer, string) error { return nil }
+func (s *memAnswers) KeepChatAnswer(context.Context, db.ChatAnswer, time.Duration) (bool, error) {
 	return true, nil
 }
-func (s *memAnswers) ChatPartsSent(context.Context, string, []string) error { return nil }
-func (s *memAnswers) SettleChatAnswer(_ context.Context, id, failure string) error {
+func (s *memAnswers) ChatPartSent(context.Context, string, string) error { return nil }
+func (s *memAnswers) SettleChatAnswer(_ context.Context, a db.ChatAnswer, failure string) error {
 	s.amu.Lock()
 	defer s.amu.Unlock()
 	if s.settled == nil {
 		s.settled = map[string]string{}
 	}
-	s.settled[id] = failure
+	s.settled[a.ID] = failure
 	return nil
 }
-func (s *memAnswers) ReleaseChatAnswer(ctx context.Context, id string, _ int, _ time.Duration, failure string) error {
-	return s.SettleChatAnswer(ctx, id, failure)
+func (s *memAnswers) ReleaseChatAnswer(ctx context.Context, a db.ChatAnswer, _ time.Duration, failure string) error {
+	return s.SettleChatAnswer(ctx, a, failure)
 }
 func (s *memAnswers) PruneChatAnswers(context.Context, time.Duration) error { return nil }
 func (s *memAnswers) AddTurnError(_ context.Context, _, _, _, _, message string) error {

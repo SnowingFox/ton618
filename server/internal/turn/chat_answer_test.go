@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -20,6 +21,11 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
+
+// silentStream is a connection on which nobody writes. Without one a manager connects to Lark.
+type silentStream struct{}
+
+func (silentStream) Start(ctx context.Context) error { <-ctx.Done(); return nil }
 
 type groupChat struct {
 	connectors.NopLarkAPI
@@ -103,7 +109,10 @@ func TestChatGetsTheAnswerOfATurnThatOutlivesItsServer(t *testing.T) {
 			coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
 			server := func() *connectors.Manager {
 				m := connectors.NewManager(connectors.Deps{Store: store, Sender: coord, Logger: log.New(io.Discard, "", 0),
-					NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return group }})
+					NewLarkAPI: func(protocol.LarkConnectorConfig) connectors.LarkAPI { return group },
+					NewLarkStream: func(protocol.LarkConnectorConfig, func(context.Context, *larkim.P2MessageReceiveV1) error, connectors.LarkStreamHooks) connectors.LarkStream {
+						return silentStream{}
+					}})
 				t.Cleanup(func() { m.Close(context.Background()) })
 				return m
 			}

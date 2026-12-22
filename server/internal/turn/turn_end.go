@@ -21,7 +21,7 @@ type turnEnd struct {
 	durationMS       int64
 	thread           protocol.ThreadStatus
 	tell, summary    string          // the crew update's status ("" = none, or it is stored) and text
-	answers          []db.ChatAnswer // for the chats that wrote to the turn, until they are stored
+	answers          []db.ChatAnswer // for the chats that wrote to the turn
 }
 
 const turnEndTries = 3
@@ -29,10 +29,10 @@ const turnEndTries = 3
 // chatAnswerStore is the optional Store extension (satisfied by *db.DB) that keeps what turns have to say in
 // chats. Whichever server is connected to the chat sends it (connectors.Manager).
 type chatAnswerStore interface {
-	PutChatAnswers(ctx context.Context, answers []db.ChatAnswer) error
+	EndTurnWithAnswers(ctx context.Context, turnID string, status protocol.TurnStatus, code, message string, durationMS *int64, answers []db.ChatAnswer) error
 }
 
-// writeTurnEnd stores the crew update, the answers for chats and then how the turn ended. It returns the update for
+// writeTurnEnd stores the crew update, and then how the turn ended with its answers for chats. It returns the update for
 // sendCrewUpdate. While something can't be stored, the turn counts as running in the database: a hold is
 // not ready, and the thread's queue waits. The queue sweeper tries again.
 func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.CrewUpdate) {
@@ -63,16 +63,16 @@ func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.
 		e.tell = ""
 	}
 	if as, ok := c.store.(chatAnswerStore); ok && len(e.answers) > 0 {
-		if err = as.PutChatAnswers(ctx, e.answers); err != nil {
+		if err := as.EndTurnWithAnswers(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS, e.answers); err != nil && !errors.Is(err, db.ErrNotFound) {
 			return update, err
 		}
-		e.answers = nil
 		c.cfgMu.RLock()
 		onAnswers := c.onChatAnswers
 		c.cfgMu.RUnlock()
 		if onAnswers != nil {
 			onAnswers()
 		}
+		return update, nil
 	}
 	if _, err := c.store.UpdateTurnStatus(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS); err != nil && !errors.Is(err, db.ErrNotFound) {
 		return update, err

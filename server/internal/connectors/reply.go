@@ -26,8 +26,7 @@ type ReplyInput struct {
 	// ReplyToMessageID optionally pins the reply to a specific inbound message id (used when
 	// concurrent queued workstream turns finish in order after a newer message arrived).
 	ReplyToMessageID string
-	// TurnID is the turn that sends it. What the turn ends with is then not sent on top, and the same
-	// reply again only sends what is missing.
+	// TurnID is the turn that sends it, for conversations without message ids (GitHub).
 	TurnID string
 	// FromOwner marks a reply typed by a person in ton618 (the Integrations view) rather than the
 	// captain's turn; SenderID / SenderName say who, for the conversation log.
@@ -69,14 +68,25 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	if in.FromOwner {
 		kind = "owner"
 	}
-	if in.TurnID == "" || in.FromOwner {
-		return m.sendReply(ctx, c, conv, in, kind, nil)
-	}
-	reply := db.ChatAnswer{TurnID: in.TurnID, ConversationID: conv.ID, ContentKey: in.contentKey()}
+	reply := db.ChatAnswer{TurnID: in.TurnID, ConversationID: conv.ID}
 	if id := firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID); id != "" {
 		reply.MessageIDs = []string{id}
 	}
-	if reply, err = m.deps.Store.BeginChatReply(ctx, reply, replyClaim); err != nil {
+	if in.FromOwner || (in.TurnID == "" && len(reply.MessageIDs) == 0) {
+		return m.sendReply(ctx, c, conv, in, kind, nil)
+	}
+	for {
+		reply, err = m.deps.Store.BeginChatReply(ctx, reply, in.contentKey(), replyClaim)
+		if !errors.Is(err, db.ErrChatBusy) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return protocol.ConnectorReplyResult{}, err
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
 	}
 	progress := &ReplyProgress{m: m, answer: reply, tries: 1}
@@ -84,13 +94,12 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 		progress.tries = larkPartTries
 	}
 	res, err := m.sendReply(ctx, c, conv, in, kind, progress)
-	m.save("note how a reply went", func(ctx context.Context) error {
-		if err == nil {
-			return m.deps.Store.SettleChatAnswer(ctx, reply.ID, "")
-		}
-		return m.deps.Store.ReleaseChatAnswer(ctx, reply.ID, reply.Tries, 0, err.Error())
-	})
-	if err != nil && len(progress.answer.Parts) > 0 {
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+	}
+	m.save("note how a reply went", func(ctx context.Context) error { return m.deps.Store.EndChatReply(ctx, reply, failure) })
+	if err != nil && progress.answer.Said(func(n int) bool { return n == reply.Reply }) {
 		err = fmt.Errorf("only a part of the reply is in the chat; send the same reply again to add the rest: %w", err)
 	}
 	return res, err

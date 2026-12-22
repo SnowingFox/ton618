@@ -113,8 +113,9 @@ func TestLarkTurnLaunchFailureIsGenericInChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := h.api.replyCount()
+	conv, _ := h.store.convByKey("lark:oc_dm")
 	tr := protocol.TurnRecord{ID: "turn-1", ThreadID: th.ID, UserID: "user-me",
-		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", Author: "Me"}}
+		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", Author: "Me", ConversationID: conv.ID}}
 	h.m.turnNotStarted(th, tr, "personal_route_not_yours", errors.New("this model uses Olive's personal API key: pick your own model"))
 	waitFor(t, "chat notice", func() bool { return h.api.replyCount() == before+1 })
 	if txt := replyText(t, h.api.lastReply(t)); txt != larkTurnFailedText || strings.Contains(txt, "Olive") {
@@ -130,15 +131,4 @@ func TestLarkTurnLaunchFailureIsGenericInChat(t *testing.T) {
 	if h.api.replyCount() != before+1 {
 		t.Fatal("notified a chat for a turn it did not start")
 	}
-}
-
-func (s *memStore) GetConversationByThread(_ context.Context, threadID string) (protocol.ExternalConversation, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.convs {
-		if c.ThreadID == threadID {
-			return c, nil
-		}
-	}
-	return protocol.ExternalConversation{}, errors.New("not found")
 }

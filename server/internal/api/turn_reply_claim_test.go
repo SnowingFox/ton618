@@ -23,7 +23,7 @@ func TestReplyOfATurnIsNotedUnderIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		send(tr)
-		if err := f.store.PutChatAnswers(ctx, db.ChatAnswersFor(f.intTh, tr.ID, db.ChatAnswerCompleted, "done", "", tr.Source)); err != nil {
+		if err := f.store.EndTurnWithAnswers(ctx, tr.ID, protocol.TurnStatusCompleted, "", "", nil, db.ChatAnswersFor(f.intTh, tr.ID, db.ChatAnswerCompleted, "done", "", tr.Source)); err != nil {
 			t.Fatal(err)
 		}
 		taken, err := f.store.TakeChatAnswers(ctx, time.Minute, 100)
@@ -32,7 +32,7 @@ func TestReplyOfATurnIsNotedUnderIt(t *testing.T) {
 		}
 		for _, a := range taken {
 			if a.TurnID == tr.ID {
-				return a.Replied
+				return len(a.Parts) > 0
 			}
 		}
 		t.Fatal("the answer of the turn is not there")

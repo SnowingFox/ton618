@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"slices"
+	"fmt"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -21,33 +21,42 @@ const (
 // errAnswerTaken: another server sends this answer by now.
 var errAnswerTaken = errors.New("another server sends this answer")
 
-// ReplyProgress knows which parts of a reply are in the chat. One reply can be several messages, so a send
-// that failed half-way goes on with the rest. A nil one sends everything, once.
+// ReplyProgress knows what of a reply is in the chat. One reply can be several messages, so a send that
+// failed half-way goes on with the rest. A nil one sends everything, once.
 type ReplyProgress struct {
 	m      *Manager
 	answer db.ChatAnswer
-	tries  int // for each part, before the send counts as failed
+	tries  int // for each message, before the send counts as failed
+}
+
+// partNames names the things a reply consists of (texts, files) by what they say, so they are known again
+// in another try, also of a reply that has changed.
+func partNames(contents []string) []string {
+	names := make([]string, len(contents))
+	seen := map[string]int{}
+	for i, content := range contents {
+		sum := sha256.Sum256([]byte(content))
+		name := hex.EncodeToString(sum[:8])
+		seen[name]++
+		names[i] = fmt.Sprintf("%s#%d", name, seen[name])
+	}
+	return names
 }
 
 // Sent reports whether a part is in the chat already.
-func (p *ReplyProgress) Sent(part string) bool {
-	return p != nil && slices.Contains(p.answer.Parts, part)
-}
+func (p *ReplyProgress) Sent(name string) bool { return p != nil && p.answer.Sent(name) }
 
-// Send sends one message that carries parts, unless they are all there. The key is the same each time these
-// parts are sent: a platform that knows it posts the message once, also when the answer to an earlier
-// request was lost.
-func (p *ReplyProgress) Send(ctx context.Context, parts []string, send func(ctx context.Context, key string) (id string, err error)) (string, error) {
+// Send sends the next message, which carries the named parts. The key is the row and the number of the
+// message in it: when the answer to a request was lost, whoever tries again uses the same key, and a
+// platform that knows it posts the message once.
+func (p *ReplyProgress) Send(ctx context.Context, names []string, send func(ctx context.Context, key string) (id string, err error)) (string, error) {
 	if p == nil {
 		return send(ctx, "")
 	}
-	if !slices.ContainsFunc(parts, func(part string) bool { return !p.Sent(part) }) {
-		return "", nil
-	}
-	sum := sha256.Sum256([]byte(p.answer.ID + "|" + parts[0]))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d", p.answer.ID, len(p.answer.Parts)+1))
 	key := hex.EncodeToString(sum[:16])
 	for try := 1; ; try++ {
-		mine, err := p.m.deps.Store.KeepChatAnswer(ctx, p.answer.ID, p.answer.Tries, partClaim)
+		mine, err := p.m.deps.Store.KeepChatAnswer(ctx, p.answer, partClaim)
 		if err != nil {
 			return "", err
 		}
@@ -58,10 +67,9 @@ func (p *ReplyProgress) Send(ctx context.Context, parts []string, send func(ctx 
 		id, err := send(pctx, key)
 		cancel()
 		if err == nil {
-			p.answer.Parts = append(p.answer.Parts, parts...)
-			p.m.save("note a sent part", func(ctx context.Context) error {
-				return p.m.deps.Store.ChatPartsSent(ctx, p.answer.ID, parts)
-			})
+			entry := p.answer.Entry(names...)
+			p.answer.Parts = append(p.answer.Parts, entry)
+			p.m.save("note a sent message", func(ctx context.Context) error { return p.m.deps.Store.ChatPartSent(ctx, p.answer.ID, entry) })
 			return id, nil
 		}
 		if try >= p.tries || ctx.Err() != nil {

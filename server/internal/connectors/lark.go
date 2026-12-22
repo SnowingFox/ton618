@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"testing"
 	"time"
 
 	lark "github.com/larksuite/oapi-sdk-go/v3"
@@ -86,6 +87,7 @@ func newSDKLarkAPI(cfg protocol.LarkConnectorConfig) LarkAPI {
 	return &sdkLarkAPI{client: lark.NewClient(cfg.AppID, cfg.AppSecret,
 		lark.WithOpenBaseUrl(LarkBaseURL(cfg.Domain)),
 		lark.WithReqTimeout(20*time.Second),
+		lark.WithHttpClient(outgoingHTTP(20*time.Second)),
 		lark.WithLogLevel(larkcore.LogLevelError),
 		lark.WithLogger(quietLarkLogger{}),
 	)}
@@ -387,6 +389,9 @@ type sdkLarkStream struct {
 }
 
 func newSDKLarkStream(cfg protocol.LarkConnectorConfig, onMessage func(context.Context, *larkim.P2MessageReceiveV1) error, hooks LarkStreamHooks) LarkStream {
+	if testing.Testing() {
+		return refusedStream{}
+	}
 	handler := newLarkEventDispatcher(onMessage, hooks.OnMembershipChanged)
 	opts := []larkws.ClientOption{
 		larkws.WithEventHandler(handler),

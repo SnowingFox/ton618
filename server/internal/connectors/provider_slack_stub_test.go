@@ -519,7 +519,7 @@ func TestChatProviderStubSlackEndToEnd(t *testing.T) {
 	before := h.slack.sentCount()
 	h.m.turnNotStarted(th, protocol.TurnRecord{
 		ID: "turn-fail", ThreadID: th.ID, UserID: "user-ada",
-		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "slack", Author: "Ada Lovelace"},
+		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "slack", Author: "Ada Lovelace", ConversationID: conv.ID},
 	}, "model_error", errors.New("secret error"))
 	waitFor(t, "slack launch failure notice", func() bool { return h.slack.sentCount() == before+1 })
 	if msg := h.slack.lastSent(); msg.Text != chatTurnFailedText || strings.Contains(msg.Text, "secret") {

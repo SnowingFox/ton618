@@ -2,9 +2,11 @@ package connectors
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -170,7 +172,7 @@ func (p *larkProvider) Reply(ctx context.Context, c protocol.Connector, req Chat
 	return res, nil
 }
 
-// larkMessage is one message of a reply and the parts of the reply it carries.
+// larkMessage is one message of a reply and the names of what it carries.
 type larkMessage struct {
 	LarkPayload
 	parts []string
@@ -179,17 +181,23 @@ type larkMessage struct {
 // replyMessages uploads the files and makes the messages of a reply that are not in the chat yet: the text
 // with the images in its last message, then the other files.
 func (p *larkProvider) replyMessages(ctx context.Context, c protocol.Connector, api LarkAPI, req ChatReplyRequest) ([]larkMessage, error) {
+	chunks := splitText(req.Text, larkTextLimit)
+	contents := slices.Clone(chunks)
+	for _, f := range req.Files {
+		contents = append(contents, fmt.Sprintf("%s %x", f.Name, sha256.Sum256(f.Data)))
+	}
+	names := partNames(contents)
 	var out, files []larkMessage
-	var images, imageParts []string
+	var images, imageNames []string
 	for i, f := range req.Files {
-		part := fmt.Sprintf("file:%d", i)
-		if req.Progress.Sent(part) {
+		name := names[len(chunks)+i]
+		if req.Progress.Sent(name) {
 			continue
 		}
 		if isReplyImage(f) {
 			key, err := api.UploadImage(ctx, f.Data)
 			if err == nil {
-				images, imageParts = append(images, key), append(imageParts, part)
+				images, imageNames = append(images, key), append(imageNames, name)
 				continue
 			}
 			p.m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
@@ -202,27 +210,25 @@ func (p *larkProvider) replyMessages(ctx context.Context, c protocol.Connector, 
 			return nil, fmt.Errorf("upload %s: %w", f.Name, err)
 		}
 		b, _ := json.Marshal(map[string]string{"file_key": key})
-		files = append(files, larkMessage{LarkPayload{"file", string(b)}, []string{part}})
+		files = append(files, larkMessage{LarkPayload{"file", string(b)}, []string{name}})
 	}
-	chunks := len(splitText(req.Text, larkTextLimit))
-	last := fmt.Sprintf("text:%d", chunks-1)
-	inline := chunks > 0 && !req.Progress.Sent(last)
+	inline := len(chunks) > 0 && !req.Progress.Sent(names[len(chunks)-1])
 	texts := LarkReplyPayloads(req.Text)
 	if inline {
 		texts = LarkReplyPayloads(req.Text, images...)
 	}
 	for i := range chunks {
-		msg := larkMessage{texts[i], []string{fmt.Sprintf("text:%d", i)}}
-		if inline && i == chunks-1 {
-			msg.parts = append(msg.parts, imageParts...)
+		msg := larkMessage{texts[i], names[i : i+1 : i+1]}
+		if inline && i == len(chunks)-1 {
+			msg.parts = append(msg.parts, imageNames...)
 		}
-		if !req.Progress.Sent(msg.parts[0]) {
+		if !req.Progress.Sent(names[i]) {
 			out = append(out, msg)
 		}
 	}
 	if !inline {
 		for i, payload := range LarkReplyPayloads("", images...) {
-			out = append(out, larkMessage{payload, imageParts[i : i+1]})
+			out = append(out, larkMessage{payload, imageNames[i : i+1]})
 		}
 	}
 	return append(out, files...), nil

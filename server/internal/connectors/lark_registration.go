@@ -141,7 +141,7 @@ func NewLarkRegistrationClient(cfg LarkRegistrationClientConfig) *LarkRegistrati
 	cfg.FeishuDomain = strings.TrimRight(cfg.FeishuDomain, "/")
 	cfg.LarkDomain = strings.TrimRight(cfg.LarkDomain, "/")
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+		cfg.HTTPClient = outgoingHTTP(30 * time.Second)
 	}
 	if cfg.Source == "" {
 		cfg.Source = "ton618"

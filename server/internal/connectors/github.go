@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -99,6 +100,9 @@ func (g *TargetGH) Run(ctx context.Context, args []string, stdin []byte) (string
 	tgt, err := g.Resolve()
 	if err != nil {
 		return "", fmt.Errorf("gh is unavailable: %w", err)
+	}
+	if testing.Testing() {
+		return "", errRealServiceInTest
 	}
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
 		Command: "gh",
@@ -542,9 +546,14 @@ func (m *Manager) replyGitHub(ctx context.Context, c protocol.Connector, conv pr
 	}
 	marker := GitHubMarker(c.BotID)
 	var res protocol.ConnectorReplyResult
-	for i, chunk := range splitText(text, githubCommentLimit) {
+	chunks := splitText(text, githubCommentLimit)
+	names := partNames(chunks)
+	for i, chunk := range chunks {
+		if progress.Sent(names[i]) {
+			continue
+		}
 		body, _ := json.Marshal(map[string]string{"body": chunk + "\n\n" + marker})
-		out, err := progress.Send(ctx, []string{fmt.Sprintf("text:%d", i)}, func(ctx context.Context, _ string) (string, error) {
+		out, err := progress.Send(ctx, names[i:i+1], func(ctx context.Context, _ string) (string, error) {
 			return gh.Run(ctx, []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", repo, num), "--input", "-"}, body)
 		})
 		if err != nil {

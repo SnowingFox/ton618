@@ -20,11 +20,12 @@ import (
 // ChatAnswerStore keeps the answers (satisfied by *db.DB).
 type ChatAnswerStore interface {
 	TakeChatAnswers(ctx context.Context, claim time.Duration, limit int) ([]db.ChatAnswer, error)
-	BeginChatReply(ctx context.Context, a db.ChatAnswer, claim time.Duration) (db.ChatAnswer, error)
-	KeepChatAnswer(ctx context.Context, id string, tries int, claim time.Duration) (bool, error)
-	ChatPartsSent(ctx context.Context, id string, parts []string) error
-	SettleChatAnswer(ctx context.Context, id, failure string) error
-	ReleaseChatAnswer(ctx context.Context, id string, tries int, wait time.Duration, failure string) error
+	BeginChatReply(ctx context.Context, a db.ChatAnswer, contentKey string, claim time.Duration) (db.ChatAnswer, error)
+	EndChatReply(ctx context.Context, a db.ChatAnswer, failure string) error
+	KeepChatAnswer(ctx context.Context, a db.ChatAnswer, claim time.Duration) (bool, error)
+	ChatPartSent(ctx context.Context, id, entry string) error
+	SettleChatAnswer(ctx context.Context, a db.ChatAnswer, failure string) error
+	ReleaseChatAnswer(ctx context.Context, a db.ChatAnswer, wait time.Duration, failure string) error
 	PruneChatAnswers(ctx context.Context, maxAge time.Duration) error
 	AddTurnError(ctx context.Context, threadID, turnID, id, code, message string) error
 }
@@ -132,28 +133,32 @@ func (m *Manager) sendAnswer(a db.ChatAnswer) {
 	case errors.Is(err, errAnswerTaken):
 		return
 	case err == nil:
-		m.save("settle an answer", func(ctx context.Context) error { return m.deps.Store.SettleChatAnswer(ctx, a.ID, "") })
+		m.save("settle an answer", func(ctx context.Context) error { return m.deps.Store.SettleChatAnswer(ctx, a, "") })
 		return
 	}
 	m.log.Printf("thread %s: the answer of turn %s did not reach its chat (try %d): %v", a.ThreadID, a.TurnID, a.Tries, err)
 	if a.Tries <= len(answerWaits) && !errors.Is(err, ErrConnectorDisabled) {
 		m.save("keep an answer", func(ctx context.Context) error {
-			return m.deps.Store.ReleaseChatAnswer(ctx, a.ID, a.Tries, answerWaits[a.Tries-1], err.Error())
+			return m.deps.Store.ReleaseChatAnswer(ctx, a, answerWaits[a.Tries-1], err.Error())
 		})
 		return
 	}
 	text := "It didn't reach the chat: "
-	if len(progress.answer.Parts) > 0 {
+	if progress.answer.Said(isEnding) {
 		text = "Only a part of it reached the chat: "
 	}
-	m.save("say that an answer did not arrive", func(ctx context.Context) error { return m.tellThread(ctx, a, text+err.Error()) })
-	m.save("give up an answer", func(ctx context.Context) error { return m.deps.Store.SettleChatAnswer(ctx, a.ID, err.Error()) })
+	m.save("say that an answer did not arrive", func(ctx context.Context) error { return m.tellThread(ctx, a, "chat-answer-", text+err.Error()) })
+	m.save("give up an answer", func(ctx context.Context) error { return m.deps.Store.SettleChatAnswer(ctx, a, err.Error()) })
 }
 
 // answerChat sends what the turn has to say. Personal captains answer with `ton connectors reply`; the text
 // a turn ends with goes to a bound group only, and only when the captain has not answered there itself.
 func (m *Manager) answerChat(ctx context.Context, a db.ChatAnswer, progress *ReplyProgress) error {
-	conv, c, err := m.answerTarget(ctx, a)
+	conv, err := m.deps.Store.GetExternalConversation(ctx, a.ConversationID)
+	if err != nil {
+		return ignoreGone(err)
+	}
+	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
 	if err != nil {
 		return ignoreGone(err)
 	}
@@ -170,15 +175,15 @@ func (m *Manager) answerChat(ctx context.Context, a db.ChatAnswer, progress *Rep
 	case a.Status == db.ChatAnswerNotStarted && (bound || a.Integration):
 		text, kind = chatTurnFailedText, "connector"
 	}
-	if a.Replied {
+	if a.Said(isReply) && !a.Said(isEnding) {
 		text = ""
 	}
-	if a.ReplyCut && text == "" && a.Status != db.ChatAnswerNothingToDo {
-		line := "The captain's reply didn't reach the chat."
-		if a.Replied {
-			line = "Only a part of the captain's reply reached the chat."
+	if a.ReplyError != "" {
+		line := "The captain's own reply could not be sent: "
+		if a.Said(isReply) {
+			line = "The captain's own reply is not complete in the chat: "
 		}
-		if err := m.tellThread(ctx, a, line); err != nil {
+		if err := m.tellThread(ctx, a, "chat-reply-", line+a.ReplyError); err != nil {
 			return err
 		}
 	}
@@ -211,18 +216,8 @@ func (m *Manager) answerChat(ctx context.Context, a db.ChatAnswer, progress *Rep
 	return err
 }
 
-// answerTarget is the conversation an answer goes to.
-func (m *Manager) answerTarget(ctx context.Context, a db.ChatAnswer) (conv protocol.ExternalConversation, c protocol.Connector, err error) {
-	if finder, ok := m.deps.Store.(ConversationByThread); ok && a.ConversationID == "" {
-		conv, err = finder.GetConversationByThread(ctx, a.ThreadID)
-	} else {
-		conv, err = m.deps.Store.GetExternalConversation(ctx, a.ConversationID)
-	}
-	if err == nil {
-		c, err = m.deps.Store.GetConnector(ctx, conv.ConnectorID)
-	}
-	return conv, c, err
-}
+func isReply(n int) bool  { return n > 0 }
+func isEnding(n int) bool { return n == 0 }
 
 func ignoreGone(err error) error {
 	if errors.Is(err, db.ErrNotFound) {
@@ -232,8 +227,8 @@ func ignoreGone(err error) error {
 }
 
 // tellThread adds a line to the turn, so its thread shows that the chat did not get the answer.
-func (m *Manager) tellThread(ctx context.Context, a db.ChatAnswer, text string) error {
-	if err := m.deps.Store.AddTurnError(ctx, a.ThreadID, a.TurnID, "chat-answer-"+a.ID, "answer_not_delivered", truncateRunes(text, 300)); err != nil {
+func (m *Manager) tellThread(ctx context.Context, a db.ChatAnswer, about, text string) error {
+	if err := m.deps.Store.AddTurnError(ctx, a.ThreadID, a.TurnID, about+a.ID, "answer_not_delivered", truncateRunes(text, 300)); err != nil {
 		return ignoreGone(err)
 	}
 	if tg, ok := m.deps.Store.(ThreadGetter); ok && m.deps.Broadcaster != nil {

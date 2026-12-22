@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -59,9 +60,17 @@ func newChatGroup(t *testing.T) *chatGroup {
 	return g
 }
 
+// silentStream is a connection on which nobody writes. Without one a manager connects to Lark.
+type silentStream struct{}
+
+func (silentStream) Start(ctx context.Context) error { <-ctx.Done(); return nil }
+
 func (g *chatGroup) server() *Manager {
 	m := NewManager(Deps{Store: g.store, Sender: newFakeSender(), Logger: log.New(io.Discard, "", 0), SendRetryDelay: time.Millisecond,
-		NewLarkAPI: func(protocol.LarkConnectorConfig) LarkAPI { return g.lark }})
+		NewLarkAPI: func(protocol.LarkConnectorConfig) LarkAPI { return g.lark },
+		NewLarkStream: func(protocol.LarkConnectorConfig, func(context.Context, *larkim.P2MessageReceiveV1) error, LarkStreamHooks) LarkStream {
+			return silentStream{}
+		}})
 	g.t.Cleanup(func() { m.Close(context.Background()) })
 	return m
 }
@@ -78,7 +87,8 @@ func (g *chatGroup) turn() protocol.TurnRecord {
 
 func (g *chatGroup) end(tr protocol.TurnRecord, text string) {
 	g.t.Helper()
-	if err := g.store.PutChatAnswers(context.Background(), db.ChatAnswersFor(g.captain, tr.ID, db.ChatAnswerCompleted, text, "", tr.Source)); err != nil {
+	if err := g.store.EndTurnWithAnswers(context.Background(), tr.ID, protocol.TurnStatusCompleted, "", "", nil,
+		db.ChatAnswersFor(g.captain, tr.ID, db.ChatAnswerCompleted, text, "", tr.Source)); err != nil {
 		g.t.Fatal(err)
 	}
 }
@@ -181,41 +191,36 @@ func TestAnswerAfterACrash(t *testing.T) {
 	g := newChatGroup(t)
 	ctx := context.Background()
 	g.end(g.turn(), threeParts())
-	var dead db.ChatAnswer
 	taken, err := g.store.TakeChatAnswers(ctx, partClaim, 100)
-	for _, a := range taken {
-		if a.ConversationID == g.conv.ID {
-			dead = a
-		}
-	}
-	if err != nil || dead.ID == "" {
-		t.Fatalf("take: %+v, %v", taken, err)
+	if err != nil || len(taken) != 1 {
+		t.Fatalf("%d taken, %v", len(taken), err)
 	}
 	next := g.server()
 	g.round(next)
 	g.said() // still claimed
-	if err := g.store.ChatPartsSent(ctx, dead.ID, []string{"text:0"}); err != nil {
+	names := partNames(splitText(threeParts(), larkTextLimit))
+	dead := &ReplyProgress{m: next, answer: taken[0], tries: 1}
+	var used []string
+	send := func(err error) func(context.Context, string) (string, error) {
+		return func(_ context.Context, key string) (string, error) { used = append(used, key); return "om", err }
+	}
+	if _, err := dead.Send(ctx, names[:1], send(nil)); err != nil {
 		t.Fatal(err)
+	}
+	// It had sent the second message too, but could not note it.
+	if _, err := dead.Send(ctx, names[1:2], send(errors.New("it died here"))); err == nil {
+		t.Fatal("want the error of the send")
 	}
 	var keys []string
 	g.lark.onReply = func(_, key string) error { keys = append(keys, key); return nil }
-	// The dead server had sent the second part, but could not note it.
-	lost := &ReplyProgress{m: next, answer: dead, tries: 1}
-	var sentKey string
-	if _, err := lost.Send(ctx, []string{"text:1"}, func(_ context.Context, key string) (string, error) {
-		sentKey = key
-		return "", errors.New("it died here")
-	}); err == nil {
-		t.Fatal("want the error of the send")
-	}
 	g.due()
 	g.round(next)
 	g.said("TWO", "THREE")
-	if len(keys) != 2 || keys[0] != sentKey || keys[0] == keys[1] || len(sentKey) == 0 || len(sentKey) > 50 {
-		t.Fatalf("keys %q, the dead server used %q", keys, sentKey)
+	if len(keys) != 2 || keys[0] != used[1] || keys[0] == used[0] || keys[0] == keys[1] || len(keys[0]) == 0 || len(keys[0]) > 50 {
+		t.Fatalf("keys %q, the dead server used %q", keys, used)
 	}
-	// The dead one was only slow: it must not send on.
-	if _, err := lost.Send(ctx, []string{"text:2"}, func(context.Context, string) (string, error) { t.Error("sent without the claim"); return "", nil }); !errors.Is(err, errAnswerTaken) {
+	// It was only slow: it must not send on.
+	if _, err := dead.Send(ctx, names[2:], send(nil)); !errors.Is(err, errAnswerTaken) || len(used) != 2 {
 		t.Fatalf("send after losing the claim: %v", err)
 	}
 }
@@ -306,35 +311,40 @@ func TestOwnReplyThatBrokeOff(t *testing.T) {
 
 // The captain's reply is still being sent when the turn ends, or none of it arrived.
 func TestAnswerWaitsForTheOwnReply(t *testing.T) {
-	g := newChatGroup(t)
-	m := g.server()
-	ctx := context.Background()
-	for _, arrived := range []bool{true, false} {
-		tr := g.turn()
-		reply, err := g.store.BeginChatReply(ctx, db.ChatAnswer{TurnID: tr.ID, ConversationID: g.conv.ID, ContentKey: "k"}, replyClaim)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := g.store.BeginChatReply(ctx, db.ChatAnswer{TurnID: tr.ID, ConversationID: g.conv.ID, ContentKey: "k"}, replyClaim); !errors.Is(err, db.ErrChatReplyRunning) {
-			t.Fatalf("the same reply at the same time: %v", err)
-		}
-		g.end(tr, "I sent the report.")
-		g.round(m)
-		g.said()
-		if arrived {
-			err = g.store.SettleChatAnswer(ctx, reply.ID, "")
-		} else {
-			err = g.store.ReleaseChatAnswer(ctx, reply.ID, reply.Tries, 0, "refused")
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		g.round(m)
-		if arrived {
+	for name, failure := range map[string]string{"arrived": "", "refused": "refused"} {
+		t.Run(name, func(t *testing.T) {
+			g := newChatGroup(t)
+			m := g.server()
+			ctx := context.Background()
+			tr := g.turn()
+			ask := db.ChatAnswer{ConversationID: g.conv.ID, MessageIDs: []string{tr.Source.ExternalMessageID}}
+			reply, err := g.store.BeginChatReply(ctx, ask, "same", replyClaim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.store.BeginChatReply(ctx, ask, "same", replyClaim); !errors.Is(err, db.ErrChatReplyRunning) {
+				t.Fatalf("the same reply at the same time: %v", err)
+			}
+			if _, err := g.store.BeginChatReply(ctx, ask, "other", replyClaim); !errors.Is(err, db.ErrChatBusy) {
+				t.Fatalf("another reply at the same time: %v", err)
+			}
+			g.end(tr, "I sent the report.")
+			g.round(m)
 			g.said()
-		}
+			if failure == "" {
+				err = g.store.ChatPartSent(ctx, reply.ID, reply.Entry("x"))
+			}
+			if err = errors.Join(err, g.store.EndChatReply(ctx, reply, failure)); err != nil {
+				t.Fatal(err)
+			}
+			g.round(m)
+			if failure == "" {
+				g.said()
+			} else {
+				g.said("I sent the report.")
+			}
+		})
 	}
-	g.said("I sent the report.") // of the reply that did not arrive
 }
 
 // Of a reply with a picture and a file only the picture arrived: again, only the file goes out.
@@ -349,7 +359,8 @@ func TestOwnReplyWithFilesGoesOnWithTheRest(t *testing.T) {
 		return nil
 	}
 	png := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 32)...)
-	in := ReplyInput{Text: "The report", TurnID: g.turn().ID, Files: []ReplyFile{{Name: "a.png", Data: png}, {Name: "a.csv", Data: []byte("1")}}}
+	tr := g.turn()
+	in := ReplyInput{Text: "The report", TurnID: tr.ID, ReplyToMessageID: tr.Source.ExternalMessageID, Files: []ReplyFile{{Name: "a.png", Data: png}, {Name: "a.csv", Data: []byte("1")}}}
 	if _, err := m.ReplyWith(context.Background(), g.conv.ID, in); err == nil {
 		t.Fatal("want an error")
 	}
@@ -409,5 +420,136 @@ func TestGitHubReplyGoesOnAfterTheFailedComment(t *testing.T) {
 	posts := gh.posts()
 	if len(posts) != 3 || !strings.Contains(posts[1].stdin, "TWO") || !strings.Contains(posts[2].stdin, "THREE") {
 		t.Fatalf("%d comments", len(posts))
+	}
+}
+
+// Lark posted the captain's reply, but its answer got lost each time. What the turn ends with goes out with
+// the same key, so the group reads one message.
+func TestAnswerAfterALostAcknowledgementHasTheSameKey(t *testing.T) {
+	g := newChatGroup(t)
+	m := g.server()
+	posts := map[string]int{}
+	lose := true
+	g.lark.onReply = func(_, key string) error {
+		posts[key]++
+		if lose {
+			return errors.New("timeout")
+		}
+		return nil
+	}
+	tr := g.turn()
+	if _, err := m.ReplyWith(context.Background(), g.conv.ID, ReplyInput{Text: "done", TurnID: tr.ID, ReplyToMessageID: tr.Source.ExternalMessageID}); err == nil {
+		t.Fatal("want an error")
+	}
+	lose = false
+	g.end(tr, "I said that it is done.")
+	g.round(m)
+	if len(posts) != 1 {
+		t.Fatalf("%d messages in the group, want 1", len(posts))
+	}
+}
+
+// A captain may answer several times, also with the same words. After a reply that broke off, a changed one
+// adds what is not there yet.
+func TestSeveralOwnRepliesToOneMessage(t *testing.T) {
+	g := newChatGroup(t)
+	m := g.server()
+	ctx := context.Background()
+	tr := g.turn()
+	keys := map[string]bool{}
+	broken := ""
+	g.lark.onReply = func(content, key string) error {
+		if broken != "" && strings.Contains(content, broken) {
+			return errors.New("lark is busy")
+		}
+		keys[key] = true
+		return nil
+	}
+	reply := func(text string) error {
+		_, err := m.ReplyWith(ctx, g.conv.ID, ReplyInput{Text: text, TurnID: tr.ID, ReplyToMessageID: tr.Source.ExternalMessageID})
+		return err
+	}
+	if err := errors.Join(reply("on it"), reply("on it")); err != nil {
+		t.Fatal(err)
+	}
+	broken = "TWO"
+	if err := reply(threeParts()); err == nil {
+		t.Fatal("want an error")
+	}
+	broken = ""
+	if err := reply(strings.Replace(threeParts(), "TWO", "NEW", 1)); err != nil {
+		t.Fatal(err)
+	}
+	g.end(tr, "I sent the report.")
+	g.round(m)
+	g.said("on it", "on it", "ONE", "NEW", "THREE")
+	if len(keys) != 5 || len(g.lines(tr)) != 0 {
+		t.Fatalf("%d keys for 5 messages, the thread says %q", len(keys), g.lines(tr))
+	}
+}
+
+// Nothing of the captain's reply arrived: the text of the turn goes out, and the thread says so once.
+func TestRefusedOwnReplyIsSaidInTheThread(t *testing.T) {
+	g := newChatGroup(t)
+	m := g.server()
+	tr := g.turn()
+	g.lark.onReply = func(string, string) error { return errors.New("refused") }
+	if _, err := m.ReplyWith(context.Background(), g.conv.ID, ReplyInput{Text: "report", TurnID: tr.ID, ReplyToMessageID: tr.Source.ExternalMessageID}); err == nil {
+		t.Fatal("want an error")
+	}
+	g.end(tr, "I sent the report.")
+	g.round(m) // the first try fails too
+	g.lark.onReply = nil
+	g.due()
+	g.round(m)
+	g.said("I sent the report.")
+	if got := g.lines(tr); len(got) != 1 || !strings.Contains(got[0], "own reply could not be sent: refused") {
+		t.Fatalf("the thread says %q", got)
+	}
+}
+
+// A server has taken what the turn ended with, and then the captain's own reply comes in: before the first
+// message it goes first and alone, while messages go out it waits.
+func TestOwnReplyAfterTheAnswerWasTaken(t *testing.T) {
+	for name, sending := range map[string]bool{"before the first message": false, "while it is sent": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newChatGroup(t)
+			m := g.server()
+			ctx := context.Background()
+			tr := g.turn()
+			g.end(tr, "also done")
+			taken, err := g.store.TakeChatAnswers(ctx, partClaim, 100)
+			if err != nil || len(taken) != 1 {
+				t.Fatalf("%d taken, %v", len(taken), err)
+			}
+			done := make(chan error, 1)
+			reply := func() {
+				_, err := m.ReplyWith(ctx, g.conv.ID, ReplyInput{Text: "own words", TurnID: tr.ID, ReplyToMessageID: tr.Source.ExternalMessageID})
+				done <- err
+			}
+			want := []string{"own words"}
+			if sending {
+				g.lark.onReply = func(content, _ string) error {
+					if strings.Contains(content, "also done") {
+						go reply()
+						time.Sleep(300 * time.Millisecond)
+					}
+					return nil
+				}
+				want = []string{"also done", "own words"}
+			} else {
+				reply()
+			}
+			m.sendAnswer(taken[0])
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			g.due()
+			g.round(m)
+			g.said(want...)
+			if got := g.lines(tr); len(got) != 0 {
+				t.Fatalf("the thread says %q", got)
+			}
+		})
 	}
 }

@@ -538,10 +538,5 @@ func (m *Manager) ResolveLarkConversationProfile(ctx context.Context, c protocol
 	return m.ResolveConversationProfile(ctx, c, conv)
 }
 
-// ConversationByThread finds the conversation an integration thread answers (satisfied by *db.DB).
-type ConversationByThread interface {
-	GetConversationByThread(ctx context.Context, threadID string) (protocol.ExternalConversation, error)
-}
-
 // larkTurnFailedText is kept for backward compatibility with existing tests.
 const larkTurnFailedText = chatTurnFailedText
