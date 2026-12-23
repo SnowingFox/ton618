@@ -466,7 +466,7 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 		_ = s.cloud.TouchInteractive(tctx, sandboxID)
 		cancel()
 	}
-	closed := s.cloud.Using(sandboxID, shellDetachGrace)
+	closed := s.cloud.Using(sandboxID, time.Duration(shellDetachGraceNS.Load()))
 	go func() {
 		defer closed()
 		touch()

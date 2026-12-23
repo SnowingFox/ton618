@@ -1,7 +1,6 @@
 package sandbox
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -40,13 +39,9 @@ func serviceAccount(r db.CloudServiceRow) string {
 // oneEntryPerAccount refuses an entry for a provider account that another one has already (TON-421): each would list the
 // other's sandboxes, and the limits would count them twice. An entry that keeps its account can always be changed, so an
 // operator can turn off one that is there twice from before.
-func (s *Service) oneEntryPerAccount(ctx context.Context, row db.CloudServiceRow) error {
-	rows, err := s.db.ListCloudServices(ctx)
-	if err != nil {
-		return err
-	}
+func oneEntryPerAccount(row db.CloudServiceRow, all []db.CloudServiceRow) error {
 	account, same := serviceAccount(row), ""
-	for _, r := range rows {
+	for _, r := range all {
 		switch {
 		case account == "" || serviceAccount(r) != account:
 		case r.ID == row.ID:

@@ -21,6 +21,7 @@ type Store interface {
 	ReorderCloudServices(ctx context.Context, ids []string) error
 	GetCloudService(ctx context.Context, id string) (db.CloudServiceRow, error)
 	UpsertCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool) (db.CloudServiceRow, error)
+	SaveCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool, check func(all []db.CloudServiceRow) error) (db.CloudServiceRow, error)
 	SetCloudServiceHealth(ctx context.Context, id string, h db.CloudServiceHealthUpdate) error
 	CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error)
 
