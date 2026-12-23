@@ -14,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
@@ -97,6 +98,13 @@ func TestCloudOnlyForNamedPeople(t *testing.T) {
 	// Events: only people who may use Cloud, and it says so when not everybody may.
 	if got := f.srv.cloudMembers(ctx, f.teamWS.ID); len(got) != 1 || got[0] != f.creator.ID {
 		t.Errorf("events go to %v", got)
+	}
+	for name, ids := range map[string][]string{"the workspace": nil, "some people": {f.creator.ID, f.viewer.ID}, "others only": {f.viewer.ID}} {
+		ev := protocol.WorkspaceEvent{WorkspaceID: f.teamWS.ID, OnlyUserIDs: ids}
+		f.srv.onlyWithCloud(ctx, &ev)
+		if want := len(ids) != 1; ev.OnlyUserIDs == nil || (len(ev.OnlyUserIDs) == 1) != want || (want && ev.OnlyUserIDs[0] != f.creator.ID) {
+			t.Errorf("an event for %s goes to %v", name, ev.OnlyUserIDs)
+		}
 	}
 }
 

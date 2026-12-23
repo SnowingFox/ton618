@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
-	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
 // Cloud sandboxes API (TON-203, docs/cloud/CONTRACT.md "Routes").
@@ -203,39 +201,6 @@ func (s *Server) handleSetCloudDefaultSize(w http.ResponseWriter, r *http.Reques
 	out := s.cloud.ConfigView(r.Context(), c.workspaceID)
 	out.CanSetDefaultSize = true
 	writeJSON(w, http.StatusOK, out)
-}
-
-// GET /api/cloud/agent/ton618-daemon?arch=amd64|arm64 (public): the linux agent a sandbox
-// downloads when its template has none. The server's own build when it hosts one, else a
-// redirect to the release; X-Checksum-Sha256 carries the expected digest when known.
-func (s *Server) handleCloudAgentDownload(w http.ResponseWriter, r *http.Request) {
-	arch := strings.TrimSpace(r.URL.Query().Get("arch"))
-	if arch == "" {
-		arch = "amd64"
-	}
-	if !selfupdate.SupportedPlatform("linux", arch) {
-		writeError(w, http.StatusBadRequest, "validation_error", "arch must be amd64 or arm64")
-		return
-	}
-	if ddir := s.cfg.SandboxAgentDir(); ddir != "" {
-		if rel, ok := selfupdate.FromDir(ddir, "", "linux", arch); ok && rel.AssetName != "" {
-			if rel.SHA256 != "" {
-				w.Header().Set("X-Checksum-Sha256", rel.SHA256)
-			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			http.ServeFile(w, r, filepath.Join(ddir, rel.AssetName))
-			return
-		}
-	}
-	rel, err := s.daemonRelease(r.Context(), s.serverURL(r), "linux", arch)
-	if err != nil || rel.URL == "" {
-		writeError(w, http.StatusNotFound, "no_agent_build", "this server has no linux agent build to offer")
-		return
-	}
-	if rel.SHA256 != "" {
-		w.Header().Set("X-Checksum-Sha256", rel.SHA256)
-	}
-	http.Redirect(w, r, rel.URL, http.StatusFound)
 }
 
 // GET /api/cloud/sandboxes
@@ -844,7 +809,7 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if s.cfg.AuthMode != "jwt" && s.userID != "" {
 		managers[s.userID] = true // the local owner
 	}
-	maps.DeleteFunc(managers, func(id string, _ bool) bool { return !s.cloud.Allows(id) })
+	s.dropWithoutCloud(managers)
 	full := sb
 	send := func(v *protocol.CloudSandbox, ids []string) {
 		if len(ids) > 0 {
@@ -876,14 +841,12 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if !ev.ScopeToThread(th) {
 		return
 	}
-	if ev.OnlyUserIDs == nil && !s.cloud.AllowsEverybody() {
-		ev.OnlyUserIDs = s.cloudMembers(ctx, sb.WorkspaceID)
-	}
+	s.onlyWithCloud(ctx, &ev)
 	// Thread readers besides the managers (who already have the full view).
 	if ev.OnlyUserIDs != nil {
 		var rest []string
 		for _, id := range ev.OnlyUserIDs {
-			if !managers[id] && s.cloud.Allows(id) {
+			if !managers[id] {
 				rest = append(rest, id)
 			}
 		}
@@ -895,18 +858,6 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 		ev.ExceptUserIDs = keysOf(managers)
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
-}
-
-// cloudMembers are the people of a workspace who may use Cloud, when not everybody may.
-func (s *Server) cloudMembers(ctx context.Context, workspaceID string) []string {
-	out := []string{}
-	members, _ := s.db.ListWorkspaceMembers(ctx, workspaceID)
-	for _, m := range members {
-		if s.cloud.Allows(m.UserID) {
-			out = append(out, m.UserID)
-		}
-	}
-	return out
 }
 
 func keysOf(m map[string]bool) []string {
@@ -932,17 +883,8 @@ func (s *Server) BroadcastCloudSnapshot(snap protocol.CloudSnapshot, projectIDs 
 	}
 	for person, ids := range seenBy {
 		cp := snap
-		ev := protocol.WorkspaceEvent{WorkspaceID: workspaceID, OnlyUserID: person, Type: protocol.CloudSnapshotUpdatedEvent,
-			CloudSnapshot: &cp, ProjectIDs: ids, Deleted: deleted}
-		if person != "" && !s.cloud.Allows(person) {
-			continue
-		}
-		if person == "" && !s.cloud.AllowsEverybody() {
-			if ev.OnlyUserIDs = s.cloudMembers(context.Background(), workspaceID); len(ev.OnlyUserIDs) == 0 {
-				continue
-			}
-		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
+		s.broadcastWithCloud(protocol.WorkspaceEvent{WorkspaceID: workspaceID, OnlyUserID: person, Type: protocol.CloudSnapshotUpdatedEvent,
+			CloudSnapshot: &cp, ProjectIDs: ids, Deleted: deleted})
 	}
 }
 
