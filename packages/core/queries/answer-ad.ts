@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { whenSeen } from "../ads/ad-view";
 import type { AnswerAd, AnswerAdReply } from "../ads/answer-ad";
 import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
 
@@ -53,24 +54,10 @@ export function useReportAdSeen(): (view: string) => void {
   };
 }
 
-/** Calls `onSeen` once at least half of `element` has been on screen for a second. */
-export function useSeenForASecond(element: { current: Element | null }, onSeen: () => void): void {
+/** Calls `onSeen` once the card has really been seen (`whenSeen`). */
+export function useWhenSeen(element: { current: Element | null }, onSeen: () => void): void {
   useEffect(() => {
-    const el = element.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        clearTimeout(timer);
-        if (entry?.isIntersecting) timer = setTimeout(() => (observer.disconnect(), onSeen()), 1_000);
-      },
-      { threshold: 0.5 },
-    );
-    observer.observe(el);
-    return () => {
-      clearTimeout(timer);
-      observer.disconnect();
-    };
+    if (element.current) return whenSeen(element.current, onSeen);
     // One ad per mounted card: the callback never changes meaning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

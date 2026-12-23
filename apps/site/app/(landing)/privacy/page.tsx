@@ -39,13 +39,13 @@ const EN: Block[] = [
   {
     heading: "When you see or click an ad",
     body: [
-      "When an ad has been on your screen for a second, our server tells Gravity that this ad was seen. Your browser does not contact Gravity or the advertiser for this. We load no pictures or scripts from them.",
+      "When at least half of an ad has been on your screen for a second, with this tab open in front of you, our server tells Gravity that this ad was seen. Your browser does not contact Gravity or the advertiser for this. We load no pictures or scripts from them.",
       "When you click an ad, your browser opens Gravity’s page, which sends you on to the advertiser. Both then see what any website sees: your IP address, your browser and the time. They may use cookies. Their own privacy rules apply there.",
     ],
   },
   {
     heading: "What we keep",
-    body: ["The number of the answer, your account number and the day, for up to two days, so that an answer asks only once and the daily limits hold. We do not store the topic."],
+    body: ["The number of the answer, your account number and the day, so that an answer asks only once and the daily limits hold. We need this for two days. Older entries are deleted the next time our server asks for an ad for anyone; until then they stay. We do not store the topic."],
   },
   {
     heading: "How to avoid ads",
@@ -81,13 +81,13 @@ const ZH: Block[] = [
   {
     heading: "看到或点击广告时",
     body: [
-      "广告在屏幕上停留一秒后，由我们的服务器告诉 Gravity 这条广告被看到了。你的浏览器不会为此联系 Gravity 或广告主，我们也不加载他们的图片和脚本。",
+      "你正看着这个标签页，而且广告至少有一半在屏幕上停留了一秒后，由我们的服务器告诉 Gravity 这条广告被看到了。你的浏览器不会为此联系 Gravity 或广告主，我们也不加载他们的图片和脚本。",
       "点击广告后，你的浏览器会打开 Gravity 的页面，再跳转到广告主的网站。这时双方都能看到普通网站能看到的信息：你的 IP 地址、浏览器和访问时间，也可能使用 Cookie。那里适用他们自己的隐私规则。",
     ],
   },
   {
     heading: "我们保留什么",
-    body: ["回答的编号、你的账号编号和日期，最多保留两天，用来保证每条回答只请求一次，并控制每天的数量。我们不保存主题。"],
+    body: ["回答的编号、你的账号编号和日期，用来保证每条回答只请求一次，并控制每天的数量。这些记录我们只需要两天；更早的记录会在服务器下一次为任何人请求广告时删除，在那之前会一直保留。我们不保存主题。"],
   },
   {
     heading: "怎么避开广告",

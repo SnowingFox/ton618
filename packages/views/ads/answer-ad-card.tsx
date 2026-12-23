@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useReportAdSeen, useSeenForASecond, type AnswerAd } from "@ton618/core";
+import { useReportAdSeen, useWhenSeen, type AnswerAd } from "@ton618/core";
 import { buttonVariants, cn } from "@ton618/ui";
 import { Ton618Mark } from "@ton618/ui/icons/ton618-mark";
 import { DOCS_URL } from "../shell/sidebar-account-menu";
@@ -56,7 +56,7 @@ function AdRow({ label, brand, mark, title, text, cta, href, rel }: AdRowProps):
 export function AnswerAdCard({ ad }: { ad: AnswerAd }): React.JSX.Element {
   const row = React.useRef<HTMLDivElement>(null);
   const reportSeen = useReportAdSeen();
-  useSeenForASecond(row, () => ad.view && reportSeen(ad.view));
+  useWhenSeen(row, () => ad.view && reportSeen(ad.view));
   return (
     <div ref={row}>
       <AdRow label="Sponsored" brand={ad.brand} title={ad.title} text={ad.text} cta={ad.cta} href={ad.href} rel="noopener noreferrer nofollow sponsored" />
