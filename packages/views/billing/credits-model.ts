@@ -41,10 +41,11 @@ export function creditsExhausted(account: BillingAccount | undefined): boolean {
   return account.outOfCredits;
 }
 
-/** True when cloud machines can't start: no plan and no balance, or out of credits. */
+/** True when Cloud can't start: no free time left, and no plan and no balance, or out of credits. */
 export function cloudNeedsFunding(account: BillingAccount | undefined): boolean {
   if (!account || !billingEnforced(account)) return false;
   if (account.outOfCreditsPolicy === "allow_overdraft") return false;
+  if ((account.cloudFree?.left ?? 0) > 0) return false;
   return (account.planId === "free" && account.balanceMicros <= 0) || account.outOfCredits;
 }
 
@@ -93,6 +94,16 @@ export function creditsNoticeCopy(
       body: "Your workspace has used its credits. Your own subscriptions and API keys keep working.",
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
+    };
+  }
+  if (account?.cloudFree) {
+    // UTC, like the server: the month begins there for everybody at the same time.
+    const again = new Date(account.cloudFree.resetsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    return {
+      title: "Your free Cloud time is used up",
+      body: `It starts again on ${again}. Your own devices are free.`,
+      actionLabel,
+      alternative: { kind: "local", label: "Run on your device" },
     };
   }
   return {

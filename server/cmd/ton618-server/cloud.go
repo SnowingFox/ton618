@@ -48,7 +48,7 @@ func (n cloudNodes) Disconnect(nodeID string) {
 }
 
 // cloudDriverFactories builds drivers for service rows.
-func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.ProviderID]sandbox.DriverFactory {
+func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbox.ProviderID]sandbox.DriverFactory {
 	return map[sandbox.ProviderID]sandbox.DriverFactory{
 		sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			var c protocol.CloudServiceE2BConfig
@@ -72,10 +72,10 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 			}
 			return d, nil
 		},
-		sandbox.ProviderAgent37: func(db.CloudServiceRow) (sandbox.Driver, error) {
+		sandbox.ProviderAgent37: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			a := cfg.EnvAgent37
 			return agent37.New(agent37.Config{APIKey: a.APIKey, APIURL: a.APIURL, ExecURL: a.ExecURL, Template: a.Template,
-				UserAgent: "ton618/" + api.ServerVersion, Logf: log.Printf})
+				UserAgent: "ton618/" + api.ServerVersion, Logf: log.Printf, Scope: scope, KeyChanged: sandbox.Agent37KeyChanged(row, a.APIKey)})
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
 			desktopOn := isEnvTruthy(os.Getenv("TON618_FAKE_SANDBOX_DESKTOP"))
@@ -141,7 +141,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	svc := sandbox.New(sandbox.Options{
 		Store:     store,
 		Config:    sc,
-		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes")),
+		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes"), scope),
 		Billing:   billing.NewCloudBilling(ledger),
 		Tokens:    authSvc,
 		Nodes:     cloudNodes{hub: hub},
@@ -157,6 +157,9 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		NoPrepare:     noPrepare,
 		AgentBinary:   hostedAgentBinary(cfg),
 	})
+	if ledger != nil {
+		ledger.SetCloudFree(int64(sc.Person.FreeMinutes))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15e9)
 	defer cancel()
 	if err := svc.LoadServices(ctx); err != nil {

@@ -23,7 +23,8 @@ client-side. It isn't rewritten as Next pages.
 | `/sandbox-preview`, `/sandbox-preview/*` | server | isolated sandbox previews (`Content-Security-Policy: sandbox ...`, opaque origin) |
 | `/previews/:id` | app | authenticated app-origin Wake page for sleeping previews (owner-only Wake) |
 | `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
-| `/privacy` | site | `app/(landing)/privacy/page.tsx`, static: what is sent for an ad (English and Chinese) |
+| `/privacy` | site | `app/(landing)/privacy/page.tsx`, static: what is sent for an ad and for Cloud (English and Chinese) |
+| `/terms` | site | `app/(landing)/terms/page.tsx`, static: what Cloud may not be used for (English and Chinese) |
 | `/ads/answer`, `/ads/answer/seen` | site | POST from the app only: the real ad under an answer, and that it was seen (`packages/core/ads`); "off" unless `GRAVITY_ADS_LIVE=1` and a key |
 | anything else | app | `app/(app)/[...slug]`: client-only `Ton618WebApp` (react-router) |
 

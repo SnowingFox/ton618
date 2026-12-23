@@ -41,6 +41,8 @@ type svcEntry struct {
 	err    error // driver construction error (misconfigured)
 	// diskFree is how much of the provider's disk was free at the last check, in percent (nil = it doesn't say).
 	diskFree *float64
+	// balanceSaid is what the log said last about its balance.
+	balanceSaid string
 }
 
 func (e *svcEntry) label() string { return ProviderLabel(e.row.Provider) + " · " + e.row.Name }
@@ -129,8 +131,12 @@ func (s *Service) seedEnvService(ctx context.Context) error {
 		return err
 	case s.cfg.Provider == string(ProviderAgent37):
 		// No key: it stays in the environment, and without it the service is off.
-		_, err := s.db.UpsertCloudService(ctx, db.CloudServiceRow{ID: EnvAgent37ServiceID, Name: "default", Provider: string(ProviderAgent37),
-			Enabled: true, Priority: -1, MaxRunning: s.cfg.MaxRunningService, Source: "env"}, false)
+		known, err := s.agent37KeyMark(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = s.db.UpsertCloudService(ctx, db.CloudServiceRow{ID: EnvAgent37ServiceID, Name: "default", Provider: string(ProviderAgent37),
+			Enabled: true, Priority: -1, MaxRunning: s.cfg.MaxRunningService, Source: "env", Config: known}, false)
 		return err
 	case s.cfg.EnvE2B.APIKey != "":
 		cfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: s.cfg.EnvE2B.APIURL, SandboxURL: s.cfg.EnvE2B.SandboxURL,
@@ -243,6 +249,7 @@ func (s *Service) sizeFor(e *svcEntry, id string) (Size, bool) {
 // circuit after CircuitAfter consecutive failures.
 func (s *Service) HealthCheckAll(ctx context.Context) {
 	now := s.now()
+	s.onlyUsers() // a change of the list is in the log also when nobody asks
 	var changed bool
 	for _, e := range s.entries() {
 		if e == nil {
@@ -262,6 +269,7 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			res := e.driver.Check(cctx, CallMeta{RequestID: NewRequestID()})
 			cancel()
+			s.watchBalance(ctx, e)
 			upd.LatencyMS = res.LatencyMS
 			s.mu.Lock()
 			e.diskFree = res.DiskFree

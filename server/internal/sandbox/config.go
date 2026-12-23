@@ -69,6 +69,8 @@ type Config struct {
 	OnlyUsers     OnlyUsers
 	OnlyUsersFile string
 	EnvAgent37    EnvAgent37
+	// Person bounds what one person may have (person_limits.go).
+	Person PersonLimits
 	// MaxRunningService is how many sandboxes run at once on the env-seeded Agent37 service.
 	MaxRunningService int
 }
@@ -225,8 +227,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
+	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 5)
+	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", 0),
+		OwnerRunning: integer("TON618_CLOUD_MAX_RUNNING_OWNER", 3), OwnerKept: integer("TON618_CLOUD_MAX_KEPT_OWNER", 5),
+		FreeMinutes: integer("TON618_CLOUD_FREE_MINUTES", 0)}
 	errs = append(errs, c.loadGate(get)...)
-	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 2)
 	if len(c.Sizes) == 0 {
 		c.Sizes = DefaultSizes()
 	}

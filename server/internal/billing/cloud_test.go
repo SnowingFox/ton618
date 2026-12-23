@@ -119,11 +119,11 @@ func TestSandboxUsageDrawdown(t *testing.T) {
 	if got := balanceFromLedger(ledger(t, l, ws)); got != a.BalanceMicros {
 		t.Fatalf("ledger balance %d != account %d", got, a.BalanceMicros)
 	}
-	if ok, code, _ := cb.AdmitSandbox(ctx, ws); ok || code != protocol.CloudErrOutOfCredits {
+	if ok, code, _ := cb.AdmitSandbox(ctx, ws, ""); ok || code != protocol.CloudErrOutOfCredits {
 		t.Fatalf("admit when out of credits: ok=%v code=%q", ok, code)
 	}
 	exec(t, store, `UPDATE billing_accounts SET out_of_credits_policy = 'allow_overdraft' WHERE workspace_id = $1`, ws)
-	if ok, _, _ := cb.AdmitSandbox(ctx, ws); !ok {
+	if ok, _, _ := cb.AdmitSandbox(ctx, ws, ""); !ok {
 		t.Fatal("overdraft account refused")
 	}
 	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_c", end.Add(3*time.Minute), 60, 5_000)); err != nil {
@@ -142,7 +142,7 @@ func TestSandboxAdmissionNotEnforced(t *testing.T) {
 	ws := newWorkspace(t, store)
 	l := newLedger(store, billing.Options{NotEnforced: true})
 	cb := billing.NewCloudBilling(l)
-	if ok, code, msg := cb.AdmitSandbox(ctx, ws); !ok {
+	if ok, code, msg := cb.AdmitSandbox(ctx, ws, ""); !ok {
 		t.Fatalf("self-hosted refused: %s %s", code, msg)
 	}
 	if err := cb.RecordSandboxUsage(ctx, sandboxWindow(ws, "sbx_free", time.Now().UTC(), 30, 700)); err != nil {
@@ -160,11 +160,11 @@ func TestSandboxAdmissionNotEnforced(t *testing.T) {
 	}
 	// Enforced server, Free plan, no balance: refused.
 	l2 := newLedger(store, billing.Options{})
-	if ok, code, _ := billing.NewCloudBilling(l2).AdmitSandbox(ctx, ws); ok || code != protocol.CloudErrOutOfCredits {
+	if ok, code, _ := billing.NewCloudBilling(l2).AdmitSandbox(ctx, ws, ""); ok || code != protocol.CloudErrOutOfCredits {
 		t.Fatalf("enforced free: ok=%v code=%q", ok, code)
 	}
 	// A nil ledger admits and bills nothing.
-	if ok, _, _ := billing.NewCloudBilling(nil).AdmitSandbox(ctx, ws); !ok {
+	if ok, _, _ := billing.NewCloudBilling(nil).AdmitSandbox(ctx, ws, ""); !ok {
 		t.Fatal("nil ledger refused")
 	}
 }

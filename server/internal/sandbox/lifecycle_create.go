@@ -81,7 +81,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		s.logSandbox(row, "no sandbox: %v", err)
 		return nil, gateErr(code, row, err)
 	}
-	if code, aerr := s.admitBilling(ctx, req.WorkspaceID); aerr != nil {
+	if code, aerr := s.admitBilling(ctx, req.WorkspaceID, req.OwnerUserID); aerr != nil {
 		return refuse(code, code, protocol.CloudEventAdmissionRefused, aerr)
 	}
 	var usable []*svcEntry
@@ -91,7 +91,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		case !s.keepsWork(ctx, e):
 			deletes = true
 			s.logf("cloud: service %s gets no sandbox: %v", e.row.ID, ErrServiceDeletes)
-		case !s.hasDisk(e, createDiskFloor):
+		case !s.hasDisk(e, createDiskFloor), !s.balanceFor(ctx, e, req.OwnerUserID):
 			full = true
 		default:
 			usable = append(usable, e)
@@ -120,8 +120,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		return refuse(protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, protocol.CloudEventCreateFailed, ErrNoService)
 	}
 
-	limits := db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, PersonKept: s.cfg.MaxKeptPerson, ServiceKept: s.cfg.MaxKeptService}
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, serviceAdmissions(usable),
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.limitsFor(req.OwnerUserID), serviceAdmissions(usable),
 		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
 			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
 		db.CloudEventRow{Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,

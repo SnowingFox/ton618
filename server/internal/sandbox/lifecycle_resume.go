@@ -44,21 +44,25 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if !s.hasDisk(e, wakeDiskFloor) {
 			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
 		}
-		if code, aerr := s.admitBilling(ctx, r.WorkspaceID); aerr != nil {
+		if code, aerr := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID); aerr != nil {
 			req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
 			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
 			return nil, gateErr(code, r, aerr)
 		}
-		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.cfg.MaxRunning, e.row.MaxRunning,
+		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.limitsFor(r.OwnerUserID), e.row.MaxRunning,
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 		if err != nil {
 			return nil, heldStart(err, r)
 		}
 		if outcome.RefusedCode != "" {
 			var aerr error
-			if outcome.ServiceLimit > 0 {
-				aerr = fmt.Errorf("%w: %d of %d are running on %s", ErrLimitReached, outcome.ServiceCount, outcome.ServiceLimit, e.row.Name)
-			} else {
+			switch {
+			case outcome.ServiceLimit > 0: // all of them together, not this workspace
+				s.logSandbox(outcome.Row, "no wake: %d of %d are running on the service", outcome.ServiceCount, outcome.ServiceLimit)
+				aerr, outcome.RefusedCode = ErrCloudFull, protocol.CloudErrFull
+			case outcome.RefusedCode == protocol.CloudErrKeptLimitReached:
+				aerr = fmt.Errorf("%w: %s", ErrKeptLimit, outcome.RefusedText)
+			default:
 				aerr = fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning)
 			}
 			req.progress(protocol.SandboxStageFailed, aerr.Error(), &outcome.Row)

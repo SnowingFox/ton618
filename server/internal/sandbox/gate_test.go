@@ -40,7 +40,7 @@ func TestAgent37Settings(t *testing.T) {
 		return sandbox.LoadConfig(func(k string) string { return env[k] })
 	}
 	c, err := load()
-	if err != nil || c.Provider != "agent37" || c.EnvAgent37.APIKey != "k" || c.DefaultSize != "small" || len(c.Sizes) != 1 || c.Sizes[0].DiskMB != 8192 || c.MaxRunningService != 2 {
+	if err != nil || c.Provider != "agent37" || c.EnvAgent37.APIKey != "k" || c.DefaultSize != "small" || len(c.Sizes) != 1 || c.Sizes[0].DiskMB != 8192 || c.MaxRunningService != 5 || c.Person.Running != 1 || c.MaxKeptPerson != 2 || c.MaxKeptService != 15 || c.Person.BalanceLow != 1.5 || c.Person.BalanceStop != 0.75 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	if cents := c.CostMicros(3600, 2, 4096); cents < 5500 || cents > 6500 { // 6 dollars per 1000 hours

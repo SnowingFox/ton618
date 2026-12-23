@@ -210,7 +210,7 @@ func cloudGateMessage(err error) string {
 	}
 	switch cloudGateCode(err) {
 	case protocol.CloudErrOutOfCredits:
-		return "Out of credits for cloud sandboxes"
+		return strings.TrimPrefix(msg, sandbox.ErrOutOfCredits.Error()+": ")
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
 	case protocol.CloudErrLimitReached:

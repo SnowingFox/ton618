@@ -38,7 +38,7 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 		s.logSandbox(r, "meter: %v", err)
 		return
 	}
-	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
+	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, OwnerUserID: r.OwnerUserID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
 		Seconds: secs, VCPU: r.VCPU, MemoryMB: r.MemoryMB, Micros: micros, From: *from, To: to,
 		IdempotencyKey: fmt.Sprintf("sandbox:%s:%d", r.ID, to.Unix())}); err != nil {
 		s.logSandbox(r, "bill: %v", err)
