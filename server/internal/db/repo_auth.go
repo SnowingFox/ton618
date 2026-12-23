@@ -213,6 +213,14 @@ func (d *DB) RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) 
 	return tag.RowsAffected(), nil
 }
 
+// CountLiveNodeTokens returns how many tokens can still register as nodeID.
+func (d *DB) CountLiveNodeTokens(ctx context.Context, nodeID string, at time.Time) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM node_tokens
+		WHERE node_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)`, nodeID, at.UTC()).Scan(&n)
+	return n, err
+}
+
 // NodeTokenIdleTTL is how long a device or pool node token lives without being used
 // (TON-123). TouchNodeToken slides it; machine tokens keep the fixed expiry they were minted with.
 const NodeTokenIdleTTL = 30 * 24 * time.Hour

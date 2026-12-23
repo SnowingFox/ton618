@@ -138,7 +138,7 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, d
 	defer cancel()
 	cur, err := s.db.GetCloudSandbox(ctx, r.ID)
 	if err != nil || cur.State.Terminal() || cur.State == protocol.CloudSandboxKilling ||
-		(cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID))) {
+		(cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || cur.OpOpen || s.Busy(r.ID))) {
 		return // the sweep looks at what the provider still has
 	}
 	s.releaseLease(r.ID)
