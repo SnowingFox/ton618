@@ -11,6 +11,10 @@ import (
 // It may still arrive, so it must not be sent again by itself.
 var ErrInputUnknown = errors.New("the agent did not confirm this message, so it is unknown whether it arrived; check before you send it again")
 
+// ErrInputRefused: the agent, or the mode it runs in, said no to a message while its turn goes on.
+// It took nothing, so the message can wait for the next turn.
+var ErrInputRefused = errors.New("the running agent does not take this message")
+
 // errInputBlocked: a message did not reach the agent because the agent is not reading its input.
 var errInputBlocked = errors.New("the agent is not reading its input")
 

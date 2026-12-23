@@ -14,6 +14,8 @@
     "./stores": "./stores/index.ts",
     "./queries": "./queries/index.ts",
     "./devtool": "./devtool/index.ts",
+    "./ads/gravity-ad-handler": "./ads/gravity-ad-handler.ts",
+    "./ads/ad-topics": "./ads/ad-topics.ts",
     "./fixtures/cloud": "./fixtures/cloud.ts"
   },
   "scripts": {
@@ -21,6 +23,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@gravity-ai/api": "1.10.2",
     "@tanstack/react-query": "^5.74.0",
     "zod": "^3.24.2",
     "zustand": "^5.0.3"

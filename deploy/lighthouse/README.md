@@ -118,13 +118,28 @@ Check a drain: `curl -s 127.0.0.1:8000/api/health` (`drainingPeers`, `drainingTu
 
 ## Ads
 
-A sample ad built into the app can stand under an answer (`packages/views/ads`). It asks nobody,
-loads nothing and needs no key. It is off unless `/etc/ton618/site.env` has the line `ADS_SAMPLE=1`,
-which a deploy reads when it builds the site. To turn it off, remove the line and deploy again.
+An ad can stand under an answer in the web app (`packages/views/ads`, `packages/core/ads`). Off unless
+`/etc/ton618/site.env` (root, 0600) switches it on:
 
-It shows only to a person alone with their own work: a thread they created that nobody else can see
-(private and unshared, or in a workspace with no second member, open invitation or invite link),
-under the newest finished answer to a message they sent, and not after a reload.
+```sh
+ADS_SAMPLE=1           # the sample built into the app: asks nobody, loads nothing
+GRAVITY_ADS_LIVE=1     # real, billed ads; needs the key too
+GRAVITY_API_KEY=…
+```
+
+- **Switch real ads off:** delete the `GRAVITY_ADS_LIVE=1` line and `sudo systemctl restart ton618-site`.
+- A new key: change the line, same restart. The site reads the key at run time only. Without a key
+  the live switch does nothing and the sample shows, if it is on.
+- Switching live or sample **on** needs a deploy: the app learns at build time that it may ask.
+- An ad shows only to a person alone with their own work: a thread they created that nobody else can
+  see, under the newest finished answer to a message they sent, and not after a reload.
+- Real ads: never for the EU, EEA, Switzerland, the UK, the US or an unknown country
+  (`CF-IPCountry`, `ad-countries.ts`); at most 20 a day per person and 800 for the site
+  (`handlers_answer_ad.go`); one request per answer.
+- Gravity is told one of 30 fixed topics and a random number. `/privacy` on the site says it in full:
+  change that page together with the code.
+- Check: `POST /ads/answer` from the app answers `{"ad":null,"reason":…}` with `off`, `country`,
+  `not_here`, `no_topic`, `limit` or `no_ad`. `off` means the switch or the key is missing.
 
 ## Configuration
 

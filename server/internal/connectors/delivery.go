@@ -62,7 +62,9 @@ func (m *Manager) sendReply(ctx context.Context, c protocol.Connector, conv prot
 	if err != nil {
 		return protocol.ConnectorReplyResult{}, err
 	}
-	if p, ok := m.provider(c.Kind); ok {
+	// The first try took the typing sign off its message; a retry must not take it off a newer one.
+	retry := a != nil && a.Own && len(a.Messages) > 0
+	if p, ok := m.provider(c.Kind); ok && !retry {
 		m.clearChatTypingForMessage(ctx, p, c, conv, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
 	}
 	stored := a != nil

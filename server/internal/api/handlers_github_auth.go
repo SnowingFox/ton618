@@ -593,6 +593,7 @@ func (s *Server) admitGitHubUser(ctx context.Context, gu githubapp.GitHubUser, w
 		created, err := s.db.CreateGitHubUser(ctx, ws, string(auth.RoleMember), gu.ID, gu.Login, gu.Name, email, gu.AvatarURL)
 		if err == nil {
 			_ = s.db.AddWorkspaceMember(ctx, ws, created.UserID, string(auth.RoleMember))
+			s.membersChanged(ws)
 		}
 		return created, err
 	}

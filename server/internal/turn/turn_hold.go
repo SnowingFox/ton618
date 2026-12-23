@@ -205,24 +205,7 @@ func (c *Coordinator) StartOrHold(ctx context.Context, threadID string, input St
 	if err != nil {
 		return SendResult{}, err
 	}
-	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
-	q, err := qs.EnqueueThreadMessage(ctx, protocol.QueuedMessage{
-		ThreadID:     thread.ID,
-		SenderUserID: strings.TrimSpace(input.UserID),
-		Message:      input.Message,
-		Attachments:  input.Attachments,
-		Source:       input.Source,
-		Intent:       input.Intent,
-		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
-		Held:         true,
-		Options:      queuedOptions(input),
-	}, thread.WorkspaceID)
-	if err != nil {
-		return SendResult{}, err
-	}
-	c.broadcastQueue(ctx, thread)
-	q.Held = c.TurnsHeld(ctx) // else it only waits for the messages before it
-	return SendResult{Queued: &q}, nil
+	return c.enqueue(ctx, qs, thread, input)
 }
 
 // ErrSenderLostAccess: the sender of a stored message can no longer write in the thread.

@@ -764,7 +764,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		res, serr := m.deps.Sender.SendOrSteer(ctx, threadID, startInput)
 		if err = serr; err == nil {
 			in.noteHeld(res.Queued)
-			if deferredUpsert {
+			if deferredUpsert && res.Queued == nil { // the running turn still answers its own message
 				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
 					m.log.Printf("connector %s: refresh conversation %s meta: %s", c.ID, conv.ID, errkind.Of(uerr))
 				}

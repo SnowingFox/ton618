@@ -1,4 +1,4 @@
-import { registerClientStateResetListener } from "@ton618/core";
+import { registerClientStateResetListener, useThreadStreamStore } from "@ton618/core";
 import type { MentionEntity } from "./mention-model";
 
 const KEY = "ton618.recentMentions.v1";
@@ -59,6 +59,22 @@ export function clearRecentMentions(): void {
     // Ignore storage failures.
   }
 }
+
+/** A thread the person lost, or that was deleted: its title goes from the list too (TON-360). */
+useThreadStreamStore.subscribe(({ forgotten }, before) => {
+  if (forgotten === before.forgotten) return;
+  const recent = loadRecentMentions();
+  const kept = recent.filter(({ key }) => {
+    const [kind, id = ""] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+    return !((kind === "threads" || kind === "captains") && (forgotten[id] ?? 0) > (before.forgotten[id] ?? 0));
+  });
+  if (kept.length === recent.length) return;
+  try {
+    safeStorage()?.setItem(KEY, JSON.stringify(kept));
+  } catch {
+    clearRecentMentions();
+  }
+});
 
 registerClientStateResetListener(() => {
   clearRecentMentions();

@@ -45,6 +45,9 @@ const (
 // not arrive.
 var answerWaits = []time.Duration{5 * time.Second, 20 * time.Second, time.Minute, 3 * time.Minute}
 
+// errAnswerOld: it could not be sent for a day (db.ChatAnswer.Old).
+var errAnswerOld = errors.New("it is more than a day old")
+
 // answerSending is the state of the loop that sends answers.
 type answerSending struct {
 	wake    chan struct{}
@@ -137,6 +140,10 @@ func (m *Manager) sendAnswer(a db.ChatAnswer) {
 			return m.deps.Store.SettleChatAnswer(ctx, a, failure)
 		})
 	}
+	if n := len(a.Messages); n > 0 && a.Sent == n {
+		settle("") // all of it is in the chat, only that was not noted
+		return
+	}
 	if a.Own {
 		settle(a.Error) // its agent can't retry it any more
 		return
@@ -153,7 +160,7 @@ func (m *Manager) sendAnswer(a db.ChatAnswer) {
 		return
 	}
 	m.log.Printf("thread %s: the answer of turn %s did not reach its chat (try %d): %s", a.ThreadID, a.TurnID, a.Tries, errkind.Of(err))
-	if a.Tries <= len(answerWaits) && !errors.Is(err, ErrConnectorDisabled) {
+	if a.Tries <= len(answerWaits) && !errors.Is(err, ErrConnectorDisabled) && !errors.Is(err, errAnswerOld) {
 		_ = m.save("keep an answer", func(ctx context.Context) error {
 			return m.deps.Store.ReleaseChatAnswer(ctx, a, answerWaits[a.Tries-1], err.Error())
 		})
@@ -202,6 +209,10 @@ func (m *Manager) answerChat(ctx context.Context, a *db.ChatAnswer) error {
 		m.clearChatTypingForMessage(ctx, p, c, conv, target)
 		return nil
 	}
+	if a.Old {
+		m.clearChatTypingForMessage(ctx, p, c, conv, target)
+		return errAnswerOld
+	}
 	if !c.Enabled {
 		return ErrConnectorDisabled
 	}
@@ -232,8 +243,11 @@ func (m *Manager) tellThread(ctx context.Context, a db.ChatAnswer, failure strin
 	how := what + " could not be sent: "
 	if len(a.Messages) > 0 {
 		how = fmt.Sprintf("%s is not confirmed (%d of %d messages are): ", what, a.Sent, len(a.Messages))
+		if a.Own { // before the reason, which may be cut
+			how += fmt.Sprintf("`ton connectors reply %s --retry %s` sends the rest. ", a.ConversationID, a.ID)
+		}
 	}
-	if err := m.deps.Store.AddTurnError(ctx, a.ThreadID, a.TurnID, "chat-answer-"+a.ID, "answer_not_delivered", truncateRunes(how+failure, 300)); err != nil {
+	if err := m.deps.Store.AddTurnError(ctx, a.ThreadID, a.TurnID, db.ChatAnswerBlockID(a.ID), "answer_not_delivered", truncateRunes(how+failure, 300)); err != nil {
 		return ignoreGone(err)
 	}
 	if tg, ok := m.deps.Store.(ThreadGetter); ok && m.deps.Broadcaster != nil {

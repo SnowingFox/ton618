@@ -23,6 +23,8 @@ client-side. It isn't rewritten as Next pages.
 | `/sandbox-preview`, `/sandbox-preview/*` | server | isolated sandbox previews (`Content-Security-Policy: sandbox ...`, opaque origin) |
 | `/previews/:id` | app | authenticated app-origin Wake page for sleeping previews (owner-only Wake) |
 | `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
+| `/privacy` | site | `app/(landing)/privacy/page.tsx`, static: what is sent for an ad (English and Chinese) |
+| `/ads/answer`, `/ads/answer/seen` | site | POST from the app only: the real ad under an answer, and that it was seen (`packages/core/ads`); "off" unless `GRAVITY_ADS_LIVE=1` and a key |
 | anything else | app | `app/(app)/[...slug]`: client-only `Ton618WebApp` (react-router) |
 
 The app's own paths are unchanged:
@@ -110,6 +112,9 @@ so all calls are same-origin.
 |---|---|---|
 | `DOCS_URL` | `http://localhost:5191` in `next dev`, else `https://docs-ton618.ai-skills.sh` | `/docs` redirect, every docs link |
 | `TON618_SERVER_URL` | `http://127.0.0.1:8618` in `next dev`, unset in production | Next proxies `/api`, `/ws`, `/gateway` to it when set |
+| `NEXT_PUBLIC_ADS_LIVE` | unset (off) | build time: `1` lets the app ask `/ads/answer` for a real ad |
+| `GRAVITY_ADS_LIVE`, `GRAVITY_API_KEY` | unset (off) | run time, server only, read on every request: real ads need both |
+| `TON618_INTERNAL_SERVER_URL` | unset | run time: where `/ads/answer` reaches ton618-server |
 | `NEXT_PUBLIC_ADS_SAMPLE` | unset (off) | build time: `1` shows the built-in sample ad under answers; it sends and loads nothing |
 | `TON618_DEV_MOCK` | off | dev: don't inject the local-owner secret (sign in like production) |
 | `TON618_LOCAL_SECRET_FILE` | `~/.ton618/local-secret` | dev: the secret the proxy adds for a local-mode server |
