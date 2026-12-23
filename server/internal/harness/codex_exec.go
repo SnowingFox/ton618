@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"strings"
 	"sync/atomic"
 
@@ -96,6 +97,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 		doneCh:      make(chan struct{}),
 		sessionID:   req.ProviderSessionID,
 		started:     make(map[string]bool),
+		items:       make(map[string]bool),
 		cleanupImgs: cleanupImgs,
 	}
 	go func() {
@@ -119,6 +121,7 @@ type codexExecTurn struct {
 	sessionID   string
 	finalText   strings.Builder
 	started     map[string]bool
+	items       map[string]bool // every item of the turn: a request brings at least one
 	usage       *protocol.TurnUsage
 	errCode     string
 	errMessage  string
@@ -225,6 +228,9 @@ func (t *codexExecTurn) parseLine(line string) {
 		return
 	}
 
+	if ev.Item != nil {
+		t.items[ev.Item.ID] = true
+	}
 	switch ev.Type {
 	case "thread.started":
 		if ev.ThreadID != "" {
@@ -332,9 +338,18 @@ func (t *codexExecTurn) parseLine(line string) {
 
 	case "turn.completed":
 		if ev.Usage != nil {
-			// Kept as this turn's usage: without per-request usage there is no way to tell a
-			// carried-over running total from a fresh count, so no baseline is applied here.
-			u := openAITurnUsage(codexUsageCounters(ev.Usage.InputTokens, ev.Usage.CachedInputTokens, ev.Usage.OutputTokens, ev.Usage.ReasoningOutputTokens))
+			// The total of the whole Codex thread, also after a resume (TON-432). It is stored as such
+			// in every case, so the next turn can be told apart.
+			total := codexUsageCounters(ev.Usage.InputTokens, ev.Usage.CachedInputTokens, ev.Usage.OutputTokens, ev.Usage.ReasoningOutputTokens)
+			own, known := codexExecCounters(t.req, t.sessionID, total)
+			if !known {
+				log.Printf("thread %s turn %s: codex usage not stored: the total before this turn is not known", t.req.ThreadID, t.req.TurnID)
+				own = protocol.UsageCounters{}
+			} else if !codexUsagePossible(own, int64(len(t.items))+1, 0) {
+				logCodexUsageImpossible(t.req)
+				own = protocol.UsageCounters{}
+			}
+			u := openAITurnUsage(own)
 			applyListPricing(u, t.req.RouteMeta.Pricing)
 			t.usage = u
 			t.cb.emit(protocol.StreamEvent{
@@ -346,6 +361,7 @@ func (t *codexExecTurn) parseLine(line string) {
 				CacheReadTokens: &u.CacheReadTokens,
 				ReasoningTokens: &u.ReasoningTokens,
 				TotalTokens:     &u.TotalTokens,
+				UsageSnapshot:   codexUsageSnapshot(t.sessionID, total),
 			})
 		}
 

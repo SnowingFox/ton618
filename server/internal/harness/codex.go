@@ -235,6 +235,8 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		toolInputs:      make(map[string]map[string]any),
 		activeTasks:     make(map[string]*protocol.BackgroundTask),
 		tempCleanups:    []func(){cleanupImgs},
+		// A Codex thread that this turn started has used nothing before.
+		mainUsage: codexMeter{known: sessionID != strings.TrimSpace(req.ProviderSessionID)},
 	}
 
 	conn.SetHandlers(active.handleNotification, active.handleServerRequest)
@@ -294,9 +296,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		return nil, fmt.Errorf("codex turn/start: %w", err)
 	}
 
-	active.mu.Lock()
-	active.codexTurnID = extractCodexTurnID(startRaw)
-	active.mu.Unlock()
+	active.turnAnswered(extractCodexTurnID(startRaw))
 
 	go active.waitLoop()
 	return active, nil

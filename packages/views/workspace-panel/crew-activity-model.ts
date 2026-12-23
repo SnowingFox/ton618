@@ -31,3 +31,8 @@ export function crewRowSpend(
     costUsd: cost > 0 ? cost : undefined,
   };
 }
+
+/** The thread runs on a person's own plan (Codex or Claude sign-in): its cost is a list-price estimate. */
+export function paidByPlan(routeId: string | undefined): boolean {
+  return routeId?.startsWith("subscription:") ?? false;
+}

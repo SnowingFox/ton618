@@ -118,13 +118,19 @@ func TestCodexTokenUsagePerTurn(t *testing.T) {
 			in: 1000, cached: 6000, out: 400, reasoning: 60, totalTok: 7400,
 		},
 		{
-			name:  "delta smaller than the last request: total",
+			name:  "stored total is ahead of Codex's: only this turn's request",
 			req:   harness.TurnRequest{ProviderSessionID: "codex-thr", UsageBaseline: base},
 			total: codexTok(12000, 9000, 600, 210), last: codexTok(7000, 6000, 400, 60),
-			in: 3000, cached: 9000, out: 600, reasoning: 210, totalTok: 12600,
+			in: 1000, cached: 6000, out: 400, reasoning: 60, totalTok: 7400,
 		},
 		{
-			name:  "baseline from another Codex thread: total",
+			name:  "resumed thread without a baseline: only this turn's request",
+			req:   harness.TurnRequest{ProviderSessionID: "codex-thr"},
+			total: codexTok(17000, 14000, 900, 260), last: codexTok(7000, 6000, 400, 60),
+			in: 1000, cached: 6000, out: 400, reasoning: 60, totalTok: 7400,
+		},
+		{
+			name:  "a thread this turn started: total, whatever is stored for another one",
 			req:   harness.TurnRequest{UsageBaseline: &protocol.UsageSnapshot{SessionID: "other", Models: base.Models}},
 			total: codexTok(17000, 14000, 900, 260), last: codexTok(7000, 6000, 400, 60),
 			in: 3000, cached: 14000, out: 900, reasoning: 260, totalTok: 17900,
@@ -167,7 +173,7 @@ func TestCodexTokenUsageMultipleUpdates(t *testing.T) {
 }
 
 // codex exec --json: turn.completed usage is split (no double counting of cached input) and,
-// with no per-request usage to tell a carried-over total from a fresh count, kept as is.
+// for a Codex thread that this turn started, is the turn's.
 func TestCodexExecUsageNoDoubleCount(t *testing.T) {
 	mock := &mockExecTarget{
 		handler: func(_ context.Context, req target.ExecRequest, _ io.Reader, stdout, _ io.Writer) error {
@@ -181,7 +187,7 @@ func TestCodexExecUsageNoDoubleCount(t *testing.T) {
 		},
 	}
 	active, err := harness.NewCodexRunner(nil).StartTurn(context.Background(), mock, harness.TurnRequest{
-		TurnID: "turn-ex", Prompt: "go", ProviderSessionID: "exec-thr",
+		TurnID: "turn-ex", Prompt: "go",
 	}, harness.Callbacks{})
 	if err != nil {
 		t.Fatalf("StartTurn: %v", err)
@@ -266,15 +272,15 @@ func TestCodexTokenUsagePricedFromCatalog(t *testing.T) {
 // request's prompt only, and cached input (already inside input) is not added on top.
 func TestCodexContextFollowsLatestPromptNotTurnCounters(t *testing.T) {
 	evs := runCodexTokenUsage(t, harness.TurnRequest{},
-		map[string]any{"total": codexTok(2_000_000, 1_900_000, 9000, 100), "last": codexTok(120_000, 118_000, 300, 10), "modelContextWindow": 258400},
-		map[string]any{"total": codexTok(7_111_322, 6_641_913, 30616, 2640), "last": codexTok(146_746, 146_000, 400, 20), "modelContextWindow": 258400},
+		map[string]any{"total": codexTok(240_000, 230_000, 300, 10), "last": codexTok(240_000, 230_000, 300, 10), "modelContextWindow": 258400},
+		map[string]any{"total": codexTok(386_746, 376_000, 700, 30), "last": codexTok(146_746, 146_000, 400, 20), "modelContextWindow": 258400},
 	)
 	if len(evs) != 2 {
 		t.Fatalf("want 2 turn_usage, got %d", len(evs))
 	}
 	u := evs[1].Usage
 	// The billed counters stay the turn's sums, with cached input split out of input.
-	wantCodexUsage(t, u, 7_111_322-6_641_913, 6_641_913, 30616, 2640, 7_111_322+30616)
+	wantCodexUsage(t, u, 386_746-376_000, 376_000, 700, 30, 386_746+700)
 	if u.ContextUsedTokens == nil || *u.ContextUsedTokens != 146_746 {
 		t.Fatalf("context tokens = %v, want 146746 (latest request's input, cached included once)", u.ContextUsedTokens)
 	}

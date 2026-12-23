@@ -311,8 +311,35 @@ func (t *codexAppServerTurn) handleRateLimitsUpdated(params json.RawMessage) {
 	})
 }
 
+// turnAnswered notes Codex's id of the turn and counts the updates that came before it was known.
+func (t *codexAppServerTurn) turnAnswered(codexTurnID string) {
+	t.usageMu.Lock()
+	defer t.usageMu.Unlock()
+	t.mu.Lock()
+	t.codexTurnID = codexTurnID
+	t.mu.Unlock()
+	t.usageReady = true
+	for _, params := range t.earlyUsage {
+		t.countTokenUsage(params)
+	}
+	t.earlyUsage = nil
+}
+
 func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
+	t.usageMu.Lock()
+	defer t.usageMu.Unlock()
+	if !t.usageReady {
+		t.earlyUsage = append(t.earlyUsage, params)
+		return
+	}
+	t.countTokenUsage(params)
+}
+
+// countTokenUsage adds an update to the turn's usage and reports it. Callers hold usageMu.
+func (t *codexAppServerTurn) countTokenUsage(params json.RawMessage) {
 	var p struct {
+		ThreadID   string `json:"threadId"`
+		TurnID     string `json:"turnId"`
 		TokenUsage struct {
 			Total *struct {
 				InputTokens           int64 `json:"inputTokens"`
@@ -355,25 +382,51 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 	}
 
 	t.mu.Lock()
-	sessionID := t.sessionID
-	var turnCounters protocol.UsageCounters
-	var snap *protocol.UsageSnapshot
-	if total != nil {
-		turnCounters = codexTurnCounters(t.req.UsageBaseline, sessionID, *total, last, &t.usageRestored)
-		snap = codexUsageSnapshot(sessionID, *total)
-	} else {
-		// Only per-request usage: sum it over the turn.
-		t.lastUsageAccum = addCounters(t.lastUsageAccum, *last)
-		turnCounters = t.lastUsageAccum
-	}
+	sessionID, codexTurnID := t.sessionID, t.codexTurnID
 	t.mu.Unlock()
+	// Sub-agents are Codex threads of their own on the same connection, with their own totals.
+	isMain := p.ThreadID == "" || sessionID == "" || p.ThreadID == sessionID
+	window := int64(p.TokenUsage.ModelContextWindow)
+	var snap *protocol.UsageSnapshot
+	switch {
+	case total == nil: // only per-request usage: sum it over the turn
+		t.lastUsageAccum = addCounters(t.lastUsageAccum, *last)
+	case !isMain:
+		m := t.subUsage[p.ThreadID]
+		if m == nil {
+			m = &codexMeter{}
+			if t.subUsage == nil {
+				t.subUsage = map[string]*codexMeter{}
+			}
+			t.subUsage[p.ThreadID] = m
+		}
+		m.add(*total, last, nil)
+	case !t.mainUsage.counting && p.TurnID != "" && codexTurnID != "" && p.TurnID != codexTurnID:
+		t.mainUsage.before(*total)
+		return
+	default:
+		t.mainUsage.add(*total, last, codexStoredTotal(t.req.UsageBaseline, sessionID))
+		snap = codexUsageSnapshot(sessionID, *total)
+	}
+	own := t.mainUsage.used()
+	if !codexUsagePossible(own, t.mainUsage.requests, window) {
+		if !t.mainUsage.dropped {
+			t.mainUsage.dropped = true
+			logCodexUsageImpossible(t.req)
+		}
+		own = protocol.UsageCounters{}
+	}
+	turnCounters := addCounters(t.lastUsageAccum, own)
+	for _, m := range t.subUsage {
+		turnCounters = addCounters(turnCounters, m.used())
+	}
 
 	u := openAITurnUsage(turnCounters)
 	applyListPricing(u, t.req.RouteMeta.Pricing)
 	if p.TokenUsage.ModelContextWindow > 0 {
 		cw := p.TokenUsage.ModelContextWindow
 		u.ContextWindow = &cw
-		if last != nil {
+		if last != nil && isMain {
 			// The latest request's prompt (input already includes cached input), never the
 			// turn's summed counters (TON-159).
 			u.ContextUsedPercent, u.ContextUsedTokens = contextUsage(last.Input, cw)
@@ -381,6 +434,10 @@ func (t *codexAppServerTurn) handleTokenUsageUpdated(params json.RawMessage) {
 	}
 
 	t.mu.Lock()
+	if !isMain && t.usage != nil {
+		// How full the window is stays the main agent's reading.
+		u.ContextUsedPercent, u.ContextUsedTokens, u.ContextWindow = t.usage.ContextUsedPercent, t.usage.ContextUsedTokens, t.usage.ContextWindow
+	}
 	t.usage = u
 	t.mu.Unlock()
 
