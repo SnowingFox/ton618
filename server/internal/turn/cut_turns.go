@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -21,7 +22,8 @@ const afterCutNote = `[The last run in this thread was cut when the ton618 serve
 
 // cutTurnStore is the optional Store extension (satisfied by *db.DB) for turns a server stop or crash cut.
 type cutTurnStore interface {
-	EndCutTurn(ctx context.Context, turnID string, status protocol.TurnStatus, code, message string, durationMS *int64, agentStopped bool) error
+	EndCutTurn(ctx context.Context, turnID string, status protocol.TurnStatus, code, message string, durationMS *int64, agentStopped bool, goOn db.GoOn) error
+	DontContinue(ctx context.Context, threadID string) error
 	SendAfterCut(ctx context.Context, threadID, cutTurnID string) (bool, error)
 	WarnAfterCut(ctx context.Context, threadID string) (bool, error)
 	WarnedAfterCut(ctx context.Context, threadID string) error
@@ -67,3 +69,31 @@ func (c *Coordinator) SendAfterCut(ctx context.Context, threadID, cutTurnID stri
 	go c.DrainThreadQueue(context.WithoutCancel(ctx), threadID)
 	return true, nil
 }
+
+// SetContinueAfterRestart: threads whose turns this server cuts when it stops go on by themselves.
+func (c *Coordinator) SetContinueAfterRestart(on bool) { c.goesOn.Store(on) }
+
+// goOnAs says who the thread of a turn that this server cuts goes on as. Not when somebody pressed Stop, and
+// not when the agent had not begun: then its message may never have reached it, and Retry sends that again.
+func (c *Coordinator) goOnAs(m *managedTurn, targetID string) db.GoOn {
+	if !c.goesOn.Load() || m.stopped.Load() || m.actingUser == "" || !m.normalizer.HasVisibleOutput() {
+		return db.GoOn{}
+	}
+	return db.GoOn{UserID: m.actingUser, TargetID: targetID}
+}
+
+// dontContinue is part of Stop: whoever stops a thread does not want it to go on by itself either.
+func (c *Coordinator) dontContinue(ctx context.Context, threadID string) {
+	cs, ok := c.store.(cutTurnStore)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second) // Stop itself must not wait for a database that is away
+	defer cancel()
+	if err := cs.DontContinue(ctx, threadID); err != nil {
+		log.Printf("thread %s: it may go on by itself although it was stopped: %s", threadID, errkind.Of(err))
+	}
+}
+
+// CountAutoWake takes one slot of a captain's automatic wakes.
+func (c *Coordinator) CountAutoWake(captainID string) { c.crewWaker.count(captainID) }

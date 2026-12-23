@@ -22,6 +22,13 @@ func SetAgentExitWait(d time.Duration) func() {
 	return func() { agentExitWait = old }
 }
 
+// PressStop is a Stop whose turn is still ending when the server stops.
+func PressStop(c *Coordinator, threadID string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	c.active[threadID].stopped.Store(true)
+}
+
 // SetReconnectNoticeDelay changes when c's chats say "Reconnecting".
 func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Lock()

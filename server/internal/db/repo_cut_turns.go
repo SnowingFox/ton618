@@ -13,15 +13,18 @@ import (
 // waits in such a thread starts only when the server that stopped has written down that the agent ended, or
 // when a person says so.
 
-// EndCutTurn stores the end of a turn this server cuts because it stops, and whether its agent has ended.
-func (d *DB) EndCutTurn(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64, agentStopped bool) error {
+// EndCutTurn stores the end of a turn this server cuts because it stops, whether its agent has ended, and who
+// its thread then goes on as by itself.
+func (d *DB) EndCutTurn(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64, agentStopped bool, goOn GoOn) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		// Its thread first, then the turn: the order in which a new turn locks them.
 		if err := markCut(ctx, tx, []string{turnID}, agentStopped); err != nil {
 			return err
 		}
-		_, err := updateTurnStatus(ctx, tx, turnID, status, errCode, errMsg, durationMS)
-		return err
+		if _, err := updateTurnStatus(ctx, tx, turnID, status, errCode, errMsg, durationMS); err != nil || !agentStopped || goOn == (GoOn{}) {
+			return err
+		}
+		return letGoOn(ctx, tx, turnID, goOn)
 	})
 }
 

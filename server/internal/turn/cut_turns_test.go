@@ -445,6 +445,63 @@ func TestTheNoteReachesOneAgent(t *testing.T) {
 	}
 }
 
+// workingRunner is an agent that has begun and that ends when it is asked to.
+type workingRunner struct{ harness.Runner }
+
+func (r workingRunner) StartTurn(ctx context.Context, on target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
+	req.Agents.Started()(true)
+	cb.OnSessionID("session")
+	cb.OnEvent(protocol.StreamEvent{Type: "text_delta", TurnID: req.TurnID, Delta: "on it"})
+	active, err := r.Runner.StartTurn(ctx, on, req, cb)
+	return cancelledTurn{active}, err
+}
+
+// Which threads a planned stop lets go on by themselves.
+func TestPlannedStopLetsTheThreadGoOn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		off, silent, stopped bool
+		want                 int
+	}{
+		"an agent that worked":         {want: 1},
+		"switched off":                 {off: true},
+		"an agent that had not begun":  {silent: true},
+		"somebody pressed Stop before": {stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCutEnv(t)
+			e.wrap = func(r harness.Runner) harness.Runner {
+				if tc.silent {
+					return &exitingRunner{Runner: r, exits: []error{nil}}
+				}
+				return workingRunner{r}
+			}
+			ctx := context.Background()
+			if _, err := e.store.Pool().Exec(ctx, `DELETE FROM turns_to_continue`); err != nil {
+				t.Fatal(err)
+			}
+			th := e.thread(false)
+			c := e.server()
+			c.SetContinueAfterRestart(!tc.off)
+			res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID})
+			if err != nil || res.Turn == nil {
+				t.Fatalf("start: %+v, %v", res, err)
+			}
+			e.waitStarted()
+			if tc.stopped {
+				turn.PressStop(c, th.ID)
+			}
+			e.stop(c)
+			list, err := e.store.TurnsToContinue(ctx)
+			if err != nil || len(list) != tc.want {
+				t.Fatalf("goes on: %+v, %v, want %d", list, err, tc.want)
+			}
+			if tc.want == 1 && list[0] != (db.TurnToContinue{ThreadID: th.ID, TurnID: res.Turn.ID, UserID: db.DefaultUserID, TargetID: th.TargetID}) {
+				t.Errorf("goes on as %+v", list[0])
+			}
+		})
+	}
+}
+
 // blockedRunner is still starting its agent when the server stops.
 type blockedRunner struct {
 	harness.Runner

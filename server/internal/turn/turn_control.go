@@ -128,10 +128,12 @@ func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
 
 // CancelTurn gracefully stops the currently active turn on threadID.
 func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
+	c.dontContinue(ctx, threadID) // first: a turn that starts by itself right now is then found below
 	c.mu.RLock()
 	m, ok := c.active[threadID]
 	var active harness.ActiveTurn
 	if ok {
+		m.stopped.Store(true)
 		active = m.active
 	}
 	c.mu.RUnlock()
