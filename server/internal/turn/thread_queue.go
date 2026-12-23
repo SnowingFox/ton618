@@ -65,7 +65,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 		Held:         held,
 	}
-	if held || !protocol.IsWorkstream(thread) {
+	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
 	} else { // behind another member's turn it runs with the workstream's settings
 		msg.Options = &protocol.QueuedTurnOptions{AutoWake: input.AutoWake}

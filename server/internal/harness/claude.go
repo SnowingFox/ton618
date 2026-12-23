@@ -69,7 +69,7 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 	}
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
+	proc, err := req.startAgent(turnCtx, execTarget, target.ExecRequest{
 		Command: "claude",
 		Args:    args,
 		Cwd:     req.Cwd,

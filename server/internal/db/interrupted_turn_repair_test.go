@@ -159,7 +159,7 @@ func TestATurnThisServerInterruptedIsNotRebuiltAgain(t *testing.T) {
 	th := f.thread()
 	lt := f.start(th)
 	lt.say("half a reply")
-	if _, err := f.store.ReconcileOrphanedActiveStateForThreads(f.ctx, []string{th.ID}); err != nil {
+	if _, err := f.store.ReconcileOrphanedTurns(f.ctx, map[string]string{th.ID: ""}); err != nil {
 		t.Fatal(err)
 	}
 	f.wantShown("after the restart", th, "half a reply")

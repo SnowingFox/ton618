@@ -79,10 +79,11 @@ func threadBusy(err error) bool {
 	return errors.Is(err, harness.ErrInputRefused) || (errors.Is(err, ErrTurnAlreadyActive) && !errors.Is(err, ErrThreadRetiring))
 }
 
-// waitingMessages are the queued messages that will still start by themselves.
+// waitingMessages are the queued messages that will still start by themselves: not the ones that could not
+// start, nor the ones behind a cut run, which wait for a person (TON-374).
 func waitingMessages(ctx context.Context, qs WorkstreamQueueStore, threadID string) ([]protocol.QueuedMessage, error) {
 	list, err := qs.ListThreadQueuedMessages(ctx, threadID)
-	return slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" }), err
+	return slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" || q.AfterCut != "" }), err
 }
 
 // mayPass: the running turn acts for the sender and only other people's messages wait. Theirs need a

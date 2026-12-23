@@ -133,6 +133,14 @@ export function useWithdrawQueuedMessage() {
   });
 }
 
+/** Start the messages that wait behind a cut turn (the server's thread.queue then removes them). */
+export function useSendAfterCut() {
+  const api = useApi();
+  return useMutation<void, Error, { threadId: string; turnId: string }>({
+    mutationFn: ({ threadId, turnId }) => api.sendAfterCut(threadId, turnId),
+  });
+}
+
 /** Add a queued message to the thread's cached queue (the sender sees it before the event). */
 export function rememberQueuedMessage(queryClient: QueryClient, q: QueuedMessage): void {
   queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(q.threadId), (d) => {

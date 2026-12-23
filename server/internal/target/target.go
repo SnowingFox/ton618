@@ -49,11 +49,11 @@ type StreamProcess struct {
 	Stderr io.ReadCloser
 	Stdin  io.WriteCloser
 
+	exitWitness
 	waitFn   func() error
 	cancelFn func() error
 
 	waitOnce sync.Once
-	waitErr  error
 
 	cancelOnce sync.Once
 	cancelErr  error
