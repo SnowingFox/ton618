@@ -107,6 +107,8 @@ func (m *memStore) GetNodeTokenBySecretHash(_ context.Context, h string) (db.Nod
 	}
 	return db.NodeTokenRow{}, db.ErrNotFound
 }
+func (*memStore) CountLiveNodeTokens(context.Context, string, time.Time) (int, error) { return 0, nil }
+
 func (m *memStore) RevokeNodeTokens(_ context.Context, nodeID string, at time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

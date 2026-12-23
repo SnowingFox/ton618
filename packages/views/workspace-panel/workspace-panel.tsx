@@ -5,7 +5,6 @@ import {
   useBotIntegrations,
   useBotPRs,
   useIssueCounts,
-  useMachines,
   useProjectPRs,
   useShellStore,
   useTargetGit,
@@ -31,8 +30,6 @@ import {
 import { CaptainSharedContextTabs } from "./captain-shared-context-tabs";
 import { GitDiffDrawer } from "../thread/git-diff-drawer";
 import { SubagentSideView } from "../thread/subagent-side-view";
-import { collapseSubagentLineages } from "../thread/subagent-view-model";
-import { collectThreadTasks } from "../thread/transcript-model";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { useSpawnCrewForIssue } from "./crew-popovers";
 import { PanelSandboxTabs } from "./panel-sandbox-tabs";
@@ -46,7 +43,7 @@ import { IssuesTab, useBotIdentity } from "./issues-tab";
 import { openIssueCountQuery } from "./issues-tab-model";
 import { OverviewTab, type PendingNeedsYou } from "./overview-tab";
 import type { PanelAddMenuPage } from "./panel-add-menu-model";
-import { effectivePullRequestState } from "./pr-stacks-model";
+import { PanelHome } from "./panel-home";
 import { PanelPendingSkeleton } from "./panel-pending-skeleton";
 import { PanelPRsTab } from "./panel-prs-tab";
 import { PanelScrollArea } from "./panel-scroll-area";
@@ -161,24 +158,21 @@ export function WorkspacePanel({
   const setActiveTab = useWorkspacePanelStore((s) => s.setActiveTab);
   const openTab = useWorkspacePanelStore((s) => s.openTab);
   const closeTab = useWorkspacePanelStore((s) => s.closeTab);
-  const openBotFile = useWorkspacePanelStore((s) => s.openBotFile);
   const setFocusedBotFile = useWorkspacePanelStore((s) => s.setFocusedBotFile);
   const openDriveFile = useWorkspacePanelStore((s) => s.openDriveFile);
   const setFocusedDrivePath = useWorkspacePanelStore((s) => s.setFocusedDrivePath);
   const openIssueTab = useWorkspacePanelStore((s) => s.openIssueTab);
   const replaceIssueTab = useWorkspacePanelStore((s) => s.replaceIssueTab);
   const closeIssueTab = useWorkspacePanelStore((s) => s.closeIssueTab);
-  const openSideTab = useWorkspacePanelStore((s) => s.openSideTab);
   const closeSideTab = useWorkspacePanelStore((s) => s.closeSideTab);
   const openSubagent = useWorkspacePanelStore((s) => s.openSubagent);
-  const openFlowTab = useWorkspacePanelStore((s) => s.openFlowTab);
   const closeFlowTab = useWorkspacePanelStore((s) => s.closeFlowTab);
   const openDesktopTab = useWorkspacePanelStore((s) => s.openDesktopTab);
   const replaceDesktopTab = useWorkspacePanelStore((s) => s.replaceDesktopTab);
   const closeDesktopTab = useWorkspacePanelStore((s) => s.closeDesktopTab);
 
-  /** Expand the panel to fullscreen when viewing a remote desktop from a docked layout. */
-  const [desktopExpanded, setDesktopExpanded] = React.useState(false);
+  const [newTabVisit, setNewTabVisit] = React.useState(0);
+  const [panelExpanded, setPanelExpanded] = React.useState(false);
   /** Flow (and step) the Flows tab should open on, set from the Overview card. */
   const [flowFocus, setFlowFocus] = React.useState<{ code?: string; step?: string; n: number }>({ n: 0 });
   /** Outcome open in the Outcomes tab's detail view (null = the list). */
@@ -238,21 +232,13 @@ export function WorkspacePanel({
     return list;
   }, [isBot, botPRsQuery.data, threadPRsQuery.data, projectPRsQuery.data]);
 
-  const openPRCount = React.useMemo(
-    () =>
-      allPRs.filter((pr) => {
-        const st = effectivePullRequestState(pr);
-        return st === "open" || st === "draft";
-      }).length,
-    [allPRs],
-  );
-
   const targetsQuery = useTargets({ enabled: mounted && Boolean(thread?.targetId) });
   const target = targetsQuery.data?.find((t) => t.id === thread?.targetId);
   // Changes, Files and Shell show the folder the server names for a project's thread, as the page does.
   const folder = useThreadFolder(thread, target, thread?.worktreePath || thread?.cwd, mounted);
   const filesFolder = withStoredFolder(folder, filesCwd ?? cwd ?? (thread?.worktreePath || thread?.cwd));
   const gitQuery = useTargetGit(thread?.targetId, folder.cwd, {
+    threadId,
     enabled: mounted && Boolean(thread?.targetId && folder.cwd),
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
@@ -263,7 +249,6 @@ export function WorkspacePanel({
 
   // Execution targets + Cloud/Device shell & Desktop capability gating (TON-224, TON-225, TON-246).
   const isCloudThread = Boolean(isCloud || thread?.runOn === "cloud");
-  const machinesQuery = useMachines(undefined, { enabled: live });
   const {
     liveSandbox,
     sandboxLoaded,
@@ -290,23 +275,6 @@ export function WorkspacePanel({
     targets: targetsQuery.data,
   });
 
-  // Same count the Overview's Subagents section shows (lineages collapsed).
-  const subagentCount = React.useMemo(
-    () =>
-      collapseSubagentLineages(collectThreadTasks(stream).filter((e) => e.task.kind === "subagent"))
-        .length,
-    [stream],
-  );
-
-  const boundMachine = React.useMemo(() => {
-    if (!thread?.targetId) return undefined;
-    const machines = machinesQuery.data ?? [];
-    if (target?.machineId) {
-      return machines.find((m) => m.id === target.machineId);
-    }
-    return machines.find((m) => m.targetId && m.targetId === thread.targetId);
-  }, [thread?.targetId, target, machinesQuery.data]);
-
   if (!mounted) return null;
 
   // Bot-only tabs drop out on non-bot threads; workstreams drop Outcomes & Integrations.
@@ -322,10 +290,10 @@ export function WorkspacePanel({
   const activePreviewId = isPreviewTabId(activeTab) ? parsePreviewTabId(activeTab) : null;
   const activeTabBodyKey = workspacePanelTabBodyKey(activeTab);
   const effectivePresentation: SideSheetPresentation =
-    activeDesktopId && desktopExpanded && presentation === "docked"
+    panelExpanded && presentation === "docked"
       ? "fullscreen"
       : presentation;
-  const openMenuPage = (id: PanelAddMenuPage) => {
+  const openPanelPage = (id: PanelAddMenuPage) => {
     if (id === "browser") onOpenBrowser?.();
     else if (id === "preview") {
       const latest = activePreviews[0];
@@ -333,6 +301,10 @@ export function WorkspacePanel({
     } else if (id === "shell") handleOpenShell();
     else if (id === "desktop") openDesktopTab(threadId, liveSandbox?.id ?? null, defaults);
     else openTab(threadId, id, defaults);
+  };
+  const openOutcome = (ref?: string) => {
+    setOutcomeFocus(ref ?? null);
+    openTab(threadId, "outcomes", defaults);
   };
   const handleCloseTab = (tab: WorkspacePanelTabId) => {
     const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
@@ -346,7 +318,7 @@ export function WorkspacePanel({
     else if (shellRef && isShellTabId(tab)) {
       handleCloseShellTab(tab);
     } else if (desktopRef) {
-      setDesktopExpanded(false);
+      setPanelExpanded(false);
       closeDesktopTab(threadId, desktopRef, defaults);
     } else {
       closeTab(threadId, tab, defaults);
@@ -364,14 +336,14 @@ export function WorkspacePanel({
     }
   };
 
-  const isFullscreen = effectivePresentation === "fullscreen";
+  const isFullscreen = presentation === "fullscreen";
   const leaving = presence.leaving;
 
   return (
     <SideSheet
       onClose={() => {
-        if (desktopExpanded && activeDesktopId && presentation === "docked") {
-          setDesktopExpanded(false);
+        if (panelExpanded && presentation === "docked") {
+          setPanelExpanded(false);
           return;
         }
         onClose();
@@ -389,33 +361,23 @@ export function WorkspacePanel({
       {/* Hairline h-11 tab bar aligned cleanly with TopBar */}
       <WorkspacePanelTabBar
         threadId={threadId}
-        isBot={isBot}
-        isWorkstream={teamCaptain}
         isFullscreen={isFullscreen}
         presentation={presentation}
         visibleTabs={visibleTabs}
         activeTab={activeTab}
-        activeDesktopId={activeDesktopId}
-        desktopExpanded={desktopExpanded}
-        onToggleDesktopExpanded={() => setDesktopExpanded((v) => !v)}
+        desktopExpanded={panelExpanded}
+        onToggleDesktopExpanded={() => setPanelExpanded((v) => !v)}
         openIssueCount={openIssueCount}
         integrationAttention={integrationAttention}
-        subagentCount={subagentCount}
-        openPRCount={openPRCount}
-        changedCount={changedCount}
-        hasCheckout={hasCheckout}
-        previewCount={activePreviews.length}
-        browserAvailable={browserAvailable && Boolean(onOpenBrowser)}
-        shellAvailable={shellAvailable}
-        desktopAvailable={desktopAvailable}
         shellTooltips={shellTooltips}
-        boundMachine={boundMachine}
         onSelectTab={(tab) => setActiveTab(threadId, tab, defaults)}
         onCloseTab={handleCloseTab}
         onIssueTabResolved={handleIssueTabResolved}
-        onOpenMenuPage={openMenuPage}
-        onNewSideThread={onNewSideThread ? () => onNewSideThread() : undefined}
-        onClose={onClose}
+        onNewTab={() => {
+          setNewTabVisit((visit) => visit + 1);
+          openTab(threadId, "new", defaults);
+        }}
+        onClose={() => { setPanelExpanded(false); onClose(); }}
       />
 
       {/* Live Shell tabs stay mounted once activated so scrollback and PTY sessions survive tab switches,
@@ -472,9 +434,28 @@ export function WorkspacePanel({
         description="Something went wrong displaying this tab."
       >
         <div key={activeTabBodyKey} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
-          {activeTab === "overview" && (
+          {(activeTab === "overview" || activeTab === "new") && (
+            <PanelScrollArea key={`${threadId}:${newTabVisit}`}>
+              <PanelHome
+                threadId={threadId} thread={thread} stream={stream} pending={pendingNeedsYou}
+                isBot={isBot} isWorkstream={teamCaptain} newTab={activeTab === "new"}
+                visibleTabs={visibleTabs} prs={allPRs} machineId={target?.machineId}
+                openIssueCount={openIssueCount} integrationAttention={integrationAttention}
+                changedCount={changedCount} hasCheckout={hasCheckout} previewCount={activePreviews.length}
+                canEdit={!shellReadOnly}
+                browserAvailable={browserAvailable && Boolean(onOpenBrowser) && !shellReadOnly}
+                shellAvailable={shellAvailable && !shellReadOnly}
+                desktopAvailable={desktopAvailable && !shellReadOnly}
+                onNewThread={shellReadOnly ? undefined : onNewSideThread}
+                onOpen={openPanelPage} onOutcome={openOutcome}
+                onSelect={(tab) => setActiveTab(threadId, tab, defaults)}
+              />
+            </PanelScrollArea>
+          )}
+          {activeTab === "activity" && (
             <PanelScrollArea>
               <OverviewTab
+                hideOutcomes
                 threadId={threadId}
                 thread={thread}
                 isBot={isBot}
@@ -482,22 +463,15 @@ export function WorkspacePanel({
                 stream={stream}
                 pendingNeedsYou={pendingNeedsYou}
                 onOpenTab={(tab) => openTab(threadId, tab, defaults)}
-                onOpenBotFile={(path) => openBotFile(threadId, path, defaults)}
                 onOpenSubagent={(taskId) => openSubagent(threadId, taskId, defaults)}
                 onOpenIssue={handleOpenIssue}
                 onOpenIssueTab={handleOpenIssue}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-                onOpenWorkspaceChanges={onOpenWorkspaceChanges}
-                onOpenWorkspaceFiles={() => openTab(threadId, "files", defaults)}
                 onNavigateThread={onNavigateThread}
                 onOpenFlow={(code, step) => {
                   setFlowFocus((f) => ({ code, step, n: f.n + 1 }));
                   openTab(threadId, "flows", defaults);
                 }}
-                onOpenOutcome={(ref) => {
-                  setOutcomeFocus(ref ?? null);
-                  openTab(threadId, "outcomes", defaults);
-                }}
+                onOpenOutcome={openOutcome}
                 onOpenDrive={(path) => {
                   if (path) openDriveFile(threadId, path, defaults);
                   else openTab(threadId, "drive", defaults);
@@ -598,17 +572,16 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "files" && (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <FilesTab
-                threadId={threadId}
-                thread={thread}
-                folder={filesFolder}
-                isBot={isBot}
-                focusedBotFilePath={panelState.focusedBotFilePath}
-                onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-              />
-            </div>
+            <FilesTab
+              key={threadId}
+              threadId={threadId}
+              thread={thread}
+              folder={filesFolder}
+              isBot={isBot}
+              focusedBotFilePath={panelState.focusedBotFilePath}
+              onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
+              onOpenWorkspaceFile={onOpenWorkspaceFile}
+            />
           )}
 
           {activeTab === "setup" && isBot && (
@@ -655,10 +628,10 @@ export function WorkspacePanel({
             liveSandbox={liveSandbox}
             sandboxLoaded={sandboxLoaded}
             canEdit={access.canEdit}
-            desktopExpanded={desktopExpanded}
+            desktopExpanded={panelExpanded}
             presentation={presentation}
             onSandboxResolved={(from, id) => replaceDesktopTab(threadId, from, id, defaults)}
-            onToggleDesktopExpand={() => setDesktopExpanded((v) => !v)}
+            onToggleDesktopExpand={() => setPanelExpanded((v) => !v)}
             onClosePreview={(id) => closeTab(threadId, previewTabId(id), defaults)}
           />
 

@@ -90,6 +90,10 @@ func (m *memAuthStore) GetNodeTokenBySecretHash(_ context.Context, h string) (db
 	}
 	return db.NodeTokenRow{}, db.ErrNotFound
 }
+func (*memAuthStore) CountLiveNodeTokens(context.Context, string, time.Time) (int, error) {
+	return 0, nil
+}
+
 func (m *memAuthStore) RevokeNodeTokens(context.Context, string, time.Time) (int64, error) {
 	return 0, nil
 }

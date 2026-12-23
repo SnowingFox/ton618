@@ -124,6 +124,7 @@ export interface MentionMenuProps {
   category: MentionCategoryId | null;
   highlighted: number;
   loading: boolean;
+  fileNotice?: string;
   onHighlight: (index: number) => void;
   onSelectRow: (row: MentionRow) => void;
   onBack: () => void;
@@ -135,6 +136,7 @@ export function MentionMenu({
   category,
   highlighted,
   loading,
+  fileNotice,
   onHighlight,
   onSelectRow,
   onBack,
@@ -241,7 +243,7 @@ export function MentionMenu({
         )}
         {!loading && rows.length === 0 && (
           <p className="px-2 py-3 text-caption text-muted-foreground-3">
-            {category ? `No ${current?.label.toLowerCase() ?? "matches"} found.` : "No matches."}
+            {fileNotice ?? (category ? `No ${current?.label.toLowerCase() ?? "matches"} found.` : "No matches.")}
           </p>
         )}
       </div>

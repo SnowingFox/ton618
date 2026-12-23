@@ -62,7 +62,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "Send message with Enter", keywords: ["enter", "submit", "composer", "keyboard"] },
       { title: "Model picker grouping", keywords: ["route", "provider", "list", "group"] },
       { title: "Welcome suggestions", keywords: ["pills", "home", "onboarding"] },
-      { title: "Ads under answers", keywords: ["ads", "advertising", "sponsored", "sample ad"], needsAds: true },
+      { title: "Ads above the message box", keywords: ["ads", "advertising", "sponsored", "sample ad", "composer"], needsAds: true },
     ],
   },
   {

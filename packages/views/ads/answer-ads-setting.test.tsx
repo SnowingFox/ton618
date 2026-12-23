@@ -19,7 +19,7 @@ describe("the ads switch in Settings", () => {
   test("stands only where the site has ads, real ones or the sample", () => {
     expect(row(undefined, true)).toBe("");
     expect(row({ live: false, sample: false }, true)).toBe("");
-    for (const ads of [{ live: true, sample: false }, { live: false, sample: true }]) expect(row(ads, true)).toContain("Ads under answers");
+    for (const ads of [{ live: true, sample: false }, { live: false, sample: true }]) expect(row(ads, true)).toContain("Ads above the message box");
   });
 
   test("shows what is saved, and a placeholder of its size until that is known", () => {
@@ -31,7 +31,7 @@ describe("the ads switch in Settings", () => {
   });
 
   test("the settings search finds it only there", () => {
-    expect(settingsNavigation("account", "sponsored", true).rows.map((r) => r.title)).toEqual(["Ads under answers"]);
+    expect(settingsNavigation("account", "sponsored", true).rows.map((r) => r.title)).toEqual(["Ads above the message box"]);
     expect(settingsNavigation("account", "sponsored").rows).toEqual([]);
   });
 });

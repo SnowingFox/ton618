@@ -156,9 +156,10 @@ export const targetClientMethods = {
     query?: string,
     signal?: AbortSignal,
     limit?: number,
+    threadId?: string,
   ): Promise<TargetFileEntry[]> {
     const data = await this.request<unknown>(`/api/targets/${enc(id)}/files`, {
-      query: { cwd, q: query, limit },
+      query: { cwd, q: query, limit, threadId },
       signal,
     });
     return asArray<TargetFileEntry>(data);
@@ -175,9 +176,10 @@ export const targetClientMethods = {
     cwd: string,
     filePath: string,
     signal?: AbortSignal,
+    threadId?: string,
   ): Promise<ProjectFileContent> {
     return this.request<ProjectFileContent>(`/api/targets/${enc(id)}/file`, {
-      query: { cwd, path: filePath },
+      query: { cwd, path: filePath, threadId },
       signal,
     });
   },
@@ -201,9 +203,10 @@ export const targetClientMethods = {
     id: string,
     cwd: string,
     signal?: AbortSignal,
+    threadId?: string,
   ): Promise<GitStatusAndDiff> {
     return this.request<GitStatusAndDiff>(`/api/targets/${enc(id)}/git`, {
-      query: { cwd },
+      query: { cwd, threadId },
       signal,
     });
   },

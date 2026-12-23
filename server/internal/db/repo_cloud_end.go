@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -73,6 +74,25 @@ func (d *DB) UseCloudSandbox(ctx context.Context, id, holder string) (CloudSandb
 		err = fmt.Errorf("%w: sandbox is %s", ErrConflict, r.State)
 	}
 	return r, err
+}
+
+// ClaimCloudAgent lets this server replace the agent of a running sandbox, for that long. Decided on the locked row, by
+// the same rule that gives out the hold: while the claim is open no turn gets one (the guard of migration 100), and
+// nobody gets the claim while a turn holds the sandbox. A holder whose turn ended a while ago does not count: its server is
+// gone. (Right after the end, another turn that shares the sandbox may be about to take its place.) ErrConflict: a turn
+// holds it, or somebody else has the claim.
+func (d *DB) ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (CloudSandboxRow, error) {
+	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{ClaimFor: &takes}, nil, func(ctx context.Context, tx pgx.Tx) error {
+		var free bool
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE)
+				AND (s.busy_holder = '' OR EXISTS (SELECT 1 FROM turns t WHERE t.id = s.busy_holder AND t.status NOT IN ('queued', 'running')
+					AND t.completed_at < clock_timestamp() - INTERVAL '30 seconds'))
+			FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
+		if err == nil && !free {
+			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
+		}
+		return err
+	})
 }
 
 // PermitCloudSandboxEnd is the only way to 'killing', or to 'killed' for a sandbox the provider no longer

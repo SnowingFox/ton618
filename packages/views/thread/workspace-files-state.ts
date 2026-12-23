@@ -43,7 +43,7 @@ function errorFields(error: unknown): ErrorLike {
 /** `machine_asleep` (409) from the target file/git endpoints. */
 export function isMachineAsleepError(error: unknown): boolean {
   const { code, message } = errorFields(error);
-  if (code === "machine_asleep") return true;
+  if (code === "machine_asleep" || code === "sandbox_not_running") return true;
   return /machine is asleep/i.test(message ?? "");
 }
 

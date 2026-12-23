@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  withClipboardRanges,
   EMPTY_ATTACHMENTS,
   boxOf,
   draftAt,
@@ -361,10 +362,10 @@ export function HomePage(): React.JSX.Element {
         name: sk.name,
         path: sk.path,
       }));
-      const outgoingAttachments = [
+      const outgoingAttachments = withClipboardRanges(text, meta?.pasted, [
         ...attachments.filter((a) => a.kind !== "skill"),
         ...skillAttachments,
-      ];
+      ]);
 
       const initialMessage =
         text ||

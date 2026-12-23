@@ -1,4 +1,6 @@
 import type { RewindTurnResult } from "../protocol/fleet";
+import { clipboardRanges } from "../stores/clipboard-ranges";
+import { movePasted } from "../stores/pasted-parts";
 import { useComposerStore } from "../stores/composer-store";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 
@@ -40,7 +42,10 @@ export function applyRewindResult(threadId: string, result: RewindTurnResult): v
   const text = rewoundDraftText(result);
   const attachments = result.attachments ?? [];
   if (text.trim() || attachments.length > 0) {
-    composer.restoreDraft(threadId, text, attachments);
+    const original = result.userMessage ?? "";
+    const pasted = clipboardRanges(original, attachments);
+    composer.restoreDraft(threadId, text, attachments.filter((a) => a.kind !== "clipboard"),
+      movePasted({ text: original, pasted }, text, 0));
   }
   if (result.replyTo && !removed.includes(result.replyTo.turnId)) {
     composer.setReplyTo(threadId, result.replyTo);
