@@ -36,6 +36,7 @@ type Store interface {
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	// The rules about used sandboxes live in the database (repo_cloud_end.go, _save.go, _inventory.go).
 	UseCloudSandbox(ctx context.Context, id, holder string) (db.CloudSandboxRow, error)
+	ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
