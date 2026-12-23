@@ -14,10 +14,12 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
+	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
 
 // TON-126: workspace-wide configuration that runs inside other members' agents is owner/admin
@@ -29,6 +31,7 @@ type configRolesFixture struct {
 	t                                *testing.T
 	store                            *db.DB
 	authSvc                          *auth.Service
+	srv                              *Server
 	router                           http.Handler
 	team                             protocol.Workspace
 	owner, admin, member             protocol.User
@@ -101,7 +104,7 @@ func newConfigRolesFixture(t *testing.T) *configRolesFixture {
 		Config: cfg, DB: store, Auth: authSvc, KV: kvMem, RealtimeHub: realtime.NewHub(store),
 		NodeHub: node.NewNodeHub(team.ID, nil), Billing: ledger, Ledger: ledger, Envs: envSvc,
 	})
-	f.router = srv.Router()
+	f.srv, f.router = srv, srv.Router()
 	sess := func(u protocol.User) string {
 		tok, _, _, err := authSvc.CreateSessionWithKind(ctx, team.ID, u.ID, "test", "desktop")
 		if err != nil {
@@ -347,6 +350,9 @@ type machines_Environment struct {
 
 func TestProjectSharedSettingsAreAdminOnly(t *testing.T) {
 	f := newConfigRolesFixture(t)
+	gh, platform, _ := stubGitHub(t, f.store, telemetry.NoopSink{}, true) // creating a cloud project asks GitHub
+	gh.SetRepo(githubstub.Repo{FullName: "acme/x"})
+	f.srv.github = platform
 	proj := f.project("Settings")
 	path := "/api/projects/" + proj.ID
 
