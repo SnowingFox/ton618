@@ -1,29 +1,29 @@
 import * as React from "react";
 import { ChevronRight } from "lucide-react";
-import type { CloudPeriodUsage } from "@ton618/core";
+import { useCloudConfig, type CloudPeriodUsage } from "@ton618/core";
 import { Collapse, Pressable, cn } from "@ton618/ui";
 import { AppLink } from "../../navigation";
 import { sandboxesPath } from "../../cloud/cloud-model";
+import { countingHint, freeCloudTime } from "./free-cloud-time";
 import { formatRunningTime } from "./usage-model";
 
-/** How Cloud minutes are counted. */
-export const COUNTING = "1 minute = 1 vCPU for a minute. A small sandbox uses 2.";
-export const freeHours = (minutes: number) => String(Math.round(Math.max(0, minutes) / 6) / 10);
 export const monthDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 /** Where the period's Cloud time went: one quiet line that opens the list by thread. */
 export function CloudPeriodLines({ cloud, showFree }: { cloud: CloudPeriodUsage; showFree: boolean }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  const config = useCloudConfig().data;
   const { free, threads } = cloud;
+  const time = free && showFree ? freeCloudTime(free, config) : undefined;
   return (
     <div data-slot="cloud-period" className="flex min-w-0 flex-col gap-1 text-caption text-muted-foreground-2 tabular-nums">
       {/* The plan is used up: free time goes on from here. */}
-      {free && showFree && (
+      {free && time && (
         <p>
-          Free Cloud time: {freeHours(free.allowedMinutes - free.usedMinutes)} of {freeHours(free.allowedMinutes)} hours left, starts again {monthDay(free.startsAgainAt)}
+          Free Cloud time: {time.left} of {time.total} {time.unit} left{time.size && ` (${time.size})`}, starts again {monthDay(free.startsAgainAt)}
         </p>
       )}
-      <p>{COUNTING}</p>
+      <p>{countingHint(config)}</p>
       <Pressable
         aria-expanded={open}
         disabled={threads.length === 0}
