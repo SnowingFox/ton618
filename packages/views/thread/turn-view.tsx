@@ -66,7 +66,7 @@ import { runtimeCliReason, turnSetupNote } from "./turn-setup-note";
 import { ReconnectingLine, TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
 import { useTurnLinks } from "./use-turn-links";
-import { WaitingError, namedThread, useMessageRow } from "./waiting-row";
+import { WaitingError, isOneMessage, namedThread, useMessageRow } from "./waiting-row";
 
 export {
   AttachmentThumbnailImage,
@@ -160,12 +160,13 @@ export const TurnView = React.memo(function TurnView({
   const chatPersonFromConnector = Boolean(room && chatOrigin?.via && turn.senderUserId);
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
   const hasFileAttachments = Boolean(turn.attachments?.some((a) => a.kind === "file"));
+  const oneMessage = isOneMessage(messageRow);
   const inboundMessage = React.useMemo(
     () =>
       chatPersonFromConnector
         ? null
-        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments),
-    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments],
+        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments, !oneMessage),
+    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments, oneMessage],
   );
   const chatSender = React.useMemo(
     () =>

@@ -49,6 +49,11 @@ export function namedThread(row: MessageRowState, message: InboundMessage | null
   return message.threadId || message.threadCode || "";
 }
 
+/** The page saw the row's message wait on its own, so its text is one message. Of others only the text is known. */
+export function isOneMessage(row: MessageRowState): boolean {
+  return Boolean(row.waiting || (row.waited && !row.joined?.length));
+}
+
 /** The quiet word where the time of a sent message stands. */
 export function WaitingWord({ waiting }: { waiting: WaitingRow }): React.JSX.Element {
   return (

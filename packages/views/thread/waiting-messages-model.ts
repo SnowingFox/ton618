@@ -27,8 +27,10 @@ export interface WaitingEntry {
   origin: RowOrigin;
   /** The last turn on screen when the message came: its own turn comes later. */
   after?: string;
-  /** It left the queue, and no turn shows yet that took it. */
-  missing?: boolean;
+  /** It left the queue with this change of it, and no turn shows yet that took it. */
+  missing?: number;
+  /** It has only files, and stands right behind the messages of a turn: the queue still has to say whether it was one of them. */
+  behind?: { turnId: string; ids: readonly string[] };
   /** Sent on from here after a cut: its turn may show before the queue says so. */
   released?: boolean;
   /** It fades out: withdrawn, or its turn started and the chat doesn't keep it. */
@@ -50,12 +52,15 @@ export interface WaitingState {
   /** Turn id → the messages it took. */
   taken: ReadonlyMap<string, TakenRun>;
   /** Messages that started or were withdrawn here. An older answer of the server may still list them. */
-  done: ReadonlySet<string>;
+  done: ReadonlyMap<string, "started" | "withdrawn">;
+  /** The queue as last seen, and how often it changed. */
+  queue?: readonly QueuedMessage[];
+  change: number;
   /** The transcript has settled, so what comes now is new to the viewer. */
   live: boolean;
 }
 
-export const NOTHING_WAITS: WaitingState = { entries: [], taken: new Map(), done: new Set(), live: false };
+export const NOTHING_WAITS: WaitingState = { entries: [], taken: new Map(), done: new Map(), change: 0, live: false };
 
 /** The id of the turn a waiting message is drawn as. It isn't on the server, like a send that has no answer yet. */
 export function waitingTurnId(queuedId: string): string {
@@ -110,6 +115,21 @@ function sameSender(a: Sent, b: Sent): boolean {
   );
 }
 
+const isCommand = (q: QueuedMessage) => q.message.trimStart().startsWith("/");
+
+/**
+ * Whether the server may put `next` into the turn of `head` (db.QueuedRun). A command and a reply to another
+ * message keep a turn of their own. Different settings do too, but only the server knows those.
+ */
+function mayJoin(head: QueuedMessage, next: QueuedMessage): boolean {
+  return (
+    sameSender(head, next) &&
+    !head.intent && !next.intent && !isCommand(head) && !isCommand(next) &&
+    (head.replyTo?.turnId ?? "") === (next.replyTo?.turnId ?? "") &&
+    (head.replyTo?.messageKey ?? "") === (next.replyTo?.messageKey ?? "")
+  );
+}
+
 /** The turn came after the message: later in the list, or by the server's clock. */
 function cameAfter(turn: TurnRecord, turns: readonly TurnRecord[], entry: WaitingEntry): boolean {
   if (Date.parse(turn.startedAt) >= Date.parse(entry.queued.createdAt)) return true;
@@ -117,30 +137,45 @@ function cameAfter(turn: TurnRecord, turns: readonly TurnRecord[], entry: Waitin
   return last >= 0 && turns.indexOf(turn) > last;
 }
 
+/** What can become a turn by itself. One that could not start, or waits behind a cut run, needs a person. */
+function startable(entries: readonly WaitingEntry[]): WaitingEntry[] {
+  return entries.filter((e) => !e.leaving && !e.queued.startError && (!e.queued.afterCut || e.released || e.missing !== undefined));
+}
+
 /**
  * The messages `turn` is made of. The server puts one sender's messages in a row into one turn, with an
- * empty line between them, so the text says which ones they are.
+ * empty line between them, so the text says which ones they are. It says nothing about messages with only
+ * files behind the last text: `filesBehind`.
  */
 export function messagesOfTurn(turn: TurnRecord, turns: readonly TurnRecord[], entries: readonly WaitingEntry[]): WaitingEntry[] {
-  // One that could not start, or waits behind a cut run, starts only when a person sends it.
-  const startable = entries.filter((e) => !e.leaving && !e.queued.startError && (!e.queued.afterCut || e.released || e.missing));
-  for (let from = 0; from < startable.length; from += 1) {
-    const head = startable[from]!;
+  const next = startable(entries);
+  for (let from = 0; from < next.length; from += 1) {
+    const head = next[from]!;
     if (!sameSender(head.queued, turn) || !cameAfter(turn, turns, head)) continue;
     let text = "";
-    for (let to = from; to < startable.length; to += 1) {
-      const { queued } = startable[to]!;
-      if (!sameSender(queued, head.queued)) break;
+    for (let to = from; to < next.length; to += 1) {
+      const { queued } = next[to]!;
+      if (to > from && !mayJoin(head.queued, queued)) break;
       if (queued.message.trim()) text = text ? `${text}\n\n${queued.message}` : queued.message;
-      if (text === turn.userMessage) {
-        // Messages with only attachments add no text.
-        while (startable[to + 1] && !startable[to + 1]!.queued.message.trim() && sameSender(startable[to + 1]!.queued, head.queued)) to += 1;
-        return startable.slice(from, to + 1);
-      }
+      if (text === turn.userMessage) return next.slice(from, to + 1);
       if (text.length >= turn.userMessage.length) break;
     }
   }
   return [];
+}
+
+/** Messages with only files right behind `run` that may be part of its turn. */
+function filesBehind(run: readonly WaitingEntry[], entries: readonly WaitingEntry[]): WaitingEntry[] {
+  const next = startable(entries);
+  next.splice(0, next.indexOf(run.at(-1)!) + 1);
+  const end = next.findIndex((e) => e.queued.message.trim() !== "" || !mayJoin(run[0]!.queued, e.queued));
+  return end < 0 ? next : next.slice(0, end);
+}
+
+/** `files` were part of the turn that took the messages before them. */
+function withFiles(run: TakenRun, files: readonly WaitingEntry[]): TakenRun {
+  const attachments = [...(run.attachments ?? []), ...files.flatMap((e) => waitingTurn(e.queued).attachments ?? [])];
+  return { ...run, joined: [...run.joined, ...files.map((e) => waitingTurnId(e.queued.id))], attachments: attachments.length > 0 ? attachments : undefined };
 }
 
 export interface WaitingInput {
@@ -154,15 +189,17 @@ export interface WaitingInput {
 
 /** The waiting messages on screen after the queue or the turns changed. Returns `prev` when nothing did. */
 export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled }: WaitingInput): WaitingState {
-  const listed = queue?.length ? peopleQueue(queue).filter((q) => !prev.done.has(q.id)) : [];
+  // One that could not start has not started, whatever its text looked like.
+  const listed = queue?.length ? peopleQueue(queue).filter((q) => !prev.done.has(q.id) || (prev.done.get(q.id) === "started" && q.startError)) : [];
   if (listed.length === 0 && prev.entries.length === 0) return prev.live === settled ? prev : { ...prev, live: settled };
 
+  const change = queue === prev.queue ? prev.change : prev.change + 1;
   const inQueue = new Map(listed.map((q) => [q.id, q]));
   let entries: WaitingEntry[] = prev.entries.map((entry) => {
     if (entry.leaving) return entry;
     const queued = inQueue.get(entry.queued.id);
-    if (!queued) return entry.missing ? entry : { ...entry, missing: true };
-    return queued === entry.queued && !entry.missing ? entry : { ...entry, queued, missing: undefined };
+    if (!queued) return entry.missing !== undefined ? entry : { ...entry, missing: change };
+    return queued === entry.queued && entry.missing === undefined ? entry : { ...entry, queued, missing: undefined };
   });
   const known = new Set(entries.filter((e) => !e.leaving).map((e) => e.queued.id));
   // A send of this tab shows already; its row becomes the waiting message once the server has answered.
@@ -180,40 +217,63 @@ export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled 
 
   let taken = prev.taken;
   let done = prev.done;
+  const start = (started: readonly WaitingEntry[]) => {
+    done = new Map([...done, ...started.map((e) => [e.queued.id, "started"] as const)]);
+  };
+
+  // The server takes the messages of a turn out of the queue all at once. So files that go together with the
+  // messages before them were part of that turn, and files that go before or after them were not.
+  const said = new Set((queue ?? []).map((q) => q.id));
+  for (const entry of entries.filter((e) => e.behind)) {
+    const { turnId, ids } = entry.behind!;
+    const gone = entry.missing !== undefined;
+    if (ids.some((id) => said.has(id)) && !gone) continue;
+    const run = taken.get(turnId);
+    if (run && entry.missing === change && !ids.some((id) => said.has(id))) {
+      taken = new Map(taken).set(turnId, withFiles(run, [entry]));
+      start([entry]);
+      entries = entries.filter((e) => e !== entry);
+    } else {
+      entries = entries.map((e) => (e === entry ? { ...e, behind: undefined } : e));
+    }
+  }
   for (const turn of entries.length > 0 ? turns.slice(-NEWEST_TURNS) : []) {
     if (taken.has(turn.id) || isOptimisticTurnId(turn.id)) continue;
     const run = messagesOfTurn(turn, turns, entries);
     const head = run[0];
     if (!head) continue;
-    done = new Set([...done, ...run.map((e) => e.queued.id)]);
-    if (inChat && run.every(({ queued: q }) => leavesOnceStarted(q.source, q.message, q.attachments))) {
+    start(run);
+    const last = run.at(-1)!;
+    const behind = filesBehind(run, entries);
+    const went = last.missing === undefined ? [] : behind.filter((e) => e.missing === last.missing);
+    const open = last.missing === undefined ? behind.filter((e) => e.missing === undefined) : [];
+    if (open.length > 0) {
+      const ids = run.map((e) => e.queued.id);
+      entries = entries.map((e) => (open.includes(e) ? { ...e, behind: { turnId: turn.id, ids } } : e));
+    }
+    if (inChat && went.length === 0 && run.every(({ queued: q }) => leavesOnceStarted(q.source, q.message, q.attachments))) {
       entries = entries.map((e) => (run.includes(e) ? { ...e, leaving: true, startedTurn: turn.id } : e));
       // Remembered, or a second message with the same words would go with it.
       taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, { joined: [] });
       continue;
     }
-    const attachments = run.flatMap((e) => waitingTurn(e.queued).attachments ?? []);
-    const next = new Map([...taken].slice(1 - MAX_TAKEN));
-    next.set(turn.id, {
-      key: head.key,
-      joined: run.slice(1).map((e) => waitingTurnId(e.queued.id)),
-      attachments: attachments.length > 0 ? attachments : undefined,
-    });
-    taken = next;
-    entries = entries.filter((e) => !run.includes(e));
+    start(went);
+    const all = withFiles({ key: head.key, joined: [] }, [...run, ...went]);
+    taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, { ...all, joined: all.joined.slice(1) });
+    entries = entries.filter((e) => !run.includes(e) && !went.includes(e));
   }
 
   const same = entries.length === prev.entries.length && entries.every((e, i) => e === prev.entries[i]);
-  if (same && taken === prev.taken && done === prev.done && prev.live === settled) return prev;
-  return { entries: same ? prev.entries : entries, taken, done, live: settled };
+  if (same && taken === prev.taken && done === prev.done && queue === prev.queue && prev.live === settled) return prev;
+  return { entries: same ? prev.entries : entries, taken, done, queue, change, live: settled };
 }
 
 /** Messages that fade out now. `withdrawn`: by this person, so the queue may go on listing them for a moment. */
 export function leaveWaiting(prev: WaitingState, ids: readonly string[], withdrawn: boolean): WaitingState {
   return {
     ...prev,
-    entries: prev.entries.map((e) => (ids.includes(e.queued.id) && (withdrawn || e.missing) ? { ...e, leaving: true } : e)),
-    done: withdrawn ? new Set([...prev.done, ...ids]) : prev.done,
+    entries: prev.entries.map((e) => (ids.includes(e.queued.id) && (withdrawn || e.missing !== undefined) ? { ...e, leaving: true } : e)),
+    done: withdrawn ? new Map([...prev.done, ...ids.map((id) => [id, "withdrawn"] as const)]) : prev.done,
   };
 }
 
@@ -224,7 +284,12 @@ export function releaseWaiting(prev: WaitingState, cutTurnId: string): WaitingSt
 
 /** The server didn't withdraw it: it waits on. */
 export function keepWaiting(prev: WaitingState, id: string): WaitingState {
-  return { ...prev, done: new Set([...prev.done].filter((x) => x !== id)) };
+  return { ...prev, done: new Map([...prev.done].filter(([x]) => x !== id)) };
+}
+
+/** Messages that a turn took here, and that the queue still lists. */
+export function disputed(state: WaitingState, queue: readonly QueuedMessage[] | undefined): string[] {
+  return (queue ?? []).filter((q) => state.done.get(q.id) === "started").map((q) => q.id);
 }
 
 /** A message has faded out. */

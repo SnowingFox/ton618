@@ -1,11 +1,12 @@
 import * as React from "react";
-import { queuedSendIdFor, useAuthMe, useWithdrawQueuedMessage, type QueuedMessage, type TurnRecord } from "@ton618/core";
+import { queryKeys, queuedSendIdFor, useAuthMe, useCore, useWithdrawQueuedMessage, type QueuedMessage, type ThreadDetail, type TurnRecord } from "@ton618/core";
 import { toast, type RowOrigin } from "@ton618/ui";
 import { waitingPlaces } from "./chat-row-groups";
 import { useThreadReadOnly } from "./thread-read-only";
 import {
   HOLD_MS,
   NOTHING_WAITS,
+  disputed,
   goneWaiting,
   keepWaiting,
   leaveWaiting,
@@ -13,6 +14,7 @@ import {
   releaseWaiting,
   waitingTurn,
   type TakenRun,
+  type WaitingState,
 } from "./waiting-messages-model";
 import { SENT_ROW, type MessageRowState } from "./waiting-row";
 
@@ -39,14 +41,17 @@ export interface WaitingMessages {
   release: (cutTurnId: string) => void;
 }
 
-const withFiles = new WeakMap<TurnRecord, TurnRecord>();
+/** How long the queue may go on listing a message that a turn took. Its own event follows within moments. */
+const ASK_AGAIN_MS = 2000;
+
+const withFiles = new WeakMap<TurnRecord, { run: TakenRun; full: TurnRecord }>();
 
 /** The event that starts a turn doesn't carry the message's files. The messages it was made of have them. */
 function startedTurn(turn: TurnRecord, run: TakenRun): TurnRecord {
   if (!run.attachments || turn.attachments?.length) return turn;
-  let full = withFiles.get(turn);
-  if (!full) withFiles.set(turn, (full = { ...turn, attachments: run.attachments }));
-  return full;
+  let kept = withFiles.get(turn);
+  if (kept?.run !== run) withFiles.set(turn, (kept = { run, full: { ...turn, attachments: run.attachments } }));
+  return kept!.full;
 }
 
 /** The messages that wait for their turn, kept in step with the turns on screen (TON-433). */
@@ -59,18 +64,36 @@ export function useWaitingMessages({ threadId, queue, turns, inChat, settled, ca
   settled: boolean;
   canModerate: boolean;
 }): WaitingMessages {
-  const [state, setState] = React.useState(NOTHING_WAITS);
+  const [state, setState] = React.useState<WaitingState>(NOTHING_WAITS);
   // During render, so a turn takes over the row of its message in the frame in which it shows.
   const next = nextWaiting(state, { queue, turns, inChat, settled });
   if (next !== state) setState(next);
   const { entries, taken } = next;
 
-  const missing = entries.filter((e) => e.missing && !e.leaving).map((e) => e.queued.id).join(" ");
+  const missing = entries.filter((e) => e.missing !== undefined && !e.leaving).map((e) => e.queued.id).join(" ");
   React.useEffect(() => {
     if (!missing) return;
     const timer = window.setTimeout(() => setState((s) => leaveWaiting(s, missing.split(" "), false)), HOLD_MS);
     return () => window.clearTimeout(timer);
   }, [missing]);
+
+  // The text says which messages a turn took. When the queue goes on listing one of them, a fresh answer of the
+  // server decides: a message that still waits must be there to withdraw.
+  const { queryClient } = useCore();
+  const listed = disputed(next, queue).join(" ");
+  React.useEffect(() => {
+    if (!listed) return;
+    const key = queryKeys.threads.detail(threadId);
+    const timer = window.setTimeout(async () => {
+      await queryClient.refetchQueries({ queryKey: key, exact: true });
+      const { status, data } = queryClient.getQueryState<ThreadDetail>(key) ?? {};
+      if (status !== "success") return;
+      const waits = (data?.queuedMessages ?? []).map((q) => q.id);
+      setState((s) => listed.split(" ").filter((id) => waits.includes(id)).reduce(keepWaiting, s));
+    }, ASK_AGAIN_MS);
+    return () => window.clearTimeout(timer);
+    // Asked again after a failed answer, with the next change of the queue.
+  }, [listed, queue, queryClient, threadId]);
 
   const viewerId = useAuthMe({ staleTime: 60_000 }).data?.userId;
   const readOnly = useThreadReadOnly();
@@ -126,7 +149,7 @@ export function useWaitingMessages({ threadId, queue, turns, inChat, settled, ca
     keyOf: (turnId) => taken.get(turnId)?.key,
     started: (turn) => {
       const run = taken.get(turn.id);
-      return run?.key ? { turn: startedTurn(turn, run), row: rowsOfTurns.get(turn.id)! } : { turn, row: SENT_ROW };
+      return run ? { turn: startedTurn(turn, run), row: rowsOfTurns.get(turn.id) ?? SENT_ROW } : { turn, row: SENT_ROW };
     },
     viewerId,
     withdraw,

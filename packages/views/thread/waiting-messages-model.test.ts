@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { resetLocalSends, type MessageSource, type QueuedMessage, type TurnRecord } from "@ton618/core";
-import { goneWaiting, keepWaiting, leaveWaiting, nextWaiting, NOTHING_WAITS, releaseWaiting, waitingTurn, waitingTurnId, type WaitingState } from "./waiting-messages-model";
+import { disputed, goneWaiting, keepWaiting, leaveWaiting, nextWaiting, NOTHING_WAITS, releaseWaiting, waitingTurn, waitingTurnId, type WaitingState } from "./waiting-messages-model";
 
 // Waiting messages and the turns they become arrive over two sockets, in any order (TON-433). Each message has
 // exactly one row at every moment: its own, or that of its turn.
@@ -50,10 +50,53 @@ describe("a message whose turn starts", () => {
     expect(waiting(state)).toEqual(["c"]);
   });
 
-  test("its files come along, because the start event has none", () => {
+  describe("files sent as a message of their own", () => {
     const file = { id: "f", kind: "file", name: "a.txt" } as const;
-    const state = run([{ queue: [q("a"), q("b", { message: "", attachments: [file] })] }, { turns: started }]);
-    expect(state.taken.get("new")).toMatchObject({ attachments: [file], joined: [waitingTurnId("b")] });
+    const files = q("b", { message: "", attachments: [file] });
+    for (const [order, between] of [["turn first", { turns: started }], ["queue first", { queue: [] }]] as const) {
+      test(`${order}: they join the turn when they leave the queue with its text`, () => {
+        const state = run([{ queue: [q("a"), files] }, { ...between } as never, { queue: [], turns: started }]);
+        expect(state.taken.get("new")).toMatchObject({ attachments: [file], joined: [waitingTurnId("b")] });
+        expect(state.entries).toEqual([]);
+      });
+    }
+    for (const [order, between] of [["turn first", { turns: started }], ["queue first", { queue: [files] }]] as const) {
+      test(`${order}: they wait on when the queue still lists them, and can fail later`, () => {
+        const state = run([{ queue: [q("a"), files] }, { ...between } as never, { queue: [files], turns: started }]);
+        expect(state.taken.get("new")?.attachments).toBeUndefined();
+        expect(waiting(state)).toEqual(["b"]);
+        const failed = nextWaiting(state, { queue: [{ ...files, startError: "offline" }], turns: started, inChat: false, settled: true });
+        expect(failed.entries[0]!.queued.startError).toBe("offline");
+      });
+    }
+    test("behind a command, or a reply to another message, they never join", () => {
+      for (const head of [q("a", { message: "/review" }), q("a", { replyTo: { turnId: "old", senderName: "Me", preview: "earlier" } }), q("a", { intent: "outcome_new" })]) {
+        const turns = [OLD, turn("new", head.message)];
+        for (const steps of [[{ queue: [head, files] }, { turns }, { queue: [] }], [{ queue: [head, files] }, { queue: [] }, { turns }]]) {
+          expect(run(steps).taken.get("new")?.attachments).toBeUndefined();
+        }
+        expect(waiting(run([{ queue: [head, files] }, { turns }, { queue: [files] }]))).toEqual(["b"]);
+      }
+    });
+    test("one between them that could not start doesn't part them", () => {
+      const stuck = q("x", { startError: "offline" });
+      const state = run([{ queue: [q("a"), stuck, files] }, { turns: started }, { queue: [stuck] }]);
+      expect(state.taken.get("new")?.attachments).toEqual([file]);
+      expect(waiting(state)).toEqual(["x"]);
+    });
+  });
+
+  test("a message that could not start after all shows again, with the reason", () => {
+    const state = run([{ queue: [q("a")] }, { turns: started }, { queue: [q("a", { startError: "offline" })] }]);
+    expect(waiting(state)).toEqual(["a"]);
+  });
+
+  test("the queue goes on listing it: disputed, until the server has said that it waits", () => {
+    const listed = [q("a")];
+    const state = run([{ queue: listed }, { turns: started }]);
+    expect(disputed(state, listed)).toEqual(["a"]);
+    expect(disputed(state, [])).toEqual([]);
+    expect(waiting(nextWaiting(keepWaiting(state, "a"), { queue: listed, turns: started, inChat: false, settled: true }))).toEqual(["a"]);
   });
 
   test("the same words sent earlier, by somebody else or by a thread are not it", () => {

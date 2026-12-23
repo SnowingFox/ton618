@@ -260,6 +260,60 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
     }
   }, 20_000);
 
+  const shot = { id: "shot", kind: "image", name: "shot.png", mimeType: "image/png", blobId: "b1" };
+  const heads = { "a command": waiting("q1", "/review"), "a reply": waiting("q1", "I'll review", { replyTo: { turnId: "turn-1", senderName: "Me", preview: "Work on the release" } }), "a plain message": waiting("q1", "Look at this") };
+  for (const [name, head] of Object.entries(heads)) for (const first of ["turn", "queue"]) {
+    test(`an image behind ${name} that waits on can be withdrawn, and says why it could not start (${first} first)`, async () => {
+      const file = waiting("q2", "", { attachments: [shot] });
+      const app = await open({ queue: [head, file] });
+      try {
+        if (first === "queue") app.setQueue([file]);
+        await app.page.waitForTimeout(80);
+        await app.start(head.message);
+        await app.page.waitForTimeout(80);
+        if (first === "turn") app.setQueue([file]);
+        await app.page.waitForTimeout(300);
+        expect(await app.chat.locator('[data-transcript-turn="turn-2"] img[src*="/attachments/shot"]').count()).toBe(0);
+        expect(await app.rows.getByRole("button", { name: "Withdraw this message" }).count()).toBe(1);
+        app.setQueue([{ ...file, startError: "Device offline" }]);
+        await app.rows.getByText("Couldn't start: Device offline").waitFor();
+        expect(app.errors).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    }, 20_000);
+  }
+
+  test("an image that goes with the message before it shows in that turn, once", async () => {
+    const app = await open({ queue: [heads["a plain message"], waiting("q2", "", { attachments: [shot] })] });
+    try {
+      await app.start("Look at this");
+      await app.page.waitForTimeout(80);
+      expect(await app.chat.locator('img[src*="/attachments/shot"]').count()).toBe(1);
+      app.setQueue([]);
+      await app.page.waitForTimeout(500);
+      expect(await app.chat.locator('img[src*="/attachments/shot"]').count()).toBe(1);
+      expect(await app.chat.locator('[data-transcript-turn="turn-2"] img[src*="/attachments/shot"]').count()).toBe(1);
+      expect(await app.rows.count()).toBe(0);
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
+  test("the sender line of a message stays in a code example, on screen and in Copy", async () => {
+    const body = 'Example\n\n```text\nfirst\n\n[message from TH-11 "Tidy the sidebar"]\nlast\n```';
+    const app = await open({ queue: [report("q1", body)] });
+    try {
+      await app.page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.copied433 = t; } } }));
+      await app.rows.hover();
+      await app.rows.getByRole("button", { name: "Copy message" }).click();
+      expect(await app.page.evaluate(() => window.copied433)).toBe(body);
+      expect(await app.rows.textContent()).toContain("[message from TH-11");
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
   test("a send that turns out to wait keeps its row", async () => {
     const app = await open({ live: false, onSend: (route) => route.fulfill({ status: 202, json: { queued: waiting("q9", route.request().postDataJSON().message, { held: true, createdAt: new Date().toISOString() }) } }) });
     try {
