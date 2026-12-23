@@ -24,6 +24,8 @@ const (
 	// MessageSourceFlow: flow steps sat idle and ton618 nudged their captain (TON-205). Title
 	// holds the flow codes.
 	MessageSourceFlow MessageSourceKind = "flow"
+	// MessageSourceRestart: a server restart cut the turn before, and the thread goes on (TON-374).
+	MessageSourceRestart MessageSourceKind = "restart"
 )
 
 // CrewReport says whether a crew message to its captain is news for the owner (TON-357).
@@ -106,4 +108,6 @@ type MessageSource struct {
 	WakeupID     string `json:"wakeupId,omitempty"`
 	SetAt        string `json:"setAt,omitempty"`
 	ScheduledFor string `json:"scheduledFor,omitempty"`
+	// restart: the turn it goes on with.
+	CutTurnID string `json:"cutTurnId,omitempty"`
 }

@@ -101,6 +101,9 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 			return protocol.TurnRecord{}, err
 		}
 	}
+	if err := takeContinue(ctx, tx, turn); err != nil {
+		return protocol.TurnRecord{}, err
+	}
 	if start != nil {
 		if err := start(ctx, tx); err != nil {
 			return protocol.TurnRecord{}, err

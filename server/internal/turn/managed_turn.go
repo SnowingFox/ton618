@@ -33,6 +33,8 @@ type managedTurn struct {
 	// agents are the processes of this turn's agent. When the server ends the turn, it writes down whether
 	// the agent has ended.
 	agents harness.AgentProcesses
+	// stopped: somebody pressed Stop.
+	stopped atomic.Bool
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
 	runNode string
