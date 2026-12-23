@@ -164,7 +164,7 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, d
 	if cur.OpSeq != r.OpSeq {
 		return // another server is at it
 	}
-	if cur, err = s.transition(ctx, cur, protocol.CloudSandboxPausing, db.CloudSandboxPatch{BusyHolder: strp(""), ClaimFor: durp(pauseClaim)}, nil); err == nil {
+	if cur, err = s.transition(ctx, cur, protocol.CloudSandboxPausing, db.CloudSandboxPatch{EndHolds: true, ClaimFor: durp(pauseClaim)}, nil); err == nil {
 		_, err = s.finishPause(ctx, e, cur, Actor{Kind: protocol.CloudActorSystem}, "resume_failed", r.RequestID)
 	}
 	if err != nil {

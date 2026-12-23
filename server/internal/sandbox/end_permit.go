@@ -41,7 +41,7 @@ func (s *Service) endAt(ctx context.Context, id string, version int64, permit db
 		reqID = NewRequestID()
 	}
 	if _, perr := PermitOf(r); perr != nil {
-		out, err := s.db.PermitCloudSandboxEnd(ctx, id, version, permit, confirmed, db.CloudSandboxPatch{BusyHolder: strp(""), EndReason: strp(reason)},
+		out, err := s.db.PermitCloudSandboxEnd(ctx, id, version, permit, confirmed, db.CloudSandboxPatch{EndHolds: true, EndReason: strp(reason)},
 			&db.CloudEventRow{Type: protocol.CloudEventKilling, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID, Data: map[string]any{"permit": string(permit)}})
 		if err != nil {
 			unlockOp()
@@ -104,7 +104,7 @@ func (s *Service) markGone(ctx context.Context, r db.CloudSandboxRow, version in
 		data["error"] = cause.Error()
 	}
 	out, err := s.db.PermitCloudSandboxEnd(ctx, r.ID, version, db.CloudPermitGone, db.CloudDiskUse{},
-		db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
+		db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), EndHolds: true, ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
 		&db.CloudEventRow{Type: protocol.CloudEventKilled, ActorKind: protocol.CloudActorProvider, Reason: reason, ProviderRequestID: provReq, Data: data})
 	if err != nil {
 		return r, err
@@ -123,19 +123,16 @@ func (s *Service) Use(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.countUse(ctx, r, "")
+	_, err = s.countUse(ctx, r)
 	return err
 }
 
-// countUse counts a use of r and gives holder the lease. A snapshot build is not somebody's work.
-func (s *Service) countUse(ctx context.Context, r db.CloudSandboxRow, holder string) (db.CloudSandboxRow, error) {
+// countUse counts a use of r that is not a turn. A snapshot build is not somebody's work.
+func (s *Service) countUse(ctx context.Context, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
 	if r.Kind != string(protocol.CloudSandboxKindThread) {
-		if holder == "" || r.BusyHolder != "" {
-			return r, nil
-		}
-		return s.transition(ctx, r, "", db.CloudSandboxPatch{BusyHolder: &holder}, nil)
+		return r, nil
 	}
-	out, err := s.db.UseCloudSandbox(ctx, r.ID, holder)
+	out, err := s.db.UseCloudSandbox(ctx, r.ID)
 	if err == nil {
 		s.emit(out)
 	}

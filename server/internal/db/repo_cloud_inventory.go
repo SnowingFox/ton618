@@ -69,7 +69,7 @@ func (d *DB) KeepCloudDisk(ctx context.Context, disk CloudDisk) (CloudSandboxRow
 		return CloudSandboxRow{}, fmt.Errorf("%w: sandbox %s has this disk", ErrConflict, id)
 	default:
 		// Its row ended although the disk is there, or never learned about it.
-		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET provider_ref = $2, service_id = $3, provider = $4, state = $5, spare = TRUE, busy_holder = '',
+		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET provider_ref = $2, service_id = $3, provider = $4, state = $5, spare = TRUE,
 				use_count = CASE WHEN $6::boolean OR provider_ref = $2 THEN use_count ELSE GREATEST(use_count, 1) END,
 				end_permit = '', end_permit_use = 0, end_permit_failure = 0, ended_at = NULL, end_reason = '', op_until = NULL,
 				expires_at = clock_timestamp(), state_version = state_version + 1, updated_at = NOW()

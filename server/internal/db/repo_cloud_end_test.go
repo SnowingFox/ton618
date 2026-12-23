@@ -43,7 +43,7 @@ func TestCloudSandboxEndNeedsAPermit(t *testing.T) {
 
 	// Used between the decision and the end: refused, whatever was decided.
 	r := running()
-	used, err := store.UseCloudSandbox(ctx, r.ID, "")
+	used, err := store.UseCloudSandbox(ctx, r.ID)
 	if err != nil || used.UseCount != 1 {
 		t.Fatal(used.UseCount, err)
 	}
@@ -70,12 +70,12 @@ func TestCloudSandboxEndNeedsAPermit(t *testing.T) {
 	if got, err := end(used, db.CloudPermitDate); err != nil || got.State != protocol.CloudSandboxKilling {
 		t.Fatalf("after its date = %+v, %v", got, err)
 	}
-	if _, err := store.UseCloudSandbox(ctx, r.ID, ""); !errors.Is(err, db.ErrConflict) {
+	if _, err := store.UseCloudSandbox(ctx, r.ID); !errors.Is(err, db.ErrConflict) {
 		t.Fatalf("a use after killing = %v, want it refused", err)
 	}
 
 	for permit, want := range map[db.CloudEndPermit]protocol.CloudSandboxState{db.CloudPermitPerson: protocol.CloudSandboxKilling, db.CloudPermitGone: protocol.CloudSandboxKilled} {
-		r, err := store.UseCloudSandbox(ctx, running().ID, "")
+		r, err := store.UseCloudSandbox(ctx, running().ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,13 +124,18 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 		"refused again after that":      {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', save_until = NOW() - INTERVAL '1 hour', warned_at = NOW() - INTERVAL '4 days'", true},
 		"nobody can tell, warned":       {"save_outcome = 'unproven', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
 		"refused, but used since":       {"save_outcome = 'refused', last_used_at = NOW() - INTERVAL '4 days', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false},
-		"a turn still runs":             {"save_outcome = 'saved', busy_holder = 'trn'", false},
+		"a turn still runs":             {"save_outcome = 'saved'", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := "sbx_date_" + strings.NewReplacer(" ", "_", ",", "").Replace(name)
 			// Written like a row from before, in one step: the guard is for changes.
 			if _, err := store.Pool().Exec(ctx, `INSERT INTO cloud_sandboxes (id, request_id, workspace_id, state, provider_ref, use_count, save_use) VALUES ($1, $1, $2, 'running', $1, 2, 2)`, id, db.DefaultWorkspaceID); err != nil {
 				t.Fatal(err)
+			}
+			if name == "a turn still runs" {
+				if _, err := store.TakeCloudHold(ctx, db.CloudHold{SandboxID: id, Server: "server", Number: 1, Holder: "trn"}, false); err != nil {
+					t.Fatal(err)
+				}
 			}
 			t.Cleanup(func() {
 				_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
@@ -309,7 +314,7 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 
-	used, err := store.UseCloudSandbox(ctx, id, "")
+	used, err := store.UseCloudSandbox(ctx, id)
 	if err != nil || used.SaveTries != 0 || used.WarnedAt != nil || !used.KeepUntil.Equal(used.LastUsedAt.Add(7*24*time.Hour)) {
 		t.Fatalf("a new use: %d tries, warned %v, date %v, %v", used.SaveTries, used.WarnedAt, used.KeepUntil, err)
 	}
@@ -378,7 +383,7 @@ func TestAnOldRefusalAllowsNoEnd(t *testing.T) {
 			if _, err := store.TransitionCloudSandbox(ctx, id, -1, protocol.CloudSandboxRunning, db.CloudSandboxPatch{ProviderRef: &ref}, nil); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.UseCloudSandbox(ctx, id, ""); err != nil {
+			if _, err := store.UseCloudSandbox(ctx, id); err != nil {
 				t.Fatal(err)
 			}
 			for _, set := range []string{
