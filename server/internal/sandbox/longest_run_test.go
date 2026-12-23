@@ -313,6 +313,7 @@ func TestNoWakeAfterThePauseSpentTheLastMinute(t *testing.T) {
 	}
 	e.elapsed.Store(int64(2 * time.Hour))
 	runs := e.get(st.Row.ID).ExecutionSeq
+	e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count, save_until = NOW() WHERE id = $1`, st.Row.ID) // it ran on after a save
 	for _, turn := range []string{"trn_next", "trn_again"} {
 		_, err := e.start(turn)
 		if code, _ := codeAndText(err); code != protocol.CloudErrOutOfCredits {
@@ -321,5 +322,8 @@ func TestNoWakeAfterThePauseSpentTheLastMinute(t *testing.T) {
 		if got := e.get(st.Row.ID); got.State != protocol.CloudSandboxPaused || got.ExecutionSeq != runs || e.drivers[got.ServiceID].State(got.ProviderRef) != sandbox.ProviderPaused {
 			t.Errorf("%s: sandbox %s, run %d, before %d", turn, got.State, got.ExecutionSeq, runs)
 		}
+	}
+	if got := e.get(st.Row.ID); got.SaveOutcome != db.CloudSaveNoResult { // no save came before this pause (TON-451)
+		t.Errorf("the old result %q still counts", got.SaveOutcome)
 	}
 }

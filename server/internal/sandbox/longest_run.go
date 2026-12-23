@@ -106,7 +106,7 @@ func (s *Service) restBeforeTurn(ctx context.Context, req StartRequest, r db.Clo
 			req.progress(protocol.SandboxStageResuming, "Pausing the sandbox after its longest run", &r)
 		}
 		if r.BusyHolder == "" && !s.Busy(r.ID) {
-			out, err := s.pauseSandbox(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun, true)
+			out, err := s.pauseSandbox(ctx, r.ID, r.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndMaxRun, false)
 			if err == nil {
 				return out, nil
 			}
