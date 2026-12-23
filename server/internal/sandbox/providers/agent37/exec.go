@@ -51,7 +51,11 @@ func (d *Driver) run(ctx context.Context, meta sandbox.CallMeta, op, ref string,
 }
 
 // rootEnv gives root a home and a PATH of its own. Without it, root has those of the sandbox user.
-const rootEnv = "export HOME=/root NPM_CONFIG_PREFIX=/usr/local PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+const rootEnv = "export HOME=/root NPM_CONFIG_PREFIX=/usr/local PATH=" + systemPath + "\n"
+
+// systemPath is also the PATH that a sandbox is created with: their own wrapper around a command uses that one. It can't
+// be changed later. The agent adds the folders in the user's home for what it runs.
+const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // Exec implements sandbox.Driver. The command takes the place of the shell ("exec"), so the environment, which can hold
 // the node token, doesn't stay in the list of processes.

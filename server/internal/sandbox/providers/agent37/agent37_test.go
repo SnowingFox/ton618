@@ -58,6 +58,9 @@ func TestCreateSettings(t *testing.T) {
 	create(t, d, "sbx_1-1")
 	b := s.Calls("POST", "/instances")[0].Body
 	env, budget := b["env"].(map[string]any), b["budget"].(map[string]any)
+	if env["PATH"] != systemPath {
+		t.Errorf("PATH of a new sandbox: %v", env["PATH"])
+	}
 	if env["AGENT37_MANAGED_TOKEN"] != "off" || env["AGENT37_LLM_PROXY_URL"] != "http://127.0.0.1:9" || budget["monthly_cap_micros"] != 0.0 || budget["credit_micros"] != 0.0 {
 		t.Errorf("it can spend: %v %v", env, budget)
 	}
