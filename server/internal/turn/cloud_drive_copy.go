@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 // driveCopy is what a copy of a sandbox's Drive folder left only there. The zero value: nothing (TON-362).
 type driveCopy struct {
 	failed error  // the copy did not work, another try can
-	left   string // what no copy takes, for the person
+	left   string // why files stay that no copy takes, for the person
 }
 
 // driveCopyOf looks what is in the Drive folder dir and not in Drive after a copy that ended with copyErr. It never
@@ -40,12 +41,20 @@ func driveCopyOf(ctx context.Context, tgt target.ExecutionTarget, dir string, co
 		return driveCopy{failed: sandbox.NotCopied(errors.New("couldn't check whether the files in .drive are in Drive"))}
 	case len(left) == 0:
 		return driveCopy{}
-	case copyErr != nil:
-		return driveCopy{failed: sandbox.NotCopied(fmt.Errorf("couldn't copy %s to Drive%s", sandbox.FileNames(left), driveProblem(copyErr)))}
-	case len(left) == 1:
-		return driveCopy{left: sandbox.FileNames(left) + " is not in Drive"}
 	}
-	return driveCopy{left: sandbox.FileNames(left) + " are not in Drive"}
+	why := "couldn't copy " + sandbox.FileNames(left) + " to Drive" + driveProblem(copyErr)
+	if copyErr == nil || onlyTooLarge(copyErr) {
+		return driveCopy{left: why}
+	}
+	return driveCopy{failed: sandbox.NotCopied(errors.New(why))}
+}
+
+// onlyTooLarge reports whether every file that a copy failed for is too large for Drive: no other try takes it.
+func onlyTooLarge(err error) bool {
+	if all, ok := err.(interface{ Unwrap() []error }); ok {
+		return !slices.ContainsFunc(all.Unwrap(), func(e error) bool { return !onlyTooLarge(e) })
+	}
+	return errors.Is(err, drive.ErrTooLarge)
 }
 
 // hasDriveFiles needs only a shell: without a Drive folder a sandbox needs no Python to be saved.
@@ -83,11 +92,13 @@ func driveProblem(err error) string {
 	return ": " + strings.Join(why, ", ")
 }
 
-// also adds the copy's result to that of the rest of the save.
+// also adds the copy's result to that of the rest of the save. Files that no copy takes are a refusal like any other, so
+// the sandbox ends at its date when its person was warned. Whatever else is missing has to be in that warning too.
 func (d driveCopy) also(saved sandbox.SavedWork, err error) (sandbox.SavedWork, error) {
 	if d == (driveCopy{}) {
 		return saved, err
 	}
+	proven := saved.Complete
 	saved.Complete = false
 	switch {
 	case d.failed != nil && err != nil:
@@ -95,11 +106,12 @@ func (d driveCopy) also(saved sandbox.SavedWork, err error) (sandbox.SavedWork, 
 	case d.failed != nil:
 		return saved, d.failed
 	case err != nil:
-		return saved, sandbox.NotInDrive(fmt.Errorf("%w; %s", err, d.left))
-	case saved.Doubt != "":
-		saved.Doubt += "; " + d.left
-	default:
-		saved.Doubt = d.left
+		return saved, fmt.Errorf("%w; %s", err, d.left)
+	case saved.Doubt != "" || !proven:
+		saved.Doubt = strings.TrimPrefix(saved.Doubt+"; "+d.left, "; ")
+		return saved, nil
+	case len(saved.NotSaved) > 0:
+		d.left += "; " + sandbox.FileNames(saved.NotSaved) + " can't be saved"
 	}
-	return saved, nil
+	return saved, sandbox.RefusedForTheWork(errors.New(d.left))
 }

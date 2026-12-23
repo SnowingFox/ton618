@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -133,9 +134,69 @@ func (folderInTheWay) SyncSandboxPush(context.Context, target.ExecutionTarget, s
 	return 0, fmt.Errorf("report.md: %w", drive.ErrFolderInTheWay)
 }
 
-// What a save says about files for Drive that are only in the sandbox. The branch is pushed in every case.
+// joined fails every copy for these reasons.
+type joined struct {
+	quietDrive
+	errs []error
+}
+
+func (j joined) SyncSandboxPush(context.Context, target.ExecutionTarget, string, string, string, string, string) (int, error) {
+	return 0, errors.Join(j.errs...)
+}
+
+// Nobody can copy a file for Drive, because its thread has no captain. The sandbox still has its date: it ends there
+// once its person saw the warning, which names the file, at least 72 hours before (TON-362).
+func TestDriveFilesNobodyCanCopyHaveADate(t *testing.T) {
+	ctx, dir := context.Background(), ""
+	e := newCloudSideEnv(t, bareRemote(t), func(context.Context, harness.TurnRequest, harness.Callbacks) (*harness.TurnOutcome, error) {
+		return &harness.TurnOutcome{SessionID: "s"}, errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "report.md"), []byte("only here"), 0o600))
+	})
+	dir, e.f.mach.python = filepath.Join(e.f.mach.home, ".drive"), true
+	if _, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, "th-cloud"); err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.pg.GetLiveThreadSandbox(ctx, "th-cloud")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.EndThread(ctx, "th-cloud", protocol.CloudEndMoved)
+	pass := func(change string) {
+		t.Helper()
+		if _, err := e.pg.Pool().Exec(ctx, "UPDATE cloud_sandboxes SET "+change+" WHERE id = $1", r.ID); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			e.svc.Reconcile(ctx)
+		}
+		if r, err = e.pg.GetCloudSandbox(ctx, r.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass("last_used_at = NOW() - keep_for - interval '1 day'")
+	if e.drv.State(r.ProviderRef) == "" || r.SaveOutcome != db.CloudSaveRefused || r.StateReason != protocol.CloudStateNotPushed || r.Error != "Not saved: couldn't copy report.md to Drive" {
+		t.Fatalf("after its date, nobody warned: provider %q, outcome %q, %s %q", e.drv.State(r.ProviderRef), r.SaveOutcome, r.StateReason, r.Error)
+	}
+	if ok, err := e.svc.PersonWarned(ctx, r.Disk()); err != nil || !ok {
+		t.Fatalf("the warning does not count: %v, %v", ok, err)
+	}
+	pass("warned_at = NOW() - interval '71 hours'")
+	if e.drv.State(r.ProviderRef) == "" {
+		t.Fatal("it ended 71 hours after the warning")
+	}
+	pass("warned_at = NOW() - interval '73 hours'")
+	if e.drv.State(r.ProviderRef) != "" || r.EndPermit != db.CloudPermitDate {
+		t.Fatalf("73 hours after the warning: provider %q, permit %q", e.drv.State(r.ProviderRef), r.EndPermit)
+	}
+}
+
+// What a save says about files for Drive that are only in the sandbox. The branch is pushed in every case. While
+// another try can still copy one of them there is no result, and nothing ends by itself.
 func TestDriveFilesCountInASave(t *testing.T) {
 	const report = "report.md"
+	big := fmt.Errorf("report.md: %w (1 bytes)", drive.ErrTooLarge)
 	for name, tc := range map[string]struct {
 		syncer  turn.DriveSyncer
 		captain string
@@ -143,11 +204,13 @@ func TestDriveFilesCountInASave(t *testing.T) {
 		outcome string // of the first End
 		says    string // to the person
 	}{
-		"no Drive folder":        {folderInTheWay{}, "th-bot", "", "saved", ""},
-		"a failed copy":          {folderInTheWay{}, "th-bot", report, "", "Not saved: couldn't copy report.md to Drive: there is a folder with the same name. "},
-		"a skipped file":         {quietDrive{}, "th-bot", report, "unproven", "Maybe not everything is saved: report.md is not in Drive. "},
-		"a thread without a bot": {quietDrive{}, "", report, "unproven", "report.md is not in Drive"},
-		"a server without Drive": {nil, "th-bot", report, "unproven", "report.md is not in Drive"},
+		"no Drive folder":              {folderInTheWay{}, "th-bot", "", "saved", ""},
+		"a failed copy":                {folderInTheWay{}, "th-bot", report, "", "Not saved: couldn't copy report.md to Drive: there is a folder with the same name. "},
+		"over 100 MiB":                 {joined{errs: []error{big}}, "th-bot", report, "refused", "couldn't copy report.md to Drive: a file there can have 100 MiB at most"},
+		"over 100 MiB, and no network": {joined{errs: []error{big, errors.New("no network")}}, "th-bot", report, "", "couldn't copy report.md to Drive: a file there can have 100 MiB at most"},
+		"a skipped file":               {quietDrive{}, "th-bot", report, "refused", "Not saved: couldn't copy report.md to Drive. The sandbox is paused and keeps the work at least until "},
+		"a thread without a bot":       {quietDrive{}, "", report, "refused", "couldn't copy report.md to Drive"},
+		"a server without Drive":       {nil, "th-bot", report, "refused", "couldn't copy report.md to Drive"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, dir := context.Background(), ""

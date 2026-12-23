@@ -166,8 +166,8 @@ func TestTheSecondEndDeletesARunningSandbox(t *testing.T) {
 	}
 }
 
-// Files for Drive are only in the sandbox, and the rest of the save was refused. A refusal alone would let the sandbox
-// end at its date, but it says nothing about these files (TON-362).
+// Files for Drive are only in the sandbox, another try can copy them, and the rest of the save was refused. A refusal
+// alone would let the sandbox end at its date, but it says nothing about these files (TON-362).
 func TestARefusalDoesNotCoverFilesForDrive(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
@@ -176,7 +176,6 @@ func TestARefusalDoesNotCoverFilesForDrive(t *testing.T) {
 	}{
 		"only the refusal":         {sandbox.ErrProtectedBranch, "refused"},
 		"a copy that can go again": {sandbox.NotCopied(sandbox.ErrProtectedBranch), ""},
-		"a file no copy takes":     {sandbox.NotInDrive(sandbox.ErrProtectedBranch), "unproven"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{err: tc.err})

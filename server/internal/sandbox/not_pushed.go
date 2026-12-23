@@ -24,12 +24,8 @@ var ErrInTheWork = errors.New("because of what is in it")
 var ErrNothingToPushTo = errors.New("the thread has no checkout in its sandbox")
 
 // ErrNotCopied is also in the error when files for the captain's Drive are only in the sandbox and another try can copy
-// them: there is no result yet, whatever else stands against the save. ErrNotInDrive is there when no try takes them:
-// then a refusal of the rest is no reason to end the sandbox.
-var (
-	ErrNotCopied  = errors.New("not copied to Drive")
-	ErrNotInDrive = errors.New("not in Drive")
-)
+// them: there is no result yet, whatever else stands against the save.
+var ErrNotCopied = errors.New("not copied to Drive")
 
 const notSavedPrefix, notPushedPrefix = "Not saved: ", "Not pushed"
 

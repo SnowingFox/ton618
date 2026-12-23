@@ -3,8 +3,10 @@ package turn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
@@ -13,8 +15,11 @@ import (
 func TestDriveCopyJoinsTheSave(t *testing.T) {
 	network := errors.New("no network")
 	failed := driveCopy{failed: sandbox.NotCopied(errors.New("couldn't copy a.md"))}
-	left := driveCopy{left: "a.md is not in Drive"}
+	left := driveCopy{left: "couldn't copy a.md"}
 	proven := sandbox.SavedWork{Branch: "ton/x", Commit: "abc", Complete: true}
+	env := proven
+	env.NotSaved = []string{".env"}
+	refused := sandbox.ErrProtectedBranch
 	for name, tc := range map[string]struct {
 		copy     driveCopy
 		saved    sandbox.SavedWork
@@ -26,12 +31,14 @@ func TestDriveCopyJoinsTheSave(t *testing.T) {
 	}{
 		"nothing left":              {driveCopy{}, proven, nil, true, "", "", nil, nil},
 		"nothing left, no push":     {driveCopy{}, sandbox.SavedWork{}, network, false, "", "no network", network, sandbox.ErrNotCopied},
-		"failed":                    {failed, proven, nil, false, "", "couldn't copy a.md", sandbox.ErrNotCopied, sandbox.ErrNotInDrive},
-		"failed, and a refusal":     {failed, proven, sandbox.ErrProtectedBranch, false, "", sandbox.ErrProtectedBranch.Error() + "; couldn't copy a.md", sandbox.ErrNotCopied, sandbox.ErrNotInDrive},
-		"left":                      {left, proven, nil, false, "a.md is not in Drive", "", nil, nil},
-		"left, and another doubt":   {left, sandbox.SavedWork{Doubt: "there is a stash"}, nil, false, "there is a stash; a.md is not in Drive", "", nil, nil},
-		"left, and a refusal":       {left, proven, sandbox.ErrProtectedBranch, false, "", sandbox.ErrProtectedBranch.Error() + "; a.md is not in Drive", sandbox.ErrNotInDrive, sandbox.ErrNotCopied},
-		"left, and nothing is sure": {left, sandbox.SavedWork{}, network, false, "", "no network; a.md is not in Drive", network, sandbox.ErrNotCopied},
+		"failed":                    {failed, proven, nil, false, "", "couldn't copy a.md", sandbox.ErrNotCopied, sandbox.ErrInTheWork},
+		"failed, and a refusal":     {failed, proven, refused, false, "", refused.Error() + "; couldn't copy a.md", sandbox.ErrNotCopied, sandbox.ErrInTheWork},
+		"left":                      {left, proven, nil, false, "", "couldn't copy a.md", sandbox.ErrInTheWork, sandbox.ErrNotCopied},
+		"left, and a secret file":   {left, env, nil, false, "", "couldn't copy a.md; .env can't be saved", sandbox.ErrInTheWork, sandbox.ErrNotCopied},
+		"left, and another doubt":   {left, sandbox.SavedWork{Doubt: "there is a stash"}, nil, false, "there is a stash; couldn't copy a.md", "", nil, nil},
+		"left, and no proof":        {left, sandbox.SavedWork{Commit: "abc"}, nil, false, "couldn't copy a.md", "", nil, nil},
+		"left, and a refusal":       {left, proven, refused, false, "", refused.Error() + "; couldn't copy a.md", refused, sandbox.ErrNotCopied},
+		"left, and nothing is sure": {left, sandbox.SavedWork{}, network, false, "", "no network; couldn't copy a.md", network, sandbox.ErrInTheWork},
 	} {
 		saved, err := tc.copy.also(tc.saved, tc.err)
 		says := ""
@@ -64,5 +71,24 @@ func TestDriveCopyKnowsAFailedLookup(t *testing.T) {
 	c.store = &threadLookupStore{threads: map[string]protocol.Thread{}}
 	if err := c.pushCloudDrive(ctx, nil, "/workspace/.drive", crew); err != nil {
 		t.Errorf("a deleted captain: %v", err)
+	}
+}
+
+// Only a copy that failed for nothing but the size of files is final.
+func TestOnlyTooLarge(t *testing.T) {
+	big, other := fmt.Errorf("a.mp4: %w (1 bytes)", drive.ErrTooLarge), errors.New("b.md: no network")
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"one":                       {big, true},
+		"two":                       {errors.Join(big, big), true},
+		"another reason too":        {errors.Join(big, other), false},
+		"another reason, then this": {errors.Join(other, big), false},
+		"another reason":            {errors.Join(other), false},
+	} {
+		if got := onlyTooLarge(tc.err); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

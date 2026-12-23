@@ -35,9 +35,6 @@ func saveOutcome(why error) db.CloudSaveOutcome {
 	}
 	for _, final := range []error{ErrInTheWork, ErrProtectedBranch, ErrNothingToPushTo} {
 		if errors.Is(why, final) {
-			if errors.Is(why, ErrNotInDrive) {
-				return db.CloudSaveUnproven
-			}
 			return db.CloudSaveRefused
 		}
 	}
