@@ -11,7 +11,8 @@ type CloudPeriod struct {
 	FreeUnitSeconds int64 `json:"freeUnitSeconds"`
 	PlanUnitSeconds int64 `json:"planUnitSeconds"`
 	PaidUnitSeconds int64 `json:"paidUnitSeconds"`
-	// Threads: the largest first. One entry without a thread is what the caller can't open, and the rest of a long list.
+	// Threads: the largest first, those whose time the caller sees on the thread itself. One entry without a thread is all
+	// the others. Empty for a service, an API key and an agent.
 	Threads []CloudPeriodThread `json:"threads"`
 	// Free is the caller's own free time this month over all their workspaces, when nothing of a plan comes before it.
 	Free *CloudFreePeriod `json:"free,omitempty"`

@@ -50,6 +50,7 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 	summary, err := s.ledger.UsageSummary(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{
 		From: from, To: to, Source: q.Get("source"), Bucket: q.Get("bucket"), Location: loc,
 		ViewerUserID: uid,
+		Threads:      s.threadsForReader(r),
 		Price:        listPriceMicros(prices),
 		ModelName:    prices.Name,
 	})
