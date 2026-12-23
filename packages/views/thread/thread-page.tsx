@@ -7,6 +7,7 @@ import {
   useLoadEarlierTurns,
   useThread,
   useThreadStream,
+  queryKeys,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
@@ -333,7 +334,7 @@ function ThreadPageContent({
                       conversation === "chat-skeleton" ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
                     ) : error && !detail && !d.transcriptStream?.turnOrder.length ? (
                       // The socket makes an empty stream even for a thread that failed to load.
-                      <ThreadLoadFailed message={error.message} />
+                      <ThreadLoadFailed queryKey={queryKeys.threads.detail(threadId ?? "")} error={error} />
                     ) : (
                       <ChatRoomContext.Provider value={d.chatRoom}>
                         <TranscriptList

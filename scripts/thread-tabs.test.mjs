@@ -109,6 +109,16 @@ async function run(options, body) {
   }
 }
 
+describe.skipIf(!hasChromium())("a thread the server can't send (TON-407)", () => {
+  test("says so instead of \"No messages\", and Try again loads it", () => run({ path: "/threads/th-c", status: { "th-c": 503 } }, async ({ page, status }) => {
+    await page.getByText("This thread could not load.").waitFor();
+    expect(await page.getByText("No messages in this thread yet").count()).toBe(0);
+    delete status["th-c"];
+    await page.getByRole("button", { name: "Try again" }).click();
+    await page.getByText("Question to Slow query").waitFor();
+  }), TIMEOUT);
+});
+
 describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", () => {
   test("a click opens it as a tab, a second one beside it, and an open one is focused", () => run({}, async (app) => {
     const { page, chat, chip, pane, tab, tabs, path } = app;

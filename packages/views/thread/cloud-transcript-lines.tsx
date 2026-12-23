@@ -59,15 +59,15 @@ export function SandboxIdleLine({
   sandbox: CloudSandbox | null;
   /** The ended-by-retention wording uses the configured retention ("7 days"). */
   retentionSeconds?: number;
-  /** The last turn never started: its line already speaks about the sandbox. */
+  /** The last turn never started: its line speaks about the sandbox. Only a warning about work still shows. */
   startFailed?: boolean;
   className?: string;
 }): React.JSX.Element | null {
-  if (!sandbox || startFailed) return null;
+  if (!sandbox) return null;
   const unsaved = unsavedWork(sandbox);
   if (unsaved === "warn") return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
   if (sandbox.workLost) return <SandboxWorkLostLine savedAt={sandbox.savedAt} className={className} />;
-  const text = idleText(sandbox, unsaved, retentionSeconds);
+  const text = startFailed ? null : idleText(sandbox, unsaved, retentionSeconds);
   // It is there after every pause, so it stays quieter than a line that asks for something.
   return text ? (
     <Notice data-slot="sandbox-idle-line" tone="neutral" className={cn("glass-rise-in py-[3px] text-muted-foreground-1", className)}>

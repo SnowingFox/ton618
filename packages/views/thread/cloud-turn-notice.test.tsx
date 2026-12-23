@@ -81,6 +81,12 @@ describe("one event is one line (TON-425)", () => {
   });
 });
 
+test("a failed start never hides that work is only in the sandbox", () => {
+  const kept = { state: "paused", display: "paused", used: true, stateReason: "not_pushed", error: "Not pushed: .env", keepUntil: "2096-12-29T14:02:00Z" } as CloudSandbox;
+  expect(plain(html(<SandboxIdleLine sandbox={kept} startFailed />))).toStartWith("Work in the sandbox isn't pushed.");
+  expect(plain(html(<SandboxIdleLine sandbox={{ state: "killed", display: "ended", workLost: true } as CloudSandbox} startFailed />))).toStartWith("The sandbox was lost.");
+});
+
 describe("cloud codes", () => {
   test("ids, codes and raw messages are details, never the sentence", () => {
     const p = cloudProblem({ code: "sandbox_start_failed", message: "Couldn't start a cloud sandbox: dial tcp: timeout", requestId: "req_1" });
@@ -107,6 +113,13 @@ describe("what is not Cloud stays as it was", () => {
     expect(out).toContain('data-slot="llm-error-notice"');
     expect(out).toContain('data-slot="turn-retry"');
     expect(out).not.toContain('data-slot="notice"');
+  });
+  test("a managed machine without credits keeps its card, also where the caller says cloud", () => {
+    const t = turn({ errorCode: "out_of_credits", errorMessage: "Out of credits" });
+    const out = html(<TurnView threadId="th" isCloud turn={t} blocks={[errorBlock(t)]} />);
+    expect(out).toContain('data-slot="machine-failure"');
+    expect(out).not.toContain('data-slot="notice"');
+    expect(html(<TurnView threadId="th" isCloud turn={{ ...t, sandboxRequestId: "req_1" }} blocks={[errorBlock(t)]} />)).toContain('data-slot="notice"');
   });
   test("a checkout that failed on a device keeps its line", () => {
     const t = turn({ errorCode: "checkout_failed", errorMessage: "Couldn't clone acme/web: permission denied" });

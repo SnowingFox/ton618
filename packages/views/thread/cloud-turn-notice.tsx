@@ -13,10 +13,9 @@ import type { TurnSegment } from "./transcript-segments";
 const opened = new Set<string>();
 
 /** The line in place of a turn's error blocks and its Retry row, when Cloud is what stopped it. */
-export function cloudTurnNotice({ turn, isCloud, setupView, setupFailedLive, segments, onRetry, retrying }: {
+export function cloudTurnNotice({ turn, setupView, setupFailedLive, segments, onRetry, retrying }: {
   turn: TurnRecord;
-  isCloud: boolean;
-  setupView?: Pick<SetupEnvironmentView, "isSideThread"> | null;
+  setupView?: Pick<SetupEnvironmentView, "isSideThread" | "cloud"> | null;
   /** The turn is still live, and its setup line says what failed. */
   setupFailedLive: boolean;
   segments: readonly Pick<TurnSegment, "errorBlocks">[];
@@ -25,7 +24,8 @@ export function cloudTurnNotice({ turn, isCloud, setupView, setupFailedLive, seg
 }): React.JSX.Element | undefined {
   const last = segments.flatMap((seg) => seg.errorBlocks).at(-1);
   const code = last?.code ?? (turn.status === "failed" ? turn.errorCode : undefined);
-  const cloudTurn = isCloud || Boolean(turn.sandboxRequestId || turn.sandboxStatus);
+  // Never the caller's "in the cloud": that is also true for a managed machine, which has its own card.
+  const cloudTurn = Boolean(turn.sandboxRequestId || turn.sandboxStatus || turn.setupStatus || setupView?.cloud);
   if (setupFailedLive || !isCloudProblem(code, cloudTurn)) return undefined;
   return <CloudTurnNotice turn={turn} code={code} harnessLocked={setupView?.isSideThread} message={last?.message ?? turn.errorMessage} onRetry={onRetry} retrying={retrying} />;
 }

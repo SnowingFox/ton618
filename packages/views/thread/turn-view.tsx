@@ -535,7 +535,7 @@ export const TurnView = React.memo(function TurnView({
       retrying && !reconnecting ? <TurnRetryLine retrying={retrying} /> : <ReconnectingLine />
     ) : null;
   // What Cloud stopped or never started is one line with the turn's Retry in it (TON-425).
-  const cloudNoticeNode = cloudTurnNotice({ turn, isCloud, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
+  const cloudNoticeNode = cloudTurnNotice({ turn, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
   const failedFallbackNode = hasTurnLevelFailure ? cloudNoticeNode ?? (
     <TurnFailedFallback
       turn={turn}
