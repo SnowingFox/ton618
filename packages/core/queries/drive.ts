@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import {
   useMutation,
   useQuery,
@@ -21,6 +22,9 @@ import type {
   UploadDriveFileInput,
 } from "../protocol/drive";
 import { queryKeys } from "./keys";
+import { dropRefusedCaptainStore } from "./thread-access-loss";
+
+export { isCaptainRefusal } from "./thread-access-loss";
 
 type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -106,6 +110,15 @@ export function useDriveFileText(
     },
     enabled: Boolean(id && p) && (options?.enabled ?? true),
   });
+}
+
+/** For a file read outside of these queries (a PDF): a refusal counts for the captain's whole Drive. */
+export function useDriveRefusal(captainId: string): (error: unknown) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (error: unknown) => dropRefusedCaptainStore(queryClient, error, queryKeys.drive.captain(captainId)),
+    [queryClient, captainId],
+  );
 }
 
 export function useUploadDriveFile() {
