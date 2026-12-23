@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -327,6 +328,136 @@ func TestPlacesGoInTheOrderOfArrival(t *testing.T) {
 	var failed int
 	if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1 AND state = 'failed'`, e.ws).Scan(&failed); err != nil || failed != 0 {
 		t.Errorf("%d rows of tries that only waited, %v", failed, err)
+	}
+}
+
+// New starts and wakes at once, each in a workspace of its own: one gets the last place.
+func TestStartsAndWakesForTheLastPlace(t *testing.T) {
+	ctx := context.Background()
+	for _, scope := range []string{"person", "service"} {
+		t.Run(scope, func(t *testing.T) {
+			e := newPlaceEnv(t, memoryOf(map[string]int{"person": 4096}[scope]))
+			if scope == "service" {
+				e.drv.set(func(d *accountDriver) { d.memoryMB = 4096 })
+			}
+			var reqs []sandbox.StartRequest
+			for i := range 4 {
+				user := "usr-a"
+				if scope == "service" {
+					user = fmt.Sprintf("usr-%d", i)
+				}
+				st, err := e.otherWorkspace(t, e.svc, user)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.svc.Hold(ctx, st, "t", "t")(ctx)
+				if _, err := e.svc.Pause(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: user}, "user"); err != nil {
+					t.Fatal(err)
+				}
+				req := sandbox.StartRequest{WorkspaceID: st.Row.WorkspaceID, OwnerUserID: user, ThreadID: st.Row.ThreadID, TurnID: fmt.Sprintf("try-%d", i), Waits: true}
+				if i >= 2 {
+					req.ThreadID = e.req(user, "new").ThreadID
+				}
+				reqs = append(reqs, req)
+			}
+			begin, done := make(chan struct{}), make(chan error, len(reqs))
+			for _, req := range reqs {
+				go func() { <-begin; _, err := e.svc.Ensure(ctx, req); done <- err }()
+			}
+			close(begin)
+			started := 0
+			for range reqs {
+				if err := <-done; err == nil {
+					started++
+				} else if p := sandbox.FullPlace(err); p == nil || p.Scope != scope || p.Used != 4096 || p.Need != 4096 {
+					t.Errorf("what is full: %+v (%v)", p, err)
+				}
+			}
+			if started != 1 {
+				t.Errorf("%d started, want one", started)
+			}
+		})
+	}
+}
+
+// The same size can have more memory at the next service, and that counts for the person there.
+func TestMemoryOfTheServiceThatIsUsed(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, func(c *sandbox.Config) {
+		c.Person.MemoryMB, c.IdleAfter, c.PausedRetention, c.DefaultSize = 8192, time.Hour, time.Hour, "small"
+		c.Sizes = []sandbox.Size{{ID: "small", VCPU: 2, MemoryMB: 4096, DiskMB: 8192}}
+	}, "first", "second")
+	rows, err := e.store.ListCloudServices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		switch {
+		case e.drivers[r.ID] == nil:
+			continue
+		case r.Priority == 0:
+			r.MaxRunning = 1
+		default:
+			r.Sizes = []protocol.CloudSize{{ID: "small", Label: "Small", VCPU: 4, MemoryMB: 16384, DiskMB: 8192}}
+		}
+		if _, err := e.store.UpsertCloudService(ctx, r, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.svc.LoadServices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := e.otherWorkspace(t, e.svc, "usr-a"); err != nil || st.Row.MemoryMB != 4096 {
+		t.Fatalf("the first: %+v, %v", st, err)
+	}
+	_, err = e.otherWorkspace(t, e.svc, "usr-a")
+	if p := sandbox.FullPlace(err); p == nil || p.Scope != "service" { // the second one never fits, the first has room again
+		t.Errorf("4 and 16 GB with a limit of 8: %v, to wait for %+v", err, p)
+	}
+}
+
+// Somebody opens a preview while the work is being saved: the sandbox stays.
+func TestOpenedDuringTheSave(t *testing.T) {
+	ctx := context.Background()
+	e := newPlaceEnv(t, memoryOf(4096))
+	r, end := e.used("usr-a", "one")
+	end()
+	req := e.req("usr-a", "two")
+	_, err := e.svc.Ensure(ctx, req)
+	w := e.svc.WaitForPlace(req, *sandbox.FullPlace(err))
+	defer w.Leave()
+	var closed func()
+	e.svc.SetWorkSaver(saverFunc(func() (sandbox.SavedWork, error) {
+		closed = e.svc.Using(r.ID, time.Minute)
+		return sandbox.SavedWork{Complete: true}, nil
+	}))
+	if made := w.MakeRoom(ctx); made || closed == nil || e.get(r.ID).State != protocol.CloudSandboxRunning {
+		t.Errorf("made room: %v, saved: %v, sandbox %s", made, closed != nil, e.get(r.ID).State)
+	}
+}
+
+// A turn that no service had room for keeps its place in front of a later wake.
+func TestNoWakeOvertakesAWaitingStart(t *testing.T) {
+	ctx := context.Background()
+	e := newPlaceEnv(t, memoryOf(8192))
+	r, end := e.used("usr-a", "old")
+	end()
+	if _, err := e.svc.Pause(ctx, r.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr-a"}, "user"); err != nil {
+		t.Fatal(err)
+	}
+	first := e.req("usr-b", "first")
+	e.drv.set(func(d *accountDriver) {
+		d.refuse = &sandbox.ProviderError{Op: "create", Kind: sandbox.ErrNoRoom, Reason: "memory", Message: "full"}
+	})
+	_, err := e.svc.Ensure(ctx, first)
+	w := e.svc.WaitForPlace(first, *sandbox.FullPlace(err))
+	wake := sandbox.StartRequest{WorkspaceID: r.WorkspaceID, OwnerUserID: r.OwnerUserID, ThreadID: r.ThreadID, TurnID: "later", Waits: true}
+	if _, err := e.svc.Ensure(ctx, wake); sandbox.FullPlace(err) == nil {
+		t.Errorf("the wake overtook it: %v", err)
+	}
+	w.Leave()
+	if _, err := e.svc.Ensure(ctx, wake); err != nil {
+		t.Errorf("nobody waits any more: %v", err)
 	}
 }
 

@@ -108,20 +108,26 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	case limits.WorkspaceKept > 0 && kept >= limits.WorkspaceKept:
 		return tooMany(fmt.Sprintf("This workspace has %d sandboxes. End one to start a new one", kept), kept)
 	}
-	need := s.MemoryMB
-	if len(candidates) > 0 {
-		need = max(need, candidates[0].MemoryMB)
-	}
-	full := fullPlace(protocol.CloudPlaceWorkspace, running, limits.WorkspaceRunning, 0, 0, need)
-	if person != "" {
-		if own := fullPlace(protocol.CloudPlacePerson, ownRunning, limits.PersonRunning, ownMB, limits.PersonMemoryMB, need); own != nil {
-			full = own
+	// Each service is asked by itself: the same size can have more memory at the next one.
+	workspace := fullPlace(protocol.CloudPlaceWorkspace, running, limits.WorkspaceRunning, 0, 0, 0)
+	var full *CloudPlace // the one to wait for: the first that can have room again
+	waitFor := func(p *CloudPlace) {
+		if full == nil || (full.Never() && !p.Never()) {
+			full = p
 		}
 	}
-	keptFull := full == nil // at every service
-	var service *CloudPlace // the one to wait for
-	for i := 0; full == nil && i < len(candidates); i++ {
+	for i := range candidates {
 		c := &candidates[i]
+		if person != "" {
+			if p := fullPlace(protocol.CloudPlacePerson, ownRunning, limits.PersonRunning, ownMB, limits.PersonMemoryMB, c.MemoryMB); p != nil {
+				waitFor(p)
+				continue
+			}
+		}
+		if workspace != nil {
+			waitFor(workspace)
+			continue
+		}
 		var live, all, liveMB int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state NOT IN ('paused','killing')), COUNT(*),
 				COALESCE(SUM(memory_mb) FILTER (WHERE state NOT IN ('paused','killing')), 0)
@@ -136,16 +142,11 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 			return c, nil, nil
 		}
 		busy.ServiceID = c.ServiceID
-		if keptFull || (service.Never() && !busy.Never()) {
-			service = busy
-		}
-		keptFull = false
+		waitFor(busy)
 	}
 	switch {
 	case full != nil:
-	case !keptFull:
-		full = service
-	case own > 0: // ending one of theirs is what helps
+	case own > 0: // every service keeps as many as it may: ending one of theirs is what helps
 		return tooMany("Cloud can't keep more sandboxes right now. End one of yours to start a new one", own)
 	default:
 		return nil, &cloudRefusal{code: protocol.CloudErrFull, reason: protocol.CloudEndLimitReached, message: "Cloud is full right now"}, nil

@@ -31,15 +31,8 @@ type StartRequest struct {
 	// SkipAgentBootstrap skips starting/waiting for the ton618-daemon over /ws/nodes (used by
 	// interactive wakes when the server has no inbound URL sandboxes can dial, e.g. local dev).
 	SkipAgentBootstrap bool
-	// Waits: the caller waits for a place and asks again (place_queue.go). Placed is called once it has one.
-	Waits  bool
-	Placed func()
-}
-
-func (r *StartRequest) placed() {
-	if r.Placed != nil {
-		r.Placed()
-	}
+	// Waits: the caller waits for a place and asks again (place_queue.go).
+	Waits bool
 }
 
 // Started is a ready sandbox: connected, daemon registered.

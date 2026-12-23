@@ -167,7 +167,6 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		req.progress(protocol.SandboxStageFailed, row.Error, &row)
 		return nil, gateErr(outcome.RefusedCode, row, aerr)
 	}
-	req.placed()
 	req.progress(protocol.SandboxStageRequesting, "Requesting sandbox", &row)
 	req.progress(protocol.SandboxStageStarting, "Starting sandbox", &row)
 

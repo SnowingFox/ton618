@@ -93,7 +93,6 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		}
 		defer done()
 	}
-	req.placed()
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	t0 := s.now()
 	connectTTL := s.cfg.TurnLeaseTTL

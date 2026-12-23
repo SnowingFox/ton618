@@ -26,6 +26,7 @@ import (
 type gitWaitEnv struct {
 	*holdEnv
 	svc  *sandbox.Service
+	drv  *fake.Driver
 	mach *machineShellTarget
 	th   protocol.Thread
 
@@ -57,6 +58,7 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutat
 	id := fmt.Sprintf("svc_wait_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
 	t.Cleanup(drv.Close)
+	e.drv = drv
 	if _, err := e.store.UpsertCloudService(ctx, db.CloudServiceRow{ID: id, Name: id, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +163,12 @@ func (e *gitWaitEnv) line() string {
 }
 
 // waits returns once the turn waits for its Git host.
-func (e *gitWaitEnv) waits() {
+func (e *gitWaitEnv) waits() { e.t.Helper(); e.waitsFor(waitingLine) }
+
+func (e *gitWaitEnv) waitsFor(line string) {
 	e.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if e.line() == waitingLine {
+		if e.line() == line {
 			return
 		}
 	}

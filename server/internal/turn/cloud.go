@@ -306,7 +306,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
 		ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
 		Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
-		Progress: emit, Waits: true, Placed: func() { l.m.storesMessages.Store(false) },
+		Progress: emit, Waits: true,
 	}
 	ensure := func() (err error) {
 		st, err = svc.Ensure(ctx, req)
@@ -320,13 +320,13 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		if err != nil {
 			break
 		}
-		l.m.storesMessages.Store(false)
 		if isSide {
 			release, err = svc.HoldSideChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
 		} else {
 			release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
 		}
 		if err == nil {
+			l.m.storesMessages.Store(false) // before this it may have to wait (again)
 			break
 		}
 		if !errors.Is(err, db.ErrConflict) || ctx.Err() != nil {

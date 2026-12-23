@@ -171,3 +171,44 @@ func TestWhatEndsTheWaitForAPlace(t *testing.T) {
 		}
 	})
 }
+
+// We counted a place, and the provider has none: the turn waits as well. What is sent then is stored and survives a
+// hand-over (TH-2784).
+func TestAMessageWhileTheProviderIsFull(t *testing.T) {
+	for _, op := range []string{"create", "connect"} {
+		t.Run(op, func(t *testing.T) {
+			t.Cleanup(turn.SetPlaceWaitForTest(100*time.Millisecond, time.Minute))
+			ctx := context.Background()
+			e := newGitWaitEnv(t, func(int) (turn.GitAccess, error) { return mayRead, nil }, func(c *sandbox.Config) { c.PausedRetention = time.Hour })
+			if op == "connect" {
+				st, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.th.ID, OwnerUserID: db.DefaultUserID, TurnID: "before"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				e.svc.Hold(ctx, st, "before", "before")(ctx)
+				if _, err = e.svc.Pause(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: db.DefaultUserID}, "user"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			full := make([]error, 500)
+			for i := range full {
+				full[i] = &sandbox.ProviderError{Op: op, Kind: sandbox.ErrNoRoom, Reason: "memory", Message: "no room"}
+			}
+			e.drv.FailNext(op, full...)
+			c := e.server()
+			tr := e.start(c)
+			e.waitsFor("Cloud is busy. Waiting for a place")
+			res, err := c.SendOrSteer(ctx, e.th.ID, turn.StartTurnInput{UserID: db.DefaultUserID, Message: "keep this too"})
+			if err != nil || res.Queued == nil {
+				t.Errorf("send = %+v, %v, want it stored", res, err)
+			}
+			c.SetCrewWakeForwarder(func(string, string, *protocol.MessageSource) {})
+			if got, _ := e.ends(c, tr.ID); got.ErrorCode != turn.ServerRestartedCode || got.UserMessage != "work" {
+				t.Errorf("the turn: %s %q", got.ErrorCode, got.UserMessage)
+			}
+			if q, err := e.store.ListThreadQueuedMessages(ctx, e.th.ID); err != nil || len(q) != 1 || q[0].Message != "keep this too" {
+				t.Errorf("stored after the hand-over: %+v, %v", q, err)
+			}
+		})
+	}
+}

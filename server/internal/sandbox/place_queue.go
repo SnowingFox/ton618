@@ -37,7 +37,7 @@ func (e placeFull) Error() string        { return string(e) }
 func (e placeFull) Is(target error) bool { return target == ErrLimitReached }
 
 // noRoomPlace is what to wait for when the provider itself had no room, although we counted a place: something else runs
-// there, or it is behind. A lack of money or disk doesn't end by itself.
+// there, or it is behind. serviceID "" is any service: the turn has tried them all. A lack of money or disk doesn't end by itself.
 func noRoomPlace(err error, serviceID string) *db.CloudPlace {
 	var pe *ProviderError
 	if !errors.As(err, &pe) || !errors.Is(pe.Kind, ErrNoRoom) || !slices.Contains([]string{"memory", "cpu", "count"}, pe.Reason) {
@@ -97,7 +97,7 @@ func (q *placeQueue) before(req StartRequest, service string) *PlaceWait {
 			return nil // the rest came later
 		case o.place.Scope == protocol.CloudPlacePerson && o.req.OwnerUserID == req.OwnerUserID,
 			o.place.Scope == protocol.CloudPlaceWorkspace && o.req.WorkspaceID == req.WorkspaceID,
-			o.place.Scope == protocol.CloudPlaceService && (service == "" || o.place.ServiceID == service):
+			o.place.Scope == protocol.CloudPlaceService && (service == "" || o.place.ServiceID == "" || o.place.ServiceID == service):
 			return o
 		}
 	}
@@ -155,7 +155,7 @@ func (w *PlaceWait) makeRoom(ctx context.Context) bool {
 	rows = slices.DeleteFunc(rows, func(r db.CloudSandboxRow) bool {
 		return r.OwnerUserID != person || r.ThreadID == w.req.ThreadID ||
 			(place.Scope == protocol.CloudPlaceWorkspace && r.WorkspaceID != w.req.WorkspaceID) ||
-			(place.Scope == protocol.CloudPlaceService && r.ServiceID != place.ServiceID) || !s.idle(r)
+			(place.Scope == protocol.CloudPlaceService && place.ServiceID != "" && r.ServiceID != place.ServiceID) || !s.idle(r)
 	})
 	slices.SortFunc(rows, func(a, b db.CloudSandboxRow) int {
 		return cmp.Compare(idleSince(a).UnixNano(), idleSince(b).UnixNano())
@@ -200,7 +200,7 @@ func (s *Service) pauseIdle(ctx context.Context, r db.CloudSandboxRow) bool {
 		return false
 	}
 	s.logSandbox(r, "idle: it makes room for another thread of the same person")
-	s.rest(ctx, r, protocol.CloudEndIdle)
+	s.restUnless(ctx, r, protocol.CloudEndIdle, func() bool { return s.uses.open(r.ID, s.now()) }) // opened while its work was saved
 	out, err := s.db.GetCloudSandbox(ctx, r.ID)
 	return err == nil && out.State != protocol.CloudSandboxRunning
 }
