@@ -65,8 +65,8 @@ func TestCodexUsageCommandCorrectsRunningTotals(t *testing.T) {
 	}
 	thread := func(modes string, spoil bool) (id string, used []protocol.UsageCounters) {
 		id = "th-t432-" + uuid.NewString()
-		exec(`INSERT INTO threads (id, workspace_id, target_id, created_by_user_id, title, code, harness, model_key)
-			SELECT $1, $2, (SELECT id FROM execution_targets LIMIT 1), $3, 'x', $4, 'codex', 'gpt-6.3-astra'`, id, db.DefaultWorkspaceID, db.DefaultUserID, "T-"+id[8:16])
+		exec(`INSERT INTO threads (id, workspace_id, target_id, created_by_user_id, title, code, harness, model_key, harness_session_id)
+			SELECT $1, $2, (SELECT id FROM execution_targets LIMIT 1), $3, 'x', $4, 'codex', 'gpt-6.3-astra', 's'`, id, db.DefaultWorkspaceID, db.DefaultUserID, "T-"+id[8:16])
 		t.Cleanup(func() {
 			_, _ = store.Pool().Exec(context.Background(), `DELETE FROM threads WHERE id = $1`, id)
 			_, _ = store.Pool().Exec(context.Background(), `DELETE FROM turn_usage_codex_totals WHERE thread_id = $1`, id)
@@ -112,20 +112,48 @@ func TestCodexUsageCommandCorrectsRunningTotals(t *testing.T) {
 	open, usedOpen := thread("aee", false) // the last turns ran in exec
 	broken, _ := thread("aeea", true)
 	right, _ := thread("aaa", false)
+	noTotal, _ := thread("aee", false)
+	exec(`DELETE FROM harness_usage_baselines WHERE thread_id = $1`, noTotal)
+	otherKey, _ := thread("ee", false) // zero would look like the start of the Codex thread
+	exec(`UPDATE harness_usage_baselines SET snapshot = '{"sessionId": "s", "models": {}}' WHERE thread_id = $1`, otherKey)
+	newSession, _ := thread("aee", false)
+	exec(`UPDATE threads SET harness_session_id = 'another' WHERE id = $1`, newSession)
+	leftAlone := []string{broken, noTotal, otherKey, newSession}
+	rowsOf := func(id string) (s string) {
+		t.Helper()
+		if err := store.Pool().QueryRow(ctx, `SELECT string_agg(u::text, '|' ORDER BY id) FROM turn_usage u WHERE thread_id = $1`, id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	untouched := map[string]string{}
+	for _, id := range leftAlone {
+		untouched[id] = rowsOf(id)
+	}
 
 	before := state()
 	listed := command("--turns")
 	if state() != before {
 		t.Fatal("listing changed rows")
 	}
-	if !strings.Contains(listed, "T-"+broken[8:16]+" left alone") || strings.Contains(listed, "T-"+right[8:16]) {
-		t.Fatalf("listed:\n%s", listed)
+	for _, id := range leftAlone {
+		if !strings.Contains(listed, "T-"+id[8:16]+" left alone") {
+			t.Fatalf("%s is not left alone:\n%s", id, listed)
+		}
+	}
+	if strings.Contains(listed, "T-"+right[8:16]) {
+		t.Fatalf("a right thread is listed:\n%s", listed)
 	}
 	command("--write")
 	after := state()
 	command("--write")
 	if state() != after {
 		t.Fatal("a second run changed rows")
+	}
+	for _, id := range leftAlone {
+		if rowsOf(id) != untouched[id] {
+			t.Fatalf("%s was changed", id)
+		}
 	}
 	for id, used := range map[string][]protocol.UsageCounters{mixed: usedMixed, open: usedOpen} {
 		want := 0.0

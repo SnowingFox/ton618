@@ -217,8 +217,8 @@ func (f *codexThreadFix) correct(ctx context.Context, tx pgx.Tx, corrected map[s
 	if write {
 		lock = " FOR NO KEY UPDATE"
 	}
-	var status string
-	if err := tx.QueryRow(ctx, `SELECT status FROM threads WHERE id = $1`+lock, f.id).Scan(&status); err != nil {
+	var status, session string
+	if err := tx.QueryRow(ctx, `SELECT status, harness_session_id FROM threads WHERE id = $1`+lock, f.id).Scan(&status, &session); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `
@@ -255,10 +255,16 @@ func (f *codexThreadFix) correct(ctx context.Context, tx pgx.Tx, corrected map[s
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return err
 	}
-	own, total, ok := ownCodexUsage(f.rows, snap.Models[harness.UsageTotalKey])
+	stored, known := snap.Models[harness.UsageTotalKey]
+	own, total, ok := ownCodexUsage(f.rows, stored)
 	switch {
 	case status == string(protocol.ThreadStatusRunning):
 		f.leftAlone = "a turn is running, try again later"
+	case !known:
+		f.leftAlone = "no total is stored for its Codex thread"
+	case f.rows[len(f.rows)-1].isTotal() && (snap.SessionID == "" || snap.SessionID != session):
+		// `codex exec` stored no total, so nothing says that its last turns belong to this one.
+		f.leftAlone = "its last turns may be of another Codex thread than the stored total"
 	case !ok:
 		f.leftAlone = "its turns do not add up to the total of the Codex thread"
 	case window == 0 || window > longContextTokens:
