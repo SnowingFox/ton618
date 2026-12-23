@@ -1,23 +1,4 @@
-/**
- * Stable ids of the cloud steps in ThreadCheckoutStatus.steps, in order: sandbox_request,
- * sandbox_start | sandbox_resume, then the injection steps (docs/cloud/CONTRACT.md "Injection").
- * `startup:<name>` repeats per startup entry.
- */
-export type CheckoutSandboxStepId =
-  | "sandbox_request"
-  | "sandbox_start"
-  | "sandbox_resume"
-  | "sandbox_reuse"
-  | "snapshot"
-  | "agent_restart"
-  | "agent_bootstrap"
-  | "git_fetch"
-  | "git_checkout"
-  | "env_inject"
-  | "harness_config"
-  | "refresh"
-  | "startup";
-
+/** The sandbox a cloud turn was set up in (ThreadCheckoutStatus.sandbox, TON-203). */
 export interface CheckoutSandboxInfo {
   sandboxId: string;
   requestId: string;
