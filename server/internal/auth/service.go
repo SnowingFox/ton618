@@ -68,6 +68,7 @@ type Store interface {
 	GetNodeTokenBySecretHash(ctx context.Context, secretHash string) (db.NodeTokenRow, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) (int64, error)
 	CountLiveNodeTokens(ctx context.Context, nodeID string, at time.Time) (int, error)
+	BindNodeToken(ctx context.Context, id, process string, at time.Time) (its bool, err error)
 	TouchNodeToken(ctx context.Context, id string, at time.Time) error
 }
 
@@ -636,6 +637,10 @@ func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind,
 		exp := now.Add(ttl)
 		row.ExpiresAt = &exp
 	}
+	if kind == "sandbox" {
+		until := now.Add(sandboxTokenBind)
+		row.BindUntil = &until
+	}
 	if _, err := s.store.CreateNodeToken(ctx, row); err != nil {
 		return "", err
 	}
@@ -650,14 +655,6 @@ func (s *Service) RevokeNodeTokens(ctx context.Context, nodeID string) error {
 	}
 	_, err := s.store.RevokeNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
 	return err
-}
-
-// LiveNodeTokens counts the tokens that can still register as nodeID.
-func (s *Service) LiveNodeTokens(ctx context.Context, nodeID string) (int, error) {
-	if s.store == nil {
-		return 0, nil
-	}
-	return s.store.CountLiveNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
 }
 
 // IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route and its kind).
@@ -857,6 +854,9 @@ func (s *Service) authenticateNode(r *http.Request, reg node.RegisterPayload) (n
 	if row.Kind == "sandbox" {
 		// A sandbox token registers only as its own node; the execution seq is informational
 		// (a resumed sandbox keeps its token).
+		if err := s.bindSandboxToken(r.Context(), row, reg.DaemonInstance); err != nil {
+			return node.NodeIdentity{}, err
+		}
 		id.MachineID = row.MachineID
 	}
 	return id, nil

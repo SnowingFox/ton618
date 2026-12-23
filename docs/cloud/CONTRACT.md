@@ -310,7 +310,7 @@ Sandboxes need only these paths on `TON618_CLOUD_SERVER_URL`, all authenticated 
 
 | Path | Who calls it | Auth |
 |---|---|---|
-| `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` |
+| `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` and for the agent process that connects with it first. When a second process comes with a token that is still new, the start fails and the token is revoked |
 | `GET /api/cloud/agent/ton618-daemon?arch=` | bootstrap, only when the template has no agent; may answer `302` to the release download (`github.com`, `objects.githubusercontent.com`) | public (a release binary) |
 | `/api/*` | the `ton` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
 | `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox) | bearer turn token of that route |

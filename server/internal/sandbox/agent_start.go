@@ -19,6 +19,9 @@ import (
 // agentReturn is how long a woken agent has to connect again by itself.
 const agentReturn = 8 * time.Second
 
+// agentSettles is how long a start watches for a second process, in a sandbox where commands have run before.
+const agentSettles = 3 * time.Second
+
 // What the newcomer reads. The turn that holds the sandbox, or the start under way, goes on.
 var (
 	errAgentAway     = errors.New("another turn is using this sandbox, and its connection is lost. Try again when that turn has ended")
@@ -59,7 +62,7 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 				return err
 			case connected && !starting: // two agents and a running turn: it is put right after that turn
 				return s.markAgent(ctx, st, false)
-			case time.Since(begun) >= patience+s.cfg.AgentWait:
+			case time.Since(begun) >= patience+s.cfg.AgentWait+agentSettles: // the start under way takes that long
 				why := errAgentAway
 				if starting {
 					why = errAgentStarting
@@ -160,14 +163,53 @@ func (s *Service) startAgent(ctx context.Context, req StartRequest, st *Started,
 	if st.Resumed {
 		st.RestartedAgent = true
 	}
-	if s.nodes != nil && !s.waitAgent(ctx, st.NodeID, s.cfg.AgentWait) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	if s.nodes == nil {
+		return s.markAgent(ctx, st, true)
+	}
+	why := error(nil)
+	if !s.waitAgent(ctx, st.NodeID, s.cfg.AgentWait) {
+		why = ErrAgentTimeout
 		failed("the agent did not connect within " + s.cfg.AgentWait.String())
-		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, ErrAgentTimeout)
+	} else if s.agentTaken(ctx, st, earlier) {
+		why = ErrAgentTaken
+		failed("a second process came with the token of the new agent")
+	}
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case why != nil:
+		s.refuseAgent(ctx, st)
+		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, why)
 	}
 	return s.markAgent(ctx, st, true)
+}
+
+// agentTaken reports whether two processes came with the token that was just given out (TON-436). The first one has it,
+// and nobody can tell here whether that is the agent. After the start, the first one is the agent.
+func (s *Service) agentTaken(ctx context.Context, st *Started, earlier bool) bool {
+	until := time.Now()
+	if earlier {
+		until = until.Add(agentSettles)
+	}
+	for !s.mayHaveTwoAgents(ctx, st) {
+		if ctx.Err() != nil || !time.Now().Before(until) {
+			return false
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return true
+}
+
+// refuseAgent ends a start that failed: its token is worth nothing any more, and whoever is connected with it is cut off.
+func (s *Service) refuseAgent(ctx context.Context, st *Started) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if s.tokens != nil {
+		if err := s.tokens.RevokeNodeTokens(ctx, st.NodeID); err != nil {
+			s.logSandbox(st.Row, "revoke the token of an agent that failed to start: %v", err)
+		}
+	}
+	s.nodes.Disconnect(st.NodeID)
 }
 
 // endEarlierAgent makes room for a new agent. Without its token the earlier one is refused, whatever happens to its
@@ -195,7 +237,8 @@ func (s *Service) endEarlierAgent(ctx context.Context, st *Started, e *svcEntry,
 	return nil
 }
 
-// mayHaveTwoAgents finds a sandbox from before TON-429, whose second agent got a token beside the first one's.
+// mayHaveTwoAgents finds a sandbox from before TON-429, whose second agent got a token beside the first one's, and one
+// where a second process came with the token of an agent that had just been started.
 func (s *Service) mayHaveTwoAgents(ctx context.Context, st *Started) bool {
 	if s.tokens == nil {
 		return false

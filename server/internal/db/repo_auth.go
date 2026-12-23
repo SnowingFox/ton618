@@ -51,6 +51,10 @@ type NodeTokenRow struct {
 	ExpiresAt   *time.Time
 	RevokedAt   *time.Time
 	CreatedAt   time.Time
+	// BoundTo is the agent process a sandbox's token belongs to (BindNodeToken); "" before its first connection.
+	BoundTo string
+	// BindUntil is until when a process may take it. nil: at any time.
+	BindUntil *time.Time
 }
 
 const apiKeyColumns = `k.id, k.workspace_id, k.user_id, k.name, k.prefix, k.secret_hash, k.scopes, k.kind,
@@ -170,12 +174,12 @@ func (d *DB) TouchAPIKey(ctx context.Context, id string, at time.Time) error {
 }
 
 const nodeTokenColumns = `id, workspace_id, node_id, kind, machine_id, generation, secret_hash, label,
-	last_used_at, expires_at, revoked_at, created_at`
+	last_used_at, expires_at, revoked_at, created_at, COALESCE(bound_to, ''), bind_until`
 
 func scanNodeToken(row pgx.Row) (NodeTokenRow, error) {
 	var t NodeTokenRow
 	if err := row.Scan(&t.ID, &t.WorkspaceID, &t.NodeID, &t.Kind, &t.MachineID, &t.Generation, &t.SecretHash, &t.Label,
-		&t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.CreatedAt); err != nil {
+		&t.LastUsedAt, &t.ExpiresAt, &t.RevokedAt, &t.CreatedAt, &t.BoundTo, &t.BindUntil); err != nil {
 		return NodeTokenRow{}, mapNotFound(err)
 	}
 	t.CreatedAt = t.CreatedAt.UTC()
@@ -189,10 +193,10 @@ func (d *DB) CreateNodeToken(ctx context.Context, t NodeTokenRow) (NodeTokenRow,
 		t.CreatedAt = time.Now().UTC()
 	}
 	out, err := scanNodeToken(d.pool.QueryRow(ctx, `
-		INSERT INTO node_tokens (id, workspace_id, node_id, kind, machine_id, generation, secret_hash, label, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO node_tokens (id, workspace_id, node_id, kind, machine_id, generation, secret_hash, label, expires_at, created_at, bind_until)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		RETURNING `+nodeTokenColumns,
-		t.ID, t.WorkspaceID, t.NodeID, t.Kind, t.MachineID, t.Generation, t.SecretHash, t.Label, t.ExpiresAt, t.CreatedAt))
+		t.ID, t.WorkspaceID, t.NodeID, t.Kind, t.MachineID, t.Generation, t.SecretHash, t.Label, t.ExpiresAt, t.CreatedAt, t.BindUntil))
 	if err != nil {
 		return NodeTokenRow{}, fmt.Errorf("create node token: %w", err)
 	}
@@ -211,14 +215,6 @@ func (d *DB) RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) 
 		return 0, fmt.Errorf("revoke node tokens: %w", err)
 	}
 	return tag.RowsAffected(), nil
-}
-
-// CountLiveNodeTokens returns how many tokens can still register as nodeID.
-func (d *DB) CountLiveNodeTokens(ctx context.Context, nodeID string, at time.Time) (int, error) {
-	var n int
-	err := d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM node_tokens
-		WHERE node_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)`, nodeID, at.UTC()).Scan(&n)
-	return n, err
 }
 
 // NodeTokenIdleTTL is how long a device or pool node token lives without being used
