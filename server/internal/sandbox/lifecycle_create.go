@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,7 +57,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 // createAt makes one try at one service, with a row of its own: the place is reserved before the provider hears of it
 // (TON-272, TON-362). When the service clearly refuses, the row ends and the next service gets a try. Without a
 // clear answer there may be a disk: the row keeps its place, without the thread, until the sweep has settled it.
-func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []string) (*Started, error) {
+func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []error) (*Started, error) {
 	sizeID := req.Size
 	if sizeID == "" {
 		sizeID = s.cfg.DefaultSize
@@ -106,7 +107,10 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		}
 		switch {
 		case len(failed) > 0:
-			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.Join(failed, "; "))
+			if !slices.ContainsFunc(failed, func(err error) bool { return !errors.Is(err, ErrNoRoom) }) {
+				return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
+			}
+			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.ReplaceAll(errors.Join(failed...).Error(), "\n", "; "))
 			return refuse(protocol.CloudErrSandboxStartFailed, protocol.CloudEndCreateFailed, protocol.CloudEventCreateFailed, err)
 		case full:
 			return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
@@ -163,7 +167,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		if errors.As(cerr, &pe) && pe.Kind == nil && !unclear(cerr) {
 			return nil, gateErr(protocol.CloudErrSandboxStartFailed, row, fmt.Errorf("%w: %w", ErrStartFailed, cerr)) // our own mistake: the same everywhere
 		}
-		return s.createAt(ctx, req, tried, append(failed, e.row.Name+": "+cerr.Error()))
+		return s.createAt(ctx, req, tried, append(failed, fmt.Errorf("%s: %w", e.row.Name, cerr)))
 	}
 	if started.Row.Spare {
 		s.discard(started.Row, protocol.CloudEndThreadDeleted, "its thread was deleted while it started")

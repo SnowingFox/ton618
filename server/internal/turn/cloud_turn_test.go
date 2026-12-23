@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -108,6 +109,8 @@ type cloudTurnEnv struct {
 	// onRun (optional) runs inside each harness call with the turn's request (TON-347: an agent
 	// shell in the sandbox).
 	onRun *func(harness.TurnRequest)
+	// onlyUsers is a file that can limit Cloud to named people (TON-418); it doesn't exist at first.
+	onlyUsers string
 }
 
 // cloudBYOK is the model route cloud tests run on: a BYOK route the gateway proxies.
@@ -136,7 +139,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 		_, _ = pg.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
-	cfg.Provider = "e2b"
+	cfg.Provider, cfg.OnlyUsersFile = "e2b", filepath.Join(t.TempDir(), "only-users")
 	svc := sandbox.New(sandbox.Options{Store: pg, Config: cfg, Scope: "turn-test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != svcID {
@@ -189,7 +192,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 		coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo { return r })
 		coord.SetTurnTokenIssuer(&senderIssuer{})
 	}
-	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs, onRun: onRun}
+	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs, onRun: onRun, onlyUsers: cfg.OnlyUsersFile}
 }
 
 // lastCheckout is the last published Setup environment block of th-cloud.
@@ -430,6 +433,38 @@ func TestCloudTurnWithoutARouteFailsEarly(t *testing.T) {
 			}
 			if len(*e.reqs) != 0 {
 				t.Fatal("the harness ran without a route")
+			}
+		})
+	}
+}
+
+// Cloud for named people (TON-418): neither a thread of somebody else nor their message in a named person's thread starts a
+// sandbox, whoever or whatever sends it.
+func TestCloudTurnOnlyForNamedPeople(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, creator, sender string
+		runs                  bool
+	}{
+		{"their own thread", "usr-a", "usr-a", true}, {"an agent or timer in it", "usr-a", "", true}, {"somebody else writes there", "usr-a", "usr-b", false},
+		{"a named person in another's thread", "usr-b", "usr-a", false}, {"an agent of somebody else", "usr-b", "", false}, {"nobody known", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newCloudTurnEnv(t, "", func(p *protocol.Project) { p.Name, p.Cwd = "scratch", "" })
+			if err := os.WriteFile(e.onlyUsers, []byte("usr-a"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			th := e.f.store.threads["th-cloud"]
+			th.CreatedByUserID = tc.creator
+			e.f.store.threads["th-cloud"] = th
+			_, err := e.coord.StartTurn(ctx, "th-cloud", turn.StartTurnInput{Message: "go", UserID: tc.sender})
+			_ = e.coord.WaitThreadIdle(ctx, "th-cloud")
+			var boxes int
+			if qerr := e.pg.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE workspace_id = $1`, th.WorkspaceID).Scan(&boxes); qerr != nil {
+				t.Fatal(qerr)
+			}
+			if (err == nil) != tc.runs || (len(*e.reqs) == 1) != tc.runs || (boxes == 1) != tc.runs {
+				t.Fatalf("err %v, %d runs, %d sandboxes", err, len(*e.reqs), boxes)
 			}
 		})
 	}

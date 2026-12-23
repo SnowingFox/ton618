@@ -124,7 +124,10 @@ type Config struct {
 	// when it holds desktop/latest-mac.yml (an electron-builder output) the server offers those
 	// files and the app's update feed from there. Otherwise the GitHub release DesktopRelease
 	// (TON618_DESKTOP_RELEASE, default DefaultDesktopRelease) of DesktopReleaseRepo.
-	DownloadsDir       string
+	DownloadsDir string
+	// CloudAgentDir (TON618_CLOUD_AGENT_DIR) holds the linux agent for cloud sandboxes, and only for them: people's
+	// computers are offered what DownloadsDir or the release has. Unset: sandboxes get that one too.
+	CloudAgentDir      string
 	DesktopRelease     string
 	DesktopReleaseRepo string
 	// PasswordSignIn (TON618_PASSWORD_SIGNIN=1, default off) turns on username + password
@@ -520,6 +523,9 @@ func Load() Config {
 	if d := strings.TrimSpace(os.Getenv("TON618_DOWNLOADS_DIR")); d != "" {
 		cfg.DownloadsDir = ExpandHome(d)
 	}
+	if d := strings.TrimSpace(os.Getenv("TON618_CLOUD_AGENT_DIR")); d != "" {
+		cfg.CloudAgentDir = ExpandHome(d)
+	}
 	cfg.DesktopRelease = strings.TrimPrefix(envOr("TON618_DESKTOP_RELEASE", DefaultDesktopRelease), "v")
 	cfg.DesktopReleaseRepo = envOr("TON618_DESKTOP_RELEASE_REPO", DefaultDesktopReleaseRepo)
 	cfg.PasswordAllowlist = SplitList(os.Getenv("TON618_PASSWORD_ALLOWLIST"))
@@ -672,6 +678,14 @@ func (c Config) CloudBaseURL() string {
 		return v
 	}
 	return strings.TrimRight(strings.TrimSpace(c.PublicURL), "/")
+}
+
+// SandboxAgentDir is the folder with the agent builds for sandboxes ("" = this server has none).
+func (c Config) SandboxAgentDir() string {
+	if c.CloudAgentDir != "" || c.DownloadsDir == "" {
+		return c.CloudAgentDir
+	}
+	return filepath.Join(c.DownloadsDir, "daemon")
 }
 
 // CloudWSURL is the /ws/nodes URL a sandbox daemon dials (ws or wss to match CloudBaseURL).

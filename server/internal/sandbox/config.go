@@ -64,6 +64,13 @@ type Config struct {
 
 	// Env-seeded e2b service (E2B_* variables). Empty APIKey = no env service.
 	EnvE2B EnvE2B
+
+	// OnlyUsers limits Cloud to these people (gate.go). EnvAgent37 is the service seeded from TON618_AGENT37_*.
+	OnlyUsers     OnlyUsers
+	OnlyUsersFile string
+	EnvAgent37    EnvAgent37
+	// MaxRunningService is how many sandboxes run at once on the env-seeded Agent37 service.
+	MaxRunningService int
 }
 
 // EnvE2B is the "default" service seeded from the official E2B SDK variables.
@@ -192,11 +199,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		c.IdleAction = IdleEnd
 	}
 	switch c.Provider {
-	case "", string(ProviderE2B), string(ProviderFake):
+	case "", string(ProviderE2B), string(ProviderFake), string(ProviderAgent37):
 	case "off", "none", "false", "0":
 		c.Provider = "off"
 	default:
-		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, fake or off", c.Provider))
+		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, agent37, fake or off", c.Provider))
 	}
 	if c.Provider == "" && c.EnvE2B.APIKey != "" {
 		c.Provider = string(ProviderE2B)
@@ -218,6 +225,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
+	errs = append(errs, c.loadGate(get)...)
+	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 2)
 	if len(c.Sizes) == 0 {
 		c.Sizes = DefaultSizes()
 	}

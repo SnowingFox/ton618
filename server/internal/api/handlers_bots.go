@@ -423,7 +423,7 @@ func (s *Server) botConfigTargetsUsable(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	if ct := strings.TrimSpace(cfg.CrewTargetID); ct != "" {
-		if isCloudTargetID(ct) && !s.cloudEnabled() {
+		if isCloudTargetID(ct) && !s.cloudOn(r.Context()) {
 			writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, "Cloud is off on this server. Choose a device target or enable Cloud.")
 			return false
 		}

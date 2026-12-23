@@ -27,10 +27,21 @@ import (
 // cloudEnabled reports whether Cloud (sandboxes) is on.
 func (s *Server) cloudEnabled() bool { return s.cloud != nil && s.cloud.Enabled() }
 
+// cloudFor returns the cloud service, or nil when the caller may not use Cloud: then a route answers as if it were off.
+func (s *Server) cloudFor(ctx context.Context) *sandbox.Service {
+	if !s.cloud.Allows(s.principalUserID(auth.FromContext(ctx))) {
+		return nil
+	}
+	return s.cloud
+}
+
+// cloudOn is cloudEnabled for the caller.
+func (s *Server) cloudOn(ctx context.Context) bool { return s.cloudEnabled() && s.cloudFor(ctx) != nil }
+
 // cloudTargetFor returns the caller workspace's cloud target id (creating it on first use).
 // It writes the error and returns ok=false when Cloud is off or a turn token may not use it.
 func (s *Server) cloudTargetFor(ctx context.Context, w http.ResponseWriter, r *http.Request, wsID string) (string, bool) {
-	if !s.cloudEnabled() {
+	if !s.cloudOn(ctx) {
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return "", false
 	}
@@ -78,7 +89,8 @@ var errSandboxNotRunning = errors.New("this thread's cloud sandbox is not runnin
 
 // cloudExecTarget resolves a cloud thread's live, running sandbox to its agent's target.
 func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionTarget, threadID string) (protocol.ExecutionTarget, target.ExecutionTarget, error) {
-	if s.cloud == nil || strings.TrimSpace(threadID) == "" {
+	// The server's own work, without a caller, goes on in a sandbox that is there.
+	if s.cloud == nil || strings.TrimSpace(threadID) == "" || (auth.FromContext(ctx).Kind != auth.PrincipalAnonymous && s.cloudFor(ctx) == nil) {
 		return tgtCfg, nil, errSandboxNotRunning
 	}
 	row, err := s.db.GetLiveThreadSandbox(ctx, threadID)
@@ -356,7 +368,7 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 	}
 	ctx := s.withCloudThread(r)
 	threadID := cloudThreadOf(ctx)
-	if s.cloud == nil || threadID == "" {
+	if s.cloudFor(ctx) == nil || threadID == "" {
 		return nil, tgtCfg, false
 	}
 	row, err := s.db.GetLiveThreadSandbox(r.Context(), threadID)

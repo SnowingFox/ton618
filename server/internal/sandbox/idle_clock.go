@@ -13,6 +13,9 @@ import (
 // Resume resumes a paused sandbox on request (user action; turns resume through Ensure).
 func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.ID, r.OwnerUserID)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -207,6 +210,9 @@ func (s *Service) TouchInteractive(ctx context.Context, id string) error {
 // and starts its idle clock. Serializes via lockThread with Ensure/Resume for thread sandboxes (TON-272).
 func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.ID, r.OwnerUserID)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -253,6 +259,9 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 // and sets its idle clock. A wake is not a use: the app also asks for one when somebody only opens the thread.
 // The shell, the desktop or the turn that follows counts itself.
 func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Actor) (db.CloudSandboxRow, error) {
+	if err := s.refuse(actor.ID); err != nil {
+		return db.CloudSandboxRow{}, err
+	}
 	if req.Kind == "" {
 		req.Kind = protocol.CloudSandboxKindThread
 	}

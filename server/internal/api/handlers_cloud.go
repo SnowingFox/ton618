@@ -143,7 +143,7 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 
 func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.CloudSandboxRow, cloudCaller, bool, bool, bool) {
 	c := s.cloudCallerOf(r)
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 		return db.CloudSandboxRow{}, c, false, false, false
 	}
@@ -164,7 +164,7 @@ func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.Cl
 
 // GET /api/cloud
 func (s *Server) handleCloudConfig(w http.ResponseWriter, r *http.Request) {
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeJSON(w, http.StatusOK, protocol.CloudConfig{Enabled: false, Sizes: []protocol.CloudSize{}})
 		return
 	}
@@ -178,7 +178,7 @@ func (s *Server) handleCloudConfig(w http.ResponseWriter, r *http.Request) {
 // "" = back to the deployment default). 422 for a size the deployment's ladder doesn't have.
 // It applies to the next sandbox; a running one keeps its size. Project overrides still win.
 func (s *Server) handleSetCloudDefaultSize(w http.ResponseWriter, r *http.Request) {
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return
 	}
@@ -217,8 +217,7 @@ func (s *Server) handleCloudAgentDownload(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "arch must be amd64 or arm64")
 		return
 	}
-	if dir := strings.TrimSpace(s.cfg.DownloadsDir); dir != "" {
-		ddir := filepath.Join(dir, "daemon")
+	if ddir := s.cfg.SandboxAgentDir(); ddir != "" {
 		if rel, ok := selfupdate.FromDir(ddir, "", "linux", arch); ok && rel.AssetName != "" {
 			if rel.SHA256 != "" {
 				w.Header().Set("X-Checksum-Sha256", rel.SHA256)
@@ -242,7 +241,7 @@ func (s *Server) handleCloudAgentDownload(w http.ResponseWriter, r *http.Request
 // GET /api/cloud/sandboxes
 func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request) {
 	c := s.cloudCallerOf(r)
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeJSON(w, http.StatusOK, protocol.CloudSandboxPage{Sandboxes: []protocol.CloudSandbox{}})
 		return
 	}
@@ -528,7 +527,7 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -557,7 +556,7 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	out := protocol.CloudThreadUsage{}
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -608,7 +607,7 @@ func (s *Server) handleProjectCloudSnapshots(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	repo := s.CloudRepoInfo(r.Context(), proj)
-	if s.cloud == nil {
+	if s.cloudFor(r.Context()) == nil {
 		writeJSON(w, http.StatusOK, protocol.CloudProjectSnapshots{ProjectID: proj.ID, Repo: repo.Repo, DefaultBranch: repo.DefaultBranch,
 			Enabled: repo.Enabled, Snapshots: []protocol.CloudSnapshot{}})
 		return
@@ -645,7 +644,7 @@ func (s *Server) handleRebuildCloudSnapshot(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if !s.cloudEnabled() {
+	if !s.cloudOn(r.Context()) {
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return
 	}
@@ -845,6 +844,7 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if s.cfg.AuthMode != "jwt" && s.userID != "" {
 		managers[s.userID] = true // the local owner
 	}
+	maps.DeleteFunc(managers, func(id string, _ bool) bool { return !s.cloud.Allows(id) })
 	full := sb
 	send := func(v *protocol.CloudSandbox, ids []string) {
 		if len(ids) > 0 {
@@ -876,11 +876,14 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if !ev.ScopeToThread(th) {
 		return
 	}
+	if ev.OnlyUserIDs == nil && !s.cloud.AllowsEverybody() {
+		ev.OnlyUserIDs = s.cloudMembers(ctx, sb.WorkspaceID)
+	}
 	// Thread readers besides the managers (who already have the full view).
 	if ev.OnlyUserIDs != nil {
 		var rest []string
 		for _, id := range ev.OnlyUserIDs {
-			if !managers[id] {
+			if !managers[id] && s.cloud.Allows(id) {
 				rest = append(rest, id)
 			}
 		}
@@ -892,6 +895,18 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 		ev.ExceptUserIDs = keysOf(managers)
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
+}
+
+// cloudMembers are the people of a workspace who may use Cloud, when not everybody may.
+func (s *Server) cloudMembers(ctx context.Context, workspaceID string) []string {
+	out := []string{}
+	members, _ := s.db.ListWorkspaceMembers(ctx, workspaceID)
+	for _, m := range members {
+		if s.cloud.Allows(m.UserID) {
+			out = append(out, m.UserID)
+		}
+	}
+	return out
 }
 
 func keysOf(m map[string]bool) []string {
@@ -917,8 +932,17 @@ func (s *Server) BroadcastCloudSnapshot(snap protocol.CloudSnapshot, projectIDs 
 	}
 	for person, ids := range seenBy {
 		cp := snap
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: workspaceID, OnlyUserID: person, Type: protocol.CloudSnapshotUpdatedEvent,
-			CloudSnapshot: &cp, ProjectIDs: ids, Deleted: deleted})
+		ev := protocol.WorkspaceEvent{WorkspaceID: workspaceID, OnlyUserID: person, Type: protocol.CloudSnapshotUpdatedEvent,
+			CloudSnapshot: &cp, ProjectIDs: ids, Deleted: deleted}
+		if person != "" && !s.cloud.Allows(person) {
+			continue
+		}
+		if person == "" && !s.cloud.AllowsEverybody() {
+			if ev.OnlyUserIDs = s.cloudMembers(context.Background(), workspaceID); len(ev.OnlyUserIDs) == 0 {
+				continue
+			}
+		}
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 }
 

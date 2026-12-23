@@ -36,6 +36,8 @@ type ProviderID string
 const (
 	ProviderE2B  ProviderID = "e2b"
 	ProviderFake ProviderID = "fake"
+	// ProviderAgent37 has an API of its own (providers/agent37).
+	ProviderAgent37 ProviderID = "agent37"
 )
 
 // Isolation is the boundary between a sandbox and its host, as the provider documents it.

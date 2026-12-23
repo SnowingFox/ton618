@@ -177,6 +177,7 @@ type Service struct {
 	serverBase       string
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
+	gate             gateFile
 
 	mu             sync.Mutex
 	services       map[string]*svcEntry
@@ -220,6 +221,7 @@ func New(o Options) *Service {
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{},
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
+		gate: gateFile{path: o.Config.OnlyUsersFile, list: o.Config.OnlyUsers},
 		stop: make(chan struct{}), loopCtx: loopCtx, loopCancel: loopCancel}
 }
 

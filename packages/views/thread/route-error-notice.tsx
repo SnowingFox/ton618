@@ -33,6 +33,8 @@ export interface RouteErrorCopy {
   detail?: string;
   /** A link (href) or, for Official, the composer's model picker (`pickModel`). */
   action: { label: string; href?: string; pickModel?: boolean };
+  /** Other ways out, for somebody whom the first one doesn't help. */
+  also?: { label: string; href: string }[];
   /**
    * Nothing is broken, the user just has to choose (e.g. another member's personal key):
    * neutral styling instead of the destructive tint.
@@ -50,6 +52,12 @@ export const PERSONAL_ROUTE_NOT_YOURS_BODY =
 export function isRouteError(code?: string): code is RouteErrorCode {
   return (ROUTE_ERROR_CODES as readonly string[]).includes(code?.trim().toLowerCase() ?? "");
 }
+
+/** For somebody who has no model that runs in Cloud, the picker alone is no help. */
+const WITHOUT_CLOUD_MODEL = [
+  { label: "Add an API key", href: "/settings/models" },
+  { label: "Connect a computer", href: "/devices" },
+];
 
 function subscriptionProvider(message: string): "codex" | "claude" | undefined {
   const low = message.toLowerCase();
@@ -117,8 +125,9 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
       // This is a target restriction, not a failed sign-in. Older turns said “not yet”.
       return {
         title: "Subscription sign-ins aren't supported in Cloud",
-        body: "Run on a device to use your subscription, or pick a Magpie or API key model for Cloud.",
+        body: "Claude and Codex sign-ins work only on a computer of yours. For Cloud, add an API key, or connect a computer and run the thread there.",
         action: { label: "Pick a model", pickModel: true },
+        also: WITHOUT_CLOUD_MODEL,
         calm: true,
       };
     case "cloud_no_route":
@@ -126,8 +135,9 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
       // its own login or built-in free models there.
       return {
         title: "Pick a model for this thread",
-        body: "Cloud sandboxes run on a model route of yours, not on the harness's own sign-in.",
+        body: "Cloud has no model of its own for you. Add an API key, or connect a computer and run the thread there.",
         action: { label: "Pick a model", pickModel: true },
+        also: WITHOUT_CLOUD_MODEL,
         calm: true,
       };
     case "magpie_unavailable":
@@ -177,7 +187,6 @@ export function RouteErrorNotice({
   /** The turn's model key; shown with its maker logo so the user sees which model failed. */
   model?: string;
 }): React.JSX.Element | null {
-  const nav = useOptionalNavigation();
   const copy = routeErrorCopy(code, message);
   if (!copy) return null;
   return (
@@ -213,23 +222,32 @@ export function RouteErrorNotice({
             <Button variant="outline" type="button" size="xs" onClick={() => openModelPicker()}>
               {copy.action.label}
             </Button>
-          ) : nav && copy.action.href ? (
-            <Button variant="outline" type="button" size="xs" onClick={() => nav.push(copy.action.href!)}>
-              {copy.action.label}
-              <ArrowUpRight className="size-3" />
-            </Button>
           ) : (
-            <a
-              href={copy.action.href ?? "/settings/models"}
-              className={buttonVariants({ variant: "outline", size: "xs" })}
-            >
-              {copy.action.label}
-              <ArrowUpRight className="size-3" />
-            </a>
+            <LinkButton label={copy.action.label} href={copy.action.href ?? "/settings/models"} />
           )}
+          {copy.also?.map((link) => <LinkButton key={link.href} {...link} />)}
         </div>
       </div>
     </div>
+  );
+}
+
+function LinkButton({ label, href }: { label: string; href: string }): React.JSX.Element {
+  const nav = useOptionalNavigation();
+  const content = (
+    <>
+      {label}
+      <ArrowUpRight className="size-3" />
+    </>
+  );
+  return nav ? (
+    <Button variant="outline" type="button" size="xs" onClick={() => nav.push(href)}>
+      {content}
+    </Button>
+  ) : (
+    <a href={href} className={buttonVariants({ variant: "outline", size: "xs" })}>
+      {content}
+    </a>
   );
 }
 

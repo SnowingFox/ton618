@@ -179,6 +179,9 @@ func (s *Service) RebuildSnapshot(ctx context.Context, projectID, workspaceID st
 // QueuePrebuild queues a build of snapshotID and starts it in the background (single-flight per
 // snapshot; a trigger during a build runs after it). It clones as ctx's gitperson.
 func (s *Service) QueuePrebuild(ctx context.Context, projectID, snapshotID, trigger string) {
+	if !s.Allows(gitperson.From(ctx)) {
+		return
+	}
 	row, queued, err := s.db.QueueCloudSnapshotBuild(ctx, snapshotID, projectID, trigger, gitperson.From(ctx))
 	if err != nil {
 		s.logf("cloud: queue prebuild %s: %v", snapshotID, err)
@@ -384,7 +387,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		return ""
 	}
 	runner := s.setupRunner()
-	if runner == nil {
+	if runner == nil || !s.Allows(snap.BuildUserID) {
 		return ""
 	}
 	if ok, err := s.db.StartCloudSnapshotBuild(ctx, snapshotID, "", s.now()); err != nil || !ok {

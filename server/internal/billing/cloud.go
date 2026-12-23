@@ -256,25 +256,25 @@ func ceilDiv(a, b int64) int64 {
 // cloudGate reports whether Cloud is on (the usage summary then carries its Cloud block).
 type cloudGate struct {
 	mu sync.RWMutex
-	fn func() bool
+	fn func(userID string) bool
 }
 
-func (g *cloudGate) set(fn func() bool) {
+func (g *cloudGate) set(fn func(userID string) bool) {
 	g.mu.Lock()
 	g.fn = fn
 	g.mu.Unlock()
 }
 
-func (g *cloudGate) on() bool {
+func (g *cloudGate) on(userID string) bool {
 	g.mu.RLock()
 	fn := g.fn
 	g.mu.RUnlock()
-	return fn != nil && fn()
+	return fn != nil && fn(userID)
 }
 
-// SetCloudEnabled tells the ledger whether Cloud is on (sandbox.Service.Enabled). While it
+// SetCloudEnabled tells the ledger whether Cloud is on for a person. While it
 // reports true, UsageSummary fills its Cloud block; nil turns the block off.
-func (l *Ledger) SetCloudEnabled(fn func() bool) { l.cloud.set(fn) }
+func (l *Ledger) SetCloudEnabled(fn func(userID string) bool) { l.cloud.set(fn) }
 
 // cloudSummary is the Cloud part of a summary input.
 type cloudSummary struct {

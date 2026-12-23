@@ -224,6 +224,10 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if row, err := s.db.GetLiveThreadSandbox(r.Context(), th.ID); err == nil {
+			if s.cloud != nil && !s.cloud.CanPorts(row.ServiceID) {
+				writeError(w, http.StatusNotImplemented, "ports_unsupported", "this cloud can't show what runs on a port; use --file <path> to share a static HTML preview")
+				return
+			}
 			sandboxID = row.ID
 		} else if !errors.Is(err, db.ErrNotFound) {
 			writeError(w, http.StatusInternalServerError, "db_error", "failed to inspect thread sandbox")
@@ -467,7 +471,7 @@ func (s *Server) handleWakePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not_cloud_thread", "this thread does not run in the cloud")
 		return
 	}
-	if !s.cloudEnabled() {
+	if !s.cloudOn(r.Context()) {
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return
 	}

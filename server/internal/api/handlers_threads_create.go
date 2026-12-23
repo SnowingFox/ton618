@@ -115,7 +115,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		explicitCloud := strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && auth.FromContext(ctx).Kind != auth.PrincipalTurn
 		if targetID == "" && machineID == "" && !explicitCloud {
 			// If a stale CrewTargetID points to Cloud while Cloud is off, fall back to the bot's own target.
-			if d.machineID == "" && d.targetID != "" && d.targetID != owningBot.TargetID && isCloudTargetID(d.targetID) && !s.cloudEnabled() {
+			if d.machineID == "" && d.targetID != "" && d.targetID != owningBot.TargetID && isCloudTargetID(d.targetID) && !s.cloudOn(ctx) {
 				d.targetID = strings.TrimSpace(owningBot.TargetID)
 				d.runOn = ""
 			}
@@ -149,7 +149,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	// A cloud project (no device, TON-74) runs in the cloud unless the request names a target or
 	// machine.
-	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && (s.cloudEnabled() || s.machines != nil) {
+	if strings.TrimSpace(in.RunOn) == "" && targetID == "" && machineID == "" && strings.TrimSpace(in.ProjectID) != "" && (s.cloudOn(ctx) || s.machines != nil) {
 		if proj, err := s.db.GetProject(ctx, in.ProjectID); err == nil && proj.WorkspaceID == wsID && strings.TrimSpace(proj.TargetID) == "" {
 			in.RunOn = "cloud"
 		}
@@ -157,7 +157,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
 		place, projectID := newSandbox, in.ProjectID
-		if !s.cloudEnabled() {
+		if !s.cloudOn(ctx) {
 			place = newCloudMachine
 		}
 		if strings.TrimSpace(projectID) == "" && owningBot != nil {
@@ -170,7 +170,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// Cloud (TON-203): runOn == "cloud" binds the workspace cloud target; the first turn starts
 	// the thread's sandbox. Turn tokens may only when their own thread runs in the cloud.
-	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" && s.cloudEnabled() {
+	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" && s.cloudOn(ctx) {
 		if !s.turnMayUseCloud(ctx, auth.FromContext(ctx)) {
 			writeError(w, http.StatusForbidden, "forbidden", "turn tokens can start cloud threads only from a cloud thread")
 			return

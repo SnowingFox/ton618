@@ -177,7 +177,7 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 	}
 
 	row := s.resolvePreviewSandbox(r.Context(), preview)
-	if row == nil || row.State != protocol.CloudSandboxRunning || !s.cloudEnabled() {
+	if row == nil || row.State != protocol.CloudSandboxRunning || !s.cloudEnabled() || !s.cloud.Allows(row.OwnerUserID) {
 		s.serveAsleepPreview(w, r, preview, upstreamPath)
 		return
 	}
