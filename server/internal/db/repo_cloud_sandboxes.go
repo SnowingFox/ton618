@@ -117,7 +117,7 @@ const cloudSaveFailure = `CASE WHEN s.save_failed_at IS NULL THEN 0 ELSE s.save_
 const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s.kind, s.thread_id, s.project_id,
 	s.first_turn_id, s.provider, s.service_id, s.provider_ref, s.provider_domain, s.access_token, s.access_token_enc,
 	s.region, s.template, s.started_from, s.snapshot_ref, s.agent_version, s.size, s.vcpu, s.memory_mb, s.disk_mb,
-	s.state, s.state_version, s.state_reason, s.pause_mode, s.execution_seq, s.attempts, s.busy_holder, s.unavailable,
+	s.state, s.state_version, s.state_reason, s.pause_mode, s.execution_seq, s.attempts, ` + cloudHolder + `, s.unavailable,
 	s.node_id, s.agent_connected_at, s.requested_at, s.started_at, s.last_running_at, s.last_active_at, s.expires_at,
 	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
 	s.use_count, s.end_permit, s.end_permit_use, s.end_permit_failure, ` + cloudDate + `,
@@ -237,7 +237,7 @@ type CloudSandboxPatch struct {
 	PauseMode        *string
 	BumpExecution    bool
 	Attempts         *int
-	BusyHolder       *string
+	EndHolds         bool // nobody holds it any more: it pauses or ends
 	Unavailable      *bool
 	NodeID           *string
 	AgentConnectedAt **time.Time
@@ -305,6 +305,11 @@ func (d *DB) transitionCloudSandboxTx(ctx context.Context, tx pgx.Tx, id string,
 		}
 	}
 
+	if patch.EndHolds {
+		if _, err := tx.Exec(ctx, `DELETE FROM cloud_sandbox_holds WHERE sandbox_id = $1`, id); err != nil {
+			return fmt.Errorf("end cloud holds: %w", err)
+		}
+	}
 	sets := []string{"state_version = state_version + 1", "updated_at = NOW()"}
 	args := []any{id}
 	add := func(col string, v any) {
@@ -332,7 +337,6 @@ func (d *DB) transitionCloudSandboxTx(ctx context.Context, tx pgx.Tx, id string,
 	str("agent_version", patch.AgentVersion)
 	str("state_reason", patch.StateReason)
 	str("pause_mode", patch.PauseMode)
-	str("busy_holder", patch.BusyHolder)
 	str("node_id", patch.NodeID)
 	str("end_reason", patch.EndReason)
 	str("error", patch.Error)

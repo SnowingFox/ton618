@@ -102,7 +102,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 
 **Snapshot builds** record their steps on the snapshot (`CloudSnapshot.buildSteps`, `buildRequestId`): `start_sandbox`, `clone` (detail `main @ a1b2c3d`), `initialize` (skipped without a script), `scrub`, `snapshot`, `saved` (detail `<name> · 1.2 GB`), live while building. A failed step keeps the last lines of the build log in `output`; later steps are dropped. A prebuild sandbox's detail returns the same steps as `CloudSandbox.setupSteps`. The thread that queued a build carries `sandbox.snapshotBuildId`/`snapshotBuildBranch` for its "Building a snapshot for main in the background · View" line.
 
-**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Devices › Cloud) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
+**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Settings › Usage › Sandboxes) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
 
 ## States
 
@@ -273,7 +273,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes never waits.
 
-`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. Reports about sandboxes name a thread only to a person who may open it and sees its time and cost on the thread itself; all others are one line without a name, also for admins. A service, an API key and an agent get only the sums (`threadsForReader`).
+`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. Reports about sandboxes name a thread only to a person who may open it and sees its time and cost on the thread itself; all others are one line without a name, also for admins. A service, an API key and an agent get only the sums (`threadsForReader`). `GET /api/usage/sandboxes?from=&to=&tz=` is only about the caller's own sandboxes in the workspace, in any range: in total, by day, thread and size, and the most memory that ran at once. Without a person who reads it is 404.
 
 **Server address seen from sandboxes**:
 
@@ -301,7 +301,8 @@ Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So do
 - **Key.** The service remembers a mark of its key, not the key. With another key, nothing counts as gone and nothing new starts until its list shows one of our sandboxes: a key of another Agent37 workspace would find none of them.
 - **Memory.** The account lets only so much run at once (`memory_limit_gb`: 32 GB before the first top-up, 40 after it, 200 from 50 USD). ton618 reads it with the balance about once a minute, so a top-up counts without a change of a setting.
 - **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
-- **Not there yet:** terminal, desktop, port previews, snapshots, metrics and logs. Opening a thread starts nothing; a message does.
+- **Metrics.** CPU, memory and disk, about one sample a minute, from two minutes after the start. They are read only while somebody looks, at most every 30 seconds for a window of time, and that doesn't wake a paused sandbox. A paused one shows its last values.
+- **Not there yet:** terminal, desktop, port previews, snapshots and logs. Opening a thread starts nothing; a message does.
 - Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 
 ## Network: what a sandbox must reach
@@ -310,7 +311,7 @@ Sandboxes need only these paths on `TON618_CLOUD_SERVER_URL`, all authenticated 
 
 | Path | Who calls it | Auth |
 |---|---|---|
-| `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` |
+| `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` and for the agent process that connects with it first. When a second process comes with a token that is still new, the start fails and the token is revoked |
 | `GET /api/cloud/agent/ton618-daemon?arch=` | bootstrap, only when the template has no agent; may answer `302` to the release download (`github.com`, `objects.githubusercontent.com`) | public (a release binary) |
 | `/api/*` | the `ton` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
 | `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox) | bearer turn token of that route |

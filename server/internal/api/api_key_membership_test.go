@@ -207,7 +207,7 @@ func TestRemovedMemberAPIKeyIsRejected(t *testing.T) {
 	if rec := f.do(f.ownerSess, http.MethodDelete, "/api/workspaces/"+f.team.ID+"/members/"+f.member.ID, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("remove member: %d %s", rec.Code, rec.Body)
 	}
-	for _, path := range []string{"/api/threads", "/api/providers", "/api/billing/account", "/api/usage/summary", "/api/auth/me"} {
+	for _, path := range []string{"/api/threads", "/api/providers", "/api/billing/account", "/api/usage/summary", "/api/usage/sandboxes", "/api/auth/me"} {
 		if rec := f.do(memberKey.Secret, http.MethodGet, path, nil); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("removed member key GET %s: %d %s, want 401", path, rec.Code, rec.Body)
 		}

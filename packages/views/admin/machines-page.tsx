@@ -2,6 +2,7 @@ import * as React from "react";
 import type { MachineDetail } from "@ton618/core";
 import { useAdminMachines, useMachinesConfig } from "@ton618/core";
 import { DurationRoll } from "@ton618/ui";
+import { sandboxesPath } from "../cloud/cloud-model";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import {
@@ -83,7 +84,7 @@ export function MachinesRetiredLine(): React.JSX.Element {
   return (
     <span>
       Cloud machines are retired. Threads run in{" "}
-      <CellLink to="/devices/cloud">Cloud sandboxes</CellLink> now.
+      <CellLink to={sandboxesPath()}>Cloud sandboxes</CellLink> now.
     </span>
   );
 }

@@ -177,6 +177,8 @@ export interface UsageSummary {
   };
   /** Cloud sandbox time over the range (TON-203); absent when Cloud is off here. */
   cloud?: import("./cloud").CloudUsage;
+  /** Cloud time of the billing period, whatever range was asked for. */
+  cloudPeriod?: import("./cloud").CloudPeriodUsage;
 }
 
 /** POST /api/admin/billing/topup (server operator only): a manual grant, no payment. */

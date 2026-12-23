@@ -420,15 +420,13 @@ func (d *DB) BillingUsageRows(ctx context.Context, workspaceID string, from, to 
 	return out, rows.Err()
 }
 
-// BillingUsageLabels returns display names for usage keys: machine names, thread titles or
-// member names. Other groupings have no labels.
+// BillingUsageLabels returns display names for usage keys: machine names or member names. Other groupings have no labels
+// here: who may read a thread's title depends on the reader (billing.ThreadsForReader).
 func (d *DB) BillingUsageLabels(ctx context.Context, groupBy string, keys []string) (map[string]string, error) {
 	var q string
 	switch groupBy {
 	case "machine":
 		q = `SELECT id, name FROM machines WHERE id = ANY($1)`
-	case "thread":
-		q = `SELECT id, title FROM threads WHERE id = ANY($1)`
 	case "member":
 		q = `SELECT id, name FROM users WHERE id = ANY($1)`
 	default:

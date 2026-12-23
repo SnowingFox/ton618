@@ -281,22 +281,27 @@ func (l *Ledger) seedPlanLocked(ctx context.Context, tx *db.BillingTx, a *db.Bil
 }
 
 // ListLedger returns ledger entries newest first; before pages below an entry id.
-func (l *Ledger) ListLedger(ctx context.Context, workspaceID string, limit int, before int64) ([]LedgerEntry, error) {
+func (l *Ledger) ListLedger(ctx context.Context, workspaceID string, threads ThreadsForReader, limit int, before int64) ([]LedgerEntry, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	if limit > 500 {
 		limit = 500
 	}
-	return l.store.ListBillingLedger(ctx, workspaceID, limit, before)
+	entries, err := l.store.ListBillingLedger(ctx, workspaceID, limit, before)
+	if err != nil {
+		return nil, err
+	}
+	return forReader(ctx, threads, entries)
 }
 
 // UsageGroups are the supported UsageReport groupings.
 var UsageGroups = []string{"day", "model", "machine", "thread", "member"}
 
 // UsageReport sums machine time and model usage in [from, to) grouped by day, model, machine,
-// thread or member. Zero from/to default to the current period start and now.
-func (l *Ledger) UsageReport(ctx context.Context, workspaceID string, from, to time.Time, groupBy string) (UsageReport, error) {
+// thread or member. Zero from/to default to the current period start and now. The totals are the whole workspace's; by thread,
+// threads says which ones are named.
+func (l *Ledger) UsageReport(ctx context.Context, workspaceID string, threads ThreadsForReader, from, to time.Time, groupBy string) (UsageReport, error) {
 	if groupBy == "" {
 		groupBy = "day"
 	}
@@ -324,6 +329,15 @@ func (l *Ledger) UsageReport(ctx context.Context, workspaceID string, from, to t
 	rows, err := l.store.BillingUsageRows(ctx, workspaceID, from, to, groupBy)
 	if err != nil {
 		return UsageReport{}, err
+	}
+	if groupBy == "thread" {
+		named, labels, err := byThread(ctx, threads, rows)
+		if err != nil {
+			return UsageReport{}, err
+		}
+		report := buildUsageReport(from, to, groupBy, named, labels)
+		report.Totals = buildUsageReport(from, to, groupBy, rows, nil).Totals
+		return report, nil
 	}
 	keys := make([]string, 0, len(rows))
 	for _, r := range rows {

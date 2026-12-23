@@ -2,6 +2,8 @@ import * as React from "react";
 import { Check, Cloud } from "lucide-react";
 import type { CloudConfig } from "@ton618/core";
 import { DropdownMenuItem, Skeleton } from "@ton618/ui";
+import { sandboxesPath } from "../cloud/cloud-model";
+import { useNavigation } from "../navigation";
 
 /**
  * The Cloud entry of the place menu (TON-204): one row, no size picker (size lives in the
@@ -13,7 +15,6 @@ export function CloudPlaceItem({
   selected,
   unavailable,
   onSelect,
-  onOpenHistory,
 }: {
   config: CloudConfig | undefined;
   loading: boolean;
@@ -21,8 +22,8 @@ export function CloudPlaceItem({
   /** Why the project can't run there. */
   unavailable?: string;
   onSelect: () => void;
-  onOpenHistory?: () => void;
 }): React.JSX.Element {
+  const nav = useNavigation();
   if (loading) {
     return (
       <div aria-hidden className="flex h-8 items-center gap-2 px-2">
@@ -49,12 +50,12 @@ export function CloudPlaceItem({
         {running && <span className="text-micro text-muted-foreground-2 tabular-nums">{running}</span>}
         {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
       </DropdownMenuItem>
-      {onOpenHistory && config.running > 0 && (
+      {config.running > 0 && (
         <DropdownMenuItem
-          onClick={onOpenHistory}
+          onClick={() => nav.push(sandboxesPath())}
           className="pl-7 text-micro text-muted-foreground-2 hover:text-foreground"
         >
-          Cloud history
+          Your sandboxes
         </DropdownMenuItem>
       )}
     </>

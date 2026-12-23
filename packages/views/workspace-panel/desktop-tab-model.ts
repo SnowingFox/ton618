@@ -91,7 +91,7 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
   if (code === "kept_limit_reached") {
     return {
       title: "Too many machines keep unsaved work",
-      detail: raw || "End one under Devices › Cloud, then try again.",
+      detail: raw || "End one under Settings › Usage › Sandboxes, then try again.",
       canRetry: true,
     };
   }

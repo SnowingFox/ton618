@@ -178,6 +178,7 @@ func TestAgentIsReplacedOnlyWhenNoTurnHoldsTheSandbox(t *testing.T) {
 		id     string // the sandbox
 		node   string
 		turn   string // it holds the sandbox on the server before
+		end    func() // gives that hold back
 	}
 	server := func(f *fixture) *sandbox.Service {
 		s := sandbox.New(sandbox.Options{Store: f.store, Config: f.cfg, Scope: f.svc.Scope(), Tokens: f.tokens, Nodes: f.nodes, ServerWSURL: "ws://test/ws/nodes",
@@ -208,21 +209,26 @@ func TestAgentIsReplacedOnlyWhenNoTurnHoldsTheSandbox(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := old.HoldChecked(t.Context(), st, turn.ID, turn.ID); err != nil {
+		release, err := old.HoldChecked(t.Context(), st, turn.ID, turn.ID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		f.id, f.node, f.turn = st.Row.ID, st.NodeID, turn.ID
+		f.id, f.node, f.turn, f.end = st.Row.ID, st.NodeID, turn.ID, func() { release(context.Background()) }
+		t.Cleanup(f.end)
 		return f
 	}
 	ensure := func(f *fixture, s *sandbox.Service) error {
 		_, err := s.Ensure(t.Context(), sandbox.StartRequest{WorkspaceID: f.ws, ThreadID: f.thread.ID, TurnID: "newcomer"})
 		return err
 	}
-	endTurn := func(f *fixture, ago string) {
+	// A server that is gone never gives its hold back. Its last sign of life was so many seconds ago.
+	gone := func(f *fixture, seconds int) {
 		t.Helper()
-		if _, err := f.store.Pool().Exec(t.Context(), `UPDATE turns SET status = 'cancelled', completed_at = NOW() - $2::interval WHERE id = $1`, f.turn, ago); err != nil {
+		f.sql(`DELETE FROM cloud_sandbox_holds WHERE sandbox_id = $1 AND server = 'gone'`, f.id)
+		if _, err := f.store.TakeCloudHold(t.Context(), db.CloudHold{SandboxID: f.id, Server: "gone", Number: 1, Holder: f.turn}, true); err != nil {
 			t.Fatal(err)
 		}
+		f.sql(`UPDATE cloud_sandbox_holds SET seen_at = clock_timestamp() - make_interval(secs => $2) WHERE sandbox_id = $1 AND server = 'gone'`, f.id, seconds)
 	}
 
 	t.Run("the server before runs a turn and the agent is away", func(t *testing.T) {
@@ -254,13 +260,23 @@ func TestAgentIsReplacedOnlyWhenNoTurnHoldsTheSandbox(t *testing.T) {
 		if err := ensure(f, next); err != nil || f.driver.starts.Load() != 1 {
 			t.Fatalf("during the turn: error %v, %d starts", err, f.driver.starts.Load())
 		}
-		endTurn(f, "5 seconds") // another turn may be about to take its place
-		if err := ensure(f, next); err != nil || f.driver.starts.Load() != 1 {
-			t.Fatalf("right after the turn: error %v, %d starts", err, f.driver.starts.Load())
-		}
-		endTurn(f, "1 minute")
+		f.end()
 		if err := ensure(f, next); err != nil || f.driver.starts.Load() != 2 || f.tokens.live != 1 {
 			t.Fatalf("after the turn: error %v, %d starts, %d tokens", err, f.driver.starts.Load(), f.tokens.live)
+		}
+	})
+	t.Run("the server that ran the turn is gone", func(t *testing.T) {
+		f := setup(t)
+		f.end()
+		f.tokens.live = 2
+		next := server(f)
+		gone(f, 25)
+		if err := ensure(f, next); err != nil || f.driver.starts.Load() != 1 {
+			t.Fatalf("while it may still be alive: error %v, %d starts", err, f.driver.starts.Load())
+		}
+		gone(f, 31)
+		if err := ensure(f, next); err != nil || f.driver.starts.Load() != 2 || f.tokens.live != 1 {
+			t.Fatalf("once it is dead: error %v, %d starts, %d tokens", err, f.driver.starts.Load(), f.tokens.live)
 		}
 	})
 	t.Run("a turn cannot take the sandbox during a replacement", func(t *testing.T) {
@@ -268,7 +284,7 @@ func TestAgentIsReplacedOnlyWhenNoTurnHoldsTheSandbox(t *testing.T) {
 		if _, err := f.store.ClaimCloudAgent(t.Context(), f.id, time.Minute); !errors.Is(err, db.ErrConflict) {
 			t.Fatalf("a claim under a running turn: %v", err)
 		}
-		endTurn(f, "1 minute")
+		f.end()
 		claim, err := f.store.ClaimCloudAgent(t.Context(), f.id, time.Minute)
 		if err != nil {
 			t.Fatal(err)
@@ -282,7 +298,7 @@ func TestAgentIsReplacedOnlyWhenNoTurnHoldsTheSandbox(t *testing.T) {
 	})
 	t.Run("two callers at the same moment", func(t *testing.T) {
 		f := setup(t)
-		endTurn(f, "1 minute")
+		f.end()
 		f.nodes.set(f.node, false)
 		errs := make(chan error, 2)
 		for _, s := range []*sandbox.Service{server(f), server(f)} {

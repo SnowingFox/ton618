@@ -434,7 +434,7 @@ func TestUsageReportAwakeSecondsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	report, err := l.UsageReport(ctx, ws, clk.Add(-time.Hour), clk.Add(time.Hour), "day")
+	report, err := l.UsageReport(ctx, ws, nil, clk.Add(-time.Hour), clk.Add(time.Hour), "day")
 	if err != nil {
 		t.Fatalf("UsageReport: %v", err)
 	}

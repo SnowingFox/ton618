@@ -3,7 +3,6 @@ import { FileText, MoreHorizontal, Pause, Play, Square, TimerReset } from "lucid
 import {
   useAuthMe,
   useCloudConfig,
-  useCloudSandbox,
   useCloudSandboxLogs,
   useCloudSandboxMetrics,
   useExtendCloudSandbox,
@@ -32,7 +31,6 @@ import {
   PopoverTrigger,
   PropertyChip,
   SectionLabel,
-  SideSheet,
   SideSheetBack,
   SideSheetBody,
   SideSheetClose,
@@ -41,17 +39,16 @@ import {
   TextShimmer,
   cn,
   toast,
-  type SideSheetPresentation,
-  Notice,
-  NoticeAction,
 } from "@ton618/ui";
 import { ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
 import {
   cloudEndReasonLabel,
+  cloudRecordState,
   cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
+  cloudThreadName,
   cloudTimeline,
   cloudTurns,
   formatBytes,
@@ -65,6 +62,7 @@ import {
   isCloudSandboxLive,
   isCloudSandboxTicking,
   providerLabel,
+  sandboxesPath,
   shortRequestId,
   shortSandboxId,
   type TimelineRow,
@@ -77,61 +75,24 @@ import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
 import { CloudLogsSheet } from "./cloud-logs-sheet";
 
-/**
- * One sandbox (TON-204, design §8.3), laid out like the issue detail: a big title (the thread),
- * a muted meta line with the provider · service and the copyable request id, ONE row of
- * property chips, then quiet sections: Lifecycle, Resources, Turns, Logs. Owner actions sit top
- * right: Pause, Extend and ⋯ (End sandbox, confirmed).
- */
-export function CloudSandboxSheet({
-  sandboxId,
-  presentation,
-  now,
-  onClose,
-}: {
-  sandboxId: string;
-  presentation: SideSheetPresentation;
-  now: number;
-  onClose: () => void;
-}): React.JSX.Element {
-  const query = useCloudSandbox(sandboxId);
-  return (
-    <SideSheet
-      data-slot="cloud-sandbox-sheet"
-      label="Sandbox details"
-      onClose={onClose}
-      presentation={presentation}
-      defaultWidth={520}
-    >
-      {query.data ? (
-        <CloudSandboxDetailView detail={query.data} now={now} />
-      ) : query.isError ? (
-        <>
-          <SideSheetHeader className="items-center">
-            <SideSheetBack />
-            <span className="min-w-0 flex-1 truncate text-label font-medium text-foreground">Sandbox not found</span>
-            <SideSheetClose />
-          </SideSheetHeader>
-          <SideSheetBody>
-            <Notice form="block" className="py-10" details={query.error ? [{ label: "Message", value: query.error.message }] : []} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
-              This sandbox couldn't load, or it isn't yours to see.
-            </Notice>
-          </SideSheetBody>
-        </>
-      ) : (
-        <CloudSandboxDetailSkeleton />
-      )}
-    </SideSheet>
+/** The way back to the list this sandbox was opened from. */
+function BackToList({ onBack }: { onBack?: () => void }): React.JSX.Element {
+  return onBack ? (
+    <SideSheetBack always aria-label="Back to history" onClick={(e) => { e.preventDefault(); onBack(); }} />
+  ) : (
+    <SideSheetBack />
   );
 }
 
 export function CloudSandboxDetailView({
   detail,
   now,
+  onBack,
   onOpenLogs,
 }: {
   detail: CloudSandboxDetail;
   now: number;
+  onBack?: () => void;
   /** Screenshots / tests: open the logs sheet from outside. */
   onOpenLogs?: () => void;
 }): React.JSX.Element {
@@ -149,12 +110,12 @@ export function CloudSandboxDetailView({
   const title =
     sb.kind === "prebuild"
       ? `Project snapshot build${sb.projectName ? ` · ${sb.projectName}` : ""}`
-      : sb.thread?.title || sb.thread?.code || "Thread deleted";
+      : cloudThreadName(sb);
 
   return (
     <>
       <SideSheetHeader className="items-center">
-        <SideSheetBack />
+        <BackToList onBack={onBack} />
         <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-2">
           <span>Cloud</span>
           <span className="px-1 text-muted-foreground-3">/</span>
@@ -285,6 +246,7 @@ function CloudPropertyChips({
   idleAction?: "pause" | "kill";
 }): React.JSX.Element {
   const meta = cloudStateMeta(sb);
+  const endReason = sb.display === "ended" && cloudEndReasonLabel(sb.endReason).replace(/^Ended /, "");
   const ticking = isCloudSandboxTicking(sb);
   const runMs = cloudRunMs(sb, now);
   const started = sb.startedAt ?? sb.requestedAt;
@@ -304,7 +266,8 @@ function CloudPropertyChips({
         <span className="inline-flex size-3.5 items-center justify-center">
           <CloudStateMark meta={meta} />
         </span>
-        {meta.label}
+        <span className={cn(endReason && "text-muted-foreground-2")}>{cloudRecordState(sb)}</span>
+        {endReason && <span className="truncate">{endReason}</span>}
       </PropertyChip>
       <PropertyChip>
         <span className="text-muted-foreground-2">Started</span>
@@ -325,12 +288,6 @@ function CloudPropertyChips({
         </PropertyChip>
       )}
       <KeptChips sandbox={sb} now={now} />
-      {sb.display === "ended" && sb.endReason && (
-        <PropertyChip>
-          <span className="text-muted-foreground-2">Ended</span>
-          <span className="truncate">{cloudEndReasonLabel(sb.endReason).replace(/^Ended /, "")}</span>
-        </PropertyChip>
-      )}
       {sb.size && <PropertyChip>{formatCloudSize(sb, sizes, {})}</PropertyChip>}
       {sb.costMicros > 0 && (
         <PropertyChip>
@@ -640,7 +597,7 @@ function NextSandboxRow({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.E
         <>
           <span>Next sandbox</span>
           <AppLink
-            to={`/devices/cloud/${encodeURIComponent(live.id)}`}
+            to={sandboxesPath(live.id)}
             className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-foreground/85 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/25"
           >
             <span className="font-mono text-micro tabular-nums">{shortSandboxId(live.id)}</span>
@@ -721,11 +678,11 @@ function CloudTurnList({
 // Skeleton (same footprint: header, chips, three timeline rows)
 // ---------------------------------------------------------------------------
 
-export function CloudSandboxDetailSkeleton(): React.JSX.Element {
+export function CloudSandboxDetailSkeleton({ onBack }: { onBack?: () => void }): React.JSX.Element {
   return (
     <>
       <SideSheetHeader className="items-center">
-        <SideSheetBack />
+        <BackToList onBack={onBack} />
         <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         <span className="flex-1" />
         <SideSheetClose />

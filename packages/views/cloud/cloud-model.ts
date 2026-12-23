@@ -25,6 +25,8 @@ export const CLOUD_STATES = {
   idle: { tone: "idle", label: "Idle" },
   sleeping: { tone: "sleeping", label: "Sleeping" },
   waking: { tone: "waking", label: "Waking" },
+  /** The turn waits for a place in Cloud. */
+  waiting: { tone: "waking", label: "Waiting" },
 } as const;
 export type CloudStateMeta = (typeof CLOUD_STATES)[keyof typeof CLOUD_STATES];
 
@@ -39,6 +41,19 @@ export function cloudStateMeta(
   if (sandbox.display === "starting") return CLOUD_STATES.waking;
   if (sandbox.display === "running") return sandbox.busy ? CLOUD_STATES.running : CLOUD_STATES.idle;
   return CLOUD_STATES.sleeping;
+}
+
+/** The state of one sandbox's record, in the history and its details. A thread sleeps, a sandbox ends. */
+export function cloudRecordState(sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable">): string {
+  if (sandbox.display === "ended") return "Ended";
+  if (sandbox.display === "paused") return "Paused";
+  if (sandbox.display === "failed") return "Couldn't start";
+  return cloudStateMeta(sandbox).label;
+}
+
+/** Whose sandbox it is. The server leaves the thread out when it is deleted, or not the reader's to open. */
+export function cloudThreadName(sandbox: Pick<CloudSandbox, "thread" | "endReason">): string {
+  return sandbox.thread?.title || sandbox.thread?.code || (sandbox.endReason === "thread_deleted" ? "Thread deleted" : "A thread you can't open");
 }
 
 /** A sandbox still holds (or is about to hold) provider resources. */
@@ -168,7 +183,7 @@ export function formatCloudStarted(iso: string | undefined, now: number): string
   if (ms === undefined) return "—";
   const d = new Date(ms);
   const today = new Date(now);
-  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const sameDay = (a: Date, b: Date) =>
     a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
   if (sameDay(d, today)) return time;
@@ -664,85 +679,6 @@ export function cloudTurns(events: readonly CloudSandboxEvent[]): CloudTurnRow[]
 }
 
 // ---------------------------------------------------------------------------
-// History filters
-// ---------------------------------------------------------------------------
-
-export type CloudDateRange = "24h" | "7d" | "30d" | "all";
-
-export const CLOUD_DATE_RANGES: readonly { id: CloudDateRange; label: string }[] = [
-  { id: "24h", label: "Last 24 hours" },
-  { id: "7d", label: "Last 7 days" },
-  { id: "30d", label: "Last 30 days" },
-  { id: "all", label: "All time" },
-];
-
-export type CloudStateTone = CloudStateMeta["tone"];
-export const CLOUD_STATE_FILTERS = Object.values(CLOUD_STATES);
-
-// The list API accepts raw lifecycle states, not busy/idle. Narrow the query first,
-// then match the visible chip on each page. Any state can be on an unavailable service.
-export function historyQueryStates(states: readonly CloudStateTone[]): CloudSandboxStateFilter[] | undefined {
-  if (!states.length || states.includes("sleeping")) return undefined;
-  const result: CloudSandboxStateFilter[] = [];
-  if (states.includes("running") || states.includes("idle")) result.push("running");
-  if (states.includes("waking")) result.push("requested", "creating", "resuming");
-  return result;
-}
-
-export interface CloudHistoryFilters {
-  states: CloudStateTone[];
-  range: CloudDateRange;
-  projectId?: string;
-}
-
-export const DEFAULT_CLOUD_FILTERS: CloudHistoryFilters = { states: [], range: "7d" };
-
-/** RFC3339 lower bound for a range ("all" = none). */
-export function cloudRangeFrom(range: CloudDateRange, now: number): string | undefined {
-  const day = 86_400_000;
-  switch (range) {
-    case "24h":
-      return new Date(now - day).toISOString();
-    case "7d":
-      return new Date(now - 7 * day).toISOString();
-    case "30d":
-      return new Date(now - 30 * day).toISOString();
-    case "all":
-      return undefined;
-  }
-}
-
-export function stateFilterLabel(states: readonly CloudStateTone[]): string {
-  return states.map((state) => CLOUD_STATES[state].label).join(", ") || "Any";
-}
-
-/** Preserve old bookmarked display groups in the four-state menu. */
-export function parseCloudFilters(search: URLSearchParams): CloudHistoryFilters {
-  const selected = new Set<CloudStateTone>();
-  for (const raw of (search.get("state") ?? "").split(",")) {
-    const key = raw.trim();
-    const item = CLOUD_STATE_FILTERS.find((state) => state.tone === key);
-    if (item) selected.add(item.tone);
-    else if (key === "starting") selected.add("waking");
-    else if (key === "working") selected.add("running");
-    else if (["paused", "ended", "failed", "unavailable"].includes(key)) selected.add("sleeping");
-  }
-  const states = [...selected];
-  const rawRange = search.get("range");
-  const range = CLOUD_DATE_RANGES.some((r) => r.id === rawRange) ? (rawRange as CloudDateRange) : DEFAULT_CLOUD_FILTERS.range;
-  const projectId = search.get("project") || undefined;
-  return { states, range, projectId };
-}
-
-export function serializeCloudFilters(filters: CloudHistoryFilters): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (filters.states.length) out.state = filters.states.join(",");
-  if (filters.range !== DEFAULT_CLOUD_FILTERS.range) out.range = filters.range;
-  if (filters.projectId) out.project = filters.projectId;
-  return out;
-}
-
-// ---------------------------------------------------------------------------
 // Short identifiers
 // ---------------------------------------------------------------------------
 
@@ -754,36 +690,6 @@ export function shortRequestId(id: string): string {
 /** The sandbox's short id for breadcrumbs and meta lines ("sbx_7Q2M4K"). */
 export function shortSandboxId(id: string): string {
   return id.length > 12 ? `${id.slice(0, 10)}…` : id;
-}
-
-// ---------------------------------------------------------------------------
-// Usage
-// ---------------------------------------------------------------------------
-
-/** The Usage "Cloud" tile: "3h 12m 4s" over "14 sandboxes · $0.54" (no zero counts). */
-export function cloudUsageView(cloud: CloudUsage | undefined): { value: string; sub: string } {
-  if (!cloud) return { value: "—", sub: "Cloud isn't set up here" };
-  if (cloud.seconds <= 0 && cloud.sandboxes <= 0) return { value: "—", sub: "No sandboxes in this range" };
-  const sub = [
-    cloud.sandboxes > 0 ? `${cloud.sandboxes} ${cloud.sandboxes === 1 ? "sandbox" : "sandboxes"}` : "",
-    cloud.micros > 0 ? formatCloudCost(cloud.micros) : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  return { value: cloud.seconds > 0 ? formatDuration(cloud.seconds * 1000) : "—", sub };
-}
-
-/** Per-day Cloud points (local day keys) from the summary's buckets and series. */
-export function cloudDailyPoints(
-  buckets: readonly { start: string }[],
-  cloud: CloudUsage | undefined,
-): { day: string; seconds: number; micros: number }[] {
-  if (!cloud) return [];
-  return buckets.map((b, i) => {
-    const d = new Date(Date.parse(b.start));
-    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    return { day, seconds: cloud.secondsSeries[i] ?? 0, micros: cloud.microsSeries[i] ?? 0 };
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -806,4 +712,17 @@ export function runtimeSwitchError(err: unknown): { quiet: boolean; message: str
   }
   if (e?.status === 403) return { quiet: true, message: "Only people who can edit this thread can move it." };
   return { quiet: false, message: e?.message || "Couldn't switch where this thread runs." };
+}
+
+/** Memory as a number of GB: "4", "12.5". */
+export function gbText(mb: number): string {
+  return String(Math.round(mb / 102.4) / 10);
+}
+
+/** `?sandbox=` of the history itself, without one opened. */
+export const SANDBOX_HISTORY = "history";
+
+/** Where the person's sandboxes are: Settings › Usage › Sandboxes, with one of them (or the history) opened. */
+export function sandboxesPath(sandbox?: string): string {
+  return `/settings/usage${sandbox ? `?sandbox=${encodeURIComponent(sandbox)}` : ""}#sandboxes`;
 }

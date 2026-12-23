@@ -122,8 +122,11 @@ func (s *Service) Metrics(ctx context.Context, r db.CloudSandboxRow, rng time.Du
 		return nil, ErrNoMetrics
 	}
 	to := s.now()
-	if r.EndedAt != nil {
+	switch {
+	case r.EndedAt != nil:
 		to = *r.EndedAt
+	case r.State == protocol.CloudSandboxPaused && r.PausedAt != nil:
+		to = *r.PausedAt // its last values, however long ago that is
 	}
 	ms, err := mr.Metrics(ctx, CallMeta{RequestID: NewRequestID()}, r.ProviderRef, to.Add(-rng), to)
 	if err != nil {
@@ -300,10 +303,7 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		}
 		row.Sizes = normalized
 	}
-	if err := s.oneEntryPerAccount(ctx, row); err != nil {
-		return protocol.CloudService{}, err
-	}
-	saved, err := s.db.UpsertCloudService(ctx, row, keepKey)
+	saved, err := s.db.SaveCloudService(ctx, row, keepKey, func(all []db.CloudServiceRow) error { return oneEntryPerAccount(row, all) })
 	if err != nil {
 		return protocol.CloudService{}, err
 	}

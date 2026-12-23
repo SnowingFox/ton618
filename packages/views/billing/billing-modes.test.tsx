@@ -15,7 +15,6 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { BillingSettings } from "../settings/billing-settings";
-import { CloudUsageCard } from "../settings/usage/usage-sections";
 import { UsageSummarySections } from "../settings/usage/usage-summary-sections";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import { FALLBACK_PLANS } from "./billing-shared";
@@ -151,7 +150,7 @@ function renderWithClient(qc: ReturnType<typeof createDefaultQueryClient>, node:
 }
 
 describe("Billing and Usage modes (TON-214)", () => {
-  test("public prod defaults keep prices, Official credits, checkout notice and consistent Machine minutes wording", () => {
+  test("public prod defaults keep prices, Official credits, checkout notice and the wording for Cloud time", () => {
     const account = makeAccount();
     const qc = seedClient(account);
 
@@ -172,8 +171,8 @@ describe("Billing and Usage modes (TON-214)", () => {
 
     const usageHtml = renderWithClient(qc, <UsageSummarySections />);
     expect(usageHtml).toContain("Workspace credits");
-    expect(usageHtml).toContain("Machine minutes");
-    expect(usageHtml).toContain("Free plan includes no machine minutes");
+    expect(usageHtml).toContain("Cloud time");
+    expect(usageHtml).toContain("Your plan has no Cloud time");
     expect(usageHtml.toLowerCase()).not.toContain("cloud hours");
   });
 
@@ -207,8 +206,8 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
     const usageHtml = renderWithClient(qc, <UsageSummarySections />);
-    expect(usageHtml).toContain("Machine minutes");
-    expect(usageHtml).toContain("300,000 left");
+    expect(usageHtml).toContain("Cloud time");
+    expect(usageHtml).toContain("300,000 minutes left");
     expect(usageHtml).toContain("Cloud charges");
     expect(usageHtml).not.toContain("Workspace credits");
     expect(usageHtml).not.toContain("Runs out first");
@@ -234,20 +233,5 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("$100");
     expect(billingHtml).toContain("$200");
     expect(billingHtml).not.toContain("Switch to Free");
-  });
-
-  test("CloudUsageCard reports remaining allowance in machine minutes", () => {
-    const cloud: CloudUsage = {
-      seconds: 3600,
-      sandboxes: 4,
-      micros: 120_000,
-      secondsSeries: [3600],
-      microsSeries: [120_000],
-      includedSeconds: 18_000_000,
-      includedRemaining: 17_999_940,
-    };
-    const html = renderToStaticMarkup(<CloudUsageCard cloud={cloud} />);
-    expect(html).toContain("299,999 of 300,000 machine minutes left this period");
-    expect(html.toLowerCase()).not.toContain("cloud hours");
   });
 });

@@ -97,6 +97,16 @@ func (*memAuthStore) CountLiveNodeTokens(context.Context, string, time.Time) (in
 func (m *memAuthStore) RevokeNodeTokens(context.Context, string, time.Time) (int64, error) {
 	return 0, nil
 }
+func (m *memAuthStore) BindNodeToken(_ context.Context, id, process string, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.nodes[id]
+	if t.BoundTo == "" {
+		t.BoundTo = process
+		m.nodes[id] = t
+	}
+	return t.BoundTo == process, nil
+}
 func (m *memAuthStore) TouchNodeToken(context.Context, string, time.Time) error { return nil }
 
 // fakeHubStore backs the realtime hub in the WebSocket tests.

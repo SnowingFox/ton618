@@ -170,8 +170,9 @@ func TestOpenOperationOfADeadServer(t *testing.T) {
 // pausingStore lets another server begin a pause right after a use was counted.
 type pausingStore struct{ *db.DB }
 
-func (st pausingStore) UseCloudSandbox(ctx context.Context, id, holder string) (db.CloudSandboxRow, error) {
-	r, err := st.DB.UseCloudSandbox(ctx, id, holder)
+func (st pausingStore) TakeCloudHold(ctx context.Context, h db.CloudHold, use bool) (db.CloudSandboxRow, error) {
+	id := h.SandboxID
+	r, err := st.DB.TakeCloudHold(ctx, h, use)
 	if err != nil {
 		return r, err
 	}
@@ -198,6 +199,10 @@ func TestNoLeaseDuringAPause(t *testing.T) {
 		got := e.get(st.Row.ID)
 		release(ctx)
 		t.Errorf("turn got a lease during %s, claim open=%t", got.State, got.OpOpen)
+	}
+	var holds int
+	if err := e.store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandbox_holds WHERE sandbox_id = $1`, st.Row.ID).Scan(&holds); err != nil || holds != 0 {
+		t.Errorf("%d holds are left (%v)", holds, err)
 	}
 }
 

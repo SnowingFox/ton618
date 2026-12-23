@@ -59,13 +59,13 @@ func (s CloudSandboxRow) Disk() CloudDiskUse {
 	return CloudDiskUse{ID: s.ID, Use: s.UseCount, Failure: s.SaveFailure}
 }
 
-// UseCloudSandbox counts one use, before it begins, and gives holder the lease when nobody has it ("" = no
-// lease). Both happen or neither. ErrConflict: it does not run, or a pause or its end has begun.
-func (d *DB) UseCloudSandbox(ctx context.Context, id, holder string) (CloudSandboxRow, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp(),
-		last_active_at = CASE WHEN busy_holder = '' THEN clock_timestamp() ELSE last_active_at END,
-		busy_holder = CASE WHEN busy_holder = '' THEN $2 ELSE busy_holder END, state_version = state_version + 1, updated_at = NOW()
-		WHERE id = $1 AND state = 'running'`, id, holder)
+// UseCloudSandbox counts one use that is not a turn, before it begins (a turn takes a hold: TakeCloudHold). ErrConflict:
+// it does not run, or a pause or its end has begun.
+func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + 1, last_used_at = clock_timestamp(),
+		last_active_at = CASE WHEN `+cloudHolder+` = '' THEN clock_timestamp() ELSE last_active_at END,
+		state_version = state_version + 1, updated_at = NOW()
+		WHERE id = $1 AND state = 'running'`, id)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("use cloud sandbox: %w", cloudGuardError(err))
 	}
@@ -76,17 +76,13 @@ func (d *DB) UseCloudSandbox(ctx context.Context, id, holder string) (CloudSandb
 	return r, err
 }
 
-// ClaimCloudAgent lets this server replace the agent of a running sandbox, for that long. Decided on the locked row, by
-// the same rule that gives out the hold: while the claim is open no turn gets one (the guard of migration 100), and
-// nobody gets the claim while a turn holds the sandbox. A holder whose turn ended a while ago does not count: its server is
-// gone. (Right after the end, another turn that shares the sandbox may be about to take its place.) ErrConflict: a turn
-// holds it, or somebody else has the claim.
+// ClaimCloudAgent lets this server replace the agent of a running sandbox, for that long. Decided on the locked row,
+// like a hold: while the claim is open no turn gets one, and nobody gets the claim while a turn holds the sandbox, on
+// this server or another. ErrConflict: a turn holds it, or somebody else has the claim.
 func (d *DB) ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (CloudSandboxRow, error) {
 	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{ClaimFor: &takes}, nil, func(ctx context.Context, tx pgx.Tx) error {
 		var free bool
-		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE)
-				AND (s.busy_holder = '' OR EXISTS (SELECT 1 FROM turns t WHERE t.id = s.busy_holder AND t.status NOT IN ('queued', 'running')
-					AND t.completed_at < clock_timestamp() - INTERVAL '30 seconds'))
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE) AND `+cloudHolder+` = ''
 			FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
 		if err == nil && !free {
 			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
@@ -116,7 +112,7 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 				WHEN 'gone' THEN TRUE
 				WHEN 'unused' THEN use_count = 0
 				WHEN 'person' THEN use_count = 0 OR (s.id = $3 AND use_count = $4 AND `+cloudSaveFailure+` IN (0, $5))
-				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND busy_holder = '' AND save_use = use_count
+				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND `+cloudHolder+` = '' AND save_use = use_count
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
 					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))
 				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)

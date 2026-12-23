@@ -53,14 +53,18 @@ const (
 )
 
 var (
-	shellDetachGrace         = defaultShellDetachGrace
-	shellKillEscalationGrace = defaultShellKillEscalationGrace
-	shellMaxQueuedInput      = defaultShellMaxQueuedInput
-	shellWSWriteDeadlineNS   atomic.Int64
+	// Atomic: a test changes these while a shell of its server may still run.
+	shellDetachGraceNS         atomic.Int64
+	shellKillEscalationGraceNS atomic.Int64
+	shellWSWriteDeadlineNS     atomic.Int64
+
+	shellMaxQueuedInput = defaultShellMaxQueuedInput
 )
 
 func init() {
 	shellWSWriteDeadlineNS.Store(int64(cloudWSWriteDeadline))
+	shellDetachGraceNS.Store(int64(defaultShellDetachGrace))
+	shellKillEscalationGraceNS.Store(int64(defaultShellKillEscalationGrace))
 }
 
 func currentShellWSWriteDeadline() time.Duration {

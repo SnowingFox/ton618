@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -21,6 +23,7 @@ type Store interface {
 	ReorderCloudServices(ctx context.Context, ids []string) error
 	GetCloudService(ctx context.Context, id string) (db.CloudServiceRow, error)
 	UpsertCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool) (db.CloudServiceRow, error)
+	SaveCloudService(ctx context.Context, s db.CloudServiceRow, keepKey bool, check func(all []db.CloudServiceRow) error) (db.CloudServiceRow, error)
 	SetCloudServiceHealth(ctx context.Context, id string, h db.CloudServiceHealthUpdate) error
 	CountLiveCloudSandboxesByService(ctx context.Context) (map[string]int, error)
 
@@ -35,7 +38,10 @@ type Store interface {
 	CloudThreadWorksOnFolder(ctx context.Context, threadID string) (bool, error)
 	TransitionCloudSandbox(ctx context.Context, id string, expectVersion int64, to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	// The rules about used sandboxes live in the database (repo_cloud_end.go, _save.go, _inventory.go).
-	UseCloudSandbox(ctx context.Context, id, holder string) (db.CloudSandboxRow, error)
+	UseCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error)
+	TakeCloudHold(ctx context.Context, h db.CloudHold, use bool) (db.CloudSandboxRow, error)
+	GiveBackCloudHold(ctx context.Context, h db.CloudHold, idle db.CloudSandboxPatch) (db.CloudSandboxRow, bool, error)
+	RenewCloudHolds(ctx context.Context, holds []db.CloudHold) error
 	ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
@@ -116,7 +122,8 @@ func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error { ret
 type NodeTokens interface {
 	IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
-	// LiveNodeTokens counts the tokens that can register as nodeID: more than one, and a sandbox may have two agents.
+	// LiveNodeTokens counts the tokens that can register as nodeID, twice one that two processes came with while it was
+	// new: more than one, and a sandbox may have two agents.
 	LiveNodeTokens(ctx context.Context, nodeID string) (int, error)
 }
 
@@ -192,6 +199,7 @@ type Service struct {
 	conns          map[string]Conn // sandbox id → live connection (access token in memory)
 	leases         map[string]*sandboxLease
 	leaseSeq       uint64
+	instance       string                 // this server process, in cloud_sandbox_holds
 	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
 	building       map[string]bool        // snapshot ids being built in this process
@@ -229,7 +237,7 @@ func New(o Options) *Service {
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
-		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{},
+		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{}, instance: uuid.NewString(),
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
 		gate: gateFile{path: o.Config.OnlyUsersFile, list: o.Config.OnlyUsers},
 		stop: make(chan struct{}), loopCtx: loopCtx, loopCancel: loopCancel}
@@ -269,6 +277,7 @@ var (
 	ErrNoService      = errors.New("no cloud service can start a sandbox right now")
 	ErrStartFailed    = errors.New("couldn't start a cloud sandbox")
 	ErrAgentTimeout   = errors.New("the agent inside the sandbox did not connect")
+	ErrAgentTaken     = errors.New("another program in this sandbox used the key of its new agent, so nothing was sent to it. Try again, and start a new thread if it happens again")
 	ErrNotThreadOwner = errors.New("sandbox belongs to another thread")
 )
 
