@@ -18,12 +18,13 @@ const (
 // TurnAttachment matches @ton618/core/protocol TurnAttachment.
 type TurnAttachment struct {
 	ID string `json:"id"`
-	// "file" | "image" | "mention" | "skill", or an @-mentioned entity:
+	// "file" | "image" | "mention" | "skill" | "clipboard", or an @-mentioned entity:
 	// "thread" | "issue" | "pr" | "captain" | "person" | "device" | "subagent".
 	Kind string `json:"kind"`
 	Name string `json:"name"`
 	// Ref identifies a mentioned entity: thread/captain code (TH-12), issue code, PR URL,
-	// device id, subagent task id or a person's email.
+	// device id, subagent task id or a person's email. For clipboard it holds only display
+	// ranges in the existing message, never a second copy of the pasted text.
 	Ref string `json:"ref,omitempty"`
 	// Token is a mention's token as written in the message, without "@" (TON-186):
 	// "captain:ton618", "thread:TH-74", "issue:TON-57", "pr:37", "person:ada", "file:src/app.ts".

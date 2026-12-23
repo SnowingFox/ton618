@@ -170,6 +170,7 @@ function DeviceTargetFooter({
       : thread.worktreePath || thread.cwd || projectCwdForTarget || target?.defaultCwd) || "";
   const targetReachable = !legacyMachine;
   const gitQuery = useTargetGit(thread.targetId, effectiveCwd, {
+    threadId: thread.id,
     enabled: Boolean(thread.targetId && effectiveCwd) && targetReachable,
   });
   // A plain folder has no branches or worktrees: never show "main" / "Worktree" for it.

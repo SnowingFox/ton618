@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -212,78 +211,11 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		if wasPaused {
-			s.cleanupFailedPausedResume(r, e, berr.Error(), ctx.Err() == nil && r.UseCount == 0)
+			s.cleanupFailedPausedResume(started.Row, e, berr.Error(), ctx.Err() == nil && r.UseCount == 0)
 		}
 		return nil, berr
 	}
 	return started, nil
-}
-
-// bootstrap makes sure the daemon inside is connected: start it (fresh sandbox or a resume that
-// lost processes) and wait for it to register.
-func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) error {
-	if req.SkipAgentBootstrap {
-		return s.ensureWorkspaceDir(ctx, st)
-	}
-	nodeID := st.NodeID
-	if s.nodes != nil && s.nodes.Connected(nodeID) {
-		return s.markAgent(ctx, st, false)
-	}
-	// With a memory resume the daemon is running and reconnects on its own; give it a moment.
-	if st.Resumed {
-		if s.waitAgent(ctx, nodeID, 8*time.Second) {
-			return s.markAgent(ctx, st, false)
-		}
-	}
-	e := s.entry(st.Row.ServiceID)
-	if e == nil || e.driver == nil {
-		return gateErr(protocol.CloudErrUnavailable, st.Row, errors.New(s.serviceProblem(e)))
-	}
-	req.progress(protocol.SandboxStageConnecting, "Starting the agent", &st.Row)
-	if err := s.prepare(ctx, st, e); err != nil {
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventAgentDisconnected, Data: map[string]any{"error": "prepare: " + err.Error()}})
-		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("%w: prepare: %v", ErrStartFailed, err))
-	}
-	env := map[string]string{
-		"TON618_SERVER_WS":     s.serverWS,
-		"TON618_NODE_ID":       nodeID,
-		"TON618_SANDBOX_ID":    st.Row.ID,
-		"TON618_REQUEST_ID":    st.Row.RequestID,
-		"TON618_WORKSPACE_ID":  st.Row.WorkspaceID,
-		"TON618_NO_SELFUPDATE": "1", // sandbox daemons never self-update; the template pins them
-	}
-	if s.tokens != nil {
-		tok, err := s.tokens.IssueSandboxNodeToken(ctx, st.Row.WorkspaceID, nodeID, st.Row.ID, int64(st.Row.ExecutionSeq), s.cfg.PausedRetention+s.cfg.MaxRun)
-		if err != nil {
-			return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("issue node token: %w", err))
-		}
-		env["TON618_NODE_TOKEN"] = tok
-	}
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, ExecSpec{Cmd: s.daemonCmd, Env: env, Background: true, Cwd: "/workspace"})
-	cancel()
-	if err != nil || res.ExitCode != 0 {
-		msg := "exec failed"
-		if err != nil {
-			msg = err.Error()
-		} else if strings.TrimSpace(res.Stderr) != "" {
-			msg = strings.TrimSpace(res.Stderr)
-		}
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventAgentDisconnected, Data: map[string]any{"error": "start agent: " + msg}})
-		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("%w: start agent: %s", ErrStartFailed, msg))
-	}
-	if st.Resumed {
-		st.RestartedAgent = true
-	}
-	if s.nodes != nil && !s.waitAgent(ctx, nodeID, s.cfg.AgentWait) {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventAgentDisconnected,
-			Data: map[string]any{"error": "the agent did not connect within " + s.cfg.AgentWait.String()}})
-		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, ErrAgentTimeout)
-	}
-	return s.markAgent(ctx, st, true)
 }
 
 func (s *Service) markAgent(ctx context.Context, st *Started, started bool) error {

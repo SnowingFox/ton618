@@ -1,6 +1,7 @@
 import * as React from "react";
 import { FileCode2 } from "lucide-react";
-import type { TurnAttachment } from "@ton618/core";
+import { ClipboardReference, REFERENCE_STYLE } from "../composer/pasted-card";
+import { clipboardRanges, type PastedPart, type TurnAttachment } from "@ton618/core";
 import {
   Dialog,
   DialogContent,
@@ -39,7 +40,26 @@ export function PlanToken(): React.JSX.Element {
   );
 }
 
-export function InlineHighlightedText({
+export function InlineHighlightedText({ text, attachments, pasted }: {
+  text: string;
+  attachments?: readonly TurnAttachment[];
+  pasted?: readonly PastedPart[];
+}): React.JSX.Element {
+  const parts = React.useMemo(() => pasted ?? clipboardRanges(text, attachments), [text, attachments, pasted]);
+  if (!parts.length) return <HighlightedProse text={text} attachments={attachments} />;
+  const content: React.ReactNode[] = [];
+  let end = 0;
+  parts.forEach(({ start, length, lost }, i) => {
+    if (lost) return;
+    const before = text.slice(end, start).replace(/^\n\n|\n\n$/g, " ");
+    if (before) content.push(<HighlightedProse key={`prose-${i}`} text={before} attachments={attachments} />);
+    end = start + length;
+    content.push(<ClipboardReference key={i} text={text.slice(start, end)} number={i + 1} />);
+  });
+  return <>{content}<HighlightedProse text={text.slice(end).replace(/^\n\n/, " ")} attachments={attachments} /></>;
+}
+
+function HighlightedProse({
   text,
   attachments,
 }: {
@@ -195,10 +215,11 @@ export function AttachmentThumbnails({
           {files.map((att) => (
             <span
               key={att.id}
-              className="inline-flex h-5 items-center gap-1 rounded-full border border-border-1 bg-card/80 px-1.5 font-mono text-[10.5px] text-muted-foreground-1"
+              title={att.name}
+              className={cn(REFERENCE_STYLE, "inline-flex h-5 max-w-full items-center gap-1 text-[12.5px]")}
             >
-              <FileCode2 className="size-2.5" />
-              <span>{att.name}</span>
+              <FileCode2 className="size-3.5 shrink-0" />
+              <span className="truncate">{att.name}</span>
             </span>
           ))}
         </div>

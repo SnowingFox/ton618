@@ -6,9 +6,6 @@ import { MENTION_ICON_SLOT } from "./mention-tokens";
 export const LARGE_PASTE_LINES = 5;
 export const LARGE_PASTE_CHARS = 500;
 
-/** The preview shows this much of a paste. The whole text is always sent. */
-export const PASTE_PREVIEW_CHARS = 20_000;
-
 /** Lines in a paste. The newline that ends the last line does not start another one. */
 export function countPasteLines(text: string): number {
   let lines = 1;
@@ -62,9 +59,10 @@ export function isPlainPasteKey(event: {
   return event.code === "KeyV" && !/^[ -~]$/.test(event.key);
 }
 
-export function pasteLabel(text: string): string {
+export function pasteLabel(text: string, number?: number): string {
   const lines = countPasteLines(text);
-  return `Clipboard (${lines.toLocaleString("en-US")} ${lines === 1 ? "line" : "lines"})`;
+  const summary = `${lines.toLocaleString("en-US")} ${lines === 1 ? "line" : "lines"}`;
+  return number ? `Clipboard ${number} · ${summary}` : `Clipboard (${summary})`;
 }
 
 export function pasteSizeLabel(text: string): string {

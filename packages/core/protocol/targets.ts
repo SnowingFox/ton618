@@ -509,7 +509,7 @@ export type MentionAttachmentKind =
 
 export interface TurnAttachment {
   id: string;
-  kind: "file" | "image" | "mention" | "skill" | MentionAttachmentKind;
+  kind: "file" | "image" | "mention" | "skill" | "clipboard" | MentionAttachmentKind;
   name: string;
   /** Mentioned entity: thread/captain code, issue code, PR URL, device id, task id or email. */
   ref?: string;

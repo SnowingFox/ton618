@@ -1,7 +1,7 @@
 import * as React from "react";
 import { forgetOwnTurn, isOwnTurn, mayShowAnswerAd, useAnswerAd, useAuthMe, usePlatform, usePreferences, type AnswerAd, type ThreadDetail, type ThreadStreamState } from "@ton618/core";
 
-/** What stands under the thread's newest answer: a real ad, the built-in sample, or nothing. */
+/** What appears above the composer after the newest answer: a real ad, the built-in sample, or nothing. */
 export function useAnswerAdSlot(detail: ThreadDetail | undefined, stream: ThreadStreamState | undefined, busy: boolean): AnswerAd | "sample" | null {
   const { answerAds } = usePlatform();
   const on = Boolean(answerAds?.sample || answerAds?.live);
