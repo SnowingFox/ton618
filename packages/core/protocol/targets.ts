@@ -773,7 +773,7 @@ export type MessageSourceKind =
   /** A scheduled outcome check, or an outcome decision (TON-169). */
   | "outcome"
   /** Flow steps sat idle and ton618 nudged their captain (TON-205); `title` holds the FL codes. */
-  | "flow";
+  | "flow" | "restart"; // restart: a planned server restart cut the turn before, and the thread goes on by itself (TON-374)
 
 /** One crew thread in a `crew_update` message. */
 export interface MessageSourceItem {

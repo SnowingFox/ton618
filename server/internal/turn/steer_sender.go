@@ -107,7 +107,7 @@ func (m *managedTurn) steerPerson(steerID string) bool {
 
 // inboundHeaderRE matches the header line ton618 puts at the start of a message it delivers on
 // someone's behalf: `[message from TH-n "title"]`, `[crew update]`, `[wake-up] …`, `[via lark · …]`.
-var inboundHeaderRE = regexp.MustCompile(`^\[(message from \S+|crew update|issue comment|issue answer|automation|outcome check|outcome|wake-up|flow stale|via [^\s·\]]+)`)
+var inboundHeaderRE = regexp.MustCompile(`^\[(message from \S+|crew update|issue comment|issue answer|automation|outcome check|outcome|wake-up|flow stale|server restart|via [^\s·\]]+)`)
 
 // steerOrigin names who sent a steer, for folding: the person ("person:<userId>") or the agent,
 // integration or schedule that delivered it ("thread:<id>", "crew_update:", "connector:…").

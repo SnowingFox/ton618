@@ -63,7 +63,7 @@ function splitHeader(text: string): { header: string; body: string } {
 
 const THREAD_HEADER_RE = /^\[message from ([^\s\]]+)\s*(.*)\]$/;
 const ISSUE_HEADER_RE = /^\[issue (?:comment|answer)\]\s*(.*)$/;
-const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale)\]\s*(.*)$/;
+const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale|server restart)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
 const ISSUE_REPLY_HINT_RE = /\n*\s*(?:Reply directly on the issue with|Continue the work and update)[\s\S]*$/;
 const ISSUE_ANSWER_FENCE_RE = /\n?\[ton618: quoted answer data below[^\]]*\]\n(<{3,})\n/;
@@ -189,6 +189,7 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
       const name = rest.split(" · ")[0]?.trim();
       return { kind: "automation", body: body.trim(), items: [], automationName: name || undefined, title: name || undefined };
     }
+    if (tag === "server restart") return { kind: "restart", body: body.trim(), items: [] };
     if (tag === "flow stale") {
       return { kind: "flow", body: body.trim(), items: [], title: rest || undefined };
     }
