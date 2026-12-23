@@ -55,7 +55,7 @@ export function WorkspaceFilesBrowser({
   const { filesQuery, machine, unavailable, noFolder, isLoading, retry } =
     useWorkspaceFilesState(targetId, folder, { limit: 2000, staleTime: 30_000 });
 
-  const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
+  const workspaceKey = `${folder.threadId ?? ""}:${targetId ?? ""}:${cwd ?? ""}`;
   const prevWorkspaceRef = React.useRef(workspaceKey);
   React.useEffect(() => {
     if (prevWorkspaceRef.current !== workspaceKey) {

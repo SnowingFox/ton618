@@ -178,8 +178,10 @@ type SummaryQuery struct {
 	Location *time.Location
 	// ViewerUserID hides other members' private threads from the token metrics.
 	ViewerUserID string
-	Price        PriceFunc
-	ModelName    func(modelKey string) string
+	// Threads says what the Cloud blocks may say about threads. nil: only sums.
+	Threads   ThreadsForReader
+	Price     PriceFunc
+	ModelName func(modelKey string) string
 }
 
 // UsageSummary builds the usage summary for workspaceID.
@@ -222,7 +224,7 @@ func (l *Ledger) UsageSummary(ctx context.Context, workspaceID string, q Summary
 	}
 	out := BuildUsageSummary(in)
 	if in.Cloud != nil {
-		if out.CloudPeriod, err = l.cloudPeriod(ctx, workspaceID, q.ViewerUserID, acct, plan); err != nil {
+		if out.CloudPeriod, err = l.cloudPeriod(ctx, workspaceID, q, acct, plan); err != nil {
 			return UsageSummary{}, err
 		}
 	}

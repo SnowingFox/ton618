@@ -55,6 +55,7 @@ export interface UseComposerMenusParams {
   focusInputAt: (pos: number) => void;
   resolvedThreadId?: string | null;
   target?: ExecutionTarget;
+  fileTargetId?: string;
   /** null: the thread's folder isn't known. */
   effectiveCwd?: string | null;
   harness: HarnessId;
@@ -87,6 +88,7 @@ export function useComposerMenus({
   focusInputAt,
   resolvedThreadId,
   target,
+  fileTargetId,
   effectiveCwd,
   harness,
   models,
@@ -144,6 +146,7 @@ export function useComposerMenus({
     query: mentionSearch,
     threadId: resolvedThreadId,
     targetId: target?.id,
+    fileTargetId: fileTargetId ?? target?.id,
     cwd: effectiveCwd,
     harness,
   });
@@ -511,6 +514,7 @@ export function useComposerMenus({
     mentionCategory,
     mentionRows,
     mentionLoading,
+    fileNotice: mentionData.fileNotice,
     mentionOpen,
     slashSubmenu,
     setSlashSubmenu,

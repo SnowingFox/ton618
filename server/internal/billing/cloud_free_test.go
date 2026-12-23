@@ -116,7 +116,7 @@ func TestFreeCloudTimePerPerson(t *testing.T) {
 		t.Fatalf("Cloud is off for them: %+v %v", sum.Cloud, err)
 	}
 	l.SetCloudEnabled(func(string) bool { return true })
-	sum, err = l.UsageSummary(ctx, third, billing.SummaryQuery{ViewerUserID: fresh, From: clk.Now().Add(-time.Hour), To: clk.Now().Add(time.Hour)})
+	sum, err = l.UsageSummary(ctx, third, billing.SummaryQuery{ViewerUserID: fresh, Threads: nobodysThreads, From: clk.Now().Add(-time.Hour), To: clk.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,4 +147,9 @@ func TestFreeCloudTimePerPerson(t *testing.T) {
 	if ok, msg := admit(first, user); !ok {
 		t.Errorf("a new month: %s", msg)
 	}
+}
+
+// nobodysThreads is a reader who may open no thread.
+func nobodysThreads(context.Context, []string) (map[string]billing.ReportThread, error) {
+	return nil, nil
 }

@@ -1,8 +1,10 @@
 import * as React from "react";
 import { ArrowUp, ImageIcon, Pencil, X } from "lucide-react";
 import {
+  withClipboardRanges,
   isIncomplete,
   joinMessages,
+  clipboardRanges,
   type ChatBlock,
   type PastedPart,
   type TurnAttachment,
@@ -63,9 +65,13 @@ export function mergeQueuedSteers(
       attachments.push(...item.attachments);
     }
   }
+  const message = joinMessages(items.map((item) => ({
+    text: item.text, pasted: item.pasted ?? clipboardRanges(item.text, item.attachments),
+  })));
+  const outgoing = withClipboardRanges(message.text, message.pasted, attachments);
   return {
-    ...joinMessages(items),
-    attachments: attachments.length > 0 ? attachments : undefined,
+    ...message,
+    attachments: outgoing.length > 0 ? outgoing : undefined,
     ...(replyTo ? { replyTo } : {}),
   };
 }
@@ -342,7 +348,7 @@ function QueueRow({
           </Tooltip>
           <div className="min-w-0 flex-1">
             <p className="line-clamp-2 text-[13px] leading-5 break-words whitespace-pre-wrap text-foreground/90">
-              <InlineHighlightedText text={item.text} attachments={item.attachments} />
+              <InlineHighlightedText text={item.text} attachments={item.attachments} pasted={item.pasted} />
             </p>
             {imageCount > 0 && (
               <span className="mt-0.5 inline-flex items-center gap-1 text-[11.5px] text-muted-foreground-3">

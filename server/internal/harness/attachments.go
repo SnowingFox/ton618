@@ -51,7 +51,7 @@ func ValidateAttachments(attachments []protocol.TurnAttachment) error {
 	uploadCount := 0
 	for i, att := range attachments {
 		kind := strings.ToLower(strings.TrimSpace(att.Kind))
-		if kind != "skill" && !IsEntityMention(kind) {
+		if kind != "skill" && kind != "clipboard" && !IsEntityMention(kind) {
 			uploadCount++
 			if uploadCount > MaxAttachmentsPerTurn {
 				return fmt.Errorf("too many attachments: maximum %d per message, got %d", MaxAttachmentsPerTurn, uploadCount)
@@ -297,7 +297,7 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 		if dp := strings.TrimSpace(att.DrivePath); dp != "" && (kind == "image" || kind == "file") {
 			drivePaths = append(drivePaths, dp)
 		}
-		if kind == "image" || kind == "skill" {
+		if kind == "image" || kind == "skill" || kind == "clipboard" {
 			continue
 		}
 		if IsEntityMention(kind) {

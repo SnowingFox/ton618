@@ -1,5 +1,6 @@
 import type { TurnAttachment, TurnReplyRef } from "../protocol/targets";
 import { useComposerStore } from "../stores/composer-store";
+import { clipboardRanges } from "../stores/clipboard-ranges";
 import type { PastedPart } from "../stores/pasted-parts";
 import { useWorkspaceStore } from "../stores/workspace-store";
 
@@ -28,7 +29,7 @@ export function returnMessage(
   replyTo?: TurnReplyRef,
 ): void {
   const composer = useComposerStore.getState();
-  const uploads = attachments?.filter((a) => a.kind !== "skill");
-  composer.restoreDraft(threadId, message.text, uploads, message.pasted);
+  const uploads = attachments?.filter((a) => a.kind !== "skill" && a.kind !== "clipboard");
+  composer.restoreDraft(threadId, message.text, uploads, message.pasted ?? clipboardRanges(message.text, attachments));
   if (replyTo && !composer.replyToByThread[threadId]) composer.setReplyTo(threadId, replyTo);
 }

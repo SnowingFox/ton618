@@ -14,6 +14,7 @@ import {
   useAuthMe,
   type HarnessId,
 } from "@ton618/core";
+import { resolveWorkspaceFilesState } from "../thread/workspace-files-state";
 import { formatRelativeTime } from "../common/format";
 import { formatPRLabel } from "../git/pr-refs";
 import { collectThreadTasks, getSubagentDisplayName } from "../thread/transcript-model";
@@ -34,6 +35,7 @@ export interface MentionSources {
   query: string;
   threadId?: string | null;
   targetId?: string;
+  fileTargetId?: string;
   /** null: the thread's folder isn't known, so its files and skills aren't asked for. */
   cwd?: string | null;
   harness: HarnessId;
@@ -44,6 +46,7 @@ export interface MentionSources {
  * that category is drilled into or a search is typed, so a bare `@` costs nothing extra.
  */
 export function useMentionEntities(src: MentionSources): {
+  fileNotice?: string;
   entities: Partial<Record<MentionCategoryId, MentionEntity[]>>;
   loading: Partial<Record<MentionCategoryId, boolean>>;
 } {
@@ -68,10 +71,21 @@ export function useMentionEntities(src: MentionSources): {
     const id = window.setTimeout(() => setFileQuery(q), 120);
     return () => window.clearTimeout(id);
   }, [q]);
-  const files = useTargetFiles(src.targetId, src.cwd ?? undefined, fileQuery || undefined, {
-    enabled: Boolean(src.targetId && src.cwd) && want("files"),
+  const files = useTargetFiles(src.fileTargetId, src.cwd ?? undefined, fileQuery || undefined, {
+    enabled: Boolean(src.fileTargetId && src.cwd) && want("files") && fileQuery === q,
+    threadId: src.threadId ?? undefined,
+    retry: false,
+    staleTime: 0,
     limit: 40,
   });
+
+  const failure = resolveWorkspaceFilesState({ isCloud: false, error: files.error });
+  const fileNotice = !want("files") ? undefined
+    : !src.fileTargetId || !src.cwd ? "Workspace not ready."
+    : failure?.kind === "asleep" ? "Workspace asleep. Send a message to wake it."
+    : failure?.kind === "offline" ? "Your device is offline."
+    : failure?.kind === "missing" ? "Workspace not ready."
+    : failure ? "Couldn't load files. Reopen to retry." : undefined;
 
   // Only while the menu lists subagents: subscribed always, the composer re-rendered and rebuilt
   // every category on each stream event of the open thread (TON-147).
@@ -263,7 +277,7 @@ export function useMentionEntities(src: MentionSources): {
     }
     out.devices = deviceRows;
 
-    out.files = (files.data ?? []).map((f) => {
+    out.files = (fileNotice || fileQuery !== q ? [] : files.data ?? []).map((f) => {
       const { name, parent } = splitPath(f.path);
       return {
         key: `files:${f.path}`,
@@ -277,10 +291,11 @@ export function useMentionEntities(src: MentionSources): {
       } satisfies MentionEntity;
     });
     return out;
-  }, [members.data, captains.data, threads.data, issues.data, prs.data, skills.data, stream, machines.data, devices.data, files.data, src.threadId]);
+  }, [members.data, captains.data, threads.data, issues.data, prs.data, skills.data, stream, machines.data, devices.data, files.data, fileNotice, fileQuery, q, src.threadId]);
 
   return {
     entities,
+    fileNotice,
     loading: {
       people: members.isLoading && want("people"),
       captains: captains.isLoading && want("captains"),
@@ -289,7 +304,7 @@ export function useMentionEntities(src: MentionSources): {
       prs: prs.isLoading && want("prs"),
       skills: skills.isLoading && want("skills"),
       devices: (machines.isLoading || devices.isLoading) && want("devices"),
-      files: files.isLoading && want("files"),
+      files: (fileQuery !== q || files.isLoading) && want("files"),
     },
   };
 }

@@ -3,22 +3,18 @@ import {
   BookMarked,
   Bot,
   CalendarClock,
-  Check,
+  Activity,
   ChevronLeft,
   CircleDot,
-  Cloud,
   FileDiff,
   FolderTree,
-  GitFork,
   GitPullRequest,
-  Globe,
   HardDrive,
   LayoutGrid,
   Maximize2,
   Minimize2,
   Monitor,
   PanelRightClose,
-  Play,
   Plug,
   Plus,
   Settings2,
@@ -27,37 +23,17 @@ import {
   Workflow,
   X,
 } from "lucide-react";
-import { useWakeMachine, type MachineDetail } from "@ton618/core";
 import {
   Button,
-  DotGridLoader,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuHint,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuShortcut,
-  DropdownMenuTrigger,
-  MENU_ROW_CLASS,
   SlideIndicator,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
   cn,
   prefersReducedMotion,
-  toast,
   type SideSheetPresentation,
 } from "@ton618/ui";
-import {
-  isMachineAsleep,
-  machineStatusMeta,
-  resolveDisplayStatus,
-} from "../machines/machine-model";
 import { handleTabArrowKey } from "../common/tab-keys";
-import {
-  panelAddMenuGroups,
-  type PanelAddMenuPage,
-} from "./panel-add-menu-model";
 import { deriveShellTabLabel } from "./shell-model";
 import { isLegacySideChatId } from "./side-chat-store";
 import { ThreadTabClose } from "./thread-tab";
@@ -92,6 +68,8 @@ export const TAB_META: Record<
     Icon: React.ComponentType<{ className?: string }>;
   }
 > = {
+  new: { label: "New tab", Icon: Plus },
+  activity: { label: "Activity", Icon: Activity },
   overview: { label: "Overview", Icon: LayoutGrid },
   flows: { label: "Flows", Icon: Workflow },
   outcomes: { label: "Outcomes", Icon: Target },
@@ -107,11 +85,6 @@ export const TAB_META: Record<
   subagent: { label: "Subagent", Icon: Bot },
 };
 
-const BROWSER_MENU_META = { label: "Browser", Icon: Globe };
-const PREVIEW_MENU_META = { label: "Preview", Icon: Globe };
-const SHELL_MENU_META = { label: "Shell", Icon: SquareTerminal };
-const DESKTOP_MENU_META = { label: "Desktop", Icon: Monitor };
-
 /** Only Overview is pinned and cannot be closed from the strip (TON-320). */
 const PINNED_TAB: WorkspacePanelTab = "overview";
 
@@ -120,95 +93,43 @@ const TAB_SCROLL_MARGIN = 24;
 
 export interface WorkspacePanelTabBarProps {
   threadId: string;
-  isBot: boolean;
-  isWorkstream?: boolean;
   isFullscreen: boolean;
   presentation: SideSheetPresentation;
   visibleTabs: readonly WorkspacePanelTabId[];
   activeTab: WorkspacePanelTabId;
-  activeDesktopId: string | null;
   desktopExpanded: boolean;
   onToggleDesktopExpanded: () => void;
   openIssueCount: number;
   integrationAttention: number;
-  subagentCount: number;
-  openPRCount: number;
-  changedCount: number;
-  hasCheckout: boolean;
-  browserAvailable: boolean;
-  shellAvailable: boolean;
-  desktopAvailable: boolean;
-  previewCount?: number;
   shellTooltips: Readonly<Record<string, string>>;
-  boundMachine?: MachineDetail;
   onSelectTab: (tab: WorkspacePanelTabId) => void;
   onCloseTab: (tab: WorkspacePanelTabId) => void;
   onIssueTabResolved: (from: string, id: string) => void;
-  onOpenMenuPage: (id: PanelAddMenuPage) => void;
-  onNewSideThread?: () => void;
+  onNewTab: () => void;
   onClose: () => void;
 }
 
-/**
- * Right-pane tab strip + grouped `+` menu (UI-REVIEW B):
- * - Consistent anatomy on every tab: 12px icon + truncated label + × on hover (closable tabs).
- * - Never collapses Integrations (or any other tab) to icon-only; overflows cleanly with scroll + edge fade.
- * - `+` menu grouped with hairline separators: New side thread | Views (Issues/Files/PRs/Drive/…) | Machine (Shell/Desktop).
- */
+/** The strip retains roving focus and a single pinned Overview. + opens a searchable page. */
 export function WorkspacePanelTabBar({
   threadId,
-  isBot,
-  isWorkstream = false,
   isFullscreen,
   presentation,
   visibleTabs,
   activeTab,
-  activeDesktopId,
   desktopExpanded,
   onToggleDesktopExpanded,
   openIssueCount,
   integrationAttention,
-  subagentCount,
-  openPRCount,
-  changedCount,
-  hasCheckout,
-  browserAvailable,
-  shellAvailable,
-  desktopAvailable,
-  previewCount = 0,
   shellTooltips,
-  boundMachine,
   onSelectTab,
   onCloseTab,
   onIssueTabResolved,
-  onOpenMenuPage,
-  onNewSideThread,
+  onNewTab,
   onClose,
 }: WorkspacePanelTabBarProps): React.JSX.Element {
-  const [menuOpen, setMenuOpen] = React.useState(false);
   const stripRef = React.useRef<HTMLDivElement>(null);
-  const wakeMachine = useWakeMachine();
 
   const rovingTab = visibleTabs.includes(activeTab) ? activeTab : visibleTabs[0];
-  const boundMachineStatus = boundMachine ? resolveDisplayStatus(boundMachine) : undefined;
-  const boundMachineMeta = boundMachine ? machineStatusMeta(boundMachine) : undefined;
-
-  const menuGroups = panelAddMenuGroups({
-    isBot,
-    isWorkstream,
-    visibleTabs,
-    openIssueCount,
-    integrationAttention,
-    subagentCount,
-    openPRCount,
-    changedCount,
-    hasCheckout,
-    browserAvailable,
-    shellAvailable,
-    desktopAvailable,
-    previewCount,
-  });
-
   // Keep the selected tab scrolled inside the strip's visible bounds (clearing the edge fade).
   React.useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -224,11 +145,6 @@ export function WorkspacePanelTabBar({
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
   }, [activeTab, visibleTabs.length, visibleTabs.indexOf(activeTab)]);
-
-  const handleOpenPage = (id: PanelAddMenuPage) => {
-    setMenuOpen(false);
-    onOpenMenuPage(id);
-  };
 
   return (
     <div
@@ -259,7 +175,7 @@ export function WorkspacePanelTabBar({
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
             activeKey={activeTab}
-            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
+            className="inset-y-0 my-auto h-7 rounded-md bg-secondary"
           />
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
@@ -303,6 +219,7 @@ export function WorkspacePanelTabBar({
                   closeable
                     ? "pl-2 pr-1 @max-[440px]/wtabs:pl-1.5"
                     : "px-2 @max-[440px]/wtabs:px-1.5",
+                  tab === "new" && "italic",
                   selected
                     ? "text-foreground"
                     : "text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground",
@@ -399,133 +316,21 @@ export function WorkspacePanelTabBar({
           })}
         </div>
 
-        {/* `+`: grouped menu with quiet separators (New side thread | Views | Machine). */}
-        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Open panel view"
-                title="Open view"
-                data-slot="workspace-panel-add"
-                className="size-7 rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
-              />
-            }
-          >
-            <Plus className="size-3.5" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            side="bottom"
-            align="start"
-            className="w-56"
-            data-slot="workspace-panel-add-menu"
-          >
-            {onNewSideThread && (
-              <>
-                <DropdownMenuItem
-                  data-group="side-thread"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onNewSideThread();
-                  }}
-                >
-                  <GitFork aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">New side thread</span>
-                  <DropdownMenuShortcut className="font-mono text-[11px]">/side</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                {menuGroups.length > 0 && <DropdownMenuSeparator />}
-              </>
-            )}
-
-            {menuGroups.map((group, groupIndex) => (
-              <React.Fragment key={group.id}>
-                {groupIndex > 0 && <DropdownMenuSeparator data-group-separator={group.id} />}
-                {group.entries.map((entry) => {
-                  const meta =
-                    entry.id === "browser"
-                      ? BROWSER_MENU_META
-                      : entry.id === "preview"
-                        ? PREVIEW_MENU_META
-                        : entry.id === "shell"
-                          ? SHELL_MENU_META
-                          : entry.id === "desktop"
-                            ? DESKTOP_MENU_META
-                            : TAB_META[entry.id];
-                  const Icon = meta.Icon;
-                  return (
-                    <DropdownMenuItem
-                      key={entry.id}
-                      data-page={entry.id}
-                      data-group={group.id}
-                      data-open={entry.open ? "true" : undefined}
-                      onClick={() => handleOpenPage(entry.id)}
-                    >
-                      <Icon aria-hidden />
-                      <span className="min-w-0 flex-1 truncate">
-                        {entry.id === "subagent" ? "Subagents" : meta.label}
-                      </span>
-                      {entry.count !== undefined && (
-                        <DropdownMenuShortcut>{entry.count}</DropdownMenuShortcut>
-                      )}
-                      {entry.open && (
-                        <Check
-                          data-slot="wtab-menu-open"
-                          className="size-3.5 shrink-0 text-muted-foreground-2"
-                          aria-hidden
-                        />
-                      )}
-                    </DropdownMenuItem>
-                  );
-                })}
-              </React.Fragment>
-            ))}
-
-            {boundMachine && boundMachineMeta && boundMachineStatus && (
-              <>
-                <DropdownMenuSeparator />
-                <div className={MENU_ROW_CLASS} onClick={(e) => e.stopPropagation()}>
-                  <Cloud aria-hidden />
-                  <span className="min-w-0 flex-1 truncate">{boundMachine.name}</span>
-                  {isMachineAsleep(boundMachineStatus) || boundMachineStatus === "error" ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      disabled={wakeMachine.isPending}
-                      onClick={() => {
-                        wakeMachine.mutate(boundMachine.id, {
-                          onSuccess: () => toast.success(`Waking ${boundMachine.name}`),
-                          onError: (err) => toast.error(err.message),
-                        });
-                      }}
-                      className="ml-auto h-6 gap-1 px-1.5 text-caption [&_svg:not([class*='size-'])]:size-2.5"
-                    >
-                      <Play className="fill-current" />
-                      Wake
-                    </Button>
-                  ) : (
-                    <DropdownMenuHint className="flex items-center gap-1.5">
-                      {boundMachineStatus === "waking" || boundMachineStatus === "starting" ? (
-                        <DotGridLoader size={8} label={boundMachineMeta.label} />
-                      ) : (
-                        <span
-                          className={cn("size-1.5 shrink-0 rounded-full", boundMachineMeta.dotClass)}
-                        />
-                      )}
-                      {boundMachineMeta.label}
-                    </DropdownMenuHint>
-                  )}
-                </div>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="New tab"
+          title="New tab"
+          data-slot="workspace-panel-add"
+          className="size-7 shrink-0 rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
+          onClick={onNewTab}
+        >
+          <Plus className="size-4" />
+        </Button>
       </div>
 
-      {/* Expand/restore button for Desktop tab when docked */}
-      {activeDesktopId && presentation === "docked" && (
+      {presentation === "docked" && (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -534,7 +339,7 @@ export function WorkspacePanelTabBar({
                 variant="ghost"
                 size="icon-sm"
                 onClick={onToggleDesktopExpanded}
-                aria-label={desktopExpanded ? "Restore panel width" : "Expand desktop"}
+                aria-label={desktopExpanded ? "Restore panel width" : "Expand workspace panel"}
                 data-slot="workspace-panel-expand"
                 className="size-7 rounded-md text-muted-foreground-2 hover:text-foreground"
               />

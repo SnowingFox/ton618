@@ -273,7 +273,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes never waits.
 
-`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. `GET /api/usage/sandboxes?from=&to=&tz=` is the same for any range, also by day and size, with the most memory that ran at once.
+`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. Reports about sandboxes name a thread only to a person who may open it and sees its time and cost on the thread itself; all others are one line without a name, also for admins. A service, an API key and an agent get only the sums (`threadsForReader`). `GET /api/usage/sandboxes?from=&to=&tz=` is only about the caller's own sandboxes in the workspace, in any range: in total, by day, thread and size, and the most memory that ran at once. Without a person who reads it is 404.
 
 **Server address seen from sandboxes**:
 
