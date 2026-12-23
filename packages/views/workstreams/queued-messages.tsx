@@ -1,11 +1,13 @@
 import * as React from "react";
 import { Reply, X } from "lucide-react";
-import { useAuthMe, useWithdrawQueuedMessage, type QueuedMessage, type WorkstreamMember } from "@ton618/core";
-import { Button, EdgeFadeScrollArea, Tooltip, TooltipContent, TooltipTrigger } from "@ton618/ui";
+import { useAuthMe, useSendAfterCut, useWithdrawQueuedMessage, type QueuedMessage, type WorkstreamMember } from "@ton618/core";
+import { Button, EdgeFadeScrollArea, Tooltip, TooltipContent, TooltipTrigger, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 import { ChatPersonAvatar, MessageOriginMark } from "./chat-presentation";
 import { QueuedText } from "./queued-text";
 import {
+  afterCutNotice,
   groupQueued,
   holdNotice,
   messageOrigin,
@@ -17,7 +19,8 @@ import {
 /**
  * Messages that start their turn later: behind a turn that doesn't take them (TON-228, TON-381), or
  * while an update is installed (TON-386). Visible to everyone, with their sender. The sender (or the
- * owner) can withdraw one. The list takes about a third of the chat at most and scrolls inside.
+ * owner) can withdraw one. After a run that a server stop or crash cut, they wait until a person who may
+ * write here sends them (TON-374). The list takes about a third of the chat at most and scrolls inside.
  */
 export function QueuedMessages({
   threadId,
@@ -34,8 +37,12 @@ export function QueuedMessages({
   const viewerId = me.data?.userId;
   const withdraw = useWithdrawQueuedMessage();
   const groups = React.useMemo(() => groupQueued(peopleQueue(queue)), [queue]);
-  const notice = holdNotice(queue, viewerId);
+  const readOnly = useThreadReadOnly();
+  const sendAfterCut = useSendAfterCut();
+  const cut = afterCutNotice(queue);
+  const notice = cut?.text ?? holdNotice(queue, viewerId);
   if (groups.length === 0 && !notice) return null;
+  const removable = peopleQueue(queue).filter((q) => q.afterCut && (canModerate || q.senderUserId === viewerId));
   return (
     <div
       data-slot="workstream-queue"
@@ -44,11 +51,37 @@ export function QueuedMessages({
     >
       <div className="flex min-h-5 items-center px-1 text-micro text-muted-foreground-3">
         {notice ? (
-          <span data-slot="turn-hold-notice" className="text-muted-foreground-1">
+          <span data-slot={cut ? "after-cut-notice" : "turn-hold-notice"} className="min-w-0 text-muted-foreground-1">
             {notice}
           </span>
         ) : (
           <span>Up next{groups.length > 1 ? ` · ${groups.length}` : ""}</span>
+        )}
+        {cut && !readOnly && (
+          <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
+            {removable.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={withdraw.isPending}
+                onClick={() => removable.forEach((q) => withdraw.mutate({ threadId, queuedId: q.id }))}
+              >
+                Remove
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              disabled={sendAfterCut.isPending}
+              onClick={() =>
+                sendAfterCut.mutate({ threadId, turnId: cut.turnId }, { onError: (err) => toast.error(`Couldn't send: ${err.message}`) })
+              }
+            >
+              {cut.hidden > 0 ? `Send with ${cut.hidden} from issues` : "Send"}
+            </Button>
+          </div>
         )}
       </div>
       <EdgeFadeScrollArea

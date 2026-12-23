@@ -56,7 +56,7 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 	er.Stdin = nil
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := execTarget.ExecStream(turnCtx, er)
+	proc, err := req.startAgent(turnCtx, execTarget, er)
 	if err != nil {
 		cancelCtx()
 		cleanupImgs()

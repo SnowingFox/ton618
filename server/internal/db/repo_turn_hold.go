@@ -182,7 +182,7 @@ func takeQueuedMessages(ctx context.Context, tx pgx.Tx, threadID, turnID string,
 	if len(ids) == 0 {
 		return nil
 	}
-	runs, wakeups, n, err := deleteQueued(ctx, tx, `thread_id = $1 AND id = ANY($2)`, threadID, ids)
+	runs, wakeups, n, err := deleteQueued(ctx, tx, `thread_id = $1 AND id = ANY($2) AND after_cut = ''`, threadID, ids)
 	if err != nil {
 		return err
 	}
@@ -251,7 +251,7 @@ func (d *DB) NextQueuedRun(ctx context.Context, threadID string) ([]protocol.Que
 	if err != nil {
 		return nil, err
 	}
-	return QueuedRun(slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" })), nil
+	return QueuedRun(slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" || q.AfterCut != "" })), nil
 }
 
 // DropQueuedMessages removes messages that can never start.
@@ -275,7 +275,7 @@ func (d *DB) SetQueuedStartError(ctx context.Context, threadID string, ids []str
 func (d *DB) ThreadMustWait(ctx context.Context, threadID string) (bool, error) {
 	var wait bool
 	err := d.pool.QueryRow(ctx, `SELECT COALESCE((SELECT turn_hold_on(h) FROM turn_hold h WHERE id), FALSE)
-		OR EXISTS (SELECT 1 FROM thread_queued_messages WHERE thread_id = $1 AND held)`, threadID).Scan(&wait)
+		OR EXISTS (SELECT 1 FROM thread_queued_messages WHERE thread_id = $1 AND held AND after_cut = '')`, threadID).Scan(&wait)
 	if err != nil {
 		return false, fmt.Errorf("read turn hold: %w", err)
 	}

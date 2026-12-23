@@ -194,7 +194,7 @@ func (c *Coordinator) finishTurn(
 
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	tell, summary := "", ""
+	tell, summary, cut := "", "", false
 	var answers []db.ChatAnswer
 	answer := func(status db.ChatAnswerStatus, text string) {
 		sources := append([]*protocol.MessageSource{turnRecord.Source}, m.allSteerSources()...)
@@ -202,7 +202,7 @@ func (c *Coordinator) finishTurn(
 	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait)})
 	}
 
 	switch {
@@ -232,6 +232,7 @@ func (c *Coordinator) finishTurn(
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
 			// message continues the same native session.
+			cut = true
 			m.normalizer.InterruptOpenTasks(ctx)
 			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {
@@ -254,6 +255,8 @@ func (c *Coordinator) finishTurn(
 		if !m.shutdown.Load() {
 			tell, summary = "failed", outcome.ErrorMessage
 			answer(db.ChatAnswerFailed, "")
+		} else {
+			cut = true
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)

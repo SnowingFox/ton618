@@ -245,6 +245,7 @@ func (s *Server) Router() http.Handler {
 		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
 		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
 		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
+		api.Post("/threads/{id}/queue/send-after-cut", s.handleSendAfterCut)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)
