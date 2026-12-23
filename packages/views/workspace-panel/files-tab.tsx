@@ -19,6 +19,7 @@ import {
   useBotFiles,
   usePlatform,
   useSaveBotFile,
+  useThreadAccess,
   type TargetFileEntry,
   type Thread,
   type ThreadFolder,
@@ -46,7 +47,6 @@ export interface FilesTabProps {
   /** Where the thread works; the project tree never shows another folder (TON-367). */
   folder: ThreadFolder;
   isBot: boolean;
-  canEdit?: boolean;
   focusedBotFilePath?: string | null;
   onFocusBotFile: (path: string | null) => void;
   onOpenWorkspaceFile?: (path: string) => void;
@@ -327,13 +327,14 @@ function LoadError({ retry }: { retry: () => void }) {
 
 /** Share one search field across the current repository, its captain's Drive and Captain Home. */
 export function FilesTab({
-  threadId, thread, folder, isBot, canEdit, focusedBotFilePath, onFocusBotFile, onOpenWorkspaceFile, className,
+  threadId, thread, folder, isBot, focusedBotFilePath, onFocusBotFile, onOpenWorkspaceFile, className,
 }: FilesTabProps): React.JSX.Element {
   const [search, setSearch] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [changedOnly, setChangedOnly] = React.useState(false);
   const [preview, setPreview] = React.useState<{ source: "repo" | "drive"; owner: string; path: string } | null>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const { canEdit } = useThreadAccess(thread);
   const captainId = driveCaptainId(thread) ?? (isBot ? threadId : undefined);
   const targetId = thread?.targetId;
   const botPath = isBot && focusedBotFilePath;
@@ -411,7 +412,7 @@ export function FilesTab({
       {botPath ? (
         <div className="min-h-0 overflow-y-auto p-3"><BotFileDetail botId={threadId} path={botPath} onBack={() => onFocusBotFile(null)} /></div>
       ) : validPreview && preview?.source === "drive" && captainId ? (
-        <CaptainDriveTab captainId={captainId} initialPath={preview.path} canEdit={isBot && Boolean(canEdit)} onBackToFiles={goBack} />
+        <CaptainDriveTab captainId={captainId} initialPath={preview.path} canEdit={isBot && canEdit} onBackToFiles={goBack} />
       ) : validPreview && preview?.source === "repo" && (
         <FileViewerColumn targetId={targetId} folder={folder} filePath={preview.path} treeRailOpen={false} onToggleTreeRail={goBack} />
       )}

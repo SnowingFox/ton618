@@ -112,8 +112,9 @@ test.skipIf(!hasChromium())(
       await menu.getByText(/Workspace asleep/).waitFor();
       expect(await menu.innerText()).not.toContain("No files found");
       await box.fill("");
-      await page.getByRole("button", { name: "Open panel view" }).click();
-      await page.getByText("Files", { exact: true }).last().click();
+      await page.locator('[data-slot="workspace-panel-add"]').click();
+      await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
+      await page.locator('[data-slot="panel-shortcuts"]').getByText("Files", { exact: true }).click();
       const panel = page.locator('[data-slot="workspace-files-tab"]');
       const repo = panel.getByRole("tree", { name: "atlas", exact: true });
       const root = repo.getByRole("treeitem", { name: "src", exact: true });

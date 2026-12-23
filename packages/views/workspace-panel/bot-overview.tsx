@@ -10,6 +10,7 @@ import {
   useDriveSummary,
   useIssues,
   useThreadLiveStatus,
+  useThreadAccess,
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
@@ -63,6 +64,7 @@ import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
 import { useCaptainFlows } from "./flows-tab";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { BotSharedContextCards } from "./bot-shared-context-cards";
@@ -103,9 +105,8 @@ export interface BotOverviewProps {
   onOpenDrive?: (path?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
-  /** Cards shown above the work (a workstream's Goal, People, Drive, TON-228). */
   header?: React.ReactNode;
-  /** Workstreams have no outcomes (TON-228): drop the Outcome summary row. */
+  /** The Activity tab already has goals and budgets on its launcher. */
   hideOutcomes?: boolean;
   /** Workstreams render their Drive card inside WorkstreamOverviewHeader (TON-228): avoid duplicating it below. */
   hideDrive?: boolean;
@@ -546,6 +547,8 @@ export function BotOverview({
   isWorkstream: isWorkstreamProp,
   className,
 }: BotOverviewProps): React.JSX.Element {
+  const access = useThreadAccess(thread);
+  const readOnly = useThreadReadOnly() || !access.canEdit;
   const team = isWorkstreamProp ?? isWorkstream(thread);
   const [showAllProgress, setShowAllProgress] = React.useState(false);
   const [showAllCompletedThreads, setShowAllCompletedThreads] = React.useState(false);
@@ -644,8 +647,8 @@ export function BotOverview({
   }, [stream]);
 
   const rowCtx: IssueRowContext = React.useMemo(
-    () => ({ bot, crew: crewLookup, onOpenIssue }),
-    [bot, crewLookup, onOpenIssue],
+    () => ({ bot, crew: crewLookup, onOpenIssue, readOnly }),
+    [bot, crewLookup, onOpenIssue, readOnly],
   );
 
   const issuesLoading = issuesQuery.isLoading;
@@ -686,19 +689,8 @@ export function BotOverview({
   return (
     <div data-slot="bot-overview" className={cn(OVERVIEW_LAYOUT, className)}>
       {header}
-      {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
-      {/* Outcome: the captain's open measurable goal, one line */}
       {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
-
-      {/* Flows: every request as a small card and a window onto the selected plan */}
-      <FlowsSummaryRow
-        captainId={botId}
-        captainName={bot?.name}
-        onOpen={(code, step) => (onOpenFlow ? onOpenFlow(code, step) : onOpenTab?.("flows"))}
-        onOpenThread={onNavigateThread}
-        onOpenIssue={onOpenIssueTab}
-        onJumpToRequest={onJumpToRequest}
-      />
+      {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
 
       {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
       {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
@@ -737,6 +729,16 @@ export function BotOverview({
         </OverviewSection>
       )}
 
+      {/* Flows: every request as a small card and a window onto the selected plan */}
+      <FlowsSummaryRow
+        captainId={botId}
+        captainName={bot?.name}
+        onOpen={(code, step) => (onOpenFlow ? onOpenFlow(code, step) : onOpenTab?.("flows"))}
+        onOpenThread={onNavigateThread}
+        onOpenIssue={onOpenIssueTab}
+        onJumpToRequest={onJumpToRequest}
+      />
+
       {/* In progress */}
       <OverviewSection
         data-section="in-progress"
@@ -769,7 +771,7 @@ export function BotOverview({
         data-section="threads"
         label="Threads"
         count={crewLoading ? null : crewList.length}
-        actions={
+        actions={!readOnly && (
           <>
             <RecruitPopover captainId={botId} crew={crewList} iconOnly />
             <SpawnCrewPopover
@@ -779,25 +781,13 @@ export function BotOverview({
               iconOnly
             />
           </>
-        }
+        )}
       >
         {crewLoading ? (
           Array.from({ length: 2 }, (_, i) => <CrewThreadRowSkeleton key={i} />)
         ) : (
           <>
-            {partitionedThreads.active.map((member) => (
-              <CrewThreadRow
-                key={member.id}
-                member={member}
-                usage={crewUsage.get(member.id)}
-                isCloud={runsOnCloud(member)}
-                prs={prsByThread.get(member.id) ?? []}
-                onNavigate={onNavigateThread}
-                onPrefetch={prefetchThread}
-              />
-            ))}
-
-            {visibleCompletedThreads.map((member) => (
+            {[...partitionedThreads.active, ...visibleCompletedThreads].map((member) => (
               <CrewThreadRow
                 key={member.id}
                 member={member}

@@ -19,13 +19,14 @@ const queryClient = createDefaultQueryClient();
 queryClient.setDefaultOptions({ queries: { retry: false } });
 const platform = {
   snapshotCache: createIndexedDbSnapshotCache(),
-  isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: location.origin.replace("http", "ws"), openExternal: () => undefined,
+  isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: location.origin.replace("http", "ws"), openExternal: (url: string) => { window.externalUrl = url; },
 };
 
 declare global {
   interface Window {
     /** Set by a test that sends workspace events itself. */
     liveWorkspace?: boolean;
+    externalUrl?: string;
     tabs: {
       event: (threadId: string, event: StreamEvent) => void;
       crew: (captainId: string, members: Thread[]) => void;

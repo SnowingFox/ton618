@@ -104,20 +104,7 @@ export {
   type SideTabId,
 };
 
-export type WorkspacePanelTab =
-  | "overview"
-  | "flows"
-  | "outcomes"
-  | "issues"
-  | "drive"
-  | "memory"
-  | "integrations"
-  | "automations"
-  | "files"
-  | "setup"
-  | "changes"
-  | "prs"
-  | "subagent";
+export type WorkspacePanelTab = (typeof WORKSPACE_PANEL_TABS)[number];
 
 export type WorkspacePanelTabId =
   | WorkspacePanelTab
