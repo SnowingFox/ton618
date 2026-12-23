@@ -10,9 +10,9 @@ const server = (uses: number[], overrides = {}) => {
   return createTestRuntime(({ method, path, query }) => {
     if (method === 'DELETE') {
       const use = uses[Math.min(asked++, uses.length - 1)]!;
-      return query.get('disks') === `i1:${use}`
+      return query.get('disks') === `sbx_1:${use}:2`
         ? new Response(null, { status: 204 })
-        : { status: 409, body: { code: 'sandbox_has_work', message: 'no', details: { disks: [{ ref: 'i1', use }] } } };
+        : { status: 409, body: { code: 'sandbox_has_work', message: 'no', details: { disks: [{ id: 'sbx_1', use, failure: 2 }] } } };
     }
     return path === '/api/threads' ? { body: [{ id: ID, title: 'Work' }] } : { body: { thread: { id: ID, title: 'Work' }, turns: [], blocks: [] } };
   }, overrides);
@@ -30,7 +30,7 @@ describe('ton threads delete with a used cloud sandbox (TON-362)', () => {
   test('--delete-sandbox confirms exactly the disk and use that the server named', async () => {
     const { runtime, requests } = server([2]);
     expect(await runCli(del('--yes', '--delete-sandbox', '--ai'), '/repo', runtime)).toBe(0);
-    expect(deletes(requests).at(-1)).toContain('disks=i1:2');
+    expect(deletes(requests).at(-1)).toContain('disks=sbx_1:2:2');
   });
   test('work that came in between is not part of that decision', async () => {
     const { runtime, output, requests } = server([2, 3]);

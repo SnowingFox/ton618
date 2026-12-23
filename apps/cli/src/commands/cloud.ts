@@ -290,14 +290,14 @@ export const formatSandboxDetailText = (
   lines.push(
     `  ran:       ${formatDuration(liveRunSeconds(s, now) * 1000)} over ${s.runs || 1} run${(s.runs || 1) === 1 ? '' : 's'}   cost ${formatMicros(s.costMicros)}`
   );
-  const pastDate = Boolean(s.used && s.keepUntil && !isCloudSandboxTerminal(s.state) && Date.parse(s.keepUntil) <= now.getTime());
-  if (pastDate) {
-    lines.push(`  deleted:   its date was ${formatUntil(s.keepUntil!, now)}; it is kept because its work may not be saved`);
-  } else if (s.expiresAt && !isCloudSandboxTerminal(s.state)) {
-    const what = s.display === 'paused' ? 'deleted' : s.busy ? 'lease renews' : 'idle action';
-    lines.push(`  expires:   ${formatUntil(s.expiresAt, now)} (${what})`);
+  const live = !isCloudSandboxTerminal(s.state);
+  if (s.expiresAt && live && s.display !== 'paused') lines.push(`  expires:   ${formatUntil(s.expiresAt, now)} (${s.busy ? 'lease renews' : 'idle action'})`);
+  if (s.used && s.keepUntil && live) {
+    const past = Date.parse(s.keepUntil) <= now.getTime();
+    lines.push(past ? `  kept:      past its date (${formatUntil(s.keepUntil, now)}); the next message goes on in it` : `  kept:      at least until ${s.keepUntil} (${formatUntil(s.keepUntil, now)})`);
+  } else if (s.expiresAt && live && s.display === 'paused') {
+    lines.push(`  expires:   ${formatUntil(s.expiresAt, now)} (deleted)`);
   }
-  if (s.display === 'running' && s.keepUntil && !pastDate) lines.push(`  deleted:   ${formatUntil(s.keepUntil, now)}, unless all work is pushed before`);
   if (s.pauseError) lines.push(`  pause:     can't be paused now: ${s.pauseError}`);
   if (s.workLost) {
     lines.push(`  lost:      the provider lost it${s.savedAt ? `; its work was last saved ${formatRelativeTime(s.savedAt, now)}` : ', and its work was never saved'}`);

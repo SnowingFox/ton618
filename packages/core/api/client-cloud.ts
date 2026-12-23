@@ -115,14 +115,14 @@ export const cloudClientMethods = {
     return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/kill`, { method: "POST", body: seen ?? {} });
   },
 
-  /** The app showed the sandbox's person that work in it is not saved. */
-  cloudSandboxWarned(this: Ton618ApiTransport, id: string): Promise<void> {
-    return this.request<void>(`/api/cloud/sandboxes/${enc(id)}/warned`, { method: "POST", body: {} });
+  /** The app showed the sandbox's person this warning that work in it is not saved. */
+  cloudSandboxWarned(this: Ton618ApiTransport, seen: CloudDiskUse): Promise<void> {
+    return this.request<void>(`/api/cloud/sandboxes/${enc(seen.id)}/warned`, { method: "POST", body: seen });
   },
 
   /** Operator: ends a disk that no thread uses any more. */
-  endCloudLeftover(this: Ton618ApiTransport, id: string, seen: CloudDiskUse): Promise<CloudSandbox> {
-    return this.request<CloudSandbox>(`/api/admin/cloud/sandboxes/${enc(id)}/end`, { method: "POST", body: seen });
+  endCloudLeftover(this: Ton618ApiTransport, seen: CloudDiskUse): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/admin/cloud/sandboxes/${enc(seen.id)}/end`, { method: "POST", body: seen });
   },
 
   /** Extend a running sandbox: its idle timer restarts `minutes` from now (1..240, default 60). */

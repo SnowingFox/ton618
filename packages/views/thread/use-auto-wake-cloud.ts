@@ -12,7 +12,7 @@ import {
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import { idleSandboxOf, isSandboxNotPushed } from "./sandbox-not-pushed-line";
+import { idleSandboxOf, unsavedWork } from "./sandbox-not-pushed-line";
 
 /** Short debounce on thread open so rapid sidebar navigation doesn't spin up skipped sandboxes. */
 export const AUTO_WAKE_CLOUD_DEBOUNCE_MS = 200;
@@ -191,7 +191,7 @@ export function useThreadCloudSandbox(params: {
   const live = threadSandboxQuery.data;
   const idleSandbox = onCloud
     ? idleSandboxOf(live, lastSandboxQuery.data?.sandboxes)
-    : live && isSandboxNotPushed(live)
+    : live && ["warn", "quiet"].includes(unsavedWork(live) ?? "")
       ? live
       : null;
   const cloudConfigQuery = useCloudConfig({ enabled: onCloud });

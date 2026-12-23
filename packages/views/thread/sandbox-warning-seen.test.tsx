@@ -21,6 +21,8 @@ const KEPT = {
   used: true,
   stateReason: "not_pushed",
   error: "Not saved: no network",
+  useCount: 4,
+  failure: 2,
   keepUntil: "2100-01-01T00:00:00Z",
 } as CloudSandbox;
 
@@ -29,7 +31,7 @@ const g = globalThis as unknown as Record<string, unknown>;
 const real = { fetch: globalThis.fetch, observer: undefined as unknown };
 let reports: string[];
 let status: number;
-let look: ((onScreen: boolean) => void) | undefined;
+let look: ((share: number) => void) | undefined;
 
 beforeEach(() => {
   reports = [];
@@ -37,15 +39,15 @@ beforeEach(() => {
   look = undefined;
   real.observer = g.IntersectionObserver;
   g.IntersectionObserver = class {
-    constructor(cb: (entries: { isIntersecting: boolean }[]) => void) {
-      look = (isIntersecting) => cb([{ isIntersecting }]);
+    constructor(cb: (entries: { isIntersecting: boolean; intersectionRatio: number }[]) => void) {
+      look = (intersectionRatio) => cb([{ isIntersecting: intersectionRatio > 0, intersectionRatio }]);
     }
     observe() {}
     disconnect() {}
   };
   (document as unknown as { visibilityState: string }).visibilityState = "visible";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    reports.push(`${init?.method} ${new URL(String(input)).pathname}`);
+    reports.push(`${init?.method} ${new URL(String(input)).pathname} ${init?.body}`);
     return status === 204 ? new Response(null, { status }) : new Response("{}", { status });
   }) as typeof fetch;
 });
@@ -70,27 +72,27 @@ describe("the warning that work is not saved", () => {
   test("is reported once, when its owner has it on the screen", async () => {
     await show(KEPT);
     expect(reports).toEqual([]);
-    look!(false);
+    for (const share of [0, 0.01, 0.4]) look!(share); // some of it is on the screen, but nobody can read it
     await settle();
     expect(reports).toEqual([]);
-    look!(true);
-    look!(true);
+    look!(1);
+    look!(1);
     await settle();
-    expect(reports).toEqual(["POST /api/cloud/sandboxes/sbx_1/warned"]);
+    expect(reports).toEqual(['POST /api/cloud/sandboxes/sbx_1/warned {"id":"sbx_1","use":4,"failure":2}']);
   });
   test("a hidden tab has shown nothing", async () => {
     await show(KEPT);
     (document as unknown as { visibilityState: string }).visibilityState = "hidden";
-    look!(true);
+    look!(1);
     await settle();
     expect(reports).toEqual([]);
   });
   test("a report that did not arrive is made again", async () => {
     status = 400;
     await show(KEPT);
-    look!(true);
+    look!(1);
     await settle();
-    look!(true);
+    look!(1);
     await settle();
     expect(reports).toHaveLength(2);
   });
@@ -99,7 +101,9 @@ describe("the warning that work is not saved", () => {
     expect(look).toBeUndefined();
     await show({ ...KEPT, warned: true });
     expect(look).toBeUndefined();
-    await show({ ...KEPT, stateReason: undefined });
-    expect(look).toBeUndefined();
+    for (const stateReason of [undefined, "left_out", "unproven"]) {
+      await show({ ...KEPT, stateReason }); // no warning, or only the quiet line
+      expect(look).toBeUndefined();
+    }
   });
 });

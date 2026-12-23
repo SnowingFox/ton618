@@ -291,7 +291,7 @@ function CloudPropertyChips({
       ? sb.display === "paused"
         ? sb.used && Date.parse(sb.expiresAt) <= now
           ? null // KeptChips says it
-          : { label: "Deleted", at: sb.expiresAt }
+          : { label: "May end", at: sb.expiresAt }
         : sb.display === "running" && !sb.pauseError
           ? { label: idleAction === "pause" || sb.used ? "Pauses" : "Ends", at: sb.expiresAt }
           : null

@@ -28,7 +28,7 @@ export type CloudSandboxDisplay = "starting" | "running" | "paused" | "ended" | 
 /** List filter values: display groups, plus "live" (every non-terminal state). */
 export type CloudSandboxStateFilter = CloudSandboxState | CloudSandboxDisplay | "working" | "live";
 
-export type CloudSandboxKind = "thread" | "prebuild";
+export type CloudSandboxKind = "thread" | "prebuild" | "test";
 
 /** Why a sandbox ended (`endReason`). */
 export type CloudSandboxEndReason =
@@ -252,10 +252,14 @@ export interface CloudAdminOverview {
   sizes?: CloudSize[];
 }
 
-/** A disk as a person saw it. A request to delete it carries that back, so it never deletes another disk or later work. */
+/**
+ * A disk as a person saw it: the sandbox, how often it was used by then, and which failed save they saw. A request to delete it
+ * carries that back, so it never deletes another disk or later work.
+ */
 export interface CloudDiskUse {
-  ref: string;
+  id: string;
   use: number;
+  failure?: number;
 }
 
 /** What a person saw when they chose to end a sandbox. `noSave`: they were told that its work is not saved first. */
@@ -269,6 +273,8 @@ export interface CloudKept {
   cantPause: CloudSandbox[];
   /** Past their date, but their last save has no result yet. */
   cantSave: CloudSandbox[];
+  /** How many are past their date and wait for their person: no warning yet, or nothing proves that all is saved. */
+  waiting?: number;
   /** Disks that no thread uses any more and that may have work. Only an operator ends them. */
   leftovers: CloudSandbox[];
 }
@@ -393,11 +399,15 @@ export interface CloudSandbox {
   error?: string;
   /** A turn, a shell, a desktop or an edit in the browser ran in it: it is deleted only by a person or at `keepUntil`. */
   used?: boolean;
-  /** With `providerRef` what a person decides about when they end it: exactly this disk and use. */
+  /** With `id` and `failure`, what a person decides about when they end it (CloudDiskUse). */
   useCount?: number;
+  /** The number of the failed save that nothing has settled (none = 0). */
+  failure?: number;
+  /** When a person ends it now, its work is saved first. */
+  savesFirst?: boolean;
   /** No thread uses it any more, but its service still has it. */
   spare?: boolean;
-  /** Its person has seen that work in it is not saved. */
+  /** Its person was warned that work in it is not saved, since the last use. */
   warned?: boolean;
   keepUntil?: string;
   /** The provider lost it, with all work that was not pushed. */

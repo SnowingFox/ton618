@@ -11,7 +11,7 @@ export function disksInUse(error: unknown): CloudDiskUse[] | null {
   return body?.details?.disks ?? [];
 }
 
-/** `?disks=<ref>:<use>,…` of a confirmed deletion. */
+/** `?disks=<sandbox id>:<use>:<failure>,…` of a confirmed deletion. */
 export function disksQuery(disks: readonly CloudDiskUse[] | undefined): { disks: string } | undefined {
-  return disks?.length ? { disks: disks.map((d) => `${d.ref}:${d.use}`).join(",") } : undefined;
+  return disks?.length ? { disks: disks.map((d) => `${d.id}:${d.use}:${d.failure ?? 0}`).join(",") } : undefined;
 }

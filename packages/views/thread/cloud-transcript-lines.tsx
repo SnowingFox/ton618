@@ -3,10 +3,10 @@ import type { CloudSandbox, TurnRecord } from "@ton618/core";
 import { Pressable, DotGridLoader, TextShimmer, cn } from "@ton618/ui";
 import { FundingSheet } from "../billing/funding-sheet";
 import { CopyableId } from "../cloud/cloud-state";
-import { formatRetention, isCloudSandboxLive, shortRequestId } from "../cloud/cloud-model";
+import { formatRetention, shortRequestId } from "../cloud/cloud-model";
 import { openModelPicker } from "../model-picker/model-picker";
 import { useOptionalNavigation } from "../navigation";
-import { PAST_DATE, SandboxNotPushedLine, SandboxWorkLostLine, isPastDate, isSandboxNotPushed, keptUntil } from "./sandbox-not-pushed-line";
+import { SandboxNotPushedLine, SandboxWorkLostLine, isPastDate, keptUntil, unsavedWork } from "./sandbox-not-pushed-line";
 import { SetupErrorLine } from "./setup-environment-block";
 
 /**
@@ -149,7 +149,7 @@ function QuietAction({ onClick, children }: { onClick: () => void; children: Rea
 
 /**
  * The quiet line under the last turn once the thread's sandbox is idle:
- * "◐ Sandbox paused · resumes on next message · kept until Dec 29, 14:02", or after it ended
+ * "◐ Sandbox paused · resumes on next message · kept at least until Dec 29, 14:02", or after it ended
  * "○ Sandbox ended after 7 days idle · next message starts a fresh one".
  */
 export function SandboxIdleLine({
@@ -163,9 +163,11 @@ export function SandboxIdleLine({
   className?: string;
 }): React.JSX.Element | null {
   if (!sandbox) return null;
-  if (isSandboxNotPushed(sandbox)) return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
+  const unsaved = unsavedWork(sandbox);
+  if (unsaved === "warn") return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
   if (sandbox.workLost) return <SandboxWorkLostLine savedAt={sandbox.savedAt} className={className} />;
-  const until = keptUntil(sandbox.keepUntil);
+  // The date is a promise, no plan: nobody has to do anything about it.
+  const until = isPastDate(sandbox.keepUntil) ? "" : keptUntil(sandbox.keepUntil);
   let mark: "paused" | "ended" | null = null;
   let text = "";
   let hint = "";
@@ -173,20 +175,23 @@ export function SandboxIdleLine({
     mark = "paused";
     text = "Sandbox unavailable";
     hint = sandbox.used
-      ? `its service doesn't answer, the work in it is kept${until && ` until ${until}`}`
+      ? `its service doesn't answer, the work in it is kept${until && ` at least until ${until}`}`
       : "next message starts a fresh one";
-  } else if (sandbox.used && isPastDate(sandbox.keepUntil) && isCloudSandboxLive(sandbox)) {
+  } else if (unsaved === "quiet" && sandbox.display === "paused") {
     mark = "paused";
-    text = "Work in the sandbox may not be saved";
-    hint = PAST_DATE.charAt(0).toLowerCase() + PAST_DATE.slice(1);
+    text = sandbox.error || "Some files aren't saved";
+    hint = `it stays in this sandbox at least until ${until}`;
   } else if (sandbox.display === "paused") {
     mark = "paused";
     text = "Sandbox paused";
-    hint = `resumes on next message${until && ` · kept until ${until}`}`;
-  } else if (sandbox.state === "running" && sandbox.pauseError && until) {
+    hint =
+      unsaved === "unproven"
+        ? "resumes on next message · it stays until you end it, because maybe not everything in it is saved"
+        : `resumes on next message${until && ` · kept at least until ${until}`}`;
+  } else if (sandbox.state === "running" && sandbox.pauseError && sandbox.used) {
     mark = "paused";
     text = "Sandbox can't be paused now";
-    hint = `it runs on and is deleted on ${until}`;
+    hint = `it runs on${until && ` and is kept at least until ${until}`}`;
   } else if (sandbox.state === "killed") {
     // Sandboxes are disposable (E2B default: kill at the idle timeout); the next message starts
     // a fresh one from the snapshot and gets the work back through injection.

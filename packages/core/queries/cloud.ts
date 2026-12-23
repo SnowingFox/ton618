@@ -446,8 +446,8 @@ export function useCloudKept() {
 export function useEndCloudLeftover() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { id: string; seen: CloudDiskUse }>({
-    mutationFn: ({ id, seen }) => api.endCloudLeftover(id, seen),
+  return useMutation<CloudSandbox, Error, CloudDiskUse>({
+    mutationFn: (seen) => api.endCloudLeftover(seen),
     onSuccess: (_sandbox, { id }) =>
       queryClient.setQueryData<CloudKept>(queryKeys.cloud.kept(), (prev) =>
         prev ? { ...prev, leftovers: prev.leftovers.filter((s) => s.id !== id) } : prev,

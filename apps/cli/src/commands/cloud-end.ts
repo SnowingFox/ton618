@@ -13,11 +13,10 @@ export const endSandboxAsSeen = async (
   runtime: TonCommandRuntime
 ): Promise<CloudSandbox> => {
   const { sandbox } = await client.getCloudSandbox(id);
-  const savesFirst = sandbox.state === 'running' && sandbox.stateReason !== 'not_pushed';
   const work = !sandbox.used
     ? 'Nothing ran in it yet.'
-    : savesFirst
-      ? "Its thread's branch is pushed first; anything else in it is deleted. If the push fails, it is paused instead."
+    : sandbox.savesFirst
+      ? "Its work is saved first. If something can't be saved, it is paused instead, and you can end it again."
       : "It is deleted with all work in it that isn't pushed.";
   await confirmDestructive(
     runtime,
@@ -25,5 +24,5 @@ export const endSandboxAsSeen = async (
     `End sandbox ${id}? ${work} The next message starts a fresh sandbox.`,
     `end sandbox ${id}`
   );
-  return client.killCloudSandbox(id, { ref: sandbox.providerRef ?? '', use: sandbox.useCount ?? 0, noSave: !savesFirst });
+  return client.killCloudSandbox(id, { id, use: sandbox.useCount ?? 0, failure: sandbox.failure ?? 0, noSave: !sandbox.savesFirst });
 };

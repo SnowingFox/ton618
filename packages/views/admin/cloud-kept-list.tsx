@@ -14,7 +14,7 @@ import { useNow } from "./admin-shared";
 export function CloudKeptSection(): React.JSX.Element {
   const kept = useCloudKept();
   const now = useNow(60_000);
-  const { cantPause = [], cantSave = [], leftovers = [] } = kept.data ?? {};
+  const { cantPause = [], cantSave = [], leftovers = [], waiting = 0 } = kept.data ?? {};
   return (
     <SettingsSection
       title="Sandboxes to look at"
@@ -37,7 +37,7 @@ export function CloudKeptSection(): React.JSX.Element {
                 sandbox={sb}
                 what={`${sb.thread?.code || "Sandbox"} can't be paused`}
                 detail={sb.pauseError}
-                when={sb.keepUntil && `Ends ${formatUntil(sb.keepUntil, now)}`}
+                when={sb.keepUntil && `May end ${formatUntil(sb.keepUntil, now)}`}
               />
             ))}
             {cantSave.map((sb) => (
@@ -45,7 +45,7 @@ export function CloudKeptSection(): React.JSX.Element {
                 key={sb.id}
                 sandbox={sb}
                 what={`${sb.thread?.code || "Sandbox"} is past its date`}
-                detail={sb.stateReason === "not_pushed" && !sb.warned ? `Its owner has not seen yet that its work is not saved. ${sb.error ?? ""}` : sb.error || "Its last save has no result yet"}
+                detail={sb.error || "Its last save has no result yet"}
                 when={sb.keepUntil && `Date was ${formatUntil(sb.keepUntil, now)}`}
               />
             ))}
@@ -59,7 +59,14 @@ export function CloudKeptSection(): React.JSX.Element {
                 action={<EndLeftover sandbox={sb} />}
               />
             ))}
-            {cantPause.length + cantSave.length + leftovers.length === 0 && <Note>None.</Note>}
+            {waiting > 0 && (
+              <Note>
+                {waiting === 1
+                  ? "1 more is past its date. It stays until its owner has seen what isn't saved, or ends it."
+                  : `${waiting} more are past their dates. They stay until their owners have seen what isn't saved, or end them.`}
+              </Note>
+            )}
+            {cantPause.length + cantSave.length + leftovers.length + waiting === 0 && <Note>None.</Note>}
           </>
         )}
       </SettingsCard>
@@ -113,7 +120,7 @@ function EndLeftover({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element 
         disabled={end.isPending}
         onClick={() =>
           end.mutate(
-            { id: sandbox.id, seen: { ref: seen.ref, use: seen.use } },
+            seen,
             { onSuccess: () => toast.success("Ending sandbox"), onError: (e) => toast.error(e.message), onSettled: () => setSeen(null) },
           )
         }
