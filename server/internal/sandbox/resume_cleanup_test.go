@@ -183,7 +183,7 @@ func TestPausedResumeTransitionFailureCleansUpProviderConnAndSlot(t *testing.T) 
 					now := time.Now().UTC()
 					reason := protocol.CloudEndRequest
 					_, _ = pg.TransitionCloudSandbox(context.Background(), targetSandboxID, -1, protocol.CloudSandboxKilled, db.CloudSandboxPatch{
-						EndedAt: &now, EndReason: &reason, BusyHolder: &[]string{""}[0], ExpiresAt: &[]*time.Time{nil}[0],
+						EndedAt: &now, EndReason: &reason, EndHolds: true, ExpiresAt: &[]*time.Time{nil}[0],
 					}, nil)
 				}
 			},

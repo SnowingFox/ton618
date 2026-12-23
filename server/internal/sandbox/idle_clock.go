@@ -229,7 +229,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 		}
 	}
 	if r.State == protocol.CloudSandboxRunning {
-		if r, err = s.countUse(ctx, r, ""); err != nil {
+		if r, err = s.countUse(ctx, r); err != nil {
 			return r, err
 		}
 		return s.setIdleClock(ctx, r.ID, true)
@@ -248,7 +248,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 	if err != nil {
 		return r, err
 	}
-	if r, err = s.countUse(ctx, st.Row, ""); err != nil {
+	if r, err = s.countUse(ctx, st.Row); err != nil {
 		return r, err
 	}
 	return s.setIdleClock(ctx, st.Row.ID, !st.Resumed)
