@@ -53,6 +53,9 @@ func (s *Server) issueEvent(ctx context.Context, evType, issueID string, iss *pr
 			}
 		}
 	}
+	if iss != nil && iss.ProjectOnlyUserID != "" && !intersectDeviceAudience(&ev, []string{iss.ProjectOnlyUserID}) {
+		return ev, false
+	}
 	if evType != "issue.deleted" && iss != nil {
 		cp := *iss
 		// A shared event has no single viewer. Lists refetch viewer-specific
@@ -103,7 +106,7 @@ func (s *Server) broadcastIssueDeleted(existing protocol.Issue) {
 			scope = &th
 		}
 	}
-	if ev, ok := s.issueEvent(context.Background(), "issue.deleted", existing.ID, nil, scope, existing.WorkspaceID); ok {
+	if ev, ok := s.issueEvent(context.Background(), "issue.deleted", existing.ID, &existing, scope, existing.WorkspaceID); ok {
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 }
@@ -118,7 +121,8 @@ func validIssueScope(iss protocol.Issue) bool {
 //   - workspace must match p's workspace;
 //   - when iss belongs to a captain, p must be able to access that captain (or p is a turn token
 //     whose own thread is explicitly assigned to iss);
-//   - when iss has no captain but has an assigned thread, p must be able to access that thread.
+//   - when iss has no captain but has an assigned thread, p must be able to access that thread;
+//   - when its project is one person's, p must be that person (TON-369).
 func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss protocol.Issue) bool {
 	return s.canAccessIssueWith(ctx, p, iss, nil)
 }
@@ -126,7 +130,7 @@ func (s *Server) canAccessIssue(ctx context.Context, p auth.Principal, iss proto
 // canAccessIssueWith is canAccessIssue reading owning threads from loaded (batch-loaded by the
 // caller) when present, so a list checks N issues with one thread query instead of N.
 func (s *Server) canAccessIssueWith(ctx context.Context, p auth.Principal, iss protocol.Issue, loaded map[string]protocol.Thread) bool {
-	if !validIssueScope(iss) || !s.inCallerWorkspace(p, iss.WorkspaceID) {
+	if !validIssueScope(iss) || !s.inCallerWorkspace(p, iss.WorkspaceID) || !s.maySeeOnly(p, iss.ProjectOnlyUserID) {
 		return false
 	}
 	if s.db == nil {

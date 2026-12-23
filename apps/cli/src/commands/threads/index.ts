@@ -21,6 +21,7 @@ import { runThreadsListCommand } from './list';
 import { runThreadsPeekCommand } from './peek';
 import { runThreadsReactCommand } from './react';
 import { runThreadsRelatedCommand } from './related';
+import { runThreadsForOwnerCommand } from './for-owner';
 import { runThreadsGitCommand, runThreadsWhoamiCommand } from './self';
 import { runThreadsShowCommand } from './show';
 import type { ThreadsCommandOptions } from './types';
@@ -37,7 +38,7 @@ export const registerThreadsCommand = (
     )
     .alias('thread')
     .alias('th')
-    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
+    .usage('ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|for-owner|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch> [...args]')
     .option('--status <status>', 'Filter by status (list)')
     .option('--project <id>', 'Project ID, slug, or name (list, create)')
     .option('--target <id>', 'Execution target ID or name (list, create)')
@@ -55,6 +56,7 @@ export const registerThreadsCommand = (
     .option('--blocks', 'Include tool calls and thinking blocks (show)')
     .option('--title <title>', 'Thread title (create, update)')
     .option('-m, --message <text>', 'Message text (create, send, steer, tell)')
+    .option('--done', 'Your whole job for your captain is finished (tell)')
     .option('--crew', 'Assign created thread to the active bot (create)')
     .option('--cwd <path>', 'Working directory (create)')
     .option('--branch <name>', 'Git branch (create)')
@@ -126,6 +128,8 @@ export const runThreadsCommand = async (
       return runThreadsSteerCommand(rest[0], rest.slice(1), options, runtime);
     case 'tell':
       return runThreadsTellCommand(rest[0], rest.slice(1), options, runtime);
+    case 'for-owner':
+      return runThreadsForOwnerCommand(rest, options, runtime);
     case 'react':
       return runThreadsReactCommand(rest, options, runtime);
     case 'cancel':
@@ -164,7 +168,7 @@ export const runThreadsCommand = async (
       return runThreadsWatchCommand(rest[0], options, runtime);
     default:
       throw new SilentError(
-        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
+        `Unknown threads subcommand "${subcommand}". Usage: ton threads <list|show|peek|related|whoami|git|create|send|steer|tell|for-owner|react|cancel|compact|update|recruit|release|delete|approve|answer|plan|watch>`
       );
   }
 };

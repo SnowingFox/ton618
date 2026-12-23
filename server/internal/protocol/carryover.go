@@ -62,3 +62,7 @@ const ActionCardToolName = "ton618_action_card"
 // threads (TON-349). Input: {threadId, threadCode, title, via, text}. Hidden from steps and
 // carry-over; the captain chat's crew update line shows it as the captain's reply.
 const CrewReplyToolName = "ton618_crew_reply"
+
+// ForOwnerToolName is the synthetic tool_call that marks a captain's turn as one its owner should read,
+// whoever opened it (TON-357). Input: {via}. Hidden from steps and carry-over.
+const ForOwnerToolName = "ton618_for_owner"

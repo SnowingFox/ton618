@@ -37,6 +37,18 @@ describe('ton threads tell', () => {
     expect(stripAnsi(ctx.output.stdout)).toContain('started turn turn-1');
   });
 
+  test('--done says that the whole job is finished', async () => {
+    const ctx = createTestRuntime(
+      ({ path }) =>
+        path === `/api/threads/${TARGET_ID}/messages`
+          ? { status: 202, body: { steered: true, steerId: 's-1', turnId: 'turn-7', status: 'queued' } }
+          : notFound,
+      { env: { TON618_THREAD_ID: SELF_ID } }
+    );
+    expect(await runCli(['node', 'ton', 'threads', 'tell', TARGET_ID, '--done', 'PR is ready'], '/repo', ctx.runtime)).toBe(0);
+    expect(ctx.requests.find((r) => r.path.endsWith('/messages'))?.body).toEqual({ message: 'PR is ready', done: true });
+  });
+
   test('reports a steer when the recipient is running', async () => {
     const ctx = createTestRuntime(
       ({ path }) =>

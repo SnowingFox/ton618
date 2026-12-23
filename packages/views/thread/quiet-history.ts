@@ -13,7 +13,7 @@ import { TRANSCRIPT_PAGE_TURNS } from "./transcript-paging";
 export function quietRowsOnTop(scroller: HTMLElement): number {
   const rows = scroller.querySelectorAll("[data-transcript-turn]");
   let n = 0;
-  while (n < rows.length && rows[n]!.firstElementChild?.hasAttribute("data-quiet")) n += 1;
+  while (n < rows.length && rows[n]!.querySelector(":scope > * > [data-quiet]")) n += 1;
   return n;
 }
 

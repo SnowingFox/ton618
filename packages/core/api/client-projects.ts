@@ -6,7 +6,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
 } from "../protocol/targets";
-import type { ProjectGitAddress } from "../protocol/project-git";
+import type { ProjectFolderCheck, ProjectGitAddress } from "../protocol/project-git";
 import type {
   Environment,
   EnvironmentVersion,
@@ -47,6 +47,13 @@ export interface CreateProjectInput {
    * most MAX_PROJECT_FOLDERS (422 past it).
    */
   folders?: string[];
+  /**
+   * What the dialog told the person: only they will see it, or everybody. 409 `project_access_changed`
+   * with the new `folderCheck` when that isn't true any more.
+   */
+  onlyYou?: boolean;
+  /** The dialog couldn't check the folders. The project is theirs alone then. */
+  notChecked?: boolean;
 }
 
 /** POST /api/projects/{id}/folders: more folders that exist on one machine, in order (TON-194). */
@@ -82,6 +89,8 @@ export interface UpdateProjectInput {
   archived?: boolean;
   /** Sidebar position (lower first). Projects never reorder on activity. */
   sortOrder?: number;
+  /** Shows a project only you see to the whole workspace. There is no way back. */
+  shared?: true;
 }
 
 /** POST /api/projects/probe-git-url: live server-side reachability & auth probe for a Git URL. */
@@ -125,6 +134,10 @@ export const projectClientMethods = {
 
   getProject(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<Project> {
     return this.request<Project>(`/api/projects/${enc(id)}`, { signal });
+  },
+
+  checkProjectFolder(this: Ton618ApiTransport, input: { targetId: string; folders: string[] }, signal?: AbortSignal): Promise<ProjectFolderCheck> {
+    return this.request<ProjectFolderCheck>("/api/projects/check-folder", { method: "POST", body: input, signal });
   },
 
   getProjectGitAddress(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<ProjectGitAddress> {

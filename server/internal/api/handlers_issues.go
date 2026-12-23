@@ -46,6 +46,9 @@ func (f *nullableStringField) UnmarshalJSON(data []byte) error {
 // credentials the CLI uses. See mayActAsThread for whom it is honoured.
 const ActingThreadHeader = "X-Ton618-Acting-Thread"
 
+// ActingTurnHeader goes with it ($TON618_TURN_ID): the turn that made the call.
+const ActingTurnHeader = "X-Ton618-Acting-Turn"
+
 // issueActor identifies who is changing an issue, from the authenticated caller only: a turn token
 // acts as its own thread; the local owner or a signed-in user acts as the thread named by
 // ActingThreadHeader when mayActAsThread allows it; everyone else acts as the calling user.
@@ -237,6 +240,10 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		assignedThreadID = tid
 	}
 
+	if s.refuseSharedReader(ctx, w, projectID, captainID) || s.refuseSharedReader(ctx, w, projectID, assignedThreadID) {
+		return
+	}
+
 	githubIssueURL := strings.TrimSpace(in.GitHubIssueURL)
 	if githubIssueURL != "" {
 		validated, vErr := validateExternalHTTPURL("githubIssueUrl", githubIssueURL)
@@ -402,6 +409,9 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 			}
 			threadID = tid
 		}
+		if s.refuseSharedReader(ctx, w, existing.ProjectID, threadID) {
+			return
+		}
 		patch.AssignedThreadID = &threadID
 	}
 	if in.CaptainID.Set {
@@ -411,6 +421,9 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 		if acting, isAgent := s.actingThread(r); isAgent && !acting.IsCaptain && acting.IntegrationBotID == "" && captainID != existing.CaptainID {
 			writeError(w, http.StatusForbidden, "forbidden", "crew threads cannot reassign an issue's captain")
+			return
+		}
+		if s.refuseSharedReader(ctx, w, existing.ProjectID, captainID) {
 			return
 		}
 		patch.CaptainID = &captainID
@@ -741,7 +754,7 @@ func normalizeGitHubIssueState(raw string, defaultState string) (string, bool) {
 
 func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, proj protocol.Project, state string) ([]protocol.GitHubIssueSummary, error) {
 	// The person's GitHub account first (no gh, no online device); gh on their own computer else.
-	noAccess := "Connect GitHub to list this repository's issues."
+	noAccess := errors.New("Connect GitHub to list this repository's issues.")
 	if slug := projectRepoSlug(proj); slug != "" {
 		issues, err := s.gitHubIssues(ctx, proj.WorkspaceID, personID, slug, state)
 		if err == nil {
@@ -750,9 +763,9 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 		if !errors.Is(err, errNoRepoAccess) {
 			return nil, errors.New(githubErrorMessage(err))
 		}
-		noAccess = strings.TrimPrefix(err.Error(), errNoRepoAccess.Error()+": ")
+		noAccess = err
 		if isCloudProject(proj) {
-			return nil, errors.New(noAccess)
+			return nil, noAccess
 		}
 	}
 	cwd := strings.TrimSpace(proj.Cwd)
@@ -762,7 +775,7 @@ func (s *Server) fetchProjectGitHubIssues(ctx context.Context, personID string, 
 
 	// gh on the project's device is that device owner's login: only for them.
 	if !s.mayUseGitLogin(ctx, proj.TargetID, personID) {
-		return nil, errors.New(noAccess)
+		return nil, noAccess
 	}
 	_, execTarget, err := s.execTargetFor(ctx, proj.TargetID)
 	if err != nil {
@@ -846,7 +859,7 @@ func (s *Server) handleListProjectGitHubIssues(w http.ResponseWriter, r *http.Re
 
 	issues, err := s.fetchProjectGitHubIssues(r.Context(), s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
 		return
 	}
 	if issues == nil {
@@ -890,13 +903,13 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		return
 	}
 	captainID, ok := s.resolveWritableCaptainRef(w, r, in.CaptainID)
-	if !ok {
+	if !ok || s.refuseSharedReader(ctx, w, proj.ID, captainID) {
 		return
 	}
 
 	ghIssues, err := s.fetchProjectGitHubIssues(ctx, s.requestGitPerson(r), proj, state)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "github_issues_failed", err.Error())
+		writeError(w, http.StatusBadGateway, "github_issues_failed", s.repoAccessMessage(r, err))
 		return
 	}
 

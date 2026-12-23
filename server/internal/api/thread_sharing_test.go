@@ -19,6 +19,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -166,6 +167,7 @@ func codeOf(rec *httptest.ResponseRecorder) string {
 // changing sharing are for the creator (and workspace owners/admins), not editors.
 func TestThreadSharingWriteMatrix(t *testing.T) {
 	f := newSharingFixture(t)
+	_, f.srv.github, _ = stubGitHub(t, f.store, telemetry.NoopSink{}, true) // for "pr create"
 
 	type route struct {
 		name, method, path string

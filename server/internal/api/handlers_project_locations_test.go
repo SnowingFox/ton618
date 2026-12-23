@@ -194,6 +194,7 @@ func TestProjectLocationsAcrossMachines(t *testing.T) {
 	if l := locs(proj); len(l) != 1 || !l[tMac].Primary || l[tMac].Path != "/Users/alice/web" {
 		t.Fatalf("create locations = %+v", proj.Locations)
 	}
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID) // shared: a folder without a remote is one person's
 
 	// A missing folder without a repository is refused calmly.
 	rec = do(aliceTok, "POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tLinux, "path": "/home/alice/nope"})

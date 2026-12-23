@@ -124,6 +124,7 @@ func NewCoordinator(
 	}
 	c.crewWaker = newCrewWakeCoalescer(defaultCrewWakeDebounce, maxConsecutiveAutoWakes, c.deliverCrewWake)
 	c.crewWaker.dropped = c.settleCrewUpdates
+	c.crewWaker.crewDone = c.noCrewWorks
 	return c
 }
 

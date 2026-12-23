@@ -14,7 +14,7 @@ import { MOTION_MS, prefersReducedMotion } from "./motion"
  * - <AutoHeight>: a menu/popover body whose content changes eases to its new height.
  * - <SlideIndicator>: one bar/plate that slides to the active tab ([data-indicator-key]).
  *
- * CSS lives in styles/motion.css section 11.
+ * CSS lives in styles/layout-motion.css.
  */
 
 /* -------------------------------------------------------------------------- */

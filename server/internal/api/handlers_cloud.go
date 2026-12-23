@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -130,7 +131,7 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 		return false, false, false
 	}
 	if c.admin || (c.userID != "" && r.OwnerUserID == c.userID) {
-		return true, true, true
+		return true, s.maySeeOnly(c.p, r.ProjectOnlyUserID), true
 	}
 	if r.ThreadID != "" {
 		if th, err := s.db.GetThread(ctx, r.ThreadID); err == nil && s.canAccessThread(c.p, th) {
@@ -302,12 +303,11 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 	}
 	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
 	for _, row := range rows {
-		_, full, _ := s.sandboxAccess(r.Context(), c, row)
-		v := s.cloud.View(row)
-		if !full {
-			v = stateOnly(v)
+		if f.ThreadID+f.ProjectID+f.Query != "" && !s.maySeeOnly(c.p, row.ProjectOnlyUserID) {
+			continue // the match alone would say what it is for
 		}
-		out.Sandboxes = append(out.Sandboxes, v)
+		_, full, _ := s.sandboxAccess(r.Context(), c, row)
+		out.Sandboxes = append(out.Sandboxes, s.sandboxView(c.p, row, full))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -360,19 +360,17 @@ func cloudFilterFrom(w http.ResponseWriter, r *http.Request) (db.CloudSandboxFil
 
 // GET /api/cloud/sandboxes/{id}
 func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
-	row, _, ok, full, manage := s.loadCloudSandbox(w, r)
+	row, c, ok, full, manage := s.loadCloudSandbox(w, r)
 	if !ok {
 		return
 	}
-	v := s.cloud.View(row)
 	out := protocol.CloudSandboxDetail{
-		Sandbox:   v,
+		Sandbox:   s.sandboxView(c.p, row, full),
 		Events:    []protocol.CloudSandboxEvent{},
 		CanManage: manage,
 		Provider:  s.cloud.ProviderInfoFor(row.ServiceID),
 	}
 	if !full {
-		out.Sandbox = stateOnly(v)
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -479,7 +477,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "agents can't change cloud sandboxes")
 			return
 		}
-		row, c, ok, _, manage := s.loadCloudSandbox(w, r)
+		row, c, ok, full, manage := s.loadCloudSandbox(w, r)
 		if !ok {
 			return
 		}
@@ -524,7 +522,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeCloudActionError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.cloud.View(out))
+		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full))
 	}
 }
 
@@ -551,11 +549,7 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.cloudCallerOf(r)
 	_, full, _ := s.sandboxAccess(r.Context(), c, row)
-	v := s.cloud.View(row)
-	if !full {
-		v = stateOnly(v)
-	}
-	writeJSON(w, http.StatusOK, v)
+	writeJSON(w, http.StatusOK, s.sandboxView(c.p, row, full))
 }
 
 // GET /api/threads/{id}/cloud-usage: every sandbox the thread used (count, runs, time, cost)
@@ -598,10 +592,7 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		out.RunSeconds += row.RunSeconds
 		out.CostMicros += row.CostMicros
 		if i == 0 {
-			v := s.cloud.View(row)
-			if !full {
-				v = stateOnly(v)
-			}
+			v := s.sandboxView(c.p, row, full)
 			out.Latest = &v
 		}
 	}
@@ -804,7 +795,7 @@ func (s *Server) handleAdminCloudSandboxes(w http.ResponseWriter, r *http.Reques
 	}
 	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
 	for _, row := range rows {
-		out.Sandboxes = append(out.Sandboxes, s.cloud.View(row))
+		out.Sandboxes = append(out.Sandboxes, s.sandboxView(auth.FromContext(r.Context()), row, true))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -818,8 +809,12 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 		return
 	}
-	out := protocol.CloudSandboxDetail{Sandbox: s.cloud.View(row), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
+	out := protocol.CloudSandboxDetail{Sandbox: s.sandboxView(auth.FromContext(r.Context()), row, true), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
 		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
+	if !s.maySeeOnly(auth.FromContext(r.Context()), row.ProjectOnlyUserID) {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
@@ -856,13 +851,23 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 		managers[s.userID] = true // the local owner
 	}
 	full := sb
-	if len(managers) > 0 {
-		ids := make([]string, 0, len(managers))
-		for id := range managers {
-			ids = append(ids, id)
+	send := func(v *protocol.CloudSandbox, ids []string) {
+		if len(ids) > 0 {
+			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent,
+				ThreadID: v.ThreadID, Sandbox: v, OnlyUserIDs: ids})
 		}
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: sb.WorkspaceID, Type: protocol.CloudSandboxUpdatedEvent,
-			ThreadID: sb.ThreadID, Sandbox: &full, OnlyUserIDs: ids})
+	}
+	if only, ok := s.onlyUserOf(ctx, sb.ProjectID); ok && only == "" {
+		send(&full, keysOf(managers))
+	} else {
+		// Somebody's own project: the admins learn that a sandbox runs, not what for.
+		hidden := hiddenSandbox(sb)
+		if managers[only] {
+			send(&full, []string{only})
+		}
+		rest := maps.Clone(managers)
+		delete(rest, only)
+		send(&hidden, keysOf(rest))
 	}
 	if sb.ThreadID == "" || s.db == nil {
 		return
@@ -902,19 +907,24 @@ func keysOf(m map[string]bool) []string {
 	return out
 }
 
-// BroadcastCloudSnapshot sends cloud_snapshot.updated to the workspace of its projects (project
-// readers: every member of a workspace reads its projects).
+// BroadcastCloudSnapshot sends cloud_snapshot.updated to the people who see its projects: each
+// project of one person goes to that person, the others to the workspace.
 func (s *Server) BroadcastCloudSnapshot(snap protocol.CloudSnapshot, projectIDs []string, deleted bool) {
 	if s.realtimeHub == nil || len(projectIDs) == 0 || s.db == nil {
 		return
 	}
-	proj, err := s.db.GetProject(context.Background(), projectIDs[0])
-	if err != nil || proj.WorkspaceID == "" {
-		return
+	workspaceID, seenBy := "", map[string][]string{}
+	for _, id := range projectIDs {
+		if proj, err := s.db.GetProject(context.Background(), id); err == nil && proj.WorkspaceID != "" {
+			workspaceID = proj.WorkspaceID
+			seenBy[proj.OnlyUserID] = append(seenBy[proj.OnlyUserID], id)
+		}
 	}
-	cp := snap
-	s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: proj.WorkspaceID, Type: protocol.CloudSnapshotUpdatedEvent,
-		CloudSnapshot: &cp, ProjectIDs: projectIDs, Deleted: deleted})
+	for person, ids := range seenBy {
+		cp := snap
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{WorkspaceID: workspaceID, OnlyUserID: person, Type: protocol.CloudSnapshotUpdatedEvent,
+			CloudSnapshot: &cp, ProjectIDs: ids, Deleted: deleted})
+	}
 }
 
 // BroadcastCloudServiceChange tells the operator a service changed (health, config).

@@ -24,7 +24,7 @@ packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
 packages/ui/markdown/ChartBlock.tsx 624
 packages/ui/markdown/svg-sanitizer.ts 675
-packages/ui/styles/motion.css 789
+packages/ui/styles/motion.css 648
 packages/views/admin/billing-page.tsx 758
 packages/views/admin/permissions-page.tsx 734
 packages/views/automations/automation-detail-page.tsx 979
@@ -42,7 +42,7 @@ packages/views/projects/project-environment-tab.tsx 935
 packages/views/settings/mcp-settings.tsx 868
 packages/views/thread/cloud-footer.tsx 662
 packages/views/thread/question-tray.tsx 763
-packages/views/thread/transcript-list.tsx 735
+packages/views/thread/transcript-list.tsx 680
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947

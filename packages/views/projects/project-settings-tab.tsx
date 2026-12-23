@@ -27,6 +27,7 @@ import {
 } from "@ton618/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { ProjectAccessRow } from "./project-access-row";
 import { ProjectGitAddressRow } from "./project-git-address-row";
 
 const ACCENT_SWATCHES = [
@@ -60,6 +61,7 @@ export function ProjectSettingsTab({
   const deleteProject = useDeleteProject();
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
+  const canDelete = isAdmin || Boolean(project.onlyUserId); // no admin sees a project of one person
 
   const [name, setName] = useSavedDraft(project.name);
   const [description, setDescription] = useSavedDraft(project.description ?? "");
@@ -128,6 +130,7 @@ export function ProjectSettingsTab({
               }
             />
             <ProjectGitAddressRow project={project} />
+            <ProjectAccessRow project={project} />
             <SettingsRow
               title="Default branch"
               description="Base branch used when creating new threads or worktrees."
@@ -275,7 +278,7 @@ export function ProjectSettingsTab({
         </SettingsSection>
       </form>
 
-      {isAdmin && (
+      {canDelete && (
         <SettingsSection title="Danger zone">
           <SettingsCard>
             <SettingsRow

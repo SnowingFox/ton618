@@ -205,6 +205,12 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"PUT", "/api/threads/th-other/turns/tu1/reactions", capSc, false},
 		{"PUT", "/api/threads/th-own/turns/tu1/reactions", sc, false},
 		{"PUT", "/api/threads/th-captain/turns/tu1/reactions", sc, false},
+		// A captain marks its own running turn for its owner (TON-357). Crew never does.
+		{"POST", "/api/threads/th-own/for-owner", capSc, true},
+		{"POST", "/api/threads/th-crew/for-owner", capSc, false},
+		{"POST", "/api/threads/th-other/for-owner", capSc, false},
+		{"POST", "/api/threads/th-own/for-owner", sc, false},
+		{"POST", "/api/threads/th-captain/for-owner", sc, false},
 		// Thread messages (`ton threads tell`): crew, captain and fellow crew; not itself or others.
 		{"POST", "/api/threads/th-crew/messages", sc, true},
 		{"POST", "/api/threads/th-captain/messages", sc, true},

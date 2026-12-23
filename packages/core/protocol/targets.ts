@@ -1,3 +1,4 @@
+import type { ProjectPlaces } from "./project-places";
 import type { ProjectGitCheck } from "./project-git";
 import type { CaptainKind } from "./workstreams";
 import type { ThreadUsageSummary } from "./thread-detail";
@@ -391,6 +392,10 @@ export interface Project {
   repoUrl?: string;
   /** Only on the answer to a create or update that decided `repoUrl`. */
   gitCheck?: ProjectGitCheck;
+  /** The one person who sees the project (TON-369); empty: everybody in the workspace. */
+  onlyUserId?: string;
+  /** Where it may run; ask `projectPlaceProblem`. */
+  runsOn?: ProjectPlaces;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
   createdByUserId?: string;
   /** Where the server checks the project out on a cloud machine (e.g. `/workspace/skills`). */
@@ -802,6 +807,11 @@ export interface MessageSource {
   isBot?: boolean;
   /** thread: "captain" = the receiving crew's own captain (TON-349). */
   relation?: string;
+  /**
+   * Whether a message is news for the captain's owner (TON-357): from the captain's own crew, or a reminder
+   * it set for itself (routine). Set by the server; missing when it can't tell, and on older messages.
+   */
+  report?: "done" | "routine";
   /** issue_comment */
   issueCode?: string;
   issueStatus?: string;

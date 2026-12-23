@@ -629,7 +629,7 @@ func TurnTokenMayCall(method, path string, sc TurnScope) bool {
 		}
 		return false
 	}
-	if captainTurnMayCall(method, seg, sc) || captainMayReactOnTurn(method, seg, sc) {
+	if captainTurnMayCall(method, seg, sc) || captainMayReactOnTurn(method, seg, sc) || captainMayMarkTurn(method, seg, sc) {
 		return true
 	}
 	switch {

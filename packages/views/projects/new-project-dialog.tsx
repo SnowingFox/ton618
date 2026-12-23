@@ -34,6 +34,7 @@ import {
   CloneToStep,
   CreateStep,
 } from "./new-project-create-steps";
+import { NewProjectAccessRows } from "./new-project-access-rows";
 import {
   useNewProjectFlow,
   type LocateFolderTarget,
@@ -376,6 +377,19 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
             pending={f.pending}
+            canCreate={f.access?.canCreate}
+            access={
+              f.access && (
+                <NewProjectAccessRows
+                  view={f.access}
+                  address={f.folderCheck.data?.detected}
+                  checking={f.folderCheck.isFetching}
+                  onRecheck={() => void f.folderCheck.refetch()}
+                  onLeaveOut={f.leaveOut}
+                  onLeave={onClose}
+                />
+              )
+            }
             onNameChange={(name) => f.patch({ name, nameTouched: true })}
             onChangeLocation={f.changeLocation}
             onChangeBranch={() => f.go({ kind: "branch" })}

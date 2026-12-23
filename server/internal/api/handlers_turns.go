@@ -211,9 +211,15 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	var in struct {
 		Message     string                    `json:"message"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
+		Done        bool                      `json:"done"` // the crew's job for its captain is finished
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	source := threadMessageSource(sender, target, in.Done)
+	if in.Done && source.Report != protocol.CrewReportDone {
+		writeError(w, http.StatusBadRequest, "not_your_captain", "only crew can report a job as done, to its own captain")
 		return
 	}
 	body := strings.TrimSpace(in.Message)
@@ -249,13 +255,16 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	if body != "" {
 		message += "\n" + body
 	}
+	if in.Done {
+		message += "\n" + turn.CrewDoneNote
+	}
 	_, callerUserID := s.machineWorkspace(r)
 	res, err := s.coordinator.SendOrSteer(r.Context(), target.ID, turn.StartTurnInput{
 		Message:     message,
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
 		AutoWake:    true,
-		Source:      threadMessageSource(sender, target),
+		Source:      source,
 	})
 	if err != nil {
 		switch {

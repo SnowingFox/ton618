@@ -18,6 +18,7 @@ import {
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { useChatRoom } from "../workstreams/chat-presentation";
+import { Arrival } from "./chat-arrival";
 
 export interface ChatReactionChipsProps {
   threadId: string;
@@ -112,7 +113,8 @@ export function ChatReactionChips({
             ? group.names.join(", ")
             : `${group.names.slice(0, 5).join(", ")} +${group.names.length - 5} more`;
         return (
-          <Tooltip key={group.emoji}>
+          <Arrival key={group.emoji} className="flex">
+          <Tooltip>
             <TooltipTrigger
               render={
                 <Button
@@ -155,6 +157,7 @@ export function ChatReactionChips({
               )}
             </TooltipContent>
           </Tooltip>
+          </Arrival>
         );
       })}
     </div>

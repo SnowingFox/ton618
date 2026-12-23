@@ -52,6 +52,9 @@ type projectPlace struct {
 // *ProjectFolderError.
 func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget, proj protocol.Project, cwd string) (projectPlace, error) {
 	place := projectPlace{sameTarget: projectOnTarget(proj, thread.TargetID), cwd: strings.TrimSpace(cwd)}
+	if why := proj.PlaceProblem(tgtCfg); why != "" {
+		return place, folderError(protocol.CheckoutFixRetry, "%s", why)
+	}
 	own := strings.TrimSpace(proj.Cwd)
 	mapped := own
 	if !place.sameTarget {

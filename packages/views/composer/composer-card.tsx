@@ -49,7 +49,7 @@ import {
 import { ComposerToolbar } from "./composer-toolbar";
 import { MentionMenu } from "./mention-menu";
 import { toDisplayText, toWireText } from "./mention-tokens";
-import { PastedCards, UnsavedDraftNote } from "./pasted-card";
+import { ComposerCardRow, PastedCards, UnsavedDraftNote } from "./pasted-card";
 import { SlashMenu } from "./slash-menu";
 import { useComposerMenus } from "./use-composer-menus";
 import { inOrder, usePastedDraft } from "./use-pasted-draft";
@@ -609,7 +609,7 @@ export function ComposerCard({
       )}
 
       {/* Attachments: image thumbnails, file cards and large pastes, in one row */}
-      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3 empty:hidden">
+      <ComposerCardRow>
         <ComposerAttachmentStrip
           items={intake.items}
           onRemove={canRemoveAttachments ? intake.remove : undefined}
@@ -619,7 +619,7 @@ export function ComposerCard({
         />
         <PastedCards cards={cards} onShowAsText={showAsText} onRemove={pasted.removeCard} />
         {pasted.unsaved && <UnsavedDraftNote />}
-      </div>
+      </ComposerCardRow>
 
       <ComposerEditorSurface
         textareaRef={textareaRef}

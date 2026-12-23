@@ -51,6 +51,8 @@ export type ThreadsCreateOptions = GlobalCliOptions & {
 export type ThreadsControlOptions = GlobalCliOptions & {
   title?: string;
   message?: string;
+  /** tell: the crew's whole job for its captain is finished (TON-357). */
+  done?: boolean;
   harness?: HarnessId;
   model?: string;
   route?: string;

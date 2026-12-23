@@ -6,6 +6,7 @@ import {
   type ExecutionTarget,
   type HarnessId,
   type MachineView,
+  type ProjectPlace,
 } from "@ton618/core";
 import {
   Button,
@@ -25,6 +26,7 @@ import {
 } from "@ton618/ui";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ModelPicker } from "../model-picker/model-picker";
+import { PlaceProblem } from "../projects/place-problem";
 import {
   DialogRow,
   FLAT_SELECT_TRIGGER,
@@ -46,7 +48,11 @@ export interface CaptainCrewSectionProps {
   modelKey: string;
   routeId: string;
   effort: EffortLevel;
+  /** Why the crew can't run on a computer: it works in the captain's project. */
+  problemAt: (place: ProjectPlace) => string | undefined;
   crewRuntime: string;
+  /** Why the crew can't run there in the project. */
+  crewProblem?: string;
   onCrewRuntimeChange: (value: string) => void;
   crewHarness: HarnessId | typeof SAME_AS_CAPTAIN;
   onCrewHarnessChange: (value: HarnessId | typeof SAME_AS_CAPTAIN) => void;
@@ -84,7 +90,9 @@ export function CaptainCrewSection({
   modelKey,
   routeId,
   effort,
+  problemAt,
   crewRuntime,
+  crewProblem,
   onCrewRuntimeChange,
   crewHarness,
   onCrewHarnessChange,
@@ -152,6 +160,7 @@ export function CaptainCrewSection({
                   <SelectTrigger
                     size="sm"
                     aria-label="Crew runtime"
+                    aria-invalid={crewProblem ? true : undefined}
                     className={cn(FLAT_SELECT_TRIGGER, "-mr-2 max-w-[190px]")}
                   >
                     <SelectValue className="min-w-0 justify-end">
@@ -174,6 +183,7 @@ export function CaptainCrewSection({
                           <SelectItem
                             key={t.id}
                             value={`${TARGET_PREFIX}${t.id}`}
+                            disabled={Boolean(problemAt(t))}
                           >
                             <span className="flex min-w-0 items-center gap-1.5">
                               <TargetIcon kind={t.kind} />
@@ -186,6 +196,7 @@ export function CaptainCrewSection({
                   </SelectContent>
                 </Select>
               </DialogRow>
+              <PlaceProblem className="-mt-1 pb-1.5 text-right">{crewProblem}</PlaceProblem>
               {crewRuntime === SAME_AS_CAPTAIN && (
                 <p
                   data-slot="crew-inherit-hint"

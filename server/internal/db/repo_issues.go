@@ -67,11 +67,13 @@ type IssueFilter struct {
 
 const issueSelectCols = `id, workspace_id, project_id, captain_id, code, number,
 	title, description, status, priority, parent_issue_id, assigned_thread_id,
-	labels, github_issue_url, github_issue_number, due_at, created_at, updated_at, COALESCE(workstream_id, '')`
+	labels, github_issue_url, github_issue_number, due_at, created_at, updated_at, COALESCE(workstream_id, ''),
+	COALESCE((SELECT p.only_user_id FROM projects p WHERE p.id = issues.project_id), '')`
 
 const issueSelectColsAliased = `i.id, i.workspace_id, i.project_id, i.captain_id, i.code, i.number,
 	i.title, i.description, i.status, i.priority, i.parent_issue_id, i.assigned_thread_id,
-	i.labels, i.github_issue_url, i.github_issue_number, i.due_at, i.created_at, i.updated_at, COALESCE(i.workstream_id, '')`
+	i.labels, i.github_issue_url, i.github_issue_number, i.due_at, i.created_at, i.updated_at, COALESCE(i.workstream_id, ''),
+	COALESCE((SELECT p.only_user_id FROM projects p WHERE p.id = i.project_id), '')`
 
 // awaitingOwnerThreadStatuses are the thread statuses in which an assigned crew thread waits
 // on the owner, which makes its open issue read as needing you.
@@ -101,7 +103,7 @@ func scanIssue(row pgx.Row) (protocol.Issue, error) {
 	err := row.Scan(
 		&iss.ID, &iss.WorkspaceID, &projectID, &captainID, &iss.Code, &iss.Number,
 		&iss.Title, &iss.Description, &status, &priority, &parentIssueID, &assignedThreadID,
-		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt, &iss.WorkstreamID,
+		&rawLabels, &iss.GitHubIssueURL, &iss.GitHubIssueNumber, &dueAt, &createdAt, &updatedAt, &iss.WorkstreamID, &iss.ProjectOnlyUserID,
 	)
 	if err != nil {
 		var state interface{ SQLState() string }

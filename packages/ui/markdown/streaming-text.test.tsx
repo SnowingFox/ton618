@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { mountHeadless, useHeadlessReactRoot } from "../lib/headless-react-root";
-import { useSmoothedStreamingText } from "./StreamingMarkdown";
+import { useStreamedText, type StreamedText } from "./use-streamed-text";
 
 /*
  * TON-95: a streaming agent message re-runs this hook's effect on every text delta. It used
@@ -12,6 +12,8 @@ import { useSmoothedStreamingText } from "./StreamingMarkdown";
  */
 
 useHeadlessReactRoot();
+
+const textOf = ({ parts }: Pick<StreamedText, "parts">) => parts.map((part) => part.text).join("");
 
 interface TextState {
   content: string;
@@ -43,7 +45,7 @@ function createTextStore(initial: TextState): TextStore {
 
 function Probe({ store, onText }: { store: TextStore; onText: (t: string) => void }): null {
   const state = React.useSyncExternalStore(store.subscribe, store.get, store.get);
-  onText(useSmoothedStreamingText(state.content, state.streaming));
+  onText(textOf(useStreamedText(state.content, state.streaming)));
   return null;
 }
 
@@ -85,7 +87,7 @@ function burst(store: TextStore, deltas: number) {
   }
 }
 
-describe("useSmoothedStreamingText (TON-95)", () => {
+describe("useStreamedText (TON-95)", () => {
   test("a burst of deltas with reduced motion never loops and shows everything", () => {
     withReducedMotion(true, () => {
       const { store, root, text } = mount({ content: "", streaming: true });
@@ -109,13 +111,25 @@ describe("useSmoothedStreamingText (TON-95)", () => {
     });
   });
 
-  test("finishing the stream shows the whole text on the same render", () => {
+  test("at the end of the stream the rest is laid out at once, in pieces of whole words", () => {
     withReducedMotion(false, () => {
-      const { store, root, text } = mount({ content: "", streaming: true });
+      const store = createTextStore({ content: "", streaming: true });
+      const words = Array.from({ length: 40 }, (_, i) => `word${i}`).join(" ");
+      let last: StreamedText = { parts: [], open: false, label: false, pieces: [] };
+      function Pieces(): null {
+        const state = React.useSyncExternalStore(store.subscribe, store.get, store.get);
+        last = useStreamedText(state.content, state.streaming, { fresh: true });
+        return null;
+      }
+      const root = mountHeadless(<Pieces />);
       try {
-        burst(store, 40);
+        flushSync(() => store.set({ content: `${words} **bo` }));
         flushSync(() => store.set({ streaming: false }));
-        expect(text()).toBe("x".repeat(40));
+        const text = textOf(last);
+        expect(text).toBe(`${words} **bo`);
+        expect(last.open).toBe(false);
+        expect(last.pieces.length).toBeGreaterThan(4);
+        expect(last.pieces.every(({ start }) => start === 0 || text[start] === " " || text[start - 1] === " ")).toBe(true);
       } finally {
         root.unmount();
       }

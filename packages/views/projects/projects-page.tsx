@@ -4,6 +4,7 @@ import {
   Cloud,
   Folder,
   Link2,
+  Lock,
   MessageSquare,
   Pin,
   Plus,
@@ -13,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  projectPlaceProblem,
   useAddProjectLocation,
   useGitHostTokens,
   useProjects,
@@ -43,6 +45,7 @@ import { useNavigation } from "../navigation";
 import { compareProjectsStable } from "../shell/sidebar-grouping";
 import { HeaderIconButton, TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
+import { DEVICE_ONLY_HINT } from "./project-access-model";
 import {
   isCloudProject,
   locationSummary,
@@ -341,6 +344,7 @@ export function ProjectRow({
             <span className="flex min-w-0 items-center gap-1.5">
               <span className="truncate text-label font-medium text-foreground">{project.name}</span>
               {pinned && <Pin className="size-3 shrink-0 text-muted-foreground-3" />}
+              {project.onlyUserId && <Lock aria-label="Only you see this project" className="size-3 shrink-0 text-muted-foreground-3" />}
             </span>
             <span className="truncate text-micro text-muted-foreground-3 sm:hidden">{summary}</span>
           </span>
@@ -494,10 +498,16 @@ function ProjectLocations({
         );
       })}
       <div className="flex flex-wrap items-center gap-1 pt-1">
-        <Button size="xs" variant="ghost" onClick={onAddMachine} className="-ml-2 text-muted-foreground-1">
-          <Plus className="size-3" />
-          Add a machine
-        </Button>
+        {projectPlaceProblem(project, {}) ? (
+          <span className="text-micro text-muted-foreground-3">
+            {project.targetId ? `${DEVICE_ONLY_HINT} until its Git address works` : "Its device was removed"}
+          </span>
+        ) : (
+          <Button size="xs" variant="ghost" onClick={onAddMachine} className="-ml-2 text-muted-foreground-1">
+            <Plus className="size-3" />
+            Add a machine
+          </Button>
+        )}
         <span className="ml-auto flex items-center gap-1">
           <Button size="xs" variant="ghost" onClick={onTogglePin} className="text-muted-foreground-1">
             <Pin className="size-3" />

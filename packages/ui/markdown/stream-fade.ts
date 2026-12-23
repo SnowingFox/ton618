@@ -1,9 +1,11 @@
+import * as React from "react"
+import { MOTION_TEXT_MS } from "../lib/motion"
+import type { StreamPiece } from "./stream-plan"
+
 /**
- * Fade for freshly streamed text (TON-335). While a message streams, the text that arrived in
- * each short window is wrapped in its own `<span class="sd-fade-in">`, so it eases in over
- * 150ms instead of popping. Earlier windows keep their spans (same keys, nothing re-animates)
- * and new windows only ever append, so React mounts just the newest span. Code, inline code and
- * links are left alone. Only the streaming block uses this; finished text renders as before.
+ * The fade of freshly streamed text (TON-389). Every piece of text gets a span with its own full
+ * fade. Pieces become visible faster than one fades, so the end of the text is a soft gradient that
+ * moves forward. Once a piece has faded in, it goes back to plain text.
  */
 
 interface HastPoint {
@@ -19,92 +21,88 @@ interface HastNode {
   position?: { start: HastPoint; end: HastPoint }
 }
 
-const SKIP_TAGS = new Set(["pre", "code", "a", "svg"])
+const PIECE_TAG = "stream-piece-"
+/** Drawn as one: a link chip or inline code needs its plain text, and it always arrives whole. */
+const WHOLE_TAGS = new Set(["a", "code"])
+/** Blocks and code lines fade by themselves (`StreamReveal`). */
+const SKIP_TAGS = new Set(["pre", "img", "svg"])
 
-/** Start offsets of the fade windows, ascending; text before the first one renders plain. */
-export type StreamFadeMarks = readonly number[]
+function textLength(node: HastNode): number {
+  return node.value?.length ?? (node.children ?? []).reduce((sum, child) => sum + textLength(child), 0)
+}
 
-function fadeSpan(value: string): HastNode {
-  return {
+/** Rehype plugin: wraps each piece's text. `offset` is where the parsed text starts in the whole one. */
+export function rehypeStreamFade({ pieces, offset }: { pieces: readonly StreamPiece[]; offset: number }) {
+  const first = pieces[0]?.start ?? Number.POSITIVE_INFINITY
+  const pieceAt = (at: number) => pieces.findLast((piece) => piece.start <= at)
+  // The tag carries the piece, because React keys come from it: a piece keeps its element, and with
+  // it its running fade, when the ones before it turn into plain text.
+  const wrap = (child: HastNode, piece: StreamPiece): HastNode => ({
     type: "element",
-    tagName: "span",
-    properties: { className: ["sd-fade-in"] },
-    children: [{ type: "text", value }],
-  }
-}
+    tagName: `${PIECE_TAG}${piece.start}`,
+    properties: { piece },
+    children: [child],
+  })
 
-/** Splits one text node at the fade windows it crosses. Returns null when nothing changes. */
-function splitText(node: HastNode, marks: StreamFadeMarks): HastNode[] | null {
-  const value = node.value ?? ""
-  const start = node.position?.start.offset
-  const end = node.position?.end.offset
-  const first = marks[0]
-  if (!value || start === undefined || end === undefined || first === undefined) return null
-  if (end <= first) return null
-  // Escapes or entities make the source longer than the text: fade the node as one piece.
-  if (end - start !== value.length) return start >= first ? [fadeSpan(value)] : null
-  const cuts = marks.filter((m) => m > start && m < end)
-  const pieces: HastNode[] = []
-  let from = start
-  for (const cut of [...cuts, end]) {
-    const text = value.slice(from - start, cut - start)
-    if (text) pieces.push(from >= first ? fadeSpan(text) : { type: "text", value: text })
-    from = cut
+  const splitText = (value: string, end: number): HastNode[] | null => {
+    // Counted from the end: an escape or entity makes the source longer, and new text is at the end.
+    const start = end - value.length
+    if (end <= first || !value.trim()) return null
+    const cuts = [start, ...pieces.map((piece) => piece.start).filter((at) => at > start && at < end), end]
+    return cuts.slice(0, -1).map((from, i) => {
+      const node: HastNode = { type: "text", value: value.slice(from - start, cuts[i + 1]! - start) }
+      const piece = pieceAt(from)
+      return piece ? wrap(node, piece) : node
+    })
   }
-  return pieces
-}
 
-function walk(node: HastNode, marks: StreamFadeMarks): void {
-  const children = node.children
-  if (!children) return
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children[i]!
-    if (child.type === "text") {
-      const pieces = splitText(child, marks)
-      if (pieces) {
-        children.splice(i, 1, ...pieces)
-        i += pieces.length - 1
+  const walk = (node: HastNode, from: number): number => {
+    let at = from
+    node.children = node.children?.flatMap((child) => {
+      const start = child.position?.start.offset
+      const end = child.position?.end.offset
+      const childStart = start === undefined ? at : start + offset
+      const childEnd = end === undefined ? childStart + textLength(child) : end + offset
+      at = childEnd
+      if (child.type === "text") return splitText(child.value ?? "", childEnd) ?? [child]
+      if (child.type !== "element" || SKIP_TAGS.has(child.tagName ?? "")) return [child]
+      if (WHOLE_TAGS.has(child.tagName ?? "")) {
+        const piece = childEnd > first ? pieceAt(childStart) : undefined
+        return [piece ? wrap(child, piece) : child]
       }
-    } else if (child.type === "element" && !SKIP_TAGS.has(child.tagName ?? "")) {
-      walk(child, marks)
-    }
+      walk(child, childStart)
+      return [child]
+    })
+    return at
   }
-}
 
-/** Rehype plugin: wraps text from each fade window in a fading span. */
-export function rehypeStreamFade(options: { marks: StreamFadeMarks }) {
   return (tree: HastNode) => {
-    if (options.marks.length > 0) walk(tree, options.marks)
+    if (pieces.length > 0) walk(tree, offset)
   }
-}
-
-/** Shortest window per span: ~4 spans a second at most, so a long paragraph stays light. */
-export const STREAM_FADE_WINDOW_MS = 240
-
-export interface StreamFadeState {
-  block: number
-  marks: number[]
-  lastLen: number
-  openedAt: number
 }
 
 /**
- * Advances the fade windows for the streaming block. A new window opens at the previous length
- * once the current one is at least `STREAM_FADE_WINDOW_MS` old. Idempotent for a repeated render.
+ * The span of one piece. `StreamReveal` changes its class when it is its turn, so the class set here is
+ * only the first one. When the text around it is parsed anew, a fade that already ran goes on.
  */
-export function advanceStreamFade(
-  state: StreamFadeState | null,
-  block: number,
-  length: number,
-  now: number,
-): StreamFadeState {
-  // A block that just mounted fades as a whole (`.sd-block-in`); windows start after it.
-  if (!state || state.block !== block || length < state.lastLen) {
-    return { block, marks: [], lastLen: length, openedAt: now }
-  }
-  if (length === state.lastLen) return state
-  if (state.marks.length === 0 || now - state.openedAt >= STREAM_FADE_WINDOW_MS) {
-    return { block, marks: [...state.marks, state.lastLen], lastLen: length, openedAt: now }
-  }
-  return { ...state, lastLen: length }
+function StreamPieceSpan({ children, piece }: { children?: React.ReactNode; piece: StreamPiece }): React.ReactElement {
+  const [first] = React.useState(() => {
+    if (piece.begun === null) return { className: "sd-fade-wait" }
+    const elapsed = Math.round(performance.now() - piece.begun)
+    return { className: "sd-fade-in", style: elapsed > 24 ? { animationDelay: `${-Math.min(elapsed, MOTION_TEXT_MS)}ms` } : undefined }
+  })
+  const ref = React.useCallback(
+    (el: HTMLSpanElement | null) => {
+      if (!el) return
+      piece.spans.add(el)
+      return () => void piece.spans.delete(el)
+    },
+    [piece]
+  )
+  return React.createElement("span", { ref, ...first }, children)
+}
+
+/** The react-markdown components for the tags `rehypeStreamFade` adds. */
+export function streamPieceComponents(pieces: readonly StreamPiece[]): Record<string, typeof StreamPieceSpan> {
+  return Object.fromEntries(pieces.map((piece) => [`${PIECE_TAG}${piece.start}`, StreamPieceSpan]))
 }
