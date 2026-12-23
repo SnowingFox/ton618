@@ -119,6 +119,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/quotas/probe", s.handleProbeQuotas)
 		api.Get("/usage", s.handleGetUsage)
 		api.Get("/usage/summary", s.handleGetUsageSummary)
+		api.Get("/usage/sandboxes", s.handleGetSandboxUsage)
 
 		// Execution Targets
 		api.Get("/targets", s.handleListTargets)

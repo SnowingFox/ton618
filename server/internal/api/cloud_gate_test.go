@@ -71,7 +71,7 @@ func TestCloudOnlyForNamedPeople(t *testing.T) {
 	}
 	box := "/api/cloud/sandboxes/" + rows[0].ID
 	requests = []request{
-		{"GET", "/api/cloud", nil}, {"GET", "/api/cloud/sandboxes", nil}, {"GET", box, nil}, {"GET", box + "/events", nil}, {"GET", box + "/logs", nil},
+		{"GET", "/api/cloud", nil}, {"GET", "/api/cloud/memory", nil}, {"GET", "/api/cloud/sandboxes", nil}, {"GET", box, nil}, {"GET", box + "/events", nil}, {"GET", box + "/logs", nil},
 		{"POST", box + "/resume", nil}, {"POST", box + "/pause", nil}, {"POST", box + "/kill", map[string]any{"use": 0}}, {"POST", box + "/desktop/start", nil},
 		{"GET", "/api/threads/" + moved.ID + "/sandbox", nil}, {"GET", "/api/threads/" + moved.ID + "/cloud-usage", nil}, {"POST", "/api/threads/" + moved.ID + "/sandbox/wake", nil},
 		{"PATCH", "/api/cloud/default-size", map[string]any{"size": "large"}}, {"PATCH", "/api/threads/" + th.ID, map[string]any{"runOn": "cloud"}},
