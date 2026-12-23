@@ -162,6 +162,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   recentThreadIds: [],
   activeThreadId: null,
   besideThreads: {},
+  forgotten: {},
 
   setActiveThread: (threadId) =>
     set((store) => {
@@ -469,6 +470,11 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       return { threads: { ...store.threads, [threadId]: withoutTurns(prev, removed) } };
     }),
 
+  forgetThread: (threadId) => {
+    useThreadStreamStore.getState().clearThread(threadId);
+    set(({ forgotten }) => ({ forgotten: { ...forgotten, [threadId]: (forgotten[threadId] ?? 0) + 1 } }));
+  },
+
   clearThread: (threadId) =>
     set((store) => {
       if (!(threadId in store.threads)) return store;
@@ -482,3 +488,10 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null, besideThreads: {} }),
 }));
+
+/** Taken before a read: false once the thread was forgotten meanwhile, so the answer is dropped. */
+export function threadReadGuard(threadId: string): () => boolean {
+  const count = () => useThreadStreamStore.getState().forgotten[threadId] ?? 0;
+  const before = count();
+  return () => count() === before;
+}

@@ -46,10 +46,11 @@ func (d *DB) GetThreadMachineID(ctx context.Context, threadID string) (string, e
 // SyncSideThreadSharing gives parent's side threads (TON-163) the parent's sharing: its
 // visibility, and edit access for the parent's creator and editors. Access checks already follow
 // the parent; this keeps the stored columns (realtime audiences, lists) in step after a change.
-func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) error {
+// Returns the side threads' ids, also when one of them could not be updated.
+func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) ([]string, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, COALESCE(created_by_user_id, '') FROM threads WHERE parent_thread_id = $1`, parent.ID)
 	if err != nil {
-		return fmt.Errorf("list side threads: %w", err)
+		return nil, fmt.Errorf("list side threads: %w", err)
 	}
 	type side struct{ id, creator string }
 	var sides []side
@@ -57,13 +58,17 @@ func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) 
 		var sd side
 		if err := rows.Scan(&sd.id, &sd.creator); err != nil {
 			rows.Close()
-			return fmt.Errorf("scan side thread: %w", err)
+			return nil, fmt.Errorf("scan side thread: %w", err)
 		}
 		sides = append(sides, sd)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
+	}
+	ids := make([]string, 0, len(sides))
+	for _, sd := range sides {
+		ids = append(ids, sd.id)
 	}
 	visibility := parent.Visibility
 	if visibility != "private" {
@@ -73,10 +78,10 @@ func (d *DB) SyncSideThreadSharing(ctx context.Context, parent protocol.Thread) 
 		editors := NormalizeEditorUserIDs(append([]string{parent.CreatedByUserID}, parent.EditorUserIDs...), sd.creator)
 		if _, err := d.pool.Exec(ctx, `UPDATE threads SET visibility = $2, editor_user_ids = $3, updated_at = $4 WHERE id = $1`,
 			sd.id, visibility, editors, time.Now().UTC()); err != nil {
-			return fmt.Errorf("sync side thread sharing: %w", err)
+			return ids, fmt.Errorf("sync side thread sharing: %w", err)
 		}
 	}
-	return nil
+	return ids, nil
 }
 
 // SyncSideThreadRuntime keeps parent's side threads on the parent's runtime after the parent

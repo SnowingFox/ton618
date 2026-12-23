@@ -408,7 +408,7 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 		return protocol.Thread{}, err
 	}
 	for _, change := range changes {
-		s.notifyLostThreadAccess(change.Before, change.After)
+		s.notifyLostThreadAccess(change.Before, change.After, change.After.ID)
 		s.broadcastThreadUpdated(change.After)
 		s.recheckCloudWSThread(change.After.ID)
 	}

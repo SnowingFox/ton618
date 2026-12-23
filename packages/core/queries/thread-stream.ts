@@ -24,6 +24,7 @@ import {
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
 import {
+  threadReadGuard,
   useThreadStreamStore,
   type ThreadStreamState,
 } from "../stores/thread-stream-store";
@@ -92,8 +93,6 @@ export function useThreadStream(
   const platform = usePlatform();
   const queryClient = useQueryClient();
   const threadQuery = useThread(threadId);
-  // A refused refetch keeps the old answer in the query: it must not stay on screen (TON-360 H1).
-  const refused = isThreadRefusal(threadQuery.error);
   const stream = useThreadStreamStore((state) =>
     threadId ? state.threads[threadId] : undefined,
   );
@@ -123,7 +122,7 @@ export function useThreadStream(
   }, [threadId]);
 
   useEffect(() => {
-    if (!threadId || !threadQuery.data || refused) return;
+    if (!threadId || !threadQuery.data) return;
     const current = useThreadStreamStore.getState().threads[threadId];
     // Avoid rebuilding the entire thread state on equal-seq background refetches;
     // only re-hydrate on first load, newer seqs, live-status divergence, or over a snapshot.
@@ -131,18 +130,18 @@ export function useThreadStream(
       useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
       scheduleThreadSnapshot(threadId);
     }
-  }, [threadId, threadQuery.data, refused]);
+  }, [threadId, threadQuery.data]);
 
   // The server could not load the thread: never leave disk state standing in for it
   // (the page shows the error), and forget it for good when the thread is gone.
   const loadError = threadQuery.error;
   useEffect(() => {
     if (!threadId || !loadError) return;
-    const gone = isThreadRefusal(loadError);
     const current = useThreadStreamStore.getState().threads[threadId];
-    if (!gone && !current?.hydratedFromSnapshot) return;
+    if (!current?.hydratedFromSnapshot) return;
     useThreadStreamStore.getState().clearThread(threadId);
-    if (gone) discardThreadSnapshot(threadId);
+    const status = (loadError as { status?: unknown }).status;
+    if (status === 403 || status === 404) discardThreadSnapshot(threadId);
   }, [threadId, loadError]);
 
   // The WS resumes from the stream's seq, so it waits until server state replaced a
@@ -150,14 +149,17 @@ export function useThreadStream(
   const snapshotOnly = useThreadStreamStore((state) =>
     threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
   );
-  const readyToStream = Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !refused;
+  const readyToStream =
+    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !isThreadRefusal(threadQuery.error);
+  // A thread that was forgotten and given back starts over on a new socket.
+  const forgotten = useThreadStreamStore((state) => (threadId ? state.forgotten[threadId] : undefined));
 
   useEffect(() => {
     if (!threadId || !readyToStream) return;
 
+    const stillTheirs = threadReadGuard(threadId);
     const initialSeq =
       useThreadStreamStore.getState().threads[threadId]?.lastAppliedSeq ?? 0;
-    const hadState = threadId in useThreadStreamStore.getState().threads;
 
     const client = new ThreadWSClient({
       wsBaseUrl: platform.wsBaseUrl,
@@ -177,14 +179,11 @@ export function useThreadStream(
       ts: string;
       event: Extract<WSServerMessage, { type: "event" }>["event"];
     }>((batch) => {
-      const store = useThreadStreamStore.getState();
-      // Dropped since (access lost, deleted): late events must not bring it back.
-      if (hadState && !(threadId in store.threads)) return;
-      store.applyEventsBatch(threadId, batch);
+      if (stillTheirs()) useThreadStreamStore.getState().applyEventsBatch(threadId, batch);
     });
 
     const unsubStatus = client.onStatusChange((status) => {
-      useThreadStreamStore.getState().setWsStatus(threadId, status);
+      if (stillTheirs()) useThreadStreamStore.getState().setWsStatus(threadId, status);
     });
     const unsubMsg = client.onMessage((msg) => {
       if (msg.type === "event") {
@@ -192,6 +191,10 @@ export function useThreadStream(
         if (FLUSH_NOW_EVENTS.has(msg.event.type)) batcher.flush();
       } else {
         useThreadStreamStore.getState().applyServerMessage(threadId, msg);
+        if (msg.type === "error" && msg.code === "forbidden") {
+          // The server cut this socket off the thread: ask whether it is still theirs to see.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
+        }
         if (msg.type === "hello") {
           // The server says, on every (re)subscribe, which turn is live on the thread right
           // now. Keep the detail's live flag in step with it: a client that missed
@@ -289,15 +292,15 @@ export function useThreadStream(
         clientRef.current = null;
       }
     };
-  }, [platform.wsBaseUrl, platform.getAuthToken, queryClient, readyToStream, threadId]);
+  }, [platform.wsBaseUrl, platform.getAuthToken, queryClient, readyToStream, threadId, forgotten]);
 
   const send = useCallback((message: WSClientMessage): boolean => {
     return clientRef.current?.send(message) ?? false;
   }, []);
 
   return {
-    detail: refused ? undefined : threadQuery.data,
-    stream: refused ? undefined : stream,
+    detail: threadQuery.data,
+    stream,
     wsStatus: stream?.wsStatus ?? "idle",
     isLoading: threadQuery.isLoading,
     isFetching: threadQuery.isFetching,

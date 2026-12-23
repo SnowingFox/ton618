@@ -874,9 +874,12 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "thread not found")
 		return
 	}
+	recruited := updated
 	if protocol.IsWorkstream(captain) {
 		if shared, err := s.db.SetThreadEditors(r.Context(), updated.ID, crewEditorsAfter(updated, captain, nil)); err == nil {
 			updated = shared
+			// The workstream's members replaced the thread's own editors.
+			defer s.followSharingChange(r.Context(), recruited, updated)
 		}
 	}
 	if s.realtimeHub != nil {
