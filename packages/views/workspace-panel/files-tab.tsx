@@ -519,7 +519,7 @@ function WorkspaceTargetFilesList({
 }): React.JSX.Element {
   const [previewPath, setPreviewPath] = React.useState<string | null>(null);
   const previewQuery = useTargetFile(targetId, folder.cwd, previewPath ?? undefined, {
-    enabled: Boolean(previewPath),
+    threadId: folder.threadId, enabled: Boolean(previewPath),
   });
 
   if (!targetId || hasNoFolder(folder)) {

@@ -276,6 +276,7 @@ export function SideThreadView({
               isSubmitting={isSubmitting}
               placeholder={questionRouting.answerAsOther ? questionRouting.placeholder : "Ask anything, @ to mention, / for commands"}
               target={target}
+              fileTargetId={thread?.targetId}
               cwd={composerFolder(folder)}
               harness={thread?.harness ?? parent?.harness ?? "claude-code"}
               {...settings}

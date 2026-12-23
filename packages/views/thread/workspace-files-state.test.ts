@@ -24,6 +24,7 @@ const missingCwd = apiError(
 
 describe("workspace files error classification", () => {
   test("recognizes machine_asleep, node_unavailable and missing-path errors", () => {
+    expect(isMachineAsleepError(apiError(409, "sandbox_not_running", "sandbox stopped"))).toBe(true);
     expect(isMachineAsleepError(asleep409)).toBe(true);
     expect(isMachineAsleepError(nodeOffline)).toBe(false);
     expect(isNodeUnavailableError(nodeOffline)).toBe(true);

@@ -6,6 +6,8 @@ import { readThreadFolder, threadFolderKey } from "./thread-folder-refresh";
 
 /** Where a thread works, and whether that is known yet. */
 export interface ThreadFolder {
+  /** A cloud target can have many sandboxes with the same working directory. */
+  threadId?: string;
   /** The folder. Undefined while it is unknown and when the thread has none. */
   cwd?: string;
   /**
@@ -57,6 +59,7 @@ export function useThreadFolder(
   const answer = inProject ? data : undefined;
   return useMemo(
     () => ({
+      threadId: thread?.id,
       cwd: (answer ? answer.effectiveCwd : byServer ? undefined : stored) || undefined,
       byServer,
       isLoading: byServer && !answer && !error,
@@ -64,7 +67,7 @@ export function useThreadFolder(
       error: byServer && !answer ? error : null,
       retry,
     }),
-    [answer, byServer, stored, error, retry],
+    [thread?.id, answer, byServer, stored, error, retry],
   );
 }
 

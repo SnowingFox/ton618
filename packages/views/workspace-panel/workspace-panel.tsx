@@ -253,6 +253,7 @@ export function WorkspacePanel({
   const folder = useThreadFolder(thread, target, thread?.worktreePath || thread?.cwd, mounted);
   const filesFolder = withStoredFolder(folder, filesCwd ?? cwd ?? (thread?.worktreePath || thread?.cwd));
   const gitQuery = useTargetGit(thread?.targetId, folder.cwd, {
+    threadId,
     enabled: mounted && Boolean(thread?.targetId && folder.cwd),
   });
   const changedCount = gitQuery.data?.files.length ?? 0;

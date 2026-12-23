@@ -83,6 +83,7 @@ export interface ComposerCardProps {
   isSubmitting?: boolean;
   placeholder?: string;
   target?: ExecutionTarget;
+  fileTargetId?: string;
   /** The folder for `@` files and skills. null: it isn't known, so neither is asked for (TON-367). */
   cwd?: string | null;
   harness: HarnessId;
@@ -141,6 +142,7 @@ export function ComposerCard({
   isSubmitting = false,
   placeholder = "Ask anything, / for commands & skills, @ for files…",
   target,
+  fileTargetId,
   cwd,
   harness,
   onHarnessChange,
@@ -207,13 +209,7 @@ export function ComposerCard({
     },
     [onChangeProp, setTyped],
   );
-  const lightboxItem = React.useMemo(
-    () =>
-      lightboxId
-        ? (intake.items.find((item) => item.id === lightboxId) ?? null)
-        : null,
-    [lightboxId, intake.items],
-  );
+  const lightboxItem = lightboxId ? intake.items.find((item) => item.id === lightboxId) ?? null : null;
   const canRemoveAttachments = Boolean(onRemoveAttachment || onAddAttachment);
   const effectiveCwd = cwd === null ? null : cwd || target?.defaultCwd;
 
@@ -335,6 +331,7 @@ export function ComposerCard({
     focusInputAt,
     resolvedThreadId,
     target,
+    fileTargetId,
     effectiveCwd,
     harness,
     models,
@@ -602,6 +599,7 @@ export function ComposerCard({
             Math.max(0, menus.mentionRows.length - 1),
           )}
           loading={menus.mentionLoading}
+          fileNotice={menus.fileNotice}
           onHighlight={menus.setMenuIndex}
           onSelectRow={menus.selectMentionRow}
           onBack={() => menus.setMentionCategory(null)}
