@@ -133,6 +133,30 @@ is `h-4` for inline tags such as `SKILL` / `MCP`).
   title `text-label font-medium`, text `text-caption`, and one `outline size="sm"` Button on the
   right. Turn off the provider's own colours, borders, shadows and hover motion.
 
+## Errors
+
+Two looks, by what the error is about (owner, 2026-12-23):
+
+- **Cloud and sandboxes: the quiet line**, `Notice` from `@ton618/ui`. Couldn't start, a limit, busy,
+  waiting, paused, ended, not saved, no model for Cloud, and repository access before a Cloud start;
+  in the transcript, the panel and the sandbox details. One sentence that says what happened and
+  what to do, a 6px dot and at most one action. `form="block"` stands in for a panel that couldn't
+  load. No card, border, tint or red text. `tone="error"` only when something broke; limits,
+  waiting and paused are `neutral`.
+- **Model calls, gateways, routes and permissions: the error card** (`llm-error-notice.tsx`,
+  `route-error-notice.tsx`, `bypass-permission-notice.tsx`), with the provider's own words in it and
+  Retry below. Fields and pages in Settings keep their own errors.
+
+For the quiet line:
+
+- Do: one event, one line. A turn that never started has no second line about its setup or its
+  paused sandbox.
+- Do: put the request id, the code and a raw message into `details`. They open in place and are
+  copied together.
+- Do: add a new Cloud code to `packages/views/thread/cloud-problem.ts`, the one table of codes and
+  sentences.
+- Don't: build a title from a code, show an id in the sentence, or offer two actions.
+
 ## Progress
 
 Multi-step flows show progress inside the panel header: "Step N of M · Name" on

@@ -40,6 +40,7 @@ import {
   type TurnSegment,
 } from "./transcript-model";
 import { TranscriptStepList } from "./transcript-steps";
+import { isCloudProblem } from "./cloud-problem";
 import { TurnErrorBlock } from "./turn-error-notice";
 import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
 import { buildAggregateSummary } from "./work-aggregate-summary";
@@ -72,6 +73,8 @@ export interface TurnSegmentStreamProps {
   cancelledNote?: string;
   hasTurnLevelFailure: boolean;
   failedFallback?: React.ReactNode;
+  /** Set when Cloud stopped the turn: the one line in place of its Cloud error blocks. */
+  cloudNotice?: React.ReactNode;
   canRetry: boolean;
   turnFooter?: React.ReactNode;
   textSettledLong: boolean;
@@ -125,6 +128,7 @@ export function TurnSegmentStream({
   cancelledNote,
   hasTurnLevelFailure,
   failedFallback,
+  cloudNotice,
   canRetry,
   turnFooter,
   textSettledLong,
@@ -149,6 +153,7 @@ export function TurnSegmentStream({
   onFileClick,
   onOpenDrivePath,
 }: TurnSegmentStreamProps): React.JSX.Element {
+  const lastErrorSegment = segments.filter((seg) => seg.errorBlocks.length > 0).at(-1);
   return (
     <>
       {segments.map((seg, segIdx) => {
@@ -507,7 +512,7 @@ export function TurnSegmentStream({
             })}
 
             {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
-            {seg.errorBlocks.map((block) => (
+            {seg.errorBlocks.filter((block) => !cloudNotice || !isCloudProblem(block.code, true)).map((block) => (
               <Arrival key={block.id}>
               <TurnErrorBlock
                 code={block.code}
@@ -522,6 +527,7 @@ export function TurnSegmentStream({
               />
               </Arrival>
             ))}
+            {cloudNotice && seg === lastErrorSegment && <Arrival>{cloudNotice}</Arrival>}
           </>
         );
 

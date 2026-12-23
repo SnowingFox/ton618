@@ -19,6 +19,8 @@ import {
   TextShimmer,
   cn,
   toast,
+  Notice,
+  NoticeAction,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { formatBytes, formatUntil, shortRequestId } from "../cloud/cloud-model";
@@ -61,9 +63,9 @@ export function CloudSnapshotsList({
   }
   if (query.isError || !data) {
     return (
-      <p className="px-4 py-4 text-caption text-muted-foreground-2">
-        Couldn't load snapshots. {query.error?.message}
-      </p>
+      <Notice className="px-4 py-4" details={query.error ? [{ label: "Message", value: query.error.message }] : []} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
+        The snapshots couldn't load.
+      </Notice>
     );
   }
   if (!data.supported) {
@@ -376,10 +378,7 @@ function SnapshotLogSheet({
           </DialogDescription>
         </div>
         {snap.status === "failed" && snap.error && (
-          <div className="flex items-start gap-2 border-b-[0.5px] border-border-1 px-4 py-2 text-caption">
-            <span aria-hidden className="mt-[6px] size-1.5 shrink-0 rounded-full bg-destructive/60" />
-            <span className="min-w-0 flex-1 text-muted-foreground-1">{snap.error}</span>
-          </div>
+          <Notice className="border-b-[0.5px] border-border-1 px-4 py-2">{snap.error}</Notice>
         )}
         {(snap.buildSteps?.length ?? 0) > 0 && (
           <div data-slot="cloud-snapshot-log-steps" className="flex max-h-[45%] shrink-0 flex-col gap-1 overflow-auto border-b-[0.5px] border-border-1 px-4 py-2.5">

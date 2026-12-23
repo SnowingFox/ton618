@@ -8,7 +8,7 @@ import {
   useUpdateThread,
   type Thread,
 } from "@ton618/core";
-import { Pressable, toast } from "@ton618/ui";
+import { NoticeAction, Pressable, toast, useInNotice } from "@ton618/ui";
 import { runtimeSwitchError } from "../cloud/cloud-model";
 import { useOptionalNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
@@ -26,6 +26,9 @@ export function CheckoutFixAction({
   onClick: () => void;
   pending?: boolean;
 }): React.JSX.Element {
+  if (useInNotice()) {
+    return <NoticeAction data-slot="setup-fix-action" onClick={onClick} disabled={pending}>{label}</NoticeAction>;
+  }
   return (
     <Pressable
       type="button"

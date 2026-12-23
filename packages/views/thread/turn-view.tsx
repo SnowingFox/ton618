@@ -43,7 +43,7 @@ import { TurnRetryLine } from "./machine-turn-status";
 import { TEXT_SETTLED_WORKING_MS, useMainAgentBusy, useQuietFor } from "./main-agent-activity";
 import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
 import { SetupEnvironmentLine } from "./setup-environment-block";
-import type { SetupEnvironmentView } from "./setup-environment-model";
+import { setupSaysSomething, type SetupEnvironmentView } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 import { useThreadRunSettings } from "./thread-run-settings";
 import {
@@ -62,6 +62,7 @@ import {
   InlineHighlightedText,
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
+import { cloudTurnNotice } from "./cloud-turn-notice";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
@@ -427,23 +428,8 @@ export const TurnView = React.memo(function TurnView({
     setupView?.phase === "ready" ? (
       <SetupEnvironmentLine view={setupView} thread={setupThread} />
     ) : null;
-  // A cloud setup that has something to say (no code in the sandbox, a snapshot build started)
-  // shows even when the turn did no tool work (TON-209: the owner's turn hid that /workspace was
-  // empty). Otherwise it folds into the first "Worked for" group as before.
-  const setupSaysSomething =
-    setupView?.phase === "ready" &&
-    Boolean(
-      setupView.noCodeReason ||
-        setupView.snapshotBuild ||
-        setupView.steps.some(
-          (s) =>
-            s.id === "folder_sync" ||
-            s.id === "local_changes" ||
-            s.id === "cloud_changes_applied",
-        ),
-    );
   const setupStandaloneRow =
-    setupReadyRow && setupSaysSomething && firstWorkChunkId === undefined && !isActiveTurn
+    setupReadyRow && setupSaysSomething(setupView) && firstWorkChunkId === undefined && !isActiveTurn
       ? setupReadyRow
       : null;
   // The harness is backing off after a retryable model error (429/5xx): say so instead of a bare "Working".
@@ -548,7 +534,9 @@ export const TurnView = React.memo(function TurnView({
     room && hasRetryingPreStream ? (
       retrying && !reconnecting ? <TurnRetryLine retrying={retrying} /> : <ReconnectingLine />
     ) : null;
-  const failedFallbackNode = hasTurnLevelFailure ? (
+  // What Cloud stopped or never started is one line with the turn's Retry in it (TON-425).
+  const cloudNoticeNode = cloudTurnNotice({ turn, isCloud, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
+  const failedFallbackNode = hasTurnLevelFailure ? cloudNoticeNode ?? (
     <TurnFailedFallback
       turn={turn}
       targetId={targetId}
@@ -564,7 +552,7 @@ export const TurnView = React.memo(function TurnView({
       room={room}
       turnStatus={turn.status}
       isSettled={isSettled}
-      canRetry={canRetry}
+      canRetry={canRetry && !cloudNoticeNode}
       retryingPending={editTurn.isPending}
       onRetry={retryTurn}
       interruptedByServer={interruptedByServer}
@@ -603,6 +591,7 @@ export const TurnView = React.memo(function TurnView({
       cancelledNote={cancelledNote}
       hasTurnLevelFailure={hasTurnLevelFailure}
       failedFallback={failedFallbackNode}
+      cloudNotice={cloudNoticeNode}
       canRetry={canRetry}
       turnFooter={turnFooterNode}
       textSettledLong={textSettledLong}

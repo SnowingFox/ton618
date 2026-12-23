@@ -42,6 +42,8 @@ import {
   cn,
   toast,
   type SideSheetPresentation,
+  Notice,
+  NoticeAction,
 } from "@ton618/ui";
 import { ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
@@ -111,9 +113,9 @@ export function CloudSandboxSheet({
             <SideSheetClose />
           </SideSheetHeader>
           <SideSheetBody>
-            <p className="py-10 text-center text-caption text-muted-foreground-2">
-              {query.error?.message ?? "This sandbox isn't in your Cloud history."}
-            </p>
+            <Notice form="block" className="py-10" details={query.error ? [{ label: "Message", value: query.error.message }] : []} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
+              This sandbox couldn't load, or it isn't yours to see.
+            </Notice>
           </SideSheetBody>
         </>
       ) : (

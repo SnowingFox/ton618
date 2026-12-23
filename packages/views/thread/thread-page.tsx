@@ -21,6 +21,7 @@ import { WorkspacePanel, getWorkspacePanelStore } from "../workspace-panel";
 import { ChatRoomContext } from "../workstreams";
 import { BrowserWorkspaceView } from "./browser-workspace";
 import { isCheckoutPreparing } from "./checkout-status-model";
+import { failedToStart } from "./setup-environment-model";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import {
   WorkspaceFileTabView,
@@ -330,7 +331,8 @@ function ThreadPageContent({
                       // or cached data contradicts the route (held until the detail decides):
                       // a captain's placeholder is already shaped like its chat (TON-345).
                       conversation === "chat-skeleton" ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
-                    ) : error && !d.transcriptStream ? (
+                    ) : error && !detail && !d.transcriptStream?.turnOrder.length ? (
+                      // The socket makes an empty stream even for a thread that failed to load.
                       <ThreadLoadFailed message={error.message} />
                     ) : (
                       <ChatRoomContext.Provider value={d.chatRoom}>
@@ -367,6 +369,7 @@ function ThreadPageContent({
                                 {(d.onCloud || d.idleSandbox) && (
                                   <SandboxIdleLine
                                     sandbox={d.idleSandbox}
+                                    startFailed={failedToStart(d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""])}
                                     retentionSeconds={
                                       d.cloudConfig?.limits.pausedRetentionSeconds
                                     }
