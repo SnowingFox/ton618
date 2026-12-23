@@ -41,6 +41,8 @@ type svcEntry struct {
 	err    error // driver construction error (misconfigured)
 	// diskFree is how much of the provider's disk was free at the last check, in percent (nil = it doesn't say).
 	diskFree *float64
+	// balance is what the provider's account said last.
+	balance Balance
 	// balanceSaid is what the log said last about its balance.
 	balanceSaid string
 }
@@ -84,6 +86,9 @@ func (s *Service) LoadServices(ctx context.Context) error {
 		s.mu.Unlock()
 		if old != nil && old.driver != nil && sameServiceConfig(old.row, r) {
 			e.driver = old.driver
+			s.mu.Lock()
+			e.balance, e.balanceSaid = old.balance, old.balanceSaid
+			s.mu.Unlock()
 		} else if f := s.factories[ProviderID(r.Provider)]; f == nil {
 			e.err = fmt.Errorf("provider %q is not available on this server", r.Provider)
 		} else {

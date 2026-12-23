@@ -20,6 +20,20 @@ type CloudServiceAdmission struct {
 	ServiceID  string
 	Provider   string
 	MaxRunning int // 0 = no cap
+	// MaxMemoryMB is what the provider's account lets run at once (0 = no cap, or not known yet).
+	MaxMemoryMB int
+	// VCPU, MemoryMB, DiskMB are the size of the sandbox there. The row has it from the start, so it counts at once.
+	VCPU, MemoryMB, DiskMB int
+}
+
+// CloudPlace says what is full when a sandbox may not run now. It has room again when another one pauses.
+type CloudPlace struct {
+	Scope     string // protocol.CloudPlacePerson, ...Workspace or ...Service
+	Unit      string // protocol.CloudPlaceMemory (the numbers are MB) or ...Count
+	ServiceID string // of ...Service
+	Used      int
+	Limit     int
+	Need      int
 }
 
 // CloudWakeClaim is how long a server has for a wake before another one may take it over: longer than its
@@ -29,13 +43,12 @@ const CloudWakeClaim = 4 * time.Minute
 // CloudAdmissionOutcome reports the result of an atomic workspace + per-service admission check.
 type CloudAdmissionOutcome struct {
 	Row            CloudSandboxRow
-	Ending         string // there is no room yet: this sandbox of the thread is being deleted, wait for it. No row was made
-	RefusedCode    string // "" when admitted; protocol.CloudErrLimitReached or protocol.CloudErrUnavailable
-	RefusedText    string // of a refused wake
+	Ending         string      // there is no room yet: this sandbox of the thread is being deleted, wait for it. No row was made
+	RefusedCode    string      // "" when admitted; protocol.CloudErrLimitReached or protocol.CloudErrUnavailable
+	RefusedText    string      // of a refused wake
+	Place          *CloudPlace // of a refusal that ends when another sandbox pauses
 	WorkspaceCount int
 	ServiceID      string
-	ServiceCount   int
-	ServiceLimit   int
 }
 
 func lockCloudWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID string) error {
@@ -184,6 +197,9 @@ func (d *DB) AdmitCreateCloudSandbox(
 			return CloudAdmissionOutcome{Ending: ending}, err
 		}
 	}
+	if no != nil && no.place != nil && limits.Waits {
+		return CloudAdmissionOutcome{RefusedCode: no.code, RefusedText: no.message, Place: no.place}, nil
+	}
 	if no != nil {
 		now := nonZeroTime(s.RequestedAt)
 		s.State, s.EndedAt, s.EndReason, s.Error = protocol.CloudSandboxFailed, &now, no.reason, no.message
@@ -205,9 +221,12 @@ func (d *DB) AdmitCreateCloudSandbox(
 			return CloudAdmissionOutcome{}, err
 		}
 		out, err := d.GetCloudSandbox(ctx, s.ID)
-		return CloudAdmissionOutcome{Row: out, RefusedCode: no.code, WorkspaceCount: no.count}, err
+		return CloudAdmissionOutcome{Row: out, RefusedCode: no.code, RefusedText: no.message, Place: no.place, WorkspaceCount: no.count}, err
 	}
 
+	if chosen.MemoryMB > 0 {
+		s.VCPU, s.MemoryMB, s.DiskMB = chosen.VCPU, chosen.MemoryMB, chosen.DiskMB
+	}
 	s.ServiceID = chosen.ServiceID
 	s.Provider = chosen.Provider
 	s.State = protocol.CloudSandboxCreating
@@ -245,7 +264,7 @@ func (d *DB) AdmitCreateCloudSandbox(
 	return CloudAdmissionOutcome{Row: out, ServiceID: chosen.ServiceID}, nil
 }
 
-// AdmitResumeCloudSandbox atomically checks workspace MaxRunning (and pinned service MaxRunning)
+// AdmitResumeCloudSandbox atomically checks the limits of what runs at once (person, workspace and its own service)
 // and transitions a paused/pausing sandbox to 'resuming' under per-workspace + per-service
 // pg_advisory_xact_lock so concurrent resumes cannot bypass MaxRunning (TON-272). While new turns are
 // held, only a turn (evResuming.TurnID) wakes a sandbox: anything else is refused with ErrTurnsHeld.
@@ -253,9 +272,9 @@ func (d *DB) AdmitResumeCloudSandbox(
 	ctx context.Context,
 	id string,
 	expectVersion int64,
-	workspaceID, serviceID string,
+	workspaceID string,
+	svc CloudServiceAdmission,
 	limits CloudLimits,
-	maxServiceRunning int,
 	evResuming CloudEventRow,
 ) (CloudAdmissionOutcome, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -276,13 +295,13 @@ func (d *DB) AdmitResumeCloudSandbox(
 	if err := tx.QueryRow(ctx, `SELECT CASE WHEN kind = 'thread' THEN owner_user_id ELSE '' END FROM cloud_sandboxes WHERE id = $1`, id).Scan(&person); err != nil {
 		return CloudAdmissionOutcome{}, mapNotFound(err)
 	}
-	if limits.PersonRunning > 0 && person != "" {
+	if (limits.PersonRunning > 0 || limits.PersonMemoryMB > 0) && person != "" {
 		if err := lockCloudPersonTx(ctx, tx, person); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
 	}
-	if maxServiceRunning > 0 && serviceID != "" {
-		if err := lockCloudServicesTx(ctx, tx, []CloudServiceAdmission{{ServiceID: serviceID, MaxRunning: maxServiceRunning}}); err != nil {
+	if (svc.MaxRunning > 0 || svc.MaxMemoryMB > 0) && svc.ServiceID != "" {
+		if err := lockCloudServicesTx(ctx, tx, []CloudServiceAdmission{svc}); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
 	}
@@ -290,10 +309,10 @@ func (d *DB) AdmitResumeCloudSandbox(
 	var cur struct {
 		state, ws, request, service string
 		version                     int64
-		seq                         int
+		seq, memory                 int
 	}
-	if err := tx.QueryRow(ctx, `SELECT state, workspace_id, request_id, service_id, state_version, execution_seq
-		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&cur.state, &cur.ws, &cur.request, &cur.service, &cur.version, &cur.seq); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT state, workspace_id, request_id, service_id, state_version, execution_seq, memory_mb
+		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&cur.state, &cur.ws, &cur.request, &cur.service, &cur.version, &cur.seq, &cur.memory); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return CloudAdmissionOutcome{}, ErrNotFound
 		}
@@ -308,46 +327,44 @@ func (d *DB) AdmitResumeCloudSandbox(
 		return CloudAdmissionOutcome{}, ErrCloudStateConflict
 	}
 
-	others := func(where, value string) (n int, err error) {
-		err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes
-			WHERE `+where+` = $1 AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, value, id).Scan(&n)
-		return n, err
+	others := func(where, value string) (n, mb int, err error) {
+		err = tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(memory_mb), 0) FROM cloud_sandboxes
+			WHERE `+where+` = $1 AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, value, id).Scan(&n, &mb)
+		return n, mb, err
 	}
-	refuse := func(out CloudAdmissionOutcome, msg string) (CloudAdmissionOutcome, error) {
+	for _, l := range []struct {
+		scope, where, value string
+		running, memoryMB   int
+	}{
+		{protocol.CloudPlacePerson, "kind = 'thread' AND owner_user_id", person, limits.PersonRunning, limits.PersonMemoryMB},
+		{protocol.CloudPlaceWorkspace, "workspace_id", cur.ws, limits.WorkspaceRunning, 0},
+		{protocol.CloudPlaceService, "service_id", cur.service, svc.MaxRunning, svc.MaxMemoryMB},
+	} {
+		if l.value == "" || (l.running <= 0 && l.memoryMB <= 0) {
+			continue
+		}
+		n, mb, err := others(l.where, l.value)
+		if err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+		full := fullPlace(l.scope, n, l.running, mb, l.memoryMB, cur.memory)
+		if full == nil {
+			continue
+		}
+		full.ServiceID = cur.service
+		out := CloudAdmissionOutcome{RefusedCode: protocol.CloudErrLimitReached, RefusedText: full.Text(), Place: full, WorkspaceCount: n, ServiceID: cur.service}
+		if limits.Waits {
+			return out, nil
+		}
 		if err := insertCloudEvent(ctx, tx, CloudEventRow{SandboxID: id, WorkspaceID: cur.ws, Type: protocol.CloudEventAdmissionRefused, Reason: out.RefusedCode,
-			RequestID: cur.request, ServiceID: cur.service, ExecutionSeq: cur.seq, Data: map[string]any{"error": msg}}); err != nil {
+			RequestID: cur.request, ServiceID: cur.service, ExecutionSeq: cur.seq, Data: map[string]any{"error": out.RefusedText}}); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
-		out.RefusedText = msg
-		var err error
 		out.Row, err = d.GetCloudSandbox(ctx, id)
 		return out, err
-	}
-	if limits.PersonRunning > 0 && person != "" {
-		if n, err := others("kind = 'thread' AND owner_user_id", person); err != nil {
-			return CloudAdmissionOutcome{}, err
-		} else if n >= limits.PersonRunning {
-			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrKeptLimitReached}, personRunningText(limits.PersonRunning))
-		}
-	}
-	if limits.WorkspaceRunning > 0 {
-		if n, err := others("workspace_id", cur.ws); err != nil {
-			return CloudAdmissionOutcome{}, err
-		} else if n >= limits.WorkspaceRunning {
-			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrLimitReached, WorkspaceCount: n},
-				fmt.Sprintf("too many running cloud sandboxes: %d of %d are running", n, limits.WorkspaceRunning))
-		}
-	}
-	if maxServiceRunning > 0 && cur.service != "" {
-		if n, err := others("service_id", cur.service); err != nil {
-			return CloudAdmissionOutcome{}, err
-		} else if n >= maxServiceRunning {
-			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrLimitReached, ServiceID: cur.service, ServiceCount: n, ServiceLimit: maxServiceRunning},
-				fmt.Sprintf("too many running cloud sandboxes on service: %d of %d are running", n, maxServiceRunning))
-		}
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes

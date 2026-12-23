@@ -23,6 +23,14 @@ type CloudUsageRow struct {
 	Micros  int64
 }
 
+// CloudThreadTime is the metered sandbox time of a thread, in seconds and in units of 1 vCPU / 4 GiB: all, from a person's
+// free time, and from the plan's minutes.
+type CloudThreadTime struct {
+	ThreadID, ThreadCode, ThreadTitle             string
+	Seconds                                       int64
+	UnitSeconds, FreeUnitSeconds, PlanUnitSeconds int64
+}
+
 // CloudUsageRows sums metered sandbox seconds and cost in [from, to) by UTC hour.
 func (d *DB) CloudUsageRows(ctx context.Context, workspaceID string, from, to time.Time) ([]CloudUsageRow, error) {
 	rows, err := d.pool.Query(ctx, `
@@ -48,6 +56,38 @@ func (d *DB) CloudUsageRows(ctx context.Context, workspaceID string, from, to ti
 		}
 		r.Hour = time.Date(r.Hour.Year(), r.Hour.Month(), r.Hour.Day(), r.Hour.Hour(), 0, 0, 0, time.UTC)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CloudUsageByThread is the metered sandbox time in [from, to) by thread, the largest first. Threads that viewerUserID
+// can't open, deleted ones and snapshot builds are one entry without a thread.
+func (d *DB) CloudUsageByThread(ctx context.Context, workspaceID, viewerUserID string, from, to time.Time) ([]CloudThreadTime, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT COALESCE(th.id, ''), COALESCE(MAX(th.code), ''), COALESCE(MAX(th.title), ''),
+			COALESCE(SUM((quantity->>'seconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'unitSeconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'freeUnitSeconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'includedUnitSeconds')::bigint), 0)::bigint
+		FROM billing_ledger l
+		LEFT JOIN threads th ON th.id = NULLIF(l.thread_id, '')
+			AND ($2 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $2 OR $2 = ANY(th.editor_user_ids))
+		WHERE l.workspace_id = $1 AND l.created_at >= $3 AND l.created_at < $4
+			AND l.entry_type = 'sandbox_time' AND quantity ? 'seconds'
+		GROUP BY th.id
+		ORDER BY 5 DESC, 1
+	`, workspaceID, viewerUserID, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("cloud usage by thread: %w", err)
+	}
+	defer rows.Close()
+	out := []CloudThreadTime{}
+	for rows.Next() {
+		var u CloudThreadTime
+		if err := rows.Scan(&u.ThreadID, &u.ThreadCode, &u.ThreadTitle, &u.Seconds, &u.UnitSeconds, &u.FreeUnitSeconds, &u.PlanUnitSeconds); err != nil {
+			return nil, fmt.Errorf("scan cloud usage of a thread: %w", err)
+		}
+		out = append(out, u)
 	}
 	return out, rows.Err()
 }

@@ -682,6 +682,21 @@ export interface ThreadCheckoutStatus {
    * `sandbox_request`, `sandbox_start` | `sandbox_resume`, optionally `agent_restart`.
    */
   sandbox?: CheckoutSandboxInfo;
+  /** Set while a cloud turn waits because a limit of what runs at once is reached (TON-424). */
+  place?: CheckoutPlace;
+}
+
+/** What a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's. */
+export interface CheckoutPlace {
+  scope: "person" | "workspace" | "service";
+  /** memory: usedMb, limitMb and needMb (what this thread wants). count: limit, a number of sandboxes. */
+  unit: "memory" | "count";
+  usedMb?: number;
+  limitMb?: number;
+  needMb?: number;
+  limit?: number;
+  /** RFC 3339: the turn gives up then. */
+  until: string;
 }
 
 /**

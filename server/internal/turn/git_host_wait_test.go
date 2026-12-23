@@ -43,7 +43,7 @@ var (
 
 const waitingLine = "Waiting for github.com to answer"
 
-func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error)) *gitWaitEnv {
+func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutate ...func(*sandbox.Config)) *gitWaitEnv {
 	t.Helper()
 	remote := bareRemote(t)
 	t.Cleanup(turn.SetGitWaitForTest(30*time.Millisecond, 30*time.Millisecond, 20*time.Second))
@@ -66,6 +66,9 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error)) *gitW
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
+	for _, fn := range mutate {
+		fn(&cfg)
+	}
 	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Scope: "wait-test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != id {

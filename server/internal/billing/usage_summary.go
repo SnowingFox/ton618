@@ -165,6 +165,8 @@ type UsageSummary struct {
 	// Cloud is sandbox running time, count and cost over the range (TON-203); nil when Cloud
 	// is off on this server.
 	Cloud *protocol.CloudUsage `json:"cloud,omitempty"`
+	// CloudPeriod is the same for the billing period, whatever range was asked for, with what paid for it (TON-426).
+	CloudPeriod *protocol.CloudPeriod `json:"cloudPeriod,omitempty"`
 }
 
 // SummaryQuery selects a usage summary. Zero From defaults to the current period start, zero To
@@ -218,7 +220,13 @@ func (l *Ledger) UsageSummary(ctx context.Context, workspaceID string, q Summary
 		}
 		in.Cloud = &cloudSummary{Rows: rows, Sandboxes: started}
 	}
-	return BuildUsageSummary(in), nil
+	out := BuildUsageSummary(in)
+	if in.Cloud != nil {
+		if out.CloudPeriod, err = l.cloudPeriod(ctx, workspaceID, q.ViewerUserID, acct, plan); err != nil {
+			return UsageSummary{}, err
+		}
+	}
+	return out, nil
 }
 
 // SummaryInput is everything BuildUsageSummary needs (a resolved query plus the rows).

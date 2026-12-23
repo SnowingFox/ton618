@@ -227,8 +227,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
-	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 5)
-	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", 0),
+	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 0)
+	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", 0), MemoryMB: 1024 * integer("TON618_CLOUD_MAX_MEMORY_PERSON_GB", 0),
 		OwnerRunning: integer("TON618_CLOUD_MAX_RUNNING_OWNER", 3), OwnerKept: integer("TON618_CLOUD_MAX_KEPT_OWNER", 5),
 		FreeMinutes: integer("TON618_CLOUD_FREE_MINUTES", 0), FreeMaxRun: dur("TON618_CLOUD_MAX_RUN_FREE", 0, time.Second)}
 	errs = append(errs, c.loadGate(get)...)

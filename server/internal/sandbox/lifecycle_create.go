@@ -107,6 +107,9 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		}
 		switch {
 		case len(failed) > 0:
+			if p := noRoomPlace(failed[len(failed)-1], ""); p != nil && req.Waits {
+				return nil, &GateError{Code: protocol.CloudErrLimitReached, Err: failed[len(failed)-1], Place: p, transient: true}
+			}
 			if !slices.ContainsFunc(failed, func(err error) bool { return !errors.Is(err, ErrNoRoom) }) {
 				return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
 			}
@@ -120,7 +123,12 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		return refuse(protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, protocol.CloudEventCreateFailed, ErrNoService)
 	}
 
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.limitsFor(req.OwnerUserID), serviceAdmissions(usable),
+	if err := s.notItsTurn(req, db.CloudSandboxRow{}); err != nil {
+		return nil, err
+	}
+	limits := s.limitsFor(req.OwnerUserID)
+	limits.Waits = req.Waits
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, s.serviceAdmissions(usable, sizeID),
 		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
 			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
 		db.CloudEventRow{Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
@@ -137,11 +145,18 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 	if outcome.Ending != "" {
 		return nil, endingError{outcome.Ending}
 	}
+	if outcome.Place != nil && req.Waits {
+		return nil, placeErr(outcome.Place, db.CloudSandboxRow{})
+	}
 	row = outcome.Row
 	s.emit(row)
 	if outcome.RefusedCode != "" {
+		if outcome.Place != nil {
+			s.logSandbox(row, "admission refused: %s", outcome.RefusedCode)
+			req.progress(protocol.SandboxStageFailed, row.Error, &row)
+			return nil, placeErr(outcome.Place, row)
+		}
 		aerr := map[string]error{
-			protocol.CloudErrLimitReached:     fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning),
 			protocol.CloudErrKeptLimitReached: fmt.Errorf("%w: %s", ErrKeptLimit, row.Error),
 			protocol.CloudErrFull:             ErrCloudFull,
 		}[outcome.RefusedCode]
@@ -152,6 +167,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		req.progress(protocol.SandboxStageFailed, row.Error, &row)
 		return nil, gateErr(outcome.RefusedCode, row, aerr)
 	}
+	req.placed()
 	req.progress(protocol.SandboxStageRequesting, "Requesting sandbox", &row)
 	req.progress(protocol.SandboxStageStarting, "Starting sandbox", &row)
 
@@ -183,10 +199,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 // whatever the provider made has to be in the row. It never deletes. started is set also with an error, when there is
 // a sandbox and the database could not be told.
 func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry, row db.CloudSandboxRow, snap *db.CloudSnapshotRow, attempt int) (started *Started, err error) {
-	size, ok := s.sizeFor(e, row.Size)
-	if !ok {
-		size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
-	}
+	size := s.sizeAt(e, row.Size)
 	spec := CreateSpec{
 		Key: row.ID + "-1", Template: firstNonEmpty(size.Template, s.serviceTemplate(e)), Hostname: s.sandboxHostname(), Size: size, Timeout: s.cfg.TurnLeaseTTL,
 		Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,

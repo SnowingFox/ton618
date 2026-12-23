@@ -209,6 +209,7 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		return
 	}
 	defer release()
+	defer s.cloud.Using(row.ID, previewOpenFor)()
 
 	if isWS {
 		s.proxySandboxPreviewWS(w, r, preview, *row, upstreamPath)
@@ -237,6 +238,9 @@ func (s *Server) serveAsleepPreview(w http.ResponseWriter, r *http.Request, prev
 	enforcePreviewSecurityHeaders(w.Header(), preview.Visibility == protocol.SandboxPreviewVisibilityLink)
 	writeError(w, http.StatusServiceUnavailable, "preview_asleep", "the machine behind this preview is asleep")
 }
+
+// previewOpenFor is how long after its last request a preview counts as open: then its sandbox makes no room for others.
+const previewOpenFor = 2 * time.Minute
 
 func writePreviewCORSPreflight(w http.ResponseWriter) {
 	enforcePreviewSecurityHeaders(w.Header(), true)
