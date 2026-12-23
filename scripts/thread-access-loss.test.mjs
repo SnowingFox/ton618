@@ -81,7 +81,7 @@ async function open(path) {
     lose: (id) => { lost.add(id); send({ type: "thread.updated", threadId: id }); },
     /** Every text of the thread that is on screen. */
     secrets: () => page.evaluate(() => document.body.innerText.match(/SECRET \w+/g) ?? []),
-    /** The threads with a copy on this browser's disk. */
+    /** The threads with a copy on this browser's disk: its entry in the list, its text, or both. */
     saved: () => page.evaluate(async () => {
       if (!(await indexedDB.databases()).some((d) => d.name === "ton618-thread-snapshots")) return [];
       const db = await new Promise((resolve, reject) => {
@@ -89,13 +89,15 @@ async function open(path) {
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      const metas = await new Promise((resolve, reject) => {
-        const request = db.transaction("meta").objectStore("meta").getAll();
+      const tx = db.transaction(["meta", "payload"]);
+      const keys = await Promise.all(["meta", "payload"].map((store) => new Promise((resolve, reject) => {
+        const request = tx.objectStore(store).getAllKeys();
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
-      });
+      })));
       db.close();
-      return metas.map((m) => m.threadId).sort();
+      // A key is the scope, a NUL and the thread's id.
+      return [...new Set(keys.flat().map((key) => key.split("\u0000").at(-1)))].sort();
     }),
   };
 }
