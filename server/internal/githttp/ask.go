@@ -21,10 +21,12 @@ var (
 )
 
 // Answer is what a host said. Git is set for a 200 that really came from Git, not from a sign-in page.
+// Text is the start of a 403, which some hosts also send when they were asked too often.
 type Answer struct {
 	Status int
 	Header http.Header
 	Git    bool
+	Text   string
 }
 
 // Ask asks for the repository whose info/refs address is url, the way git does, with a login or
@@ -79,27 +81,37 @@ func ask(ctx context.Context, client *http.Client, url, username, secret string)
 		_ = resp.Body.Close()
 	}()
 	a := Answer{Status: resp.StatusCode, Header: resp.Header}
-	if a.Status == http.StatusOK {
+	switch a.Status {
+	case http.StatusOK:
 		a.Git, err = readsAsGit(resp.Header.Get("Content-Type"), resp.Body)
+	case http.StatusForbidden:
+		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4096)) // the 403 counts, however this ends
+		a.Text = string(text)
 	}
 	return a, err
 }
 
-// readsAsGit reads body until it is known whether Git sent it. An error means it was cut before that.
+// readsAsGit reads body until it is known whether Git sent it. An error means that it ended before
+// that: also a clean end in the middle is a cut answer, not a no. An empty body is a no.
 func readsAsGit(contentType string, body io.Reader) (bool, error) {
 	var buf []byte
+	var err error
 	chunk := make([]byte, 1024)
 	for {
 		if v := start(contentType, buf); v != more {
 			return v == yes, nil
 		}
-		n, err := body.Read(chunk)
-		buf = append(buf, chunk[:n]...)
+		if errors.Is(err, io.EOF) && len(buf) == 0 {
+			return false, nil
+		}
 		if errors.Is(err, io.EOF) {
-			return start(contentType, buf) == yes, nil
+			return false, io.ErrUnexpectedEOF
 		}
 		if err != nil {
 			return false, err
 		}
+		var n int
+		n, err = body.Read(chunk)
+		buf = append(buf, chunk[:n]...)
 	}
 }

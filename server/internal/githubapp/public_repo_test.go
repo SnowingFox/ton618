@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,14 +22,16 @@ func TestWhetherARepositoryIsPublicNeedsOnlyTheStart(t *testing.T) {
 		hangs             bool
 		state             githubapp.RepoAccessState // "" = no answer
 	}{
-		"v2":                         {200, "application/x-git-upload-pack-advertisement", "001e# service=git-upload-pack\n0000000eversion 2\n0000", false, githubapp.AccessPublicOnly},
-		"v1, a list that never ends": {200, "application/x-git-upload-pack-advertisement", list, true, githubapp.AccessPublicOnly},
-		"a sign-in page":             {200, "text/html", "<html>Sign in</html>", false, githubapp.AccessNotConnected},
-		"401":                        {401, "text/plain", "", false, githubapp.AccessNotConnected},
-		"404":                        {404, "text/plain", "", false, githubapp.AccessNotConnected},
-		"limited":                    {429, "text/plain", "", false, ""},
-		"broken":                     {502, "text/plain", "", false, ""},
-		"silent":                     {0, "", "", true, ""},
+		"v2":                          {200, "application/x-git-upload-pack-advertisement", "001e# service=git-upload-pack\n0000000eversion 2\n0000", false, githubapp.AccessPublicOnly},
+		"v1, a list that never ends":  {200, "application/x-git-upload-pack-advertisement", list, true, githubapp.AccessPublicOnly},
+		"a sign-in page":              {200, "text/html", "<html>Sign in</html>", false, githubapp.AccessNotConnected},
+		"401":                         {401, "text/plain", "", false, githubapp.AccessNotConnected},
+		"404":                         {404, "text/plain", "", false, githubapp.AccessNotConnected},
+		"limited":                     {429, "text/plain", "", false, ""},
+		"limited, says only its text": {403, "application/json", `{"message":"You have exceeded a secondary rate limit"}`, false, ""},
+		"403":                         {403, "text/plain", "Repository access blocked", false, githubapp.AccessNotConnected},
+		"broken":                      {502, "text/plain", "", false, ""},
+		"silent":                      {0, "", "", true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPersonalFixture(t)
@@ -61,7 +64,7 @@ func TestWhetherARepositoryIsPublicNeedsOnlyTheStart(t *testing.T) {
 			if (err == nil) != (c.state != "") || (c.state != "" && a.State != c.state) {
 				t.Errorf("state %q, %v; want %q", a.State, err, c.state)
 			}
-			if name == "limited" && !githubapp.IsLimited(err) {
+			if strings.HasPrefix(name, "limited") && !githubapp.IsLimited(err) {
 				t.Errorf("a limit is reported as %v", err)
 			}
 		})

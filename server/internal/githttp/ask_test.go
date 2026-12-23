@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -103,10 +104,9 @@ func TestAskReadsTheAnswer(t *testing.T) {
 		}, 200, false},
 		"a sign-in page under Git's type": {gitAnswer("<!DOCTYPE html><html>" + gitV2 + "</html>"), 200, false},
 		"nothing":                         {gitAnswer(""), 200, false},
-		"only the service line":           {gitAnswer(gitService), 200, false},
 		"another protocol version":        {gitAnswer(gitService + "000eversion 9\n0000"), 200, false},
 		"text that names version 2":       {gitAnswer("version 2\n"), 200, false},
-		"a packet that isn't one":         {gitAnswer("0002"), 200, false},
+		"a packet that isn't one":         {gitAnswer("0002\n"), 200, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := askHost(t, 5*time.Second, c.host)
@@ -154,6 +154,10 @@ func TestAskWithoutAnAnswer(t *testing.T) {
 		w.Header().Set("Content-Length", "500")
 		_, _ = io.WriteString(w, "001e# serv")
 	}
+	endsInside := func(w http.ResponseWriter, _ *http.Request) { // a clean end, but not of the answer
+		w.Header().Set("Content-Type", gitRefsType)
+		_, _ = io.WriteString(w, gitService)
+	}
 	silent := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 	lost := func(w http.ResponseWriter, _ *http.Request) { drop(w) }
 	thenAnswers := func(first http.HandlerFunc) http.HandlerFunc {
@@ -177,6 +181,8 @@ func TestAskWithoutAnAnswer(t *testing.T) {
 		"silent, then answered":       {thenAnswers(silent), 5 * time.Second, 2, true},
 		"lost twice":                  {lost, 5 * time.Second, 2, false},
 		"cut inside twice":            {cutInside, 5 * time.Second, 2, false},
+		"ends inside, then answered":  {thenAnswers(endsInside), 5 * time.Second, 2, true},
+		"ends inside twice":           {endsInside, 5 * time.Second, 2, false},
 		"silent twice":                {silent, 5 * time.Second, 2, false},
 		"silent, no room for another": {silent, 150 * time.Millisecond, 1, false},
 	} {
@@ -186,6 +192,16 @@ func TestAskWithoutAnAnswer(t *testing.T) {
 				t.Errorf("git %v, %v, asked %d times (want %d), took %s", got.answer.Git, got.err, got.times, c.times, got.took)
 			}
 		})
+	}
+}
+
+// What arrived counts, even when the connection breaks right behind it.
+func TestAskKeepsAProofBeforeTheCut(t *testing.T) {
+	for start, want := range map[string]bool{gitV2: true, "000ev": false} {
+		got, err := readsAsGit(gitRefsType, iotest.DataErrReader(io.MultiReader(strings.NewReader(start), iotest.ErrReader(io.ErrUnexpectedEOF))))
+		if got != want || (err == nil) != want {
+			t.Errorf("%q: git %v, %v", start, got, err)
+		}
 	}
 }
 
