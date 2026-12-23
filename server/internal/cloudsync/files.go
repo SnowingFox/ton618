@@ -140,6 +140,11 @@ type Summary struct {
 	Over         string   `json:"over,omitempty"`
 	Empty        bool     `json:"empty,omitempty"`
 	ScanCapped   bool     `json:"scanCapped,omitempty"`
+	// What a copy out of a sandbox left out besides Skipped (left_out.go). Older agents don't say it.
+	LeftOut      []string `json:"leftOut,omitempty"`      // the first maxLeftOutNames names
+	LeftOutCount int      `json:"leftOutCount,omitempty"` // all of them
+	Partial      bool     `json:"partial,omitempty"`      // the work itself may be among them, so "no files" doesn't mean that nothing changed
+	names        bool
 }
 
 func (s *Summary) check(l Limits) error {
@@ -408,6 +413,7 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 	if err != nil {
 		return nil, err
 	}
+	listed := paths
 	before := make(map[string]fingerprint, len(base))
 	for _, e := range base {
 		before[e.Path] = e.fingerprint
@@ -427,14 +433,20 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 			return nil, err
 		}
 		// Never pass directories (e.g. nested git repositories listed as "sub/") to the archiver.
-		if strings.HasSuffix(p, "/") || ignored(p) {
+		if ignored(p) {
+			continue
+		}
+		if strings.HasSuffix(p, "/") {
+			s.leaveOut(p, true)
 			continue
 		}
 		if secret(p) {
 			s.Secrets++
+			s.leaveOut(p, false)
 			continue
 		}
 		if !safe(p) {
+			s.leaveOut(p, true)
 			continue
 		}
 		old, exists := before[p]
@@ -453,9 +465,11 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 		case err != nil:
 			// Skip symlinks, sockets, FIFOs, devices cleanly rather than failing or following them.
 			if i, x := r.Lstat(p); x == nil && !i.Mode().IsRegular() {
+				s.leaveOut(p, true)
 				continue
 			}
 			if !exists {
+				s.leaveOut(p, true)
 				continue
 			}
 			return nil, err
@@ -487,5 +501,8 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 		}
 	}
 	slices.Sort(s.Skipped)
+	if err := s.nameUnlisted(ctx, dir, listed); err != nil {
+		return nil, err
+	}
 	return m, s.check(l)
 }

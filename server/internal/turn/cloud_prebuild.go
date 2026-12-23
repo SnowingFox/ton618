@@ -31,7 +31,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if cl.folderMode || cl.gitImported {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		_, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd)
+		_, _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd)
 		if err != nil {
 			log.Printf("cloud: thread %s: capture changes at end of turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
 		}
@@ -125,8 +125,12 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 		cwd = strings.TrimSpace(thread.Cwd)
 	}
 	if cwd != "" {
-		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
-			return sandbox.SavedWork{Doubt: "it was copied to the server, and nothing checks such a copy yet"}, cerr
+		if handled, notCopied, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
+			doubt := "it was copied to the server, and nothing checks such a copy yet"
+			if notCopied != "" {
+				doubt += ". Not copied: " + notCopied
+			}
+			return sandbox.SavedWork{Doubt: doubt}, cerr
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)

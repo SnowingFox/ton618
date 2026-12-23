@@ -73,6 +73,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
   - When a commit the remote doesn't have yet contains one, the branch is not pushed, even if a later commit deletes the file: `wip_failed` names the files. When ton618 can't tell which commits a push would publish, it doesn't push.
   - After such a refusal, or a save that failed for another reason, the sandbox has `stateReason: "not_pushed"` and `error` says why, until a push is complete. A person's End then pauses it and says so, also when files were left out or nothing proves that all is saved. Ending it again deletes it, because they know that now.
   - What an agent or a person pushes is not affected.
+- **A project without Git** is copied to the server instead, and nothing checks that copy yet, so it is *unproven*. The save names what the copy left out ("Not copied: …"): secret files, ignored files except installed packages and caches, links, files over the limit, names that can't be stored, folders that can't be read. Without a changed file the older copy is removed, because the folder is as it was. It stays when the work itself may be among what was left out, so not for ignored and secret files alone.
 - The next sandbox gets everything back through injection.
 
 ## Model routes
