@@ -17,14 +17,14 @@ const EN: Block[] = [
   {
     heading: "In short",
     body: [
-      "The web app at ton618.ai-skills.sh can show one ad under a finished answer. The ads come from Gravity (trygravity.com).",
+      "After an answer finishes, the web app at ton618.ai-skills.sh may show one ad just above the message box. The ads come from Gravity (trygravity.com).",
       "Your message is never sent to Gravity or to an advertiser. For an ad we send one broad topic from a fixed list.",
     ],
   },
   {
     heading: "When an ad can appear",
     body: [
-      "Only under the newest answer to a message you sent, in a thread you created that nobody else can see. Never in captain chats, workstreams, shared threads or side threads.",
+      "An ad can appear only after the latest reply to a message you sent in a thread you created that nobody else can see. Never in captain chats, workstreams, shared threads or side threads.",
       "Real ads are not shown in the EU, the EEA, Switzerland, the UK and the US, or when we can't tell the country. You may see a sample ad there; it is part of the app and sends nothing.",
     ],
   },
@@ -50,7 +50,7 @@ const EN: Block[] = [
   {
     heading: "How to avoid ads",
     body: [
-      "If you don’t click, the advertiser learns nothing about you. To see no ads at all, turn off “Ads under answers” in Settings, General: that also hides the sample ad, holds on all your devices, and our server then no longer looks for a topic in your messages. The desktop app and your own server have no ads.",
+      "If you don’t click, the advertiser learns nothing about you. Turn off “Ads above the message box” in Settings → General to hide all ads, including samples, on all your devices. Our server will then stop looking for a topic in your messages. The desktop app and your own server have no ads.",
     ],
   },
 ]
@@ -59,14 +59,14 @@ const ZH: Block[] = [
   {
     heading: "简单说",
     body: [
-      "ton618.ai-skills.sh 的网页版会在写完的回答下面显示一条广告。广告来自 Gravity（trygravity.com）。",
+      "回答完成后，ton618.ai-skills.sh 的网页版可能会在输入框正上方显示一条广告。广告来自 Gravity（trygravity.com）。",
       "你的消息不会发给 Gravity，也不会发给广告主。为了显示广告，我们只发送固定列表里的一个宽泛主题。",
     ],
   },
   {
     heading: "什么时候会出现",
     body: [
-      "只出现在你自己发的消息的最新回答下面，而且这个对话是你创建的、没有别人能看到。Captain 对话、Workstream、共享的对话和侧边对话里都不会有。",
+      "只有当最新一条回答是对你所发消息的回复，且对话由你创建、只有你能看到时，才可能显示广告。Captain 对话、Workstream、共享的对话和侧边对话里都不会有。",
       "在欧盟、欧洲经济区、瑞士、英国和美国，或者判断不出国家时，不显示真实广告。这些地方可能会看到一条示例广告，它是应用自带的，不发送任何内容。",
     ],
   },
@@ -91,7 +91,7 @@ const ZH: Block[] = [
   },
   {
     heading: "怎么避开广告",
-    body: ["不点击，广告主就不会知道关于你的任何信息。完全不想看到广告，可以在“Settings → General”里关闭“Ads under answers”：示例广告也会一起隐藏，在你的所有设备上都有效，我们的服务器也不再从你的消息里找主题。桌面版和自己部署的服务器没有广告。"],
+    body: ["不点击，广告主就不会知道关于你的任何信息。在“Settings → General”里关闭“Ads above the message box”，就能在所有设备上隐藏广告，包括示例广告。我们的服务器也会停止从你的消息里查找主题。桌面版和自己部署的服务器没有广告。"],
   },
 ]
 

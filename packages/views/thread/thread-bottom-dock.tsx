@@ -17,6 +17,8 @@ import type {
   TurnRecord,
 } from "@ton618/core";
 import { ErrorBoundary, Pressable, cn } from "@ton618/ui";
+import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
+import type { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
 import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { ComposerCard } from "../composer/composer-card";
@@ -101,6 +103,7 @@ export interface ThreadBottomDockProps {
   onEditQueued: (item: QueuedSteer) => void;
   onSendNowQueued: (item: QueuedSteer) => void;
   onRemoveQueued: (item: QueuedSteer) => void;
+  answerAd: ReturnType<typeof useAnswerAdSlot>;
   composerPlaceholder: string | undefined;
   harness: HarnessId;
   onHarnessChange: (h: HarnessId) => void;
@@ -185,6 +188,7 @@ export function ThreadBottomDock({
   onEditQueued,
   onSendNowQueued,
   onRemoveQueued,
+  answerAd,
   composerPlaceholder,
   harness,
   onHarnessChange,
@@ -393,6 +397,11 @@ export function ThreadBottomDock({
             usesOfficialModel={isOfficialSelection(routeId, modelKey)}
             runsOnCloud={onCloud}
           />
+        )}
+
+        {/* The visibility observer belongs to one ad, even when this dock survives a thread switch. */}
+        {answerAd === "sample" ? <AnswerAdSample /> : answerAd && (
+          <AnswerAdCard key={answerAd.view ?? threadId} ad={answerAd} />
         )}
 
         {/* 5. Composer Card (a quiet "View only" line for read-only viewers, TON-116) */}
