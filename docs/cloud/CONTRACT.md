@@ -318,7 +318,7 @@ Sandboxes need only these paths on `TON618_CLOUD_SERVER_URL`, all authenticated 
 | `/ws/nodes` (WebSocket upgrade) | the agent (`ton618-daemon sandbox`), for its whole life; git credentials and every command travel over it | scoped `sandbox` node token, valid only for node `sandbox-<id>` and for the agent process that connects with it first. When a second process comes with a token that is still new, the start fails and the token is revoked |
 | `GET /api/cloud/agent/ton618-daemon?arch=` | bootstrap, only when the template has no agent; may answer `302` to the release download (`github.com`, `objects.githubusercontent.com`) | public (a release binary) |
 | `/api/*` | the `ton` CLI and agents in a turn | bearer turn token (`ton_tt_…`); the turn-token allowlist applies server-side |
-| `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox) | bearer turn token of that route |
+| `/gateway/official/*`, `/gateway/r/{routeId}/*`, `/gateway/v1/*` | the harness's model calls (provider keys never enter a sandbox). A 502, 504, 520 to 527 or 530 of a model address leaves as a 503 without `Retry-After`: a proxy in front of the server would replace it, and the agent would try again only once a minute | bearer turn token of that route |
 
 Outbound from the sandbox, besides the server: the git host of the project's repository (cloning and pushing use the agent's credential helper), and the package registries its setup scripts use.
 

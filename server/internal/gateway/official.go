@@ -185,11 +185,11 @@ func (g *ModelGateway) Mount(r chi.Router) {
 		r.Handle("/gateway/official", http.NotFoundHandler())
 		r.Handle("/gateway/official/*", http.NotFoundHandler())
 	} else {
-		r.Handle("/gateway/official", http.HandlerFunc(g.ServeOfficial))
-		r.Handle("/gateway/official/*", http.HandlerFunc(g.ServeOfficial))
+		r.Handle("/gateway/official", PublicStatus(http.HandlerFunc(g.ServeOfficial)))
+		r.Handle("/gateway/official/*", PublicStatus(http.HandlerFunc(g.ServeOfficial)))
 	}
-	r.Handle("/gateway/r/{routeId}", http.HandlerFunc(g.ServeRoute))
-	r.Handle("/gateway/r/{routeId}/*", http.HandlerFunc(g.ServeRoute))
+	r.Handle("/gateway/r/{routeId}", PublicStatus(http.HandlerFunc(g.ServeRoute)))
+	r.Handle("/gateway/r/{routeId}/*", PublicStatus(http.HandlerFunc(g.ServeRoute)))
 	g.MountInternal(r)
 }
 

@@ -47,8 +47,8 @@ func TestBYOKRouteRefusesPrivateUpstreamInRemoteMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("expected 502 for a loopback BYOK upstream, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for a loopback BYOK upstream, got %d", resp.StatusCode)
 	}
 	if hits.Load() != 0 {
 		t.Fatal("the gateway reached a loopback upstream in remote mode")
