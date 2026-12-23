@@ -22,9 +22,11 @@ import (
 )
 
 // apartDriver is a provider like Agent37: no terminal of its own, and a sandbox user that can't become root. It runs nothing.
+// Like there, a connection is only a reference, and asking for one wakes the sandbox.
 type apartDriver struct {
 	*fake.Driver
 	canBeRoot *atomic.Bool
+	connects  *atomic.Int32
 }
 
 func (d apartDriver) Capabilities() sandbox.Capabilities {
@@ -35,7 +37,12 @@ func (d apartDriver) Capabilities() sandbox.Capabilities {
 func (d apartDriver) Create(ctx context.Context, m sandbox.CallMeta, spec sandbox.CreateSpec) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
 	c, i, r, err := d.Driver.Create(ctx, m, spec)
 	i.SettingsVersion = 1
-	return c, i, r, err
+	return sandbox.Conn{Ref: c.Ref}, i, r, err
+}
+func (d apartDriver) Connect(ctx context.Context, m sandbox.CallMeta, ref string, ttl time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	d.connects.Add(1)
+	c, i, r, err := d.Driver.Connect(ctx, m, ref, ttl)
+	return sandbox.Conn{Ref: c.Ref}, i, r, err
 }
 func (d apartDriver) Exec(context.Context, sandbox.CallMeta, sandbox.Conn, sandbox.ExecSpec) (sandbox.ExecResult, error) {
 	return sandbox.ExecResult{}, nil
@@ -107,6 +114,8 @@ type terminalFixture struct {
 	box    protocol.CloudSandbox
 
 	canBeRoot atomic.Bool
+	connects  atomic.Int32
+	driver    *fake.Driver
 }
 
 func newTerminalFixture(t *testing.T) *terminalFixture {
@@ -119,12 +128,13 @@ func newTerminalFixture(t *testing.T) *terminalFixture {
 	}
 	drv := fake.New(fake.Options{Record: true, MemoryPause: true})
 	t.Cleanup(drv.Close)
+	f.driver = drv
 	svc := sandbox.New(sandbox.Options{Store: f.store, Config: cfg, Scope: "terminal-test", Nodes: f.agents,
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderAgent37: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != sandbox.EnvAgent37ServiceID {
 				return nil, errors.New("another service")
 			}
-			return apartDriver{drv, &f.canBeRoot}, nil
+			return apartDriver{drv, &f.canBeRoot, &f.connects}, nil
 		}}})
 	if err := svc.LoadServices(f.ctx); err != nil {
 		t.Fatal(err)
@@ -266,13 +276,32 @@ func TestNoTerminalWithoutTheMark(t *testing.T) {
 		if _, err := f.srv.cloud.StartPTY(f.ctx, f.row(), sandbox.PTYSpec{}); !errors.Is(err, sandbox.ErrNoTerminalHere) {
 			t.Errorf("%s, past the page: %v", state, err)
 		}
-		if r := f.row(); r.State != state || f.agents.shell(0) != nil {
-			t.Errorf("it is %s, want %s", r.State, state)
+		if r := f.row(); r.State != state || f.agents.shell(0) != nil || f.connects.Load() != 0 {
+			t.Errorf("it is %s, want %s, and it was woken %d times", r.State, state, f.connects.Load())
 		}
 	}
 	refused(protocol.CloudSandboxRunning)
 	f.sleep()
 	refused(protocol.CloudSandboxPaused)
+}
+
+// The provider put it to sleep, and nobody here knows it yet. A page that connects doesn't wake it, with a new shell or for an
+// earlier one.
+func TestTerminalLeavesASleepingProviderAlone(t *testing.T) {
+	f := newTerminalFixture(t)
+	if code, why := f.wake("manual"); code != http.StatusOK {
+		t.Fatalf("%d %s", code, why)
+	}
+	ref := f.row().ProviderRef
+	if _, _, err := f.driver.Pause(f.ctx, sandbox.CallMeta{RequestID: "nap"}, ref); err != nil || f.row().State != protocol.CloudSandboxRunning {
+		t.Fatalf("%v, it is %s", err, f.row().State)
+	}
+	for _, query := range []string{"", "?pid=100", "?pid=999"} {
+		f.open(f.creatorTok, query)
+		if f.connects.Load() != 0 || f.driver.State(ref) != sandbox.ProviderPaused {
+			t.Fatalf("%q woke it: %d calls, it is %s", query, f.connects.Load(), f.driver.State(ref))
+		}
+	}
 }
 
 // Where the sandbox user can become root, the agent's terminal isn't offered, and nobody gets one past the page.

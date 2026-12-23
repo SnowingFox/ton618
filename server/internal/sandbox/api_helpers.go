@@ -82,32 +82,32 @@ func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *
 
 // StartPTY starts a new interactive PTY process inside a running sandbox.
 func (s *Service) StartPTY(ctx context.Context, r db.CloudSandboxRow, spec PTYSpec) (PTYSession, error) {
-	c, e, err := s.ensureConn(ctx, r)
+	pr, t, err := s.ptyOf(r)
 	if err != nil {
 		return nil, err
 	}
-	pr, ok := e.driver.(PTYRunner)
-	if !ok || !e.driver.Capabilities().PTY {
-		if t := s.agentTerminals(e); t != nil {
-			return s.startAgentTerminal(ctx, t, r, spec)
-		}
-		return nil, ErrNoPTY
+	if t != nil {
+		return s.startAgentTerminal(ctx, t, r, spec)
+	}
+	c, _, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
 	}
 	return pr.StartPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, spec)
 }
 
 // ConnectPTY reattaches to an existing PTY process inside a running sandbox by PID or tag.
 func (s *Service) ConnectPTY(ctx context.Context, r db.CloudSandboxRow, pid uint32, tag string) (PTYSession, error) {
-	c, e, err := s.ensureConn(ctx, r)
+	pr, t, err := s.ptyOf(r)
 	if err != nil {
 		return nil, err
 	}
-	pr, ok := e.driver.(PTYRunner)
-	if !ok || !e.driver.Capabilities().PTY {
-		if s.agentTerminals(e) != nil {
-			return s.connectAgentTerminal(r, pid, tag)
-		}
-		return nil, ErrNoPTY
+	if t != nil {
+		return s.connectAgentTerminal(r, pid, tag)
+	}
+	c, _, err := s.ensureConn(ctx, r)
+	if err != nil {
+		return nil, err
 	}
 	return pr.ConnectPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, pid, tag)
 }

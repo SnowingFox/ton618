@@ -67,6 +67,22 @@ func (s *Service) hasTerminal(e *svcEntry) bool {
 	return own && e.driver.Capabilities().PTY || s.agentTerminals(e) != nil
 }
 
+// ptyOf says who runs r's terminal: the provider, or else the agent in it (t). It asks nobody. The agent's needs no
+// connection to the provider, and asking Agent37 for one would wake the sandbox.
+func (s *Service) ptyOf(r db.CloudSandboxRow) (pr PTYRunner, t AgentTerminals, err error) {
+	e := s.entry(r.ServiceID)
+	if e == nil || e.driver == nil {
+		return nil, nil, errors.New(s.serviceProblem(e))
+	}
+	if pr, ok := e.driver.(PTYRunner); ok && e.driver.Capabilities().PTY {
+		return pr, nil, nil
+	}
+	if t = s.agentTerminals(e); t != nil {
+		return nil, t, nil
+	}
+	return nil, nil, ErrNoPTY
+}
+
 type terminals struct {
 	mu   sync.Mutex
 	open map[terminalKey]*sharedTerminal
