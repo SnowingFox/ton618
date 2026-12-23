@@ -123,19 +123,19 @@ export function ComposerMentionChip({
       data-token-kind="mention"
       data-mention-kind={kind}
       className={cn(
-        REFERENCE_STYLE, "[box-decoration-break:clone]",
-        hovered && "decoration-current",
+        "rounded-[4px] [box-decoration-break:clone]",
+        hovered ? "bg-foreground/10" : "bg-secondary",
       )}
     >
       <span className="relative text-transparent">
         {head}
-        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-[var(--text-link)]">
+        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-muted-foreground-1">
           <MentionIcon kind={kind} attachment={attachment} />
         </span>
       </span>
       {hasCode ? (
         <>
-          <span className="text-inherit">{code}</span>
+          <span className="text-muted-foreground-2">{code}</span>
           {label.slice(code.length)}
         </>
       ) : (

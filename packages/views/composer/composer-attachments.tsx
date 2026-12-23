@@ -226,7 +226,7 @@ export interface ComposerAttachmentStripProps {
 
 /**
  * Pending attachments in a composer (shared by main ComposerCard and SideChatTab):
- * - Compact file references with a progress label or a retry action on failure.
+ * - File cards with a type icon, name, size or upload progress, retry and remove actions.
  * - Matching restrained image tiles with instant `blob:` preview, subtle centered circular ring
  *   while uploading (no opaque dark scrim or pill bars), and an inset corner `×` button.
  * Memoized so typing never re-renders cards or thumbnails.
@@ -242,7 +242,7 @@ export const ComposerAttachmentStrip = React.memo(function ComposerAttachmentStr
   const visibleItems = items.filter(
     (item) =>
       item.kind !== "skill" && item.kind !== "clipboard" &&
-      // @mentions live inline in the text (blue tokens), not as attachment cards.
+      // @mentions live inline in the text, not as attachment cards.
       !isMentionAttachmentKind(item.kind),
   );
   if (visibleItems.length === 0) return null;
@@ -401,17 +401,9 @@ function ImageAttachmentTile({
   );
 }
 
-function FileAttachmentCard({
-  item,
-  slotPrefix,
-  onRemove,
-  onRetry,
-}: {
-  item: ComposerAttachmentItem;
-  slotPrefix: string;
-  onRemove?: (id: string) => void;
-  onRetry?: (id: string) => void;
-}): React.JSX.Element {
+function FileAttachmentCard({ item, slotPrefix, onRemove, onRetry }: Pick<
+  ComposerAttachmentStripProps, "onRemove" | "onRetry"
+> & { item: ComposerAttachmentItem; slotPrefix: string }): React.JSX.Element {
   const isProcessing = item.status === "processing";
   const isError = item.status === "error";
   const canRetry = canRetryAttachmentItem(item, onRetry);
@@ -428,11 +420,17 @@ function FileAttachmentCard({
       data-status={item.status}
       title={isError ? item.error || item.name : item.name}
       className={cn(
-        "inline-flex min-h-5 min-w-0 max-w-full items-center gap-1 text-[12.5px]",
-        isError ? "text-destructive" : "text-[var(--text-link)]",
+        "inline-flex h-[56px] min-w-[208px] max-w-[272px] shrink-0 items-center gap-2.5 rounded-lg border-[0.5px] bg-card px-2.5 py-2 shadow-none transition-colors",
+        isError ? "border-destructive/45" : "border-border-2",
       )}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5">
+      {/* Left soft-tinted square tile: thin circular progress ring, file icon, or muted alert */}
+      <span
+        className={cn(
+          "flex size-9 shrink-0 items-center justify-center rounded-md",
+          isError ? "bg-destructive-soft/65" : "bg-muted/65",
+        )}
+      >
         {isProcessing ? (
           <CircularProgressRing
             progress={item.progress}
@@ -449,17 +447,18 @@ function FileAttachmentCard({
         )}
       </span>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-1">
+      {/* Middle two tight lines: middle-truncated filename + status/size/error */}
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
         <span
           data-slot={`${slotPrefix}-file-name`}
           title={item.name}
-          className="truncate underline decoration-current/40 underline-offset-[3px]"
+          className="block truncate text-[13px] font-medium leading-[17px] text-foreground"
         >
           {displayName}
         </span>
         <div
           data-slot={`${slotPrefix}-file-status`}
-          className={cn("flex min-w-0 items-center gap-1.5 text-micro tabular-nums text-muted-foreground", !isProcessing && !isError && "sr-only")}
+          className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[15px] tabular-nums text-muted-foreground"
         >
           {isProcessing ? (
             <span className="truncate">
@@ -495,7 +494,7 @@ function FileAttachmentCard({
           onClick={() => onRemove(item.id)}
           aria-label={`Remove ${item.name}`}
           data-slot={`${slotPrefix}-attachment-remove`}
-          className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+          className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <X className="size-3.5" strokeWidth={1.75} />
         </Pressable>
