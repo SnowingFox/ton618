@@ -204,7 +204,7 @@ func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, g
 // RPCs; if the live watcher already stopped (e.g. browser closed right after sending "terminate")
 // or on detached grace expiry, it probes via ConnectPTY before escalating to SIGKILL.
 func terminatePTYProcess(ctx context.Context, cloud *sandbox.Service, row db.CloudSandboxRow, sess sandbox.PTYSession, pid uint32, exited <-chan struct{}, watchDone <-chan struct{}) {
-	escGrace := shellKillEscalationGrace
+	escGrace := time.Duration(shellKillEscalationGraceNS.Load())
 	if escGrace <= 0 {
 		escGrace = defaultShellKillEscalationGrace
 	}
@@ -661,7 +661,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		// Transient WS disconnect (docked/fullscreen switch, reload, network blip): wait for
 		// grace window so an immediate reconnect doesn't split the session into multiple rows,
 		// and terminate the abandoned PTY if nobody reattaches before grace expires.
-		s.shellSessions.detach(row.ID, pid, sessionGen, shellDetachGrace, func(rec *shellSessionRecord) {
+		s.shellSessions.detach(row.ID, pid, sessionGen, time.Duration(shellDetachGraceNS.Load()), func(rec *shellSessionRecord) {
 			s.recordShellClosed(rec, nil, "disconnected")
 		})
 	}()

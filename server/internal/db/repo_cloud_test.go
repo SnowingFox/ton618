@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -304,5 +305,57 @@ func TestCloudSnapshotsGitKeyed(t *testing.T) {
 	}
 	if len(refs) != 2 {
 		t.Fatalf("expired refs to delete: %v", refs)
+	}
+}
+
+// Nothing is saved between the check of a save and its write, and a refused save writes nothing (TON-444).
+func TestSaveCloudServiceChecksAndWritesInOneStep(t *testing.T) {
+	ctx, store := context.Background(), openTestDB(t)
+	suffix := uuid.NewString()[:8]
+	row := func(name string) db.CloudServiceRow {
+		return db.CloudServiceRow{ID: "svc_" + name + suffix, Name: name + suffix, Provider: "fake", Enabled: true, Source: "admin"}
+	}
+	first, second := row("first"), row("second")
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = ANY($1)`, []string{first.ID, second.ID})
+	})
+	has := func(all []db.CloudServiceRow, id string) bool {
+		return slices.ContainsFunc(all, func(r db.CloudServiceRow) bool { return r.ID == id })
+	}
+	done := make(chan error, 1)
+	if _, err := store.SaveCloudService(ctx, first, false, func(all []db.CloudServiceRow) error {
+		if has(all, first.ID) || has(all, second.ID) {
+			t.Errorf("the check sees a service that isn't there yet")
+		}
+		go func() {
+			_, err := store.SaveCloudService(ctx, second, false, func(all []db.CloudServiceRow) error {
+				if !has(all, first.ID) {
+					return errors.New("the second save doesn't see the first one")
+				}
+				return nil
+			})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("the second save ended during the first one: %v", err)
+			done <- err
+		case <-time.After(300 * time.Millisecond):
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	no := errors.New("no")
+	changed := first
+	changed.Name = "changed" + suffix
+	if _, err := store.SaveCloudService(ctx, changed, false, func([]db.CloudServiceRow) error { return no }); !errors.Is(err, no) {
+		t.Errorf("a refused save: %v", err)
+	}
+	if got, err := store.GetCloudService(ctx, first.ID); err != nil || got.Name != first.Name {
+		t.Errorf("a refused save wrote %q, %v", got.Name, err)
 	}
 }
