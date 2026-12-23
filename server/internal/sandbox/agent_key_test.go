@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/agentkey"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
@@ -28,6 +29,14 @@ type keyDriver struct {
 	mu     sync.Mutex
 	specs  []sandbox.ExecSpec
 	upload []string
+	fail   func(what string) error // "probe", "upload", "prepare"
+}
+
+func (d *keyDriver) failed(what string) error {
+	if d.fail == nil {
+		return nil
+	}
+	return d.fail(what)
 }
 
 func (d *keyDriver) Capabilities() sandbox.Capabilities {
@@ -38,6 +47,9 @@ func (d *keyDriver) Capabilities() sandbox.Capabilities {
 func (d *keyDriver) WriteFile(_ context.Context, _ sandbox.CallMeta, _ sandbox.Conn, path string, data []byte, user string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if err := d.failed("upload"); err != nil {
+		return err
+	}
 	d.upload = append(d.upload, path+" "+user+" "+string(data))
 	return nil
 }
@@ -51,7 +63,9 @@ func (d *keyDriver) Exec(_ context.Context, _ sandbox.CallMeta, _ sandbox.Conn, 
 	case strings.Contains(all, agentkey.Command):
 		return d.key, nil
 	case strings.Contains(all, "sha256sum < "):
-		return sandbox.ExecResult{Stdout: "x86_64\n" + d.agent + "\n"}, nil
+		return sandbox.ExecResult{Stdout: "x86_64\n" + d.agent + "\n"}, d.failed("probe")
+	case strings.Contains(all, "credential.helper"):
+		return sandbox.ExecResult{}, d.failed("prepare")
 	}
 	return sandbox.ExecResult{}, nil
 }
@@ -223,4 +237,68 @@ func TestOldAgentIsExchangedAtAWake(t *testing.T) {
 	turn(3, "one more build")
 	sleep()
 	turn(3, "the agent stayed what it was: it is not tried again")
+}
+
+// An exchange that did not get through is tried again at the next wake, and only until it did.
+func TestExchangeIsTriedAgain(t *testing.T) {
+	for _, what := range []string{"read", "probe", "upload", "prepare"} {
+		t.Run(what, func(t *testing.T) {
+			e := newEnv(t, func(c *sandbox.Config) { longLived(c) }, "one")
+			up, wants, broken := &versionNodes{is: map[string]string{}}, "v1", ""
+			var d *keyDriver
+			for _, f := range e.drivers {
+				d = &keyDriver{Driver: f, nodes: &up.nodes, apart: true, agent: "0123", key: sandbox.ExecResult{ExitCode: 2}}
+			}
+			d.fail = func(w string) error {
+				if w == broken {
+					return errors.New("not now")
+				}
+				return nil
+			}
+			svc := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Scope: e.svc.Scope(), Tokens: &acceptedTokens{}, Nodes: up, ServerWSURL: "ws://test/ws/nodes",
+				AgentBinary: func(string) ([]byte, error) { return []byte(wants), d.fail("read") }, AgentPinned: true, AgentVersion: func() string { return wants },
+				Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
+					if e.drivers[r.ID] == nil {
+						return nil, errors.New("another test")
+					}
+					return d, nil
+				}}})
+			if err := svc.LoadServices(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			var id string
+			wake := func() (uploads int, err error) {
+				if r, err := e.store.GetCloudSandbox(t.Context(), id); err == nil && r.State == protocol.CloudSandboxRunning { // a failed wake pauses it itself
+					if _, err := svc.Pause(t.Context(), id, sandbox.Actor{Kind: "user"}, "user"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := len(d.upload)
+				st, err := svc.Ensure(t.Context(), sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID})
+				if err == nil {
+					id = st.Row.ID
+				}
+				return len(d.upload) - before, err
+			}
+			if _, err := wake(); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Use(t.Context(), id); err != nil { // an unused one is deleted when its wake fails
+				t.Fatal(err)
+			}
+			up.is[sandbox.NodeIDFor(id)] = "v1"
+			wants, broken = "v2", what
+			_, err := wake()
+			if (err != nil) != (what == "prepare") {
+				t.Fatalf("the wake that went wrong: %v", err)
+			}
+			broken = ""
+			if n, err := wake(); err != nil || n != 1 {
+				t.Errorf("the next wake: %d uploads, %v; want one", n, err)
+			}
+			if n, err := wake(); err != nil || n != 0 {
+				t.Errorf("the wake after that: %d uploads, %v; want none", n, err)
+			}
+		})
+	}
 }

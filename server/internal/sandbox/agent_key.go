@@ -71,7 +71,8 @@ func (s *Service) makeAgentKey(ctx context.Context, st *Started, e *svcEntry) (k
 }
 
 // outdatedAgent reports whether a sandbox that was just woken runs another build of the agent than this server has for it.
-// Only at a wake, when nobody works there yet, and once per version: a template can bring an agent of its own, which stays.
+// Only at a wake, when nobody works there yet, and until one start has settled the file for this version: a template can
+// bring an agent of its own, which stays. What failed is tried again at the next wake.
 func (s *Service) outdatedAgent(st *Started) bool {
 	v, ok := s.nodes.(AgentVersions)
 	e := s.entry(st.Row.ServiceID)
@@ -79,6 +80,6 @@ func (s *Service) outdatedAgent(st *Started) bool {
 		return false
 	}
 	has, wants := v.AgentVersion(st.NodeID), s.agentVersion()
-	tried, _ := s.exchanged.Load(st.Row.ID)
-	return has != "" && wants != "" && has != wants && tried != wants
+	settled, _ := s.exchanged.Load(st.Row.ID)
+	return has != "" && wants != "" && has != wants && settled != wants
 }

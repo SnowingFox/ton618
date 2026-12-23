@@ -311,6 +311,25 @@ func TestWriteFile(t *testing.T) {
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) || len(left) != 1 {
 		t.Errorf("%d bytes, %d files", len(got), len(left))
 	}
+	// Every step of both, and the removal of what was left, ran with root's own settings.
+	steps := s.Calls("POST", "/exec")
+	for i, call := range steps {
+		if cmd, _ := call.Body["command"].(string); call.Body["user"] != "root" || !strings.HasPrefix(cmd, rootEnv) {
+			t.Errorf("step %d of %d: user %v, %.80q", i+1, len(steps), call.Body["user"], cmd)
+		}
+	}
+	if last, _ := steps[len(steps)-1].Body["command"].(string); !strings.Contains(last, "rm -f ") {
+		t.Errorf("the last step doesn't clean up: %.80q", last)
+	}
+	s.Fail = nil
+	if err := d.WriteFile(ctx, meta, c, path, data, "user"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range s.Calls("POST", "/exec")[len(steps):] {
+		if cmd, _ := call.Body["command"].(string); call.Body["user"] != nil || strings.Contains(cmd, "HOME=/root") {
+			t.Errorf("a file of the sandbox user: user %v, %.80q", call.Body["user"], cmd)
+		}
+	}
 }
 
 // No room and no balance look the same to a person. The log gets Agent37's word for it, and nothing holds the key.

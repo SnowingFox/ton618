@@ -112,9 +112,6 @@ func (s *Service) replaceAgent(ctx context.Context, req StartRequest, st *Starte
 	if s.nodes.Connected(st.NodeID) && !s.mayHaveTwoAgents(ctx, st) && !s.outdatedAgent(st) {
 		return s.markAgent(ctx, st, false) // it came back, or another server has just started one
 	}
-	if s.agentVersion != nil {
-		s.exchanged.Store(st.Row.ID, s.agentVersion())
-	}
 	return s.startAgent(ctx, req, st, st.Resumed || st.Reused)
 }
 
@@ -184,6 +181,9 @@ func (s *Service) startAgent(ctx context.Context, req StartRequest, st *Started,
 	case why != nil:
 		s.refuseAgent(ctx, st)
 		return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, why)
+	}
+	if st.agentFile != "" {
+		s.exchanged.Store(st.Row.ID, st.agentFile)
 	}
 	return s.markAgent(ctx, st, true)
 }

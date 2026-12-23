@@ -24,6 +24,7 @@ type execRequest struct {
 	User       string `json:"user,omitempty"`
 	Background bool   `json:"background,omitempty"`
 	Name       string `json:"name,omitempty"` // the same name again doesn't run it twice
+	userEnv    bool   // root keeps the sandbox user's environment (ExecSpec.UserEnv)
 }
 
 type execReply struct {
@@ -33,8 +34,12 @@ type execReply struct {
 	PID      int    `json:"pid"`
 }
 
+// run sends every command there is, so root always has rootEnv, unless the caller says otherwise.
 func (d *Driver) run(ctx context.Context, meta sandbox.CallMeta, op, ref string, r execRequest) (execReply, sandbox.CallResult, error) {
 	r.Name = sandbox.NewRequestID()
+	if r.User == "root" && !r.userEnv {
+		r.Command = rootEnv + r.Command
+	}
 	var out execReply
 	res, _, err := d.send(ctx, meta, call{op: op, method: http.MethodPost, url: d.exec + "/instances/" + url.PathEscape(ref) + "/exec", body: r, out: &out, onInstance: true}, 20*d.retryGap)
 	if err == nil {
@@ -62,14 +67,11 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 		ctx, cancel = context.WithTimeout(ctx, spec.Timeout+10*time.Second)
 		defer cancel()
 	}
-	user, script := "", ""
+	user := ""
 	if spec.User == "root" {
-		user, script = "root", rootEnv
-		if spec.UserEnv {
-			script = ""
-		}
+		user = "root"
 	}
-	script += exports(spec.Env)
+	script := exports(spec.Env)
 	if spec.Cwd != "" {
 		script += "cd " + quote(spec.Cwd) + " || exit 1\n"
 	}
@@ -90,7 +92,7 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	default:
 		script += "exec " + cmd
 	}
-	out, _, err := d.run(ctx, meta, "exec", c.Ref, execRequest{Command: script, User: user, Background: spec.Background})
+	out, _, err := d.run(ctx, meta, "exec", c.Ref, execRequest{Command: script, User: user, Background: spec.Background, userEnv: spec.UserEnv})
 	if err != nil {
 		return sandbox.ExecResult{}, err
 	}

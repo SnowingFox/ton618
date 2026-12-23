@@ -203,14 +203,24 @@ const agentFile = "/opt/ton618/bin/ton618-daemon"
 
 // uploadAgent puts this server's build into a sandbox that has no agent (faster than the download, and without the
 // sandbox's own network), or another one than it has to run (Options.AgentPinned). A running agent keeps its file.
+// st.agentFile is set when the file is what it has to be: this build, or one of the template.
 func (s *Service) uploadAgent(ctx context.Context, st *Started, e *svcEntry, meta CallMeta) {
+	st.agentFile = ""
+	version := ""
+	if s.agentVersion != nil {
+		version = s.agentVersion() // before the build is read: a build that is newer than this is only tried once more
+	}
 	fw, ok := e.driver.(FileWriter)
 	if !ok || s.agentBinary == nil {
 		return
 	}
 	probe, err := e.driver.Exec(ctx, meta, st.Conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", agentFileScript}, User: "root", Cwd: "/", Timeout: 30 * time.Second})
 	is := strings.Fields(probe.Stdout)
-	if err != nil || probe.ExitCode != 0 || len(is) != 2 || is[1] == "template" || (is[1] != "none" && !s.agentPinned) {
+	if err != nil || probe.ExitCode != 0 || len(is) != 2 || (is[1] != "none" && is[1] != "template" && !s.agentPinned) {
+		return
+	}
+	if is[1] == "template" {
+		st.agentFile = version
 		return
 	}
 	arch := "amd64"
@@ -218,12 +228,16 @@ func (s *Service) uploadAgent(ctx context.Context, st *Started, e *svcEntry, met
 		arch = "arm64"
 	}
 	bin, err := s.agentBinary(arch)
-	if err != nil || len(bin) == 0 || is[1] == fmt.Sprintf("%x", sha256.Sum256(bin)) {
+	if err != nil || len(bin) == 0 {
 		return
 	}
-	if err := fw.WriteFile(ctx, meta, st.Conn, agentFile, bin, "root"); err != nil {
-		s.logSandbox(st.Row, "upload agent: %v (it runs the one that is there, or downloads it)", err)
+	if is[1] != fmt.Sprintf("%x", sha256.Sum256(bin)) {
+		if err := fw.WriteFile(ctx, meta, st.Conn, agentFile, bin, "root"); err != nil {
+			s.logSandbox(st.Row, "upload agent: %v (it runs the one that is there, or downloads it)", err)
+			return
+		}
 	}
+	st.agentFile = version
 }
 
 // agentURL is where sandboxes download the agent from ("{arch}" placeholder).

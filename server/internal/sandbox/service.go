@@ -203,7 +203,7 @@ type Service struct {
 	agentBinary      func(arch string) ([]byte, error)
 	agentPinned      bool
 	agentVersion     func() string
-	exchanged        sync.Map // sandbox id → the agent version it was given, see outdatedAgent
+	exchanged        sync.Map // sandbox id → the version its agent is settled for, see outdatedAgent
 	gate             gateFile
 
 	mu             sync.Mutex
