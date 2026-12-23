@@ -115,10 +115,12 @@ describe("classifyDesktopError", () => {
       title: "Desktop is not available on this provider",
       canRetry: false,
     });
-    expect(classifyDesktopError({ status: 403, code: "read_only" })).toMatchObject({
-      title: "View-only access",
+    expect(classifyDesktopError({ status: 403, code: "read_only" })).toEqual({
+      title: "Only people who can edit this thread can use its desktop",
       canRetry: false,
+      refused: true,
     });
+    expect(classifyDesktopError({ status: 403, code: "cloud_wake_failed" }).refused).toBeUndefined();
     expect(classifyDesktopError({ status: 402, code: "out_of_credits" }).canRetry).toBe(false);
     expect(classifyDesktopError({ status: 409, code: "sandbox_not_running" })).toMatchObject({
       title: "Machine isn't running",

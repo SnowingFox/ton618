@@ -51,6 +51,8 @@ export interface DesktopErrorView {
   title: string;
   detail?: string;
   canRetry: boolean;
+  /** Nothing broke: they may not use it. */
+  refused?: boolean;
 }
 
 /** Map server/network failures to calm, restrained copy without raw stack traces or "sandbox" jargon. */
@@ -66,6 +68,9 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
       detail: raw || "This cloud machine doesn't support remote desktop.",
       canRetry: false,
     };
+  }
+  if (code === "read_only") {
+    return { title: "Only people who can edit this thread can use its desktop", canRetry: false, refused: true };
   }
   if (status === 403 || code === "forbidden") {
     return {

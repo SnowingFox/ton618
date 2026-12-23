@@ -3,6 +3,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { CoreProvider, createDefaultQueryClient } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
+import { DesktopTab } from "../desktop-tab";
 import { ShellTab } from "../shell-tab";
 
 const queryClient = createDefaultQueryClient();
@@ -13,7 +14,7 @@ createRoot(document.getElementById("root")!).render(
   <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
     <TooltipProvider>
       <div className="flex h-dvh flex-col">
-        <ShellTab tabId="shell:sbx_1" threadId="t-1" sandboxId="sbx_1" instance={1} active readOnly={location.search === "?reader"} onSandboxResolved={() => undefined} />
+        {location.search === "?desktop-reader" ? <DesktopTab threadId="t-1" sandboxId="sbx_1" canEdit={false} /> : <ShellTab tabId="shell:sbx_1" threadId="t-1" sandboxId="sbx_1" instance={1} active readOnly={location.search === "?reader"} onSandboxResolved={() => undefined} />}
       </div>
     </TooltipProvider>
   </CoreProvider>,

@@ -294,7 +294,7 @@ export function DesktopTab({
       teardownRFB();
       setErrorView(null);
       if (!canEdit) {
-        setErrorView(classifyDesktopError({ status: 403 })); // the tab was open when the right to edit ended
+        setErrorView(classifyDesktopError({ code: "read_only" })); // the tab was open when the right to edit ended
         setPhase("error");
         return;
       }
@@ -608,7 +608,7 @@ export function DesktopTab({
               <Notice
                 form="block"
                 live
-                tone={failed ? "error" : "neutral"}
+                tone={failed && !errorView?.refused ? "error" : "neutral"}
                 details={failed && errorView?.detail ? [{ label: "Message", value: errorView.detail }] : []}
                 action={canRetryAction ? <NoticeAction onClick={handleReconnect}>{!failed && machineStopped ? "Wake machine" : "Reconnect"}</NoticeAction> : undefined}
               >
