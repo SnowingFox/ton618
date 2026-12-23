@@ -120,7 +120,8 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 		"no try had a result":           {"save_outcome = '', save_tries = 3, save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
 		"refused, never warned":         {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days'", false},
 		"refused, warned two days ago":  {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '2 days'", false},
-		"refused, warned four days ago": {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", true},
+		"refused, warned four days ago": {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false}, // no save looked since
+		"refused again after that":      {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', save_until = NOW() - INTERVAL '1 hour', warned_at = NOW() - INTERVAL '4 days'", true},
 		"nobody can tell, warned":       {"save_outcome = 'unproven', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
 		"refused, but used since":       {"save_outcome = 'refused', last_used_at = NOW() - INTERVAL '4 days', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false},
 		"a turn still runs":             {"save_outcome = 'saved', busy_holder = 'trn'", false},
