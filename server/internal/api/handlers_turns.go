@@ -604,6 +604,8 @@ func writeSendTurnError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "plan_needs_idle", err.Error())
 	case errors.Is(err, turn.ErrTurnAlreadyActive):
 		writeTurnBusy(w, err)
+	case db.Away(err):
+		writeError(w, http.StatusServiceUnavailable, errCodeDatabaseAway, databaseAwayMessage)
 	default:
 		writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
 	}

@@ -26,6 +26,7 @@ type turnEnd struct {
 	cut              bool            // this server ended it because it stops
 	agentStopped     bool            // cut, and its agent has ended
 	goOn             db.GoOn         // cut, and its thread goes on by itself
+	events           *Normalizer
 }
 
 const turnEndTries = 3
@@ -103,6 +104,9 @@ func (c *Coordinator) retryTurnEnds(ctx context.Context) {
 	c.retryEndsMu.Lock()
 	defer c.retryEndsMu.Unlock()
 	for _, e := range c.unwrittenEnds() {
+		if !e.events.storeHeld(ctx) {
+			continue // the next turn starts after the end is stored, so what belongs before it comes first
+		}
 		update, err := c.storeTurnEnd(ctx, &e)
 		c.mu.Lock()
 		if c.unwritten[e.turnID] = e; err == nil {

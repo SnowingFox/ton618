@@ -48,6 +48,9 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				status, code, msg := http.StatusUnauthorized, auth.UnauthorizedCode(err), err.Error()
 				if !errors.Is(err, auth.ErrUnauthorized) {
 					status, code, msg = http.StatusServiceUnavailable, "auth_unavailable", "could not verify the token"
+					if s.databaseAway(w, r) {
+						return
+					}
 				}
 				s.auditDenied(r, p, msg)
 				writeError(w, status, code, msg)

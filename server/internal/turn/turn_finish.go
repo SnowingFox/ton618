@@ -43,6 +43,7 @@ func (c *Coordinator) finishTurn(
 		runBeforeRelease()
 		m.res.release(finalStatus, finalErr)
 		m.cancelCtx()
+		m.normalizer.waitHeld() // nothing newer gets into the thread before the turn's last event
 		// WaitAllIdle and Shutdown wait for m.done, so they never stop a server before this turn's crew
 		// update is on its way.
 		c.mu.Lock()
@@ -83,6 +84,7 @@ func (c *Coordinator) finishTurn(
 	}
 
 	ctx := context.Background()
+	m.normalizer.WaitStored() // what follows reads what the turn has written, and stores more
 
 	// Self-heal stale native provider sessions (e.g. after a cloud container recreate, snapshot
 	// restore, or working-directory change): clear the dead HarnessSessionID and transparently
@@ -202,7 +204,7 @@ func (c *Coordinator) finishTurn(
 		answers = db.ChatAnswersFor(thread, turnRecord.ID, status, text, finalErr, sources...)
 	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
-		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
+		update = c.writeTurnEnd(ctx, turnEnd{events: m.normalizer, threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
 			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait), goOn: goOn})
 	}
 

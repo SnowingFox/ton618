@@ -18,6 +18,11 @@ import (
 // AppendEvent atomically increments threads.last_seq inside a PostgreSQL transaction
 // and inserts the event into thread_events with UNIQUE (thread_id, seq).
 func (d *DB) AppendEvent(ctx context.Context, threadID, turnID, eventType string, payload any) (protocol.ThreadEventRecord, error) {
+	return d.AppendEventAt(ctx, threadID, turnID, eventType, payload, time.Now())
+}
+
+// AppendEventAt is AppendEvent for something that happened at that time.
+func (d *DB) AppendEventAt(ctx context.Context, threadID, turnID, eventType string, payload any, at time.Time) (protocol.ThreadEventRecord, error) {
 	var rawPayload []byte
 	switch v := payload.(type) {
 	case nil:
@@ -48,7 +53,7 @@ func (d *DB) AppendEvent(ctx context.Context, threadID, turnID, eventType string
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	now := time.Now().UTC()
+	now := at.UTC()
 	var seq int64
 	err = tx.QueryRow(ctx, `
 		UPDATE threads

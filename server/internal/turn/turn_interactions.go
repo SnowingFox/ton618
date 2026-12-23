@@ -36,6 +36,7 @@ func (c *Coordinator) handleApprovalCallback(
 		Reason:     req.Reason,
 		Input:      input,
 	})
+	norm.WaitStored()
 	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingApproval)
 	c.broadcastThreadSnapshot(context.Background(), threadID)
 	if th, thErr := c.store.GetThread(context.Background(), threadID); thErr == nil && !th.IsCaptain && strings.TrimSpace(th.CaptainID) != "" {
@@ -96,6 +97,7 @@ func (c *Coordinator) handleQuestionCallback(
 		QuestionID: questionID,
 		Questions:  req.Questions,
 	})
+	norm.WaitStored()
 	_ = c.store.UpdateThreadStatus(context.Background(), threadID, protocol.ThreadStatusAwaitingQuestion)
 	c.broadcastThreadSnapshot(context.Background(), threadID)
 	if th, thErr := c.store.GetThread(context.Background(), threadID); thErr == nil && !th.IsCaptain && strings.TrimSpace(th.CaptainID) != "" {

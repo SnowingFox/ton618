@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -34,6 +35,7 @@ type Normalizer struct {
 	lastSeq   int64
 	unstored  int  // events since the blocks were last stored
 	turnEnded bool // the turn's last event is in the blocks
+	held      heldEvents
 
 	mu             sync.Mutex
 	blocks         *turnblocks.State
@@ -53,7 +55,7 @@ func NewNormalizer(
 	nodeID string,
 	providerName string,
 ) *Normalizer {
-	return &Normalizer{
+	n := &Normalizer{
 		store:       store,
 		broadcaster: broadcaster,
 		threadID:    thread.ID,
@@ -66,6 +68,8 @@ func NewNormalizer(
 		harness:     string(thread.Harness),
 		blocks:      turnblocks.New(thread.ID),
 	}
+	n.held.startSeq, n.held.changed = thread.LastSeq, sync.NewCond(&n.emitMu)
+	return n
 }
 
 // setProvider updates the provider name recorded on usage rows (known once the route resolves).
@@ -119,25 +123,20 @@ func (n *Normalizer) HasVisibleOutput() bool {
 const maxUnstoredEvents = 256
 
 // Emit persists ev in thread_events (assigning monotonic seq), updates the turn's blocks, stores
-// them when one begins or ends, and broadcasts the event to thread WS subscribers.
+// them when one begins or ends, and broadcasts the event to thread WS subscribers. While the database
+// is away ev waits in memory (hold): then there is no record yet, and no error.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
 	if ev.TurnID == "" {
 		ev.TurnID = n.turnID
 	}
+	e := &emitted{at: time.Now()}
 
 	// Enrich rate_limit_updated before persisting & broadcasting so clients see full QuotaStatus.
-	var updatedQuota *protocol.QuotaStatus
 	if ev.Type == "rate_limit_updated" {
-		updatedQuota = n.persistLiveQuota(ctx, &ev)
+		e.quota = n.persistLiveQuota(ctx, &ev)
 	}
-
-	// Persist TurnUsage when a turn_usage event arrives. The cumulative session snapshot is
-	// server-internal: store it as the next turn's baseline and drop it from the event.
-	if ev.Type == "turn_usage" {
-		n.persistUsage(ctx, ev)
-		n.persistUsageBaseline(ctx, ev.UsageSnapshot)
-	}
-	ev.UsageSnapshot = nil
+	// The cumulative session snapshot is server-internal: it never leaves with the event.
+	e.usage, ev.UsageSnapshot = ev.UsageSnapshot, nil
 	// TON-348: a GitHub token in tool output never reaches the transcript or other clients.
 	redactEventGitHubTokens(&ev)
 
@@ -148,6 +147,7 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
+	n.waitForRoom()
 	n.mu.Lock()
 	switch ev.Type {
 	case "turn_waiting":
@@ -171,20 +171,38 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	if ev.Type == "turn_completed" || ev.Type == "turn_failed" || ev.Type == "turn_cancelled" {
 		n.reconnecting = false
 	}
-	ev = n.blocks.AssignBlockID(ev)
 	n.mu.Unlock()
 
-	rec, err := n.store.AppendEvent(ctx, n.threadID, ev.TurnID, ev.Type, ev)
+	e.ev = ev
+	if len(n.held.events) == 0 {
+		if rec, err := n.storeEvent(ctx, e); !db.Away(err) {
+			return rec, err
+		}
+	}
+	n.hold(e)
+	return protocol.ThreadEventRecord{}, nil
+}
+
+// storeEvent gives an event its block and its number, stores it and tells the subscribers. Callers hold emitMu.
+func (n *Normalizer) storeEvent(ctx context.Context, e *emitted) (protocol.ThreadEventRecord, error) {
+	// Persist TurnUsage when a turn_usage event arrives, and the snapshot as the next turn's baseline.
+	if e.ev.Type == "turn_usage" {
+		if err := n.persistUsage(ctx, e.ev); db.Away(err) {
+			return protocol.ThreadEventRecord{}, err
+		}
+		n.persistUsageBaseline(ctx, e.usage)
+	}
+	rec, err := n.appendEvent(ctx, e)
 	if err != nil {
 		return protocol.ThreadEventRecord{}, err
 	}
 
 	n.mu.Lock()
-	switch ev.Type {
+	switch e.ev.Type {
 	case "text_delta":
 		n.finalText.WriteString(rec.Event.Delta)
 	case "plan_proposed":
-		if ev.Status != string(protocol.PlanProceeding) {
+		if e.ev.Status != string(protocol.PlanProceeding) {
 			n.planProposed = true
 		}
 	case "turn_completed", "turn_failed", "turn_cancelled":
@@ -202,12 +220,12 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 
 	if n.broadcaster != nil {
 		n.broadcaster.BroadcastThreadEvent(rec)
-		if updatedQuota != nil {
+		if e.quota != nil {
 			n.broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
 				Type:     "quota.updated",
-				TargetID: updatedQuota.TargetID,
-				Provider: updatedQuota.Provider,
-				Quota:    updatedQuota,
+				TargetID: e.quota.TargetID,
+				Provider: e.quota.Provider,
+				Quota:    e.quota,
 			})
 		}
 	}
