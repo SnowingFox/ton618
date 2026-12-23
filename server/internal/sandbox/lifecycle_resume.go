@@ -226,11 +226,12 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 		return s.ensureWorkspaceDir(ctx, st)
 	}
 	nodeID := st.NodeID
-	if s.nodes != nil && s.nodes.Connected(nodeID) {
+	two := s.mayHaveTwoAgents(ctx, st) // then a connected one says nothing: start over with one
+	if !two && s.nodes != nil && s.nodes.Connected(nodeID) {
 		return s.markAgent(ctx, st, false)
 	}
 	// With a memory resume the daemon is running and reconnects on its own; give it a moment.
-	if st.Resumed {
+	if !two && st.Resumed {
 		if s.waitAgent(ctx, nodeID, 8*time.Second) {
 			return s.markAgent(ctx, st, false)
 		}
@@ -253,6 +254,9 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 		"TON618_NO_SELFUPDATE": "1", // sandbox daemons never self-update; the template pins them
 	}
 	if s.tokens != nil {
+		if err := s.endEarlierAgent(ctx, st, e); err != nil {
+			return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, err)
+		}
 		tok, err := s.tokens.IssueSandboxNodeToken(ctx, st.Row.WorkspaceID, nodeID, st.Row.ID, int64(st.Row.ExecutionSeq), s.cfg.PausedRetention+s.cfg.MaxRun)
 		if err != nil {
 			return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("issue node token: %w", err))

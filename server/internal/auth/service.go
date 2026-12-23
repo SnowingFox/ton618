@@ -67,6 +67,7 @@ type Store interface {
 	CreateNodeToken(ctx context.Context, t db.NodeTokenRow) (db.NodeTokenRow, error)
 	GetNodeTokenBySecretHash(ctx context.Context, secretHash string) (db.NodeTokenRow, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string, at time.Time) (int64, error)
+	CountLiveNodeTokens(ctx context.Context, nodeID string, at time.Time) (int, error)
 	TouchNodeToken(ctx context.Context, id string, at time.Time) error
 }
 
@@ -649,6 +650,14 @@ func (s *Service) RevokeNodeTokens(ctx context.Context, nodeID string) error {
 	}
 	_, err := s.store.RevokeNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
 	return err
+}
+
+// LiveNodeTokens counts the tokens that can still register as nodeID.
+func (s *Service) LiveNodeTokens(ctx context.Context, nodeID string) (int, error) {
+	if s.store == nil {
+		return 0, nil
+	}
+	return s.store.CountLiveNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
 }
 
 // IssueTurnToken mints a gateway token bound to (workspace, thread, turn, route and its kind).

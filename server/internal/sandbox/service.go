@@ -115,6 +115,8 @@ func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error { ret
 type NodeTokens interface {
 	IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
+	// LiveNodeTokens counts the tokens that can register as nodeID: more than one, and a sandbox may have two agents.
+	LiveNodeTokens(ctx context.Context, nodeID string) (int, error)
 }
 
 // Nodes reports whether a sandbox's daemon is connected and closes it when the sandbox ends.
