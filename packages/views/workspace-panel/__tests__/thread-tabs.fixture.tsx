@@ -19,15 +19,17 @@ const queryClient = createDefaultQueryClient();
 queryClient.setDefaultOptions({ queries: { retry: false } });
 const platform = {
   snapshotCache: createIndexedDbSnapshotCache(),
-  isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: location.origin.replace("http", "ws"), openExternal: () => undefined,
+  isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: location.origin.replace("http", "ws"), openExternal: (url: string) => { window.externalUrl = url; },
 };
 
 declare global {
   interface Window {
     /** Set by a test that sends workspace events itself. */
     liveWorkspace?: boolean;
+    externalUrl?: string;
     tabs: {
       event: (threadId: string, event: StreamEvent) => void;
+      crew: (captainId: string, members: Thread[]) => void;
       /** A `thread.updated` from the workspace socket, as the list receives it. */
       status: (threadId: string, status: ThreadStatus) => void;
       /** What a click on a subagent's card asks for. */
@@ -40,6 +42,7 @@ declare global {
 }
 let seq = 1000;
 window.tabs = {
+  crew: (captainId, members) => void queryClient.setQueryData(queryKeys.captains.crew(captainId), members),
   event: (threadId, event) => useThreadStreamStore.getState().applyEvent(threadId, ++seq, new Date().toISOString(), event),
   subagent: (threadId) => useShellStore.getState().openRightPanel({ kind: "subagent", threadId, taskId: "task-1" }),
   composer: () => [useComposerStore.getState().planMode, useComposerStore.getState().permissionMode],

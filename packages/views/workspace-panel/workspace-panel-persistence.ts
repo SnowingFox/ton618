@@ -12,7 +12,6 @@ import { isPreviewTabId } from "./preview-tab-ids";
 import { isLegacySideChatId } from "./side-chat-store";
 import { isShellTabId, parseShellTabId } from "./shell-tab-ids";
 import {
-  DEFAULT_CAPTAIN_PANEL_TABS,
   WORKSPACE_PANEL_TABS,
   seedLegacyCaptainOpenTabs,
 } from "./workspace-panel-tab-registry";
@@ -28,8 +27,8 @@ export const WORKSPACE_PANEL_PERSIST_MAX_ENTRIES = 200;
 /** Most other threads whose thread tabs are remembered (TON-219); they never push a bot out. */
 const MAX_SAVED_THREAD_PAGES = 50;
 
-/** Most tabs opened from a link that a page saves: as many as a captain's strip starts with. */
-export const MAX_SAVED_THREAD_TABS = DEFAULT_CAPTAIN_PANEL_TABS.length;
+/** Most tabs opened from a link that a page saves. */
+export const MAX_SAVED_THREAD_TABS = 7;
 
 export const WORKSPACE_PANEL_PERSIST_KEY = "ton618.workspace-panel";
 
@@ -85,7 +84,7 @@ function savedTabs(entry: WorkspacePanelThreadState): Pick<PersistedWorkspacePan
   const newest = [...linked].sort((a, b) => Number(b === entry.activeTab) - Number(a === entry.activeTab)).slice(0, MAX_SAVED_THREAD_TABS);
   const dropped = new Set<string>(linked.filter((tab) => !newest.includes(tab)));
   const openTabs = entry.openTabs.filter(
-    (tab) => !dropped.has(tab) && (entry.isBot || tab === "overview" || tab === "issues" || isThreadTabId(tab)),
+    (tab) => tab !== "new" && !dropped.has(tab) && (entry.isBot || tab === "overview" || tab === "issues" || isThreadTabId(tab)),
   );
   const linkedTabs = linked.filter((tab) => !dropped.has(tab));
   return { openTabs, ...(linkedTabs.length > 0 ? { linkedTabs } : {}) };
@@ -112,7 +111,7 @@ export function partializeWorkspacePanelState(
   const out: Record<string, PersistedWorkspacePanelThreadState> = {};
   for (const [threadId, entry] of kept) {
     out[threadId] = {
-      activeTab: entry.activeTab,
+      activeTab: entry.activeTab === "new" ? "overview" : entry.activeTab,
       isBot: Boolean(entry.isBot),
       ...savedTabs(entry),
       ...(entry.focusedBotFilePath

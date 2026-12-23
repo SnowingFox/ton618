@@ -78,24 +78,31 @@ function renderWithOutcomes(outcomes: Outcome[], node: React.ReactElement): stri
 }
 
 describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", () => {
-  test("hides section when there are no open outcomes", () => {
+  test("keeps the empty Outcomes header enabled without a disclosure or closed rows", () => {
     const html = renderWithOutcomes(
       [makeOutcome({ id: "oc-1", code: "OC-1", status: "completed" })],
       <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
     );
-    expect(html).toBe("");
+    expect(html).toContain(">Outcomes<");
+    expect(html).toContain(">0<");
+    expect(html).not.toContain("aria-expanded");
+    expect(html).not.toContain('disabled="');
+    expect(html).not.toContain("data-outcome=");
   });
 
-  test("renders singular Outcome header and 1 row for a single open outcome", () => {
+  test("renders the title, measurement and status without a budget section", () => {
     const html = renderWithOutcomes(
       [makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" })],
       <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
     );
     expect(html).toContain('data-slot="outcomes-overview"');
-    expect(html).toContain(">Outcome<");
+    expect(html).toContain(">Outcomes<");
     expect(html).toContain('data-outcome="OC-1"');
-    expect(html).toContain("PR required-CI p90");
-    expect(html).toContain("spent $12 of $40");
+    expect(html).toContain("Keep required CI under 5 minutes");
+    expect(html).toContain("6.4 of 5 min");
+    expect(html).not.toContain("$12.00 of $40");
+    expect(html).not.toContain("Limits");
+    expect(html).not.toContain("outcome-trend");
   });
 
   test("renders Outcomes count and every open outcome row while excluding closed and proposed outcomes", () => {
@@ -152,8 +159,9 @@ describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", ()
     expect(html).toContain(">2<");
     expect(html).toContain('data-outcome="OC-1"');
     expect(html).toContain('data-outcome="OC-2"');
-    expect(html).toContain("PR required-CI p90");
-    expect(html).toContain("Open in_review issues");
+    expect(html).toContain("6.4 of 5 min");
+    expect(html).toContain("19 of 5 issues");
+    expect(html).not.toContain("budget-spent");
     expect(html).toContain("1/2 plan");
     expect(html).toContain("Paused · budget");
     expect(html).not.toContain('data-outcome="OC-3"');
@@ -282,7 +290,7 @@ describe("L1: panel and Needs you fetch active outcomes separately from closed h
     const overviewHtml = wrap(<OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />);
     expect(overviewHtml).toContain('data-outcome="OC-1"');
     expect(overviewHtml).toContain('data-outcome="OC-2"');
-    expect(overviewHtml).toContain("Paused metric");
+    expect(overviewHtml).toContain("Paused · budget");
 
     const tabHtml = wrap(<OutcomesTab captainId="cap-1" focus={null} onFocus={() => undefined} />);
     expect(tabHtml).toContain("Paused metric");

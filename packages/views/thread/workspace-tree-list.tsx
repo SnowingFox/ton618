@@ -157,7 +157,7 @@ export function WorkspaceTreeList({
     [entriesForTree, gitStatusByPath],
   );
 
-  const workspaceKey = `${targetId ?? ""}:${cwd ?? ""}`;
+  const workspaceKey = `${folder.threadId ?? ""}:${targetId ?? ""}:${cwd ?? ""}`;
   React.useEffect(() => {
     setFilter("");
     setChangedOnly(false);

@@ -43,6 +43,7 @@ export interface CaptainDriveTabProps {
   /** Optional path to open directly in the preview pane (e.g. from Overview or transcript link). */
   initialPath?: string | null;
   onInitialPathHandled?: () => void;
+  onBackToFiles?: () => void;
   /** When false, hides upload / new folder / move / restore / delete controls (read-only viewer). */
   canEdit?: boolean;
   className?: string;
@@ -60,11 +61,12 @@ export function CaptainDriveTab({
   captainId,
   initialPath,
   onInitialPathHandled,
+  onBackToFiles,
   canEdit = true,
   className,
 }: CaptainDriveTabProps): React.JSX.Element {
   const [currentDir, setCurrentDir] = React.useState("");
-  const [selectedPath, setSelectedPath] = React.useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = React.useState<string | null>(() => initialPath?.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "") || null);
   const [selectedVersion, setSelectedVersion] = React.useState<number | null>(
     null,
   );
@@ -112,7 +114,7 @@ export function CaptainDriveTab({
     }),
     [currentDir, trimmedQuery],
   );
-  const listQuery = useDriveEntries(captainId, listParams);
+  const listQuery = useDriveEntries(captainId, listParams, { enabled: !selectedPath });
   const uploadMutation = useUploadDriveFile();
   const createFolderMutation = useCreateDriveFolder();
   const moveMutation = useMoveDriveEntry();
@@ -261,7 +263,10 @@ export function CaptainDriveTab({
       { captainId, path: entry.path, recursive: entry.kind === "folder" },
       {
         onSuccess: () => {
-          if (selectedPath === entry.path) setSelectedPath(null);
+          if (selectedPath === entry.path) {
+            setSelectedPath(null);
+            onBackToFiles?.();
+          }
           toast.success(`Removed ${entry.name}`);
         },
         onError: (err) =>
@@ -319,7 +324,15 @@ export function CaptainDriveTab({
           path={selectedPath}
           initialVersion={selectedVersion}
           canEdit={canEdit}
+          backLabel={onBackToFiles ? "Back to Files" : "Back to Drive"}
+          onDirectory={(directory) => {
+            setCurrentDir(directory);
+            setSearchQuery("");
+            setSelectedPath(null);
+            setSelectedVersion(null);
+          }}
           onBack={() => {
+            if (onBackToFiles) return onBackToFiles();
             setSelectedPath(null);
             setSelectedVersion(null);
           }}
@@ -333,6 +346,9 @@ export function CaptainDriveTab({
         />
       ) : (
         <>
+          {onBackToFiles && (
+            <Button variant="ghost" size="xs" onClick={onBackToFiles} className="m-1 w-fit">Back to Files</Button>
+          )}
           <DriveToolbar
             breadcrumbs={breadcrumbs}
             onNavigateDir={(dirPath) => {

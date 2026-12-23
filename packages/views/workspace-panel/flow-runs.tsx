@@ -715,7 +715,7 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
         </span>
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        <button
+        <Pressable
           type="button"
           disabled={decide.isPending}
           onPointerDown={(e) => e.stopPropagation()}
@@ -723,8 +723,8 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
           className="inline-flex h-7 items-center rounded-md px-2.5 text-caption font-medium text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           Decline
-        </button>
-        <button
+        </Pressable>
+        <Pressable
           type="button"
           disabled={decide.isPending}
           onPointerDown={(e) => e.stopPropagation()}
@@ -732,7 +732,7 @@ function ProposalRow({ flow, proposal }: { flow: Flow; proposal: FlowProposal })
           className="inline-flex h-7 items-center rounded-md border-[0.5px] border-border-2 px-2.5 text-caption font-medium text-foreground outline-none transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           Accept
-        </button>
+        </Pressable>
       </div>
     </li>
   );
@@ -808,9 +808,9 @@ function RunRow({
       data-run={flow.code}
       data-working={live || undefined}
     >
-      <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5", stacked ? "flex-col" : "items-start")}>
-        <div className={cn("flex min-w-0 gap-2.5", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
-          <button
+      <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5 in-data-[slot=flows-overview]:gap-y-1 in-data-[slot=flows-overview]:px-2 in-data-[slot=flows-overview]:py-1.5", stacked ? "flex-col" : "items-start")}>
+        <div className={cn("flex min-w-0 gap-2.5 in-data-[slot=flows-overview]:gap-2", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
+          <Pressable
             type="button"
             {...handleProps}
             aria-label={`Reorder ${flow.title}`}
@@ -823,7 +823,7 @@ function RunRow({
               <IssueStatusGlyph status={status} size={14} className={quietGlyphClass(status)} />
             </span>
             {!finished && <GripVertical className="hidden size-3.5 text-muted-foreground-2 group-hover/run:block" />}
-          </button>
+          </Pressable>
           <PreviewCard open={hover} onOpenChange={setHover}>
             <PreviewCardTrigger delay={360} closeDelay={140} render={<div className="min-w-0 flex-1 cursor-default" />}>
               <RunHeader flow={flow} finished={finished} live={live} ms={ms} />
@@ -935,8 +935,7 @@ export function FlowRuns({
   const [open, setOpen] = React.useState<{ flowId: string; key: string } | null>(null);
   const [showFinished, setShowFinished] = React.useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-  const innerW = Math.max(0, rootW);
-  const graphW = stacked ? innerW - 24 : innerW - 24 - INFO_W - 24;
+  const graphW = rootW - (limit ? 16 : 24) - (stacked ? 0 : INFO_W + 24);
   const shown = limit ? active.slice(0, limit) : active;
 
   const onEnd = (e: DragEndEvent) => {

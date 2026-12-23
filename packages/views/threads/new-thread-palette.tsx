@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-react";
 import {
+  withClipboardRanges,
   messageOf,
   newThreadDraftKey,
   projectPlaceProblem,
@@ -189,7 +190,7 @@ function NewThreadPaletteBody({
   };
 
   const start = async () => {
-    const { text } = messageOf(draft);
+    const { text, pasted: parts } = messageOf(draft);
     if (!text || !pasted.checkComplete() || createThread.isPending) return;
     if (!projectKnown) {
       if (projectState === "gone") toast.error(PROJECT_GONE);
@@ -223,6 +224,7 @@ function NewThreadPaletteBody({
         planMode: false,
         permissionMode,
         initialMessage: text,
+        attachments: parts.length ? withClipboardRanges(text, parts) : undefined,
       });
       // What was written while it was created stays.
       edit((now) => withoutSent(now, draft));
