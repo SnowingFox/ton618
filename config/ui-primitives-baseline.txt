@@ -87,12 +87,10 @@ packages/views/threads/threads-page.tsx 7
 packages/views/updates/update-notification.tsx 6
 packages/views/workspace-panel/crew-popovers.tsx 2
 packages/views/workspace-panel/desktop-tab.tsx 1
-packages/views/workspace-panel/flow-runs.tsx 3
 packages/views/workspace-panel/issue-composer.tsx 3
 packages/views/workspace-panel/issue-detail/issue-comment-composer.tsx 3
 packages/views/workspace-panel/issue-detail/issue-description.tsx 3
 packages/views/workspace-panel/issue-detail/issue-detail-tab.tsx 1
-packages/views/workspace-panel/issue-primitives.tsx 3
 packages/views/workspace-panel/pr-stacks-section.tsx 1
 packages/views/workspace-panel/shell-tab.tsx 2
 packages/views/workspace-panel/side-chat-tab.tsx 3

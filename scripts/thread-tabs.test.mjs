@@ -76,6 +76,11 @@ async function open({ width = 1440, height = 900, path = "/threads/th-a", all = 
       if (app.status[id]) return route.fulfill({ status: app.status[id], json: { code: "not_found", error: "thread not found", message: "thread not found" } });
       return route.fulfill({ json: detail(app.all[id]) });
     }
+    if (p === "/api/captains/cap/crew") return route.fulfill({ json: [] });
+    if (p === "/api/bots/cap/prs") return route.fulfill({ json: { pullRequests: [] } });
+    if (p === "/api/bots/cap/integrations") return route.fulfill({ json: { providers: [] } });
+    if (p === "/api/captains/cap/memory") return route.fulfill({ json: { entries: [], counts: { active: 0 } } });
+    if (p === "/api/drive/cap/summary") return route.fulfill({ json: { fileCount: 0, folderCount: 0, recent: [] } });
     if (p === "/api/outcomes/OUT-1") return route.fulfill({ json: outcome });
     if (p === "/api/fleet/summary") return route.fulfill({ json: { threads: [], captains: [], totalThreads: 0, workingCount: 0 } });
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found", message: "not found" } });
@@ -108,6 +113,59 @@ async function run(options, body) {
     await app.context.close();
   }
 }
+
+describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
+  test("ordinary threads hide empty subagents and keep PR failures and retry visible", () => run({}, async ({ page }) => {
+    const overview = page.locator('[data-slot="workspace-overview-tab"]');
+    // The page prefetches PRs even with its panel closed. Fail that request and the panel's read.
+    const prs = "**/api/threads/th-a/prs*";
+    await page.route(prs, (route) => route.fulfill({ status: 500, json: { message: "Unavailable" } }));
+    await page.reload();
+    await page.locator('[data-slot="workspace-panel-toggle"]').click();
+    expect(await overview.getByRole("button", { name: "Subagents 0" }).getAttribute("aria-expanded")).toBe("false");
+    const retry = overview.getByRole("button", { name: "Retry" });
+    await retry.waitFor();
+    await page.unroute(prs);
+    await retry.click();
+    await overview.locator('[data-section="pull-requests"] button[aria-expanded="false"]').waitFor();
+    expect(await retry.count()).toBe(0);
+  }), TIMEOUT);
+
+  test("empty sections keep actions, live crew opens once and keyboard choices survive updates", () => run({ path: "/captains/cap" }, async ({ page, all }) => {
+    const overview = page.locator('[data-slot="bot-overview"]');
+    await overview.waitFor();
+    for (const label of ["Threads", "In progress", "Pull requests", "Drive", "Memory"]) {
+      const toggle = overview.getByRole("button", { name: `${label} 0`, exact: true });
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      const panel = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+      expect(await panel.evaluate((el) => [el.inert, el.offsetHeight, el.textContent])).toEqual([true, 0, ""]);
+    }
+    await overview.getByRole("button", { name: "Sorted by status" }).click();
+    expect(await overview.getByRole("button", { name: "Sorted by most recent" }).isVisible()).toBe(true);
+    expect(await overview.getByRole("button", { name: "Open Drive" }).isEnabled()).toBe(true);
+    expect(await overview.getByRole("button", { name: "Open Memory" }).isEnabled()).toBe(true);
+
+    const group = overview.locator('[data-section="threads"]');
+    const trigger = group.locator("button[aria-controls][aria-expanded]").first();
+    const panel = group.locator('[data-slot="collapsible-group"]');
+    const timing = () => panel.evaluate((el) => getComputedStyle(el).transitionDuration);
+    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"]]);
+    await group.getByText("Fix uploads").waitFor();
+    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(await timing()).toBe("0.15s");
+    await trigger.press("Enter");
+    expect(await panel.evaluate((el) => el.inert)).toBe(true);
+    expect(await timing()).toBe("0.12s");
+    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"], all["th-c"]]);
+    await group.getByText("Slow query").waitFor({ state: "attached" });
+    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await trigger.press("Space");
+    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(await timing()).toBe("0s");
+    expect(await trigger.locator("svg").evaluate((el) => getComputedStyle(el).transitionProperty)).toBe("none");
+  }), TIMEOUT);
+});
 
 describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", () => {
   test("a click opens it as a tab, a second one beside it, and an open one is focused", () => run({}, async (app) => {

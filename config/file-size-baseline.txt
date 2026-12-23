@@ -33,7 +33,7 @@ packages/views/cloud/cloud-model.ts 667
 packages/views/cloud/cloud-sandbox-detail.tsx 717
 packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
-packages/views/composer/composer-attachments.tsx 666
+packages/views/composer/composer-attachments.tsx 661
 packages/views/home/home-page.tsx 859
 packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
@@ -46,12 +46,12 @@ packages/views/thread/transcript-list.tsx 680
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947
-packages/views/workspace-panel/bot-overview.tsx 924
+packages/views/workspace-panel/bot-overview.tsx 840
 packages/views/workspace-panel/desktop-tab.tsx 666
-packages/views/workspace-panel/flow-runs.tsx 908
+packages/views/workspace-panel/flow-runs.tsx 907
 packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 709
-packages/views/workspace-panel/issue-primitives.tsx 836
+packages/views/workspace-panel/issue-primitives.tsx 757
 packages/views/workspace-panel/shell-tab.tsx 727
 packages/views/workspace-panel/workspace-panel-store.ts 827
 packages/views/workspace-panel/workspace-panel.tsx 632
