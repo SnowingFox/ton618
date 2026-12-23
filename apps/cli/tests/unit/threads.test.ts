@@ -284,6 +284,19 @@ describe('threads command group', () => {
     ]);
   });
 
+  test('send and steer say when a message waits for the running turn', async () => {
+    const { runtime, output } = createTestRuntime(({ method, path }) => {
+      if (path === '/api/threads') return { body: [THREAD_A] };
+      return method === 'POST' ? { status: 202, body: { queued: { id: 'qm-1', message: 'go' } } } : { status: 404, body: {} };
+    });
+    for (const verb of ['send', 'steer']) {
+      output.stdout = '';
+      expect(await runCli(['node', 'ton', 'threads', verb, '2e12067d', 'go'], '/repo', runtime)).toBe(0);
+      expect(output.stdout).toContain('Queued on thread 2e12067d');
+      expect(output.stdout).toContain('id=qm-1');
+    }
+  });
+
   test('refuses non-interactive delete without --yes', async () => {
     const { runtime, output } = createTestRuntime(({ path }) =>
       path === '/api/threads' ? { body: [THREAD_A] } : { status: 204 }
