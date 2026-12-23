@@ -88,7 +88,6 @@ packages/views/updates/update-notification.tsx 6
 packages/views/workspace-panel/crew-popovers.tsx 2
 packages/views/workspace-panel/desktop-tab.tsx 1
 packages/views/workspace-panel/files-tab.tsx 1
-packages/views/workspace-panel/flow-runs.tsx 3
 packages/views/workspace-panel/issue-composer.tsx 3
 packages/views/workspace-panel/issue-detail/issue-comment-composer.tsx 3
 packages/views/workspace-panel/issue-detail/issue-description.tsx 3

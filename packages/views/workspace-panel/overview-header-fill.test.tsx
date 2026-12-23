@@ -14,7 +14,7 @@ import { SECTION_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
 const read = (rel: string) => readFileSync(join(import.meta.dir, "..", rel), "utf8");
 
 describe("Overview section headers keep the grey pill fill", () => {
-  test("the fill is the full secondary grey, not a fraction of it (a 3% grey was too faint to see)", () => {
+  test("the shared classes keep the secondary and hover tokens", () => {
     expect(SECTION_BAR.split(" ")).toContain("bg-secondary");
     expect(SECTION_BAR_INTERACTIVE.split(" ")).toEqual(["bg-secondary", "hover:bg-secondary-hover"]);
   });
@@ -26,7 +26,7 @@ describe("Overview section headers keep the grey pill fill", () => {
   });
 
   test("Outcomes uses the shared fill directly or via the shared section", () => {
-    expect(read("workspace-panel/outcomes-tab.tsx")).toMatch(/SECTION_BAR_INTERACTIVE|<OverviewSection\b/);
+    expect(read("workspace-panel/outcomes-tab.tsx")).toMatch(/, SECTION_BAR_INTERACTIVE\)|<(?:OverviewSection|SectionHeader)\b/);
   });
 
   test.each([
@@ -35,17 +35,18 @@ describe("Overview section headers keep the grey pill fill", () => {
     ["workspace-panel/pr-stacks-section.tsx", 1],
     ["workspace-panel/bot-overview-settling.tsx", 2],
     ["workspace-panel/issues-tab.tsx", 1],
-    ["drive/drive-overview-card.tsx", 2],
-    ["memory/memory-overview-card.tsx", 2],
+    ["drive/drive-overview-card.tsx", 1],
+    ["memory/memory-overview-card.tsx", 1],
   ])("%s header bars (and their skeletons) use the shared fill", (file, count) => {
     const src = read(file);
-    expect(src.split(/className=\{cn\((?:"[^"]*"|OVERVIEW_BAR), SECTION_BAR(?:_INTERACTIVE)?\)\}/).length - 1).toBe(count);
+    expect(src.split(/className=\{cn\([^}]*?, SECTION_BAR(?:_INTERACTIVE)?\)\}/).length - 1).toBe(count);
     expect(src).not.toContain("bg-secondary/65");
   });
 
   test("Drive and Memory content cards under the headers have no background or border", () => {
     for (const file of ["drive/drive-overview-card.tsx", "memory/memory-overview-card.tsx"]) {
       const src = read(file);
+      expect(src).toContain("<OverviewSection");
       expect(src).not.toMatch(/bg-card\/(40|55|60)/);
       expect(src).not.toContain("rounded-lg border-[0.5px] border-border-1");
     }

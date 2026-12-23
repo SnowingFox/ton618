@@ -35,7 +35,13 @@ export function SectionHeader({
     <div
       data-slot="panel-section-header"
       data-section={rest["data-section"]}
-      className={cn("group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg pr-1 transition-colors in-[.ton-overview]:h-7 in-[.ton-overview]:rounded-md in-[.ton-overview]:[--secondary:var(--section)]", SECTION_BAR_INTERACTIVE, className)}
+      className={cn(
+        "group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg pr-1 transition-colors",
+        "in-[.ton-overview]:h-7 in-[.ton-overview]:rounded-md in-[.ton-overview]:[--secondary:var(--section)]",
+        SECTION_BAR_INTERACTIVE,
+        disabled && "hover:bg-secondary",
+        className,
+      )}
     >
       <Pressable
         type="button"
@@ -50,14 +56,14 @@ export function SectionHeader({
         {count === null ? (
           <Skeleton className="h-3 w-4 rounded-[3px]" />
         ) : count !== undefined ? (
-          <span className="text-caption font-normal text-muted-foreground-2 tabular-nums in-[.ton-overview]:text-muted-foreground-3">
+          <span className="min-w-[1.5ch] text-caption text-muted-foreground-2 in-[.ton-overview]:min-w-0 in-[.ton-overview]:font-normal tabular-nums">
             {count}
           </span>
         ) : null}
         <ChevronDown
           aria-hidden="true"
           className={cn(
-            "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150 motion-reduce:transition-none in-[.ton-overview]:size-3 in-[.ton-overview]:text-muted-foreground-3",
+            "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150 motion-reduce:transition-none in-[.ton-overview]:size-3",
             !open && "-rotate-90 in-[.ton-overview]:duration-120",
           )}
         />
