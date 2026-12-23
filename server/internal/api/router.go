@@ -458,6 +458,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 		h.Del("Content-Disposition")
 		h.Del("Content-Length")
 	}
+	noStoreByDefault(h)
 	h.Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)

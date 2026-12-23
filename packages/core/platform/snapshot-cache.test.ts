@@ -111,6 +111,36 @@ describe("snapshot cache", () => {
     assert.deepEqual((await backend.listMeta()).map((m) => m.threadId), ["t2"]);
   });
 
+  it("writes an unchanged snapshot once, and still counts it as used (TON-365)", async () => {
+    const c = clock();
+    const backend = createMemorySnapshotBackend();
+    const written: string[] = [];
+    const counting = { ...backend, write: (meta: SnapshotMeta, payload: string) => (written.push(meta.threadId), backend.write(meta, payload)) };
+    const limits = { maxEntries: 2, maxBytes: 1e9, maxEntryBytes: 1e9 };
+    await createSnapshotCache(counting, limits, c.now).put("s", "t1", detail("t1", 10), 1);
+    c.tick();
+    // After a reload: a new cache over the same disk.
+    const cache = createSnapshotCache(counting, limits, c.now);
+    await cache.put("s", "t2", detail("t2", 10), 1);
+    c.tick();
+    await cache.put("s", "t1", detail("t1", 10), 1);
+    assert.deepEqual(written, ["t1", "t2"]);
+    c.tick();
+    // t1 was used last, so t2 is the one to go.
+    await cache.put("s", "t3", detail("t3", 10), 1);
+    assert.deepEqual((await backend.listMeta()).map((m) => m.threadId).sort(), ["t1", "t3"]);
+  });
+
+  it("writes a snapshot of the same length again when its text or its seq changed (TON-365)", async () => {
+    const cache = createMemorySnapshotCache();
+    const titled = (title: string) => ({ ...detail("t1"), thread: { ...detail("t1").thread, title } });
+    await cache.put("s", "t1", titled("one"), 1);
+    await cache.put("s", "t1", titled("two"), 1);
+    assert.equal((await cache.get("s", "t1"))?.detail.thread.title, "two");
+    await cache.put("s", "t1", titled("two"), 2);
+    assert.equal((await cache.get("s", "t1"))?.latestSeq, 2);
+  });
+
   it("a corrupt payload reads as a miss and is removed", async () => {
     const backend = createMemorySnapshotBackend();
     const cache = createSnapshotCache(backend);

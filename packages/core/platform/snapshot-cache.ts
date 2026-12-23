@@ -115,6 +115,12 @@ export function createSnapshotCache(
           return;
         }
         const at = now();
+        const stored = await backend.read(key);
+        if (stored && stored.meta.latestSeq === latestSeq && stored.payload === payload) {
+          // Opening a thread again saves it again. Only its place among the recent ones is new (TON-365).
+          await backend.touch({ ...stored.meta, usedAt: at });
+          return;
+        }
         const meta: SnapshotMeta = {
           key,
           scope,
