@@ -6,7 +6,7 @@ import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-mo
 import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
 import { isFromOwnCaptain, type InboundMessage } from "./inbound-message-model";
 import { InboundMessageBubble, useCaptainSender } from "./inbound-message";
-import { QuotedMessageCard, splitQuotedMessages } from "./quoted-message";
+import { mentionsAsCodes, QuotedMessageCard, splitQuotedMessages } from "./quoted-message";
 import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A captain sending into one of its threads: who it is, as the chat column draws it. */
@@ -70,7 +70,7 @@ export function CaptainMessageBubble({
         {body && (
           <ChatAnswerBubble>
             <StreamingMarkdown
-              content={body}
+              content={mentionsAsCodes(body, attachments)}
               isStreaming={false}
               mode="full"
               className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"

@@ -1,7 +1,9 @@
 import * as React from "react";
 import { Quote } from "lucide-react";
+import type { TurnAttachment } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { REPLY_FADE_MASK_STYLE, useOverflowFade } from "../composer/composer-reply-banner";
+import { mentionWireToken } from "../composer/mention-tokens";
 import { ThreadLink } from "../entities/open-thread-beside";
 import { useResolvedThreadRef } from "./inbound-message";
 
@@ -33,6 +35,26 @@ export function splitQuotedMessages(raw: string): { body: string; quotes: Quoted
     quotes.push({ threadCode: head[1]!, writtenBy: head[2]!, ref: head[3]!, text: text.join("\n").trim() });
   }
   return { body: quotes.length ? rest.join("\n").replace(/\n{3,}/g, "\n\n").trim() : raw.trim(), quotes };
+}
+
+/**
+ * An agent's message is Markdown, which draws TH-12 and TON-4 as chips but not the typed form `@captain:name`. Each
+ * mention that came with the message becomes its code, or the name of a person. Code stays as it is.
+ */
+export function mentionsAsCodes(body: string, attachments: readonly TurnAttachment[] = []): string {
+  const names = new Map<string, string>();
+  for (const a of attachments) {
+    if (a.kind === "thread" || a.kind === "captain" || a.kind === "issue") names.set(`@${mentionWireToken(a)}`, a.ref?.trim() || a.name);
+    else if (a.kind === "person") names.set(`@${mentionWireToken(a)}`, `@${a.name}`);
+  }
+  if (names.size === 0) return body;
+  return body
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/@[a-z]+:[^\s@,;()[\]{}<>"']+/g, (token) => {
+      const end = token.replace(/[.!?:]+$/, "");
+      return names.has(end) ? names.get(end)! + token.slice(end.length) : token;
+    })))
+    .join("");
 }
 
 /** One quiet line: where it was said and how it starts. A click goes to the message itself. */
