@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -196,7 +197,7 @@ func (s *Server) botMemoryPayload(ctx context.Context, bot protocol.Thread, exec
 	}
 	notes, err := bothome.ListNotes(ctx, execTarget, home)
 	if err != nil {
-		log.Printf("bots: list memory notes for %s: %v", bot.ID, err)
+		log.Printf("bots: list memory notes for %s: %s", bot.ID, errkind.Of(err))
 		return out
 	}
 	for _, n := range notes {

@@ -10,7 +10,7 @@ A **project** groups threads, [Issues](/docs/agent/issues) and defaults for work
 
 Open **Projects → New project** or use **+** beside a project group in the sidebar.
 
-<Screenshot src="projects.webp" alt="The Projects page listing a project on this computer" />
+<Screenshot src="projects.webp" alt="The Projects page with one project on this computer and two that run in Cloud" />
 
 ### Git URL
 
@@ -20,11 +20,13 @@ Paste an HTTPS clone URL from GitHub, GitLab or a self-hosted Git host, such as 
 - **Repository missing or unreachable** — Check the host, repository path and your access. If the server blocks a private host, use a checkout on a device that can reach it.
 - **SSH URL** — Use HTTPS for the server access check and Cloud. A device with the right SSH key can use the SSH remote.
 
-{/* Add the Git URL access check and credential prompt here. */}
+
 
 ### Git host tokens
 
 For GitLab or self-hosted Git, open **Settings → Account → Integrations → GitLab** and connect the host with an access token. It is yours alone: the server encrypts it, never shows it again, and no other member's work uses it. The page shows the account, what the token can do, and when it expires.
+
+<Screenshot src="gitlab.webp" alt="Settings, Account, Integrations, GitLab: a connected gitlab.com account, what its token can do and the switch for the cloud and shared computers" />
 
 Turn on **Use in the cloud and on shared computers** to let threads there use it. It is off by default, because the token opens everything it can reach, not one repository. A verified GitLab project access token can be enabled automatically when no explicit choice is supplied.
 
@@ -33,6 +35,8 @@ The broker checks the project URL before returning the saved token. The token ke
 ### GitHub repository
 
 Choose **GitHub repository** to browse the repositories your [connected GitHub account](/docs/integrations/github#connecting-your-account-and-repositories) can use. Search by name and check the suggested branch and project name. **Connect GitHub** connects your account. If a repository is missing, choose **Add repositories on GitHub** to grant access.
+
+<Screenshot src="project-github.webp" alt="New project from a GitHub repository: the repositories the connected account can use, newest push first" />
 
 For a Cloud project, the app can show the README, commits, files, pull requests and GitHub issues without a device online. The sandbox checks out the code under `/workspace/<name>` when a thread runs. See [Where repositories are cloned](#where-repositories-are-cloned) for device checkouts.
 
@@ -118,11 +122,11 @@ Expand **Starting environment** under your message to follow each step live, inc
 
 A new thread whose repository is still cloning shows the same line on its own until you send a message.
 
-The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. For a private repository covered by the GitHub App, the initial clone can use a short-lived token for that repository.
+The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. A private GitHub repository is cloned with a short-lived token of the person who starts the thread, for that repository only.
 
 ## Project page
 
-The project page has tabs for the **README**, the project's **Threads**, recent **Commits**, a **Files** browser and the **Environment**, plus uncommitted changes on the default branch. The gear opens settings.
+The project page has tabs for the **README**, the project's **Threads**, recent **Commits**, a **Files** browser and the **Dev environment**, plus uncommitted changes on the default branch. The gear opens settings.
 
 ## Settings
 
@@ -133,6 +137,8 @@ The project page has tabs for the **README**, the project's **Threads**, recent 
 The repository a Cloud sandbox clones. Workspace admins can set, change or remove it, and so can you in a project [only you see](#projects-only-you-see). ton618 saves a new address only when the cloud can clone it with your own GitHub or GitLab account; otherwise it says why and what to do about it. Other members need their own access to the repository to use it in Cloud.
 
 An existing project is never changed on its own. When the folder has a remote that isn't saved, or its remote changed, the settings show it with **Use the folder's remote**.
+
+<Screenshot src="git-address.webp" alt="A project's settings with the Git address, the repository that Cloud clones" />
 
 - An SSH remote is saved with its HTTPS address, because a sandbox has no SSH key.
 - A setup script belongs to its repository and runs only where that repository is checked out. It doesn't move to a new address, it is kept when you remove the address, and it doesn't run in a copied folder.

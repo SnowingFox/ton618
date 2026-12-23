@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -124,7 +125,7 @@ func (s *Server) offerOutcomeCompletion(ctx context.Context, r *http.Request, o 
 		"summary": "", "auto": true, "value": *o.Current, "target": *o.Target,
 	}, threadID, turnID)
 	if err != nil {
-		log.Printf("outcomes: completion card for %s: %v", o.Code, err)
+		log.Printf("outcomes: completion card for %s: %s", o.Code, errkind.Of(err))
 		return
 	}
 	if !created {

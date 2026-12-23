@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -66,13 +67,13 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 	cred, err := src.CredentialFor(credCtx, ownerUserID, harnessID, routeID)
 	if err != nil || cred == nil {
 		if err != nil {
-			log.Printf("turn: subscription credential for %s: %v", routeID, err)
+			log.Printf("turn: subscription credential for %s: %s", routeID, errkind.Of(err))
 		}
 		return false
 	}
 	env, err := subscriptions.Materialize(credCtx, execTarget, cred)
 	if err != nil {
-		log.Printf("turn: place subscription credential for %s: %v", routeID, err)
+		log.Printf("turn: place subscription credential for %s: %s", routeID, errkind.Of(err))
 		return false
 	}
 	for k, v := range env {
@@ -81,7 +82,7 @@ func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID
 	if len(cred.CodexAuth) > 0 && res != nil {
 		res.addCleanup(func(ctx context.Context) {
 			if err := subscriptions.Unplace(ctx, execTarget, cred); err != nil {
-				log.Printf("turn: %v", err)
+				log.Printf("turn: %s", errkind.Of(err))
 			}
 		})
 	}

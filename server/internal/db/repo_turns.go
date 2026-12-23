@@ -222,6 +222,10 @@ func listTurns(ctx context.Context, q rowQuerier, threadID string) ([]protocol.T
 }
 
 func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error) {
+	return updateTurnStatus(ctx, d.pool, turnID, status, errCode, errMsg, durationMS)
+}
+
+func updateTurnStatus(ctx context.Context, q rowQuerier, turnID string, status protocol.TurnStatus, errCode, errMsg string, durationMS *int64) (protocol.TurnRecord, error) {
 	now := time.Now().UTC()
 	var completedAt *time.Time
 	if status == protocol.TurnStatusCompleted || status == protocol.TurnStatusFailed || status == protocol.TurnStatusCancelled {
@@ -238,7 +242,7 @@ func (d *DB) UpdateTurnStatus(ctx context.Context, turnID string, status protoco
 	var startedAt time.Time
 	var dbCompletedAt *time.Time
 
-	err := d.pool.QueryRow(ctx, `
+	err := q.QueryRow(ctx, `
 		UPDATE turns
 		SET status = $2,
 			error_code = $3,

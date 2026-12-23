@@ -4,15 +4,15 @@ description: The project's machine environment, kept in .ton618/setup.json, with
 icon: Hexagon
 ---
 
-An **environment** tells cloud machines how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Edit it in the project's **Environment** tab, or keep it in the repository as `.ton618/setup.json`.
+An **environment** tells Cloud sandboxes how to get a project ready to work: which repositories to clone, which scripts set them up, what to start on every boot, and what size to use. Its variables also reach agents on [your own computers](#variables-on-your-own-computers). Edit it in the project's **Dev environment** tab, or keep it in the repository as `.ton618/setup.json`.
 
-## The Environment tab
+## The Dev environment tab
 
-<Screenshot src="project-env.webp" alt="A project's Environment tab: machine size, repositories, setup and startup tasks, and commands" />
+<Screenshot src="project-env.webp" alt="A project's Dev environment tab: Cloud size, repositories, startup tasks, commands and environment variables" />
 
 | Section | What it holds |
 | --- | --- |
-| **Machine** | The size new machines and snapshot builds use (workspace default: Large). Running machines keep theirs. |
+| **Cloud** | The size new sandboxes and the project snapshot use (workspace default: Large). Running sandboxes keep theirs. |
 | **Repositories** | Cloned under `/workspace`, each with a branch, a path and two scripts: `initialize` runs once on a fresh clone, `refresh` runs when a restored checkout moves to a newer commit. |
 | **Startup tasks** | Run in order on every boot, each in its own terminal. A task with a port is ready once the port listens; others when they exit 0. |
 | **Commands** | Named actions you or the agent launch on demand: test, typecheck, a database reset. They never run on their own. |

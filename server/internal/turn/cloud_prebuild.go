@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -32,7 +33,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		defer cancel()
 		_, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd)
 		if err != nil {
-			log.Printf("cloud: thread %s: capture changes at end of turn: %v (request_id=%s)", thread.ID, err, cl.started.Row.RequestID)
+			log.Printf("cloud: thread %s: capture changes at end of turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
 		}
 		if svc, _ := c.cloudService(); svc != nil {
 			svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, "", nil, false, err)
@@ -62,7 +63,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
 	if err != nil {
-		log.Printf("cloud: thread %s: push %s at the end of the turn: %v (request_id=%s)", thread.ID, branch, err, cl.started.Row.RequestID)
+		log.Printf("cloud: thread %s: push at the end of the turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
 	}
 }
 

@@ -367,9 +367,10 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()
 	var update *db.CrewUpdate
+	var answers []db.ChatAnswer
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers})
 	}
 	if code == "" {
 		cCode, cMsg, reason, tell := "", "", "cancelled", crewStatusCancelled
@@ -385,6 +386,8 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		tell := "failed"
 		if l.m.shutdown.Load() {
 			tell = ""
+		} else {
+			answers = db.ChatAnswersFor(l.thread, l.turnRecord.ID, db.ChatAnswerNotStarted, "", launchErr.Error(), l.turnRecord.Source)
 		}
 		end(protocol.TurnStatusFailed, code, launchErr.Error(), protocol.ThreadStatusError, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
@@ -399,13 +402,9 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)
 	c.cfgMu.RLock()
 	onFin := c.onTurnFinished
-	onFail := c.onLaunchFailed
 	c.cfgMu.RUnlock()
 	if onFin != nil {
 		onFin(l.thread.ID)
-	}
-	if onFail != nil && code != "" && !l.m.shutdown.Load() {
-		onFail(l.thread, l.turnRecord, code, launchErr)
 	}
 	if !l.m.shutdown.Load() {
 		var droppedSources []*protocol.MessageSource

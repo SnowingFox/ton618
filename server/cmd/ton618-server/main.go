@@ -388,16 +388,8 @@ func main() {
 	})
 	apiServerRef.Store(apiServer)
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
-	// A chat-started turn that can't run (a model the sender can't use, an offline machine)
-	// gets a short reply in the chat; the reason goes to the connector notice (TON-133 L10).
-	coordinator.SetOnLaunchFailed(func(th protocol.Thread, tr protocol.TurnRecord, code string, err error) {
-		go connectorManager.NotifyTurnLaunchFailed(th, tr, code, err)
-	})
-	// Bound-group Workstream turns started from chat mirror their final reply back to the group
-	// unless the captain already answered explicitly via `ton connectors reply` (TON-229).
-	coordinator.SetOnTurnCompleted(func(th protocol.Thread, tr protocol.TurnRecord, status protocol.TurnStatus, finalText string, steerSources []*protocol.MessageSource) {
-		go connectorManager.NotifyTurnCompleted(th, tr, status, finalText, steerSources...)
-	})
+	// What a turn has to say in a chat is stored with its end; this only makes sending it faster (TON-395).
+	coordinator.SetOnChatAnswers(connectorManager.SendAnswers)
 	coordinator.SetOnMessagesDropped(func(th protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string) {
 		go connectorManager.NotifyMessagesDropped(th, sources, notifyFailure, reason)
 	})

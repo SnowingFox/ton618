@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -164,7 +165,7 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			// running turn's end or the sweeper tries again.
 			n := noteQueuedRetry(ids[0])
 			if n <= maxQueuedRunRetries {
-				log.Printf("thread %s: queued message kept for a retry: %v", threadID, err)
+				log.Printf("thread %s: queued message kept for a retry: %s", threadID, errkind.Of(err))
 				return drainFailed
 			}
 			if !c.settleUnsent(ctx, qs, thread, run, err) {
@@ -187,10 +188,10 @@ func (c *Coordinator) settleUnsent(ctx context.Context, qs WorkstreamQueueStore,
 		err = qs.DropQueuedMessages(ctx, thread.ID, ids, why.Error())
 	}
 	if err != nil {
-		log.Printf("thread %s: queued message from %s: %v", thread.ID, head.SenderUserID, err)
+		log.Printf("thread %s: queued message from %s: %s", thread.ID, head.SenderUserID, errkind.Of(err))
 		return false
 	}
-	log.Printf("thread %s: queued message from %s did not start: %v", thread.ID, head.SenderUserID, why)
+	log.Printf("thread %s: queued message from %s did not start: %s", thread.ID, head.SenderUserID, errkind.Of(why))
 	if src := queuedRunInput(run).Source; src != nil {
 		c.notifyMessagesDropped(thread, []*protocol.MessageSource{src}, true, why.Error())
 	}

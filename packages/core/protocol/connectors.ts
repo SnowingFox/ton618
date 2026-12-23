@@ -319,6 +319,8 @@ export interface ConnectorReplyResult {
   externalMessageId?: string;
   externalIds?: string[];
   url?: string;
+  /** Names an agent's reply for a retry. */
+  replyId?: string;
 }
 
 export interface CreateConnectorInput {

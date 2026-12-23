@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -45,7 +46,7 @@ func (s *Server) ProbeDeviceOnConnect(info protocol.NodeInfo) {
 			return
 		}
 		if _, err := s.probeAndPersistTarget(ctx, targetID); err != nil {
-			log.Printf("device %s: harness probe after connect: %v", info.ID, err)
+			log.Printf("device %s: harness probe after connect: %s", info.ID, errkind.Of(err))
 			return
 		}
 		// Harness auth (Codex/Claude signed in or out) feeds the model catalog.

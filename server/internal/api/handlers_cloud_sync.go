@@ -22,6 +22,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 const cloudSyncSweepInterval = time.Hour
@@ -97,7 +98,7 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 		row.FolderName = db.FolderNameFromPath(sourcePath, proj.Name)
 	}
 	if _, err := s.db.UpsertCloudThreadSync(ctx, row); err != nil {
-		log.Printf("cloud sync: record handoff for thread %s: %v", cloudThread.ID, err)
+		log.Printf("cloud sync: record handoff for thread %s: %s", cloudThread.ID, errkind.Of(err))
 	}
 }
 
@@ -118,7 +119,7 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 			cancel()
 			capturedSync = handled
 			if cerr != nil {
-				log.Printf("cloud sync: capture before move off cloud for thread %s: %v", updated.ID, cerr)
+				log.Printf("cloud sync: capture before move off cloud for thread %s: %s", updated.ID, errkind.Of(cerr))
 			}
 		}
 	}
@@ -131,7 +132,7 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 	if s.coordinator != nil {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, updated.Cwd); err != nil {
-			log.Printf("cloud sync: apply back to device for thread %s: %v", updated.ID, err)
+			log.Printf("cloud sync: apply back to device for thread %s: %s", updated.ID, errkind.Of(err))
 		}
 		cancel()
 	}
@@ -479,7 +480,7 @@ func (s *Server) CleanupExpiredCloudSync(ctx context.Context, now time.Time) (in
 				continue
 			}
 			if derr := s.blobs.Delete(ctx, k); derr != nil && !errors.Is(derr, blobstore.ErrNotFound) {
-				log.Printf("cloud sync: delete expired blob %s: %v", k, derr)
+				log.Printf("cloud sync: delete expired blob %s: %s", k, errkind.Of(derr))
 				continue
 			}
 			deletedBlobs++
@@ -498,7 +499,7 @@ func (s *Server) StartCloudSyncCleanup(ctx context.Context) {
 			sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			if n, err := s.CleanupExpiredCloudSync(sctx, time.Now().UTC()); err != nil {
-				log.Printf("cloud sync: retention sweep error: %v", err)
+				log.Printf("cloud sync: retention sweep error: %s", errkind.Of(err))
 			} else if n > 0 {
 				log.Printf("cloud sync: retention sweep cleaned %d expired record(s)/blob(s)", n)
 			}

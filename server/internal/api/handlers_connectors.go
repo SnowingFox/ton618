@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -249,7 +250,7 @@ func (s *Server) connectorView(r *http.Request, c protocol.Connector) protocol.C
 func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID string) {
 	list, err := s.db.ListConnectors(ctx, workspaceID)
 	if err != nil {
-		log.Printf("disable connectors of %s: %v", botID, err)
+		log.Printf("disable connectors of %s: %s", botID, errkind.Of(err))
 		return
 	}
 	for _, c := range list {
@@ -258,7 +259,7 @@ func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID st
 		}
 		c.Enabled = false
 		if _, err := s.db.UpdateConnector(ctx, c); err != nil {
-			log.Printf("disable connector %s: %v", c.ID, err)
+			log.Printf("disable connector %s: %s", c.ID, errkind.Of(err))
 			continue
 		}
 		log.Printf("connector %s paused: thread %s is no longer a captain", c.ID, botID)
@@ -567,6 +568,8 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 	var in struct {
 		Text  string           `json:"text"`
 		Files []replyFileInput `json:"files"`
+		// Retry sends what is missing of the stored reply with this id, instead of a new one.
+		Retry string `json:"retry"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -587,12 +590,22 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
 		return
 	}
-	if strings.TrimSpace(in.Text) == "" && len(files) == 0 {
+	retry, empty := strings.TrimSpace(in.Retry), strings.TrimSpace(in.Text) == "" && len(files) == 0
+	if retry == "" && empty {
 		writeError(w, http.StatusBadRequest, "validation_error", "text is required")
+		return
+	}
+	if retry != "" && !empty {
+		writeError(w, http.StatusBadRequest, "validation_error", "a retry sends the stored reply: leave out the text and the files")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
+	if retry != "" {
+		res, err := s.connectors.RetryReply(ctx, conv.ID, retry)
+		writeReplyResult(w, res, err, "no reply with this id is stored for this conversation")
+		return
+	}
 	reply := connectors.ReplyInput{Text: in.Text, Files: files}
 	p := auth.FromContext(r.Context())
 	actingThreadID := strings.TrimSpace(r.Header.Get(ActingThreadHeader))
@@ -616,24 +629,17 @@ func (s *Server) handleReplyExternalConversation(w http.ResponseWriter, r *http.
 			}
 		}
 		if turnID != "" {
-			if tr, terr := s.db.GetTurn(r.Context(), turnID); terr == nil &&
-				tr.Source != nil && tr.Source.ConversationID == conv.ID &&
-				strings.TrimSpace(tr.Source.ExternalMessageID) != "" {
+			tr, terr := s.db.GetTurn(r.Context(), turnID)
+			if terr != nil && !errors.Is(terr, db.ErrNotFound) {
+				handleDBError(w, terr, "load turn failed")
+				return
+			}
+			reply.TurnID = tr.ID
+			if tr.Source != nil && tr.Source.ConversationID == conv.ID {
 				reply.ReplyToMessageID = strings.TrimSpace(tr.Source.ExternalMessageID)
 			}
 		}
 	}
 	res, err := s.connectors.ReplyWith(ctx, chi.URLParam(r, "id"), reply)
-	if err != nil {
-		switch {
-		case errors.Is(err, db.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "conversation not found")
-		case errors.Is(err, connectors.ErrConnectorDisabled):
-			writeError(w, http.StatusConflict, "connector_disabled", err.Error())
-		default:
-			writeError(w, http.StatusBadGateway, "reply_failed", err.Error())
-		}
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
+	writeReplyResult(w, res, err, "conversation not found")
 }

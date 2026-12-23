@@ -43,7 +43,7 @@ func (f *apiFakeLark) BotInfo(context.Context) (connectors.LarkBot, error) {
 	return connectors.LarkBot{OpenID: "ou_bot", Name: "Bot"}, nil
 }
 
-func (f *apiFakeLark) Reply(_ context.Context, messageID, msgType, content string, _ bool) (string, error) {
+func (f *apiFakeLark) Reply(_ context.Context, messageID, msgType, content string, _ bool, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, messageID+"|"+msgType+"|"+content)
@@ -54,7 +54,7 @@ func (f *apiFakeLark) ResolveEmails(context.Context, []string) (map[string]strin
 	return map[string]string{}, nil
 }
 
-func (f *apiFakeLark) Send(_ context.Context, idType, id, msgType, content string) (string, error) {
+func (f *apiFakeLark) Send(_ context.Context, idType, id, msgType, content, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.replies = append(f.replies, idType+":"+id+"|"+msgType+"|"+content)

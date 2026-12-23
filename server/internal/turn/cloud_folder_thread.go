@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -53,7 +54,7 @@ func (c *Coordinator) leaveCloudFolder(ctx context.Context, in *cloudInjector, s
 	}
 	row.Mode = ""
 	if _, err := ss.UpsertCloudThreadSync(ctx, row); err != nil {
-		log.Printf("cloud sync: thread %s: leave the folder copy: %v", row.ThreadID, err)
+		log.Printf("cloud sync: thread %s: leave the folder copy: %s", row.ThreadID, errkind.Of(err))
 		return false
 	}
 	return true

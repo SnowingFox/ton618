@@ -8,6 +8,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // DefaultAttachmentQuotaBytes is the fallback per-workspace uploaded attachment storage quota (10 GiB)
@@ -57,7 +58,7 @@ func (s *Server) CleanupOrphanAttachments(ctx context.Context, ttl time.Duration
 			})
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				if !errors.Is(err, db.ErrAttachmentInUse) {
-					log.Printf("attachments: orphan cleanup deferred for %s: %v", row.ID, err)
+					log.Printf("attachments: orphan cleanup deferred for %s: %s", row.ID, errkind.Of(err))
 				}
 				continue
 			}
@@ -96,7 +97,7 @@ func (s *Server) cleanupDanglingThreadAttachments(ctx context.Context) (int, err
 			})
 			if err != nil && !errors.Is(err, db.ErrNotFound) {
 				if !errors.Is(err, db.ErrAttachmentInUse) {
-					log.Printf("attachments: dangling cleanup deferred for %s: %v", row.ID, err)
+					log.Printf("attachments: dangling cleanup deferred for %s: %s", row.ID, errkind.Of(err))
 				}
 				continue
 			}
@@ -119,7 +120,7 @@ func (s *Server) StartAttachmentCleanup(ctx context.Context) {
 			sweepCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
 			if n, err := s.CleanupOrphanAttachments(sweepCtx, OrphanAttachmentTTL); err != nil {
-				log.Printf("attachments: orphan cleanup error: %v", err)
+				log.Printf("attachments: orphan cleanup error: %s", errkind.Of(err))
 			} else if n > 0 {
 				log.Printf("attachments: cleaned %d orphaned upload(s)", n)
 			}

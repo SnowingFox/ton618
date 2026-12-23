@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
@@ -236,7 +237,7 @@ func (n *Normalizer) storeBlocks(ctx context.Context) {
 		return
 	}
 	if err := n.store.StoreTurnBlocks(ctx, n.turnID, changed, n.lastSeq, n.turnEnded); err != nil {
-		log.Printf("turn %s: store transcript blocks: %v", n.turnID, err)
+		log.Printf("turn %s: store transcript blocks: %s", n.turnID, errkind.Of(err))
 		return
 	}
 	n.mu.Lock()

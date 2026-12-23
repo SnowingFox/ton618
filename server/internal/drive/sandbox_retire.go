@@ -309,7 +309,7 @@ func (s *Service) ClearDisallowedSandboxDrive(ctx context.Context, execTarget ta
 			return false, fmt.Errorf("quarantine unsaved sandbox drive files: %w", qErr)
 		}
 		if qDir != "" {
-			log.Printf("drive: quarantined %d unsaved local file(s) from %s to %s before purging disallowed mirror", len(unsaved), driveDir, qDir)
+			log.Printf("drive: quarantined %d unsaved local file(s) before purging disallowed mirror", len(unsaved))
 		}
 	}
 	if err := clearSandboxDrive(ctx, execTarget, driveDir); err != nil {
