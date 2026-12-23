@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/memory"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -280,7 +281,7 @@ func (s *Server) ensureCaptainMemoryImported(ctx context.Context, bot protocol.T
 		})
 	}
 	if _, err := s.db.ImportCaptainMemories(ctx, bot.WorkspaceID, bot.ID, bothome.Hash(raw), items); err != nil {
-		log.Printf("memory: import legacy MEMORY.md for %s: %v", bot.ID, err)
+		log.Printf("memory: import legacy MEMORY.md for %s: %s", bot.ID, errkind.Of(err))
 	}
 }
 
@@ -310,14 +311,14 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 	entries, err := s.db.ListAllActiveCaptainMemories(ctx, bot.ID)
 	if err != nil {
 		unlock()
-		log.Printf("memory: list for mirror %s: %v", bot.ID, err)
+		log.Printf("memory: list for mirror %s: %s", bot.ID, errkind.Of(err))
 		return ""
 	}
 	rendered := memory.RenderMirrorMarkdown(entries)
 
 	if db.IsCloudTargetID(bot.TargetID) {
 		if err := s.db.UpdateBotHomeSnapshotMemory(ctx, bot.ID, rendered); err != nil {
-			log.Printf("memory: update cloud home snapshot %s: %v", bot.ID, err)
+			log.Printf("memory: update cloud home snapshot %s: %s", bot.ID, errkind.Of(err))
 		}
 	} else if strings.TrimSpace(bot.BotHome) != "" && s.botDeviceUsableFromContext(ctx, bot) {
 		if _, execTarget, terr := s.execTargetFor(ctx, bot.TargetID); terr == nil {
@@ -325,7 +326,7 @@ func (s *Server) mirrorCaptainMemoryToHome(ctx context.Context, bot protocol.Thr
 			werr := bothome.WriteFile(writeCtx, execTarget, bot.BotHome, bothome.MemoryFile, rendered)
 			cancel()
 			if werr != nil {
-				log.Printf("memory: mirror MEMORY.md for %s: %v", bot.ID, werr)
+				log.Printf("memory: mirror MEMORY.md for %s: %s", bot.ID, errkind.Of(werr))
 			}
 		}
 	}

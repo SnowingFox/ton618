@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -97,7 +98,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 				c.failLaunch(l, "", nil)
 				return false
 			}
-			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, repoCwd, wtErr)
+			log.Printf("thread %s: worktree: %s", thread.ID, errkind.Of(wtErr))
 			line := failThreadWorktree(rep, thread.Branch, wtErr)
 			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
 			return false

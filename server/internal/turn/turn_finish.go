@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -27,8 +28,6 @@ func (c *Coordinator) finishTurn(
 ) {
 	finalStatus, finalErr := "completed", ""
 	var update *db.CrewUpdate // for its captain, stored before the turn counts as ended
-	completedStatus := protocol.TurnStatusCompleted
-	completedText := ""
 	broadcastSnapshot := false
 	var beforeReleaseOnce sync.Once
 	runBeforeRelease := func() {
@@ -64,17 +63,9 @@ func (c *Coordinator) finishTurn(
 		close(m.done)
 		c.cfgMu.RLock()
 		onFin := c.onTurnFinished
-		onComp := c.onTurnCompleted
 		c.cfgMu.RUnlock()
 		if onFin != nil {
 			onFin(thread.ID)
-		}
-		if onComp != nil && !m.shutdown.Load() {
-			tr := turnRecord
-			if tr.ErrorMessage == "" && finalErr != "" {
-				tr.ErrorMessage = finalErr
-			}
-			onComp(thread, tr, completedStatus, completedText, m.allSteerSources())
 		}
 		// What was written while this turn ran is next (TON-228, TON-381).
 		if !m.shutdown.Load() {
@@ -133,7 +124,7 @@ func (c *Coordinator) finishTurn(
 					}
 				}
 			} else {
-				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %s", turnRecord.ID, thread.ID, errkind.Of(retryErr))
 			}
 		}
 	}
@@ -204,9 +195,14 @@ func (c *Coordinator) finishTurn(
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	tell, summary := "", ""
+	var answers []db.ChatAnswer
+	answer := func(status db.ChatAnswerStatus, text string) {
+		sources := append([]*protocol.MessageSource{turnRecord.Source}, m.allSteerSources()...)
+		answers = db.ChatAnswersFor(thread, turnRecord.ID, status, text, finalErr, sources...)
+	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers})
 	}
 
 	switch {
@@ -219,6 +215,7 @@ func (c *Coordinator) finishTurn(
 		if finalUsage == nil {
 			finalUsage = m.normalizer.LastUsage()
 		}
+		answer(db.ChatAnswerCompleted, "")
 		end(protocol.TurnStatusCompleted, "", "", protocol.ThreadStatusIdle)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_completed",
@@ -231,7 +228,6 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
 	case isCancelled:
-		completedStatus = protocol.TurnStatusCancelled
 		code, msg, reason := "", "", "cancelled"
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
@@ -240,6 +236,7 @@ func (c *Coordinator) finishTurn(
 			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {
 			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+			answer(db.ChatAnswerNothingToDo, "")
 			tell = crewStatusCancelled
 		}
 		end(protocol.TurnStatusCancelled, code, msg, protocol.ThreadStatusIdle)
@@ -254,9 +251,9 @@ func (c *Coordinator) finishTurn(
 		_ = c.store.UpdateThreadStatus(ctx, thread.ID, protocol.ThreadStatusIdle)
 
 	case isFailed:
-		completedStatus = protocol.TurnStatusFailed
 		if !m.shutdown.Load() {
 			tell, summary = "failed", outcome.ErrorMessage
+			answer(db.ChatAnswerFailed, "")
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
@@ -289,15 +286,16 @@ func (c *Coordinator) finishTurn(
 		if hasProposedPlan {
 			nextThreadStatus, wakeStatus = protocol.ThreadStatusAwaitingPlan, "plan_proposed"
 		}
+		text := strings.TrimSpace(outcome.FinalText)
+		if text == "" {
+			text = strings.TrimSpace(m.normalizer.AccumulatedText())
+		}
+		if IsSilentReplyText(text) {
+			text = ""
+		}
+		answer(db.ChatAnswerCompleted, text) // also when the server stops: the next one sends it
 		if !m.shutdown.Load() {
-			completedText = strings.TrimSpace(outcome.FinalText)
-			if completedText == "" {
-				completedText = strings.TrimSpace(m.normalizer.AccumulatedText())
-			}
-			if IsSilentReplyText(completedText) {
-				completedText = ""
-			}
-			tell, summary = wakeStatus, completedText
+			tell, summary = wakeStatus, text
 		}
 		end(protocol.TurnStatusCompleted, "", "", nextThreadStatus)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{

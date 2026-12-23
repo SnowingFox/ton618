@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // Flow freshness (TON-350, review v4) is kept by one boring reconciler, like the Workstream status
@@ -270,7 +271,7 @@ func (s *Server) drainFlows(ctx context.Context) {
 			// never drops the rest of the batch or holds up flows that are already due.
 			r.requeueIssue(issueID)
 			if ctx.Err() == nil {
-				log.Printf("flows: resolve issue %s: %v", issueID, err)
+				log.Printf("flows: resolve issue %s: %s", issueID, errkind.Of(err))
 			}
 			continue
 		}
@@ -291,7 +292,7 @@ func (s *Server) lookupIssueFlows(ctx context.Context, issueID string) (ids []st
 	r := s.flowRec()
 	defer func() {
 		if p := recover(); p != nil {
-			log.Printf("flows: resolve issue %s: recovered panic: %v\n%s", issueID, p, debug.Stack())
+			log.Printf("flows: resolve issue %s: recovered panic: %s\n%s", issueID, errkind.Panic(p), debug.Stack())
 			ids, err = nil, fmt.Errorf("panic: %v", p)
 		}
 	}()
@@ -333,7 +334,7 @@ func (s *Server) drainFlowBatch(ctx context.Context) {
 func (s *Server) reconcileFlowGuarded(ctx context.Context, id string) (retry bool) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Printf("flows: settle %s: recovered panic: %v\n%s", id, p, debug.Stack())
+			log.Printf("flows: settle %s: recovered panic: %s\n%s", id, errkind.Panic(p), debug.Stack())
 			retry = true
 		}
 	}()
@@ -366,7 +367,7 @@ func (s *Server) reconcileFlow(ctx context.Context, id string) (retry bool) {
 	}
 	if err != nil {
 		if !errors.Is(err, db.ErrFlowBusy) && ctx.Err() == nil {
-			log.Printf("flows: settle %s: %v", id, err)
+			log.Printf("flows: settle %s: %s", id, errkind.Of(err))
 		}
 		return true
 	}
@@ -386,7 +387,7 @@ func (s *Server) sweepFlows(ctx context.Context) {
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("flows: settle sweep: %v", err)
+				log.Printf("flows: settle sweep: %s", errkind.Of(err))
 			}
 			return
 		}
@@ -418,7 +419,7 @@ func (s *Server) broadcastSettledFlow(ctx context.Context, flowID string) {
 func runGuarded(name string, fn func()) (panicked bool) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("%s: recovered panic: %v\n%s", name, r, debug.Stack())
+			log.Printf("%s: recovered panic: %s\n%s", name, errkind.Panic(r), debug.Stack())
 			panicked = true
 		}
 	}()

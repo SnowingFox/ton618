@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -38,7 +39,7 @@ func (s *Server) outcomeSpend(ctx context.Context, o protocol.Outcome, from time
 	}
 	rows, err := s.db.OutcomeUsageSince(ctx, ids, from)
 	if err != nil {
-		log.Printf("outcomes: spend of %s: %v", o.Code, err)
+		log.Printf("outcomes: spend of %s: %s", o.Code, errkind.Of(err))
 		return 0, byThread, nil, err
 	}
 	total := 0.0

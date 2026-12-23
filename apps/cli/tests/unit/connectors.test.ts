@@ -167,6 +167,16 @@ describe('connectors command', () => {
     }
   });
 
+  test('reply --retry names the stored reply and refuses new content', async () => {
+    const { output, requests, runtime } = createTestRuntime(() => ({ body: { ok: true, conversationId: conversation.id, replyId: 'r-1' } }));
+    const run = (...args: string[]) => runCli(['node', 'ton', 'connectors', 'reply', conversation.id, ...args], '/repo', runtime);
+    expect(await run('--retry', 'r-1')).toBe(0);
+    expect(requests.map((r) => r.body)).toEqual([{ retry: 'r-1' }]);
+    expect(await run('again', '--retry', 'r-1')).toBe(1);
+    expect(requests).toHaveLength(1);
+    expect(output.stderr).toContain('--retry sends the stored reply');
+  });
+
   test('reply without text fails with a usage hint and sends nothing', async () => {
     const { runtime, output, requests } = createTestRuntime(() => ({ body: {} }));
     expect(await runCli(['node', 'ton', 'connectors', 'reply', conversation.id], '/repo', runtime)).toBe(1);

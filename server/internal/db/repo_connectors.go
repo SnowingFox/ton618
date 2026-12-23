@@ -487,19 +487,6 @@ func (d *DB) UpdateConversationFlags(ctx context.Context, id string, muted, paus
 	return d.GetExternalConversation(ctx, id)
 }
 
-// GetConversationByThread returns the conversation an integration thread answers.
-func (d *DB) GetConversationByThread(ctx context.Context, threadID string) (protocol.ExternalConversation, error) {
-	row := d.pool.QueryRow(ctx, `SELECT `+externalConversationColumns+`
-		FROM external_conversations e JOIN connectors c ON c.id = e.connector_id
-		WHERE e.thread_id = $1
-		ORDER BY e.updated_at DESC LIMIT 1`, threadID)
-	e, err := scanExternalConversation(row)
-	if err != nil {
-		return protocol.ExternalConversation{}, mapNotFound(err)
-	}
-	return e, nil
-}
-
 // ListConversationsNeedingThread returns Lark conversations of a connector that have no
 // integration thread yet (conversations that predate integration threads, migration 031).
 func (d *DB) ListConversationsNeedingThread(ctx context.Context, connectorID string) ([]protocol.ExternalConversation, error) {

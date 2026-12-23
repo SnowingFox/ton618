@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -192,7 +193,7 @@ func (s *Server) outcomeThreadGate(ctx context.Context, th protocol.Thread) (str
 // 503 Service Unavailable on lookup/spend DB errors, 409 Conflict when the budget gate refuses.
 func (s *Server) enforceOutcomeGate(w http.ResponseWriter, msg string, err error) bool {
 	if err != nil {
-		log.Printf("outcomes: budget gate check failed: %v", err)
+		log.Printf("outcomes: budget gate check failed: %s", errkind.Of(err))
 		writeError(w, http.StatusServiceUnavailable, errCodeOutcomeBudgetCheckFailed,
 			"could not verify outcome budget right now; retry shortly")
 		return false
@@ -253,7 +254,7 @@ func (s *Server) linkCrewToOutcome(ctx context.Context, created protocol.Thread,
 			continue
 		}
 		if err := s.db.LinkOutcome(ctx, st.Outcome.ID, created.ID, "", "started", false); err != nil {
-			log.Printf("outcomes: link crew %s to %s: %v", created.ID, st.Outcome.Code, err)
+			log.Printf("outcomes: link crew %s to %s: %s", created.ID, st.Outcome.Code, errkind.Of(err))
 			continue
 		}
 		_ = s.db.AddOutcomeEvent(ctx, st.Outcome.ID, st.Outcome.WorkspaceID, db.OutcomeEventInput{
@@ -312,7 +313,7 @@ func (s *Server) syncOutcomeCheck(ctx context.Context, r *http.Request, o protoc
 		RunAsUserID: runAs,
 	})
 	if err != nil {
-		log.Printf("outcomes: schedule check for %s: %v", o.Code, err)
+		log.Printf("outcomes: schedule check for %s: %s", o.Code, errkind.Of(err))
 		return
 	}
 	if id != "" && id != o.CheckAutomationID {
@@ -340,7 +341,7 @@ func (s *Server) removeOutcomeCheck(ctx context.Context, o protocol.Outcome) {
 		return
 	}
 	if err := s.outcomeScheduler.RemoveOutcomeCheck(ctx, o.CheckAutomationID); err != nil {
-		log.Printf("outcomes: remove check for %s: %v", o.Code, err)
+		log.Printf("outcomes: remove check for %s: %s", o.Code, errkind.Of(err))
 	}
 }
 

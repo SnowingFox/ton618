@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -193,7 +194,7 @@ func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string)
 	}
 	if shouldCancelTurn {
 		if err := c.store.StoreUnstoredEvents(ctx, turnID); err != nil {
-			log.Printf("turn %s: complete the blocks of a stale turn: %v", turnID, err)
+			log.Printf("turn %s: complete the blocks of a stale turn: %s", turnID, errkind.Of(err))
 		}
 		_, _ = c.store.UpdateTurnStatus(ctx, turnID, protocol.TurnStatusCancelled, "cancelled", "Cancelled stale turn", nil)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -136,7 +137,7 @@ func (c *Coordinator) noticeHold(ctx context.Context) (held bool) {
 	}
 	changes, err := hs.TakeTurnHoldChanges(ctx)
 	if err != nil {
-		log.Printf("turns: %v", err)
+		log.Printf("turns: %s", errkind.Of(err))
 	}
 	c.cfgMu.RLock()
 	report := c.onHoldChanged
@@ -157,18 +158,15 @@ func sameHold(a, b db.TurnHold) bool {
 }
 
 func describeHoldChange(ch db.TurnHoldChange) string {
-	until, why := "", ""
+	until := ""
 	if ch.HeldUntil != nil {
 		until = ch.HeldUntil.UTC().Format(time.RFC3339)
 	}
-	if ch.Reason != "" {
-		why = ": " + ch.Reason
-	}
 	switch ch.Action {
 	case "hold":
-		return fmt.Sprintf("%s holds new turns until %s%s (%d still run)", ch.By, until, why, ch.RunningTurns)
+		return fmt.Sprintf("%s holds new turns until %s (%d still run)", ch.By, until, ch.RunningTurns)
 	case "change_end":
-		return fmt.Sprintf("%s changed the end of the hold to %s%s", ch.By, until, why)
+		return fmt.Sprintf("%s changed the end of the hold to %s", ch.By, until)
 	case "resume":
 		return ch.By + " ended the hold, waiting messages start now"
 	}

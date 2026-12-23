@@ -193,13 +193,6 @@ type ChatReplyRequest struct {
 	Files  []ReplyFile
 }
 
-// ChatReplyResult describes the message(s) posted by a ChatProvider.
-type ChatReplyResult struct {
-	ExternalMessageID string
-	ExternalIDs       []string
-	URL               string
-}
-
 // ChatTypingHandle identifies a transient typing/working indicator on an inbound message.
 type ChatTypingHandle struct {
 	MessageID  string
@@ -258,8 +251,13 @@ type ChatProvider interface {
 	// DownloadMedia downloads an inbound image or file attached to a message (media in).
 	DownloadMedia(ctx context.Context, c protocol.Connector, messageID, mediaKey string, kind ChatMediaKind) (ChatMedia, error)
 
-	// Reply sends text and optional media files back to a conversation (media out + outbound reply).
-	Reply(ctx context.Context, c protocol.Connector, req ChatReplyRequest) (ChatReplyResult, error)
+	// PlanReply uploads the media files of a reply and returns its messages in order, each as a request for
+	// PostMessage. It posts nothing. The requests are stored, so they hold all that posting needs.
+	PlanReply(ctx context.Context, c protocol.Connector, req ChatReplyRequest) ([]string, error)
+
+	// PostMessage posts one planned message and returns its id. A platform that can drop doubles gets key:
+	// it is the same each time the same message is posted, and at most 50 characters long.
+	PostMessage(ctx context.Context, c protocol.Connector, request, key string) (id string, err error)
 
 	// SendNotice replies to an inbound message with a short plain-text connector notice.
 	SendNotice(ctx context.Context, c protocol.Connector, msg ChatMessage, text string) error

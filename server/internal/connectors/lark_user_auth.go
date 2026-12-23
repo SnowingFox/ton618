@@ -104,7 +104,7 @@ func NewLarkUserAuthClient(cfg LarkUserAuthConfig) *LarkUserAuthClient {
 	def(&cfg.FeishuOpen, LarkBaseURL("feishu"))
 	def(&cfg.LarkOpen, LarkBaseURL("lark"))
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: 20 * time.Second}
+		cfg.HTTPClient = outgoingHTTP(20 * time.Second)
 	}
 	if cfg.TimeUnit <= 0 {
 		cfg.TimeUnit = time.Second
