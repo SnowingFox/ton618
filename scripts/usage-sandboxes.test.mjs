@@ -133,6 +133,16 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
+  test("the details say which folder the disk number counts, where the provider counts only that one", async () => {
+    for (const [provider, text] of [["agent37", "2.0 MB used in /workspace"], ["e2b", "2.0 MB used"]]) {
+      const live = sandbox("sbx_1", { provider, state: "running", display: "running", endedAt: undefined, endReason: undefined });
+      const metric = { at: at(0), cpuCount: 2, cpuUsedPct: 1, memUsed: 9e7, memTotal: 4 * 1024 ** 3, diskUsed: 2 * 1024 ** 2, diskTotal: 8 * 1024 ** 3 };
+      const t = await open("/settings/usage?sandbox=sbx_1#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_1": { sandbox: live, events: [], canManage: false, provider: { ...CONFIG.provider, metrics: true } }, "/api/cloud/sandboxes/sbx_1/metrics": [metric] } });
+      await t.page.locator('[data-slot="cloud-resources"]').getByText(text, { exact: true }).waitFor();
+      await t.close();
+    }
+  }, 30_000);
+
   test("an admin's history asks for their own sandboxes, in every filter", async () => {
     const t = await open("/settings/usage?sandbox=history#sandboxes", { role: "admin" });
     const drawer = t.page.getByRole("dialog");

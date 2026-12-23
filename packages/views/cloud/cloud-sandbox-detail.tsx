@@ -44,6 +44,7 @@ import { ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
 import {
   cloudEndReasonLabel,
+  countedDiskFolder,
   cloudRecordState,
   cloudRunMs,
   cloudServiceLabel,
@@ -510,6 +511,7 @@ function CloudResources({
   const memMb = sb.memoryMb || rung?.memoryMb;
   const diskMb = sb.diskMb || rung?.diskMb;
   const atPause = !live && Boolean(latest);
+  const folder = countedDiskFolder(sb.provider);
 
   return (
     <div className="@container/res overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
@@ -527,7 +529,7 @@ function CloudResources({
       </div>
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
         <ResourceRow label="Disk" value={diskMb ? formatMiB(diskMb) : "—"}>
-          {latest && latest.diskUsed > 0 && <span className="tabular-nums">{formatBytes(latest.diskUsed)} used</span>}
+          {latest && latest.diskUsed > 0 && <span className="tabular-nums">{[formatBytes(latest.diskUsed), "used", folder && `in ${folder}`].filter(Boolean).join(" ")}</span>}
         </ResourceRow>
         <ResourceRow
           label={sb.template ? "Template" : "Region"}
