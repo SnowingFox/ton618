@@ -147,7 +147,7 @@ describe.skipIf(!hasChromium())("a thread somebody may not see any more (TON-360
     test(`${name}: leaves the screen and the disk at once`, () => run(path, async (app) => {
       await app.page.getByText(`Answer of ${THREADS[id].title}`).first().waitFor();
       await losesIt(app, id, [id], []);
-      await app.page.getByText("Failed to load thread").waitFor();
+      await app.page.getByText("This thread was deleted, or it isn't shared with you.").waitFor();
     }), TIMEOUT);
   }
 

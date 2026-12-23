@@ -7,6 +7,8 @@ import {
   DialogTitle,
   Skeleton,
   cn,
+  Notice,
+  NoticeAction,
 } from "@ton618/ui";
 import { cloudServiceLabel, formatClock, shortSandboxId } from "./cloud-model";
 import { useSandboxLogs } from "./cloud-sandbox-detail";
@@ -107,9 +109,9 @@ function LogsBody({ sandbox }: { sandbox: CloudSandbox }): React.JSX.Element {
             ))}
           </div>
         ) : query.isError ? (
-          <p className="py-6 text-center font-sans text-caption text-muted-foreground-2">
-            Couldn't load logs. {query.error?.message}
-          </p>
+          <Notice form="block" className="py-6 font-sans" details={query.error ? [{ label: "Message", value: query.error.message }] : []} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
+            The logs couldn't load.
+          </Notice>
         ) : lines.length === 0 ? (
           <p className="py-6 text-center font-sans text-caption text-muted-foreground-2">
             {live ? "Waiting for output…" : "No log lines."}

@@ -91,3 +91,48 @@ export function dropRefusedThread(client: QueryClient, error: unknown, query: Qu
     dropKeptText(id);
   }
 }
+
+/** The server refused one file, not the captain: it is gone, or can't be read as a file. */
+function isAboutOneFile(error: unknown): boolean {
+  const { message, code } = error as { message?: unknown; code?: unknown };
+  return message === "drive entry not found" || message === "file not found" || code === "read_only_file" || code === "symlink_rejected";
+}
+
+/** The server refused this person a captain's Drive, memory or home files as a whole. */
+export function isCaptainRefusal(error: unknown): boolean {
+  return isThreadRefusal(error) && !isAboutOneFile(error);
+}
+
+/** What is read from a captain's home; its pull requests come from the Git host. */
+const HOME_READS: ReadonlySet<unknown> = new Set(["files", "file", "soul", "memory"]);
+
+/**
+ * Whether `key` holds something out of the same store of the same captain: every list, search and file of
+ * its Drive, its memory, or its home.
+ */
+function sameStore([root, captainId, kind]: readonly unknown[], key: readonly unknown[]): boolean {
+  if (typeof captainId !== "string" || key[0] !== root || key[1] !== captainId) return false;
+  if (root === "bots") return HOME_READS.has(kind) && HOME_READS.has(key[2]);
+  return root === "drive" || root === "memory";
+}
+
+/**
+ * One read of a captain's Drive, memory or home files was refused, so none of it is this person's to see any
+ * more. Each list, search and file has an answer of its own, and the others would come back from memory as
+ * soon as somebody clears the search or opens a file again. All of them go at once: what is on screen takes
+ * the refusal, a read that is still running is cancelled, and nothing shows until the server gives it again.
+ */
+export function dropRefusedCaptainStore(client: QueryClient, error: unknown, refusedKey: readonly unknown[]): void {
+  if (!isCaptainRefusal(error)) return;
+  const cache = client.getQueryCache();
+  notifyManager.batch(() => {
+    for (const query of cache.findAll({ predicate: ({ queryKey }) => sameStore(refusedKey, queryKey) })) {
+      if (query.getObserversCount() === 0) {
+        cache.remove(query);
+        continue;
+      }
+      query.reset();
+      query.setState({ status: "error", error: error as Error, errorUpdatedAt: Date.now(), errorUpdateCount: 1 });
+    }
+  });
+}

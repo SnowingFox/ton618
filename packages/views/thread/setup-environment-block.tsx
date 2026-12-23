@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useProjectCloudSnapshots, type Thread } from "@ton618/core";
-import { Pressable, CollapsibleStep, NumberRoll, ShellToolView, cn, formatDuration } from "@ton618/ui";
+import { CollapsibleStep, Notice, NumberRoll, ShellToolView, cn, formatDuration } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
 import { shortRequestId } from "../cloud/cloud-model";
@@ -14,6 +14,8 @@ import {
   type SetupEnvironmentView,
 } from "./setup-environment-model";
 import { AddMachineFix } from "./add-machine-fix";
+import { CloudPlaceNotice } from "./cloud-place-notice";
+import { sentence } from "./cloud-problem";
 import { useThreadReadOnly } from "./thread-read-only";
 import { openModelPicker } from "../model-picker/model-picker";
 
@@ -47,7 +49,7 @@ export interface SetupEnvironmentLineProps {
 export function SetupEnvironmentLine(props: SetupEnvironmentLineProps): React.JSX.Element {
   switch (props.view.phase) {
     case "running":
-      return <SetupRunningLine {...props} />;
+      return props.view.place ? <CloudPlaceNotice place={props.view.place} threadId={props.thread?.id} /> : <SetupRunningLine {...props} />;
     case "error":
       return <SetupErrorLineForView {...props} />;
     case "ready":
@@ -289,9 +291,9 @@ function SetupErrorLineForView({
     <div
       data-slot="setup-environment"
       data-phase="error"
-      className={cn("flex min-w-0 flex-col", className)}
+      className={cn("flex min-w-0 flex-col", view.cloud && "gap-1", className)}
     >
-      <SetupErrorLine
+      {view.cloud ? <CloudSetupNotice view={view} harnessFailed={harnessFailed} action={action} /> : <SetupErrorLine
         title={view.title}
         reason={view.errorReason}
         fullMessage={view.error}
@@ -314,7 +316,7 @@ function SetupErrorLineForView({
           )
         }
         live
-      />
+      />}
       {failedCommand?.command && (
         <ShellToolView
           command={failedCommand.command}
@@ -323,6 +325,33 @@ function SetupErrorLineForView({
         />
       )}
     </div>
+  );
+}
+
+/** A sandbox that couldn't be set up, as Cloud's one line. */
+function CloudSetupNotice({ view, harnessFailed, action }: {
+  view: SetupEnvironmentView;
+  harnessFailed: boolean;
+  action: React.ReactNode;
+}): React.JSX.Element {
+  const failed = view.steps.find((s) => s.status === "error");
+  // "Connect GitHub to use acme/web: Settings → …": the action goes there.
+  const path = action && view.errorReason?.startsWith("Settings →") ? view.errorReason : undefined;
+  const text = sentence([view.title, path ? undefined : view.errorReason].filter(Boolean).join(": "));
+  return (
+    <Notice
+      live
+      tone={view.fix && view.fix.kind !== "retry" && !harnessFailed ? "neutral" : "error"}
+      action={action}
+      details={[
+        ...(path ? [{ label: "Where", value: path }] : []),
+        ...(failed ? [{ label: "Step", value: failed.label }] : []),
+        ...(view.requestId ? [{ label: "Request ID", value: view.requestId }] : []),
+      ]}
+    >
+      {/* The action already says "Connect GitHub". */}
+      {text.replace(/^Connect (.+?) to use (.+)\.$/, "$2 needs your $1 account.")}
+    </Notice>
   );
 }
 

@@ -152,6 +152,40 @@ func TestCodexReadOnlyTurnUsesReadOnlySandbox(t *testing.T) {
 	}
 }
 
+// TON-435: `codex exec resume` refuses --sandbox with exit 2, `codex exec --sandbox … resume` takes it.
+func TestCodexExecSandboxStandsBeforeResume(t *testing.T) {
+	for name, tc := range map[string]struct {
+		req  harness.TurnRequest
+		want string
+	}{
+		"read-only": {harness.TurnRequest{ReadOnly: true, PermissionMode: "bypassPermissions"}, "exec --sandbox read-only resume sid --json"},
+		"plan":      {harness.TurnRequest{Mode: "plan", PermissionMode: "bypassPermissions"}, "exec --sandbox read-only resume sid --json"},
+		"workspace": {harness.TurnRequest{PermissionMode: "plan"}, "exec --sandbox workspace-write resume sid --json"},
+		"bypass":    {harness.TurnRequest{PermissionMode: "bypassPermissions"}, "exec resume sid --json --dangerously-bypass-approvals-and-sandbox"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			exec := &mockExecTarget{handler: func(_ context.Context, req target.ExecRequest, _ io.Reader, stdout, _ io.Writer) error {
+				if req.Args[0] != "exec" {
+					return errors.New("no app-server")
+				}
+				writeJSON(stdout, map[string]any{"type": "turn.completed"})
+				return nil
+			}}
+			tc.req.TurnID, tc.req.Prompt, tc.req.ProviderSessionID = "turn", "go on", "sid"
+			active, err := harness.NewCodexRunner(nil).StartTurn(context.Background(), exec, tc.req, harness.Callbacks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = active.Wait()
+			exec.mu.Lock()
+			defer exec.mu.Unlock()
+			if got := strings.Join(exec.requests[len(exec.requests)-1].Args, " "); !strings.HasPrefix(got, tc.want) {
+				t.Errorf("args %q, want %q first", got, tc.want)
+			}
+		})
+	}
+}
+
 // The OpenCode fallback runs the plan agent without --auto approvals.
 func TestOpenCodeReadOnlyTurnUsesPlanAgent(t *testing.T) {
 	// The ACP handshake fails against this mock, so the runner falls back to `opencode run`.

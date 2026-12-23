@@ -25,6 +25,7 @@ required (` + "`make server`" + ` sets the local one).
   seal-secrets | unseal-secrets   encrypt the stored secrets, or write them back as plain text
   password-user <command>         accounts for username + password sign-in
   storage <command>               check or move the file storage
+  codex-usage [--turns] [--write] list Codex turns stored with a running total; --write corrects them
   help                            print this
 `
 
@@ -47,6 +48,8 @@ func checkStart(args []string, getenv func(string) string, stdout, stderr io.Wri
 		needsDatabase, rest = len(rest) > 0 && !asksForHelp(rest), nil // it reads its own arguments
 	case command == "storage":
 		needsDatabase, rest = false, nil
+	case command == "codex-usage":
+		needsDatabase, rest = !asksForHelp(rest), nil
 	case command == "seal-secrets" || command == "unseal-secrets":
 	default:
 		rest = args
