@@ -146,7 +146,8 @@ func quoteText(from protocol.Thread, m protocol.ChatMessage) string {
 		text = strings.ToValidUTF8(text[:inlineQuoteBytes], "") + " …"
 		note = ", cut here and attached in full"
 	}
-	return fmt.Sprintf("[quoted from the chat of %s, written by %s%s]\n> %s", firstNonEmptyStr(from.Code, from.ID), who, note, strings.ReplaceAll(text, "\n", "\n> "))
+	// The chat draws it as a card (packages/views/thread/quoted-message.tsx reads this line).
+	return fmt.Sprintf("[quoted from the chat of %s, written by %s%s · ref %s]\n> %s", firstNonEmptyStr(from.Code, from.ID), who, note, m.Ref, strings.ReplaceAll(text, "\n", "\n> "))
 }
 
 func shortRef(ref string) string {

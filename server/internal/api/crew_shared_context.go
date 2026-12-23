@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -13,8 +12,10 @@ import (
 
 // sendingTurn is the turn an agent thread makes this request from.
 func (s *Server) sendingTurn(r *http.Request, agent protocol.Thread) string {
-	if p := auth.FromContext(r.Context()); p.Kind == auth.PrincipalTurn && p.ThreadID == agent.ID && p.TurnID != "" {
-		return p.TurnID
+	if id := callingTurn(r); id != "" {
+		if t, err := s.db.GetTurn(r.Context(), id); err == nil && t.ThreadID == agent.ID {
+			return id
+		}
 	}
 	if s.coordinator == nil {
 		return ""

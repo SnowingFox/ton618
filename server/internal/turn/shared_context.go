@@ -34,24 +34,41 @@ func (c *Coordinator) SetSharedContextProvider(fn SharedContextProvider) {
 	c.cfgMu.Unlock()
 }
 
-// sharedContextSection is empty for anyone but crew, and on any error: it never delays or fails a turn.
-func (c *Coordinator) sharedContextSection(ctx context.Context, crew protocol.Thread, source *protocol.MessageSource) string {
+// sharedContextSection returns the section for the crew's instructions, and the note that goes behind its captain's
+// brief. Both are empty for anyone but crew, and on any error: it never delays or fails a turn.
+func (c *Coordinator) sharedContextSection(ctx context.Context, crew protocol.Thread, source *protocol.MessageSource) (section, note string) {
 	if crew.IsCaptain || strings.TrimSpace(crew.CaptainID) == "" {
-		return ""
+		return "", ""
 	}
 	c.cfgMu.RLock()
 	fn := c.sharedContext
 	c.cfgMu.RUnlock()
 	if fn == nil {
-		return ""
+		return "", ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, sharedContextTimeout)
 	defer cancel()
 	shared, ok := fn(ctx, crew, source)
 	if !ok {
-		return ""
+		return "", ""
 	}
-	return FormatSharedContext(shared)
+	if source != nil && source.Relation == "captain" && len(shared.Asked) > 0 {
+		note = briefNote(shared)
+	}
+	return FormatSharedContext(shared), note
+}
+
+// briefNote stands right behind the brief, where a model weighs it. In a trial, crew read the request but didn't say
+// what the brief left out while this was only in their instructions.
+func briefNote(shared SharedContext) string {
+	ref := firstNonEmptyStr(strings.TrimSpace(shared.Captain.Code), shared.Captain.ID)
+	reads := make([]string, 0, sharedAskedMax)
+	for _, m := range shared.Asked[max(0, len(shared.Asked)-sharedAskedMax):] {
+		reads = append(reads, fmt.Sprintf("`ton threads chat %s --ref %s`", ref, m.Ref))
+	}
+	return "\n\n[ton618: this brief is your captain's summary of what a person asked for. Before you start, read the request itself: " + strings.Join(reads, ", ") +
+		". Go through it, and through any reference in it, part by part. End your last message with a line that starts with \"Not in the brief:\" and names every part of the request or its reference " +
+		"that this brief leaves out, or says \"nothing\". Your captain decides about those parts; don't build them unasked.]"
 }
 
 // FormatSharedContext tells a crew who its captain is, what people asked for, and how to read more.
@@ -75,7 +92,7 @@ func FormatSharedContext(shared SharedContext) string {
 	for _, m := range asked {
 		sb.WriteString(formatAsked(ref, m))
 	}
-	sb.WriteString("When a quote is cut or names images or files, read that message in full before you start. If the brief leaves out something they asked for, tell your captain and don't drop it silently.")
+	sb.WriteString("When a quote is cut or names images or files, read that message in full before you start.")
 	return sb.String()
 }
 

@@ -30,6 +30,7 @@ type launchRouteContext struct {
 type launchPromptAndEnv struct {
 	workstreamPrefix   string
 	botPromptPrefix    string
+	briefNote          string // behind the captain's brief (TON-428)
 	systemInstructions string
 	extraEnv           map[string]string
 	mode               string
@@ -320,8 +321,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			}
 		}
 	}
-	if section := c.sharedContextSection(ctx, thread, input.Source); section != "" {
-		crewExtras = append(crewExtras, section)
+	sharedSection, briefNote := c.sharedContextSection(ctx, thread, input.Source)
+	if sharedSection != "" {
+		crewExtras = append(crewExtras, sharedSection)
 	}
 	if section := c.relatedThreadsSection(ctx, thread); section != "" {
 		crewExtras = append(crewExtras, section)
@@ -466,6 +468,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	return launchPromptAndEnv{
 		workstreamPrefix:   workstreamPrefix,
 		botPromptPrefix:    botPromptPrefix,
+		briefNote:          briefNote,
 		systemInstructions: systemInstructions,
 		extraEnv:           extraEnv,
 		mode:               mode,
