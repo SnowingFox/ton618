@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
@@ -359,6 +360,45 @@ func TestAMessageDuringASlowFirstQuestion(t *testing.T) {
 	e.finish <- struct{}{}
 	if next, err := e.store.GetTurn(context.Background(), e.waitStarted()); err != nil || next.UserMessage != "and this" {
 		t.Errorf("next turn: %q, %v", next.UserMessage, err)
+	}
+}
+
+// A new server has taken over while the old one still asks for the first time. A message sent to the new one
+// is refused by the old one, so the new one stores it: the old one would lose it with the turn.
+func TestAMessageToTheNextServerDuringTheWait(t *testing.T) {
+	ctx := context.Background()
+	asked, release := make(chan struct{}), make(chan struct{})
+	e := newGitWaitEnv(t, func(n int) (turn.GitAccess, error) {
+		if n == 1 {
+			close(asked)
+			<-release
+		}
+		return turn.GitAccess{}, githubAway
+	})
+	old := e.server()
+	tr := e.start(old)
+	<-asked
+	dir := t.TempDir()
+	drain, err := hotreload.StartDrainServer(filepath.Join(dir, "p-4242.sock"), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer drain.Close()
+	old.SetCrewWakeForwarder(drain.PublishCrewWake)
+	peers := hotreload.NewPeerHub(hotreload.PeerHubConfig{Dir: dir})
+	defer peers.Close()
+	peers.DiscoverAndAttach(ctx)
+	next := e.server()
+	next.SetPeerProxy(peers)
+
+	res, err := next.SendOrSteer(ctx, e.th.ID, turn.StartTurnInput{Message: "and this", UserID: db.DefaultUserID})
+	close(release)
+	if err != nil || res.Queued == nil {
+		t.Errorf("send = %+v, %v, want it stored", res, err)
+	}
+	e.cutWithRetry(old, tr.ID)
+	if q, err := e.store.ListThreadQueuedMessages(ctx, e.th.ID); err != nil || len(q) != 1 || q[0].Message != "and this" {
+		t.Errorf("stored: %+v, %v", q, err)
 	}
 }
 

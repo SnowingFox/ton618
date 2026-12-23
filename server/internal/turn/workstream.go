@@ -64,12 +64,11 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if isPlanInput(input) {
 		return SendResult{}, ErrPlanNeedsIdle // a plan never joins a running turn (H2)
 	}
-	if c.waitsForGitHost(threadID) {
-		return SendResult{}, ErrTurnAlreadyActive
-	}
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
+	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); err != nil {
+		return SendResult{}, err
+	} else if ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	err := ErrNoActiveTurn
