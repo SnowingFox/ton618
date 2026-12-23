@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 
@@ -22,6 +23,9 @@ import (
 )
 
 const defaultLocalPTYKillGrace = 1 * time.Second
+
+// readEndGrace is how long the last output may take after the terminal was closed.
+const readEndGrace = 500 * time.Millisecond
 
 // localPTYKillGrace is overrideable in tests for fast SIGTERM->SIGKILL checks.
 var localPTYKillGrace = defaultLocalPTYKillGrace
@@ -44,8 +48,8 @@ type localPTYSession struct {
 
 	writeMu sync.Mutex
 
-	// fdMu serializes ioctl (ptmx.Fd() inside pty.Setsize) against ptmx.Close(), because
-	// os.File.Fd() does not acquire internal/poll's fd_mutex.
+	// fdMu serializes the ioctls against ptmx.Close(). Never call ptmx.Fd(), also not through pty.Setsize: it puts the
+	// terminal back into blocking mode (closableTerminal).
 	fdMu     sync.Mutex
 	fdClosed bool
 
@@ -103,7 +107,7 @@ func StartLocalPTY(ctx context.Context, spec PTYSpec) (PTYSession, error) {
 		cwd:         cwd,
 		shell:       shellPath,
 		cmd:         cmd,
-		ptmx:        ptmx,
+		ptmx:        closableTerminal(ptmx),
 		queue:       newPTYEventQueue(),
 		waitDone:    make(chan struct{}),
 		readDone:    make(chan struct{}),
@@ -217,7 +221,8 @@ func (s *localPTYSession) Resize(ctx context.Context, cols, rows uint16) error {
 	if s.fdClosed {
 		return io.ErrClosedPipe
 	}
-	return pty.Setsize(s.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
+	size := pty.Winsize{Cols: cols, Rows: rows}
+	return ioctlTerminal(s.ptmx, syscall.TIOCSWINSZ, unsafe.Pointer(&size))
 }
 
 func (s *localPTYSession) Signal(ctx context.Context, sig string) error {
@@ -291,10 +296,14 @@ func (s *localPTYSession) waitLoop() {
 	case <-s.readDone:
 		drain.Stop()
 	case <-drain.C:
-		s.closePTMX()
-		<-s.readDone
 	}
 	s.closePTMX()
+	left := time.NewTimer(readEndGrace)
+	select {
+	case <-s.readDone:
+	case <-left.C: // a program that outlives the shell holds the terminal, and the read doesn't end
+	}
+	left.Stop()
 
 	if s.timedOut.Load() {
 		return
@@ -340,16 +349,16 @@ func (s *localPTYSession) Close() error {
 		s.closePTMX()
 
 		// Wait briefly for reaper & reader goroutines so FDs and child processes are reaped.
-		reap := time.NewTimer(2 * time.Second)
+		reap, stop := context.WithTimeout(context.Background(), 2*time.Second) // for both together
 		select {
 		case <-s.waitDone:
-		case <-reap.C:
+		case <-reap.Done():
 		}
 		select {
 		case <-s.readDone:
-		case <-reap.C:
+		case <-reap.Done():
 		}
-		reap.Stop()
+		stop()
 
 		if !s.timedOut.Load() {
 			s.queue.stop()

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -300,7 +301,52 @@ func TestForegroundGroup(t *testing.T) {
 }
 
 // The idle timeout of a sandbox's terminal waits for the program in front of the shell, and not for one in the background.
+// Programs inherit an ignored SIGHUP, for example from nohup. The end of the shell is reported all the same.
 func TestIdleTimeoutWaitsForAProgram(t *testing.T) {
+	t.Run("hang-up as usual", func(t *testing.T) {
+		signal.Reset(syscall.SIGHUP)
+		idleTimeoutCases(t)
+	})
+	t.Run("hang-up ignored", func(t *testing.T) {
+		signal.Ignore(syscall.SIGHUP)
+		defer signal.Reset(syscall.SIGHUP)
+		idleTimeoutCases(t)
+	})
+}
+
+// The same for a shell without a daemon in between: Close comes back, and the shell and our end of its terminal are gone.
+func TestCloseWithAProgramThatStays(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	defer signal.Reset(syscall.SIGHUP)
+	s, err := StartLocalPTY(t.Context(), PTYSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Write(t.Context(), []byte("sleep 15 &\necho RE''ADY\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitForPTYOutput(t, s, "READY", 5*time.Second)
+	if err := s.Resize(t.Context(), 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() { defer close(closed); _ = s.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(6 * time.Second):
+		t.Fatal("Close waits for the program")
+	}
+	waitForPIDGone(t, s.PID(), 3*time.Second)
+	for open := true; open; {
+		select {
+		case _, open = <-s.Events():
+		case <-time.After(3 * time.Second):
+			t.Fatal("the events don't end")
+		}
+	}
+}
+
+func idleTimeoutCases(t *testing.T) {
 	const idle = 1200 * time.Millisecond
 	_, _, remote := startTestDaemonOnHub(t, DaemonConfig{PTYIdleTimeout: idle})
 	for name, tc := range map[string]struct {
@@ -308,10 +354,11 @@ func TestIdleTimeoutWaitsForAProgram(t *testing.T) {
 		command string
 		atLeast time.Duration
 	}{
-		"a program in front":      {true, "sleep 3\n", 3 * time.Second},
-		"one in the background":   {true, "sleep 30 &\n", 0},
-		"a computer's own shell":  {false, "sleep 30\n", 0},
-		"nothing runs in a shell": {true, "true\n", 0},
+		"a program in front":       {true, "sleep 3\n", 3 * time.Second},
+		"one in the background":    {true, "sleep 30 &\n", 0},
+		"one that ignores the end": {true, "(trap '' HUP; exec sleep 15) &\n", 0},
+		"a computer's own shell":   {false, "sleep 30\n", 0},
+		"nothing runs in a shell":  {true, "true\n", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, err := remote.StartPTY(t.Context(), PTYSpec{Cwd: t.TempDir(), KeepWhileRunning: tc.keep})

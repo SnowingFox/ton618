@@ -388,6 +388,26 @@ func TestTerminalIsShared(t *testing.T) {
 	}
 }
 
+// Somebody who comes later sees the end of what was there, and no more than the last 64 KiB.
+func TestTerminalReplaysTheEnd(t *testing.T) {
+	f := newTerminalFixture(t)
+	if code, why := f.wake("manual"); code != http.StatusOK {
+		t.Fatalf("%d %s", code, why)
+	}
+	first, m := f.open(f.creatorTok, "")
+	if m.Type != "ready" {
+		t.Fatalf("%+v", m)
+	}
+	sh := f.agents.shell(0)
+	for _, part := range []string{"FIRST" + strings.Repeat("a", 32<<10), strings.Repeat("b", 32<<10), strings.Repeat("c", 32<<10) + "LAST"} {
+		sh.events <- sandbox.PTYEvent{PID: sh.pid, Data: []byte(part)}
+	}
+	readShellUntil(t, first, "LAST", 5*time.Second)
+	if out, _ := readShellUntil(t, f.dial(f.viewerTok, ""), "LAST", 5*time.Second); len(out) != 64<<10 || strings.Contains(out, "FIRST") {
+		t.Errorf("%d bytes", len(out))
+	}
+}
+
 // Whoever loses the right to write is cut off with the next key, also when nothing told this server about it.
 func TestTerminalAccessIsAskedForInput(t *testing.T) {
 	f := newTerminalFixture(t)

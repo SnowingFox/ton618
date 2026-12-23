@@ -18,15 +18,8 @@ func (s *localPTYSession) runsSomething() bool {
 	if s.fdClosed || s.pid == 0 {
 		return false
 	}
-	conn, err := s.ptmx.SyscallConn()
-	if err != nil {
-		return false
-	}
 	var group int32
-	var errno syscall.Errno
-	if err := conn.Control(func(fd uintptr) {
-		_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(syscall.TIOCGPGRP), uintptr(unsafe.Pointer(&group)))
-	}); err != nil || errno != 0 {
+	if ioctlTerminal(s.ptmx, syscall.TIOCGPGRP, unsafe.Pointer(&group)) != nil {
 		stat, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", s.pid)) // gVisor doesn't answer the call, but says it here
 		group = foregroundGroup(string(stat))
 	}
@@ -42,4 +35,20 @@ func foregroundGroup(stat string) int32 {
 		}
 	}
 	return 0
+}
+
+// ioctlTerminal leaves the terminal in the mode that it is in.
+func ioctlTerminal(ptmx *os.File, request uintptr, arg unsafe.Pointer) error {
+	conn, err := ptmx.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var errno syscall.Errno
+	if err := conn.Control(func(fd uintptr) { _, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, request, uintptr(arg)) }); err != nil {
+		return err
+	}
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }

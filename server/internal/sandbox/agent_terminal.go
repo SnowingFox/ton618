@@ -161,8 +161,8 @@ func (t *sharedTerminal) view() *terminalView {
 		return nil
 	}
 	v := &terminalView{t: t, events: make(chan PTYEvent, terminalBehind)}
-	if len(t.tail) > 0 {
-		v.events <- PTYEvent{PID: t.sess.PID(), Data: slices.Clone(t.tail)}
+	if tail := t.tail[max(0, len(t.tail)-terminalTail):]; len(tail) > 0 {
+		v.events <- PTYEvent{PID: t.sess.PID(), Data: slices.Clone(tail)}
 	}
 	t.views = append(t.views, v)
 	return v
