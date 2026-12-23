@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -190,6 +191,9 @@ func TestFallbackLogHoldsNoAgentText(t *testing.T) {
 					out = map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "bad input: PRIVATE words", "data": "PRIVATE"}}
 				}
 				writeJSON(stdout, out)
+				if m.Method == "turn/start" && failing != "turn/start" {
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"status": "completed"}})
+				}
 			}
 			return nil
 		}}
@@ -205,10 +209,86 @@ func TestFallbackLogHoldsNoAgentText(t *testing.T) {
 	codex, openCode := harness.NewCodexRunner(nil), harness.NewOpenCodeRunner(nil)
 	wantLogged(t, logOf(start(codex, agent("turn/start", false))), "codex exec: turn/start: refused, code -32602")
 	wantLogged(t, logOf(start(codex, agent("thread/resume", true))), "codex exec: thread/resume: closed")
+	wantLogged(t, logOf(start(codex, agent("thread/resume", false))), "a new codex thread: thread/resume: refused, code -32602")
 	wantLogged(t, logOf(start(openCode, agent("initialize", true))), "opencode run: initialize: closed")
 	wantLogged(t, logOf(func() {
 		_, _ = harness.AskCodexSideQuestion(context.Background(), agent("thread/fork", false), req, "PRIVATE question")
 	}), "side question", "thread/fork: refused, code -32602")
 	req.ProviderSessionID = "" // a new session
 	wantLogged(t, logOf(start(openCode, agent("session/new", false))), "opencode run: session/new: refused, code -32602")
+}
+
+// TON-435: the resume of a long session used up the time of the step after it. The turn ran in the
+// fallback, and the log blamed thread/start.
+func TestCodexSlowResume(t *testing.T) {
+	run := func(resumeTakes, resumeLimit time.Duration) (started []string, logged string) {
+		var mu sync.Mutex
+		mock := &mockExecTarget{handler: func(_ context.Context, req target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			var out sync.Mutex
+			send := func(v map[string]any) {
+				out.Lock()
+				defer out.Unlock()
+				writeJSON(stdout, v)
+			}
+			var late sync.WaitGroup
+			defer late.Wait()
+			mu.Lock()
+			started = append(started, req.Args[0])
+			mu.Unlock()
+			sc := bufio.NewScanner(stdin)
+			for sc.Scan() {
+				var m struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 {
+					continue
+				}
+				mu.Lock()
+				started = append(started, m.Method)
+				mu.Unlock()
+				thread := map[string]any{"thread": map[string]any{"id": "s"}, "turn": map[string]any{"id": "t"}}
+				if m.Method == "thread/resume" {
+					late.Add(1)
+					go func(id json.RawMessage) {
+						defer late.Done()
+						time.Sleep(resumeTakes)
+						send(map[string]any{"jsonrpc": "2.0", "id": id, "result": thread})
+					}(m.ID)
+					continue
+				}
+				if m.Method == "thread/start" {
+					thread["thread"] = map[string]any{"id": "new"}
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": thread})
+				if m.Method == "turn/start" {
+					send(map[string]any{"jsonrpc": "2.0", "method": "turn/completed", "params": map[string]any{"turn": map[string]any{"id": "t", "status": "completed"}}})
+				}
+			}
+			return nil
+		}}
+		r := harness.NewCodexRunner(nil)
+		harness.SetCodexLimitsForTest(r, resumeLimit, 2*time.Second)
+		logged = logOf(func() {
+			active, err := r.StartTurn(context.Background(), mock, harness.TurnRequest{ThreadID: "thread-1", TurnID: "turn-1", Prompt: "PRIVATE words", ProviderSessionID: "s"}, harness.Callbacks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = active.Wait()
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return started, logged
+	}
+
+	// Longer than the other steps may take, within its own limit.
+	if started, logged := run(2500*time.Millisecond, 20*time.Second); slices.Contains(started, "exec") || slices.Contains(started, "thread/start") || logged != "" {
+		t.Errorf("a slow resume: %v, log %q", started, logged)
+	}
+	// Over its limit: the fallback goes on with the same session, and the log names the resume.
+	started, logged := run(time.Second, 100*time.Millisecond)
+	if !slices.Contains(started, "exec") || slices.Contains(started, "thread/start") {
+		t.Errorf("a resume over its limit: %v", started)
+	}
+	wantLogged(t, logged, "codex exec", "thread/resume: timeout")
 }

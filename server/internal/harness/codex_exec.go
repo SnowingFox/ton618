@@ -19,19 +19,21 @@ import (
 
 func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	args := []string{"exec"}
-	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
-		args = append(args, "resume", sid, "--json")
-	} else {
-		args = append(args, "--json")
-	}
-	args = append(args, codexConfigArgs(req)...)
-	normPerm := NormalizePermissionMode(req.PermissionMode)
-	if req.Mode == "plan" || req.ReadOnly {
+	readOnly := req.Mode == "plan" || req.ReadOnly
+	bypass := !readOnly && NormalizePermissionMode(req.PermissionMode) == "bypassPermissions"
+	// --sandbox belongs to `exec`: after `resume` Codex refuses it and the turn fails (TON-435).
+	if readOnly {
 		args = append(args, "--sandbox", "read-only")
-	} else if normPerm == "bypassPermissions" {
-		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
-	} else {
+	} else if !bypass {
 		args = append(args, "--sandbox", "workspace-write")
+	}
+	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
+		args = append(args, "resume", sid)
+	}
+	args = append(args, "--json")
+	args = append(args, codexConfigArgs(req)...)
+	if bypass {
+		args = append(args, "--dangerously-bypass-approvals-and-sandbox")
 	}
 	// The project's other folders (TON-194) are writable too; `codex exec resume` has no
 	// --add-dir, so a resumed exec turn gets them from the brief only.

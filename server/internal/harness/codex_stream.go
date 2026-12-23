@@ -10,6 +10,10 @@ import (
 )
 
 func (t *codexAppServerTurn) handleNotification(method string, params json.RawMessage) {
+	if id := t.subagentThread(method, params); id != "" {
+		t.handleSubagentNotification(id, method, params)
+		return
+	}
 	switch method {
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		var p struct {
