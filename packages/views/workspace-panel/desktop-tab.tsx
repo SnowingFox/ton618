@@ -31,7 +31,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
   cn,
   copyText,
@@ -64,7 +63,7 @@ export interface DesktopTabProps {
   sandbox?: CloudSandbox | null;
   /** True once the thread's live machine query has resolved (so `sandbox === null` means no live machine). */
   sandboxLoaded?: boolean;
-  /** Whether the current user has edit access to the thread (false forces view-only). */
+  /** Whether the current user may edit the thread. Without that there is no desktop, only the reason. */
   canEdit?: boolean;
   /** Called once wake creates/resumes a machine so the tab re-keys to `desktop:<id>`. */
   onSandboxResolved?: (sandboxId: string) => void;
@@ -123,7 +122,6 @@ export function DesktopTab({
   );
   const [errorView, setErrorView] = React.useState<DesktopErrorView | null>(null);
   const [disconnectNote, setDisconnectNote] = React.useState<string>("Desktop disconnected");
-  const [forcedViewOnly, setForcedViewOnly] = React.useState(!canEdit);
   const [userViewOnly, setUserViewOnly] = React.useState(false);
   const [scaleToFit, setScaleToFit] = React.useState(true);
   const [desktopName, setDesktopName] = React.useState<string>("");
@@ -152,12 +150,7 @@ export function DesktopTab({
     setConnectTarget(sandboxId);
   }, [sandboxId, connectTarget]);
 
-  const effectiveViewOnly = !canEdit || forcedViewOnly || userViewOnly;
-
-  // Keep forcedViewOnly synced with thread edit permission.
-  React.useEffect(() => {
-    if (!canEdit) setForcedViewOnly(true);
-  }, [canEdit]);
+  const effectiveViewOnly = !canEdit || userViewOnly;
 
   // Reflect live RFB options immediately without reconnecting.
   React.useEffect(() => {
@@ -365,16 +358,13 @@ export function DesktopTab({
           }
         }
         if (cancelled) return;
-        if (session.viewOnly) {
-          setForcedViewOnly(true);
-        }
         if (session.width && session.height) {
           lastRemoteGeomRef.current = { width: session.width, height: session.height };
         }
 
         // If desktop was already running at a different size (e.g. reopened at 390px or docked width),
         // resize it before connecting so the initial framebuffer fills the pane with zero letterbox.
-        const canResizeNow = canEdit && !session.viewOnly && !userViewOnly;
+        const canResizeNow = !userViewOnly;
         if (canResizeNow && paneGeom && shouldResizeDesktop(lastRemoteGeomRef.current, paneGeom)) {
           try {
             const resized = await resizeRef.current({
@@ -406,15 +396,14 @@ export function DesktopTab({
           { getAuthToken: platformRef.current.getAuthToken },
         );
 
-        const isViewOnly = !canEdit || session.viewOnly || userViewOnly;
         const rfb = new RFBCtor(host, wsUrl, {
           shared: true,
           wsProtocols: ["binary"],
         });
         rfb.scaleViewport = scaleToFit;
         rfb.clipViewport = !scaleToFit;
-        rfb.resizeSession = !isViewOnly;
-        rfb.viewOnly = isViewOnly;
+        rfb.resizeSession = !userViewOnly;
+        rfb.viewOnly = userViewOnly;
         rfb.focusOnClick = true;
         rfb.background = "transparent";
         rfbRef.current = rfb;
@@ -655,14 +644,10 @@ export function DesktopTab({
               <DropdownMenuContent side="bottom" align="end" className="w-52" data-slot="desktop-options-menu">
                 <DropdownMenuCheckboxItem
                   checked={effectiveViewOnly}
-                  disabled={!canEdit || forcedViewOnly}
                   onCheckedChange={(checked) => setUserViewOnly(Boolean(checked))}
                 >
                   <Eye aria-hidden />
                   <span className="min-w-0 flex-1">View only</span>
-                  {(!canEdit || forcedViewOnly) && (
-                    <DropdownMenuShortcut className="text-[10px]">Read-only</DropdownMenuShortcut>
-                  )}
                 </DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem
                   checked={scaleToFit}
