@@ -16,6 +16,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -241,7 +242,7 @@ func (s *Server) handleStartLarkBindVerify(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	begin, err := s.larkUserAuthClient().Begin(ctx, *c.Lark)
 	if err != nil {
-		log.Printf("lark bind verify: begin for connector %s: %v", c.ID, err)
+		log.Printf("lark bind verify: begin for connector %s: %s", c.ID, errkind.Of(err))
 		var oe *connectors.LarkOAuthError
 		if errors.As(err, &oe) && !oe.Transient() {
 			// Feishu refused the app itself (wrong or rotated credentials): retrying won't help.
@@ -303,7 +304,7 @@ func (s *Server) handlePollLarkBindVerify(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		var oe *connectors.LarkOAuthError
 		if errors.As(err, &oe) && !oe.Transient() {
-			log.Printf("lark bind verify %s: %v", id, err)
+			log.Printf("lark bind verify %s: %s", id, errkind.Of(err))
 			s.dropBindVerify(r.Context(), id, st)
 			writeJSON(w, http.StatusOK, LarkBindVerifyView{ID: id, Status: "error", Message: "Couldn't confirm with " + connectorCloud(c) + ". Try again."})
 			return
@@ -390,7 +391,7 @@ func (s *Server) finishLarkBind(ctx context.Context, c protocol.Connector, token
 	case errors.Is(err, db.ErrBindTokenUsed):
 		return LarkBindVerifyView{ID: id, Status: "used"}
 	case err != nil:
-		log.Printf("lark bind: connector %s: consume: %v", c.ID, err)
+		log.Printf("lark bind: connector %s: consume: %s", c.ID, errkind.Of(err))
 		return LarkBindVerifyView{ID: id, Status: "error", Message: "Couldn't link right now. Try again."}
 	}
 	out := LarkBindVerifyView{ID: id, Status: "linked", BotID: c.BotID, BotName: firstNonBlank(c.BotName, connectorBotDisplayName(c))}

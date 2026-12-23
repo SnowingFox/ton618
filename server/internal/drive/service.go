@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -553,7 +554,7 @@ func (s *Service) CleanupOrphanBlobs(ctx context.Context, keys []string) {
 			}
 			return err
 		}); err != nil {
-			log.Printf("drive: cleanup orphan blob %s: %v", k, err)
+			log.Printf("drive: cleanup orphan blob %s: %s", k, errkind.Of(err))
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 const (
@@ -136,10 +137,8 @@ func (c *Coordinator) classifyErrorForTurn(
 		Message:           rawMessage,
 	})
 	if res.Sanitized {
-		log.Printf(
-			"turn %s (thread %s, route=%s/%s): sanitized turn error as %s (rawCode=%q): %s",
-			turnID, thread.ID, turnReq.RouteKind, routeMeta.RouteID, res.Code, rawCode, rawMessage,
-		)
+		log.Printf("turn %s (thread %s, %s, route=%s/%s): sanitized turn error as %s (code %s): %s",
+			turnID, thread.ID, thread.Harness, turnReq.RouteKind, routeMeta.RouteID, res.Code, errkind.Code(rawCode), errkind.Text(rawMessage))
 	}
 	return res
 }
@@ -152,10 +151,10 @@ func (c *Coordinator) classifyErrorForTurn(
 //     unsupported model) are preserved unmasked even on the managed official gateway.
 //  3. LLM / gateway / auth / network errors are routed by ownership:
 //     - Managed / official gateway (or internal platform relay auth error): masked behind
-//       `gateway_connection_error` with a calm generic message (`Sanitized: true` so the caller
-//       logs the full raw error server-side).
+//     `gateway_connection_error` with a calm generic message (`Sanitized: true` so the caller
+//     logs the full raw error server-side).
 //     - User's own gateway / Magpie / subscription / BYOK: tagged `user_gateway_error` with a
-//       clean source label and the FULL raw error message passed through verbatim.
+//     clean source label and the FULL raw error message passed through verbatim.
 func classifyTurnFailure(in turnFailureInput) turnFailureResult {
 	code := strings.TrimSpace(in.Code)
 	rawMsg := strings.TrimSpace(in.Message)

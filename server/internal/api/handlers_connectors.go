@@ -14,6 +14,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -249,7 +250,7 @@ func (s *Server) connectorView(r *http.Request, c protocol.Connector) protocol.C
 func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID string) {
 	list, err := s.db.ListConnectors(ctx, workspaceID)
 	if err != nil {
-		log.Printf("disable connectors of %s: %v", botID, err)
+		log.Printf("disable connectors of %s: %s", botID, errkind.Of(err))
 		return
 	}
 	for _, c := range list {
@@ -258,7 +259,7 @@ func (s *Server) disableBotConnectors(ctx context.Context, workspaceID, botID st
 		}
 		c.Enabled = false
 		if _, err := s.db.UpdateConnector(ctx, c); err != nil {
-			log.Printf("disable connector %s: %v", c.ID, err)
+			log.Printf("disable connector %s: %s", c.ID, errkind.Of(err))
 			continue
 		}
 		log.Printf("connector %s paused: thread %s is no longer a captain", c.ID, botID)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -646,7 +647,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 	if len(staleClean) > 0 {
 		removed, rmErr := removeCleanSandboxFiles(ctx, execTarget, driveDir, staleClean)
 		if rmErr != nil {
-			log.Printf("drive sync pull %s: remove stale local files: %v", captainID, rmErr)
+			log.Printf("drive sync pull %s: remove stale local files: %s", captainID, errkind.Of(rmErr))
 		} else {
 			for _, rel := range removed {
 				delete(scan.Manifest.Files, rel)
@@ -685,13 +686,13 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 		}
 		rc, err := s.blobs.Get(ctx, entry.BlobKey)
 		if err != nil {
-			log.Printf("drive sync pull %s/%s: open blob: %v", captainID, entry.Path, err)
+			log.Printf("drive sync pull %s: open the blob of file %s: %s", captainID, entry.ID, errkind.Of(err))
 			continue
 		}
 		wErr := writeSandboxFile(ctx, execTarget, driveDir, entry.Path, rc, entry.SizeBytes)
 		_ = rc.Close()
 		if wErr != nil {
-			log.Printf("drive sync pull %s/%s: write sandbox: %v", captainID, entry.Path, wErr)
+			log.Printf("drive sync pull %s: write file %s to the sandbox: %s", captainID, entry.ID, errkind.Of(wErr))
 			continue
 		}
 		scan.Manifest.Files[entry.Path] = entry.SHA256
@@ -701,7 +702,7 @@ func (s *Service) SyncSandboxPull(ctx context.Context, execTarget target.Executi
 	}
 	if manifestChanged {
 		if err := writeSandboxManifest(ctx, execTarget, driveDir, scan.Manifest); err != nil {
-			log.Printf("drive sync pull %s: write manifest: %v", captainID, err)
+			log.Printf("drive sync pull %s: write manifest: %s", captainID, errkind.Of(err))
 		}
 	}
 	return pulled, nil
@@ -728,7 +729,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 	if len(scan.Files) == 0 {
 		if scan.ManifestCorrupt {
 			if err := writeSandboxManifest(ctx, execTarget, driveDir, newSyncManifest(captainID)); err != nil {
-				log.Printf("drive sync push %s: repair corrupt manifest: %v", captainID, err)
+				log.Printf("drive sync push %s: repair corrupt manifest: %s", captainID, errkind.Of(err))
 			}
 		}
 		return 0, nil
@@ -787,7 +788,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 			Timeout: 60 * time.Second,
 		})
 		if err != nil {
-			log.Printf("drive sync push %s/%s: open sandbox file: %v", captainID, rel, err)
+			log.Printf("drive sync push %s: open a sandbox file of %d bytes: %s", captainID, local.Size, errkind.Of(err))
 			pushErrs = append(pushErrs, fmt.Errorf("%s: open sandbox file: %w", rel, err))
 			continue
 		}
@@ -827,7 +828,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		waitErr := proc.Wait()
 		<-doneErr
 		if putErr != nil || waitErr != nil {
-			log.Printf("drive sync push %s/%s: put=%v wait=%v", captainID, rel, putErr, waitErr)
+			log.Printf("drive sync push %s: a sandbox file of %d bytes: put=%s wait=%s", captainID, local.Size, errkind.Of(putErr), errkind.Of(waitErr))
 			pushErrs = append(pushErrs, fmt.Errorf("%s: %w", rel, errors.Join(putErr, waitErr)))
 			continue
 		}
@@ -837,7 +838,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 	}
 	if manifestChanged {
 		if err := writeSandboxManifest(ctx, execTarget, driveDir, scan.Manifest); err != nil {
-			log.Printf("drive sync push %s: write manifest: %v", captainID, err)
+			log.Printf("drive sync push %s: write manifest: %s", captainID, errkind.Of(err))
 			pushErrs = append(pushErrs, fmt.Errorf("write sync manifest: %w", err))
 		}
 	}

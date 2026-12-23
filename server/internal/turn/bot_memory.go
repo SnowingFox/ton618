@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/memory"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -48,7 +49,7 @@ func (c *Coordinator) loadCaptainMemoryText(ctx context.Context, bot protocol.Th
 	defer cancel()
 	entries, totalActive, usedDB, err := fn(memCtx, bot, legacyMemoryMD)
 	if err != nil {
-		log.Printf("bot preamble: load captain memory for %s: %v", bot.ID, err)
+		log.Printf("bot preamble: load captain memory for %s: %s", bot.ID, errkind.Of(err))
 		return "", false
 	}
 	if !usedDB {

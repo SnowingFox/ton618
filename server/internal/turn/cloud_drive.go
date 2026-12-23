@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -131,10 +132,10 @@ func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, threa
 		defer cancel()
 		dir := sandboxDriveDir(cl)
 		if cleared, err := syncer.ClearDisallowedSandboxDrive(syncCtx, cl.exec, dir, c.hasDisallowedCaptainBinding(syncCtx, thread)); err != nil {
-			log.Printf("cloud: thread %s: clear disallowed captain drive in %s: %v", thread.ID, dir, err)
+			log.Printf("cloud: thread %s: clear disallowed captain drive: %s", thread.ID, errkind.Of(err))
 			return err
 		} else if cleared {
-			log.Printf("cloud: thread %s: cleared disallowed captain drive mirror in %s", thread.ID, dir)
+			log.Printf("cloud: thread %s: cleared disallowed captain drive mirror", thread.ID)
 		}
 		return nil
 	}
@@ -142,7 +143,7 @@ func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, threa
 	defer cancel()
 	dir := sandboxDriveDir(cl)
 	if _, err := syncer.SyncSandboxPull(syncCtx, cl.exec, dir, thread.WorkspaceID, captainID); err != nil {
-		log.Printf("cloud: thread %s: pull captain drive %s into %s: %v", thread.ID, captainID, dir, err)
+		log.Printf("cloud: thread %s: pull captain drive %s: %s", thread.ID, captainID, errkind.Of(err))
 		return err
 	}
 	return nil
@@ -166,15 +167,15 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 	if !ok {
 		dir := sandboxDriveDir(cl)
 		if cleared, err := syncer.ClearDisallowedSandboxDrive(ctx, cl.exec, dir, c.hasDisallowedCaptainBinding(ctx, thread)); err != nil {
-			log.Printf("cloud: thread %s: turn-end clear disallowed drive in %s: %v", thread.ID, dir, err)
+			log.Printf("cloud: thread %s: turn-end clear disallowed drive: %s", thread.ID, errkind.Of(err))
 		} else if cleared {
-			log.Printf("cloud: thread %s: turn-end cleared disallowed captain drive mirror in %s", thread.ID, dir)
+			log.Printf("cloud: thread %s: turn-end cleared disallowed captain drive mirror", thread.ID)
 		}
 		return
 	}
 	dir := sandboxDriveDir(cl)
 	if pushed, pulled, err := syncer.SyncSandboxBidirectional(ctx, cl.exec, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
-		log.Printf("cloud: thread %s: turn-end drive sync %s: %v", thread.ID, captainID, err)
+		log.Printf("cloud: thread %s: turn-end drive sync %s: %s", thread.ID, captainID, errkind.Of(err))
 	} else if pushed > 0 || pulled > 0 {
 		log.Printf("cloud: thread %s: turn-end drive sync %s (pushed=%d pulled=%d)", thread.ID, captainID, pushed, pulled)
 	}
@@ -199,7 +200,7 @@ func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.E
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	if pushed, err := syncer.SyncSandboxPush(syncCtx, tgt, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
-		log.Printf("cloud: thread %s: pre-reclaim drive sync %s: %v", thread.ID, captainID, err)
+		log.Printf("cloud: thread %s: pre-reclaim drive sync %s: %s", thread.ID, captainID, errkind.Of(err))
 	} else if pushed > 0 {
 		log.Printf("cloud: thread %s: saved %d Drive artifact(s) to captain %s before sandbox kill", thread.ID, pushed, captainID)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -159,7 +160,7 @@ func (s *Server) handleSubmitIssueAnswers(w http.ResponseWriter, r *http.Request
 	// submission sent again finds the answers noted and finishes.
 	asks, err := s.finishIssueAnswerSubmission(ctx, key, results)
 	if err != nil {
-		log.Printf("issues: finish a submission of %d answers: %v", len(results), err)
+		log.Printf("issues: finish a submission of %d answers: %s", len(results), errkind.Of(err))
 		writeError(w, http.StatusServiceUnavailable, "not_finished", "your answers were not passed on yet; send them again")
 		return
 	}
@@ -314,7 +315,7 @@ func (s *Server) wakeOnIssueAskAnswers(p auth.Principal, senderUserID string, ac
 		}
 		for _, id := range targets {
 			if err := s.coordinator.NotifyIssueAskAnswers(ctx, id, perTarget[id], actor.Name, senderUserID); err != nil {
-				log.Printf("issues: wake %s for %d ask answers: %v", id, len(perTarget[id]), err)
+				log.Printf("issues: wake %s for %d ask answers: %s", id, len(perTarget[id]), errkind.Of(err))
 			}
 		}
 	}()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -133,7 +134,7 @@ func (c *Coordinator) finishTurn(
 					}
 				}
 			} else {
-				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %s", turnRecord.ID, thread.ID, errkind.Of(retryErr))
 			}
 		}
 	}

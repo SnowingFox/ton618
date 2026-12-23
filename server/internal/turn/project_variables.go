@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -125,7 +126,7 @@ func (c *Coordinator) loadProjectVariables(ctx context.Context, projectID string
 			return &proj, vars, nil
 		}
 		if try == len(projectVariablePauses) || ctx.Err() != nil {
-			log.Printf("project %s: read its variables: %v", projectID, err)
+			log.Printf("project %s: read its variables: %s", projectID, errkind.Of(err))
 			return nil, nil, errProjectVariables
 		}
 		select {
