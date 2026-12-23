@@ -74,9 +74,11 @@ type CloudSandboxRow struct {
 	ThreadCode  string
 	ThreadTitle string
 	ProjectName string
-	OwnerName   string
-	ServiceName string
-	WorkspaceNm string
+	// ProjectOnlyUserID is Project.OnlyUserID: nobody else may see which project this is.
+	ProjectOnlyUserID string
+	OwnerName         string
+	ServiceName       string
+	WorkspaceNm       string
 }
 
 const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s.kind, s.thread_id, s.project_id,
@@ -87,7 +89,7 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
 	s.created_at, s.updated_at,
 	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
-	COALESCE(w.name, '')`
+	COALESCE(w.name, ''), COALESCE(p.only_user_id, '')`
 
 const cloudSandboxFrom = ` FROM cloud_sandboxes s
 	LEFT JOIN threads t ON t.id = s.thread_id AND s.thread_id <> ''
@@ -111,7 +113,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
 		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
 		&s.CreatedAt, &s.UpdatedAt,
-		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm); err != nil {
+		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm, &s.ProjectOnlyUserID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
 		}

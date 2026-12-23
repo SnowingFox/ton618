@@ -13,15 +13,16 @@ import type {
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { machineStatusMeta } from "../machines/machine-model";
+import { MACHINE_PREFIX, TARGET_PREFIX } from "./captain-runtime-model";
+
+export { MACHINE_PREFIX, TARGET_PREFIX };
 
 export const NO_PROJECT = "__none__";
 export const SAME_AS_CAPTAIN = "__same__";
-export const TARGET_PREFIX = "target:";
-export const MACHINE_PREFIX = "machine:";
 export const DESCRIPTION_MAX = 280;
 
 export const FLAT_SELECT_TRIGGER =
-  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3";
+  "cursor-pointer justify-end gap-1.5 border-transparent bg-transparent px-2 py-0 text-caption font-medium text-foreground transition-colors duration-150 hover:bg-secondary/65 data-[popup-open]:bg-secondary/65 focus-visible:border-transparent focus-visible:ring-1 focus-visible:ring-ring/40 [&>svg:last-child]:size-3 [&>svg:last-child]:text-muted-foreground-3 aria-invalid:border-transparent aria-invalid:text-destructive aria-invalid:ring-0";
 
 export function buildCreateCaptainInput(params: {
   name: string;
@@ -70,10 +71,7 @@ export function projectPickPatch(
   return {
     projectId: value,
     harness: project?.defaultHarness || undefined,
-    runtimeTargetId:
-      !opts.isEdit && !opts.runtimeTouched && project?.targetId
-        ? project.targetId
-        : undefined,
+    runtimeTargetId: !opts.isEdit && !opts.runtimeTouched ? project?.targetId || undefined : undefined,
   };
 }
 

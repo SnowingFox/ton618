@@ -102,6 +102,11 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 			}
 		}
 		p.TargetID, p.Cwd = "", ""
+		if p.RunsOn != nil && len(p.RunsOn.Devices) > 0 {
+			places := *p.RunsOn // the caller may not use that device: its id stays hidden here too
+			places.Devices = nil
+			p.RunsOn = &places
+		}
 	}
 	return projects
 }
@@ -190,6 +195,9 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "validation_error", "cloud machines check projects out per thread; pick one of your devices")
 		return
 	}
+	if s.refuseProjectPlace(ctx, w, proj, targetID) {
+		return
+	}
 	if targetID == strings.TrimSpace(proj.TargetID) {
 		writeError(w, http.StatusConflict, "already_primary", "the project already lives on "+tgtCfg.Name)
 		return
@@ -244,7 +252,7 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "record location failed")
 		return
 	}
-	s.broadcastProjectsUpdated(proj.WorkspaceID)
+	s.broadcastProjectsUpdated(proj)
 	fresh, err := s.db.GetProject(ctx, proj.ID)
 	if err != nil {
 		handleDBError(w, err, "project not found")
@@ -316,6 +324,9 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 			writeError(w, http.StatusConflict, "last_location", "This is the only place the project lives. Delete the project instead.")
 			return
 		}
+		if s.refuseProjectPlace(ctx, w, proj, next.TargetID) {
+			return
+		}
 		proj.TargetID = next.TargetID
 		proj.Cwd = next.Path
 		if _, err := s.db.UpdateProject(ctx, proj); err != nil {
@@ -327,7 +338,7 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	s.broadcastProjectsUpdated(proj.WorkspaceID)
+	s.broadcastProjectsUpdated(proj)
 	fresh, err := s.db.GetProject(ctx, proj.ID)
 	if err != nil {
 		handleDBError(w, err, "project not found")

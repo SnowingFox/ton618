@@ -26,6 +26,9 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     else if (back.kind === "requested") toast.success("Installation requested. An owner of the organization has to approve it on GitHub.");
   }, [search, nav]);
 
+  const dirtyRef = React.useRef(false);
+  dirtyRef.current = draft.trim() !== saved;
+
   const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
   const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
   const busy = update.isPending;
@@ -37,10 +40,18 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
       {
         onSuccess: (p) => {
           setDraft(p.repoUrl ?? ""); // the saved form, also when that is what the project had
-          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", p.gitCheck?.note ? { description: p.gitCheck.note, duration: 10_000 } : undefined);
+          const note = p.gitCheck?.note ?? (project.onlyUserId && p.repoUrl && !saved ? `${p.name} can run in the cloud now. Still only you see it` : undefined);
+          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", note ? { description: note, duration: 10_000 } : undefined);
         },
       },
     );
+  };
+
+  // A project only this person sees stays on its device until its remote works. Checking again saves
+  // it then, which opens the cloud. It uploads and shares nothing (TON-369).
+  const recheck = async () => {
+    const { data } = await state.refetch();
+    if (project.onlyUserId && !saved && !dirtyRef.current && data?.check.ok && data.detected) save(data.detected);
   };
 
   return (
@@ -99,9 +110,9 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
                   Use the folder's remote
                 </Button>
               )}
-              {view.fix && canEdit && <GitFixButton fix={view.fix} address={draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
+              {view.fix && canEdit && <GitFixButton fix={view.fix} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
               {view.canRecheck && (
-                <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void state.refetch()}>
+                <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
                   {state.isFetching && <DotGridLoader size={8} label="Checking" />}
                   Check again
                 </Button>

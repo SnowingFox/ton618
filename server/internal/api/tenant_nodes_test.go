@@ -203,6 +203,7 @@ func TestNodeAndTargetIDsAreTenantScoped(t *testing.T) {
 	// And rows Bob (a plain member of A) owns.
 	tgtBob := created(do(bobTok, "POST", "/api/targets", map[string]any{"name": "Bob box", "nodeId": sharedA, "kind": "local", "defaultCwd": "/tmp"}), "bob target on A's shared node")
 	projBob := created(do(bobTok, "POST", "/api/projects", map[string]any{"name": "Bob proj " + suffix, "targetId": tgtBob, "cwd": "/tmp"}), "bob project on A's shared node")
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, projBob) // one person's project stays on its device
 	// Clear Bob's legitimate setup verification call on his own workspace A node before testing cross-tenant attacks.
 	nodeA.reset()
 

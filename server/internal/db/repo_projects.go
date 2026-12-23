@@ -20,7 +20,7 @@ var issuePrefixRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,7}$`)
 
 const projectSelectCols = `id, workspace_id, COALESCE(target_id, '') AS target_id, name, slug, description, cwd,
 	default_branch, default_harness, default_model_key, default_route_id,
-	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url, created_by_user_id, share_creator_git_token`
+	setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at, repo_url, created_by_user_id, share_creator_git_token, only_user_id`
 
 // ValidateIssuePrefix normalizes and validates a project issue prefix against ^[A-Z][A-Z0-9]{1,7}$.
 func ValidateIssuePrefix(prefix string) (string, error) {
@@ -160,7 +160,7 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 		&p.ID, &p.WorkspaceID, &p.TargetID, &p.Name, &p.Slug, &p.Description, &p.Cwd,
 		&p.DefaultBranch, &defaultHarness, &p.DefaultModelKey, &p.DefaultRouteID,
 		&p.SetupScript, &p.Instructions, &p.Color, &p.IssuePrefix, &p.Archived, &p.SortOrder, &createdAt, &updatedAt,
-		&p.RepoURL, &p.CreatedByUserID, &p.ShareCreatorGitToken,
+		&p.RepoURL, &p.CreatedByUserID, &p.ShareCreatorGitToken, &p.OnlyUserID,
 	)
 	if err != nil {
 		return protocol.Project{}, err
@@ -169,6 +169,8 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 	p.CreatedAt = formatTS(createdAt)
 	p.UpdatedAt = formatTS(updatedAt)
 	p.MachineCheckoutPath = protocol.MachineCheckoutPathFor(p)
+	places := p.Places()
+	p.RunsOn = &places
 	return p, nil
 }
 
@@ -219,17 +221,17 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 				id, workspace_id, target_id, name, slug, description, cwd,
 				default_branch, default_harness, default_model_key, default_route_id,
 				setup_script, instructions, color, issue_prefix, archived, sort_order, created_at, updated_at,
-				repo_url, created_by_user_id, share_creator_git_token
+				repo_url, created_by_user_id, share_creator_git_token, only_user_id
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
 				-- New projects append after every existing one (stable, never activity-based).
 				CASE WHEN $18::int > 0 THEN $18::int
 					ELSE COALESCE((SELECT MAX(sort_order) FROM projects WHERE workspace_id = $2), 0) + 1 END,
-				$17, $17, $19, $20, $21)
+				$17, $17, $19, $20, $21, $22)
 			RETURNING `+projectSelectCols+`
 		`, p.ID, p.WorkspaceID, nullableString(p.TargetID), p.Name, p.Slug, p.Description, p.Cwd,
 			p.DefaultBranch, string(p.DefaultHarness), p.DefaultModelKey, p.DefaultRouteID,
-			p.SetupScript, p.Instructions, p.Color, prefix, p.Archived, now, p.SortOrder, strings.TrimSpace(p.RepoURL), strings.TrimSpace(p.CreatedByUserID), p.ShareCreatorGitToken))
+			p.SetupScript, p.Instructions, p.Color, prefix, p.Archived, now, p.SortOrder, strings.TrimSpace(p.RepoURL), strings.TrimSpace(p.CreatedByUserID), p.ShareCreatorGitToken, strings.TrimSpace(p.OnlyUserID)))
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			if autoPrefix && isUniqueViolation(err) {
@@ -303,6 +305,13 @@ func (d *DB) ListProjects(ctx context.Context, workspaceID string, includeArchiv
 // Another Git address releases the old repository's cloud snapshots if no other project of the
 // workspace still uses it (TON-212).
 func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Project) error) (protocol.Project, error) {
+	return d.EditCheckedProject(ctx, id, nil, edit)
+}
+
+// EditCheckedProject is EditProject for a change that was allowed because of the project's other
+// folders (nil: it wasn't). It fails with ErrConflict when those aren't what was checked any more, and
+// saves the address that each of them was found to have.
+func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *CheckedFolders, edit func(*protocol.Project) error) (protocol.Project, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return protocol.Project{}, fmt.Errorf("edit project: %w", err)
@@ -313,6 +322,11 @@ func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Pro
 		return protocol.Project{}, mapNotFound(err)
 	}
 	old := p.RepoURL
+	if checked != nil {
+		if err := saveCheckedFoldersTx(ctx, tx, p, *checked); err != nil {
+			return protocol.Project{}, err
+		}
+	}
 	if err := edit(&p); err != nil {
 		return protocol.Project{}, err
 	}
@@ -323,6 +337,9 @@ func (d *DB) EditProject(ctx context.Context, id string, edit func(*protocol.Pro
 		if err := releaseCloudSnapshotsTx(ctx, tx, p.WorkspaceID, old, p.RepoURL); err != nil {
 			return protocol.Project{}, fmt.Errorf("edit project: release cloud snapshots: %w", err)
 		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET only_user_id = $2 WHERE id = $1 AND only_user_id <> $2`, id, p.OnlyUserID); err != nil {
+		return protocol.Project{}, fmt.Errorf("edit project: who sees it: %w", err)
 	}
 	updated, err := updateProject(ctx, tx, p)
 	if err != nil {

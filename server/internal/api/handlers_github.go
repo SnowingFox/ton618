@@ -222,8 +222,8 @@ func (s *Server) handleListGitHubRepoBranches(w http.ResponseWriter, r *http.Req
 	} else if !errors.Is(err, errNoRepoAccess) {
 		writeError(w, http.StatusBadGateway, "github_error", githubErrorMessage(err))
 		return
-	} else if _, help, ok := strings.Cut(err.Error(), ": "); ok {
-		why = help
+	} else if err != errNoRepoAccess {
+		why = s.repoAccessMessage(r, err)
 	}
 
 	hostTarget, err := s.resolveHostLocalTarget(r, r.URL.Query().Get("nodeId"))

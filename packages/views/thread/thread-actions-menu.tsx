@@ -64,6 +64,7 @@ import { Pressable,
 import { openCaptainSettings } from "../captains/captain-settings-store";
 import { clearedUnreadThisVisit, markedUnreadThisVisit } from "./keep-unread";
 import { threadRoutePath, useNavigation } from "../navigation";
+import { useProjectPlaces } from "../projects/use-project-places";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import { ThreadSharePopover } from "./thread-share-popover";
 import {
@@ -585,6 +586,8 @@ function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStreaming:
   const updateThread = useUpdateThread();
   const updateCaptain = useUpdateCaptain();
   const devices = movableDevices(targetsQuery.data ?? []);
+  const { problemAt } = useProjectPlaces(thread.projectId);
+  const stays = devices.map(problemAt).find(Boolean);
   const pending = updateThread.isPending || updateCaptain.isPending;
 
   const move = (t: ExecutionTarget) => {
@@ -615,7 +618,7 @@ function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStreaming:
             const current = t.id === thread.targetId;
             const Icon = t.kind === "ssh" ? Server : Laptop;
             return (
-              <DropdownMenuItem key={t.id} onClick={() => move(t)} disabled={t.status !== "online" && !current}>
+              <DropdownMenuItem key={t.id} onClick={() => move(t)} disabled={!current && (t.status !== "online" || Boolean(problemAt(t)))}>
                 <Icon />
                 <span className="min-w-0 flex-1 truncate">{t.name}</span>
                 {current ? (
@@ -627,6 +630,7 @@ function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStreaming:
             );
           })
         )}
+        {stays && !isStreaming && <DropdownMenuLabel data-slot="move-stays" className="whitespace-normal">{stays}.</DropdownMenuLabel>}
         {thread.isCaptain && (
           <>
             <DropdownMenuSeparator />

@@ -419,6 +419,9 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
+	if s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseCrewPlace(ctx, w, in.ProjectID, in.BotConfig) {
+		return
+	}
 	if harnessID == "" {
 		harnessID = protocol.HarnessID(s.cfg.DefaultHarness)
 		if harnessID == "" {
@@ -600,10 +603,16 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "project not found")
 			return
 		}
+		if s.refuseSharedReader(ctx, w, *in.ProjectID, existing.ID) {
+			return
+		}
 		existing.ProjectID = strings.TrimSpace(*in.ProjectID)
 	}
 	switchedRuntime, nextMachineID, ok := s.applyCaptainRuntimeSwitch(ctx, w, r, &existing, existing.ProjectID, in.RunOn, in.TargetID, in.MachineID)
 	if !ok {
+		return
+	}
+	if (switchedRuntime || in.ProjectID != nil) && s.refusePlace(ctx, w, existing.ProjectID, existing.TargetID) {
 		return
 	}
 	if switchedRuntime && in.BotConfig == nil {
@@ -655,6 +664,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		!s.refuseIncompatibleModel(w, r, existing.Harness, existing.RouteID, existing.ModelKey) {
 		return
 	}
+	crewPlaceSet := in.ProjectID != nil && existing.ProjectID != before.ProjectID
 	if in.BotConfig != nil {
 		prevTarget, prevMachine := "", ""
 		if existing.BotConfig != nil {
@@ -665,7 +675,11 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		if crewChanged && !s.botConfigTargetsUsable(w, r, in.BotConfig) {
 			return
 		}
+		crewPlaceSet = crewPlaceSet || crewChanged
 		existing.BotConfig = in.BotConfig
+	}
+	if crewPlaceSet && s.refuseCrewPlace(ctx, w, existing.ProjectID, existing.BotConfig) {
+		return
 	}
 	if in.Archived != nil {
 		if *in.Archived && !before.Archived && isCloudTargetID(existing.TargetID) && s.hasActiveTurnOrSideTurn(ctx, existing) {
@@ -844,6 +858,9 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 	}
 	if captain.Visibility == "private" && !drive.CanShareCaptainDrive(existing, captain) {
 		writeError(w, http.StatusConflict, "visibility_mismatch", "cannot recruit a thread shared more widely than a private captain; restrict the thread's sharing first")
+		return
+	}
+	if s.refuseSharedReader(r.Context(), w, existing.ProjectID, captainID) {
 		return
 	}
 	releaseRetire := s.requireRetireThreadDriveMirror(w, r.Context(), existing, captainID)

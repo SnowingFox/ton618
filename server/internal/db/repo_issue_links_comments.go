@@ -296,6 +296,8 @@ func (d *DB) ListBotLinkedPRs(ctx context.Context, workspaceID, botID string) ([
 	if botID == "" {
 		return out, nil
 	}
+	args := []any{workspaceID, botID}
+	visible := issueViewerSQL(ctx, &args)
 	rows, err := d.pool.Query(ctx, `
 		SELECT DISTINCT i.code, il.pr_url, il.repo, il.pr_number
 		FROM issue_links il
@@ -308,8 +310,9 @@ func (d *DB) ListBotLinkedPRs(ctx context.Context, workspaceID, botID string) ([
 				OR i.assigned_thread_id = $2
 				OR i.assigned_thread_id IN (SELECT id FROM threads WHERE captain_id = $2)
 			)
+			AND `+visible+`
 		ORDER BY i.code, il.pr_url
-	`, workspaceID, botID)
+	`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list bot linked prs: %w", err)
 	}

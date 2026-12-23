@@ -18,8 +18,25 @@ type ProjectGitCheck struct {
 	Message string `json:"message"`
 	// Fix is a CheckoutFix* the person can do about it ("" = nothing but checking again).
 	Fix string `json:"fix,omitempty"`
+	// Address is the repository that Fix is for. It may be another folder's than the project's own.
+	Address string `json:"address,omitempty"`
 	// Note is something else to know after a change of the address.
 	Note string `json:"note,omitempty"`
+}
+
+// ProjectFolderCheck answers POST /api/projects/check-folder: what adding a folder would make.
+type ProjectFolderCheck struct {
+	// Detected is the origin of the folder that Check is about, "" when it has none that can be shown.
+	Detected string `json:"detected,omitempty"`
+	// Check is about the first folder that the cloud can't clone, else about the first one.
+	Check ProjectGitCheck `json:"check"`
+	// Folder is that folder, as it was sent, when there are several: one without a usable address
+	// makes the whole project the person's alone.
+	Folder string `json:"folder,omitempty"`
+	// OnlyYou: the project would be the person's alone and stay on its device.
+	OnlyYou bool `json:"onlyYou"`
+	// Refused is why the folder can't be added at all.
+	Refused string `json:"refused,omitempty"`
 }
 
 // ProjectGitAddress is GET /api/projects/{id}/git-address.

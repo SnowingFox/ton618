@@ -26,6 +26,7 @@ import {
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { isMachineAsleep, machineStatusMeta } from "../machines/machine-model";
 import { ModelPicker } from "../model-picker/model-picker";
+import { PlaceProblem } from "../projects/place-problem";
 import { SetupEnvVarsEditor } from "./setup-env-vars-editor";
 import {
   MACHINE_PREFIX,
@@ -176,7 +177,7 @@ export function SetupRuntimeCard({
                   <SelectGroup>
                     <SelectLabel>Local &amp; SSH</SelectLabel>
                     {form.standaloneTargets.map((t) => (
-                      <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
+                      <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`} disabled={Boolean(form.problemAt(t))}>
                         <span className="flex min-w-0 items-center gap-1.5">
                           <TargetGlyph kind={t.kind} />
                           <span className="truncate">{t.name}</span>
@@ -189,6 +190,7 @@ export function SetupRuntimeCard({
             </Select>
           </SetupFieldRow>
 
+          <PlaceProblem className="py-1.5 text-right">{form.botProblem}</PlaceProblem>
           <SetupFieldRow label="Crew placement">
             <Select
               value={form.crewRuntime}
@@ -208,7 +210,7 @@ export function SetupRuntimeCard({
                   <SelectGroup>
                     <SelectLabel>Local &amp; SSH</SelectLabel>
                     {form.standaloneTargets.map((t) => (
-                      <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`}>
+                      <SelectItem key={t.id} value={`${TARGET_PREFIX}${t.id}`} disabled={Boolean(form.problemAt(t))}>
                         <span className="flex min-w-0 items-center gap-1.5">
                           <TargetGlyph kind={t.kind} />
                           <span className="truncate">{t.name}</span>
@@ -221,6 +223,7 @@ export function SetupRuntimeCard({
             </Select>
           </SetupFieldRow>
 
+          <PlaceProblem className="py-1.5 text-right">{form.crewProblem}</PlaceProblem>
           <SetupFieldRow label="Crew harness">
             <Select
               value={form.crewHarness}
@@ -339,7 +342,7 @@ export function SetupRuntimeCard({
             variant="plate"
             type="button"
             size="xs"
-            disabled={form.saving}
+            disabled={!form.canSave}
             onClick={form.saveRuntimeConfig}
           >
             <Check className="size-3" />

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, Folder, FolderGit2, Plus, Search, Settings2 } from "lucide-react";
 import type { Project } from "@ton618/core";
-import { AutoHeight, Popover, PopoverContent, PopoverTrigger, cn } from "@ton618/ui";
+import { AutoHeight, Popover, PopoverContent, PopoverTrigger, Skeleton, cn } from "@ton618/ui";
 import { filterProjects, locationOnTarget } from "./new-project-model";
 
 /*
@@ -18,6 +18,8 @@ type Row =
 export interface ComposerProjectPickerProps {
   projects: readonly Project[];
   selected: Project | null;
+  /** The picked project isn't in the list: not loaded yet, or not there any more. */
+  unknown?: "loading" | "gone";
   /** The machine the composer runs on (a target id), for the muted "on <machine>" hint. */
   activeTargetId?: string;
   activeTargetName?: string;
@@ -30,6 +32,7 @@ export interface ComposerProjectPickerProps {
 export function ComposerProjectPicker({
   projects,
   selected,
+  unknown,
   activeTargetId,
   activeTargetName,
   onSelect,
@@ -129,7 +132,11 @@ export function ComposerProjectPicker({
         ) : (
           <Folder className="size-3.5 shrink-0 text-muted-foreground-1" />
         )}
-        <span className="truncate">{selected ? selected.name : "No project"}</span>
+        {unknown === "loading" ? (
+          <Skeleton className="h-3.5 w-16" />
+        ) : (
+          <span className="truncate">{selected ? selected.name : unknown ? "Pick a project" : "No project"}</span>
+        )}
         <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
       </PopoverTrigger>
       <PopoverContent data-slot="composer-project-picker" align="start" sideOffset={6} className="w-72 gap-0 overflow-hidden p-0" initialFocus={false}>

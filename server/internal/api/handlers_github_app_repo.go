@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -33,9 +32,27 @@ func (s *Server) mountGitHubRepoRoutes(api chi.Router) {
 	api.Get("/github/repos/{owner}/{repo}/branches", s.handleListGitHubRepoBranches)
 }
 
-// errNoRepoAccess: the person's GitHub account can't be used for the repository. gitAccessHelp's
-// sentence for it follows the colon.
+// errNoRepoAccess: the person's GitHub account can't be used for the repository.
 var errNoRepoAccess = errors.New("no access to the repository")
+
+// repoAccessError is errNoRepoAccess with what is missing. gitAccessHelp's sentence is its text.
+type repoAccessError struct {
+	access  gitAccess
+	message string
+}
+
+func (e *repoAccessError) Error() string { return e.message }
+func (e *repoAccessError) Unwrap() error { return errNoRepoAccess }
+
+// repoAccessMessage is err for the answer to r, worded for who reads it.
+func (s *Server) repoAccessMessage(r *http.Request, err error) string {
+	var no *repoAccessError
+	if errors.As(err, &no) {
+		message, _ := s.gitAccessAnswer(r, no.access)
+		return message
+	}
+	return err.Error()
+}
 
 // repoReader is personID on GitHub, for reading ownerRepo (nobody when it is only public).
 func (s *Server) repoReader(ctx context.Context, workspaceID, personID, ownerRepo string) (*githubapp.Person, error) {
@@ -48,7 +65,7 @@ func (s *Server) repoReader(ctx context.Context, workspaceID, personID, ownerRep
 	}
 	if a.GitHub == nil {
 		msg, _ := s.gitAccessHelp(ctx, a)
-		return nil, fmt.Errorf("%w: %s", errNoRepoAccess, msg)
+		return nil, &repoAccessError{access: a, message: msg}
 	}
 	return a.GitHub, nil
 }
@@ -208,7 +225,7 @@ func (s *Server) writePRAccessError(w http.ResponseWriter, r *http.Request, a gi
 		tgt, terr := s.db.GetTarget(r.Context(), th.TargetID)
 		own = terr == nil && s.personsOwnComputer(r.Context(), tgt, a.PersonID)
 	}
-	msg, _ := s.gitAccessHelp(r.Context(), a)
+	msg, _ := s.gitAccessAnswer(r, a)
 	writeJSON(w, http.StatusConflict, map[string]any{"code": "github_app_missing", "error": msg, "message": msg, "hostFallback": own, "state": string(a.State)})
 }
 

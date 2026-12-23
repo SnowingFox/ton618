@@ -11,6 +11,7 @@ import {
   resolveProjectId,
   resolveTargetId,
   resolveThreadId,
+  targetPlace,
   type TonCommandRuntime,
 } from '../../runtime';
 import {
@@ -206,11 +207,11 @@ export const runCaptainsCommand = async (
           'Usage: ton bots create --name <name> [--description <text>] [--soul-file <path>] [--message <text>]'
         );
       }
-      const projectId = options.project
-        ? await resolveProjectId(client, options.project)
-        : undefined;
       const targetId = options.target
         ? await resolveTargetId(client, options.target)
+        : undefined;
+      const projectId = options.project
+        ? await resolveProjectId(client, options.project, targetId ? targetPlace(targetId) : undefined)
         : undefined;
 
       const soul = options.soulFile
