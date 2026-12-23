@@ -129,7 +129,7 @@ export function ComposerMentionChip({
     >
       <span className="relative text-transparent">
         {head}
-        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center">
+        <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-[var(--text-link)]">
           <MentionIcon kind={kind} attachment={attachment} />
         </span>
       </span>

@@ -4,7 +4,6 @@ import {
   useBootstrap,
   useComposerStore,
   useCreateTargetWorktree,
-  useFleetSummary,
   usePlatform,
   useProjects,
   useShellStore,
@@ -47,7 +46,6 @@ import {
   SIDEBAR_ALL_THREADS_PARAMS,
   SIDEBAR_MY_THREADS_PARAMS,
 } from "./sidebar-params";
-import { SIDEBAR_PRIMARY_NAV } from "./sidebar-primary-nav";
 import {
   SidebarProjectGroupSection,
   useCollapsedProjectGroups,
@@ -98,7 +96,6 @@ export function MainSidebar({
   const threadsQuery = useThreads(SIDEBAR_ALL_THREADS_PARAMS);
   const myThreadsQuery = useThreads(SIDEBAR_MY_THREADS_PARAMS);
   const whoamiQuery = useWhoAmI();
-  const fleetQuery = useFleetSummary();
 
   const updateThread = useUpdateThread();
   const updateProject = useUpdateProject();
@@ -174,14 +171,6 @@ export function MainSidebar({
   const groupsLoading =
     myThreadsQuery.isPending ||
     (projectsQuery.isPending && !bootstrapQuery.data?.projects);
-
-  const fleetBadge = fleetQuery.data
-    ? fleetQuery.data.needsAttentionCount > 0
-      ? { value: fleetQuery.data.needsAttentionCount, strong: true }
-      : fleetQuery.data.workingCount > 0
-        ? { value: fleetQuery.data.workingCount, strong: false }
-        : null
-    : null;
 
   const handlePinToggle = (thread: Thread) => {
     updateThread.mutate(
@@ -290,7 +279,7 @@ export function MainSidebar({
     <aside
       data-slot="main-sidebar"
       className={cn(
-        "@container/sidebar flex h-full shrink-0 flex-col bg-chrome text-sidebar-foreground select-none",
+        "flex h-full shrink-0 flex-col bg-chrome text-sidebar-foreground select-none",
         className,
       )}
     >
@@ -353,42 +342,6 @@ export function MainSidebar({
       </div>
 
       <SidebarScrollArea contentClassName="gap-2 px-2 pt-1 pb-3">
-        <nav aria-label="Primary" className="grid grid-cols-1 gap-0.5 @[226px]/sidebar:grid-cols-2">
-          {SIDEBAR_PRIMARY_NAV.map((item) => {
-            const Icon = item.icon;
-            const active = item.match(nav.pathname);
-            const badge = item.to === "/fleet" ? fleetBadge : null;
-            return (
-              <AppLink
-                key={item.to}
-                to={item.to}
-                onClick={onCloseMobile}
-                className={cn(
-                  "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] transition-colors focus-visible:ring-1 focus-visible:ring-ring/40",
-                  active
-                    ? "bg-row-active text-foreground"
-                    : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
-                {badge && (
-                  <span
-                    title={badge.strong ? "Need you" : "Working"}
-                    className={cn(
-                      "ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] leading-none font-medium tabular-nums",
-                      badge.strong
-                        ? "bg-foreground text-background"
-                        : "bg-secondary text-muted-foreground-1",
-                    )}
-                  >
-                    {badge.value}
-                  </span>
-                )}
-              </AppLink>
-            );
-          })}
-        </nav>
         <SectionErrorBoundary>
           <SidebarCaptainsSection threads={threads} onNavigate={onCloseMobile} />
         </SectionErrorBoundary>

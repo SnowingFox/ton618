@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
+import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar, Workflow } from "lucide-react";
 import {
   useCaptains,
   type CaptainCard,
@@ -129,7 +129,7 @@ export function CaptainRow({
       <div
         className={cn(
           "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-          active ? "bg-foreground/[0.055] dark:bg-white/[0.085]" : "hover:bg-row-hover",
+          active ? "bg-row-active/60" : "hover:bg-row-hover",
         )}
       >
         <AppLink
@@ -381,14 +381,14 @@ export function SidebarCaptainsSection({
   return (
     <div data-slot="sidebar-captains" className="flex flex-col gap-0.5">
       <div className="group/heading flex h-8 items-center justify-between pr-1 pl-2 text-caption font-medium text-foreground">
-        <span className="flex items-center gap-1.5">
+        <AppLink to="/captains" onClick={onNavigate} className="flex items-center gap-1.5 rounded-sm hover:underline focus-visible:ring-1 focus-visible:ring-ring">
           Captains
           {needsYouCount > 0 && (
             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-foreground px-1 text-[10px] leading-none font-medium text-background tabular-nums">
               {needsYouCount}
             </span>
           )}
-        </span>
+        </AppLink>
         <span className="flex items-center gap-0.5">
           <Tooltip>
             <TooltipTrigger
@@ -423,6 +423,10 @@ export function SidebarCaptainsSection({
                 New Captain
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => { nav.push("/workstreams"); onNavigate?.(); }}>
+                <Workflow className="size-3.5" />
+                Workstreams
+              </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() => {
                   nav.push("/fleet");

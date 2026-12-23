@@ -134,7 +134,7 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
     <div
       className={cn(
         "group/ws relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-        active ? "bg-foreground/[0.055] dark:bg-white/[0.085]" : "hover:bg-row-hover",
+        active ? "bg-row-active/60" : "hover:bg-row-hover",
       )}
     >
       <AppLink
