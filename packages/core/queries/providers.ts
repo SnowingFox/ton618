@@ -251,6 +251,10 @@ export function useUpdatePreferences() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<UserPreferences, Error, Partial<UserPreferences>>({
+    // A read that began before the change would bring the old value back.
+    onMutate: async () => {
+      if (queryClient.getQueryData(queryKeys.preferences.all)) await queryClient.cancelQueries({ queryKey: queryKeys.preferences.all });
+    },
     mutationFn: (patch) => api.updatePreferences(patch),
     onSuccess: (updated) => {
       queryClient.setQueryData<UserPreferences>(

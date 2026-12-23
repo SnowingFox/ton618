@@ -20,7 +20,9 @@ type UserPreferences struct {
 	Favorites       []FavoriteModelSlot `json:"favorites"`
 	// DismissedCards: sidebar cards the person closed ("finish-setup", "magpie-guide", "connect-github"; TON-196).
 	DismissedCards []string `json:"dismissedCards"`
-	UpdatedAt      string   `json:"updatedAt,omitempty"`
+	// AnswerAds: ads may stand under this person's answers, where the site has ads (TON-409).
+	AnswerAds bool   `json:"answerAds"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
 }
 
 // Workspace matches @ton618/core/protocol Workspace.

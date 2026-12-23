@@ -50,7 +50,7 @@ const EN: Block[] = [
   {
     heading: "How to avoid ads",
     body: [
-      "If you don’t click, the advertiser learns nothing about you. To see no ads at all, use the desktop app or your own server: ads exist only on this website. There is no off switch in the settings yet.",
+      "If you don’t click, the advertiser learns nothing about you. To see no ads at all, turn off “Ads under answers” in Settings, General: that also hides the sample ad, holds on all your devices, and our server then no longer looks for a topic in your messages. The desktop app and your own server have no ads.",
     ],
   },
 ]
@@ -91,7 +91,7 @@ const ZH: Block[] = [
   },
   {
     heading: "怎么避开广告",
-    body: ["不点击，广告主就不会知道关于你的任何信息。完全不想看到广告，可以用桌面版，或者自己部署服务器：只有这个网站有广告。设置里目前还没有关闭广告的开关。"],
+    body: ["不点击，广告主就不会知道关于你的任何信息。完全不想看到广告，可以在“Settings → General”里关闭“Ads under answers”：示例广告也会一起隐藏，在你的所有设备上都有效，我们的服务器也不再从你的消息里找主题。桌面版和自己部署的服务器没有广告。"],
   },
 ]
 

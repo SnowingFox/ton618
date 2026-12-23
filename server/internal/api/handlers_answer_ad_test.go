@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -93,6 +94,85 @@ func TestClaimAnswerAd(t *testing.T) {
 	want("open in a team", claim("olive", open, turn(open, olive, message, nil)), "not_here")
 	shared := thread(f.team.ID, olive, func(th *protocol.Thread) { th.EditorUserIDs = []string{f.users["max"].ID} })
 	want("shared with an editor", claim("olive", shared, turn(shared, olive, message, nil)), "not_here")
+}
+
+// A person's switch in Settings (TON-409) is asked before their message is looked at. It holds for them
+// only, and saving other settings never moves it.
+func TestAnswerAdsTurnedOff(t *testing.T) {
+	f := newInviteLinkFixture(t)
+	prefs := func(who, method string, body any) protocol.UserPreferences {
+		t.Helper()
+		rec := f.do(who, method, "/api/preferences", body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s preferences of %s: %d %s", method, who, rec.Code, rec.Body)
+		}
+		return decodeBody[protocol.UserPreferences](t, rec)
+	}
+	// The reason tells where it stopped: "rename this function" has no topic, so "no_topic" means that
+	// the message was looked at.
+	claim := func(who, message string) adClaim {
+		t.Helper()
+		id, ws := f.users[who].ID, f.personal[who].ID
+		node := "node-" + randomHex(6)
+		if _, err := f.store.UpsertNode(f.ctx, protocol.NodeInfo{ID: node, WorkspaceID: ws, Name: "Node", Kind: "daemon", Access: "shared", Status: protocol.NodeStatusOnline}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.CreateTarget(f.ctx, protocol.ExecutionTarget{ID: "tgt-" + node, WorkspaceID: ws, NodeID: node, Name: "Target", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline}); err != nil {
+			t.Fatal(err)
+		}
+		th, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: ws, TargetID: "tgt-" + node, CreatedByUserID: id, Visibility: "private", Title: "Ad", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle})
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ID: "turn-" + randomHex(8), ThreadID: th.ID, UserID: id, UserMessage: message, Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decodeBody[adClaim](t, f.do(who, http.MethodPost, "/api/threads/"+th.ID+"/turns/"+turn.ID+"/ad-claim", map[string]any{}))
+	}
+	const message, plain, topic = "set up a postgres database", "rename this function", "Databases for a web app"
+
+	if !prefs("nia", http.MethodGet, nil).AnswerAds {
+		t.Fatal("ads are off for a new person")
+	}
+	if got := prefs("nia", http.MethodPatch, map[string]any{"answerAds": false}); got.AnswerAds {
+		t.Fatal("still on after turning them off")
+	}
+	for _, m := range []string{message, plain} {
+		if got := claim("nia", m); got != (adClaim{Reason: "not_here"}) {
+			t.Errorf("turned off, %q: %+v", m, got)
+		}
+	}
+	var asked int
+	if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM ad_claims WHERE user_id = $1`, f.users["nia"].ID).Scan(&asked); err != nil || asked != 0 {
+		t.Errorf("claims of a person with ads off: %d %v", asked, err)
+	}
+	if got := claim("ola", message); got.Topic != topic || !prefs("ola", http.MethodGet, nil).AnswerAds {
+		t.Errorf("another person's switch moved: %+v", got)
+	}
+
+	// Another window saves something else, also at the same moment.
+	if got := prefs("nia", http.MethodPatch, map[string]any{"themeMode": "dark"}); got.AnswerAds || got.ThemeMode != "dark" {
+		t.Errorf("another setting turned ads on: %+v", got)
+	}
+	for range 8 {
+		prefs("nia", http.MethodPatch, map[string]any{"answerAds": true})
+		var wg sync.WaitGroup
+		for _, body := range []map[string]any{{"answerAds": false}, {"themeMode": "light"}, {"enterToSend": false}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				f.do("nia", http.MethodPatch, "/api/preferences", body)
+			}()
+		}
+		wg.Wait()
+		if prefs("nia", http.MethodGet, nil).AnswerAds {
+			t.Fatal("a save of another setting at the same moment turned ads on again")
+		}
+	}
+	if got := prefs("nia", http.MethodPatch, map[string]any{"answerAds": true}); !got.AnswerAds || claim("nia", message).Topic != topic {
+		t.Error("turned on again, but no topic")
+	}
 }
 
 func TestAnswerAdLimits(t *testing.T) {

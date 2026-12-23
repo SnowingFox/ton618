@@ -130,6 +130,8 @@ export interface UserPreferences {
   favorites: FavoriteModelSlot[];
   /** Sidebar cards this person closed (TON-196): "finish-setup", "magpie-guide", "connect-github". */
   dismissedCards?: DismissibleCard[];
+  /** Ads may stand under this person's answers, where the site has ads. Missing on an older server. */
+  answerAds?: boolean;
   updatedAt?: string;
 }
 
