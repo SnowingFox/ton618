@@ -1,9 +1,11 @@
 package turn
 
 import (
+	"context"
 	"errors"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
@@ -42,5 +44,25 @@ func TestDriveCopyJoinsTheSave(t *testing.T) {
 		if tc.is != nil && !errors.Is(err, tc.is) || tc.not != nil && errors.Is(err, tc.not) {
 			t.Errorf("%s: %v has the wrong mark", name, err)
 		}
+	}
+}
+
+type brokenThreadStore struct{ Store }
+
+func (brokenThreadStore) GetThread(context.Context, string) (protocol.Thread, error) {
+	return protocol.Thread{}, errors.New("the database is away")
+}
+
+// A captain that can't be looked up is not the same as none: the copy has to be tried again.
+func TestDriveCopyKnowsAFailedLookup(t *testing.T) {
+	ctx, crew := context.Background(), protocol.Thread{ID: "crew", WorkspaceID: "ws", CaptainID: "cap"}
+	c := &Coordinator{store: brokenThreadStore{}}
+	c.SetDriveSyncer(&stubDriveSyncer{})
+	if err := c.pushCloudDrive(ctx, nil, "/workspace/.drive", crew); err == nil {
+		t.Error("a failed lookup of the captain counts as a copy that worked")
+	}
+	c.store = &threadLookupStore{threads: map[string]protocol.Thread{}}
+	if err := c.pushCloudDrive(ctx, nil, "/workspace/.drive", crew); err != nil {
+		t.Errorf("a deleted captain: %v", err)
 	}
 }

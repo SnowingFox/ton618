@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -123,7 +124,7 @@ func (s *Service) discard(r db.CloudSandboxRow, reason, detail string) {
 	if err != nil || (cur.State == protocol.CloudSandboxRunning && (cur.BusyHolder != "" || s.Busy(r.ID))) {
 		return
 	}
-	s.logSandbox(cur, "discard it (%s): %s", reason, detail)
+	s.logSandbox(cur, "discard it (%s): %s", reason, errkind.Text(detail))
 	if _, err := s.endAt(ctx, r.ID, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorSystem}, reason); err != nil {
 		s.logSandbox(cur, "discard: %v", err)
 	}
@@ -153,6 +154,6 @@ func (s *Service) cleanupFailedPausedResume(r db.CloudSandboxRow, e *svcEntry, d
 		_, err = s.finishPause(ctx, e, cur, Actor{Kind: protocol.CloudActorSystem}, "resume_failed", r.RequestID)
 	}
 	if err != nil {
-		s.logSandbox(r, "couldn't wake it (%s) or pause it again: %v", detail, err)
+		s.logSandbox(r, "couldn't wake it (%s) or pause it again: %v", errkind.Text(detail), err)
 	}
 }

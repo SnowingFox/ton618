@@ -165,3 +165,26 @@ func TestTheSecondEndDeletesARunningSandbox(t *testing.T) {
 		})
 	}
 }
+
+// Files for Drive are only in the sandbox, and the rest of the save was refused. A refusal alone would let the sandbox
+// end at its date, but it says nothing about these files (TON-362).
+func TestARefusalDoesNotCoverFilesForDrive(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		err     error
+		outcome string
+	}{
+		"only the refusal":         {sandbox.ErrProtectedBranch, "refused"},
+		"a copy that can go again": {sandbox.NotCopied(sandbox.ErrProtectedBranch), ""},
+		"a file no copy takes":     {sandbox.NotInDrive(sandbox.ErrProtectedBranch), "unproven"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{err: tc.err})
+			_, err := e.svc.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest)
+			var kept *sandbox.KeptError
+			if got := e.get(r.ID); !errors.As(err, &kept) || string(got.SaveOutcome) != tc.outcome || d.State(r.ProviderRef) == "" {
+				t.Errorf("outcome %q, want %q, provider %q, %v", got.SaveOutcome, tc.outcome, d.State(r.ProviderRef), err)
+			}
+		})
+	}
+}

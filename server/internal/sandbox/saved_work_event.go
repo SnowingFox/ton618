@@ -31,7 +31,7 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 		if saved.Commit != "" {
 			ev.Data["commit"] = saved.Commit
 		}
-		s.logSandbox(r, "saved work as %s on %s (%d secret files not saved)", shortSHA(saved.Commit), saved.Branch, len(saved.NotSaved))
+		s.logSandbox(r, "saved work as %s (%d secret files not saved)", shortSHA(saved.Commit), len(saved.NotSaved))
 	case len(saved.NotSaved) > 0:
 		ev.Type = protocol.CloudEventWIPFailed
 		ev.Data["error"] = "not saved: " + FileNames(saved.NotSaved)
