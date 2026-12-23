@@ -26,6 +26,7 @@ export * from "./dev-auth";
 export * from "./integrations";
 export * from "./thread-live-status";
 export * from "./hover-intent";
+export * from "./thread-address";
 export * from "./thread-snapshots";
 export * from "./rewind";
 export * from "./thread-access";

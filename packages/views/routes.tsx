@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import {
+  isThreadCode,
   queryKeys,
   useCore,
   useThread,
@@ -24,6 +25,7 @@ import {
 import { ProjectDetailPage } from "./projects/project-detail-page";
 import { ProjectsPage } from "./projects/projects-page";
 import { SettingsLayout } from "./settings/settings-layout";
+import { ThreadCodePage } from "./thread/thread-code-page";
 import { ThreadPage } from "./thread/thread-page";
 import { ChatTranscriptSkeleton } from "./thread/chat-transcript-skeleton";
 import { ThreadsListPage } from "./threads/threads-page";
@@ -52,6 +54,12 @@ function resolveCachedBotRouteTarget(
   if (fleetCap) return { id: fleetCap.id, isCaptain: true, captainKind: fleetCap.captainKind };
 
   return undefined;
+}
+
+/** The chat routes take a thread's short code too; the chat itself always opens under the id. */
+function ByThreadId({ children }: { children: React.ReactNode }): React.ReactNode {
+  const { threadId } = useParams<{ threadId: string }>();
+  return threadId && isThreadCode(threadId) ? <ThreadCodePage key={threadId} code={threadId} /> : children;
 }
 
 /** A captain or workstream IS a thread; opening one through `/threads/:id` lands on its canonical chat URL. */
@@ -170,8 +178,8 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/" element={<Navigate to="/new" replace />} />
       <Route path="/new" element={<HomePage />} />
       <Route path="/threads" element={<ThreadsListPage />} />
-      <Route path="/threads/:threadId" element={<ThreadRoute />} />
-      <Route path="/bots/:threadId" element={<LegacyBotRedirect />} />
+      <Route path="/threads/:threadId" element={<ByThreadId><ThreadRoute /></ByThreadId>} />
+      <Route path="/bots/:threadId" element={<ByThreadId><LegacyBotRedirect /></ByThreadId>} />
       <Route path="/bots" element={<Navigate to="/captains" replace />} />
       <Route path="/automations" element={<AutomationsPage />} />
       <Route path="/automations/new" element={<NewAutomationRoute />} />
@@ -180,10 +188,10 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/captains/outcomes" element={<CaptainsPage tab="outcomes" />} />
       <Route path="/captains/outcomes/:outcomeRef" element={<OutcomeDetailRoute />} />
       <Route path="/captains/automations" element={<CaptainsPage tab="automations" automationsBoard={<AutomationsBoard showTemplates />} />} />
-      <Route path="/captains/:threadId" element={<BotChatRoute expected="captain" />} />
+      <Route path="/captains/:threadId" element={<ByThreadId><BotChatRoute expected="captain" /></ByThreadId>} />
       <Route path="/fleet" element={<FleetPage />} />
       <Route path="/workstreams" element={<WorkstreamsPage />} />
-      <Route path="/workstreams/:threadId" element={<BotChatRoute expected="workstream" />} />
+      <Route path="/workstreams/:threadId" element={<ByThreadId><BotChatRoute expected="workstream" /></ByThreadId>} />
       <Route path="/issues" element={<IssuesPage />} />
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />

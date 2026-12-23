@@ -128,6 +128,8 @@ export function resolveThreadRouteRedirect(params: {
   }
   if (thread) {
     const canonical = threadRoutePath(thread);
+    // The page keys everything by its address, and updates name the id (TON-360).
+    if (thread.id !== threadId) return `${canonical}${suffix}`;
     switch (routeKind) {
       case "thread":
         return thread.isCaptain ? `${canonical}${suffix}` : null;
