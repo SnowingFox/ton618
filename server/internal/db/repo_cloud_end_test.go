@@ -350,3 +350,52 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 		t.Fatalf("no proof: %+v", got)
 	}
 }
+
+// A refusal allows the end at the date only when a save has said it again after the person's 72 hours (TON-419): they
+// may have repaired the reason, and then the work can still be saved.
+func TestAnOldRefusalAllowsNoEnd(t *testing.T) {
+	ctx, store := context.Background(), openTestDB(t)
+	for name, tc := range map[string]struct {
+		warned, saved string // how long ago
+		ends          bool
+	}{
+		"nobody was warned":                  {"NULL::interval", "INTERVAL '1 hour'", false},
+		"warned 71 hours ago":                {"INTERVAL '71 hours'", "INTERVAL '100 hours'", false},
+		"warned 73 hours ago, no save since": {"INTERVAL '73 hours'", "INTERVAL '100 hours'", false},
+		"a save in the 72 hours":             {"INTERVAL '73 hours'", "INTERVAL '2 hours'", false},
+		"a save after the 72 hours":          {"INTERVAL '73 hours'", "INTERVAL '10 minutes'", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := "sbx_old_refusal_" + strings.NewReplacer(" ", "_", ",", "").Replace(name)
+			if _, err := store.CreateCloudSandbox(ctx, db.CloudSandboxRow{ID: id, RequestID: "req_" + id, WorkspaceID: db.DefaultWorkspaceID, State: protocol.CloudSandboxCreating}, db.CloudEventRow{}); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
+			})
+			ref := "p-" + id
+			if _, err := store.TransitionCloudSandbox(ctx, id, -1, protocol.CloudSandboxRunning, db.CloudSandboxPatch{ProviderRef: &ref}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.UseCloudSandbox(ctx, id, ""); err != nil {
+				t.Fatal(err)
+			}
+			for _, set := range []string{
+				"last_used_at = NOW() - INTERVAL '20 days', save_use = use_count, save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '10 days', state_reason = 'not_pushed', error = 'x', save_until = NOW() - " + tc.saved,
+				"warned_at = NOW() - " + tc.warned,
+			} {
+				if _, err := store.Pool().Exec(ctx, "UPDATE cloud_sandboxes SET "+set+" WHERE id = $1", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := store.GetCloudSandbox(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = store.PermitCloudSandboxEnd(ctx, id, r.StateVersion, db.CloudPermitDate, r.Disk(), db.CloudSandboxPatch{}, nil)
+			if (err == nil) != tc.ends || err != nil && !errors.Is(err, db.ErrCloudNoPermit) {
+				t.Errorf("the permit: %v, want an end: %v", err, tc.ends)
+			}
+		})
+	}
+}
