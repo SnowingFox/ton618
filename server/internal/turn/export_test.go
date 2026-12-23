@@ -99,3 +99,22 @@ func (c *Coordinator) WaitCrewWakes(ctx context.Context) { c.crewWaker.Wait(ctx)
 
 // ResetAutoWakes is what a person's message does to the cap on wakes without one.
 func (c *Coordinator) ResetAutoWakes(botID string) { c.crewWaker.ResetBot(botID) }
+
+// SetGitWaitForTest shortens the wait for a Git host, and returns the restore func.
+func SetGitWaitForTest(pause, limited, most time.Duration) func() {
+	p, l, m, k := gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook
+	gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook = []time.Duration{pause}, limited, most, 20*time.Millisecond
+	return func() { gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook = p, l, m, k }
+}
+
+// GitWaitTimes are the real pauses and the longest wait.
+func GitWaitTimes() ([]time.Duration, time.Duration, time.Duration) {
+	return gitWaitPauses, gitWaitLimited, gitWaitMax
+}
+
+// SetPlaceWaitForTest shortens the wait for a place, and returns the restore func.
+func SetPlaceWaitForTest(try, most time.Duration) func() {
+	t, m, n := placeWaitTry, placeWaitMax, placeWaitNoRoom
+	placeWaitTry, placeWaitMax, placeWaitNoRoom = try, most, try
+	return func() { placeWaitTry, placeWaitMax, placeWaitNoRoom = t, m, n }
+}

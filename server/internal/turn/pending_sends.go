@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -130,10 +131,11 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 
 // queueWhilePreparing queues a message on the thread's turn while that turn is still preparing
 // (machine wake, clone, worktree). ok is false when there is no such turn, or when it acts as
-// another user than sender (TON-107: its prompt would carry this message with their keys).
-func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (protocol.SteerReceipt, bool) {
+// another user than sender (TON-107: its prompt would carry this message with their keys). A turn that
+// asks its Git host for access refuses the message (managedTurn.storesMessages): the caller, perhaps the next server, stores it.
+func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (protocol.SteerReceipt, bool, error) {
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
-		return protocol.SteerReceipt{}, false
+		return protocol.SteerReceipt{}, false, nil
 	}
 	c.mu.RLock()
 	m := c.active[threadID]
@@ -143,11 +145,14 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	}
 	c.mu.RUnlock()
 	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
-		return protocol.SteerReceipt{}, false
+		return protocol.SteerReceipt{}, false, nil
+	}
+	if m.storesMessages.Load() && c.canQueue() { // set together with turnID
+		return protocol.SteerReceipt{}, false, fmt.Errorf("%w: its turn asks the Git host for access", harness.ErrInputRefused)
 	}
 	id, ok := m.queuePending(harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
 	if !ok {
-		return protocol.SteerReceipt{}, false
+		return protocol.SteerReceipt{}, false, nil
 	}
-	return protocol.SteerReceipt{SteerID: id, TurnID: turnID, Status: "queued"}, true
+	return protocol.SteerReceipt{SteerID: id, TurnID: turnID, Status: "queued"}, true, nil
 }

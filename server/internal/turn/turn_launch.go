@@ -45,6 +45,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
+	// A Cloud turn begins with that once it holds its sandbox (storesMessages).
 	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (or a person's computer).
 	var machineCLI machineCLIPath

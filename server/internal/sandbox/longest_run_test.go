@@ -284,3 +284,42 @@ func TestTurnAfterTheLongestRun(t *testing.T) {
 		t.Errorf("people read %d seconds", n)
 	}
 }
+
+// The pause before a new turn meters the time that ran until then. When that was the last free minute, the turn doesn't
+// start and the sandbox stays paused (TH-2784).
+func TestNoWakeAfterThePauseSpentTheLastMinute(t *testing.T) {
+	ctx := context.Background()
+	var l *ledger.Ledger
+	var cb *ledger.CloudBilling
+	e := newRunEnv(t, func(e *runEnv) sandbox.Billing {
+		l = ledger.NewLedger(e.store, ledger.Options{Now: e.now})
+		l.SetCloudFree(1200)
+		cb = ledger.NewCloudBilling(l)
+		return cb
+	})
+	user := "usr-" + e.ws
+	t.Cleanup(func() { e.sql(`DELETE FROM cloud_free_use WHERE user_id = $1`, user) })
+	if err := cb.RecordSandboxUsage(ctx, sandbox.SandboxUsage{WorkspaceID: e.ws, OwnerUserID: user, SandboxID: "prior-" + e.ws, ThreadID: e.thread.ID,
+		Seconds: 8 * 3600, VCPU: 2, MemoryMB: 4096, From: e.base.Add(-8 * time.Hour), To: e.base}); err != nil {
+		t.Fatal(err)
+	}
+	st, release := e.turn("trn_first")
+	e.elapsed.Store(int64(2*time.Hour - 30*time.Second))
+	e.svc.Reconcile(ctx)
+	e.elapsed.Store(int64(2*time.Hour - 5*time.Second))
+	release(ctx)
+	if free, err := l.CloudFree(ctx, user); err != nil || free.Left != 1 {
+		t.Fatalf("before the pause: %+v %v", free, err)
+	}
+	e.elapsed.Store(int64(2 * time.Hour))
+	runs := e.get(st.Row.ID).ExecutionSeq
+	for _, turn := range []string{"trn_next", "trn_again"} {
+		_, err := e.start(turn)
+		if code, _ := codeAndText(err); code != protocol.CloudErrOutOfCredits {
+			t.Errorf("%s: %v", turn, err)
+		}
+		if got := e.get(st.Row.ID); got.State != protocol.CloudSandboxPaused || got.ExecutionSeq != runs || e.drivers[got.ServiceID].State(got.ProviderRef) != sandbox.ProviderPaused {
+			t.Errorf("%s: sandbox %s, run %d, before %d", turn, got.State, got.ExecutionSeq, runs)
+		}
+	}
+}

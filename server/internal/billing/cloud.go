@@ -20,7 +20,9 @@ import (
 // provider's rates with no margin. A plan's included machine minutes are minutes of one
 // unit (1 vCPU / 4 GiB), the same allowance machines draw from. A
 // sandbox draws included minutes first (rounded up per sandbox, never per window), then its
-// cost comes from included model credits, then balance. Paused time is free.
+// cost comes from included model credits, then balance. Paused time is free. The free time of a
+// person comes before all that in a workspace without a plan, and after the plan's minutes in one
+// with a plan (TON-426).
 
 // EntrySandboxTime is the ledger entry type of metered sandbox running time.
 const EntrySandboxTime = "sandbox_time"
@@ -145,9 +147,15 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		if err != nil {
 			return err
 		}
-		free, err := tx.DrawCloudFree(ctx, u.OwnerUserID, cloudFreeMonth(now), unitSeconds, l.freeCloud.Load()*60)
-		if err != nil {
-			return err
+		drawFree := func(want int64) (int64, error) {
+			return tx.DrawCloudFree(ctx, u.OwnerUserID, cloudFreeMonth(now), want, l.freeCloud.Load()*60)
+		}
+		planFirst := p.IncludedMachineMinutes > 0
+		var free int64
+		if !planFirst {
+			if free, err = drawFree(unitSeconds); err != nil {
+				return err
+			}
 		}
 		rest := unitSeconds - free
 		// Consume any already-paid included unit-seconds from an earlier rounded-up minute of this
@@ -163,6 +171,12 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		fromNewIncluded := min(remaining, fromIncluded*60)
 		includedCovered := fromPrepaid + fromNewIncluded
 		overUnitSeconds := rest - includedCovered
+		if planFirst && overUnitSeconds > 0 {
+			if free, err = drawFree(overUnitSeconds); err != nil {
+				return err
+			}
+			overUnitSeconds -= free
+		}
 
 		// The part of the window's cost not covered by prepaid or newly drawn included minutes.
 		cost := max(0, u.Micros)

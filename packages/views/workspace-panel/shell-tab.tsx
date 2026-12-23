@@ -22,6 +22,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { ShellCloudError } from "./shell-cloud-error";
 import { MACHINE_STATE_COPY, MachineConnectingState } from "./machine-state";
 import {
   SHELL_WS_CLOSE_DETACH,
@@ -671,7 +672,13 @@ export function ShellTab({
 
       {/* Shared waking / connecting state (UI-REVIEW A8) or calm initial error */}
       {showCenterOverlay &&
-        (phase === "error" ? (
+        (phase === "error" && !isDevice ? (
+          <ShellCloudError
+            code={errorCode}
+            message={errorMessage}
+            onRetry={readOnly ? undefined : () => void (sandboxId && errorCode !== "wake_failed" ? handleReconnect() : triggerWake())}
+          />
+        ) : phase === "error" ? (
           <div
             data-slot="shell-overlay"
             className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center"
@@ -681,21 +688,10 @@ export function ShellTab({
             </p>
             {!readOnly && errorCode !== "access_revoked" && (
               <div className="flex items-center gap-2">
-                {!isDevice && (
-                  <Button variant="outline" size="sm" onClick={() => void triggerWake()}>
-                    Wake machine
-                  </Button>
-                )}
-                {(isDevice || (sandboxId && errorCode !== "wake_failed")) && (
-                  <Button
-                    variant={isDevice ? "outline" : "ghost"}
-                    size="sm"
-                    onClick={() => void handleReconnect()}
-                  >
-                    <RotateCw className="size-3.5" />
-                    Retry
-                  </Button>
-                )}
+                <Button variant="outline" size="sm" onClick={() => void handleReconnect()}>
+                  <RotateCw className="size-3.5" />
+                  Retry
+                </Button>
               </div>
             )}
           </div>

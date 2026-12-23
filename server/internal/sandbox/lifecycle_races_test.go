@@ -388,7 +388,7 @@ func TestConcurrentCreatesRespectPerServiceMaxRunningAndFailover(t *testing.T) {
 				return
 			}
 			var ge *sandbox.GateError
-			if errors.As(err, &ge) && ge.Code == protocol.CloudErrFull {
+			if errors.As(err, &ge) && ge.Code == protocol.CloudErrLimitReached {
 				unavailCount.Add(1)
 				return
 			}

@@ -29,6 +29,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Patch("/cloud/default-size", s.handleSetCloudDefaultSize)
 	api.Get("/cloud/agent/ton618-daemon", s.handleCloudAgentDownload)
 	api.Get("/cloud/sandboxes", s.handleListCloudSandboxes)
+	api.Get("/cloud/memory", s.handleCloudMemory)
 	api.Get("/cloud/sandboxes/{id}", s.handleGetCloudSandbox)
 	api.Get("/cloud/sandboxes/{id}/events", s.handleCloudSandboxEvents)
 	api.Get("/cloud/sandboxes/{id}/metrics", s.handleCloudSandboxMetrics)

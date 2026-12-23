@@ -215,7 +215,7 @@ func cloudGateMessage(err error) string {
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
 	case protocol.CloudErrLimitReached:
-		return "Too many cloud sandboxes are running in this workspace: " + msg
+		return msg
 	case protocol.CloudErrFull:
 		return "Cloud has no room for this sandbox right now. Try again later"
 	case protocol.CloudErrUnavailable:
@@ -302,13 +302,21 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		release func(context.Context)
 		err     error
 	)
+	req := sandbox.StartRequest{
+		WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
+		ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
+		Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
+		Progress: emit, Waits: true,
+	}
+	ensure := func() (err error) {
+		st, err = svc.Ensure(ctx, req)
+		return err
+	}
 	for attempt := 0; attempt < 3; attempt++ {
-		st, err = svc.Ensure(ctx, sandbox.StartRequest{
-			WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
-			ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
-			Repo: repo.Repo, Branch: strings.TrimSpace(owner.Branch), DefaultBranch: repo.DefaultBranch, NoSnapshot: !repo.Enabled,
-			Progress: emit,
-		})
+		err = ensure()
+		if full := sandbox.FullPlace(err); full != nil && ctx.Err() == nil {
+			err = c.waitForPlace(ctx, l, rep, svc, req, full, ensure)
+		}
 		if err != nil {
 			break
 		}
@@ -318,6 +326,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			release, err = svc.HoldChecked(context.Background(), st, l.turnRecord.ID, l.turnRecord.ID)
 		}
 		if err == nil {
+			l.m.storesMessages.Store(false) // before this it may have to wait (again)
 			break
 		}
 		if !errors.Is(err, db.ErrConflict) || ctx.Err() != nil {
@@ -330,6 +339,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		if ctx.Err() != nil {
 			rep.cancelled()
 			c.failLaunch(l, "", nil)
+			return nil, false
+		}
+		var denied *gitAccessError
+		if errors.As(err, &denied) { // whoever sent it lost access during the wait
+			rep.fail(denied.message, denied.fix)
+			c.failLaunch(l, ErrorCodeCheckoutFailed, denied)
 			return nil, false
 		}
 		var ge *sandbox.GateError
