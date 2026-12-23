@@ -329,15 +329,15 @@ func TestALostServersTurnLeavesANewerOneAlone(t *testing.T) {
 	}
 	e.queue(th, "early", nil)
 	c := e.server()
-	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "new", UserID: db.DefaultUserID})
-	if err != nil || res.Turn == nil {
-		t.Fatalf("start: %+v, %v", res, err)
+	newer, err := c.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "new", UserID: db.DefaultUserID}) // a message would wait behind "early"
+	if err != nil {
+		t.Fatal(err)
 	}
 	e.waitStarted()
 	if _, err := e.store.ReconcileOrphanedTurns(ctx, map[string]string{th.ID: old.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if tr, err := e.store.GetTurn(ctx, res.Turn.ID); err != nil || tr.Status != protocol.TurnStatusRunning {
+	if tr, err := e.store.GetTurn(ctx, newer.ID); err != nil || tr.Status != protocol.TurnStatusRunning {
 		t.Errorf("the newer turn is %s, %v", tr.Status, err)
 	}
 	if got := e.waiting(th.ID); len(got) != 1 || got[0] != old.ID+" early" {
