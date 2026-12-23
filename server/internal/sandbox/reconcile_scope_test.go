@@ -104,6 +104,7 @@ func TestReconcileKillOrphansSparesUnrelatedAndFreshTestSandboxes(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE service_id = $1`, svcID)
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
 	})
 

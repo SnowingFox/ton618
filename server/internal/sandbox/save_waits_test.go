@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,6 +27,17 @@ func (e *env) knownForDays(id string) {
 	e.sql(`UPDATE cloud_sandboxes SET save_until = warned_at - INTERVAL '1 hour' WHERE id = $1`, id)
 }
 
+// needsOperator reports whether an operator should look at this sandbox. The package shares one database, so the number
+// of all of them depends on what other tests left.
+func (e *env) needsOperator(id string) bool {
+	e.t.Helper()
+	kept, err := e.svc.KeptOverview(context.Background())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return slices.ContainsFunc(slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers), func(r db.CloudSandboxRow) bool { return r.ID == id })
+}
+
 // The person has no Git account. The sandbox has the usual end (TON-419): its date, and 72 hours after they saw the
 // warning. Nobody wakes it before that, and one more save looks whether they connected an account since.
 func TestNoAccessEndsAtTheDate(t *testing.T) {
@@ -42,8 +54,8 @@ func TestNoAccessEndsAtTheDate(t *testing.T) {
 			e.setDate(r.ID, "-20 days")
 			runs := e.get(r.ID).ExecutionSeq
 			passes(e.svc, 4)
-			if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.ExecutionSeq != runs || e.svc.NeedsOperator(ctx) != 0 {
-				t.Fatalf("nobody saw the warning: sandbox %s, woken %d times, operator %d", got.State, got.ExecutionSeq-runs, e.svc.NeedsOperator(ctx))
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.ExecutionSeq != runs || e.needsOperator(r.ID) {
+				t.Fatalf("nobody saw the warning: sandbox %s, woken %d times, operator %v", got.State, got.ExecutionSeq-runs, e.needsOperator(r.ID))
 			}
 			e.knownForDays(r.ID)
 			if connected {
@@ -124,8 +136,8 @@ func TestLastSavesWaitLongerAndStop(t *testing.T) {
 			ran := sv.count()
 			runs := e.get(r.ID).ExecutionSeq
 			passes(e.svc, 4)
-			if got := e.get(r.ID); sv.count() != ran || got.ExecutionSeq != runs || got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused || e.svc.NeedsOperator(ctx) != 1 {
-				t.Fatalf("after 10: %d more saves, woken %d times, sandbox %s, operator %d", sv.count()-ran, got.ExecutionSeq-runs, got.State, e.svc.NeedsOperator(ctx))
+			if got := e.get(r.ID); sv.count() != ran || got.ExecutionSeq != runs || got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused || !e.needsOperator(r.ID) {
+				t.Fatalf("after 10: %d more saves, woken %d times, sandbox %s, operator %v", sv.count()-ran, got.ExecutionSeq-runs, got.State, e.needsOperator(r.ID))
 			}
 			if st, err = e.ensure(); err != nil {
 				t.Fatal(err)
