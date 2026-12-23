@@ -214,6 +214,7 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		writeError(w, http.StatusServiceUnavailable, "preview_unavailable", "the preview can't be opened now, try again")
 		return
 	}
+	defer func() { _ = s.cloud.MayChange(context.WithoutCancel(r.Context()), *row) }() // it may have written until now
 	defer s.cloud.Using(row.ID, previewOpenFor)()
 
 	if isWS {

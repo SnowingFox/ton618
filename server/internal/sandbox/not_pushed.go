@@ -172,5 +172,8 @@ func (s *Service) restUnless(ctx context.Context, r db.CloudSandboxRow, reason s
 		}
 		return
 	}
+	if why == nil && out.PauseError != "" && s.endPastDate(ctx, out) { // see lastSave
+		return
+	}
 	_, _ = s.keepUsed(ctx, out, out.StateVersion, policy, reason, why)
 }

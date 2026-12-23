@@ -69,7 +69,7 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 func (s *Service) backToRunning(ctx context.Context, r db.CloudSandboxRow, why string, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
 	op := r.OpSeq
 	for range 5 {
-		out, err := s.transition(ctx, r, protocol.CloudSandboxRunning, db.CloudSandboxPatch{EndHolds: true, PauseError: &why, Op: &op}, ev)
+		out, err := s.transition(ctx, r, protocol.CloudSandboxRunning, db.CloudSandboxPatch{EndHolds: true, LookAgain: true, PauseError: &why, Op: &op}, ev)
 		if !errors.Is(err, db.ErrCloudStateConflict) {
 			return out, err
 		}

@@ -6,12 +6,10 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
-// MayChange is called before somebody changes something in a running sandbox without a use, as a preview can: its app
-// writes when a person clicks there. What the last save found then says nothing any more (TON-451).
+// MayChange is called before and after somebody changes something in a running sandbox without a use, as a preview can: its app
+// writes when a person clicks there. What the last save found then says nothing any more (TON-451). The database decides:
+// r may be older than a save.
 func (s *Service) MayChange(ctx context.Context, r db.CloudSandboxRow) error {
-	if r.SaveOutcome != db.CloudSaveSaved && r.SaveOutcome != db.CloudSaveRefused && !r.SaveRuns {
-		return nil
-	}
 	return s.db.LookAtCloudWorkAgain(ctx, r.ID)
 }
 

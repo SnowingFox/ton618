@@ -83,15 +83,20 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 		}
 	}
 	res, why := judgeSave(saved, serr, fullDays)
-	res.Use, res.Until = r.UseCount, out.SaveUntil
-	if last && res.Outcome == db.CloudSaveNoResult {
-		res.Wait = s.lastSaveWait(lastSaves(out))
+	res.Use, res.Until, res.Last = r.UseCount, out.SaveUntil, last
+	if last {
+		if res.Again = s.lastSaveWait(lastSaves(out)); res.Outcome == db.CloudSaveNoResult {
+			res.Wait = res.Again
+		}
 	}
 	fin, err := s.db.FinishCloudSave(ctx, r.ID, res)
 	if err != nil {
 		return out, errors.Join(why, err), true
 	}
 	s.emit(fin)
+	if why == nil && fin.UseCount == r.UseCount && fin.SaveOutcome != res.Outcome {
+		why = unproven{errors.New("the work changed while it was being saved")}
+	}
 	return fin, why, true
 }
 
@@ -108,7 +113,7 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 	defer cancel()
 	use := r.UseCount
 	var why error
-	for {
+	for try := 1; ; try++ {
 		out, err, began := s.saveOnce(cctx, r, version, false)
 		if !began {
 			switch {
@@ -132,7 +137,7 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 		if version != anyVersion {
 			version = r.StateVersion
 		}
-		if why == nil || r.SaveOutcome != db.CloudSaveNoResult {
+		if why == nil || r.SaveOutcome != db.CloudSaveNoResult || try >= db.CloudSaveTries {
 			return r, why
 		}
 		select {
@@ -212,6 +217,12 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 		return out // somebody uses it
 	} else {
 		out = cur
+	}
+	if out.PauseError != "" && s.endPastDate(ctx, out) { // it can't be paused, so it ends right after its save or never
+		if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
+			out = cur
+		}
+		return out
 	}
 	if kept, err := s.keepUsed(ctx, out, out.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle, nil); err == nil {
 		return kept
