@@ -2,9 +2,11 @@ package harness_test
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -74,6 +76,7 @@ func runCodexEvents(t *testing.T, events ...map[string]any) (*harness.TurnOutcom
 	}
 	var blocks []protocol.ChatBlock
 	state.Each(func(b *protocol.ChatBlock) bool { blocks = append(blocks, *b); return true })
+	slices.SortFunc(blocks, func(a, b protocol.ChatBlock) int { return cmp.Compare(a.Seq, b.Seq) })
 	return out, blocks
 }
 
@@ -153,5 +156,35 @@ func TestCodexSubagentWorksAgainAndStartsAnother(t *testing.T) {
 	}
 	if b.Status != protocol.BackgroundTaskStopped || b.ParentTaskID != a.ID {
 		t.Fatalf("the one it started: %+v", b)
+	}
+}
+
+// The events of a sub-agent and the report of its start come from two Codex threads, in any order.
+func TestCodexSubagentAnnouncedAfterItsEnd(t *testing.T) {
+	for kind, announce := range map[string]map[string]any{
+		"spawn":    {"id": "s", "type": "collabAgentToolCall", "tool": "spawnAgent", "status": "completed", "receiverThreadIds": []string{"b"}, "prompt": "Check the docs", "model": "gpt-6.3-astra"},
+		"activity": {"id": "s", "type": "subAgentActivity", "kind": "started", "agentThreadId": "b", "agentPath": "/root/a/Check the docs", "model": "gpt-6.3-astra"},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			_, blocks := runCodexEvents(t,
+				codexItem("item/completed", "main", map[string]any{"id": "c1", "type": "subAgentActivity", "kind": "started", "agentPath": "/root/a", "agentThreadId": "a"}),
+				codexItem("item/completed", "b", map[string]any{"id": "m", "type": "agentMessage", "text": "docs are fine"}),
+				codexTurnEnd("b", "completed", nil),
+				codexItem("item/completed", "a", announce),
+				codexTurnEnd("a", "completed", nil),
+				codexTurnEnd("main", "completed", nil),
+			)
+			tasks := blocksOf(blocks, protocol.BlockKindTask)
+			if len(tasks) != 2 || len(blocks) != 2 {
+				t.Fatalf("want 2 tasks and nothing else, got %+v", blocks)
+			}
+			a, b := tasks[0].Task, tasks[1].Task
+			if b.Title != "Check the docs" || tasks[1].Title != b.Title || b.Model != "gpt-6.3-astra" || b.ParentTaskID != a.ID {
+				t.Errorf("title %q, model %q, parent %q", b.Title, b.Model, b.ParentTaskID)
+			}
+			if b.Status != protocol.BackgroundTaskCompleted || b.Output != "docs are fine" || len(b.Steps) != 1 {
+				t.Errorf("its end is lost: %+v", b)
+			}
+		})
 	}
 }

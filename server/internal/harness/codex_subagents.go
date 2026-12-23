@@ -14,6 +14,7 @@ import (
 type codexSubagent struct {
 	title, model, prompt string
 	parent               string // the Codex thread that started it, "" for the main one
+	announced            bool   // its start was reported, so title, model and parent are known
 	shown, running       bool
 	answer               string // its last message
 }
@@ -83,9 +84,8 @@ func (t *codexAppServerTurn) noteSubagents(from string, params json.RawMessage) 
 			s.title = path.Base(it.AgentPath)
 		}
 		s.model = firstNonEmpty(it.Model, s.model)
-		if it.Kind == "started" && !s.shown {
-			s.parent = from
-			t.runSubagent(it.AgentThreadID)
+		if it.Kind == "started" {
+			t.announceSubagent(it.AgentThreadID, from)
 		}
 		return true
 	case it.Type == "collabAgentToolCall" && it.Tool == "spawnAgent":
@@ -93,15 +93,40 @@ func (t *codexAppServerTurn) noteSubagents(from string, params json.RawMessage) 
 			s := t.subagent(id)
 			s.prompt = firstNonEmpty(it.Prompt, s.prompt)
 			s.model = firstNonEmpty(it.Model, s.model)
-			if !s.shown {
-				s.parent = from
-				t.runSubagent(id)
-			}
+			t.announceSubagent(id, from)
 		}
 		// A start that failed has no thread, so it keeps its row.
 		return it.Status == "inProgress" || len(it.ReceiverThreadIDs) > 0
 	}
 	return false
+}
+
+// announceSubagent shows a sub-agent that the thread from has started. One that has already worked, or
+// even finished, gets its title, model and parent now.
+func (t *codexAppServerTurn) announceSubagent(id, from string) {
+	s := t.subagent(id)
+	if s.announced {
+		return
+	}
+	s.announced, s.parent = true, from
+	if !s.shown {
+		t.runSubagent(id)
+		return
+	}
+	taskID := t.subagentTaskID(id)
+	t.cb.emit(protocol.StreamEvent{
+		Type:    "task_updated",
+		TurnID:  t.req.TurnID,
+		BlockID: "task-" + taskID,
+		TaskID:  taskID,
+		Title:   s.taskTitle(),
+		Model:   s.model,
+		Task:    &protocol.BackgroundTask{ID: taskID, Title: s.taskTitle(), Model: s.model, Prompt: s.prompt, ParentTaskID: t.subagentTaskID(from)},
+	})
+}
+
+func (s *codexSubagent) taskTitle() string {
+	return firstNonEmpty(s.title, truncateString(collapseSingleLine(s.prompt), 80), "Subagent")
 }
 
 // runSubagent shows the sub-agent's task as running. It can run again after it has answered.
@@ -119,10 +144,7 @@ func (t *codexAppServerTurn) runSubagent(id string) {
 		return
 	}
 	s.shown = true
-	title := s.title
-	if title == "" {
-		title = firstNonEmpty(truncateString(collapseSingleLine(s.prompt), 80), "Subagent")
-	}
+	title := s.taskTitle()
 	ev.Type, ev.Kind, ev.Title, ev.Model, ev.StartedAt = "task_started", protocol.BackgroundTaskSubagent, title, s.model, nowRFC3339()
 	ev.Task = &protocol.BackgroundTask{
 		ID:           taskID,
