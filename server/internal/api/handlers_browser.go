@@ -291,6 +291,7 @@ func writeBrowserError(w http.ResponseWriter, err error) {
 }
 
 func writeRawJSON(w http.ResponseWriter, status int, raw json.RawMessage) {
+	noStoreByDefault(w.Header())
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if len(raw) == 0 {

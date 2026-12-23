@@ -17,7 +17,7 @@ import (
 //     The browser keeps the copy but asks every time; a matching ETag gets an empty 304.
 //   - cacheImmutablePublic: content-hashed public build assets (the web app's /assets/*).
 //   - cacheRevalidate: unhashed public documents (index.html, favicon) that a deploy replaces.
-//   - cacheNoStore: errors and auth failures. Never kept anywhere.
+//   - cacheNoStore: errors, auth failures and JSON answers. Never kept anywhere.
 const (
 	cacheImmutablePrivate  = "private, max-age=31536000, immutable"
 	cacheRevalidatePrivate = "private, no-cache"
@@ -125,6 +125,14 @@ func (w noStoreOnError) WriteHeader(code int) {
 // would hide it from io.Copy).
 func (w noStoreOnError) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(w.ResponseWriter, r)
+}
+
+// noStoreByDefault keeps a JSON answer off the browser's disk unless its handler named a rule.
+// Without one, Chrome stored every answer, whole chats included, and never used the copy (TON-365).
+func noStoreByDefault(h http.Header) {
+	if h.Get("Cache-Control") == "" {
+		h.Set("Cache-Control", cacheNoStore)
+	}
 }
 
 // forbidCaching marks an error response no-store and drops any validators a handler set before
