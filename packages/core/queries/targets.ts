@@ -63,15 +63,15 @@ export function useTargetFiles(
   options?: QueryOptionOverrides<
     TargetFileEntry[],
     ReturnType<typeof queryKeys.targets.files>
-  > & { limit?: number },
+  > & { limit?: number; threadId?: string },
 ) {
   const api = useApi();
   const limit = options?.limit;
   return useQuery({
     ...options,
-    queryKey: queryKeys.targets.files(targetId ?? "", cwd ?? "", query, limit),
+    queryKey: queryKeys.targets.files(targetId ?? "", cwd ?? "", query, limit, options?.threadId),
     queryFn: ({ signal }) =>
-      api.listTargetFiles(targetId!, cwd!, query, signal, limit),
+      api.listTargetFiles(targetId!, cwd!, query, signal, limit, options?.threadId),
     enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
   });
 }
@@ -83,14 +83,14 @@ export function useTargetFile(
   options?: QueryOptionOverrides<
     ProjectFileContent,
     ReturnType<typeof queryKeys.targets.file>
-  >,
+  > & { threadId?: string },
 ) {
   const api = useApi();
   return useQuery({
     ...options,
-    queryKey: queryKeys.targets.file(targetId ?? "", cwd ?? "", filePath ?? ""),
+    queryKey: queryKeys.targets.file(targetId ?? "", cwd ?? "", filePath ?? "", options?.threadId),
     queryFn: ({ signal }) =>
-      api.getTargetFile(targetId!, cwd!, filePath!, signal),
+      api.getTargetFile(targetId!, cwd!, filePath!, signal, options?.threadId),
     enabled: combineEnabled(
       Boolean(targetId && cwd && filePath),
       options?.enabled,
@@ -124,13 +124,13 @@ export function useTargetGit(
   options?: QueryOptionOverrides<
     GitStatusAndDiff,
     ReturnType<typeof queryKeys.targets.git>
-  >,
+  > & { threadId?: string },
 ) {
   const api = useApi();
   return useQuery({
     ...options,
-    queryKey: queryKeys.targets.git(targetId ?? "", cwd ?? ""),
-    queryFn: ({ signal }) => api.getTargetGit(targetId!, cwd!, signal),
+    queryKey: queryKeys.targets.git(targetId ?? "", cwd ?? "", options?.threadId),
+    queryFn: ({ signal }) => api.getTargetGit(targetId!, cwd!, signal, options?.threadId),
     enabled: combineEnabled(Boolean(targetId && cwd), options?.enabled),
   });
 }

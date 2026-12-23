@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  withClipboardRanges,
   EMPTY_ATTACHMENTS,
   NO_PASTED,
   draftAt,
@@ -120,7 +121,7 @@ export function useSideThreadSend({
           )
         : [];
       const extraAttachments = options.attachments ?? [];
-      const outgoing = options.fromComposer ? [...uploads, ...extraAttachments] : extraAttachments;
+      const outgoing = withClipboardRanges(text, pasted, [...uploads, ...extraAttachments]);
       if (!text.trim() && outgoing.length === 0) return;
       // /plan starts a planning turn (TON-349 H2), and a thread that is planning keeps planning: a
       // message from here never ends its plan mode. A read-only side thread never plans.

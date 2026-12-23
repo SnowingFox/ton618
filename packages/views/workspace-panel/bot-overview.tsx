@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, CalendarClock, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
+import { CalendarClock, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -10,6 +10,7 @@ import {
   useDriveSummary,
   useIssues,
   useThreadLiveStatus,
+  useThreadAccess,
   usePrefetchThreadOnHover,
   useTargets,
   type BotStackLayer,
@@ -26,7 +27,6 @@ import {
 import {
   Pressable, DotGridLoader,
   DurationRoll,
-  Skeleton,
   SubagentStatusIndicator,
   TextShimmer,
   cn,
@@ -58,17 +58,13 @@ import {
   partitionOverviewThreads,
   shortModelLabel,
 } from "./issue-model";
-import {
-  CollapsibleGroup,
-  IssueStatusIcon,
-  PanelIconButton,
-  SectionHeader,
-} from "./issue-primitives";
+import { IssueStatusIcon } from "./issue-primitives";
 import { IssueOverviewRow, IssueOverviewRowSkeleton, type IssueRowContext } from "./issue-row";
 import { buildStackTrees, layerStateLabel } from "./bot-stack-model";
 import { FlowsSummaryRow } from "./flows-summary";
 import { useCaptainFlows } from "./flows-tab";
 import { OutcomeNeedsYouRow, OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
+import { useThreadReadOnly } from "../thread/thread-read-only";
 import { requestFocusTurn } from "../thread/use-focus-turn";
 import { IntegrationsSummarySection } from "./integrations-summary";
 import { BotSharedContextCards } from "./bot-shared-context-cards";
@@ -77,9 +73,10 @@ import type { IssueTabRef } from "./workspace-panel-store";
 import {
   effectivePullRequestState,
   recentPullRequests,
-  type PullRequestSort,
 } from "./pr-stacks-model";
-import { PRStacksSection } from "./pr-stacks-section";
+import { OverviewPullRequests } from "./overview-pull-requests";
+import { OverviewSection } from "./overview-section";
+import { OVERVIEW_LAYOUT } from "./section-bar";
 import { WorkstreamPinnedIssue, useWorkstreamPinnedIssue } from "./workstream-pinned-issue";
 import { overviewSectionsWithoutPinned } from "./workstream-pinned-issue-model";
 import {
@@ -108,9 +105,8 @@ export interface BotOverviewProps {
   onOpenDrive?: (path?: string) => void;
   /** Scrolls to the owner's message a flow answers. */
   onJumpToRequest?: (flow: Flow) => void;
-  /** Cards shown above the work (a workstream's Goal, People, Drive, TON-228). */
   header?: React.ReactNode;
-  /** Workstreams have no outcomes (TON-228): drop the Outcome summary row. */
+  /** The Activity tab already has goals and budgets on its launcher. */
   hideOutcomes?: boolean;
   /** Workstreams render their Drive card inside WorkstreamOverviewHeader (TON-228): avoid duplicating it below. */
   hideDrive?: boolean;
@@ -123,8 +119,6 @@ export interface BotOverviewProps {
 
 const IN_PROGRESS_LIMIT = 8;
 const COMPLETED_TAIL_LIMIT = 4;
-
-type SectionId = "needs" | "progress" | "threads" | "prs" | "stack" | "subagents";
 
 function prStateClass(pr: PullRequestInfo): string {
   switch (effectivePullRequestState(pr)) {
@@ -230,11 +224,12 @@ function CrewThreadRow({
         onFocus: () => onPrefetch?.start(member.id),
         onBlur: () => onPrefetch?.cancel(member.id),
       }}
-      className="group/crew flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
+      className="group/crew flex items-start gap-2 rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
       <ThreadGlyph
         threadId={member.id}
         status={member.status}
+        size={16}
         line={THREAD_ROW_TITLE_LINE}
         title={isCloud ? "Cloud" : "Local"}
         restIcon={
@@ -260,7 +255,7 @@ function CrewThreadRow({
             {!running && <ThreadStatusDot status={liveStatus ?? member.status} />}
           </span>
         </span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden text-caption text-muted-foreground-2">
           {modelSlug && (
             <>
               <span className="inline-flex min-w-0 items-center gap-1">
@@ -400,11 +395,12 @@ function NeedsYouThreadRow({
         onFocus: () => onPrefetch?.start(member.id),
         onBlur: () => onPrefetch?.cancel(member.id),
       }}
-      className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
+      className="flex items-start gap-2 rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-secondary/50"
     >
       <ThreadGlyph
         threadId={member.id}
         status={member.status}
+        size={16}
         line={THREAD_ROW_TITLE_LINE}
         title={isCloud ? "Cloud" : "Local"}
         restIcon={
@@ -419,7 +415,7 @@ function NeedsYouThreadRow({
         <span className="truncate text-label font-semibold text-foreground">
           {member.title || "Untitled thread"}
         </span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden text-caption text-muted-foreground-2">
           {member.code && (
             <span className="shrink-0 font-mono text-[11px] tabular-nums">{member.code}</span>
           )}
@@ -441,12 +437,12 @@ function NeedsYouAutomationRow({ automation }: { automation: Automation }) {
     <AppLink
       to={`/automations/${automation.id}`}
       data-slot="needs-you-automation"
-      className="flex items-start gap-2 rounded-md px-1.5 py-1.5 outline-none transition-colors hover:bg-secondary/50"
+      className="flex items-start gap-2 rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-secondary/50"
     >
-      <CalendarClock aria-hidden strokeWidth={1.75} className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2" />
+      <CalendarClock aria-hidden strokeWidth={1.75} className="mt-0.5 size-4 shrink-0 text-muted-foreground-2" />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-label font-semibold text-foreground">{automation.name}</span>
-        <span className="flex min-w-0 items-center gap-1 text-caption text-muted-foreground-2">
+        <span className="flex min-w-0 items-center gap-1 overflow-hidden text-caption text-muted-foreground-2">
           <IssueStatusIcon status="needs_you" size={12} />
           <span className="truncate">Approve automation · {automation.whenSummary || "On demand"}</span>
         </span>
@@ -500,9 +496,9 @@ function OverviewSubagentRow({
     <Pressable
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
-      className="flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
+      className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <span className="grid h-[1lh] w-3 shrink-0 place-items-center text-label">
+      <span className="grid h-[1lh] w-4 shrink-0 place-items-center text-label">
         {running ? (
           <DotGridLoader size={11} label="Working" className="text-foreground/75" />
         ) : (
@@ -553,12 +549,12 @@ export function BotOverview({
   isWorkstream: isWorkstreamProp,
   className,
 }: BotOverviewProps): React.JSX.Element {
+  const access = useThreadAccess(thread);
+  const readOnly = useThreadReadOnly() || !access.canEdit;
   const team = isWorkstreamProp ?? isWorkstream(thread);
-  const [collapsed, setCollapsed] = React.useState<Set<SectionId>>(() => new Set());
   const [showAllProgress, setShowAllProgress] = React.useState(false);
   const [showAllCompletedThreads, setShowAllCompletedThreads] = React.useState(false);
   const [showAllCompletedSubagents, setShowAllCompletedSubagents] = React.useState(false);
-  const [prSort, setPrSort] = React.useState<PullRequestSort>("status");
 
   const issuesQuery = useIssues({ captainId: botId, limit: 250 });
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
@@ -653,17 +649,9 @@ export function BotOverview({
   }, [stream]);
 
   const rowCtx: IssueRowContext = React.useMemo(
-    () => ({ bot, crew: crewLookup, onOpenIssue }),
-    [bot, crewLookup, onOpenIssue],
+    () => ({ bot, crew: crewLookup, onOpenIssue, readOnly }),
+    [bot, crewLookup, onOpenIssue, readOnly],
   );
-
-  const toggle = (id: SectionId) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
   const issuesLoading = issuesQuery.isLoading;
   const crewLoading = crewQuery.isLoading;
@@ -701,11 +689,47 @@ export function BotOverview({
   }
 
   return (
-    <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+    <div data-slot="bot-overview" className={cn(OVERVIEW_LAYOUT, className)}>
       {header}
-      {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
-      {/* Outcome: the captain's open measurable goal, one line */}
       {!hideOutcomes && <OutcomesSummaryRow captainId={botId} onOpen={(ref) => onOpenOutcome?.(ref)} />}
+      {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
+
+      {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
+      {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
+      {!issuesLoading && !crewLoading && needsYouCount > 0 && (
+        <OverviewSection
+          data-section="needs-you"
+          label="Needs you"
+          count={needsYouCount}
+        >
+          {outcomeDecisions.map((d) => (
+            <OutcomeNeedsYouRow
+              key={d.key}
+              decision={d}
+              onOpen={() => {
+                // A budget decision links to its card in the chat (same controls there).
+                if (d.card) requestFocusTurn(d.card);
+                onOpenOutcome?.(d.code);
+              }}
+            />
+          ))}
+          {pendingAutomations.map((a) => (
+            <NeedsYouAutomationRow key={a.id} automation={a} />
+          ))}
+          {sections.needsYouIssues.map((issue) => (
+            <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
+          ))}
+          {sections.needsYouThreads.map((member) => (
+            <NeedsYouThreadRow
+              key={member.id}
+              member={member}
+              isCloud={runsOnCloud(member)}
+              onNavigate={onNavigateThread}
+              onPrefetch={prefetchThread}
+            />
+          ))}
+        </OverviewSection>
+      )}
 
       {/* Flows: every request as a small card and a window onto the selected plan */}
       <FlowsSummaryRow
@@ -717,204 +741,109 @@ export function BotOverview({
         onJumpToRequest={onJumpToRequest}
       />
 
-      {/* Needs you — skeleton while issues or crew load; hidden once loaded data is empty */}
-      {(issuesLoading || crewLoading) && <NeedsYouSectionSkeleton />}
-      {!issuesLoading && !crewLoading && needsYouCount > 0 && (
-        <section data-section="needs-you" className="flex flex-col gap-0.5">
-          <SectionHeader
-            label="Needs you"
-            count={needsYouCount}
-            open={!collapsed.has("needs")}
-            onToggle={() => toggle("needs")}
-          />
-          <CollapsibleGroup open={!collapsed.has("needs")}>
-            <div className="flex flex-col pt-0.5">
-              {outcomeDecisions.map((d) => (
-                <OutcomeNeedsYouRow
-                  key={d.key}
-                  decision={d}
-                  onOpen={() => {
-                    // A budget decision links to its card in the chat (same controls there).
-                    if (d.card) requestFocusTurn(d.card);
-                    onOpenOutcome?.(d.code);
-                  }}
-                />
-              ))}
-              {pendingAutomations.map((a) => (
-                <NeedsYouAutomationRow key={a.id} automation={a} />
-              ))}
-              {sections.needsYouIssues.map((issue) => (
-                <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
-              ))}
-              {sections.needsYouThreads.map((member) => (
-                <NeedsYouThreadRow
-                  key={member.id}
-                  member={member}
-                  isCloud={runsOnCloud(member)}
-                  onNavigate={onNavigateThread}
-                  onPrefetch={prefetchThread}
-                />
-              ))}
-            </div>
-          </CollapsibleGroup>
-        </section>
-      )}
-
       {/* In progress */}
-      <section data-section="in-progress" className="flex flex-col gap-0.5">
-        <SectionHeader
-          label="In progress"
-          count={issuesLoading ? null : sections.inProgress.length}
-          open={!collapsed.has("progress")}
-          onToggle={() => toggle("progress")}
-        />
-        <CollapsibleGroup open={!collapsed.has("progress")}>
-          <div className="flex flex-col pt-0.5">
-            {issuesLoading ? (
-              Array.from({ length: 2 }, (_, i) => <IssueOverviewRowSkeleton key={i} />)
-            ) : sections.inProgress.length === 0 ? (
-              <p className="px-1.5 py-2 text-caption text-muted-foreground-3">
-                Nothing in progress.
-              </p>
-            ) : (
-              <>
-                {progressVisible.map((issue) => (
-                  <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
-                ))}
-                {(progressHidden > 0 || showAllProgress) &&
-                  sections.inProgress.length > IN_PROGRESS_LIMIT && (
-                    <Pressable
-                      type="button"
-                      onClick={() => setShowAllProgress((v) => !v)}
-                      className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                    >
-                      {showAllProgress ? "Show less" : `Show ${progressHidden} more`}
-                    </Pressable>
-                  )}
-              </>
-            )}
-          </div>
-        </CollapsibleGroup>
-      </section>
+      <OverviewSection
+        data-section="in-progress"
+        label="In progress"
+        count={issuesLoading ? null : sections.inProgress.length}
+      >
+        {issuesLoading ? (
+          Array.from({ length: 2 }, (_, i) => <IssueOverviewRowSkeleton key={i} />)
+        ) : (
+          <>
+            {progressVisible.map((issue) => (
+              <IssueOverviewRow key={issue.id} issue={issue} ctx={rowCtx} />
+            ))}
+            {(progressHidden > 0 || showAllProgress) &&
+              sections.inProgress.length > IN_PROGRESS_LIMIT && (
+                <Pressable
+                  type="button"
+                  onClick={() => setShowAllProgress((v) => !v)}
+                  className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-caption font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+                >
+                  {showAllProgress ? "Show less" : `Show ${progressHidden} more`}
+                </Pressable>
+              )}
+          </>
+        )}
+      </OverviewSection>
 
       {/* Threads — active/running/needs-you first, completed tail neatly behind */}
-      <section data-section="threads" className="flex flex-col gap-0.5">
-        <SectionHeader
-          label="Threads"
-          count={crewLoading ? null : crewList.length}
-          open={!collapsed.has("threads")}
-          onToggle={() => toggle("threads")}
-          actions={
-            <>
-              <RecruitPopover captainId={botId} crew={crewList} iconOnly />
-              <SpawnCrewPopover
-                captainId={botId}
-                botThread={thread}
-                onSpawned={onNavigateThread}
-                iconOnly
+      <OverviewSection
+        data-section="threads"
+        label="Threads"
+        count={crewLoading ? null : crewList.length}
+        actions={!readOnly && (
+          <>
+            <RecruitPopover captainId={botId} crew={crewList} iconOnly />
+            <SpawnCrewPopover
+              captainId={botId}
+              botThread={thread}
+              onSpawned={onNavigateThread}
+              iconOnly
+            />
+          </>
+        )}
+      >
+        {crewLoading ? (
+          Array.from({ length: 2 }, (_, i) => <CrewThreadRowSkeleton key={i} />)
+        ) : (
+          <>
+            {[...partitionedThreads.active, ...visibleCompletedThreads].map((member) => (
+              <CrewThreadRow
+                key={member.id}
+                member={member}
+                usage={crewUsage.get(member.id)}
+                isCloud={runsOnCloud(member)}
+                prs={prsByThread.get(member.id) ?? []}
+                onNavigate={onNavigateThread}
+                onPrefetch={prefetchThread}
               />
-            </>
-          }
-        />
-        <CollapsibleGroup open={!collapsed.has("threads")}>
-          <div className="flex flex-col pt-0.5">
-            {crewLoading ? (
-              Array.from({ length: 2 }, (_, i) => <CrewThreadRowSkeleton key={i} />)
-            ) : crewList.length === 0 ? (
-              <p className="px-1.5 py-2 text-caption text-muted-foreground-3">
-                No crew threads yet. Spawn one or recruit an existing thread.
-              </p>
-            ) : (
-              <>
-                {partitionedThreads.active.map((member) => (
-                  <CrewThreadRow
-                    key={member.id}
-                    member={member}
-                    usage={crewUsage.get(member.id)}
-                    isCloud={runsOnCloud(member)}
-                    prs={prsByThread.get(member.id) ?? []}
-                    onNavigate={onNavigateThread}
-                    onPrefetch={prefetchThread}
-                  />
-                ))}
+            ))}
 
-                {visibleCompletedThreads.map((member) => (
-                  <CrewThreadRow
-                    key={member.id}
-                    member={member}
-                    usage={crewUsage.get(member.id)}
-                    isCloud={runsOnCloud(member)}
-                    prs={prsByThread.get(member.id) ?? []}
-                    onNavigate={onNavigateThread}
-                    onPrefetch={prefetchThread}
-                  />
-                ))}
-
-                {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
-                  partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
-                    <Pressable
-                      type="button"
-                      onClick={() => setShowAllCompletedThreads((v) => !v)}
-                      className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                    >
-                      {showAllCompletedThreads
-                        ? "Show less"
-                        : `Show ${hiddenCompletedThreads} more`}
-                    </Pressable>
-                  )}
-              </>
-            )}
-          </div>
-        </CollapsibleGroup>
-      </section>
+            {(hiddenCompletedThreads > 0 || showAllCompletedThreads) &&
+              partitionedThreads.completed.length > COMPLETED_TAIL_LIMIT && (
+                <Pressable
+                  type="button"
+                  onClick={() => setShowAllCompletedThreads((v) => !v)}
+                  className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+                >
+                  {showAllCompletedThreads
+                    ? "Show less"
+                    : `Show ${hiddenCompletedThreads} more`}
+                </Pressable>
+              )}
+          </>
+        )}
+      </OverviewSection>
 
       {/* Pull requests */}
-      <section data-section="pull-requests" className="flex flex-col gap-1">
-        <SectionHeader
-          label="Pull requests"
-          count={prsQuery.isLoading ? null : recentPRs.length}
-          open={!collapsed.has("prs")}
-          onToggle={() => toggle("prs")}
-          actions={
-            <PanelIconButton
-              aria-label={prSort === "status" ? "Sorted by status" : "Sorted by most recent"}
-              title={
-                prSort === "status"
-                  ? "Sorted by status — switch to recent"
-                  : "Sorted by recent — switch to status"
-              }
-              active={prSort === "recent"}
-              onClick={() => setPrSort((s) => (s === "status" ? "recent" : "status"))}
-            >
-              <ArrowUpDown />
-            </PanelIconButton>
-          }
-        />
-        <CollapsibleGroup open={!collapsed.has("prs")}>
-          <PRStacksSection
-            hideHeader
-            sort={prSort}
-            pullRequests={recentPRs}
-            isLoading={prsQuery.isLoading}
-            error={prsQuery.error}
-            onRetry={() => void prsQuery.refetch()}
-            emptyMessage="No recent pull requests"
-          />
-        </CollapsibleGroup>
-      </section>
+      <OverviewPullRequests
+        pullRequests={recentPRs}
+        isLoading={prsQuery.isLoading}
+        error={prsQuery.error}
+        onRetry={() => void prsQuery.refetch()}
+      />
 
       {/* Subagents — active first, completed tail behind; only shown when the captain launched some */}
       {subagentEntries.ordered.length > 0 && (
-        <section data-section="subagents" className="flex flex-col gap-0.5">
-          <SectionHeader
-            label="Subagents"
-            count={subagentEntries.ordered.length}
-            open={!collapsed.has("subagents")}
-            onToggle={() => toggle("subagents")}
-          />
-          <CollapsibleGroup open={!collapsed.has("subagents")}>
-            <div className="flex flex-col pt-0.5">
-              {subagentEntries.active.map((item) => (
+        <OverviewSection
+          data-section="subagents"
+          label="Subagents"
+          count={subagentEntries.ordered.length}
+        >
+          {subagentEntries.active.map((item) => (
+            <OverviewSubagentRow
+              key={item.entry.blockId}
+              entry={item.entry}
+              index={item.index}
+              status={item.status}
+              onOpenSubagent={onOpenSubagent}
+            />
+          ))}
+          {subagentEntries.completed.length > 0 && (
+            <>
+              {visibleCompletedSubagents.map((item) => (
                 <OverviewSubagentRow
                   key={item.entry.blockId}
                   entry={item.entry}
@@ -923,34 +852,21 @@ export function BotOverview({
                   onOpenSubagent={onOpenSubagent}
                 />
               ))}
-              {subagentEntries.completed.length > 0 && (
-                <>
-                  {visibleCompletedSubagents.map((item) => (
-                    <OverviewSubagentRow
-                      key={item.entry.blockId}
-                      entry={item.entry}
-                      index={item.index}
-                      status={item.status}
-                      onOpenSubagent={onOpenSubagent}
-                    />
-                  ))}
-                  {(hiddenCompletedSubagents > 0 || showAllCompletedSubagents) &&
-                    subagentEntries.completed.length > COMPLETED_TAIL_LIMIT && (
-                      <Pressable
-                        type="button"
-                        onClick={() => setShowAllCompletedSubagents((v) => !v)}
-                        className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                      >
-                        {showAllCompletedSubagents
-                          ? "Show less"
-                          : `Show ${hiddenCompletedSubagents} more`}
-                      </Pressable>
-                    )}
-                </>
-              )}
-            </div>
-          </CollapsibleGroup>
-        </section>
+              {(hiddenCompletedSubagents > 0 || showAllCompletedSubagents) &&
+                subagentEntries.completed.length > COMPLETED_TAIL_LIMIT && (
+                  <Pressable
+                    type="button"
+                    onClick={() => setShowAllCompletedSubagents((v) => !v)}
+                    className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+                  >
+                    {showAllCompletedSubagents
+                      ? "Show less"
+                      : `Show ${hiddenCompletedSubagents} more`}
+                  </Pressable>
+                )}
+            </>
+          )}
+        </OverviewSection>
       )}
 
       <BotSharedContextCards botId={botId} hideDrive={hideDrive} onOpenDrive={onOpenDrive} onOpenTab={onOpenTab} />
@@ -962,35 +878,31 @@ export function BotOverview({
 
       {/* Stack — crew branches stacked on each other (git layers); last, so loading never shifts sections above */}
       {stackLayerCount > 0 && (
-        <section data-section="stack" className="flex flex-col gap-0.5">
-          <SectionHeader
-            label="Stack"
-            count={stackLayerCount}
-            open={!collapsed.has("stack")}
-            onToggle={() => toggle("stack")}
-          />
-          <CollapsibleGroup open={!collapsed.has("stack")}>
-            <div className="flex flex-col gap-1.5 pt-0.5">
-              {stackTrees.map((tree) => (
-                <div key={tree.base} className="flex flex-col">
-                  <span className="flex items-center gap-1.5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-2">
-                    <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{tree.base}</span>
-                  </span>
-                  {tree.rows.map(({ layer, depth }) => (
-                    <StackLayerRow
-                      key={layer.branch}
-                      layer={layer}
-                      depth={depth}
-                      onNavigate={onNavigateThread}
-                      onPrefetch={prefetchThread}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
-          </CollapsibleGroup>
-        </section>
+        <OverviewSection
+          data-section="stack"
+          label="Stack"
+          count={stackLayerCount}
+        >
+          <div className="flex flex-col gap-1.5">
+            {stackTrees.map((tree) => (
+              <div key={tree.base} className="flex flex-col">
+                <span className="flex items-center gap-1.5 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground-2">
+                  <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{tree.base}</span>
+                </span>
+                {tree.rows.map(({ layer, depth }) => (
+                  <StackLayerRow
+                    key={layer.branch}
+                    layer={layer}
+                    depth={depth}
+                    onNavigate={onNavigateThread}
+                    onPrefetch={prefetchThread}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        </OverviewSection>
       )}
 
     </div>

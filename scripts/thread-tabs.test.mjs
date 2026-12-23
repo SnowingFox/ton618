@@ -49,7 +49,7 @@ const outcome = {
 };
 
 /** One browser profile on `/threads/th-a`, with every request and open socket on record. */
-async function open({ width = 1440, height = 900, path = "/threads/th-a", all = threads(), status = {} } = {}) {
+async function open({ width = 1440, height = 900, path = "/threads/th-a", all = threads(), status = {}, goals = [], prs = [] } = {}) {
   const context = await browser.newContext({ viewport: { width, height } });
   const app = { context, all, status, requests: [], posts: [], sockets: [], errors: [] };
   await context.routeWebSocket(/.*/, (ws) => {
@@ -76,6 +76,12 @@ async function open({ width = 1440, height = 900, path = "/threads/th-a", all = 
       if (app.status[id]) return route.fulfill({ status: app.status[id], json: { code: "not_found", error: "thread not found", message: "thread not found" } });
       return route.fulfill({ json: detail(app.all[id]) });
     }
+    if (p === "/api/captains/cap/crew") return route.fulfill({ json: [] });
+    if (p === "/api/bots/cap/prs") return route.fulfill({ json: { pullRequests: prs } });
+    if (p === "/api/outcomes") return route.fulfill({ json: goals });
+    if (p === "/api/bots/cap/integrations") return route.fulfill({ json: { providers: [] } });
+    if (p === "/api/captains/cap/memory") return route.fulfill({ json: { entries: [], counts: { active: 0 } } });
+    if (p === "/api/drive/cap/summary") return route.fulfill({ json: { fileCount: 0, folderCount: 0, recent: [] } });
     if (p === "/api/outcomes/OUT-1") return route.fulfill({ json: outcome });
     if (p === "/api/fleet/summary") return route.fulfill({ json: { threads: [], captains: [], totalThreads: 0, workingCount: 0 } });
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found", message: "not found" } });
@@ -108,6 +114,156 @@ async function run(options, body) {
     await app.context.close();
   }
 }
+
+describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
+  test("Overview and + show the same launcher, with a real trend and keyboard search", () => run({
+    path: "/captains/cap",
+    goals: [{ ...outcome.outcome, status: "paused", direction: "lower",
+      budget: { approved: true, totalUsd: 100, spentUsd: 25 },
+      readings: [9, 8, 7].map((value, i) => ({ id: `r${i}`, value, measuredAt: `2026-12-2${i}T10:00:00Z` })),
+    }],
+    prs: [{ title: "Check totals", number: 42, url: "https://example.org/pull/42", state: "open" }],
+  }, async ({ page, tabs, pane }) => {
+    const home = page.locator('[data-slot="panel-home"]');
+    const search = home.getByRole("combobox");
+    const goal = home.getByRole("button", { name: /Faster checkout/ });
+    await goal.waitFor();
+    expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
+    expect(await tabs()).toEqual(["overview"]);
+    expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "More"]);
+    expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
+    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
+    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([28, 14]);
+    expect(await home.locator('[data-page="threads"] svg').evaluate((el) => el.clientWidth)).toBe(16);
+    const trend = home.locator('[data-slot="outcome-trend"]');
+    expect(await trend.evaluate((svg) => [svg.clientWidth, svg.clientHeight, svg.querySelector("polyline").points.length])).toEqual([64, 20, 3]);
+    await home.getByRole("button", { name: "More" }).click();
+    await page.keyboard.press("/");
+    expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
+    await search.fill("#42");
+    await search.press("Enter");
+    expect(await page.evaluate(() => window.externalUrl)).toBe("https://example.org/pull/42");
+    expect(await home.getByRole("button", { name: "More" }).getAttribute("aria-expanded")).toBe("false");
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
+    expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
+    await goal.click();
+    await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
+    await page.locator('[data-tab="new"] [role=tab]').click();
+    await search.fill("files");
+    await search.press("Enter");
+    await page.locator('[data-tab="files"] [aria-selected=true]').waitFor();
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await search.fill("TH-");
+    await home.getByText("Fix uploads").waitFor();
+    await search.press("ArrowDown");
+    await search.press("Enter");
+    await pane.getByText("Question to Fix uploads").waitFor();
+    expect(await tabs()).toContain("side:th-b");
+  }), TIMEOUT);
+
+  test("Outcomes title, count and arrow leave the previously viewed goal and open the list", () => run({
+    path: "/captains/cap", goals: [outcome.outcome],
+  }, async ({ page }) => {
+    const home = page.locator('[data-slot="panel-home"]');
+    const header = home.getByRole("button", { name: "Outcomes 1", exact: true });
+    const goal = home.getByRole("button", { name: /Faster checkout/ });
+    const detail = page.locator('[data-slot="outcome-detail"][data-outcome="OUT-1"]');
+    const list = page.locator('[data-slot="outcomes-tab"] [data-slot="outcome-card"]');
+    expect(await header.getAttribute("aria-expanded")).toBeNull();
+    expect(await header.locator("svg").count()).toBe(1);
+    for (const part of ["title", "count", "arrow"]) {
+      await goal.press("Enter");
+      await detail.waitFor();
+      expect(await detail.getByRole("heading", { name: "Budget", exact: true }).isVisible()).toBe(true);
+      await page.locator('[data-tab="overview"] [role="tab"]').click();
+      if (part === "arrow") await header.locator("svg").click();
+      else await header.getByText(part === "title" ? "Outcomes" : "1", { exact: true }).click();
+      await list.waitFor();
+      expect(await detail.count()).toBe(0);
+      await page.locator('[data-tab="overview"] [role="tab"]').click();
+    }
+    await goal.click();
+    await detail.waitFor();
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await header.press("Space");
+    await list.waitFor();
+  }), TIMEOUT);
+
+  test("an empty Outcomes heading opens the empty list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
+    const header = page.getByRole("button", { name: "Outcomes 0", exact: true });
+    await header.press("Enter");
+    await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
+  }), TIMEOUT);
+
+  test("read-only workstreams omit editing shortcuts and personal captain views", () => run({
+    path: "/workstreams/cap", all: { ...threads(), cap: { ...threads().cap, captainKind: "workstream", createdByUserId: "someone-else" } },
+  }, async ({ page }) => {
+    const home = page.locator('[data-slot="panel-home"]');
+    await home.locator('[data-page="files"]').waitFor();
+    expect(await home.locator('[data-page="thread"], [data-page="shell"], [data-page="browser"]').count()).toBe(0);
+    expect(await home.locator('[data-page="files"]').count()).toBe(1);
+    await home.locator('[data-page="views"]').click();
+    await home.getByRole("listbox").waitFor();
+    expect(await home.getByRole("option", { name: /Integrations|Outcomes/ }).count()).toBe(0);
+    await home.getByRole("combobox").press("Escape");
+    expect(await home.locator('[data-page="activity"]').isVisible()).toBe(true);
+  }), TIMEOUT);
+
+  test("ordinary threads hide empty subagents and keep PR failures and retry visible", () => run({}, async ({ page }) => {
+    const overview = page.locator('[data-slot="workspace-overview-tab"]');
+    // The page prefetches PRs even with its panel closed. Fail that request and the panel's read.
+    const prs = "**/api/threads/th-a/prs*";
+    await page.route(prs, (route) => route.fulfill({ status: 500, json: { message: "Unavailable" } }));
+    await page.reload();
+    await page.locator('[data-slot="workspace-panel-toggle"]').click();
+    await page.locator('[data-page="activity"]').click();
+    expect(await overview.getByRole("button", { name: "Subagents 0" }).getAttribute("aria-expanded")).toBe("false");
+    const retry = overview.getByRole("button", { name: "Retry" });
+    await retry.waitFor();
+    await page.unroute(prs);
+    await retry.click();
+    await overview.locator('[data-section="pull-requests"] button[aria-expanded="false"]').waitFor();
+    expect(await retry.count()).toBe(0);
+  }), TIMEOUT);
+
+  test("empty sections keep actions, live crew opens once and keyboard choices survive updates", () => run({ path: "/captains/cap" }, async ({ page, all }) => {
+    await page.locator('[data-page="activity"]').click();
+    const overview = page.locator('[data-slot="bot-overview"]');
+    await overview.waitFor();
+    for (const label of ["Threads", "In progress", "Pull requests", "Drive", "Memory"]) {
+      const toggle = overview.getByRole("button", { name: `${label} 0`, exact: true });
+      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+      const panel = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+      expect(await panel.evaluate((el) => [el.inert, el.offsetHeight, el.textContent])).toEqual([true, 0, ""]);
+    }
+    await overview.getByRole("button", { name: "Sorted by status" }).click();
+    expect(await overview.getByRole("button", { name: "Sorted by most recent" }).isVisible()).toBe(true);
+    expect(await overview.getByRole("button", { name: "Open Drive" }).isEnabled()).toBe(true);
+    expect(await overview.getByRole("button", { name: "Open Memory" }).isEnabled()).toBe(true);
+
+    const group = overview.locator('[data-section="threads"]');
+    const trigger = group.locator("button[aria-controls][aria-expanded]").first();
+    const panel = group.locator('[data-slot="collapsible-group"]');
+    const timing = () => panel.evaluate((el) => getComputedStyle(el).transitionDuration);
+    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"]]);
+    await group.getByText("Fix uploads").waitFor();
+    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(await timing()).toBe("0.15s");
+    await trigger.press("Enter");
+    expect(await panel.evaluate((el) => el.inert)).toBe(true);
+    expect(await timing()).toBe("0.12s");
+    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"], all["th-c"]]);
+    await group.getByText("Slow query").waitFor({ state: "attached" });
+    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await trigger.press("Space");
+    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(await timing()).toBe("0s");
+    expect(await trigger.locator("svg").evaluate((el) => getComputedStyle(el).transitionProperty)).toBe("none");
+  }), TIMEOUT);
+});
 
 describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", () => {
   test("a click opens it as a tab, a second one beside it, and an open one is focused", () => run({}, async (app) => {

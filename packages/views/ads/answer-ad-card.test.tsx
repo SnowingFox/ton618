@@ -25,7 +25,10 @@ describe("a real ad", () => {
     </CoreProvider>,
   );
   test("is labelled, explained, plain text, and loads nothing", () => {
-    expect(html).toContain("Sponsored");
+    expect(html).toContain('aria-label="Ad"');
+    expect(html).toContain(">Ad</span>");
+    expect(html).toContain("Sponsored by Brand");
+    expect(links(html)[0]).toEqual(["/privacy#ads", "noopener"]);
     expect(html).toContain("Why this ad?");
     expect(html).toContain("&lt;b&gt;Title&lt;/b&gt;");
     expect(html).not.toMatch(loads);
