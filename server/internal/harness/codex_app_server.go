@@ -29,6 +29,17 @@ type codexAppServerTurn struct {
 	turnCtx         context.Context
 	cancelTurn      context.CancelFunc
 
+	// usageMu guards the count of the turn's usage. Updates that come before the answer to turn/start
+	// wait in earlyUsage: until then nothing says whether they belong to this turn (TON-432).
+	usageMu    sync.Mutex
+	usageReady bool
+	earlyUsage []json.RawMessage
+	mainUsage  codexMeter
+	subUsage   map[string]*codexMeter // sub-agents, by their Codex thread
+
+	// subagents by their Codex thread. Only the connection's reader uses it.
+	subagents map[string]*codexSubagent
+
 	mu               sync.Mutex
 	finalText        strings.Builder
 	activeThinkingID string
@@ -41,7 +52,6 @@ type codexAppServerTurn struct {
 	toolInputs       map[string]map[string]any
 	activeTasks      map[string]*protocol.BackgroundTask
 	usage            *protocol.TurnUsage
-	usageRestored    *bool
 	lastUsageAccum   protocol.UsageCounters
 	stopReason       string
 	errCode          string

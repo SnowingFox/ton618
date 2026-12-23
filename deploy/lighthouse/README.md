@@ -97,6 +97,13 @@ A deploy never cancels a running agent turn or cuts a model stream.
   and the next message (or Retry) continues the same session. Paired devices get `node.drain`
   and open a session to the new process at once; the old one keeps only the sockets its turns
   use. The deploy checks that `/api/health` reports the new `pid` and `revision`.
+- **Where Cloud is on there is no hot reload.** Two servers beside each other can each start an agent
+  in the same sandbox (TON-429). `remote.sh` holds new turns, waits until the running ones have
+  finished (`TON618_DEPLOY_IDLE_WAIT`, default 20 minutes; then it stops and restarts nothing),
+  restarts, waits for the agents of the running sandboxes and ends the hold. No turn is cut, and
+  messages sent meanwhile start by themselves (`hold-turns.sh`). If somebody else holds new turns
+  already, the deploy stops and leaves that hold alone. If its own hold can't be ended, the deploy
+  fails and says so; the hold ends by itself after 25 minutes.
 - **Hard restart** only on a first start, when the unit or `/etc/ton618/env` changed (a
   reload keeps the old environment; checksums in `/opt/ton618/state`), or when the service is
   down. It first waits for the main process's running turns (`TON618_DEPLOY_IDLE_WAIT`,

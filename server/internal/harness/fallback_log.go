@@ -40,10 +40,15 @@ func (c *jsonRPCConn) callFailed(method string, err error) error {
 // logFallback says that a turn runs in an agent's simple one-shot mode, and why. A turn there takes no
 // messages while it works (TON-381).
 func logFallback(req TurnRequest, mode string, why error) {
+	logStepFailed(req, mode, why)
+}
+
+// logStepFailed names the step that failed, the kind of reason, and what the turn does instead.
+func logStepFailed(req TurnRequest, instead string, why error) {
 	reason := "did not start"
 	var failed *agentCallError
 	if errors.As(why, &failed) {
 		reason = failed.method + ": " + failed.kind
 	}
-	log.Printf("thread %s turn %s: fallback to %s: %s", req.ThreadID, req.TurnID, mode, reason)
+	log.Printf("thread %s turn %s: fallback to %s: %s", req.ThreadID, req.TurnID, instead, reason)
 }

@@ -127,11 +127,18 @@ func TestReplayClaudeToolKinds(t *testing.T) {
 // notifications after the request that started the turn.
 func jsonRPCReplay(frames []json.RawMessage, turnMethod string) *mockExecTarget {
 	var notes []json.RawMessage
+	codexThread := "codex-thread-1"
 	for _, f := range frames {
 		var probe struct {
 			Method string `json:"method"`
+			Params struct {
+				ThreadID string `json:"threadId"`
+			} `json:"params"`
 		}
 		_ = json.Unmarshal(f, &probe)
+		if probe.Params.ThreadID != "" {
+			codexThread = probe.Params.ThreadID // events of another thread are a sub-agent's
+		}
 		if probe.Method != "" {
 			notes = append(notes, f)
 		}
@@ -150,7 +157,7 @@ func jsonRPCReplay(frames []json.RawMessage, turnMethod string) *mockExecTarget 
 			result := map[string]any{}
 			switch msg.Method {
 			case "thread/start", "thread/resume":
-				result = map[string]any{"thread": map[string]any{"id": "codex-thread-1"}}
+				result = map[string]any{"thread": map[string]any{"id": codexThread}}
 			case "session/new", "session/load":
 				result = map[string]any{"sessionId": "oc-session-1"}
 			case "turn/start":

@@ -101,10 +101,7 @@ func New(cfg Config) (*Driver, error) {
 	if d.domain == "" {
 		d.domain = "e2b.app"
 	}
-	d.api = strings.TrimRight(strings.TrimSpace(cfg.APIURL), "/")
-	if d.api == "" {
-		d.api = "https://api." + d.domain
-	}
+	d.api = sandbox.E2BAddress(cfg.APIURL, cfg.Domain)
 	if err := checkURL("E2B_API_URL", d.api); err != nil {
 		return nil, err
 	}
