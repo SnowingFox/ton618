@@ -74,8 +74,7 @@ class LiveSlotFrame extends React.Component<{ state: SlotState; children: React.
 
   override render(): React.ReactNode {
     return (
-      // Keeps the column's 4px rhythm between reply blocks; an empty slot takes no room.
-      <div ref={this.slot} data-slot="chat-live-slot" data-state={this.props.state} className="[&:has(>div:empty)]:hidden">
+      <div ref={this.slot} data-slot="chat-live-slot" data-state={this.props.state}>
         <div ref={this.inner} className="flex flex-col gap-1">{this.props.children}</div>
       </div>
     );
