@@ -210,7 +210,11 @@ func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 		for k, v := range said {
 			body[k] = v
 		}
-		rec := f.as(f.ada, "POST", "/api/projects", body)
+		path := "/api/projects"
+		if said["scope"] != nil {
+			path += "/scoped"
+		}
+		rec := f.as(f.ada, "POST", path, body)
 		var p protocol.Project
 		var again struct {
 			Code        string
@@ -249,7 +253,7 @@ func TestAThreadStatedForEverybodyIsRefusedInAnOnlyUserProject(t *testing.T) {
 	f := newGitFolders(t)
 	p := f.create(f.bob, "own", "")
 	rec := f.as(f.bob, "POST", "/api/threads", map[string]any{"projectId": p.ID, "visibility": "workspace"})
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Only you see this thread's project") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Only you can open this thread's project") {
 		t.Errorf("stated for everybody: %d %s", rec.Code, rec.Body)
 	}
 	for _, body := range []map[string]any{{"projectId": p.ID}, {"projectId": p.ID, "visibility": "private"}} {

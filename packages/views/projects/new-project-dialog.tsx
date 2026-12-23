@@ -210,7 +210,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
     });
     React.useImperativeHandle(ref, () => ({ back: f.back }), [f.back]);
 
-    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} />;
+    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={f.pending} />;
     const stepClass =
       f.direction === "forward" ? "ton-step-forward" : "ton-step-back";
     const machineFor = (id?: string) =>

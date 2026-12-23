@@ -13,6 +13,7 @@ export function ScopeChoice({
   value,
   onChange,
   off = {},
+  frozen = false,
   slot,
   children,
 }: React.PropsWithChildren<{
@@ -20,11 +21,13 @@ export function ScopeChoice({
   onChange: (next: Scope) => void;
   /** Why a choice isn't there. */
   off?: Partial<Record<Scope, string>>;
+  /** Shows the choice that was sent, while that is under way. */
+  frozen?: boolean;
   slot: string;
 }>): React.JSX.Element {
   const refs = React.useRef<Partial<Record<Scope, HTMLElement | null>>>({});
   const pick = (scope: Scope) => {
-    if (scope !== value && !off[scope]) onChange(scope);
+    if (scope !== value && !frozen && !off[scope]) onChange(scope);
   };
   return (
     <span className="flex min-w-0 items-center gap-2" data-slot={slot}>
@@ -37,14 +40,14 @@ export function ScopeChoice({
           e.preventDefault();
           e.stopPropagation();
           const next: Scope = value === "workspace" ? "personal" : "workspace";
-          if (off[next]) return;
+          if (frozen || off[next]) return;
           pick(next);
           refs.current[next]?.focus();
         }}
       >
         {SCOPES.map((scope) => {
           const checked = scope === value;
-          const disabled = !checked && Boolean(off[scope]);
+          const disabled = !checked && (frozen || Boolean(off[scope]));
           return (
             <Pressable
               key={scope}

@@ -29,7 +29,8 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.withProjectLocations(r, s.visibleProjects(auth.FromContext(r.Context()), items)))
 }
 
-func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+// createProject answers both ways to create one; scoped is the one that has to say who it is for.
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bool) {
 	var in struct {
 		Name            string             `json:"name"`
 		Slug            string             `json:"slug"`
@@ -89,7 +90,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	scope, ok := newProjectScope(w, in.Scope, in.OnlyYou, in.NotChecked)
+	scope, ok := newProjectScope(w, scoped, in.Scope, in.OnlyYou, in.NotChecked)
 	if !ok {
 		return
 	}

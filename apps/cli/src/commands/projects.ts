@@ -1,4 +1,5 @@
 import * as p from '@clack/prompts';
+import { SERVER_TOO_OLD, Ton618ApiError } from '@ton618/core/api';
 import { MAX_PROJECT_FOLDERS, projectPlaceProblem, type HarnessId, type Project, type ProjectFolder } from '@ton618/core/protocol';
 import type { CAC } from 'cac';
 import pc from 'picocolors';
@@ -46,10 +47,10 @@ const repoUrlPatch = (raw: unknown): string | undefined => {
 /** Who sees the project and why the cloud can't use it, when the server just found out. */
 const cloudNote = (project: Project): string | undefined => {
   if (!project.gitCheck || project.gitCheck.ok) {
-    return project.onlyUserId ? "Personal: only you see it. Share it in the project's settings, or create it with --workspace" : undefined;
+    return project.onlyUserId ? "Personal: only you can open it. Workspace admins see its name, source, device and last use. Share it in the project's settings, or create it with --workspace" : undefined;
   }
   const why = project.gitCheck.message;
-  return project.onlyUserId ? `Only you see it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
+  return project.onlyUserId ? `Only you can open it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
 };
 
 const refusePlace = (project: Project, targetId: string): void => {
@@ -261,6 +262,8 @@ export const runProjectsCommand = async (
         description: options.description,
         scope: options.workspace ? 'workspace' : 'personal',
         ...(folders.length > 1 || (folders.length > 0 && options.cwd) ? { folders } : {}),
+      }).catch((error: unknown) => {
+        throw error instanceof Ton618ApiError && error.code === SERVER_TOO_OLD ? new SilentError(error.message, { cause: error }) : error;
       });
 
       if (isJsonMode(options)) {
@@ -365,7 +368,7 @@ export const registerProjectsCommand = (
     .option('--cwd <path>', 'Project directory on target')
     .option('--folder <path>', `A project folder, repeatable (up to ${MAX_PROJECT_FOLDERS}): on create the first is the primary (working directory); also for folders add`)
     .option('--repo-url <url>', 'Git address the cloud clones; on update "none" removes it')
-    .option('--personal', 'Only you see the new project (default)')
+    .option('--personal', 'Only you can open the new project (default). Workspace admins see its name, source, device and last use')
     .option('--workspace', 'Everyone in the workspace sees the new project')
     .option('--clone', 'Clone repository if missing')
     .option('--branch <name>', 'Default branch')

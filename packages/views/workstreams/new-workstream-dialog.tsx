@@ -446,7 +446,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                   onBlur={() => {
                     window.setTimeout(() => setPeopleFocused(false), 120);
                   }}
-                  placeholder={onlyYou ? "Only you see this project" : "Invite people"}
+                  placeholder={onlyYou ? "Only you can open this project" : "Invite people"}
                   disabled={onlyYou}
                   aria-label="Invite people"
                   className="h-8 pl-8 text-caption"
@@ -538,7 +538,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
         >
           {onlyYou && memberIds.length > 0 && (
             <span data-slot="workstream-create-note" className="mr-auto text-micro text-muted-foreground-2">
-              Only you see {selectedProject?.name}. Remove the others, or pick another project.
+              Only you can open {selectedProject?.name}. Remove the others, or pick another project.
             </span>
           )}
           {placeProblem && (

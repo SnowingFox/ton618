@@ -111,19 +111,21 @@ const ONLY_PERSONAL = "This folder can only be a personal project for now";
 
 /** What the New project dialog says about a folder before it is added. */
 export function folderAccessView(input: {
-  /** What the person chose. */
   scope: ProjectScope;
+  /** They chose Workspace, and the dialog went back to Personal by itself: that is explained. */
+  fellBack?: boolean;
   check?: ProjectFolderCheck;
   failed?: boolean;
   /** Undefined until the server said it. */
   cloudEnabled: boolean | undefined;
 }): FolderAccessView {
   const { scope, check, failed, cloudEnabled } = input;
+  const wantedWorkspace = scope === "workspace" || input.fellBack;
   if (!check) {
     if (!failed) return { canRecheck: false, canCreate: false };
     return {
       runsOn: "Only this device",
-      reason: `The folder's Git remote couldn't be checked, so ${scope === "workspace" ? "it can only be personal" : "it stays on this device"} for now.`,
+      reason: `The folder's Git remote couldn't be checked, so ${wantedWorkspace ? "it can only be personal" : "it stays on this device"} for now.`,
       canRecheck: true,
       workspaceOff: ONLY_PERSONAL,
       notChecked: true,
@@ -140,8 +142,7 @@ export function folderAccessView(input: {
   const host = detectGitHostFromUrl(check.detected ?? "")?.host ?? "the Git host";
   const about = check.folder ? `${basenameOfPath(check.folder)}: ` : "";
   const why = silent ? `${about}Couldn't reach ${host}` : (check.refused ?? gitCheckReason(check.check));
-  // Said when the switch below goes back to Personal by itself.
-  const instead = scope === "workspace" && check.onlyYou && !check.refused ? " It can only be personal for now." : "";
+  const instead = wantedWorkspace && check.onlyYou && !check.refused ? " It can only be personal for now." : "";
   return {
     runsOn: scope === "workspace" && !check.onlyYou ? "This shared device" : "Only this device",
     reason: `${why}.${instead}`,

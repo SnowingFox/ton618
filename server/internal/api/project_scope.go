@@ -13,11 +13,23 @@ import (
 // Who a new project is for (TON-408): its person alone, or everybody in the workspace. What an admin
 // may know of other people's is at the end.
 
+// POST /api/projects: clients from before the scope. Without one it is the workspace's when it can be.
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	s.createProject(w, r, false)
+}
+
+// POST /api/projects/scoped: the same with a scope, which is required. It is a route of its own because an
+// older server would leave an unknown field out and show a personal project to the whole workspace, and
+// there is no way back. It answers this one with 405, and nothing is created.
+func (s *Server) handleCreateScopedProject(w http.ResponseWriter, r *http.Request) {
+	s.createProject(w, r, true)
+}
+
 // newProjectScope is the scope a request asks for. "" is a client that says nothing: the workspace when
 // it can be, as before. Not known is never shared, so folders that couldn't be checked are personal.
-func newProjectScope(w http.ResponseWriter, asked string, shownOnlyYou *bool, notChecked bool) (scope string, ok bool) {
+func newProjectScope(w http.ResponseWriter, scoped bool, asked string, shownOnlyYou *bool, notChecked bool) (scope string, ok bool) {
 	switch asked = strings.TrimSpace(asked); {
-	case asked != "" && asked != protocol.ProjectPersonal && asked != protocol.ProjectWorkspace:
+	case (scoped || asked != "") && asked != protocol.ProjectPersonal && asked != protocol.ProjectWorkspace:
 		writeError(w, http.StatusBadRequest, "validation_error", "scope must be personal or workspace")
 		return "", false
 	case notChecked, asked == "" && shownOnlyYou != nil && *shownOnlyYou:
@@ -28,14 +40,14 @@ func newProjectScope(w http.ResponseWriter, asked string, shownOnlyYou *bool, no
 	return asked, true
 }
 
-// sharedWithWorkspace reports whether tgt is a computer that everybody in the workspace may use. A
-// workspace project may live there without a Git address: they reach its folder anyway.
+// sharedWithWorkspace reports whether tgt is a computer that everybody in the workspace may use, and that
+// wasn't removed. A workspace project may live there without a Git address: they reach its folder anyway.
 func (s *Server) sharedWithWorkspace(ctx context.Context, tgt protocol.ExecutionTarget) bool {
 	if s.db == nil || tgt.NodeID == "" || tgt.MachineID != "" {
 		return false
 	}
 	n, err := s.db.GetPairedDevice(ctx, tgt.NodeID)
-	return err == nil && n.Kind != "pool" && n.Access == deviceAccessShared
+	return err == nil && n.RevokedAt == nil && n.Kind != "pool" && n.Access == deviceAccessShared
 }
 
 // shareableAsItIs reports whether a personal project can become the workspace's although it has no Git

@@ -130,21 +130,28 @@ export function useNewProjectFlow({
   const pickedFolders = pathsOf(draft);
   const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
   const workspace = useBootstrap().data?.workspace;
-  // Who it is for (TON-408): personal unless the person says otherwise, as for a device.
-  const [pickedScope, setScope] = React.useState<ProjectScope>("personal");
   const personalOff = workspace?.allowPrivateThreads === false ? "This workspace doesn't allow private threads" : undefined;
-  const wanted: ProjectScope = personalOff ? "workspace" : pickedScope;
+  // Who it is for (TON-408): personal unless the person says otherwise, as for a device. It is what the
+  // switch shows and what Create sends, and only a click makes it the workspace's.
+  const [scope, setScope] = React.useState<ProjectScope>(personalOff ? "workspace" : "personal");
+  const [fellBack, setFellBack] = React.useState(false);
   const sandboxes = useCloudConfig({ enabled: checksFolder });
   const access = checksFolder
     ? folderAccessView({
-        scope: wanted,
+        scope,
+        fellBack,
         check: folderCheck.data,
         failed: folderCheck.isError,
         cloudEnabled: sandboxes.data?.enabled ?? (sandboxes.isError ? false : undefined),
       })
     : undefined;
   const scopeOff = { personal: personalOff, workspace: access?.workspaceOff };
-  const scope: ProjectScope = scopeOff.workspace && !personalOff ? "personal" : wanted;
+  // A folder that can't be the workspace's takes the choice back for good, so that a later check that
+  // works doesn't bring it back. Not while a project is being created: that one was already sent.
+  if (scope === "workspace" && scopeOff.workspace && !personalOff && !pending) {
+    setScope("personal");
+    setFellBack(true);
+  }
 
   const go = (next: NewProjectStep) => {
     setError(null);
@@ -175,7 +182,7 @@ export function useNewProjectFlow({
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
         : `Created ${project.name}`,
       project.onlyUserId
-        ? { description: project.repoUrl ? "Only you see it" : "Only you see it, and it runs only on its device" }
+        ? { description: project.repoUrl ? "Only you can open it" : "Only you can open it, and it runs only on its device" }
         : undefined,
     );
     onClose();

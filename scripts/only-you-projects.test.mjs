@@ -72,8 +72,8 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
     if (body) sent.push({ path, body });
     if (path.startsWith("/api/captains") && body) return route.fulfill({ json: { ...answers["/api/captains"][0], ...body } });
     if (path === "/api/projects/p") return projects?.list ? route.fulfill({ status: 404, json: { message: "project not found" } }) : route.fulfill({ json: notes });
+    if (path === "/api/projects/scoped") return route.fulfill((await create?.(body)) ?? { json: { ...notes, id: "new", onlyUserId: body.scope === "personal" ? "u" : undefined } });
     if (path === "/api/projects") {
-      if (body) return route.fulfill(create?.(body) ?? { json: { ...notes, id: "new", onlyUserId: body.scope === "personal" ? "u" : undefined } });
       await projects?.promise;
       return route.fulfill({ json: projects?.list ?? [notes] });
     }
@@ -88,10 +88,11 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
 }
 const settle = (page) => page.waitForTimeout(350);
 
-/** The dialog with these folders picked, on its last step. */
+/** The dialog with these folders picked, on its last step; `start` is the scope clicked on the first. */
 async function dialog(options, folders = ["story"]) {
   const t = await open("folder", options);
   const box = t.page.locator('[data-slot="new-project-dialog"]');
+  if (options.start) await box.getByRole("radio", { name: options.start }).click();
   await box.getByRole("option", { name: /Folder on a machine/ }).click();
   await box.getByRole("option", { name: /Mac/ }).click();
   for (const name of folders) await box.getByRole("checkbox", { name: `Select ${name}` }).click();
@@ -155,8 +156,8 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.rows.getByText("Only this device", { exact: true }).waitFor();
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects")).toMatchObject([{ cwd: "~/story", targetId: "mac", scope: "personal" }]);
-    expect(t.posted("/api/projects")[0].notChecked).toBeUndefined();
+    expect(t.posted("/api/projects/scoped")).toMatchObject([{ cwd: "~/story", targetId: "mac", scope: "personal" }]);
+    expect(t.posted("/api/projects/scoped")[0].notChecked).toBeUndefined();
     await t.close();
   }, 30_000);
 
@@ -167,7 +168,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     expect(await t.scope("Workspace").isDisabled()).toBe(true);
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects")).toMatchObject([{ scope: "personal", notChecked: true }]);
+    expect(t.posted("/api/projects/scoped")).toMatchObject([{ scope: "personal", notChecked: true }]);
     await t.close();
   }, 30_000);
 
@@ -181,10 +182,61 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     await t.create.click();
     await t.rows.getByText("It can only be personal for now.").waitFor();
     expect(await t.scope("Personal").getAttribute("aria-checked")).toBe("true");
-    expect(t.posted("/api/projects").map((p) => p.scope)).toEqual(["workspace"]);
+    expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual(["workspace"]);
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects").map((p) => p.scope)).toEqual(["workspace", "personal"]);
+    expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual(["workspace", "personal"]);
+    await t.close();
+  }, 30_000);
+
+  // Sharing is one-way, so only a click may choose it (TH-2764's M1 and L1 on #387).
+  for (const clicked of [undefined, "Personal", "Workspace"]) {
+    test(`after going back to Personal a check that works doesn't choose Workspace again (${clicked ?? "nothing"} clicked)`, async () => {
+      const t = await dialog({ start: "Workspace", check: [DENIED, OPEN] });
+      const chosen = () => t.box.getByRole("radio", { checked: true }).innerText();
+      await t.rows.getByText("It can only be personal for now.").waitFor();
+      expect(await chosen()).toBe("Personal");
+      if (clicked === "Personal") await t.scope("Personal").click();
+      await t.rows.getByRole("button", { name: "Check again" }).click();
+      await t.rows.getByText("Devices and the cloud").waitFor();
+      expect(await chosen()).toBe("Personal");
+      if (clicked === "Workspace") await t.scope("Workspace").click();
+      const shown = await chosen();
+      await t.create.click();
+      await settle(t.page);
+      expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual([shown.toLowerCase()]);
+      expect(shown).toBe(clicked ?? "Personal");
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
+
+  for (const scope of ["Personal", "Workspace"]) {
+    test(`the choice can't be changed while a ${scope} project is being created`, async () => {
+      const wait = gate(), other = scope === "Personal" ? "Workspace" : "Personal";
+      const t = await dialog({ check: [OPEN], create: async () => (await wait.promise, { status: 502, json: { message: "Try again" } }) });
+      await t.rows.getByText("Devices and the cloud").waitFor();
+      if (scope === "Workspace") await t.scope("Workspace").click();
+      await t.create.click();
+      await t.page.waitForFunction((name) => [...document.querySelectorAll('[role="radio"]')].some((r) => r.textContent === name && r.hasAttribute("disabled")), other);
+      await t.scope(other).click({ force: true });
+      await t.scope(scope).press("ArrowRight");
+      expect(await t.scope(scope).getAttribute("aria-checked")).toBe("true");
+      wait.resolve();
+      await t.box.getByText("Try again").waitFor();
+      expect(await t.scope(scope).getAttribute("aria-checked")).toBe("true");
+      expect(await t.scope(other).isEnabled()).toBe(true);
+      expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual([scope.toLowerCase()]);
+      await t.close();
+    }, 30_000);
+  }
+
+  test("an older server creates nothing, and the dialog says to update it", async () => {
+    const t = await dialog({ check: [OPEN], create: () => ({ status: 405, body: "" }) });
+    await t.rows.getByText("Devices and the cloud").waitFor();
+    await t.create.click();
+    await t.box.getByText("This server is older and can't make personal projects yet. Update it first.").waitFor();
+    expect([t.posted("/api/projects/scoped").length, t.posted("/api/projects").length]).toEqual([1, 0]);
     await t.close();
   }, 30_000);
 
@@ -199,7 +251,7 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     expect(t.checked).toEqual([["~/story", "~/notes"], ["~/story"]]);
     await t.create.click();
     await settle(t.page);
-    const [created] = t.posted("/api/projects");
+    const [created] = t.posted("/api/projects/scoped");
     expect(created).toMatchObject({ cwd: "~/story", scope: "workspace" });
     expect(created.folders).toBeUndefined();
     await t.close();

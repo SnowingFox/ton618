@@ -162,7 +162,7 @@ func (s *Server) refuseSharedReader(ctx context.Context, w http.ResponseWriter, 
 	if alone {
 		return false
 	}
-	writeError(w, http.StatusConflict, errCodeOnlyYouProject, "Others can read "+firstNonEmpty(th.Title, "this thread")+", so nothing from a project that only you see can go there")
+	writeError(w, http.StatusConflict, errCodeOnlyYouProject, "Others can read "+firstNonEmpty(th.Title, "this thread")+", so nothing from your personal project can go there")
 	return true
 }
 
@@ -201,7 +201,7 @@ func (s *Server) checkProjectSharing(w http.ResponseWriter, r *http.Request, pro
 }
 
 // onlyYouSharing is why a thread can't be shared: its project is only one person's.
-const onlyYouSharing = "Only you see this thread's project. Share the project first"
+const onlyYouSharing = "Only you can open this thread's project. Share the project first"
 
 // refuseOnlyYouSharing answers 409 when a thread would be shared (shares) although its project is
 // only one person's. The database keeps such a thread private anyway; this says why.

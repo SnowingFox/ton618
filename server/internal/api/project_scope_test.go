@@ -23,7 +23,7 @@ import (
 func TestANewProjectIsForWhomItWasAsked(t *testing.T) {
 	f := newGitFolders(t)
 	make := func(person string, body map[string]any) *httptest.ResponseRecorder {
-		return f.as(person, "POST", "/api/projects", body)
+		return f.as(person, "POST", "/api/projects/scoped", body)
 	}
 	folder := func(name, origin string) map[string]any {
 		return map[string]any{"name": name, "targetId": f.target, "cwd": f.folder(name, origin)}
@@ -53,8 +53,17 @@ func TestANewProjectIsForWhomItWasAsked(t *testing.T) {
 	if !reachable.RunsOn.Cloud || !reachable.RunsOn.AnyDevice || !reachable.Shareable || local.RunsOn.Cloud || local.RunsOn.AnyDevice || local.Shareable {
 		t.Errorf("reachable %+v %t, local %+v %t", reachable.RunsOn, reachable.Shareable, local.RunsOn, local.Shareable)
 	}
-	if rec := make(f.ada, with(repo, "scope", "team")); rec.Code != http.StatusBadRequest {
-		t.Errorf("an unknown scope: %d %s", rec.Code, rec.Body)
+	for _, scope := range []any{"team", "", nil} {
+		if rec := make(f.ada, with(repo, "scope", scope)); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "scope must be personal or workspace") {
+			t.Errorf("scope %v: %d %s", scope, rec.Code, rec.Body)
+		}
+	}
+	// A client from before the scope still gets what it always got.
+	if p := f.read(f.as(f.ada, "POST", "/api/projects", repo), http.StatusCreated); p.OnlyUserID != "" {
+		t.Errorf("an older client's project is only for %q", p.OnlyUserID)
+	}
+	if p := f.read(f.as(f.ada, "POST", "/api/projects", with(repo, "scope", "personal")), http.StatusCreated); p.OnlyUserID != f.ada {
+		t.Errorf("a scope on the old route is left out: only for %q", p.OnlyUserID)
 	}
 	mustExecAPI(t, f.store, `UPDATE workspaces SET allow_private_threads = FALSE WHERE id = $1`, f.ws)
 	if rec := make(f.ada, with(repo, "scope", "personal")); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Make it a workspace project") {
@@ -66,8 +75,8 @@ func TestANewProjectIsForWhomItWasAsked(t *testing.T) {
 // project, and a personal one can be shared.
 func TestAWorkspaceProjectOnASharedComputerNeedsNoAddress(t *testing.T) {
 	f := newGitFolders(t)
-	const web, api = "/home/work/web", "/home/work/api"
-	device := f.secondDevice(f.bob, web, api)
+	const web, api, docs = "/home/work/web", "/home/work/api", "/home/work/docs"
+	device := f.secondDevice(f.bob, web, api, docs)
 	tgt, err := f.store.GetTarget(f.ctx, device)
 	if err != nil {
 		t.Fatal(err)
@@ -75,23 +84,34 @@ func TestAWorkspaceProjectOnASharedComputerNeedsNoAddress(t *testing.T) {
 	body := func(scope, cwd string) map[string]any {
 		return map[string]any{"name": scope, "targetId": device, "cwd": cwd, "scope": scope}
 	}
-	if rec := f.as(f.bob, "POST", "/api/projects", body("workspace", web)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "It can only be a personal project for now") {
+	if rec := f.as(f.bob, "POST", "/api/projects/scoped", body("workspace", web)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "It can only be a personal project for now") {
 		t.Errorf("on his own computer: %d %s", rec.Code, rec.Body)
 	}
 	if _, err := f.store.UpdatePairedDevice(f.ctx, tgt.NodeID, "", "shared"); err != nil {
 		t.Fatal(err)
 	}
-	ours := f.read(f.as(f.bob, "POST", "/api/projects", body("workspace", web)), http.StatusCreated)
+	ours := f.read(f.as(f.bob, "POST", "/api/projects/scoped", body("workspace", web)), http.StatusCreated)
 	if ours.OnlyUserID != "" || ours.RepoURL != "" || f.as(f.dan, "GET", "/api/projects/"+ours.ID, nil).Code != http.StatusOK {
 		t.Errorf("on a shared one: only for %q", ours.OnlyUserID)
 	}
 	f.read(f.as(f.ada, "POST", "/api/projects/"+ours.ID+"/folders", map[string]any{"targetId": device, "path": api}), http.StatusOK)
-	mine := f.read(f.as(f.bob, "POST", "/api/projects", body("personal", api)), http.StatusCreated)
+	mine := f.read(f.as(f.bob, "POST", "/api/projects/scoped", body("personal", api)), http.StatusCreated)
 	if mine.OnlyUserID != f.bob || !mine.Shareable {
 		t.Fatalf("personal on a shared computer: only for %q, shareable %t", mine.OnlyUserID, mine.Shareable)
 	}
 	if got := f.read(f.as(f.bob, "PATCH", "/api/projects/"+mine.ID, map[string]any{"shared": true}), http.StatusOK); got.OnlyUserID != "" {
 		t.Errorf("sharing it: still only for %q", got.OnlyUserID)
+	}
+	// Once the computer is removed nobody reaches the folder there.
+	left := f.read(f.as(f.bob, "POST", "/api/projects/scoped", body("personal", docs)), http.StatusCreated)
+	if _, err := f.store.RevokePairedDevice(f.ctx, tgt.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if now := f.read(f.as(f.bob, "GET", "/api/projects/"+left.ID, nil), http.StatusOK); !left.Shareable || now.Shareable {
+		t.Errorf("shareable %t before the computer was removed, %t after", left.Shareable, now.Shareable)
+	}
+	if rec := f.as(f.bob, "PATCH", "/api/projects/"+left.ID, map[string]any{"shared": true}); rec.Code != http.StatusConflict || f.as(f.dan, "GET", "/api/projects/"+left.ID, nil).Code != http.StatusNotFound {
+		t.Errorf("shared on a removed computer: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -212,7 +232,7 @@ func TestAWorkspaceProjectStaysOneUntilItIsDeleted(t *testing.T) {
 	f.srv.realtimeHub = hub
 	server := httptest.NewServer(f.srv.Router())
 	defer server.Close()
-	p := f.read(f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "ours", "repoUrl": gitHubPublic, "scope": "workspace"}), http.StatusCreated)
+	p := f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "ours", "repoUrl": gitHubPublic, "scope": "workspace"}), http.StatusCreated)
 	path := "/api/projects/" + p.ID
 	for who, person := range map[string]string{"owner": f.ada, "admin": f.eve, "its creator": f.bob, "member": f.dan} {
 		if rec := f.as(person, "PATCH", path, map[string]any{"shared": false}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "can't be made personal") {
@@ -239,7 +259,7 @@ func TestAWorkspaceProjectStaysOneUntilItIsDeleted(t *testing.T) {
 // Sharing a personal project shows the project, never the conversations in it.
 func TestSharingAPersonalProjectKeepsItsThreadsPrivate(t *testing.T) {
 	f := newGitFolders(t)
-	p := f.read(f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "mine", "repoUrl": gitHubPublic, "scope": "personal"}), http.StatusCreated)
+	p := f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "mine", "repoUrl": gitHubPublic, "scope": "personal"}), http.StatusCreated)
 	var th protocol.Thread
 	if err := json.Unmarshal(f.as(f.bob, "POST", "/api/threads", map[string]any{"projectId": p.ID, "title": "zebra", "targetId": f.target}).Body.Bytes(), &th); err != nil || th.ID == "" {
 		t.Fatal(err)

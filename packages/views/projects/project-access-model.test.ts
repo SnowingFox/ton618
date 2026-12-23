@@ -40,6 +40,7 @@ describe("folderAccessView (TON-369, TON-408)", () => {
     });
     // Somebody who picked Workspace reads why the switch went back.
     expect(view(check, { scope: "workspace" }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
+    expect(view(check, { fellBack: true }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
   });
 
   test("on a computer the workspace shares, such a folder may be a workspace project", () => {
@@ -66,6 +67,7 @@ describe("folderAccessView (TON-369, TON-408)", () => {
       runsOn: "Only this device", notChecked: true, canCreate: true, canRecheck: true, workspaceOff: expect.any(String),
       reason: "The folder's Git remote couldn't be checked, so it can only be personal for now.",
     });
+    expect(view(undefined, { failed: true, fellBack: true }).reason).toContain("it can only be personal");
   });
 
   test("one of several folders is the reason, and can be left out", () => {

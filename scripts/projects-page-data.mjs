@@ -82,7 +82,7 @@ export async function openPage(browser, { script, css, path = "/projects", dark 
     if (body !== undefined) sent.push({ method: request.method(), path: url.pathname, body });
     const special = await onRequest?.({ method: request.method(), path: url.pathname, body });
     if (special) return route.fulfill(special);
-    if (url.pathname === "/api/projects" && body) return route.fulfill({ status: 201, json: { ...project("new", body.name, { onlyUserId: body.scope === "personal" ? "u" : undefined }) } });
+    if (url.pathname === "/api/projects/scoped") return route.fulfill({ status: 201, json: { ...project("new", body.name, { onlyUserId: body.scope === "personal" ? "u" : undefined }) } });
     return route.fulfill({ json: data[url.pathname] ?? [] });
   });
   await page.goto(`https://fixture.invalid${path}`);

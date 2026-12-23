@@ -38,10 +38,10 @@ export function ProjectAccessRow({ project, title = "Access" }: { project: Proje
         title={title}
         description={
           deviceOnly && !project.shareable
-            ? `Only you see this project, and ${project.targetId ? "it runs only on its device" : "its device was removed"}. It can be shared once its Git address works.`
+            ? `Only you can open this project, and ${project.targetId ? "it runs only on its device" : "its device was removed"}. It can be shared once its Git address works.`
             : deviceOnly
-              ? "Only you see this project. The workspace can use the device it is on."
-              : "Only you see this project. It can run in the cloud."
+              ? "Only you can open this project. The workspace can use the device it is on."
+              : "Only you can open this project. It can run in the cloud."
         }
         className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
         control={

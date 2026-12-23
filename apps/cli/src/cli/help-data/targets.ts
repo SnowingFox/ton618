@@ -57,7 +57,7 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
     ['--cwd <path>', 'Repository path on target'],
     ['--folder <path>', 'A project folder, repeatable (up to 10); the first is the primary'],
     ['--repo-url <url>', 'Git address the cloud clones; on update "none" removes it'],
-    ['--personal', 'Only you see the new project (default)'],
+    ['--personal', 'Only you can open the new project (default). Workspace admins see its name, source, device and last use'],
     ['--workspace', 'Everyone in the workspace sees the new project'],
     ['--clone', 'Clone --repo-url if directory does not exist'],
     ['--branch <name>', 'Default branch'],

@@ -116,7 +116,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await box.getByRole("textbox", { name: "Project name" }).fill("sketch");
       await box.getByRole("button", { name: "Create sketch" }).last().click();
       await box.waitFor({ state: "detached" });
-      const made = t.sent.filter((s) => s.path === "/api/projects").map((s) => [s.body.name, s.body.scope]);
+      const made = t.sent.filter((s) => s.path === "/api/projects/scoped").map((s) => [s.body.name, s.body.scope]);
       expect(made).toEqual([["storefront", scope], ["sketch", scope]]);
       expect(t.errors).toEqual([]);
       await t.close();

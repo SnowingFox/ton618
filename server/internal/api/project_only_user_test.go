@@ -39,7 +39,7 @@ func newOnlyBobsFrom(t *testing.T, origin string) *onlyBobs {
 	t.Helper()
 	f := &onlyBobs{gitFolders: newGitFolders(t)}
 	recordAutomations(t, f.srv, f.store)
-	f.project = f.read(f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "zebra-secret", "targetId": f.target, "cwd": f.folder("zebra-secret", origin), "scope": "personal"}), http.StatusCreated)
+	f.project = f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "zebra-secret", "targetId": f.target, "cwd": f.folder("zebra-secret", origin), "scope": "personal"}), http.StatusCreated)
 	if reachable := origin != onlyBobsRepo; f.project.OnlyUserID != f.bob || (f.project.RepoURL != "") != reachable || f.project.GitCheck == nil || f.project.GitCheck.OK != reachable {
 		t.Fatalf("created %+v, check %+v", f.project, f.project.GitCheck)
 	}
@@ -102,7 +102,7 @@ func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 		{"PATCH", "/api/issues/" + f.issue.ID, map[string]any{"assignedThreadId": open.ID}},
 		{"POST", "/api/issues", map[string]any{"projectId": f.project.ID, "captainId": open.ID, "title": "more"}},
 	} {
-		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Others can read team-captain, so nothing from a project that only you see can go there") {
+		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Others can read team-captain, so nothing from your personal project can go there") {
 			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
 		}
 	}
