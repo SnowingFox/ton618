@@ -45,7 +45,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	c.mu.Unlock()
 	// Until the harness starts (machine wake, clone, worktree), messages sent to the thread are
 	// queued on the turn and folded into its prompt, instead of waiting on the launch.
-	// A Cloud turn begins with that once its Git host has answered (gitCheck).
+	// A Cloud turn begins with that once its Git host has answered (storesMessages).
 	l.m.openPending()
 	// machineCLI puts the synced `ton` CLI first on a cloud machine's agent PATH (or a person's computer).
 	var machineCLI machineCLIPath
@@ -55,7 +55,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if !c.checkGitAccess(ctx, l, thread, res) {
 		return
 	}
-	l.m.gitCheck.Store(false)
+	l.m.storesMessages.Store(false)
 
 	// Cloud sandbox (TON-203 / TON-217): resolve ownership to the main/root thread, serialize
 	// cold-start/attach setup per owner thread, resume or start the owner's sandbox, inject
