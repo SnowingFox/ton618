@@ -10,6 +10,7 @@ import {
   type TonCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
+import { hasShares, readShares } from './shares';
 import type { ThreadsControlOptions } from './types';
 
 /** An operator holds new turns (TON-386): the message is stored, so nobody has to send it again. */
@@ -79,8 +80,8 @@ export const runThreadsTellCommand = async (
   runtime: TonCommandRuntime
 ): Promise<number> => {
   const message = options.message?.trim() || messageParts.join(' ').trim();
-  if (!rawId || !message) {
-    throw new SilentError('Usage: ton threads tell <threadId> <message>');
+  if (!rawId || (!message && !hasShares(options))) {
+    throw new SilentError('Usage: ton threads tell <threadId> <message> [--attach <file>] [--drive <path>] [--quote <ref>]');
   }
   const selfId = resolveCurrentThreadId(runtime);
   if (!selfId) {
@@ -95,7 +96,11 @@ export const runThreadsTellCommand = async (
   if (threadId === canonicalSelfId) {
     throw new SilentError('Cannot tell your own thread; pass another thread id.');
   }
-  const res = await client.tellThread(threadId, { message, ...(options.done ? { done: true } : {}) });
+  const res = await client.tellThread(threadId, {
+    message,
+    ...(options.done ? { done: true } : {}),
+    ...(await readShares(client, options, runtime)),
+  });
 
   if (isJsonMode(options)) {
     writeJson(runtime, res);

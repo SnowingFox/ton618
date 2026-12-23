@@ -5,7 +5,7 @@ export type MarkdownImageResolver = (src: string) => string | null
 
 const REMOTE_SRC_RE = /^(?:https?:|data:|blob:)/i
 const DATA_IMAGE_RE = /^data:image\/[\w.+-]+[;,]/i
-const ENTITY_HREF_RE = /^ton-entity:\/\/(?:pr|issue|thread)\//i
+const ENTITY_HREF_RE = /^ton-entity:\/\/(?:pr|issue|thread|mention)\//i
 const DRIVE_SCHEME_RE = /^drive:\/\//i
 const SERVER_ASSET_PATH_RE = /^\/api\/(?:drive|attachments)\//
 

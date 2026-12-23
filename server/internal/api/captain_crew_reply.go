@@ -168,10 +168,12 @@ func threadMessageSource(sender, target protocol.Thread, done bool) *protocol.Me
 // captainBrief is a new crew thread's first message when its own captain's turn created it
 // (TON-349): the brief behind the same `[message from …]` envelope a later tell gets, with the
 // captain as its source. Anyone else's brief is stored exactly as written, with no source.
-func (s *Server) captainBrief(r *http.Request, crew protocol.Thread, brief string) (string, *protocol.MessageSource) {
+func (s *Server) captainBrief(r *http.Request, crew protocol.Thread, brief string, shares bool) (string, *protocol.MessageSource) {
 	agent, isAgent := s.steerAgentThread(r)
-	if !isAgent || !agent.IsCaptain || crew.CaptainID != agent.ID || strings.TrimSpace(brief) == "" {
+	if !isAgent || !agent.IsCaptain || crew.CaptainID != agent.ID || (strings.TrimSpace(brief) == "" && !shares) {
 		return brief, nil
 	}
-	return threadMessageHeader(agent) + "\n" + brief, threadMessageSource(agent, crew, false)
+	source := threadMessageSource(agent, crew, false)
+	source.TurnID = s.sendingTurn(r, agent)
+	return threadMessageHeader(agent) + "\n" + brief, source
 }

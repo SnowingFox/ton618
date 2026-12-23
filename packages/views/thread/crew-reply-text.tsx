@@ -4,6 +4,7 @@ import { crewReplyStatus, useCrewReply, type TurnAttachment } from "@ton618/core
 import { Skeleton, StreamingMarkdown } from "@ton618/ui";
 import { firstLine, type CrewReplyEntry } from "./crew-update-model";
 import { resolveInboundMessage } from "./inbound-message-model";
+import { MessageAttachmentsProvider } from "../composer/written-mention";
 import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A reply's text, only for a server record (fallback replies have no text by rule, M6). */
@@ -61,11 +62,13 @@ export function CrewReplyRow({
             <div className="flex min-w-0 flex-col gap-1.5 rounded-xl rounded-tl-md bg-secondary/60 px-2.5 py-1.5">
               {attachments.length > 0 && <AttachmentThumbnails attachments={attachments} />}
               {body && (
-                <StreamingMarkdown
-                  content={body}
-                  isStreaming={false}
-                  className="text-[12.5px] leading-[1.55] text-foreground/90 [&_p]:leading-[1.55]"
-                />
+                <MessageAttachmentsProvider attachments={attachments}>
+                  <StreamingMarkdown
+                    content={body}
+                    isStreaming={false}
+                    className="text-[12.5px] leading-[1.55] text-foreground/90 [&_p]:leading-[1.55]"
+                  />
+                </MessageAttachmentsProvider>
               )}
             </div>
           ) : null}

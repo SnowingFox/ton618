@@ -50,6 +50,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		CaptainAvatar      *protocol.CaptainAvatar   `json:"captainAvatar"`
 		InitialMessage     string                    `json:"initialMessage"`
 		Attachments        []protocol.TurnAttachment `json:"attachments"`
+		messageShares
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -463,6 +464,11 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		// pushes the default branch. A cloud thread gets its own branch.
 		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), branch, title)
 	}
+	shared, ok := s.sharesForNewCrew(w, r, owningBot, protocol.Thread{WorkspaceID: wsID, Visibility: visibility, CreatedByUserID: callerUserID, EditorUserIDs: editors},
+		in.messageShares, in.Attachments)
+	if !ok {
+		return
+	}
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -562,17 +568,17 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 
 	// TON-77: a thread on a device whose project isn't checked out there yet starts cloning now
 	// (with its cloning / preparing status), so the first message rarely waits on it.
-	if s.coordinator != nil && foreignCheckout && strings.TrimSpace(in.InitialMessage) == "" && len(in.Attachments) == 0 {
+	if s.coordinator != nil && foreignCheckout && strings.TrimSpace(in.InitialMessage) == "" && len(in.Attachments)+len(shared) == 0 {
 		go s.coordinator.PrepareThreadCheckout(context.WithoutCancel(ctx), created.ID)
 	}
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
-	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
+	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments)+len(shared) > 0) && s.coordinator != nil {
 		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
 		if status == 0 {
-			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
+			boundAtts = append(s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts), shared...)
 			// A captain's brief to its new crew is the captain's message (TON-349).
-			msg, src := s.captainBrief(r, created, in.InitialMessage)
+			msg, src := s.captainBrief(r, created, in.InitialMessage, len(shared) > 0)
 			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
 				Message:     msg,
 				Attachments: boundAtts,

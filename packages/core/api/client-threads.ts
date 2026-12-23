@@ -130,6 +130,9 @@ export interface CreateThreadInput {
   captainDescription?: string;
   initialMessage?: string;
   attachments?: TurnAttachment[];
+  /** Files of the captain's Drive, and chat messages, handed over with the message (TON-428). */
+  drive?: string[];
+  quotes?: string[];
 }
 
 export interface UpdateThreadInput {

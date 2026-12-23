@@ -110,8 +110,8 @@ func TestBuildBotPreambleOrderAndContract(t *testing.T) {
 		}
 	}
 	// 8300: wake-ups/automations (TON-168), outcomes (TON-169) and Drive (TON-222) each add one tool line; what
-	// the owner sees of a crew's turn (TON-357) adds a sentence.
-	if len(got) > 8300 {
+	// the owner sees of a crew's turn (TON-357) adds a sentence. 8750: how to hand work over (TON-428).
+	if len(got) > 8750 {
 		t.Errorf("thin preamble unexpectedly large (%d chars); keep it lean", len(got))
 	}
 	// What the owner sees of a crew's turn, and the way to say more (TON-357).

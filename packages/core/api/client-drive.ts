@@ -1,3 +1,4 @@
+import type { SharedDriveFile } from "../protocol/thread-chat";
 import {
   buildDriveFilePath,
   validateDriveCaptainId,
@@ -35,6 +36,11 @@ export const driveClientMethods = {
     options?: { version?: number; sha?: string; download?: boolean },
   ): string {
     return this.buildUrl(buildDriveFilePath(captainId, filePath, options));
+  },
+
+  /** One version of a Drive file by its id, with the caller's rights now (TON-428). */
+  getSharedDriveFile(this: Ton618ApiTransport, captainId: string, entryId: string, version: number, signal?: AbortSignal): Promise<SharedDriveFile> {
+    return this.request<SharedDriveFile>(`/api/drive/${encodeURIComponent(captainId)}/by-id/${encodeURIComponent(entryId)}?v=${version}`, { signal });
   },
 
   getDriveSummary(this: Ton618ApiTransport, captainId: string, signal?: AbortSignal): Promise<DriveSummary> {

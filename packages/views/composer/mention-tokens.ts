@@ -53,7 +53,7 @@ export function isMentionAttachmentKind(kind: string): boolean {
 
 /** True for attachments shown as a file card above a message (not images, skills or mentions). */
 export function isFileCardAttachment(att: TurnAttachment): boolean {
-  if (att.kind === "clipboard" || att.kind === "skill" || isMentionAttachmentKind(att.kind)) return false;
+  if (att.kind === "clipboard" || att.kind === "quote" || att.kind === "drive" || att.kind === "skill" || isMentionAttachmentKind(att.kind)) return false;
   return !(att.kind === "image" && att.dataUrl);
 }
 

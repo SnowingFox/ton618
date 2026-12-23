@@ -7,6 +7,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['threads list [options]', 'List threads with status/project/target/bot filters'],
     ['threads show <id> [options]', 'Inspect thread summary, turns, blocks, pending gates, and tasks'],
+    ['threads chat <id|TH-n|me> [options]', 'What was said in a thread: what people and other agents wrote, and its answers, without the work between. The best way to learn what was asked for'],
     ['threads related [id|TH-n]', 'Threads that matter to this one ($TON618_THREAD_ID): its captain, fellow crew, threads on the same/parent/child issues and the same branch, running first, with what each is doing'],
     ['threads peek <id|TH-n|me>', 'What a thread is doing now, in a few lines: status, turn time, last prompt and reply, last tool steps, todos, issue, branch, PR'],
     ['threads whoami [--thread <id>]', 'Who am I: id, title, status, target, project, cwd, branch, worktree, bot'],
@@ -48,6 +49,10 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--tail <n>', 'Show last N blocks in `show` (default 12)'],
         ['--full', 'Show full block contents without truncation (show)'],
         ['--blocks', 'Include tool/thinking blocks in `show`'],
+        ['--from <who>', 'Only messages of person | thread | system | self (chat)'],
+        ['--ref <ref>', 'One message in full (chat); the list prints the ref of each message'],
+        ['-o, --output <dir>', 'Save the text, images and files of --ref there (chat)'],
+        ['--before <turn>', 'Older messages, before this turn number (chat; --limit <n> = turns, default 20)'],
       ],
     },
     {
@@ -55,6 +60,9 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--title <title>', 'Thread title (create, update)'],
         ['-m, --message <text>', 'Initial or turn message (create, send, steer, tell)'],
+        ['--attach <file>', 'Attach a local file or image; repeatable (create, tell)'],
+        ['--drive <path>', "Attach a file of your captain's Drive; repeatable (create, tell)"],
+        ['--quote <ref>', 'Hand over a message in full, with its images and files: a ref from `ton threads chat me`, or <TH-n>:<ref>; repeatable (create, tell)'],
         ['--done', 'Your whole job for your captain is finished, so its owner hears about it. Once per job, never for questions, progress or review rounds (tell, to your own captain)'],
         ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain); project, machine and model default to the bot\'s crew settings'],
         ['--cwd <path>', 'Working directory (create)'],
@@ -93,6 +101,8 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['ton threads list --status running', 'Show all currently running threads.'],
         ['ton threads related', 'Inside a thread: who else is on your issue, branch or crew, and what they are doing.'],
         ['ton threads peek TH-12', 'Cheap look at what TH-12 is doing right now before you touch the same files.'],
+        ['ton threads chat TH-5 --from person', 'What people asked for in TH-5, in their own words.'],
+        ['ton threads chat TH-5 --ref <ref> -o /tmp/ask', 'Save one message with its images and files.'],
         ['ton threads show TH-12', 'Inspect a thread by its code (or a short ID prefix like abe88bb5).'],
         ['ton threads show 2e12067d --blocks --tail 20', 'See recent tool calls and pending questions.'],
         ['ton threads whoami', 'Inside an agent thread: print your own id, role, cwd, branch, and worktree.'],
@@ -108,6 +118,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['ton threads send abe88bb5 "Summarize your changes"', 'Send a follow-up turn.'],
         ['ton threads steer abe88bb5 "Skip UI tests for now"', 'Steer an in-flight turn.'],
         ['ton threads tell TH-74 "TON-57 is ready for review"', 'From inside a thread: message your captain or a crew thread as yourself (not as the owner).'],
+        ['ton threads tell TH-12 "Match this" --quote <ref> --drive owner/2026-12-23/image.png', 'Hand over the original message and a Drive file with your own words.'],
         ['ton threads react 👍', 'Inside a captain turn: react with 👍 on the current user message without needing a text reply.'],
         ['ton threads react 🎉 --turn <turnId> --message-key assistant', 'React on a specific turn and bubble.'],
         ['ton threads watch abe88bb5 --wait-timeout 180', 'Wait until the thread finishes or needs attention.'],
@@ -137,6 +148,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
 export const THREADS_COMMANDS: HelpCommand[] = [
   { name: 'threads list', description: 'List threads with optional filters', options: [] },
   { name: 'threads show', description: 'Inspect thread turns, blocks, pending gates, and tasks', options: [] },
+  { name: 'threads chat', description: 'What was said in a thread, without the work between', options: [] },
   { name: 'threads related', description: 'Threads related to this one (captain, crew, issues, branch), running first', options: [] },
   { name: 'threads peek', description: 'What a thread is doing now: status, last prompt, reply, steps, todos', options: [] },
   { name: 'threads whoami', description: 'Show the calling thread identity and location', options: [] },

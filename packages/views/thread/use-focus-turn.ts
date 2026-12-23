@@ -7,6 +7,7 @@ export const FOCUS_TURN_EVENT = "ton618:focus-turn";
 
 export interface FocusTurnDetail {
   threadId: string;
+  /** The turn, or one message of it: `<turn>/<steer id>` or `<turn>/answer`. */
   turnId: string;
   turnIndex?: number;
 }
@@ -27,6 +28,14 @@ const MAX_PAGES = 30;
 function findTurnEl(turnId: string): HTMLElement | null {
   const sel = `[data-turn-id="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(turnId) : turnId}"]`;
   return document.querySelector<HTMLElement>(sel);
+}
+
+/** The message a ref names inside its turn; the turn itself when it is not drawn. */
+function findMessageEl(turn: HTMLElement, part: string): HTMLElement {
+  if (!part) return turn;
+  const parts = turn.querySelectorAll<HTMLElement>("[data-message-part]");
+  const hits = [...parts].filter((el) => (el.dataset.messagePart ?? "").split(" ").includes(part));
+  return hits.at(-1) ?? turn;
 }
 
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
@@ -66,7 +75,9 @@ export function useFocusTurn(
     onLoaded.current = [];
   }, [threadId]);
 
-  const run = React.useCallback(async (detail: FocusTurnDetail) => {
+  const run = React.useCallback(async (request: FocusTurnDetail) => {
+    const [turnId = "", part = ""] = request.turnId.split("/");
+    const detail = { ...request, turnId };
     // Tells the transcript to render down to the turn, stop following the end and hold its
     // pages still while the jump scrolls there.
     const reveal = () =>
@@ -81,9 +92,10 @@ export function useFocusTurn(
       // Wait a frame so freshly loaded or revealed turns are in the DOM.
       await nextFrame();
       if (visit.current !== mine) return;
-      const el = findTurnEl(detail.turnId);
-      if (el) {
+      const turnEl = findTurnEl(detail.turnId);
+      if (turnEl) {
         reveal();
+        const el = findMessageEl(turnEl, part);
         el.scrollIntoView({ block: "center", behavior: "smooth" });
         el.setAttribute("data-focus-ring", "true");
         window.setTimeout(() => el.removeAttribute("data-focus-ring"), HIGHLIGHT_MS);
