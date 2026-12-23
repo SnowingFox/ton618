@@ -459,7 +459,9 @@ export function TurnSegmentStream({
                 );
               })()}
 
-            {room && isLastSegment ? (
+            {/* Mount only a populated slot. WebKit 18.4 can keep a :has(>div:empty) slot
+                hidden after sandbox setup hands back to the live summary (TON-18). */}
+            {room && isLastSegment && (showChatWorking || segHasAnswer) ? (
               <ChatLiveSlot working={showChatWorking} summary={{ threadId, cwd, startedAtMs, segments, onOpenDiff, onUrlClick, onFileClick }}>
                 {answerNodes}
               </ChatLiveSlot>
