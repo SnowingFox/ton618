@@ -139,7 +139,7 @@ func runSandboxMode(args []string) int {
 		Kind:            "sandbox",
 		MachineID:       env.SandboxID,
 		Version:         version,
-		Capabilities:    []string{"local", "worktrees", "sandbox"},
+		Capabilities:    []string{"local", "worktrees", "sandbox", node.CapabilityPTY},
 		Metrics:         node.NewCgroupMetrics("", "", root),
 		MetricsInterval: 10 * time.Second,
 		ReadRoots:       []string{root},

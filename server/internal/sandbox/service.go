@@ -229,6 +229,7 @@ type Service struct {
 	ender          TurnEnder
 	places         placeQueue
 	uses           openUses
+	terminals      terminals
 
 	stop         chan struct{}
 	loopCtx      context.Context

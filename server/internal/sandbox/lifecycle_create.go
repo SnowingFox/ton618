@@ -283,7 +283,7 @@ func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry,
 		ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
 		StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),
 		VCPU: intp(firstPositive(info.VCPU, size.VCPU)), MemoryMB: intp(firstPositive(info.MemoryMB, size.MemoryMB)), DiskMB: intp(firstPositive(info.DiskMB, size.DiskMB)),
-		StartedAt: &now, LastRunningAt: &now, ExpiresAt: timepp(&expires), BumpExecution: true, Attempts: &attempt, Unavailable: boolp(false)},
+		StartedAt: &now, LastRunningAt: &now, ExpiresAt: timepp(&expires), BumpExecution: true, Attempts: &attempt, Unavailable: boolp(false), SettingsVersion: intp(info.SettingsVersion)},
 		db.CloudEventRow{Type: protocol.CloudEventCreated, ActorKind: protocol.CloudActorProvider, ServiceID: e.row.ID, ProviderRequestID: res.ProviderRequestID, Data: data})
 	if err != nil {
 		// Either the row says it although we didn't hear that, and then somebody may use it already. Or it doesn't,

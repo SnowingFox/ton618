@@ -72,6 +72,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	}
 	d.wokeUp(made.ID)
 	info, err := d.info(made)
+	info.SettingsVersion = 1 // sandboxEnv
 	return sandbox.Conn{Ref: made.ID}, info, res, err
 }
 

@@ -184,8 +184,8 @@ export const cloudClientMethods = {
   },
 
   /** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */
-  wakeThreadSandbox(this: Ton618ApiTransport, threadId: string): Promise<CloudSandbox> {
-    return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: {} });
+  wakeThreadSandbox(this: Ton618ApiTransport, threadId: string, source: "manual" | "auto" = "manual"): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/threads/${enc(threadId)}/sandbox/wake`, { method: "POST", body: { source } });
   },
 
   /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */

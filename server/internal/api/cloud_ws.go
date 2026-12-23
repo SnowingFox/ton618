@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -524,9 +526,19 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
 		return
 	}
-	if !s.cloud.CanOpen() { // opening a thread asks for this too: it must not start a sandbox that nobody can look into
+	var in struct {
+		Source string `json:"source"` // manual = a click. Pages from before it send nothing
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&in)
+	if !s.cloud.CanOpen(in.Source == "manual") {
 		writeError(w, http.StatusConflict, "nothing_to_open", "send a message to start this thread's cloud sandbox")
 		return
+	}
+	if live, err := s.db.GetLiveThreadSandbox(r.Context(), owner.ID); err == nil {
+		if err := s.cloud.TerminalProblem(live); err != nil {
+			writeError(w, http.StatusConflict, "no_terminal", err.Error())
+			return
+		}
 	}
 	if s.refusePlace(r.Context(), w, owner.ProjectID, newSandbox) {
 		return
