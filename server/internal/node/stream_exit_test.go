@@ -103,3 +103,16 @@ func TestExitedNeedsTheDevicesOwnWord(t *testing.T) {
 		}
 	})
 }
+
+// Only a clear message counts, in the words daemons use.
+func TestReadExitTakesOnlyAClearEnd(t *testing.T) {
+	for payload, want := range map[string]bool{
+		`{"exitCode":0}`: true, `{"exitCode":1,"error":"exit status 3"}`: true,
+		`{"exitCode":1,"error":"signal: killed"}`: false, `{"exitCode":-1,"error":"exit status unknown"}`: false, `{"exitCode":-1}`: false,
+		`{"exitCode":null}`: false, `{}`: false, `null`: false, `"?"`: false, ``: false,
+	} {
+		if exited, err := readExit(json.RawMessage(payload)); exited != want || (err == nil) != (payload == `{"exitCode":0}`) {
+			t.Errorf("%s: exited = %v, %v", payload, exited, err)
+		}
+	}
+}

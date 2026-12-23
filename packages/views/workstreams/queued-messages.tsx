@@ -78,7 +78,7 @@ export function QueuedMessages({
                 sendAfterCut.mutate({ threadId, turnId: cut.turnId }, { onError: (err) => toast.error(`Couldn't send: ${err.message}`) })
               }
             >
-              Send
+              {cut.hidden > 0 ? `Send with ${cut.hidden} from issues` : "Send"}
             </Button>
           </div>
         )}

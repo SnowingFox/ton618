@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -79,10 +77,15 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	defer func() { _ = tx.Rollback(ctx) }()
 	// Threads before turns, the order in which a new turn and a planned stop lock them.
 	if scope == reconcileScopeTurns {
+		var threads, turns []string
+		for thread, turn := range owned {
+			threads, turns = append(threads, thread), append(turns, turn)
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT COALESCE(NULLIF(o.turn_id, ''), t.last_turn_id) FROM threads t
 			JOIN unnest($1::text[], $2::text[]) AS o(thread_id, turn_id) ON o.thread_id = t.id
-			ORDER BY t.id FOR NO KEY UPDATE OF t`, slices.Collect(maps.Keys(owned)), slices.Collect(maps.Values(owned)))
+			WHERE o.turn_id <> '' OR t.last_turn_id <> ''
+			ORDER BY t.id FOR NO KEY UPDATE OF t`, threads, turns)
 		if err == nil {
 			ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		}

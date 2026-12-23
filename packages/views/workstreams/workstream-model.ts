@@ -180,10 +180,15 @@ export function holdNotice(queue: readonly QueuedMessage[], viewerId: string | u
     : "Updates are being installed. Your messages are saved and will run afterwards.";
 }
 
-/** The cut turn that messages wait behind, and what the thread says about it. The latest cut counts. */
-export function afterCutNotice(queue: readonly QueuedMessage[]): { turnId: string; text: string } | null {
+/**
+ * The cut turn that messages wait behind (the latest one), what the thread says about it, and how many of
+ * them have no row of their own (comments on issues).
+ */
+export function afterCutNotice(queue: readonly QueuedMessage[]): { turnId: string; text: string; hidden: number } | null {
   const turnId = queue.findLast((q) => q.afterCut)?.afterCut;
-  return turnId ? { turnId, text: "Check what the last run did, then send" } : null;
+  if (!turnId) return null;
+  const waiting = queue.filter((q) => q.afterCut === turnId);
+  return { turnId, text: "Check what the last run did, then send", hidden: waiting.length - peopleQueue(waiting).length };
 }
 
 /** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */

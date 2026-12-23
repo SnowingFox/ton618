@@ -66,7 +66,7 @@ func (e *cutEnv) crash(th protocol.Thread, message string, kinds ...protocol.Mes
 	for _, kind := range kinds {
 		e.queue(th, string(kind), &protocol.MessageSource{Kind: kind})
 	}
-	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
+	if _, err := e.store.ReconcileOrphanedTurns(ctx, map[string]string{th.ID: ""}); err != nil {
 		e.t.Fatal(err)
 	}
 	return tr.ID
@@ -193,7 +193,7 @@ func TestAHoldAndANewMessageLeaveTheCutQueueAlone(t *testing.T) {
 	}
 	e.queue(th, "old", nil)
 	e.hold(c)
-	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
+	if _, err := e.store.ReconcileOrphanedTurns(ctx, map[string]string{th.ID: ""}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.ResumeTurns(ctx, "u-op"); err != nil {
@@ -246,13 +246,13 @@ func TestCaptainsAndWorkstreamsGoOnAfterACut(t *testing.T) {
 func TestAutomaticMessagesGoOnAfterACut(t *testing.T) {
 	e := newCutEnv(t)
 	th := e.thread(false)
-	cut := e.crash(th, "from a person", protocol.MessageSourceThread, protocol.MessageSourceConnector, protocol.MessageSourceTimer)
+	cut := e.crash(th, "from a person", protocol.MessageSourceThread, protocol.MessageSourceConnector, protocol.MessageSourceIssueComment, protocol.MessageSourceTimer)
 	c := e.server()
 	c.SweepQueues(context.Background())
 	if told := e.told(e.waitStarted()); !strings.Contains(told, "timer") || !strings.Contains(told, cutNote) {
 		t.Errorf("told:\n%s", told)
 	}
-	if got := e.waiting(th.ID); len(got) != 3 || got[0] != cut+" from a person" || got[1] != cut+" thread" || got[2] != cut+" connector" {
+	if got := e.waiting(th.ID); len(got) != 4 || got[0] != cut+" from a person" || got[1] != cut+" thread" || got[2] != cut+" connector" || got[3] != cut+" issue_comment" {
 		t.Errorf("waiting: %q", got)
 	}
 }
@@ -315,6 +315,133 @@ func TestPlannedStopWritesDownWhetherTheAgentEnded(t *testing.T) {
 			}
 			e.waitStarted()
 		})
+	}
+}
+
+// A server is lost during a reload while a newer turn already runs here: only the lost turn is cut.
+func TestALostServersTurnLeavesANewerOneAlone(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	ctx := context.Background()
+	old, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "old", Status: protocol.TurnStatusRunning}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.queue(th, "early", nil)
+	c := e.server()
+	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "new", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("start: %+v, %v", res, err)
+	}
+	e.waitStarted()
+	if _, err := e.store.ReconcileOrphanedTurns(ctx, map[string]string{th.ID: old.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if tr, err := e.store.GetTurn(ctx, res.Turn.ID); err != nil || tr.Status != protocol.TurnStatusRunning {
+		t.Errorf("the newer turn is %s, %v", tr.Status, err)
+	}
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != old.ID+" early" {
+		t.Errorf("waiting: %q", got)
+	}
+}
+
+// Only the agent itself proves that it has ended. The usage check before it does not.
+func TestAHelperIsNoProofOfTheAgentsEnd(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	ctx := context.Background()
+	if err := e.store.UpdateThreadSessionID(ctx, th.ID, "session", true); err != nil {
+		t.Fatal(err)
+	}
+	checking := make(chan struct{})
+	defer turn.SetPreTurnCompactorForTest(turn.PreTurnCompactor{
+		Usage: func(ctx context.Context, _ target.ExecutionTarget, req harness.TurnRequest) (*protocol.ThreadContextUsage, error) {
+			if req.Agents != nil {
+				req.Agents.Started()(true)
+			}
+			close(checking)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		Compact: func(context.Context, target.ExecutionTarget, harness.TurnRequest) (*harness.ClaudeCompactResult, error) {
+			return nil, nil
+		},
+	})()
+	c := e.server()
+	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("start: %+v, %v", res, err)
+	}
+	<-checking
+	e.queue(th, "next", nil)
+	e.stop(c)
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != res.Turn.ID+" next" {
+		t.Errorf("waiting: %q", got)
+	}
+}
+
+// What waits for a person is no queue for a new message: it starts at once with its own options, also when
+// the queue is full of such messages. A workstream can hold them from before it became one.
+func TestANewMessageKeepsItsOptionsPastTheOnesThatWait(t *testing.T) {
+	for _, n := range []int{1, db.MaxQueuedMessagesPerThread} {
+		e := newCutEnv(t)
+		ctx := context.Background()
+		th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp", Title: "room", TitleSource: "user",
+			Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream, CreatedByUserID: db.DefaultUserID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = e.store.DeleteThread(context.Background(), th.ID) })
+		for range n {
+			e.queue(th, "waits", nil)
+		}
+		if _, err := e.store.Pool().Exec(ctx, `UPDATE thread_queued_messages SET after_cut = 'cut' WHERE thread_id = $1`, th.ID); err != nil {
+			t.Fatal(err)
+		}
+		plan := true
+		res, err := e.server().SendOrQueue(ctx, th.ID, turn.StartTurnInput{Message: "a plan", UserID: db.DefaultUserID, PlanMode: &plan})
+		if err != nil || res.Turn == nil || !res.Turn.PlanMode {
+			t.Fatalf("with %d waiting: %+v, %v", n, res, err)
+		}
+		e.waitStarted()
+		if got := e.waiting(th.ID); len(got) != n {
+			t.Errorf("%d of %d still wait", len(got), n)
+		}
+	}
+}
+
+// The note goes to the first agent that can read it, once: not to a slash command, and not twice on Retry.
+func TestTheNoteReachesOneAgent(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	ctx := context.Background()
+	e.crash(th, "one")
+	cut := e.crash(th, "two")
+	c := e.server()
+	for _, step := range []struct {
+		message string
+		notes   int
+	}{{"/compact", 0}, {"now", 1}, {"again", 0}} {
+		var id string
+		if step.message == "now" {
+			tr, err := c.EditTurn(ctx, th.ID, cut, step.message, turn.StartTurnInput{UserID: db.DefaultUserID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id = tr.ID
+		} else if res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: step.message, UserID: db.DefaultUserID}); err != nil || res.Turn == nil {
+			t.Fatalf("%s: %+v, %v", step.message, res, err)
+		} else {
+			id = res.Turn.ID
+		}
+		e.waitStarted()
+		if n := strings.Count(e.told(id), cutNote); n != step.notes {
+			t.Errorf("%s: %d notes, want %d:\n%s", step.message, n, step.notes, e.told(id))
+		}
+		e.finish <- struct{}{}
+		if err := c.WaitThreadIdle(ctx, th.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

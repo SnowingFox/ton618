@@ -43,6 +43,11 @@ describe("messages that wait after an interrupted run (TON-374)", () => {
     expect(buttons(render(theirs, { readOnly: true }))).toEqual([]);
   });
 
+  test("the button names what goes with it and has no row", () => {
+    const html = render([q({ afterCut: "turn-1" }), q({ id: "2", afterCut: "turn-1", source: { kind: "issue_comment" } }), q({ id: "3", source: { kind: "timer" } })]);
+    expect(html).toContain("Send with 1 from issues");
+  });
+
   test("a message that waits for a running turn looks as before", () => {
     const html = render([q({})]);
     expect(html).toContain("Up next");

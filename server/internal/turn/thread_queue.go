@@ -51,7 +51,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 		Held:         held,
 	}
-	if held { // behind another member's turn it runs with the thread's settings
+	if held || !c.IsTurnActive(thread.ID) { // behind another member's turn it runs with the thread's settings
 		msg.Options = queuedOptions(input)
 	}
 	q, err := qs.EnqueueThreadMessage(ctx, msg, thread.WorkspaceID)
