@@ -68,8 +68,8 @@ func usageRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, loc
 	return from, to, loc, true
 }
 
-// handleGetSandboxUsage serves GET /api/usage/sandboxes?from&to&tz: what the workspace's cloud sandboxes used. 404 when Cloud
-// is off for the caller.
+// handleGetSandboxUsage serves GET /api/usage/sandboxes?from&to&tz: what the caller's own sandboxes in the workspace
+// used. 404 without a person who reads, and when Cloud is off for them.
 func (s *Server) handleGetSandboxUsage(w http.ResponseWriter, r *http.Request) {
 	if !s.billingReady(w) {
 		return
@@ -78,7 +78,7 @@ func (s *Server) handleGetSandboxUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, err := s.ledger.SandboxUsage(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{From: from, To: to, Location: loc, ViewerUserID: s.callerUserID(r)})
+	out, err := s.ledger.SandboxUsage(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{From: from, To: to, Location: loc, ViewerUserID: s.callerUserID(r), Threads: s.threadsForReader(r)})
 	switch {
 	case err != nil:
 		writeBillingError(w, err)

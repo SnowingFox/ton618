@@ -15,9 +15,10 @@ const (
 	usageMemoryPoints = 100 // of the chart
 )
 
-// SandboxUsage is what the workspace's sandboxes used in the range of q, for q.ViewerUserID. It is nil when Cloud is off for them.
+// SandboxUsage is what the reader's own sandboxes in the workspace used in the range of q. It is nil without a person who
+// reads, and when Cloud is off for them.
 func (l *Ledger) SandboxUsage(ctx context.Context, workspaceID string, q SummaryQuery) (*protocol.CloudSandboxUsage, error) {
-	if !l.cloud.on(q.ViewerUserID) {
+	if q.ViewerUserID == "" || q.Threads == nil || !l.cloud.on(q.ViewerUserID) {
 		return nil, nil
 	}
 	acct, _, err := l.current(ctx, workspaceID)
@@ -32,17 +33,26 @@ func (l *Ledger) SandboxUsage(ctx context.Context, workspaceID string, q Summary
 	if err != nil {
 		return nil, err
 	}
-	changes, err := l.store.CloudMemoryChanges(ctx, workspaceID, in.From, in.To)
+	changes, err := l.store.CloudMemoryChanges(ctx, workspaceID, q.ViewerUserID, in.From, in.To)
 	if err != nil {
 		return nil, err
 	}
-	out := buildSandboxUsage(in, rows)
+	ids := make([]string, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ThreadID
+	}
+	slices.Sort(ids)
+	named, err := q.Threads(ctx, slices.Compact(ids))
+	if err != nil {
+		return nil, err
+	}
+	out := buildSandboxUsage(in, rows, named)
 	out.PeakMemoryMB, out.Memory = memoryOverTime(in.From, in.To, changes)
-	out.Started, err = l.store.CountCloudSandboxesStarted(ctx, workspaceID, in.From, in.To)
+	out.Started, err = l.store.CountOwnCloudSandboxesStarted(ctx, workspaceID, q.ViewerUserID, in.From, in.To)
 	return out, err
 }
 
-func buildSandboxUsage(in SummaryInput, rows []db.CloudSandboxDay) *protocol.CloudSandboxUsage {
+func buildSandboxUsage(in SummaryInput, rows []db.CloudSandboxDay, names map[string]ReportThread) *protocol.CloudSandboxUsage {
 	out := &protocol.CloudSandboxUsage{From: in.From.Format(time.RFC3339), To: in.To.Format(time.RFC3339),
 		Days: []protocol.CloudUsageOfDay{}, Threads: []protocol.CloudUsageOfThread{}, Sizes: []protocol.CloudUsageOfSize{}}
 	type size struct{ vcpu, mb int }
@@ -82,10 +92,14 @@ func buildSandboxUsage(in SummaryInput, rows []db.CloudSandboxDay) *protocol.Clo
 		}
 		sizes[sz].Seconds += r.Seconds
 		sizeBoxes[sz][r.SandboxID] = true
-		th := threads[r.ThreadID]
+		id, name := r.ThreadID, names[r.ThreadID]
+		if !name.ShowsCost {
+			id, name = "", ReportThread{}
+		}
+		th := threads[id]
 		if th == nil {
-			th = &thread{CloudUsageOfThread: protocol.CloudUsageOfThread{ThreadID: r.ThreadID, ThreadCode: r.ThreadCode, ThreadTitle: r.ThreadTitle}, boxes: map[string]bool{}}
-			threads[r.ThreadID] = th
+			th = &thread{CloudUsageOfThread: protocol.CloudUsageOfThread{ThreadID: id, ThreadCode: name.Code, ThreadTitle: name.Title}, boxes: map[string]bool{}}
+			threads[id] = th
 		}
 		th.Seconds += r.Seconds
 		th.UnitSeconds += r.UnitSeconds

@@ -124,3 +124,58 @@ func TestCloudPeriodNamesThreads(t *testing.T) {
 		t.Errorf("somebody of another workspace: %d", rec.Code)
 	}
 }
+
+// Everybody reads about their own sandboxes only, admins too. Without a person there is no report.
+func TestSandboxUsageIsTheReadersOwn(t *testing.T) {
+	f := newSharingFixture(t)
+	shared, private, sharedBox, privateBox := usedSandboxes(t, f)
+	for _, who := range f.reportReaders(shared, private) {
+		t.Run(who.name, func(t *testing.T) {
+			rec := f.do(who.token, who.ws, http.MethodGet, "/api/usage/sandboxes", nil)
+			raw := rec.Body.String()
+			if !who.person {
+				if rec.Code != http.StatusNotFound && rec.Code != http.StatusForbidden {
+					t.Errorf("%d %.200s", rec.Code, raw)
+				}
+				return
+			}
+			var out protocol.CloudSandboxUsage
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("%d %.200s", rec.Code, raw)
+			}
+			if who.token != f.creatorTok {
+				for _, v := range []string{shared.ID, private.ID, shared.Title, private.Title, sharedBox, privateBox} {
+					if strings.Contains(raw, v) {
+						t.Errorf("names %s, which is the creator's", v)
+					}
+				}
+				if out.Seconds != 0 || out.Micros != 0 || out.Started != 0 || out.PeakMemoryMB != 0 || len(out.Threads) != 0 || len(out.Sizes) != 0 {
+					t.Errorf("numbers of somebody else: %s", raw)
+				}
+				return
+			}
+			if out.Seconds != 120 || out.Micros != 579 || out.Started != 2 || out.PeakMemoryMB != 8192 || len(out.Threads) != 2 || out.Sizes[0].Sandboxes != 2 {
+				t.Errorf("their own: %s", raw)
+			}
+			for _, th := range out.Threads { // the same cost as on the thread
+				var on protocol.CloudThreadUsage
+				rec := f.do(who.token, who.ws, http.MethodGet, "/api/threads/"+th.ThreadID+"/cloud-usage", nil)
+				if err := json.Unmarshal(rec.Body.Bytes(), &on); err != nil || !on.ShowsCost || on.CostMicros != th.Micros || on.Latest == nil || on.Latest.ID != th.LastSandboxID {
+					t.Errorf("thread %+v, on the thread itself %.300s", th, rec.Body)
+				}
+			}
+		})
+	}
+	for name, ws := range map[string]string{"the workspace": f.teamWS.ID, "their own one": f.otherWS.ID} {
+		rec := f.do(f.outsideTok, ws, http.MethodGet, "/api/usage/sandboxes", nil)
+		var out protocol.CloudSandboxUsage
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		if (ws == f.teamWS.ID) != (rec.Code == http.StatusNotFound) || out.Seconds != 0 || len(out.Threads) != 0 {
+			t.Errorf("somebody of another workspace asks about %s: %d %.200s", name, rec.Code, rec.Body)
+		}
+	}
+	f.srv.ledger.SetCloudEnabled(func(uid string) bool { return uid == f.creator.ID })
+	if rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, "/api/usage/sandboxes", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("Cloud is off for them: %d", rec.Code)
+	}
+}

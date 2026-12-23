@@ -1,6 +1,6 @@
 package protocol
 
-// CloudSandboxUsage is GET /api/usage/sandboxes (TON-431): what a workspace's sandboxes used in a range. A unit is 1 vCPU /
+// CloudSandboxUsage is GET /api/usage/sandboxes (TON-431): what the caller's own sandboxes in the workspace used in a range. A unit is 1 vCPU /
 // 4 GiB: a sandbox of 2 vCPU uses 2 unit seconds a second.
 type CloudSandboxUsage struct {
 	From        string `json:"from"`
@@ -13,7 +13,7 @@ type CloudSandboxUsage struct {
 	PaidUnitSeconds int64 `json:"paidUnitSeconds"`
 	// Started counts sandboxes that were created or woken in the range.
 	Started int `json:"started"`
-	// PeakMemoryMB is the most that ran at once in the workspace.
+	// PeakMemoryMB is the most that ran at once.
 	PeakMemoryMB int `json:"peakMemoryMb"`
 	// Micros is the estimated cost at the provider's prices, not what the balance paid.
 	Micros  int64                `json:"micros"`
@@ -30,7 +30,8 @@ type CloudUsageOfDay struct {
 	Sandboxes int    `json:"sandboxes"`
 }
 
-// CloudUsageOfThread: the largest first. One entry without a thread is what the caller can't open, and the rest of a long list.
+// CloudUsageOfThread: the largest first. One entry without a thread is what can't be named to the caller (any more), and the
+// rest of a long list.
 type CloudUsageOfThread struct {
 	ThreadID      string `json:"threadId,omitempty"`
 	ThreadCode    string `json:"threadCode,omitempty"`
