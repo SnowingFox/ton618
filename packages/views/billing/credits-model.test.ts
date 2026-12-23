@@ -110,6 +110,17 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(n.body).toContain("aren't affected");
   });
 
+  test("Usage never says that Cloud pauses while free Cloud time is left", () => {
+    const free = (left: number, over: Partial<BillingAccount> = {}) => ({ ...hosted, cloudFree: { minutes: 1200, left, resetsAt: "2027-01-01T00:00:00Z" }, ...over });
+    const left = usageCreditsNotice(free(1163))!;
+    expect(left.title).toBe("Official models need credits");
+    expect(left.body).toBe("They pause until you add credits or your plan renews. Your free Cloud time, subscriptions, API keys and devices aren't affected.");
+    expect(usageCreditsNotice(free(0))!.body).toContain("Official models and Cloud pause");
+    // Without Official models, credits pay only for Cloud.
+    expect(usageCreditsNotice(free(1163, { officialRoutes: false }))).toBeUndefined();
+    expect(usageCreditsNotice(free(0, { officialRoutes: false }))!.body).toStartWith("Cloud pauses until");
+  });
+
   test("overdraft workspaces are never out of credits", () => {
     const overdraft = zeroCredits({ billingEnforced: true, outOfCreditsPolicy: "allow_overdraft" });
     expect(creditsNeeds(overdraft, official)).toEqual([]);

@@ -121,8 +121,18 @@ export function usageCreditsNotice(
   account: BillingAccount | undefined,
 ): { title: string; body: string } | undefined {
   if (!creditsExhausted(account)) return undefined;
+  const official = account?.officialRoutes !== false;
+  if (!cloudNeedsFunding(account)) {
+    // Free Cloud time is left, so credits stop only Official models.
+    return official
+      ? {
+          title: "Official models need credits",
+          body: "They pause until you add credits or your plan renews. Your free Cloud time, subscriptions, API keys and devices aren't affected.",
+        }
+      : undefined;
+  }
   return {
     title: "Credits used up",
-    body: "Official models and Cloud pause until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.",
+    body: `${official ? "Official models and Cloud pause" : "Cloud pauses"} until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.`,
   };
 }
