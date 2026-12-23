@@ -1,9 +1,10 @@
 import * as React from "react";
 import { Reply, X } from "lucide-react";
 import { useAuthMe, useWithdrawQueuedMessage, type QueuedMessage, type WorkstreamMember } from "@ton618/core";
-import { Button, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { Button, EdgeFadeScrollArea, Tooltip, TooltipContent, TooltipTrigger } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { ChatPersonAvatar, MessageOriginMark } from "./chat-presentation";
+import { QueuedText } from "./queued-text";
 import {
   groupQueued,
   holdNotice,
@@ -14,9 +15,9 @@ import {
 } from "./workstream-model";
 
 /**
- * Messages that start their turn later: behind another member's turn in a workstream, or in any
- * thread while an update is installed (TON-386). Visible to everyone, with their sender. The
- * sender (or the owner) can withdraw one.
+ * Messages that start their turn later: behind a turn that doesn't take them (TON-228, TON-381), or
+ * while an update is installed (TON-386). Visible to everyone, with their sender. The sender (or the
+ * owner) can withdraw one. The list takes about a third of the chat at most and scrolls inside.
  */
 export function QueuedMessages({
   threadId,
@@ -50,91 +51,95 @@ export function QueuedMessages({
           <span>Up next{groups.length > 1 ? ` · ${groups.length}` : ""}</span>
         )}
       </div>
-      {groups.map((group) => {
-        const head = group[0]!;
-        const person = resolveChatPerson(head.senderUserId, members, viewerId);
-        const origin = messageOrigin(head.source);
-        const canWithdraw = person.isYou || canModerate;
-        // A plain thread has no member list: another editor's name isn't known here.
-        const agent = head.source?.kind === "thread" ? head.source.threadCode || head.source.title : "";
-        const name = agent ? agent : person.isYou ? "You" : members.length === 0 ? "Another editor" : person.name;
-        return (
-          <div
-            key={head.id}
-            data-slot="queued-message"
-            className="glass-rise-in flex min-w-0 items-start gap-2 rounded-xl border-[0.5px] border-dashed border-border-2 bg-panel px-2.5 py-2"
-          >
-            <ChatPersonAvatar person={person} size={20} className="mt-px" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <div className="flex min-w-0 items-center gap-1.5 text-micro">
-                <span className="font-medium text-muted-foreground-1">
-                  {name}
-                </span>
-                <MessageOriginMark via={origin.via} where={origin.where} />
-                <span className="text-muted-foreground-3">
-                  · {head.startError ? "not sent" : "waiting"} · {formatRelativeTimeAgo(head.createdAt)}
-                </span>
-              </div>
-              {head.startError && (
-                <p data-slot="queued-start-error" className="text-micro break-words text-destructive">
-                  Couldn't start: {head.startError}. Copy the text and send it again.
-                </p>
-              )}
-              {group.map((q) => (
-                <div key={q.id} className="group/queued flex min-w-0 items-start gap-1">
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    {q.replyTo && (
-                      <div
-                        data-slot="queued-reply-ref"
-                        className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3"
-                      >
-                        <Reply className="size-3 shrink-0" aria-hidden="true" />
-                        <span className="shrink-0 font-medium text-muted-foreground-2">
-                          {q.replyTo.senderName}
-                        </span>
-                        {q.replyTo.preview ? (
-                          <span className="min-w-0 truncate">{q.replyTo.preview}</span>
-                        ) : null}
-                      </div>
-                    )}
-                    <p
-                      className={cn(
-                        "min-w-0 whitespace-pre-wrap break-words text-caption text-foreground/85",
-                        !q.startError && "line-clamp-3",
-                      )}
-                    >
-                      {stripConnectorMetadata(q.message) ||
-                        (q.attachments?.length
-                          ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
-                          : "")}
-                    </p>
-                  </div>
-                  {canWithdraw && (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label="Withdraw this message"
-                            disabled={withdraw.isPending}
-                            onClick={() => withdraw.mutate({ threadId, queuedId: q.id })}
-                            className="size-5 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/queued:opacity-100"
-                          />
-                        }
-                      >
-                        <X className="size-3" />
-                      </TooltipTrigger>
-                      <TooltipContent side="top">Withdraw</TooltipContent>
-                    </Tooltip>
-                  )}
+      <EdgeFadeScrollArea
+        slot="queued-messages"
+        fadeClassName="from-panel"
+        viewportClassName="max-h-[min(240px,30dvh)]"
+        contentClassName="gap-1"
+      >
+        {groups.map((group) => {
+          const head = group[0]!;
+          const person = resolveChatPerson(head.senderUserId, members, viewerId);
+          const origin = messageOrigin(head.source);
+          const canWithdraw = person.isYou || canModerate;
+          // A plain thread has no member list: another editor's name isn't known here.
+          const agent = head.source?.kind === "thread" ? head.source.threadCode || head.source.title : "";
+          const name = agent ? agent : person.isYou ? "You" : members.length === 0 ? "Another editor" : person.name;
+          return (
+            <div
+              key={head.id}
+              data-slot="queued-message"
+              className="glass-rise-in flex min-w-0 items-start gap-2 rounded-xl border-[0.5px] border-dashed border-border-2 bg-panel px-2.5 py-2"
+            >
+              <ChatPersonAvatar person={person} size={20} className="mt-px" />
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex min-w-0 items-center gap-1.5 text-micro">
+                  <span className="font-medium text-muted-foreground-1">
+                    {name}
+                  </span>
+                  <MessageOriginMark via={origin.via} where={origin.where} />
+                  <span className="text-muted-foreground-3">
+                    · {head.startError ? "not sent" : "waiting"} · {formatRelativeTimeAgo(head.createdAt)}
+                  </span>
                 </div>
-              ))}
+                {head.startError && (
+                  <p data-slot="queued-start-error" className="text-micro break-words text-destructive">
+                    Couldn't start: {head.startError}. Copy the text and send it again.
+                  </p>
+                )}
+                {group.map((q) => (
+                  <div key={q.id} className="group/queued flex min-w-0 items-start gap-1">
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      {q.replyTo && (
+                        <div
+                          data-slot="queued-reply-ref"
+                          className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-3"
+                        >
+                          <Reply className="size-3 shrink-0" aria-hidden="true" />
+                          <span className="shrink-0 font-medium text-muted-foreground-2">
+                            {q.replyTo.senderName}
+                          </span>
+                          {q.replyTo.preview ? (
+                            <span className="min-w-0 truncate">{q.replyTo.preview}</span>
+                          ) : null}
+                        </div>
+                      )}
+                      <QueuedText
+                        text={
+                          stripConnectorMetadata(q.message) ||
+                          (q.attachments?.length
+                            ? `${q.attachments.length} attachment${q.attachments.length > 1 ? "s" : ""}`
+                            : "")
+                        }
+                      />
+                    </div>
+                    {canWithdraw && (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              aria-label="Withdraw this message"
+                              disabled={withdraw.isPending}
+                              onClick={() => withdraw.mutate({ threadId, queuedId: q.id })}
+                              className="size-5 shrink-0 text-muted-foreground-3 opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover/queued:opacity-100 pointer-coarse:opacity-100"
+                            />
+                          }
+                        >
+                          <X className="size-3" />
+                        </TooltipTrigger>
+                        <TooltipContent side="top">Withdraw</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </EdgeFadeScrollArea>
     </div>
   );
 }
