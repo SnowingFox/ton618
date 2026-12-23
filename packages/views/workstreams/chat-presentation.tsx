@@ -1,34 +1,13 @@
 import * as React from "react";
-import { Reply, X } from "lucide-react";
-import {
-  useAuthMe,
-  useWithdrawQueuedMessage,
-  type CaptainAvatar as CaptainAvatarValue,
-  type QueuedMessage,
-  type WorkstreamMember,
-} from "@ton618/core";
-import {
-  Button,
-  LarkLogo,
-  Skeleton,
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-  cn,
-} from "@ton618/ui";
+import type { CaptainAvatar as CaptainAvatarValue, WorkstreamMember } from "@ton618/core";
+import { LarkLogo, Skeleton, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { Arrival } from "../thread/chat-arrival";
-import { formatRelativeTimeAgo } from "../common/format";
 import type { RowPlace } from "../thread/chat-row-groups";
 import { useGroupEnd } from "../thread/chat-row-rhythm";
-import {
-  groupQueued,
-  messageOrigin,
-  resolveChatPerson,
-  stripConnectorMetadata,
-  type ChatPerson,
-} from "./workstream-model";
+import { WaitingWord, useMessageRow } from "../thread/waiting-row";
+import type { ChatPerson } from "./workstream-model";
 
 /**
  * Chat presentation (TON-228 / TON-240): Capy captain chat layout. Agent and teammate rows sit
@@ -245,7 +224,7 @@ export function MessageOriginMark({
 function GroupAvatar({ place, children }: { place?: RowPlace; children: React.ReactNode }) {
   const last = useGroupEnd(place);
   return (
-    <span data-slot="chat-avatar" className="col-start-1 row-start-2 flex min-h-6.5 w-6 self-end pb-0.5">
+    <span data-slot="chat-avatar" className="col-start-1 row-start-2 flex min-h-6.5 w-6 self-end pb-0.5 max-sm:group-has-[[data-slot=waiting-actions]]/chatgroup:mb-6">
       {last && <Arrival className="flex">{children}</Arrival>}
     </span>
   );
@@ -256,7 +235,8 @@ function GroupAvatar({ place, children }: { place?: RowPlace; children: React.Re
  * tap. Messages with hover actions show it there instead.
  */
 function RowTime({ timestamp, tooltip, iso }: { timestamp?: string; tooltip?: string; iso?: string }) {
-  if (!timestamp) return null;
+  const { waiting } = useMessageRow();
+  if (!timestamp || waiting) return null;
   return (
     <time
       data-slot="chat-timestamp"
@@ -284,6 +264,7 @@ function SenderLine({
   timestampIso?: string;
 }) {
   const pending = useSenderPending(person);
+  const { waiting } = useMessageRow();
   return (
     <div
       data-slot="chat-sender"
@@ -295,7 +276,8 @@ function SenderLine({
         <span className="min-w-0 truncate font-medium text-muted-foreground-2">{person.name}</span>
       )}
       {origin && <MessageOriginMark via={origin.via} where={origin.where} />}
-      {timestamp && (
+      {waiting && <WaitingWord waiting={waiting} />}
+      {timestamp && !waiting && (
         <time
           data-slot="chat-timestamp"
           dateTime={timestampIso}
@@ -443,6 +425,8 @@ export function ChatCaptainColumn({
   timestampTooltip,
   timestampIso,
   alwaysShowTime = false,
+  avatar,
+  chip,
   place,
   children,
 }: {
@@ -453,11 +437,16 @@ export function ChatCaptainColumn({
   timestampIso?: string;
   /** Keep the time visible at rest (a captain's message inside a crew thread, TON-349). */
   alwaysShowTime?: boolean;
+  /** The face of a thread that is no captain (TON-433). */
+  avatar?: React.ReactNode;
+  /** Its link, after the name. */
+  chip?: React.ReactNode;
   place?: RowPlace;
   children: React.ReactNode;
 }) {
   const { revealed, containerRef, bubbleTouchProps } = useTouchReveal();
   const continues = place?.name === false;
+  const { waiting } = useMessageRow();
   const revealContext = React.useMemo(() => ({ revealed, continues }), [revealed, continues]);
 
   return (
@@ -469,8 +458,10 @@ export function ChatCaptainColumn({
         className="group/chatrow group/chatgroup relative grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2"
       >
         {continues ? <span className="sr-only">{room.captain.name}</span> : <div className="col-start-2 row-start-1 mb-0.5 flex h-4 min-w-0 items-center gap-1.5 px-0.5 text-micro">
-          <span className="font-medium text-muted-foreground-2">{room.captain.name}</span>
-          {!working && timestamp && (
+          <span className="min-w-0 truncate font-medium text-muted-foreground-2">{room.captain.name}</span>
+          {chip}
+          {waiting && <WaitingWord waiting={waiting} />}
+          {!working && timestamp && !waiting && (
             <time
               data-slot="chat-timestamp"
               dateTime={timestampIso}
@@ -486,13 +477,15 @@ export function ChatCaptainColumn({
           )}
         </div>}
         <GroupAvatar place={place}>
-          <CaptainAvatar
-            avatar={room.captain.avatar}
-            name={room.captain.name}
-            seed={room.captain.id}
-            size={24}
-            className="size-6 rounded-(--radius-inner)"
-          />
+          {avatar ?? (
+            <CaptainAvatar
+              avatar={room.captain.avatar}
+              name={room.captain.name}
+              seed={room.captain.id}
+              size={24}
+              className="size-6 rounded-(--radius-inner)"
+            />
+          )}
         </GroupAvatar>
         {/* Cards don't outdent here: it would eat the gap to the avatar (TON-380). */}
         <div className="col-start-2 row-start-2 flex w-full min-w-0 flex-col gap-1 [--ui-tool-call-card-outdent:0px]" {...bubbleTouchProps}>

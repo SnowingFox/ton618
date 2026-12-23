@@ -71,6 +71,7 @@ export {
   type EntityTokenSegment,
   type ParsedEntityRef,
 } from "./entity-utils"
+export { parseMarkdown, type MdastNode } from "./stream-parts"
 export {
   MarkdownImage,
   MarkdownImageResolverProvider,

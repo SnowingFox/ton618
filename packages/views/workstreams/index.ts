@@ -23,12 +23,10 @@ export {
   useChatRoom,
   type ChatRoom,
 } from "./chat-presentation";
-export { QueuedMessages } from "./queued-messages";
 export { useWorkstreamChatRoom } from "./use-chat-room";
 export {
   formatChatTime,
   formatChatTimeFull,
-  groupQueued,
   membersLabel,
   messageOrigin,
   resolveChatPerson,

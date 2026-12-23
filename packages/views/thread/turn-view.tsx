@@ -1,24 +1,14 @@
 import * as React from "react";
 import {
   localSendIdFor,
-  useApi,
   useEditTurn,
-  usePlatform,
-  useShellStore,
   useThread,
   type ChatBlock,
   type Thread,
   type TurnRecord,
 } from "@ton618/core";
-import {
-  cn,
-  isServerAssetSrc,
-  parseDriveFileHref,
-  toast,
-  useKeysAtMount,
-} from "@ton618/ui";
+import { cn, toast, useKeysAtMount } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
-import { getWorkspacePanelStore } from "../workspace-panel/workspace-panel-store";
 import { useChatRoom } from "../workstreams/chat-presentation";
 import {
   WorkstreamCaptainFrame,
@@ -64,7 +54,7 @@ import {
 } from "./turn-attachments";
 import { cloudNotices } from "./cloud-turn-notice";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
-import { chatPromptSender, chatTurnPlaces, threadTurnPlaces } from "./chat-row-groups";
+import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
 import { segmentContent } from "./chat-segment-content";
 import { ShownTextsContext } from "./chat-trace-steps";
@@ -75,6 +65,8 @@ import { buildAggregateSummary } from "./work-aggregate-summary";
 import { runtimeCliReason, turnSetupNote } from "./turn-setup-note";
 import { ReconnectingLine, TurnFooter, TurnPreStreamStatus } from "./turn-status-lines";
 import { TurnUserPrompt, rewoundToast } from "./turn-user-prompt";
+import { useTurnLinks } from "./use-turn-links";
+import { WaitingError, isOneMessage, namedThread, useMessageRow } from "./waiting-row";
 
 export {
   AttachmentThumbnailImage,
@@ -138,7 +130,7 @@ export const TurnView = React.memo(function TurnView({
 }: TurnViewProps): React.JSX.Element {
   const room = useChatRoom();
   const { turn, blocks, isActiveTurn } = useChatTurn(room, storedTurn, storedBlocks, running);
-  const platform = usePlatform();
+  const messageRow = useMessageRow();
   const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
 
@@ -168,12 +160,13 @@ export const TurnView = React.memo(function TurnView({
   const chatPersonFromConnector = Boolean(room && chatOrigin?.via && turn.senderUserId);
   /** Non-null when an agent or integration (not the owner) sent this turn's message. */
   const hasFileAttachments = Boolean(turn.attachments?.some((a) => a.kind === "file"));
+  const oneMessage = isOneMessage(messageRow);
   const inboundMessage = React.useMemo(
     () =>
       chatPersonFromConnector
         ? null
-        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments),
-    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments],
+        : resolveInboundMessage(turn.userMessage, turn.source, hasFileAttachments, !oneMessage),
+    [turn.userMessage, turn.source, chatPersonFromConnector, hasFileAttachments, oneMessage],
   );
   const chatSender = React.useMemo(
     () =>
@@ -229,52 +222,7 @@ export const TurnView = React.memo(function TurnView({
     );
   };
 
-  const api = useApi();
-  const handleOpenDrivePath = React.useCallback(
-    (drivePath: string) => {
-      getWorkspacePanelStore().openDriveFile(threadId, drivePath, { isBot: true });
-      useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
-    },
-    [threadId],
-  );
-  const handleUrlClick = React.useCallback(
-    (url: string) => {
-      const driveRef = parseDriveFileHref(url);
-      // Open unversioned same-captain Drive links inside the Drive panel; preserve pinned
-      // historical revisions (`?v=N`), download links, and other captains' links by opening
-      // the exact URL directly so `?v=N` is never dropped.
-      if (
-        driveRef &&
-        driveRef.captainId === threadId &&
-        driveRef.version === undefined &&
-        !driveRef.download
-      ) {
-        getWorkspacePanelStore().openDriveFile(threadId, driveRef.path, { isBot: true });
-        useShellStore.getState().setBotWorkspacePanelOpen(threadId, true);
-        return;
-      }
-      const resolved = isServerAssetSrc(url)
-        ? `${api.baseUrl.replace(/\/+$/, "")}${url}`
-        : url;
-      void platform.openExternal(resolved);
-    },
-    [api.baseUrl, platform, threadId],
-  );
-
-  const handleFileClick = React.useCallback(
-    (path: string, opts?: { isDir?: boolean }) => {
-      if (parseDriveFileHref(path) !== null || isServerAssetSrc(path)) {
-        handleUrlClick(path);
-        return;
-      }
-      if (onOpenFile) {
-        onOpenFile(path, opts);
-      } else {
-        onOpenDiff?.(path);
-      }
-    },
-    [handleUrlClick, onOpenFile, onOpenDiff],
-  );
+  const { handleOpenDrivePath, handleUrlClick, handleFileClick } = useTurnLinks({ threadId, onOpenFile, onOpenDiff });
 
   // 1. De-duplicate background work (task blocks win over their tool calls) and
   //    pull subagents out into their own Created / Waiting section.
@@ -502,7 +450,7 @@ export const TurnView = React.memo(function TurnView({
     ? chatTurnPlaces({
         room,
         turn,
-        prompt: crew.hidePrompt ? undefined : chatPromptSender(turn, Boolean(inboundMessage), chatSender),
+        prompt: crew.hidePrompt ? undefined : chatPromptSender(turn, Boolean(inboundMessage), chatSender, namedThread(messageRow, inboundMessage)),
         person: chatSender,
         segments,
         captainShown: contents.map((c) => c.drawn && !silentChatTurn),
@@ -646,18 +594,19 @@ export const TurnView = React.memo(function TurnView({
     />
   );
   const fullTurn = (
-    <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}>
+    <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : cn("gap-2.5", rowPadding(messageRow.place)))}>
       {room && <EarlierUpdates updates={places?.prompt?.updates} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
-      {userPrompt && <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>}
+      {userPrompt && <ChatSendEnter enterKey={localSendIdFor(turn.id) ?? messageRow.sendId}>{userPrompt}</ChatSendEnter>}
+      <WaitingError waiting={messageRow.waiting} atEnd={!turn.source} />
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
         <ShownTextsContext.Provider value={crew.mode === "full" ? (crew.shown ?? null) : null}>
           <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
         </ShownTextsContext.Provider>
-      ) : (
+      ) : messageRow.waiting ? null : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
           {segmentStream}

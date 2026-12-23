@@ -1,4 +1,5 @@
 import type { MessageSource, MessageSourceItem, MessageSourceKind } from "@ton618/core";
+import { parseMarkdown } from "@ton618/ui";
 
 /**
  * A message a thread received from an agent or an integration rather than its owner:
@@ -127,6 +128,27 @@ export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   return item;
 }
 
+/**
+ * Messages of one thread that waited together arrive as one text, each after an empty line and with its own
+ * "[message from …]" line (TON-433). Takes those lines out. The Markdown parser says where a paragraph starts,
+ * so the same line in a code block, a quote or a list is what the thread wrote, and stays.
+ */
+function withoutJoinedHeaders(body: string, ref: string): string {
+  const lineAt = (at: number) => /^[^\n]*/.exec(body.slice(at))![0];
+  const isHeader = (line: string) => THREAD_HEADER_RE.exec(line.trim())?.[1] === ref;
+  if (!body.split("\n").some(isHeader)) return body;
+  let out = "";
+  let from = 0;
+  for (const { type, position } of parseMarkdown(body).children ?? []) {
+    const at = position?.start.offset ?? 0;
+    // A line of dashes below it makes the parser call it a heading.
+    if ((type !== "paragraph" && type !== "heading") || (at > 0 && body.slice(at - 2, at) !== "\n\n") || !isHeader(lineAt(at))) continue;
+    out += body.slice(from, at);
+    from = at + lineAt(at).length + 1;
+  }
+  return out + body.slice(from);
+}
+
 function parseLegacy(text: string, hasFileAttachments = false): InboundMessage | null {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return null;
@@ -234,8 +256,11 @@ export function resolveInboundMessage(
   text: string,
   source?: MessageSource | null,
   hasFileAttachments = false,
+  /** The text may be several messages of one sender that waited together. */
+  mayBeJoined = false,
 ): InboundMessage | null {
   const legacy = parseLegacy(text ?? "", hasFileAttachments);
+  if (mayBeJoined && legacy?.kind === "thread") legacy.body = withoutJoinedHeaders(legacy.body, legacy.threadCode ?? legacy.threadId ?? "").trim();
   if (!source) return legacy;
 
   const base: InboundMessage = {

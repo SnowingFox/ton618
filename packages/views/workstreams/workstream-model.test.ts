@@ -4,7 +4,6 @@ import {
   countSteps,
   formatChatTime,
   formatChatTimeFull,
-  groupQueued,
   holdNotice,
   membersLabel,
   messageOrigin,
@@ -63,25 +62,6 @@ describe("workstream chat model (TON-228)", () => {
     expect(membersLabel([...MEMBERS, { userId: "u-dee", name: "Dee" }], "u-ana")).toBe("You, Ben Okafor and 2 others");
   });
 
-  test("queued messages group the way the server sends them", () => {
-    const q = (id: string, sender: string, extra: Partial<QueuedMessage> = {}): QueuedMessage => ({
-      id,
-      threadId: "w1",
-      senderUserId: sender,
-      message: id,
-      createdAt: "2026-12-19T10:00:00Z",
-      ...extra,
-    });
-    const groups = groupQueued([
-      q("1", "u-ben"),
-      q("2", "u-ben"),
-      q("3", "u-chi"),
-      q("4", "u-chi", { source: { kind: "connector", via: "lark" } }),
-      q("5", "u-chi", { intent: "outcome_new" }),
-    ]);
-    expect(groups.map((g) => g.map((m) => m.id))).toEqual([["1", "2"], ["3"], ["4"], ["5"]]);
-  });
-
   test("counts folded steps", () => {
     expect(
       countSteps([
@@ -122,8 +102,5 @@ describe("messages that wait for an update (TON-386)", () => {
   test("crew updates, timers and automations wait without a row", () => {
     const work = (["crew_update", "timer", "automation", "outcome"] as const).map((kind) => q({ source: { kind } }));
     expect(peopleQueue([...work, q({ id: "mine" })]).map((m) => m.id)).toEqual(["mine"]);
-  });
-  test("a message that could not start stands apart", () => {
-    expect(groupQueued([q({ id: "1", held: false, startError: "offline" }), q({ id: "2" })])).toHaveLength(2);
   });
 });

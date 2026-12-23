@@ -138,6 +138,26 @@ export function claimLocalSendByMatch(
   link(matches[0]!.id, send);
 }
 
+/** queued message id → the optimistic id of the send it is (TON-433). */
+const queuedSends = new Map<string, string>();
+
+/**
+ * The server queued a send of this tab: the waiting message keeps the row the send already has, and
+ * the time it was sent, so an entrance that still plays goes on.
+ */
+export function linkQueuedSend(tempId: string, queuedId: string): void {
+  queuedSends.set(queuedId, tempId);
+  capMap(queuedSends, MAX_STEERS);
+  const send = pending.get(tempId);
+  if (send) sentAt.set(tempId, send.sentAt);
+  capMap(sentAt, MAX_CONFIRMED);
+}
+
+/** Row identity of a waiting message: the optimistic id of this tab's send, else none. */
+export function queuedSendIdFor(queuedId: string): string | undefined {
+  return queuedSends.get(queuedId);
+}
+
 /** The send an optimistic id stands for was withdrawn (queued, failed, or turned into a steer). */
 export function dropLocalSend(tempId: string): void {
   pending.delete(tempId);
@@ -280,4 +300,5 @@ export function resetLocalSends(): void {
   steerSentAt.clear();
   localSteers.clear();
   parked.clear();
+  queuedSends.clear();
 }

@@ -1,4 +1,4 @@
-import type { ChatBlock, SteerBlock, TurnRecord } from "@ton618/core";
+import type { ChatBlock, QueuedMessage, SteerBlock, TurnRecord } from "@ton618/core";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { messageOrigin, type ChatPerson } from "../workstreams/workstream-model";
 import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
@@ -11,7 +11,8 @@ import { parseTimeMs } from "./transcript-task-resolution";
  * first, the avatar beside the last, 4px apart (TON-335). Someone else's row, any other row, or more
  * than ten minutes ends a group.
  *
- * A sender key is "captain", "inbound" (crew, issue, automation and wake rows) or `u:<userId>`.
+ * A sender key is "captain", "inbound" (crew, issue, automation and wake rows), `u:<userId>`, or
+ * `t:<threadId>` for a thread's message that is drawn with its name and avatar (TON-433).
  */
 export type ChatRowSender = string;
 
@@ -22,6 +23,10 @@ export const UPDATES_LINE: ChatRow = { sender: "updates", named: false };
 
 export function personRow(userId: string | undefined): ChatRowSender {
   return `u:${userId ?? ""}`;
+}
+
+export function threadRow(threadId: string | undefined): ChatRowSender {
+  return `t:${threadId ?? ""}`;
 }
 
 /** One drawn row: whose it is and when. */
@@ -76,6 +81,26 @@ export function placeRows(rows: readonly ChatRow[], prev?: ChatRow): RowPlace[] 
   });
 }
 
+/**
+ * Places waiting messages outside a chat (TON-433), by their id: a thread's stand in groups with its name and
+ * avatar, a person's and an app's on their own.
+ */
+export function waitingPlaces(waiting: readonly QueuedMessage[]): Map<string, RowPlace> {
+  const places = placeRows(waiting.map(({ source, senderUserId, createdAt }) => {
+    const ms = parseTimeMs(createdAt);
+    const thread = source?.kind === "thread";
+    const sender = thread ? threadRow(source.threadId || source.threadCode) : source ? INBOUND_ROW : personRow(senderUserId);
+    return { sender, named: thread, startMs: ms, endMs: ms };
+  }));
+  return new Map(waiting.map((q, i) => [q.id, places[i]!]));
+}
+
+/** Room above and below a row outside a chat: 4px inside a group, 24px around it. */
+export function rowPadding(place: RowPlace | undefined): string {
+  if (!place) return "py-3";
+  return `${place.name || !place.row.named ? "pt-3" : "pt-0"} ${joinsGroup(place.row, place.below) ? "pb-1" : "pb-3"}`;
+}
+
 /** Places the rows of one turn: its last row is followed by whatever the turn below draws first. */
 export function placeTurnRows(rows: readonly ChatRow[], prev: ChatRow | undefined, nextTurnId: string | undefined): RowPlace[] {
   const places = placeRows(rows, prev);
@@ -89,7 +114,10 @@ export function chatPromptSender(
   turn: Pick<TurnRecord, "userMessage" | "attachments">,
   inbound: boolean,
   person: ChatPerson | null | undefined,
+  /** The thread that wrote it, when the row shows its name and avatar. */
+  thread?: string,
 ): ChatRowSender | undefined {
+  if (thread !== undefined) return threadRow(thread);
   if (inbound) return INBOUND_ROW;
   if (!turn.userMessage && !turn.attachments?.length) return undefined;
   return personRow(person?.userId);
@@ -108,6 +136,7 @@ const drawsSteer = (steer: SteerBlock) => Boolean((steer.steerText || steer.text
 /** A message's row: a person's (named unless it is yours), or an inbound one. */
 function messageRow(sender: ChatRowSender, person: ChatPerson | null | undefined, at: string | undefined, source?: TurnRecord["source"]): ChatRow {
   const ms = parseTimeMs(at);
+  if (sender.startsWith("t:")) return { sender, named: true, startMs: ms, endMs: ms };
   const row: ChatRow = { sender, named: sender !== INBOUND_ROW && Boolean(person && !person.isYou), startMs: ms, endMs: ms };
   const { via, where } = messageOrigin(source);
   return row.named && via ? { ...row, origin: `${via}:${where ?? ""}` } : row;

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { renderToStaticMarkup } from "react-dom/server";
 import {
   CoreProvider,
   createDefaultQueryClient,
@@ -16,7 +15,6 @@ import {
   type ThreadDetail,
 } from "@ton618/core";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
-import { QueuedMessages } from "../workstreams/queued-messages";
 import { useThreadSteerQueue } from "./use-thread-steer-queue";
 
 useHeadlessReactRoot();
@@ -107,18 +105,4 @@ test("a steer the running turn doesn't take moves to the messages that wait on t
   } finally {
     root.unmount();
   }
-});
-
-test("a waiting message of an agent carries its thread's code, and two agents stay apart", () => {
-  const from = (id: string, threadCode: string) =>
-    queued({ id, message: `text of ${threadCode}`, source: { kind: "thread", threadId: id, threadCode } });
-  const html = renderToStaticMarkup(
-    wrap(
-      createDefaultQueryClient(),
-      <QueuedMessages threadId={ID} queue={[from("a", "TH-7"), from("b", "TH-8")]} members={[]} />,
-    ),
-  );
-  expect(html).toContain("TH-7");
-  expect(html).toContain("TH-8");
-  expect(html.split('data-slot="queued-message"').length - 1).toBe(2);
 });

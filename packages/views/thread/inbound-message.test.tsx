@@ -187,6 +187,24 @@ describe("resolveInboundMessage", () => {
   });
 });
 
+describe("messages of one thread that waited together (TON-433)", () => {
+  const own = '[message from TH-11 "Tidy the sidebar"]';
+  const body = (text: string, joined: boolean) => resolveInboundMessage(text, { kind: "thread", threadCode: "TH-11" }, false, joined)!.body;
+  test("their own header lines go, in every kind of text behind them", () => {
+    expect(body(`${own}\none\n\n${own}\ntwo\n\n${own}\n- a\n- b`, true)).toBe("one\n\ntwo\n\n- a\n- b");
+    expect(body(`${own}\none\n\n${own}\n\\\nx\n\n${own}\n# Title`, true)).not.toContain("message from");
+    expect(body(`${own}\n\n${own}\nonly the second has words`, true)).toBe("only the second has words");
+  });
+  test("the same line as an example stays: in code, in a quote, in a list, or from another thread", () => {
+    for (const example of [`\`\`\`text\nfirst\n\n${own}\nlast\n\`\`\``, `~~~\n\n${own}\n~~~`, `Like this:\n\n    ${own}`, `> a\n>\n> ${own}`, `- a\n\n  ${own}`, '[message from TH-12 "Other"]\nhi']) {
+      expect(body(`${own}\nExample\n\n${example}`, true)).toBe(`Example\n\n${example}`);
+    }
+  });
+  test("one message loses only its first line, whatever stands in it", () => {
+    expect(body(`${own}\nThe line is\n\n${own}\nwith the title`, false)).toBe(`The line is\n\n${own}\nwith the title`);
+  });
+});
+
 describe("InboundMessageBubble", () => {
   test("shows only the sender line; the message lives in the sender's hover card (one card)", () => {
     const msg = resolveInboundMessage('[message from TH-74 "ton618"]\nping', {

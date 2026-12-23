@@ -9,8 +9,6 @@ import type {
   PermissionMode,
   Project,
   PullRequestInfo,
-  QueuedMessage,
-  WorkstreamMember,
   Thread,
   ThreadFolder,
   TurnAttachment,
@@ -23,7 +21,6 @@ import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
-import { QueuedMessages, type useWorkstreamChatRoom } from "../workstreams";
 import {
   ActivityPanel,
   ActivityPills,
@@ -97,8 +94,6 @@ export interface ThreadBottomDockProps {
   jumpVisible: boolean;
   jumpLeaving: boolean;
   onJumpToLatest: () => void;
-  chatRoom: ReturnType<typeof useWorkstreamChatRoom>;
-  queuedMessages: readonly QueuedMessage[] | undefined;
   steerQueue: readonly QueuedSteer[];
   onEditQueued: (item: QueuedSteer) => void;
   onSendNowQueued: (item: QueuedSteer) => void;
@@ -133,8 +128,6 @@ export interface ThreadBottomDockProps {
   usageLoading: boolean;
   subagentUsage: SubagentUsageItem[];
 }
-
-const NO_MEMBERS: readonly WorkstreamMember[] = [];
 
 export function ThreadBottomDock({
   threadId,
@@ -182,8 +175,6 @@ export function ThreadBottomDock({
   jumpVisible,
   jumpLeaving,
   onJumpToLatest,
-  chatRoom,
-  queuedMessages,
   steerQueue,
   onEditQueued,
   onSendNowQueued,
@@ -362,16 +353,6 @@ export function ThreadBottomDock({
                 if (document.activeElement === document.body) requestsPill.current?.focus({ preventScroll: true });
               });
             }}
-          />
-        )}
-
-        {/* 2b. Messages that wait for a member's running turn (TON-228) or an update (TON-386) */}
-        {threadId && queuedMessages && queuedMessages.length > 0 && (
-          <QueuedMessages
-            threadId={threadId}
-            queue={queuedMessages}
-            members={chatRoom?.members ?? NO_MEMBERS}
-            canModerate={chatRoom?.canModerate}
           />
         )}
 

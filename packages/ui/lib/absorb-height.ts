@@ -72,6 +72,11 @@ class Row {
     else if (this.frame) this.show()
   }
 
+  /** Rows below it became part of it: it is as tall as all of them, and settles to its own height. */
+  took(by: number): void {
+    if (this.size && by >= 2 && onScreen(this.row)) this.open(by)
+  }
+
   stop(): void {
     cancelAnimationFrame(this.frame)
     this.frame = 0
@@ -120,4 +125,9 @@ export function absorbHeight(row: HTMLElement, content: HTMLElement, origin: Row
     rows.delete(content)
     row.removeAttribute(SMOOTH_ROW)
   }
+}
+
+/** The rows below went into this one in the same frame, and took `by` pixels with them. */
+export function absorbRowsBelow(content: HTMLElement, by: number): void {
+  rows.get(content)?.took(by)
 }

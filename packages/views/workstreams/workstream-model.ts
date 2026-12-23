@@ -190,25 +190,3 @@ export function afterCutNotice(queue: readonly QueuedMessage[]): { turnId: strin
   const waiting = queue.filter((q) => q.afterCut === turnId);
   return { turnId, text: "Check what the last run did, then send", hidden: waiting.length - peopleQueue(waiting).length };
 }
-
-/** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */
-export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] {
-  const out: QueuedMessage[][] = [];
-  for (const q of queue) {
-    const last = out[out.length - 1];
-    const head = last?.[0];
-    const sameOrigin =
-      head &&
-      (head.source?.kind ?? "") === (q.source?.kind ?? "") &&
-      (head.source?.via ?? "") === (q.source?.via ?? "") &&
-      (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "") &&
-      (head.source?.threadId ?? "") === (q.source?.threadId ?? "");
-    const sameState = (head?.startError ?? "") === (q.startError ?? "") && (head?.afterCut ?? "") === (q.afterCut ?? "");
-    if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin && sameState) {
-      last.push(q);
-    } else {
-      out.push([q]);
-    }
-  }
-  return out;
-}

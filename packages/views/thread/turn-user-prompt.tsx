@@ -43,6 +43,7 @@ import {
 } from "./turn-attachments";
 import { useThreadRunSettings } from "./thread-run-settings";
 import { TurnReplyHeader } from "./turn-reply-header";
+import { WaitingActions, namedThread, useMessageRow } from "./waiting-row";
 
 /** Quiet confirmation once a rewind put the message back in the composer. */
 export function rewoundToast(result: RewindTurnResult): void {
@@ -160,6 +161,8 @@ export function TurnUserPrompt({
   onOpenDrivePath,
 }: TurnUserPromptProps): React.JSX.Element | null {
   const editTurn = useEditTurn();
+  const row = useMessageRow();
+  const { waiting } = row;
   const [copiedUser, setCopiedUser] = React.useState(false);
   const [editingUser, setEditingUser] = React.useState(false);
   const [editDraft, setEditDraft] = React.useState(userMessageText);
@@ -291,8 +294,9 @@ export function TurnUserPrompt({
     }
   };
 
-  // A crew thread's brief or a captain's message to it: the captain's chat message (TON-349).
-  if (inboundMessage && !chatSender && inboundMessage.kind === "thread") {
+  // A crew thread's brief or a captain's message to it: the captain's chat message (TON-349). In a chat,
+  // the message of a thread that waits for its turn (TON-433).
+  if (inboundMessage?.kind === "thread" && (!chatSender || namedThread(row, inboundMessage) !== undefined)) {
     return (
       <ThreadPromptRow
         threadId={threadId}
@@ -309,16 +313,17 @@ export function TurnUserPrompt({
   if (inboundMessage) {
     return (
       <div className="flex min-w-0 justify-end">
-        <div className="flex min-w-0 max-w-full justify-end sm:max-w-[85%]">
+        <div className="flex min-w-0 max-w-full flex-col items-end sm:max-w-[85%]">
           <InboundMessageBubble
             message={inboundMessage}
-            timestamp={timestampLabel || undefined}
+            timestamp={waiting ? undefined : timestampLabel || undefined}
             attachments={
               turn.attachments && turn.attachments.length > 0 ? (
                 <AttachmentThumbnails attachments={turn.attachments} />
               ) : undefined
             }
           />
+          {waiting && <WaitingActions waiting={waiting} text={inboundMessage.body} at="below" word />}
         </div>
       </div>
     );
@@ -501,7 +506,7 @@ export function TurnUserPrompt({
           )}
           <div
             data-slot="user-message"
-            onDoubleClick={readOnly ? undefined : startEditingUser}
+            onDoubleClick={readOnly || waiting ? undefined : startEditingUser}
             className="max-w-full rounded-2xl bg-secondary/75 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground"
           >
             {turn.attachments && turn.attachments.length > 0 && (
@@ -525,7 +530,7 @@ export function TurnUserPrompt({
             )}
           </div>
 
-          {outcomeCommand && (
+          {outcomeCommand && !waiting && (
             <OutcomeCommandStatus
               className="mt-1"
               captainId={threadId}
@@ -536,7 +541,7 @@ export function TurnUserPrompt({
           )}
 
           {/* Actions below the bubble: height always reserved, only opacity changes */}
-          <div
+          {waiting ? <div className="mt-1"><WaitingActions waiting={waiting} text={userMessageText} at="below" word /></div> : <div
             data-slot="user-message-actions"
             className="mt-1 flex h-6 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100"
           >
@@ -576,7 +581,7 @@ export function TurnUserPrompt({
                 disabled={threadBusy}
               />
             )}
-          </div>
+          </div>}
         </div>
       )}
     </div>

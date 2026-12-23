@@ -54,8 +54,8 @@ export interface UseSideThreadSendParams {
 
 /**
  * Send and steer controller for `SideThreadView` (TON-163, TON-293, TON-295):
- * preserves optimistic sends and steer visibility via `SteerQueue` and
- * `QueuedMessages`, while keeping the side thread's own model/effort separate
+ * preserves optimistic sends and steer visibility via `SteerQueue` and the
+ * waiting messages of the transcript, while keeping the side thread's own model/effort separate
  * from the main thread's composer store.
  */
 export function useSideThreadSend({
@@ -209,12 +209,8 @@ export function useSideThreadSend({
               return;
             }
             if (isQueuedSendResponse(res)) {
-              // Record in the thread's server queue before clearing the optimistic turn so
-              // the sent message stays visible without vanishing (TON-295).
-              rememberQueued(res.queued);
-              if (tempId) {
-                useThreadStreamStore.getState().removeOptimisticTurn(sideThreadId, tempId);
-              }
+              // The sent message stays where it is and waits on the server (TON-295, TON-433).
+              rememberQueued(res.queued, tempId);
               return;
             }
             if (tempId) {
