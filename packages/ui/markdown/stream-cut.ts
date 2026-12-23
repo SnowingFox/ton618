@@ -1,4 +1,4 @@
-import { lineStartOf, type StreamTail } from "./stream-parts"
+import { isEscaped, lineStartOf, type StreamTail } from "./stream-parts"
 
 /**
  * How much of a streaming text is laid out and how much of it may be seen (TON-389). What comes is laid
@@ -94,7 +94,7 @@ function openItalic(text: string): number {
 function bare(text: string, at: number): number {
   const lineStart = lineStartOf(text, text.length)
   let end = at
-  while (end > 0 && (isSpace(text[end - 1]) || (end > lineStart && isMark(text[end - 1])))) end -= 1
+  while (end > 0 && (isSpace(text[end - 1]) || (end > lineStart && isMark(text[end - 1]) && !isEscaped(text, end - 1)))) end -= 1
   return end
 }
 

@@ -64,6 +64,13 @@ export function lastBlock(tree: MdastNode): MdastNode {
   return node
 }
 
+/** An odd number of backslashes before it: the character is only itself. */
+export function isEscaped(source: string, at: number): boolean {
+  let from = at
+  while (source[from - 1] === "\\") from -= 1
+  return (at - from) % 2 === 1
+}
+
 export function lineStartOf(text: string, at: number): number {
   return text.lastIndexOf("\n", at - 1) + 1
 }
