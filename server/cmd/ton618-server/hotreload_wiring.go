@@ -90,6 +90,11 @@ func newReloadPeerHub(
 				logger.Printf("warning: failed to reconcile dropped draining peer threads: %v", err)
 			} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 {
 				logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)
+				if c := coordinatorRef.Load(); c != nil {
+					for _, id := range orphanedThreadIDs {
+						c.NotifyQueueChanged(ctx, id)
+					}
+				}
 			}
 		},
 	})

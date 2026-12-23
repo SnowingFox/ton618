@@ -81,7 +81,7 @@ func CompactClaudeSession(ctx context.Context, execTarget target.ExecutionTarget
 		args = append(args, "--model", model)
 	}
 	env := BuildRouteEnv(protocol.HarnessClaudeCode, req)
-	proc, err := execTarget.ExecStream(runCtx, target.ExecRequest{
+	proc, err := req.startAgent(runCtx, execTarget, target.ExecRequest{
 		Command: "claude",
 		Args:    args,
 		Cwd:     req.Cwd,

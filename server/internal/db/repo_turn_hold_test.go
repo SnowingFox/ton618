@@ -464,7 +464,8 @@ func TestQueueWaitsForTheRunningTurn(t *testing.T) {
 	if err := start("one", one); err != nil {
 		t.Fatalf("after it ended: %v", err)
 	}
-	// The server dies here. The next one ends what it left as running, then the queue goes on.
+	// The server dies here. The next one ends what it left as running. Nobody knows whether that agent
+	// has ended, so the queue goes on when a person says so (TON-374).
 	if err := start("two", two); !errors.Is(err, db.ErrThreadBusy) {
 		t.Fatalf("while a left turn says running = %v", err)
 	}
@@ -474,8 +475,23 @@ func TestQueueWaitsForTheRunningTurn(t *testing.T) {
 	if _, err := store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
 		t.Fatal(err)
 	}
+	if err := start("two", two); !errors.Is(err, db.ErrQueuedMessageGone) {
+		t.Fatalf("after the start-up check = %v, want it to wait", err)
+	}
+	turns, err := store.ListTurns(ctx, th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, left := range turns[:len(turns)-1] {
+		if sent, err := store.SendAfterCut(ctx, th.ID, left.ID); err != nil || sent {
+			t.Fatalf("it waits behind %q, not behind the last cut turn: %v", left.UserMessage, err)
+		}
+	}
+	if sent, err := store.SendAfterCut(ctx, th.ID, turns[len(turns)-1].ID); err != nil || !sent {
+		t.Fatalf("a person sends it: %v, %v", sent, err)
+	}
 	if err := start("two", two); err != nil {
-		t.Fatalf("after the start-up check: %v", err)
+		t.Fatalf("after a person sent it: %v", err)
 	}
 	if waiting, turnID, err := store.FindQueuedMessage(ctx, th.ID, two[0]); err != nil || waiting || turnID == "" {
 		t.Fatalf("message two = %v %q %v, want its turn", waiting, turnID, err)

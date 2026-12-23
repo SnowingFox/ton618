@@ -462,14 +462,11 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 		return true
 	case FrameExecStreamExit:
 		var exit StreamExitPayload
-		_ = json.Unmarshal(f.Payload, &exit)
-		var exitErr error
-		if exit.Error != "" {
-			exitErr = errors.New(exit.Error)
-		} else if exit.ExitCode != 0 {
-			exitErr = fmt.Errorf("remote command exited with code %d", exit.ExitCode)
+		if err := json.Unmarshal(f.Payload, &exit); err != nil {
+			st.finish(fmt.Errorf("decode the end of the process: %w", err))
+			return true
 		}
-		st.finish(exitErr)
+		st.finish(exit.err())
 		return true
 	}
 	st.confirmIfRoom()

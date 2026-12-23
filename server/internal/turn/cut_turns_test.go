@@ -1,0 +1,358 @@
+package turn_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// promptLog is a runner that keeps what its agents were told.
+type promptLog struct {
+	harness.Runner
+	mu   sync.Mutex
+	told map[string]string // turn id -> prompt
+}
+
+func (p *promptLog) StartTurn(ctx context.Context, on target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
+	p.mu.Lock()
+	p.told[req.TurnID] = req.Prompt
+	p.mu.Unlock()
+	return p.Runner.StartTurn(ctx, on, req, cb)
+}
+
+type cutEnv struct {
+	*holdEnv
+	log *promptLog
+}
+
+func newCutEnv(t *testing.T) *cutEnv {
+	e := &cutEnv{holdEnv: newHoldEnv(t), log: &promptLog{told: map[string]string{}}}
+	e.wrap = func(r harness.Runner) harness.Runner { e.log.Runner = r; return e.log }
+	return e
+}
+
+func (e *cutEnv) told(turnID string) string {
+	e.log.mu.Lock()
+	defer e.log.mu.Unlock()
+	return e.log.told[turnID]
+}
+
+func (e *cutEnv) queue(th protocol.Thread, message string) {
+	e.t.Helper()
+	if _, err := e.store.EnqueueThreadMessage(context.Background(), protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: db.DefaultUserID, Message: message}, e.ws); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// crash is a turn that the next start of the server ends, with a message that waited behind it.
+func (e *cutEnv) crash(th protocol.Thread, message string) (cutTurn string) {
+	e.t.Helper()
+	ctx := context.Background()
+	tr, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "work", UserID: db.DefaultUserID, Status: protocol.TurnStatusRunning}, nil, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.queue(th, message)
+	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
+		e.t.Fatal(err)
+	}
+	return tr.ID
+}
+
+func (e *cutEnv) waiting(threadID string) (out []string) {
+	e.t.Helper()
+	list, err := e.store.ListThreadQueuedMessages(context.Background(), threadID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, q := range list {
+		out = append(out, q.AfterCut+" "+q.Message)
+	}
+	return out
+}
+
+func (e *cutEnv) ended(threadID string) {
+	e.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		turns, err := e.store.ListTurns(context.Background(), threadID)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		if turns[len(turns)-1].Status != protocol.TurnStatusRunning {
+			return
+		}
+	}
+	e.t.Fatal("the turn did not end")
+}
+
+const cutNote = "[The last run in this thread was cut"
+
+// A turn is cut, nobody knows whether its agent ended. An automatic turn runs in between and ends. What
+// waited before the cut still waits, until a person sends it, once.
+func TestWaitingMessagesStayAfterACutUntilAPersonSendsThem(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	cut := e.crash(th, "early")
+	c := e.server()
+
+	c.DrainThreadQueue(context.Background(), th.ID)
+	c.SweepQueues(context.Background())
+	e.noneStarted()
+
+	timer := &protocol.MessageSource{Kind: protocol.MessageSourceTimer}
+	res, err := c.SendOrSteer(context.Background(), th.ID, turn.StartTurnInput{Message: "timer", Source: timer, AutoWake: true})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("an automatic turn starts as before: %+v, %v", res, err)
+	}
+	if id := e.waitStarted(); !strings.Contains(e.told(id), cutNote) {
+		t.Errorf("its agent is not told about the cut run:\n%s", e.told(id))
+	}
+	e.finish <- struct{}{}
+	e.ended(th.ID)
+	c.DrainThreadQueue(context.Background(), th.ID)
+	c.SweepQueues(context.Background())
+	e.noneStarted()
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != cut+" early" {
+		t.Fatalf("waiting: %q", got)
+	}
+
+	if sent, err := c.SendAfterCut(context.Background(), th.ID, "another-turn"); err != nil || sent {
+		t.Fatalf("a click on another hold: %v, %v", sent, err)
+	}
+	e.noneStarted()
+	if sent, err := c.SendAfterCut(context.Background(), th.ID, cut); err != nil || !sent {
+		t.Fatalf("send: %v, %v", sent, err)
+	}
+	if id := e.waitStarted(); strings.Contains(e.told(id), cutNote) {
+		t.Error("the note is for the first run after the cut")
+	}
+	if sent, err := c.SendAfterCut(context.Background(), th.ID, cut); err != nil || sent {
+		t.Fatalf("the second click: %v, %v", sent, err)
+	}
+	e.finish <- struct{}{}
+	e.ended(th.ID)
+	if got := e.messages(th.ID); len(got) != 3 || got[2] != "early" {
+		t.Fatalf("turns: %q", got)
+	}
+}
+
+// The thread is cut again before anybody looked: the old button sends nothing, the new one everything.
+func TestAStaleClickCannotSendWhatWaitsForANewerCut(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	ctx := context.Background()
+	c := e.server()
+	first := e.crash(th, "one")
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != first+" one" {
+		t.Fatalf("after the first cut: %q", got)
+	}
+	second := e.crash(th, "two")
+	if got := e.waiting(th.ID); len(got) != 2 || got[0] != second+" one" || got[1] != second+" two" {
+		t.Fatalf("after the second cut: %q", got)
+	}
+	if sent, err := c.SendAfterCut(ctx, th.ID, first); err != nil || sent {
+		t.Fatalf("the stale click: %v, %v", sent, err)
+	}
+	e.noneStarted()
+	if sent, err := c.SendAfterCut(ctx, th.ID, second); err != nil || !sent {
+		t.Fatalf("send: %v, %v", sent, err)
+	}
+	e.waitStarted()
+	if got := e.messages(th.ID); !strings.Contains(got[len(got)-1], "one") || !strings.Contains(got[len(got)-1], "two") {
+		t.Errorf("sent: %q", got)
+	}
+}
+
+// A hold of new turns that ends must not start what waits after a cut, and what a person sends now goes on
+// as before.
+func TestAHoldAndANewMessageLeaveTheCutQueueAlone(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	ctx := context.Background()
+	c := e.server()
+	tr, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "work", Status: protocol.TurnStatusRunning}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.queue(th, "old")
+	e.hold(c)
+	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResumeTurns(ctx, "u-op"); err != nil {
+		t.Fatal(err)
+	}
+	c.SweepQueues(context.Background())
+	e.noneStarted()
+	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "now", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("a message sent now: %+v, %v", res, err)
+	}
+	if id := e.waitStarted(); id != res.Turn.ID || !strings.Contains(e.told(id), cutNote) {
+		t.Errorf("turn %s was told:\n%s", id, e.told(id))
+	}
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != tr.ID+" old" {
+		t.Fatalf("waiting: %q", got)
+	}
+}
+
+// In a workstream a message goes through the queue whenever something waits there. What a member sends now
+// must still start, past the messages that wait for a person.
+func TestANewWorkstreamMessagePassesTheOnesBehindACut(t *testing.T) {
+	e := newCutEnv(t)
+	ctx := context.Background()
+	th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp", Title: "room", TitleSource: "user",
+		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream, CreatedByUserID: db.DefaultUserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.store.DeleteThread(context.Background(), th.ID) })
+	cut := e.crash(th, "old")
+	c := e.server()
+	if _, err := c.SendOrQueue(ctx, th.ID, turn.StartTurnInput{Message: "now", UserID: db.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	if got := e.messages(th.ID); len(got) != 2 || got[1] != "now" {
+		t.Errorf("turns: %q", got)
+	}
+	if got := e.waiting(th.ID); len(got) != 1 || got[0] != cut+" old" {
+		t.Errorf("waiting: %q", got)
+	}
+}
+
+// Retry replaces the cut turn. Its agent still has to hear that the run was cut.
+func TestRetryOfACutTurnTellsTheAgent(t *testing.T) {
+	e := newCutEnv(t)
+	th := e.thread(false)
+	cut := e.crash(th, "next")
+	c := e.server()
+	tr, err := c.EditTurn(context.Background(), th.ID, cut, "work", turn.StartTurnInput{UserID: db.DefaultUserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	if told := e.told(tr.ID); strings.Count(told, cutNote) != 1 || !strings.Contains(told, "work") {
+		t.Errorf("told:\n%s", told)
+	}
+	if tr.UserMessage != "work" {
+		t.Errorf("the person's message is %q", tr.UserMessage)
+	}
+}
+
+// The server stops as planned. Only agents that have all exited by themselves let the queue go on.
+func TestPlannedStopWritesDownWhetherTheAgentEnded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		exits   []error // one per process of the agent
+		stopped bool
+	}{
+		"it exited":                      {[]error{nil}, true},
+		"every process of it exited":     {[]error{nil, nil}, true},
+		"one of them is not known":       {[]error{nil, errors.New("lost")}, false},
+		"nothing says that it ever ran":  {nil, false},
+		"it does not end before the end": {[]error{context.DeadlineExceeded}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newCutEnv(t)
+			e.wrap = func(r harness.Runner) harness.Runner { return &exitingRunner{Runner: r, exits: tc.exits} }
+			defer turn.SetAgentExitWait(200 * time.Millisecond)()
+			th := e.thread(false)
+			c := e.server()
+			res, err := c.SendOrSteer(context.Background(), th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.waitStarted()
+			e.queue(th, "next")
+			e.stop(c)
+			var stopped *bool
+			if err := e.store.Pool().QueryRow(context.Background(), `SELECT agent_stopped FROM turns WHERE id = $1`, res.Turn.ID).Scan(&stopped); err != nil || stopped == nil || *stopped != tc.stopped {
+				t.Fatalf("agent_stopped = %v, %v, want %v", stopped, err, tc.stopped)
+			}
+			e.server().SweepQueues(context.Background())
+			if !tc.stopped {
+				e.noneStarted()
+				if got := e.waiting(th.ID); len(got) != 1 || got[0] != res.Turn.ID+" next" {
+					t.Fatalf("waiting: %q", got)
+				}
+				return
+			}
+			e.waitStarted()
+		})
+	}
+}
+
+// blockedRunner is still starting its agent when the server stops.
+type blockedRunner struct {
+	harness.Runner
+	starting chan struct{}
+}
+
+func (r *blockedRunner) StartTurn(ctx context.Context, _ target.ExecutionTarget, _ harness.TurnRequest, _ harness.Callbacks) (harness.ActiveTurn, error) {
+	close(r.starting)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A message whose run was cut before the agent began is not lost: it stays in the thread as an interrupted
+// turn, which offers Retry, and Retry sends it.
+func TestMessageOfARunThatNeverBeganStaysAndCanBeSentAgain(t *testing.T) {
+	e := newCutEnv(t)
+	blocked := &blockedRunner{starting: make(chan struct{})}
+	plain := e.wrap
+	e.wrap = func(r harness.Runner) harness.Runner { blocked.Runner = r; return blocked }
+	th := e.thread(false)
+	c := e.server()
+	res, err := c.SendOrSteer(context.Background(), th.ID, turn.StartTurnInput{Message: "please fix it", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("start: %+v, %v", res, err)
+	}
+	<-blocked.starting
+	e.stop(c)
+	tr, err := e.store.GetTurn(context.Background(), res.Turn.ID)
+	if err != nil || tr.UserMessage != "please fix it" || tr.Status != protocol.TurnStatusCancelled || tr.ErrorCode != turn.ServerRestartedCode {
+		t.Fatalf("the interrupted turn is %+v, %v", tr, err)
+	}
+	e.wrap = plain
+	again, err := e.server().EditTurn(context.Background(), th.ID, tr.ID, tr.UserMessage, turn.StartTurnInput{UserID: db.DefaultUserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.waitStarted()
+	if got := e.messages(th.ID); len(got) != 1 || got[0] != "please fix it" || !strings.Contains(e.told(again.ID), "please fix it") {
+		t.Errorf("turns %q, told:\n%s", got, e.told(again.ID))
+	}
+}
+
+// exitingRunner notes how the processes of its agent end.
+type exitingRunner struct {
+	harness.Runner
+	exits []error
+}
+
+type cancelledTurn struct{ harness.ActiveTurn }
+
+func (t cancelledTurn) Wait() (*harness.TurnOutcome, error) {
+	_, err := t.ActiveTurn.Wait()
+	return &harness.TurnOutcome{Cancelled: true}, err
+}
+
+func (r *exitingRunner) StartTurn(ctx context.Context, on target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
+	for _, exit := range r.exits {
+		ended := req.Agents.Started()
+		if exit != context.DeadlineExceeded {
+			ended(exit == nil)
+		}
+	}
+	active, err := r.Runner.StartTurn(ctx, on, req, cb)
+	return cancelledTurn{active}, err
+}

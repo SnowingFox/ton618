@@ -129,6 +129,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
 	stats.TurnsCancelled = int64(len(cancelledTurns))
+	if err := markCut(ctx, tx, cancelledTurns, false); err != nil {
+		return stats, err
+	}
 
 	threadsSQL := `
 		UPDATE threads

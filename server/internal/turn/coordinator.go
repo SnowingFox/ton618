@@ -523,6 +523,8 @@ func (c *Coordinator) Shutdown(ctx context.Context) {
 		if m.cancelCtx != nil {
 			m.cancelCtx()
 		}
+	}
+	for _, m := range turns[:ending] {
 		if active := c.harnessTurn(m); active != nil {
 			_ = active.Cancel(ctx)
 		}

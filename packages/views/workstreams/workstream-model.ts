@@ -180,6 +180,15 @@ export function holdNotice(queue: readonly QueuedMessage[], viewerId: string | u
     : "Updates are being installed. Your messages are saved and will run afterwards.";
 }
 
+/** The cut turn that messages wait behind, and what the thread says about it. The latest cut counts. */
+export function afterCutNotice(queue: readonly QueuedMessage[]): { turnId: string; text: string } | null {
+  const waiting = queue.filter((q) => q.afterCut);
+  const turnId = waiting[waiting.length - 1]?.afterCut;
+  if (!turnId) return null;
+  const text = "Check what the last run did, then send";
+  return { turnId, text: peopleQueue(waiting).length > 0 ? text : `Automatic messages wait. ${text}` };
+}
+
 /** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */
 export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] {
   const out: QueuedMessage[][] = [];
@@ -191,7 +200,7 @@ export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] 
       (head.source?.kind ?? "") === (q.source?.kind ?? "") &&
       (head.source?.via ?? "") === (q.source?.via ?? "") &&
       (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "");
-    const sameState = (head?.startError ?? "") === (q.startError ?? "");
+    const sameState = (head?.startError ?? "") === (q.startError ?? "") && (head?.afterCut ?? "") === (q.afterCut ?? "");
     if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin && sameState) {
       last.push(q);
     } else {

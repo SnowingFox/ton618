@@ -169,7 +169,11 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 	}()
 	// Never through stdin: a write there may wait for the very process this stops.
 	cancelFn := func() error { st.cancel(); return nil }
-	return target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn), nil
+	proc := target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn)
+	if r.cfg.Kind == protocol.TargetKindLocal || r.cfg.Kind == "" { // else it is the end of a docker client
+		proc.Exited = func() bool { return exitedItself(st.wait()) }
+	}
+	return proc, nil
 }
 
 func (r *remoteExecutionTarget) ProbeHarnesses(ctx context.Context) map[protocol.HarnessID]protocol.HarnessProbeInfo {

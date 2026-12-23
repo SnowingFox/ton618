@@ -65,6 +65,11 @@ export const captainClientMethods = {
     await this.request<unknown>(`/api/threads/${enc(threadId)}/queue/${enc(queuedId)}`, { method: "DELETE" });
   },
 
+  /** Start the messages that wait behind the cut turn `turnId`. */
+  async sendAfterCut(this: Ton618ApiTransport, threadId: string, turnId: string): Promise<void> {
+    await this.request<unknown>(`/api/threads/${enc(threadId)}/queue/send-after-cut`, { method: "POST", body: { turnId } });
+  },
+
   // Captains & fleet supervision
   async listCaptains(this: Ton618ApiTransport, signal?: AbortSignal): Promise<CaptainCard[]> {
     const data = await this.request<unknown>("/api/captains", { signal });

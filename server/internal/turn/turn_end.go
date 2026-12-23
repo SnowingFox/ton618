@@ -22,6 +22,8 @@ type turnEnd struct {
 	thread           protocol.ThreadStatus
 	tell, summary    string          // the crew update's status ("" = none, or it is stored) and text
 	answers          []db.ChatAnswer // for the chats that wrote to the turn
+	cut              bool            // this server ended it because it stops
+	agentStopped     bool            // cut, and its agent has ended
 }
 
 const turnEndTries = 3
@@ -71,6 +73,15 @@ func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.
 		c.cfgMu.RUnlock()
 		if onAnswers != nil {
 			onAnswers()
+		}
+		return update, nil
+	}
+	if cs, ok := c.store.(cutTurnStore); ok && e.cut {
+		if err := cs.EndCutTurn(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS, e.agentStopped); err != nil && !errors.Is(err, db.ErrNotFound) {
+			return update, err
+		}
+		if !e.agentStopped {
+			c.NotifyQueueChanged(ctx, e.threadID)
 		}
 		return update, nil
 	}

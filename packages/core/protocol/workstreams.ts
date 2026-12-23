@@ -52,6 +52,11 @@ export interface QueuedMessage {
   held?: boolean;
   /** Why it could not start afterwards. It stays until its sender withdraws it. */
   startError?: string;
+  /**
+   * The turn it waited behind when a server stop or crash cut that turn, and nobody knows whether its
+   * agent has ended (TON-374). It starts when a person sends it.
+   */
+  afterCut?: string;
 }
 
 export interface WorkstreamMember {

@@ -68,7 +68,7 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	}
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := execTarget.ExecStream(turnCtx, target.ExecRequest{
+	proc, err := req.startAgent(turnCtx, execTarget, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,

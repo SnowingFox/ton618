@@ -90,6 +90,9 @@ type QueuedMessage struct {
 	Held bool `json:"held,omitempty"`
 	// StartError is why it could not start after the hold. It stays until its sender withdraws it.
 	StartError string `json:"startError,omitempty"`
+	// AfterCut is the turn it waited behind when a server stop or crash cut that turn, and nobody knows
+	// whether its agent has ended (TON-374). It starts when a person sends it.
+	AfterCut string `json:"afterCut,omitempty"`
 	// Options are the settings a held message was sent with. Server only.
 	Options *QueuedTurnOptions `json:"-"`
 }

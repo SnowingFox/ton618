@@ -26,14 +26,14 @@ const MaxHeldMessagesPerThread = 1000
 // ErrQueueFull: the thread already holds MaxQueuedMessagesPerThread queued messages.
 var ErrQueueFull = fmt.Errorf("too many queued messages: wait for the workstream to catch up")
 
-const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error`
+const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error, after_cut`
 
 func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 	var q protocol.QueuedMessage
 	var rawAtt, rawSource, rawReplyTo, rawOptions []byte
 	var intent string
 	var createdAt time.Time
-	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt, &q.Held, &rawOptions, &q.StartError); err != nil {
+	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt, &q.Held, &rawOptions, &q.StartError, &q.AfterCut); err != nil {
 		return protocol.QueuedMessage{}, err
 	}
 	if len(rawAtt) > 0 {
@@ -244,7 +244,7 @@ func (d *DB) DeleteUserQueuedMessages(ctx context.Context, workspaceID, threadID
 // ThreadsWithQueuedMessages lists threads with messages that can still start, longest waiting first.
 func (d *DB) ThreadsWithQueuedMessages(ctx context.Context) ([]string, error) {
 	rows, err := d.pool.Query(ctx, `SELECT q.thread_id FROM thread_queued_messages q JOIN threads t ON t.id = q.thread_id
-		WHERE q.start_error = '' AND NOT t.archived GROUP BY q.thread_id ORDER BY MIN(q.created_at), q.thread_id`)
+		WHERE q.start_error = '' AND q.after_cut = '' AND NOT t.archived GROUP BY q.thread_id ORDER BY MIN(q.created_at), q.thread_id`)
 	if err != nil {
 		return nil, fmt.Errorf("list queued threads: %w", err)
 	}

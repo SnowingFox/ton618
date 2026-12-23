@@ -159,6 +159,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		CodexCommand:       codexCommand,
 		ShellEnv:           shellEnv,
 		UsageBaseline:      c.loadUsageBaseline(ctx, thread),
+		Agents:             &l.m.agents,
 	}
 
 	// Conversation continuity (TON-141). The harness's own session holds the full
@@ -215,7 +216,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
-	prompt = assembled.botPromptPrefix + prompt
+	prompt = assembled.botPromptPrefix + c.noteAfterCut(ctx, thread.ID, turnRecord.TurnIndex, input.Message) + prompt
 
 	turnReq.Prompt = carry.prefix + prompt
 	turnReq.Attachments = harnessAttachments

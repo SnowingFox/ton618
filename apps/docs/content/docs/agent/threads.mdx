@@ -33,6 +33,8 @@ Sending while the agent works never cancels the turn. The message is a **steer**
 
 A steer waits above the composer until the harness picks it up. Until then you can **Edit queued message**, **Send now** or **Remove queued message**.
 
+When the server crashes, or stops without knowing that the agent has ended, something of that run may still work in the folder. Messages that waited behind it then don't start by themselves. The thread says **Check what the last run did, then send**: **Send** starts them, and **Remove** takes yours away. Anyone who can write in the thread can send them, agents can't. A message you send now starts at once, and its agent is told to look at what still runs.
+
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
 
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
