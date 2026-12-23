@@ -108,6 +108,7 @@ export function PanelHome(props: PanelHomeProps) {
   });
   const actions = new Map<keyof typeof META, () => void>();
   for (const { id } of entries) actions.set(id, () => onOpen(id));
+  if (actions.has("outcomes")) actions.set("outcomes", () => props.onOutcome());
   if (props.browserAvailable) actions.set("browser", () => onOpen("browser"));
   if (onNewThread) actions.set("thread", () => onNewThread());
   actions.set("overview", () => onOpen("overview"));
@@ -140,7 +141,11 @@ export function PanelHome(props: PanelHomeProps) {
         className={cn("flex items-center rounded-md px-2 transition-colors duration-100 hover:bg-secondary hover:text-foreground",
           quick ? "h-7 gap-1 whitespace-nowrap text-caption font-medium text-muted-foreground-1" : "h-8 w-full gap-2 text-label text-foreground")}
       >
-        <Icon aria-hidden className={cn("size-4 shrink-0", !quick && "text-muted-foreground-2")} />
+        {quick ? (
+          <span className="grid size-4 shrink-0 place-items-center"><Icon aria-hidden className="size-3.5" /></span>
+        ) : (
+          <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground-2" />
+        )}
         {label}
       </Pressable>
     );

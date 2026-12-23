@@ -13,7 +13,7 @@ export function PanelPendingSkeleton({ captain = false }: { captain?: boolean })
     >
       <Skeleton className="h-10 shrink-0 rounded-lg" />
       <Skeleton className="my-2 h-7 w-2/3 shrink-0 rounded-md" />
-      {(captain ? [1, 1, 8] : [5]).map((rows, section) => (
+      {(captain ? [1, 8] : [5]).map((rows, section) => (
         <div key={section} className="flex flex-col gap-0.5">
           <div className={cn(OVERVIEW_BAR, SECTION_BAR)}>
             <Skeleton className="h-3 w-20 rounded-[3px]" />

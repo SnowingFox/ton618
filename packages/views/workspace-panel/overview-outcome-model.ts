@@ -1,5 +1,5 @@
 import type { Outcome, OutcomeReading } from "@ton618/core";
-import { formatMetricNumber, formatMetricValue, formatUsd, isCountUnit } from "../outcomes/outcome-model";
+import { formatMetricNumber, formatMetricValue, isCountUnit } from "../outcomes/outcome-model";
 
 export function planProgress(tasks: readonly Outcome["tasks"][number][]): { done: number; total: number; needsYou: number } | null {
   if (tasks.length === 0) return null;
@@ -46,12 +46,4 @@ export function overviewMetric({ current, target, unit }: Pick<Outcome, "current
   if (target == null || !Number.isFinite(target)) return format(current);
   const money = suffix === "$" || suffix?.toLowerCase() === "usd";
   return `${money ? format(current) : formatMetricNumber(current)} of ${format(target)}`;
-}
-
-export function approvedBudget({ approved, totalUsd, spentUsd, recurringPeriod, recurringUsd }: Outcome["budget"]) {
-  if (!approved || !Number.isFinite(totalUsd) || totalUsd <= 0 || !Number.isFinite(spentUsd) || spentUsd < 0) return null;
-  const refill = recurringUsd && recurringUsd > 0 && recurringPeriod
-    ? `${formatUsd(recurringUsd, { cents: !Number.isInteger(recurringUsd) })} ${recurringPeriod}` : "No refill";
-  const spend = `${formatUsd(spentUsd, { cents: true })} of ${formatUsd(totalUsd, { cents: !Number.isInteger(totalUsd) })}`;
-  return { spend, refill, fraction: Math.min(spentUsd / totalUsd, 1) };
 }

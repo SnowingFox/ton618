@@ -78,16 +78,19 @@ function renderWithOutcomes(outcomes: Outcome[], node: React.ReactElement): stri
 }
 
 describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", () => {
-  test("keeps empty sections at header height without any closed rows", () => {
+  test("keeps the empty Outcomes header enabled without a disclosure or closed rows", () => {
     const html = renderWithOutcomes(
       [makeOutcome({ id: "oc-1", code: "OC-1", status: "completed" })],
       <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
     );
-    expect(html.match(/aria-expanded="false"/g)).toHaveLength(2);
+    expect(html).toContain(">Outcomes<");
+    expect(html).toContain(">0<");
+    expect(html).not.toContain("aria-expanded");
+    expect(html).not.toContain('disabled="');
     expect(html).not.toContain("data-outcome=");
   });
 
-  test("renders the title, measurement, status and approved limit separately", () => {
+  test("renders the title, measurement and status without a budget section", () => {
     const html = renderWithOutcomes(
       [makeOutcome({ id: "oc-1", code: "OC-1", metric: "PR required-CI p90" })],
       <OutcomesSummaryRow captainId="cap-1" onOpen={() => undefined} />,
@@ -97,8 +100,8 @@ describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", ()
     expect(html).toContain('data-outcome="OC-1"');
     expect(html).toContain("Keep required CI under 5 minutes");
     expect(html).toContain("6.4 of 5 min");
-    expect(html).toContain("$12.00 of $40");
-    expect(html).toContain("width:30%");
+    expect(html).not.toContain("$12.00 of $40");
+    expect(html).not.toContain("Limits");
     expect(html).not.toContain("outcome-trend");
   });
 
@@ -158,7 +161,7 @@ describe("Overview OutcomesSummaryRow with multiple open outcomes (TON-336)", ()
     expect(html).toContain('data-outcome="OC-2"');
     expect(html).toContain("6.4 of 5 min");
     expect(html).toContain("19 of 5 issues");
-    expect(html).toContain("width:100%");
+    expect(html).not.toContain("budget-spent");
     expect(html).toContain("1/2 plan");
     expect(html).toContain("Paused · budget");
     expect(html).not.toContain('data-outcome="OC-3"');

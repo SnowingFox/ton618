@@ -116,7 +116,7 @@ async function run(options, body) {
 }
 
 describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
-  test("Overview and + show the same launcher, with a real trend, limits and keyboard search", () => run({
+  test("Overview and + show the same launcher, with a real trend and keyboard search", () => run({
     path: "/captains/cap",
     goals: [{ ...outcome.outcome, status: "paused", direction: "lower",
       budget: { approved: true, totalUsd: 100, spentUsd: 25 },
@@ -130,22 +130,24 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     await goal.waitFor();
     expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
     expect(await tabs()).toEqual(["overview"]);
-    expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "Limits", "More"]);
+    expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "More"]);
     expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
-    expect(await home.locator('[data-slot="budget-spent"]').getAttribute("style")).toContain("25%");
+    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
+    expect(await home.locator('[data-page="files"]').evaluate((el) => [el.offsetHeight, el.querySelector("svg").clientWidth])).toEqual([28, 14]);
+    expect(await home.locator('[data-page="threads"] svg').evaluate((el) => el.clientWidth)).toBe(16);
     const trend = home.locator('[data-slot="outcome-trend"]');
     expect(await trend.evaluate((svg) => [svg.clientWidth, svg.clientHeight, svg.querySelector("polyline").points.length])).toEqual([64, 20, 3]);
-    await home.getByRole("button", { name: "Limits" }).click();
+    await home.getByRole("button", { name: "More" }).click();
     await page.keyboard.press("/");
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
     await search.fill("#42");
     await search.press("Enter");
     expect(await page.evaluate(() => window.externalUrl)).toBe("https://example.org/pull/42");
-    expect(await home.getByRole("button", { name: "Limits" }).getAttribute("aria-expanded")).toBe("false");
+    expect(await home.getByRole("button", { name: "More" }).getAttribute("aria-expanded")).toBe("false");
     await page.locator('[data-slot="workspace-panel-add"]').click();
     await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
-    expect(await home.getByText("Budget").isVisible()).toBe(true);
+    expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
     await goal.click();
     await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
     await page.locator('[data-tab="new"] [role=tab]').click();
@@ -159,6 +161,40 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     await search.press("Enter");
     await pane.getByText("Question to Fix uploads").waitFor();
     expect(await tabs()).toContain("side:th-b");
+  }), TIMEOUT);
+
+  test("Outcomes title, count and arrow leave the previously viewed goal and open the list", () => run({
+    path: "/captains/cap", goals: [outcome.outcome],
+  }, async ({ page }) => {
+    const home = page.locator('[data-slot="panel-home"]');
+    const header = home.getByRole("button", { name: "Outcomes 1", exact: true });
+    const goal = home.getByRole("button", { name: /Faster checkout/ });
+    const detail = page.locator('[data-slot="outcome-detail"][data-outcome="OUT-1"]');
+    const list = page.locator('[data-slot="outcomes-tab"] [data-slot="outcome-card"]');
+    expect(await header.getAttribute("aria-expanded")).toBeNull();
+    expect(await header.locator("svg").count()).toBe(1);
+    for (const part of ["title", "count", "arrow"]) {
+      await goal.press("Enter");
+      await detail.waitFor();
+      expect(await detail.getByRole("heading", { name: "Budget", exact: true }).isVisible()).toBe(true);
+      await page.locator('[data-tab="overview"] [role="tab"]').click();
+      if (part === "arrow") await header.locator("svg").click();
+      else await header.getByText(part === "title" ? "Outcomes" : "1", { exact: true }).click();
+      await list.waitFor();
+      expect(await detail.count()).toBe(0);
+      await page.locator('[data-tab="overview"] [role="tab"]').click();
+    }
+    await goal.click();
+    await detail.waitFor();
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await header.press("Space");
+    await list.waitFor();
+  }), TIMEOUT);
+
+  test("an empty Outcomes heading opens the empty list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
+    const header = page.getByRole("button", { name: "Outcomes 0", exact: true });
+    await header.press("Enter");
+    await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
   }), TIMEOUT);
 
   test("read-only workstreams omit editing shortcuts and personal captain views", () => run({

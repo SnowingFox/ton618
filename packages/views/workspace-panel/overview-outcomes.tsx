@@ -1,10 +1,10 @@
 import * as React from "react";
-import { Gauge, Target } from "lucide-react";
+import { ArrowUpRight, Target } from "lucide-react";
 import type { Outcome } from "@ton618/core";
-import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger } from "@ton618/ui";
+import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { formatMetricValue, outcomeNeedsYou, outcomeStatusMeta } from "../outcomes/outcome-model";
-import { approvedBudget, overviewMetric, overviewTrend, planProgress } from "./overview-outcome-model";
-import { OverviewOpenAction, OverviewSection } from "./overview-section";
+import { overviewMetric, overviewTrend, planProgress } from "./overview-outcome-model";
+import { OVERVIEW_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 const ROW = "flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-secondary/60 focus-visible:ring-inset";
 const ICON = "mb-[18px] size-4 shrink-0 text-muted-foreground-2";
@@ -94,43 +94,24 @@ export function OutcomesOverviewList({ outcomes, isLoading = false, onOpen }: {
   isLoading?: boolean;
   onOpen: (ref?: string) => void;
 }) {
-  const budgets = outcomes.flatMap((outcome) => {
-    const budget = approvedBudget(outcome.budget);
-    return budget ? [{ outcome, budget }] : [];
-  });
   return (
-    <>
-      <OverviewSection
-        data-slot="outcomes-overview"
-        label="Outcomes"
-        count={isLoading ? null : outcomes.length}
-        actions={<OverviewOpenAction label="Open all outcomes" onOpen={() => onOpen()} />}
+    <section data-slot="outcomes-overview" className="flex min-w-0 flex-col gap-0.5">
+      <Pressable
+        type="button"
+        data-slot="panel-section-header"
+        title="Open all outcomes"
+        onClick={() => onOpen()}
+        className={cn(OVERVIEW_BAR, "w-full text-left text-caption font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
       >
-        {isLoading ? <LoadingRow /> : outcomes.map((outcome) => (
-          <GoalRow key={outcome.id} outcome={outcome} onOpen={() => onOpen(outcome.code || outcome.id)} />
-        ))}
-      </OverviewSection>
-      <OverviewSection
-        data-slot="overview-limits"
-        label="Limits"
-        empty={!isLoading && budgets.length === 0}
-        actions={<OverviewOpenAction label="Open outcome budgets" onOpen={() => onOpen()} />}
-      >
-        {isLoading ? <LoadingRow /> : budgets.map(({ outcome, budget }) => (
-          <Pressable key={outcome.id} type="button" className={ROW} onClick={() => onOpen(outcome.code || outcome.id)}>
-            <Gauge aria-hidden className={ICON} />
-            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="truncate text-label">Budget{outcomes.length > 1 && ` · ${outcome.title || outcome.metric}`}</span>
-              <span className={META}>
-                <span className="text-muted-foreground-1">{budget.spend}</span> · {budget.refill}
-              </span>
-            </span>
-            <span aria-hidden className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-secondary">
-              <span data-slot="budget-spent" className="block h-full rounded-full bg-muted-foreground-1" style={{ width: `${100 * budget.fraction}%` }} />
-            </span>
-          </Pressable>
-        ))}
-      </OverviewSection>
-    </>
+        <span>Outcomes</span>
+        {isLoading ? <Skeleton className="h-3 w-4" /> : (
+          <span className="font-normal text-muted-foreground-2 tabular-nums">{outcomes.length}</span>
+        )}
+        <ArrowUpRight aria-hidden className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
+      </Pressable>
+      {isLoading ? <LoadingRow /> : outcomes.map((outcome) => (
+        <GoalRow key={outcome.id} outcome={outcome} onOpen={() => onOpen(outcome.code || outcome.id)} />
+      ))}
+    </section>
   );
 }
