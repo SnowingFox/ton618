@@ -633,9 +633,12 @@ release() {
   # The built-in sample ad (README, Ads): off unless this host says ADS_SAMPLE=1.
   local ads_sample=""
   if grep -qx 'ADS_SAMPLE=1' "$ETC/site.env" 2>/dev/null; then ads_sample=1; fi
+  # Real ads: only the switch goes into the build. The key is read by the running site alone.
+  local ads_live=""
+  if grep -qx 'GRAVITY_ADS_LIVE=1' "$ETC/site.env" 2>/dev/null; then ads_live=1; fi
   log "building site"
   (cd "$dir/apps/site" && DOCS_URL=https://docs-ton618.ai-skills.sh \
-    NEXT_PUBLIC_ADS_SAMPLE="$ads_sample" NODE_OPTIONS=--max-old-space-size=2560 bun run build)
+    NEXT_PUBLIC_ADS_SAMPLE="$ads_sample" NEXT_PUBLIC_ADS_LIVE="$ads_live" NODE_OPTIONS=--max-old-space-size=2560 bun run build)
   chown -R ton618:ton618 "$dir/apps/site/.next" "$dir/apps/docs/.next"
   # The `ton` CLI the server syncs into cloud sandboxes at turn start (TON-347): one
   # self-contained file, copied to share/ton618/cli-<sha12>.js (immutable, outside the release

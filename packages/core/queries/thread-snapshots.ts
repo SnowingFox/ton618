@@ -7,7 +7,7 @@ import {
   threadSnapshotScope,
   type ThreadSnapshotWriter,
 } from "../stores/thread-snapshot";
-import { useThreadStreamStore } from "../stores/thread-stream-store";
+import { threadReadGuard, useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./keys";
 
@@ -111,11 +111,12 @@ export async function hydrateThreadFromSnapshot(threadId: string): Promise<boole
   const b = binding;
   if (!b || !threadId) return false;
   if (useThreadStreamStore.getState().threads[threadId]) return false;
+  const stillTheirs = threadReadGuard(threadId);
   const scope = await waitForScope(b, SCOPE_WAIT_MS);
   if (!scope || binding !== b) return false;
   if (useThreadStreamStore.getState().threads[threadId]) return false;
   const record = await b.cache.get(scope, threadId);
-  if (!record || binding !== b) return false;
+  if (!record || binding !== b || !stillTheirs()) return false;
   // State landed while reading the disk (network detail, prefetch, WS): it wins.
   if (useThreadStreamStore.getState().threads[threadId]) return false;
   if (b.queryClient.getQueryData(queryKeys.threads.detail(threadId))) return false;

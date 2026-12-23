@@ -12,6 +12,7 @@ import {
   type TurnReplyRef,
 } from "../protocol/targets";
 import { createDraftStorage } from "./draft-saving";
+import { isThreadLost } from "./thread-stream-store";
 import {
   NO_PASTED,
   joinMessages,
@@ -202,6 +203,8 @@ export const useComposerStore = create<ComposerStore>()(
             delete next[key];
             return { replyToByThread: next };
           }
+          // A send or rewind that comes back late: the quote is not theirs to see any more.
+          if (isThreadLost(key)) return state;
           return {
             replyToByThread: {
               ...state.replyToByThread,

@@ -53,6 +53,7 @@ const COLUMNS: { heading: string; links: FooterLink[] }[] = [
       { label: "Changelog", href: CHANGELOG_URL },
       { label: "Report an issue", href: ISSUES_URL },
       { label: "MIT License", href: LICENSE_URL },
+      { label: "Privacy", href: "/privacy" },
     ],
   },
 ]

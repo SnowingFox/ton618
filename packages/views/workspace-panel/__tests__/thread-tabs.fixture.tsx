@@ -2,6 +2,7 @@
  * The real thread routes in a real browser (TON-219), with a link to the page outside of it like the
  * sidebar's. HTTP and the sockets are mocked by the test.
  */
+import { createIndexedDbSnapshotCache } from "../../../core/platform/snapshot-cache";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
@@ -17,6 +18,7 @@ import { Ton618Routes } from "../../routes";
 const queryClient = createDefaultQueryClient();
 queryClient.setDefaultOptions({ queries: { retry: false } });
 const platform = {
+  snapshotCache: createIndexedDbSnapshotCache(),
   isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: location.origin.replace("http", "ws"), openExternal: () => undefined,
 };
 

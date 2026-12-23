@@ -9,8 +9,8 @@ import {
   useThreadStream,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
-import { AnswerAdSample } from "../ads/answer-ad-card";
-import { useAnswerAdSample } from "../ads/use-answer-ad-sample";
+import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
+import { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
 import { ThreadEntityResolverProvider } from "../entities";
@@ -123,7 +123,7 @@ function ThreadPageContent({
   const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
 
-  const showAdSample = useAnswerAdSample(detail, d.transcriptStream, d.activeTurnId !== null);
+  const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
     threadId,
@@ -367,9 +367,9 @@ function ThreadPageContent({
                           setupView={d.setupView}
                           setupThread={d.thread}
                           afterLastTurn={
-                            showAdSample || d.onCloud || d.idleSandbox ? (
+                            answerAd || d.onCloud || d.idleSandbox ? (
                               <>
-                                {showAdSample && <AnswerAdSample />}
+                                {answerAd && (answerAd === "sample" ? <AnswerAdSample /> : <AnswerAdCard ad={answerAd} />)}
                                 {(d.onCloud || d.idleSandbox) && (
                                   <SandboxIdleLine
                                     sandbox={d.idleSandbox}

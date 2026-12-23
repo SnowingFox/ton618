@@ -100,7 +100,8 @@ export function useFocusTurn(
         continue;
       }
       const oldest = stream?.oldestTurnIndex ?? stream?.turnsById[stream?.turnOrder[0] ?? ""]?.turnIndex;
-      if (!stream?.hasMoreTurns || (detail.turnIndex !== undefined && oldest !== undefined && oldest !== null && detail.turnIndex >= oldest)) {
+      // A copy from the browser's cache can't load older turns; the server's answer replaces it (TON-396).
+      if (!stream?.hasMoreTurns || stream.hydratedFromSnapshot || (detail.turnIndex !== undefined && oldest !== undefined && oldest !== null && detail.turnIndex >= oldest)) {
         if (loadedRef.current) break;
         await new Promise<void>((go) => onLoaded.current.push(go));
         await settle();
