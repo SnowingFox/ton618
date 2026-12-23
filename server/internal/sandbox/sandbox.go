@@ -472,7 +472,6 @@ type DesktopStatus struct {
 // a desktop stack directly rather than invoking DesktopCommand via Exec.
 type DesktopStarter interface {
 	StartDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
-	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
 }
 
 // DesktopResizer is an optional interface for drivers that handle remote desktop resize directly.

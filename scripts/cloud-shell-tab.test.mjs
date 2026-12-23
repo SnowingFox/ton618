@@ -23,12 +23,12 @@ afterAll(async () => {
 });
 
 /** answers: what each connection gets, one after the other. wake: what the wake request gets. */
-async function open({ answers, wake, width = 720, reader = false }) {
+async function open({ answers, wake, width = 720, reader = false, query }) {
   const context = await browser.newContext({ viewport: { width, height: 520 } });
   const page = await context.newPage();
   page.setDefaultTimeout(4000);
   page.on("close", () => void context.close().catch(() => undefined));
-  const seen = { sockets: 0, wakes: [] };
+  const seen = { sockets: 0, wakes: [], posts: [] };
   await context.routeWebSocket(/.*/, (ws) => {
     for (const frame of answers[seen.sockets++] ?? []) ws.send(frame instanceof Buffer ? frame : JSON.stringify(frame));
   });
@@ -37,6 +37,7 @@ async function open({ answers, wake, width = 720, reader = false }) {
     if (pathname === "/") return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>` });
     if (pathname === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
     if (pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (route.request().method() === "POST") seen.posts.push(pathname);
     if (pathname.endsWith("/sandbox/wake")) {
       seen.wakes.push(route.request().postDataJSON());
       return route.fulfill(wake);
@@ -44,7 +45,7 @@ async function open({ answers, wake, width = 720, reader = false }) {
     if (pathname.endsWith("/sandbox")) return route.fulfill({ json: { id: "sbx_1", state: "paused" } });
     return route.fulfill({ json: {} });
   });
-  await page.goto(`https://fixture.invalid/${reader ? "?reader" : ""}`);
+  await page.goto(`https://fixture.invalid/${query ?? (reader ? "?reader" : "")}`);
   return { page, seen };
 }
 
@@ -69,11 +70,11 @@ describe.skipIf(!hasChromium())("the terminal of a Cloud sandbox (TON-431)", () 
     try {
       await page.getByText("The sandbox is asleep.").waitFor();
       await page.waitForTimeout(300);
-      expect(seen).toEqual({ sockets: 1, wakes: [] });
+      expect({ sockets: seen.sockets, wakes: seen.wakes }).toEqual({ sockets: 1, wakes: [] });
       await shots(page, "asleep");
       await page.getByRole("button", { name: "Wake" }).click();
       await page.locator('[data-slot="shell-tab"][data-phase="connected"]').waitFor();
-      expect(seen).toEqual({ sockets: 2, wakes: [{ source: "manual" }] });
+      expect({ sockets: seen.sockets, wakes: seen.wakes }).toEqual({ sockets: 2, wakes: [{ source: "manual" }] });
       await page.getByText("The earlier shell has ended.").waitFor();
       await shots(page, "new-shell");
     } finally {
@@ -92,6 +93,29 @@ describe.skipIf(!hasChromium())("the terminal of a Cloud sandbox (TON-431)", () 
     }
   });
 
+  test("somebody who lost the right to edit reads why, and the open Desktop tab asks the server for nothing (TON-458)", async () => {
+    const refusal = "Only people who can edit this thread can use its terminal.";
+    const shell = await open({ answers: [[{ type: "error", code: "read_only", message: refusal }]] });
+    try {
+      await shell.page.getByText(refusal).waitFor();
+      expect(await shell.page.locator('[data-slot="shell-overlay"] button').count()).toBe(0);
+      expect(await shell.page.locator('[data-slot="shell-tab"]').innerText()).not.toContain("read_only");
+      await shots(shell.page, "read_only");
+    } finally {
+      await shell.page.close();
+    }
+    const desktop = await open({ answers: [], query: "?desktop-reader" });
+    try {
+      await desktop.page.getByText("Only people who can edit this thread can use its desktop.").waitFor();
+      await desktop.page.waitForTimeout(300);
+      expect({ sockets: desktop.seen.sockets, posts: desktop.seen.posts }).toEqual({ sockets: 0, posts: [] });
+      expect(await desktop.page.locator('[data-slot="desktop-error"] button').count()).toBe(0);
+      await shots(desktop.page, "desktop-reader");
+    } finally {
+      await desktop.page.close();
+    }
+  }, 15_000);
+
   for (const [code, message] of [["no_terminal", none], ["old_agent", "This sandbox was started before the terminal existed. It is there after the sandbox starts again."]]) {
     test(`${code} is one sentence, with nothing to press`, async () => {
       const { page, seen } = await open({ answers: [[{ type: "error", code, message }]] });
@@ -99,7 +123,7 @@ describe.skipIf(!hasChromium())("the terminal of a Cloud sandbox (TON-431)", () 
         await page.getByText(message).waitFor();
         expect(await page.locator('[data-slot="shell-overlay"] button').count()).toBe(0);
         expect(await page.locator('[data-slot="shell-tab"]').innerText()).not.toContain(code);
-        expect(seen).toEqual({ sockets: 1, wakes: [] });
+        expect({ sockets: seen.sockets, wakes: seen.wakes }).toEqual({ sockets: 1, wakes: [] });
         await shots(page, code);
       } finally {
         await page.close();

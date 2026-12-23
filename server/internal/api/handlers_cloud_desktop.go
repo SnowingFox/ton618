@@ -35,18 +35,27 @@ var (
 
 // Remote desktop for cloud sandboxes (TON-225):
 //   - POST /api/cloud/sandboxes/{id}/desktop/start: starts the on-demand XFCE + VNC + websockify
-//     stack inside the sandbox via envd (idempotent; resumes paused sandboxes for editors;
-//     read-only viewers only connect if the desktop is already running).
+//     stack inside the sandbox via envd (idempotent; resumes a paused sandbox).
 //   - GET /ws/cloud/sandboxes/{id}/desktop: authenticated WebSocket proxy from the browser's
 //     noVNC client to the sandbox's websockify port via E2B port routing (<port>-<id>.<domain>
 //     or E2B_SANDBOX_URL with E2b-Sandbox-Id + E2b-Sandbox-Port + e2b-traffic-access-token).
-//     Provider tokens never leave the server; read-only viewers are enforced server-side via
-//     rfbViewOnlyFilter.
+//     Provider tokens never leave the server.
+//
+// Starting, resizing and watching it need the right to write in the thread (TON-458): a screen can show
+// passwords. So the server lets nobody in who may only read.
+
+func (s *Server) authorizeCloudDesktop(w http.ResponseWriter, r *http.Request, sandboxID string) (db.CloudSandboxRow, cloudCaller, bool) {
+	row, caller, mayWrite, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	if ok && !mayWrite {
+		writeError(w, http.StatusForbidden, "read_only", "Only people who can edit this thread can use its desktop.")
+	}
+	return row, caller, ok && mayWrite
+}
 
 // POST /api/cloud/sandboxes/{id}/desktop/start
 func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request) {
 	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
-	row, _, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	row, _, ok := s.authorizeCloudDesktop(w, r, sandboxID)
 	if !ok {
 		return
 	}
@@ -61,25 +70,7 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 		}
 	}
 
-	var (
-		st  sandbox.DesktopStatus
-		err error
-	)
-	if canEdit {
-		st, err = s.cloud.EnsureDesktop(r.Context(), row.ID, in.Width, in.Height)
-	} else {
-		// Viewers cannot start processes or resume paused sandboxes; they may attach read-only
-		// when the desktop stack is already up on a running sandbox.
-		if row.State != protocol.CloudSandboxRunning {
-			writeError(w, http.StatusForbidden, "forbidden", "Only people who can edit this thread can start the desktop.")
-			return
-		}
-		st, err = s.cloud.CheckDesktopStatus(r.Context(), row.ID)
-		if errors.Is(err, sandbox.ErrDesktopNotRunning) {
-			writeError(w, http.StatusForbidden, "desktop_not_running", "Desktop isn't running yet. Ask someone who can edit this thread to start it.")
-			return
-		}
-	}
+	st, err := s.cloud.EnsureDesktop(r.Context(), row.ID, in.Width, in.Height)
 	if err != nil {
 		switch {
 		case errors.Is(err, sandbox.ErrDesktopUnsupported), errors.Is(err, sandbox.ErrPortsUnsupported):
@@ -95,26 +86,21 @@ func (s *Server) handleStartCloudDesktop(w http.ResponseWriter, r *http.Request)
 	}
 
 	writeJSON(w, http.StatusOK, protocol.CloudDesktopSession{
-		Ready:    st.Running,
-		Port:     st.WSPort,
-		WSPath:   st.WSPath,
-		Display:  st.Display,
-		Width:    st.Width,
-		Height:   st.Height,
-		ViewOnly: !canEdit,
+		Ready:   st.Running,
+		Port:    st.WSPort,
+		WSPath:  st.WSPath,
+		Display: st.Display,
+		Width:   st.Width,
+		Height:  st.Height,
 	})
 }
 
 // POST /api/cloud/sandboxes/{id}/desktop/resize: resizes the running remote desktop to follow
-// the user's pane dimensions (editors only; debounced on the client).
+// the user's pane dimensions (debounced on the client).
 func (s *Server) handleResizeCloudDesktop(w http.ResponseWriter, r *http.Request) {
 	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
-	row, _, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	row, _, ok := s.authorizeCloudDesktop(w, r, sandboxID)
 	if !ok {
-		return
-	}
-	if !canEdit {
-		writeError(w, http.StatusForbidden, "forbidden", "Only people who can edit this thread can resize the desktop.")
 		return
 	}
 	var in struct {
@@ -146,20 +132,19 @@ func (s *Server) handleResizeCloudDesktop(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, protocol.CloudDesktopSession{
-		Ready:    st.Running,
-		Port:     st.WSPort,
-		WSPath:   st.WSPath,
-		Display:  st.Display,
-		Width:    st.Width,
-		Height:   st.Height,
-		ViewOnly: false,
+		Ready:   st.Running,
+		Port:    st.WSPort,
+		WSPath:  st.WSPath,
+		Display: st.Display,
+		Width:   st.Width,
+		Height:  st.Height,
 	})
 }
 
 // GET /ws/cloud/sandboxes/{id}/desktop (mounted under s.wsAuthMiddleware)
 func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	sandboxID := strings.TrimSpace(chi.URLParam(r, "id"))
-	row, caller, canEdit, ok := s.authorizeCloudSandboxWS(w, r, sandboxID)
+	row, caller, ok := s.authorizeCloudDesktop(w, r, sandboxID)
 	if !ok {
 		return
 	}
@@ -254,7 +239,6 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		Type:      protocol.CloudEventDesktopOpened,
 		ActorKind: protocol.CloudActorUser,
 		ActorID:   caller.userID,
-		Data:      map[string]any{"view_only": !canEdit},
 	})
 	defer func() {
 		_ = s.cloud.AppendEvent(context.Background(), db.CloudEventRow{
@@ -283,7 +267,7 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	// Register socket for immediate close on API key revoke, sign-out, role change, member removal,
 	// or thread sharing/editor downgrade.
 	recheckAccess := func(rctx context.Context) error {
-		return s.recheckCloudSandboxAccess(rctx, r, row.ID, canEdit)
+		return s.recheckCloudSandboxAccess(rctx, r, row.ID)
 	}
 	untrack := s.cloudWS.register(caller.workspaceID, caller.userID, realtime.CredentialFromContext(r.Context()), row.ThreadID, recheckAccess, func() {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
@@ -292,14 +276,11 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	defer untrack()
 
 	// Periodic credential + thread permission revalidation (closes with 4403 if revoked or downgraded).
-	s.startCloudWSRevalidatorFor(ctx, r, row.ID, canEdit, cancel, func() {
+	s.startCloudWSRevalidatorFor(ctx, r, row.ID, cancel, func() {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
 	})
-	// Refresh sandbox idle clock only for editors — read-only viewers never extend billable idle time.
-	if canEdit {
-		_ = s.cloud.TouchInteractive(ctx, row.ID)
-		s.startCloudWSKeepalive(ctx, row.ID)
-	}
+	_ = s.cloud.TouchInteractive(ctx, row.ID)
+	s.startCloudWSKeepalive(ctx, row.ID)
 
 	// Close both ends as soon as ctx is cancelled.
 	go func() {
@@ -363,15 +344,11 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Pump browser -> upstream VNC (streaming for editors; strict server-side view-only filter for !canEdit).
+	// Pump browser -> upstream VNC .
 	clientDone := make(chan struct{})
 	go func() {
 		defer close(clientDone)
 		buf := make([]byte, desktopCopyBufBytes)
-		var filter *rfbViewOnlyFilter
-		if !canEdit {
-			filter = &rfbViewOnlyFilter{}
-		}
 		for {
 			msgType, r, rerr := clientConn.NextReader()
 			if rerr != nil {
@@ -379,55 +356,19 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
-			if filter == nil {
-				_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-				w, werr := upConn.NextWriter(msgType)
-				if werr != nil {
-					errCh <- werr
-					return
-				}
-				if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
-					errCh <- cerr
-					return
-				}
-				if cerr := w.Close(); cerr != nil {
-					errCh <- cerr
-					return
-				}
-				continue
+			_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+			w, werr := upConn.NextWriter(msgType)
+			if werr != nil {
+				errCh <- werr
+				return
 			}
-			if msgType != websocket.BinaryMessage {
-				if _, derr := io.CopyBuffer(io.Discard, r, buf); derr != nil {
-					errCh <- derr
-					return
-				}
-				continue
+			if _, cerr := io.CopyBuffer(w, r, buf); cerr != nil {
+				errCh <- cerr
+				return
 			}
-			for {
-				n, readErr := r.Read(buf)
-				if n > 0 {
-					_ = clientConn.SetReadDeadline(time.Now().Add(readDeadline))
-					filtered, ferr := filter.Feed(buf[:n])
-					if ferr != nil {
-						closeClient(websocket.ClosePolicyViolation, "view-only session")
-						errCh <- ferr
-						return
-					}
-					if len(filtered) > 0 {
-						_ = upConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-						if werr := upConn.WriteMessage(websocket.BinaryMessage, filtered); werr != nil {
-							errCh <- werr
-							return
-						}
-					}
-				}
-				if readErr != nil {
-					if errors.Is(readErr, io.EOF) {
-						break
-					}
-					errCh <- readErr
-					return
-				}
+			if cerr := w.Close(); cerr != nil {
+				errCh <- cerr
+				return
 			}
 		}
 	}()
