@@ -10,6 +10,30 @@ import (
 // AssignBlockID names the block an event belongs to, so stored blocks and the events clients apply
 // always agree. Call it right before the event is appended.
 func (s *State) AssignBlockID(ev protocol.StreamEvent) protocol.StreamEvent {
+	ev = s.nameBlock(ev)
+	// These ids come from the agent program and say nothing outside its turn: `codex exec` calls its
+	// first item item_0 every time, and the rows of all threads share one table (TON-381).
+	switch ev.Type {
+	case "tool_call_started", "tool_call_delta", "tool_call_completed",
+		"approval_requested", "approval_resolved", "question_requested", "question_answered":
+		ev.BlockID = s.scopedBlockID(ev.BlockID, s.threadID+"-"+ev.TurnID+"-")
+	case "task_started", "task_updated", "task_completed":
+		// A task can be reported again by a later turn of its thread and keeps its one row.
+		ev.BlockID = s.scopedBlockID(ev.BlockID, s.threadID+"-")
+	}
+	return ev
+}
+
+// scopedBlockID puts scope into a block id. An id that has it, or names a block already, stays.
+func (s *State) scopedBlockID(id, scope string) string {
+	if id == "" || s.blocks[id] != nil || strings.Contains(id, scope) {
+		return id
+	}
+	kind, own, _ := strings.Cut(id, "-")
+	return kind + "-" + scope + own
+}
+
+func (s *State) nameBlock(ev protocol.StreamEvent) protocol.StreamEvent {
 	switch ev.Type {
 	case "text_delta":
 		if ev.BlockID == "" {

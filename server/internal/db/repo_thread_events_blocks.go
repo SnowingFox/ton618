@@ -370,44 +370,49 @@ func (d *DB) ListActiveTasksForWorkspace(ctx context.Context, workspaceID string
 	return out, rows.Err()
 }
 
-// routineCaptainTurns are the turns of captains in workspace $1 that hold only routine talk with crew: every
-// message in them is marked routine and has no file, the captain didn't mark the turn for its owner, and it
-// didn't fail or ask for a decision. The captain's chat leaves out what the captain wrote in them
+// routineCaptainTurn is true for a block tb of a captain's turn that holds only routine talk with crew: every
+// message in it is marked routine and has no file, the captain didn't mark the turn for its owner, and it didn't
+// fail or ask for a decision. A turn that ended without all its blocks stored may lack a mark, so it is none.
+// The captain's chat leaves out what the captain wrote in such a turn
 // (packages/views/thread/crew-update-visibility.ts, which looks closer: a turn with other messages can hide a
 // part of it, and a picture shows in any turn).
-const routineCaptainTurns = `
-	SELECT r.id FROM turns r JOIN threads c ON c.id = r.thread_id
-	WHERE c.workspace_id = $1 AND c.is_captain AND c.archived = FALSE
-		AND r.source->>'report' = 'routine' AND r.attachments IN ('[]', 'null') AND r.status NOT IN ('failed', 'cancelled')
+//
+// A plain value of one turn, not EXISTS: Postgres would answer that from a list of all such turns, and read the
+// tool outputs of the whole history to make it. The mark is a tiny block, and pg_column_size doesn't load a
+// large one.
+const routineCaptainTurn = `COALESCE((
+	SELECT r.source->>'report' = 'routine' AND r.attachments IN ('[]', 'null') AND r.status NOT IN ('failed', 'cancelled')
+		AND (r.status IN ('running', 'queued') OR r.blocks_through_seq = -1)
 		AND NOT EXISTS (SELECT 1 FROM thread_blocks b WHERE b.turn_id = r.id AND (b.kind IN ('plan', 'question', 'approval')
 			OR (b.kind = 'steer' AND (b.payload->'source'->>'report' IS DISTINCT FROM 'routine' OR b.payload ? 'attachments'))
-			OR (b.kind = 'tool_call' AND b.payload->>'toolName' = '` + protocol.ForOwnerToolName + `')))`
+			OR (b.kind = 'tool_call' AND pg_column_size(b.payload) < 2000 AND b.payload->>'toolName' = '` + protocol.ForOwnerToolName + `')))
+	FROM turns r WHERE r.id = tb.turn_id), FALSE)`
 
-// silentReplyPattern is a text the chat never shows: blank, or [no-reply] (chat-silent-turn-model.ts).
-const silentReplyPattern = "^\\s*(`?\\[\\s*no[-_\\s]?reply\\s*\\]`?)?\\s*$"
+// silentReplyPattern is a text the chat never shows: blank, or [no-reply] (chat-silent-turn-model.ts). The
+// blanks are those of JavaScript; which ones \s means in Postgres depends on the database's locale.
+const (
+	wideBlanks         = `\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff`
+	silentReplyPattern = `^[\s` + wideBlanks + "]*(`?\\[[\\s" + wideBlanks + `]*no[-_\s` + wideBlanks + `]?reply[\s` + wideBlanks + "]*\\]`?)?[\\s" + wideBlanks + `]*$`
+)
 
 // ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet. A
-// captain's leaves out its routine talk with crew and its silent replies (TON-398).
+// captain's leaves out its routine talk with crew and its silent replies (TON-398). Each thread is read from its
+// newest block and only as far as needed.
 func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (map[string]string, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT DISTINCT ON (tb.thread_id)
-			tb.thread_id,
-			COALESCE(
-				NULLIF(tb.payload->>'content', ''),
-				NULLIF(tb.payload->>'overview', ''),
-				NULLIF(tb.payload->>'message', ''),
-				''
-			) AS snippet
-		FROM thread_blocks tb
-		INNER JOIN threads t ON t.id = tb.thread_id
-		WHERE t.workspace_id = $1
-			AND t.archived = FALSE
-			AND tb.kind IN ('text', 'plan', 'error')
-			AND NOT (t.is_captain AND tb.kind = 'text' AND (tb.payload->>'content' ~* $2 OR tb.turn_id IN (`+routineCaptainTurns+`)))
-		ORDER BY tb.thread_id, tb.seq DESC, tb.updated_at DESC
+		SELECT t.id, COALESCE(NULLIF(tb.payload->>'content', ''), NULLIF(tb.payload->>'overview', ''), NULLIF(tb.payload->>'message', ''), '')
+		FROM threads t
+		CROSS JOIN LATERAL (
+			SELECT tb.payload FROM thread_blocks tb
+			WHERE tb.thread_id = t.id AND tb.kind IN ('text', 'plan', 'error')
+				AND NOT (t.is_captain AND tb.kind = 'text' AND (tb.payload->>'content' ~* $2 OR `+routineCaptainTurn+`))
+			ORDER BY tb.seq DESC, tb.updated_at DESC
+			LIMIT 1
+		) tb
+		WHERE t.workspace_id = $1 AND t.archived = FALSE
 	`, workspaceID, silentReplyPattern)
 	if err != nil {
 		return nil, fmt.Errorf("list latest thread previews: %w", err)
