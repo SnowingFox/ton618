@@ -15,6 +15,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/githost"
+	"github.com/SnowingFox/ton618/server/internal/githttp"
 	"github.com/SnowingFox/ton618/server/internal/netguard"
 )
 
@@ -283,39 +284,32 @@ func (s *Server) doSmartHTTPInfoRefs(
 }
 
 // askRepository asks a host for a repository the way git does (Smart HTTP info/refs), with an HTTPS
-// login or without one ("" = as anybody). A *githost.APIError is the host's answer when it refuses.
+// login or without one ("" = as anybody). A *githost.APIError is the host's answer when it refuses; any
+// other error means it didn't answer.
 func (s *Server) askRepository(ctx context.Context, ref githost.RepoRef, username, secret string) error {
 	reg := s.gitHostRegistry()
 	if !reg.Policy().AllowsProbePort(ref.Host) {
 		return fmt.Errorf("%w: non-standard port refused", githost.ErrBlockedHost)
 	}
-	httpResp, err := s.doSmartHTTPInfoRefs(ctx, reg, ref, username, secret)
+	url, client := reg.ProbeTargetURL(ref, gitURLProbeTimeout)
+	a, err := githttp.Ask(ctx, client, url, username, secret)
 	if err != nil {
 		return err
 	}
-	defer httpResp.Body.Close()
-
-	switch httpResp.StatusCode {
+	refused := &githost.APIError{Host: ref.Host, StatusCode: a.Status, Message: "unexpected response"}
+	switch a.Status {
 	case http.StatusOK:
-		body, readErr := io.ReadAll(io.LimitReader(httpResp.Body, gitURLProbeMaxBodyBytes+1))
-		if readErr != nil {
-			return &githost.APIError{Host: ref.Host, StatusCode: http.StatusBadGateway, Message: "interrupted while reading git advertisement"}
+		if a.Git {
+			return nil
 		}
-		truncated := len(body) > gitURLProbeMaxBodyBytes
-		if truncated {
-			body = body[:gitURLProbeMaxBodyBytes]
-		}
-		if okGit, _ := parseGitSmartHTTPProbe(httpResp.Header.Get("Content-Type"), body, truncated); !okGit {
-			return &githost.APIError{Host: ref.Host, StatusCode: http.StatusUnauthorized, Message: "credentials rejected"}
-		}
-		return nil
+		// A sign-in page.
+		refused.StatusCode, refused.Message = http.StatusUnauthorized, "credentials rejected"
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return &githost.APIError{Host: ref.Host, StatusCode: httpResp.StatusCode, Message: "credentials rejected"}
+		refused.Message = "credentials rejected"
 	case http.StatusNotFound:
-		return &githost.APIError{Host: ref.Host, StatusCode: http.StatusNotFound, Message: "repository not found or inaccessible"}
-	default:
-		return &githost.APIError{Host: ref.Host, StatusCode: httpResp.StatusCode, Message: "unexpected response"}
+		refused.Message = "repository not found or inaccessible"
 	}
+	return refused
 }
 
 func (s *Server) lookupProbeCredential(
