@@ -186,6 +186,7 @@ export function CreateStep({
   target,
   pending,
   access,
+  scope,
   canCreate = true,
   onNameChange,
   onChangeLocation,
@@ -198,6 +199,8 @@ export function CreateStep({
   pending: boolean;
   /** Who will see the project and where it runs (a folder on a machine). */
   access?: React.ReactNode;
+  /** Personal or Workspace. */
+  scope?: React.ReactNode;
   /** False until `access` is known, or when the folder can't be added. */
   canCreate?: boolean;
   onNameChange: (name: string) => void;
@@ -362,6 +365,7 @@ export function CreateStep({
         {access}
       </div>
       <PaletteFooter
+        start={scope}
         hints={[{ keys: "Esc", label: "Back" }]}
         action={
           <>

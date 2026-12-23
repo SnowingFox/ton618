@@ -160,11 +160,14 @@ export function PaletteFooter({
   hints,
   action,
   bare,
+  start,
 }: {
   hints: readonly { keys: string; label: string }[];
   action?: React.ReactNode;
   /** Only the hints and action, for a footer that holds more (Add a device's scope). */
   bare?: boolean;
+  /** At the left end: who the project is for. */
+  start?: React.ReactNode;
 }): React.JSX.Element {
   if (bare) {
     return (
@@ -179,7 +182,9 @@ export function PaletteFooter({
     );
   }
   return (
-    <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className={cn("flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]", start && "max-sm:flex-wrap")}>
+      {/* Takes the room that is left, so the action's label isn't cut for it. */}
+      {start && <span className="flex min-w-min flex-[1_1_min-content] max-sm:basis-full">{start}</span>}
       <span className="flex items-center gap-4 max-sm:hidden">
         {hints.map((h) => (
           <Hint key={h.label} {...h} />
@@ -213,7 +218,7 @@ export function PrimaryButton({
       title={title}
       // Flat (owner follow-up 2): no filled black button; the action reads like the key hints,
       // in foreground text, with a hairline that shows on hover and keyboard focus.
-      className="inline-flex h-7 max-w-[60%] cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-transparent px-2 text-caption font-medium text-foreground transition-colors outline-none hover:border-border-2 hover:bg-row-hover focus-visible:border-border-2 focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-40 max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:justify-center max-sm:border-border-2"
+      className="inline-flex h-7 max-w-[60%] min-w-0 cursor-pointer items-center gap-1.5 rounded-md border-[0.5px] border-transparent px-2 text-caption font-medium text-foreground transition-colors outline-none hover:border-border-2 hover:bg-row-hover focus-visible:border-border-2 focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-40 max-sm:h-10 max-sm:max-w-none max-sm:flex-1 max-sm:justify-center max-sm:border-border-2"
     >
       {pending && <DotGridLoader size={10} label="Working" />}
       <span className="truncate">{children}</span>

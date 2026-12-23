@@ -1,0 +1,187 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
+import { answers, openPage } from "./projects-page-data.mjs";
+
+// The Projects page in a real browser with invented data (TON-408).
+let browser, script, css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture("packages/views/projects/__tests__/projects-page.fixture.tsx"), buildAppCss()]);
+  browser = await chromium.launch();
+}, 60_000);
+afterAll(() => browser?.close());
+
+const open = (options = {}) => openPage(browser, { script, css, ...options });
+const names = (page, title) => page.locator(`section[aria-label="${title}"] [data-slot$="project-row"] .text-label`).allInnerTexts();
+
+describe.skipIf(!hasChromium())("the Projects page", () => {
+  test("a member sees their own and the workspace's, and asks for nobody else's", async () => {
+    const asked = [];
+    const t = await open({ onRequest: ({ path }) => void asked.push(path) });
+    await t.page.getByText("Orders API").waitFor();
+    expect(await names(t.page, "Your projects")).toEqual(["Reading notes", "Portfolio site"]);
+    expect(await names(t.page, "Workspace projects")).toEqual(["Storefront", "Orders API", "Handbook"]);
+    expect(await t.page.getByText("Weekend game").count()).toBe(0);
+    expect(await t.page.getByRole("button", { name: "Members" }).count()).toBe(0);
+    expect(asked).not.toContain("/api/projects/members");
+    await t.page.getByRole("button", { name: "Workspace", exact: true }).click();
+    expect(await t.page.locator('section[aria-label="Your projects"]').count()).toBe(0);
+    await t.page.keyboard.press("/");
+    await t.page.getByRole("textbox", { name: "Search projects" }).fill("handb");
+    expect(await names(t.page, "Workspace projects")).toEqual(["Handbook"]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("an admin sees that members have projects, with nothing to open or change", async () => {
+    const t = await open({ data: answers({ role: "admin" }) });
+    await t.page.getByText("Weekend game").waitFor();
+    expect(await names(t.page, "Members' projects")).toEqual(["Weekend game", "Checkout spike"]);
+    const section = t.page.locator(`section[aria-label="Members' projects"]`);
+    expect(await section.getByRole("button", { name: /^Actions for/ }).count()).toBe(0);
+    await section.getByText("Weekend game").click();
+    const drawer = t.page.getByRole("dialog", { name: "Project" });
+    await drawer.getByText("Only Noa Weiss can open it").waitFor();
+    expect(await drawer.getByRole("button", { name: /Open project|New thread|Pin|Share|Add a machine/ }).count()).toBe(0);
+    await t.close();
+  }, 30_000);
+
+  test("somebody who isn't an admin any more loses that section with the next answer, and it isn't asked for again and again", async () => {
+    let role = "admin", asked = 0;
+    const t = await open({
+      onRequest: ({ path }) => {
+        if (path === "/api/auth/me") return { json: answers({ role })[path] };
+        if (path !== "/api/projects/members") return undefined;
+        asked++;
+        return role === "admin" ? undefined : { status: 403, json: { code: "admin_only", message: "Only admins" } };
+      },
+      data: answers({ role: "admin" }),
+    });
+    await t.page.getByText("Weekend game").waitFor();
+    role = "member";
+    // What a change of any project makes the app do.
+    await t.page.locator('[data-slot="project-row"]', { hasText: "Storefront" }).click();
+    await t.page.keyboard.press("Escape");
+    await t.page.evaluate(() => window.refetchProjects());
+    await t.page.getByText("Weekend game").waitFor({ state: "detached" });
+    const before = asked;
+    await t.page.waitForTimeout(600);
+    expect(asked).toBe(before);
+    expect(before).toBeLessThanOrEqual(3);
+    expect(await names(t.page, "Workspace projects")).toHaveLength(3);
+    await t.close();
+  }, 30_000);
+
+  test("sharing asks first, says that it is one-way, and nothing about threads, which stay private", async () => {
+    const t = await open();
+    await t.page.locator('[data-slot="project-row"]', { hasText: "Reading notes" }).click();
+    const share = t.page.getByRole("button", { name: "Share with the workspace" });
+    expect(await share.isDisabled()).toBe(true); // its folder has no address yet
+    await t.page.keyboard.press("Escape");
+    await t.page.locator('[data-slot="project-row"]', { hasText: "Portfolio site" }).click();
+    await share.click();
+    const ask = t.page.getByRole("dialog", { name: "Share Portfolio site?" });
+    const text = await ask.innerText();
+    expect(text).toContain("Everyone in the workspace will see the project");
+    expect(text).toContain("you can't make it personal again");
+    expect(text).not.toMatch(/thread/i);
+    expect(t.sent.filter((s) => s.method === "PATCH")).toEqual([]);
+    await ask.getByRole("button", { name: "Share with the workspace" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.filter((s) => s.method === "PATCH")).toEqual([{ method: "PATCH", path: "/api/projects/site", body: { shared: true } }]);
+    await t.close();
+  }, 30_000);
+
+  for (const scope of ["personal", "workspace"]) {
+    test(`an empty project and a folder are created as ${scope}`, async () => {
+      const t = await open();
+      const box = t.page.locator('[data-slot="new-project-dialog"]');
+      const start = async () => {
+        await t.page.getByRole("button", { name: "New project" }).click();
+        expect(await box.getByRole("radio", { name: "Personal" }).getAttribute("aria-checked")).toBe("true"); // the default, each time
+        if (scope === "workspace") await box.getByRole("radio", { name: "Workspace" }).click();
+      };
+      await start();
+      await box.getByRole("option", { name: /Folder on a machine/ }).click();
+      await box.getByRole("option", { name: /MacBook/ }).click();
+      await box.getByRole("checkbox", { name: "Select storefront" }).click();
+      await box.getByRole("textbox").press("Meta+Enter");
+      await box.getByText("Devices and the cloud").waitFor();
+      await box.getByRole("button", { name: "Create storefront" }).last().click();
+      await box.waitFor({ state: "detached" });
+      await start();
+      await box.getByRole("option", { name: /Empty project/ }).click();
+      await box.getByRole("option", { name: /MacBook/ }).click();
+      await box.getByRole("textbox", { name: "Project name" }).fill("sketch");
+      await box.getByRole("button", { name: "Create sketch" }).last().click();
+      await box.waitFor({ state: "detached" });
+      const made = t.sent.filter((s) => s.path === "/api/projects/scoped").map((s) => [s.body.name, s.body.scope]);
+      expect(made).toEqual([["storefront", scope], ["sketch", scope]]);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
+
+  // Before a project is made the person reads that admins learn its name (TH-2764's L2 on #387).
+  for (const width of [1440, 390]) {
+    test(`"Admins see its name" is in sight on every step with the choice, ${width} wide`, async () => {
+      const t = await open({ width });
+      const box = t.page.locator('[data-slot="new-project-dialog"]');
+      const inSight = async (step) => {
+        await t.page.waitForTimeout(350); // the step's motion
+        const seen = await box.getByText("Admins see its name", { exact: true }).evaluate((el) => {
+          const r = el.getBoundingClientRect(), footer = el.closest('[data-slot="new-project-scope"]').parentElement.parentElement;
+          const at = (x) => el.contains(document.elementFromPoint(x, r.y + r.height / 2));
+          return { all: r.width > 0 && at(r.x + 1) && at(r.right - 1), fits: footer.scrollWidth <= footer.clientWidth };
+        });
+        expect([step, seen]).toEqual([step, { all: true, fits: true }]);
+      };
+      await t.page.getByRole("button", { name: "New project" }).click();
+      await inSight("source");
+      await box.getByRole("option", { name: /Git URL/ }).click();
+      await box.getByRole("textbox", { name: "Git URL" }).fill("https://git.example.org/acme/storefront-with-a-longer-name.git");
+      await box.getByRole("button", { name: /Create/ }).waitFor();
+      await inSight("Git URL");
+      await t.page.keyboard.press("Escape");
+      await box.getByRole("option", { name: /Folder on a machine/ }).click();
+      await box.getByRole("option", { name: /MacBook/ }).click();
+      await box.getByRole("checkbox", { name: "Select storefront" }).click();
+      await box.getByRole("textbox").press("Meta+Enter");
+      await box.getByText("Devices and the cloud").waitFor();
+      await inSight("create");
+      expect(await box.getByText("Create storefront", { exact: true }).last().evaluate((el) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return text.getBoundingClientRect().width - el.getBoundingClientRect().width; // part of a pixel is enough for "…"
+      })).toBeLessThanOrEqual(0);
+      await box.getByRole("textbox", { name: "Project name" }).fill("storefront-with-a-much-longer-name");
+      await inSight("create, long name");
+      await t.close();
+    }, 30_000);
+  }
+
+  test("a project that is deleted, or not theirs to see any more, leaves its own page", async () => {
+    let gone = false;
+    const docs = answers()["/api/projects"].find((p) => p.id === "docs");
+    const t = await open({ path: "/projects/docs", onRequest: ({ path }) => (path !== "/api/projects/docs" ? undefined : gone ? { status: 404, json: { code: "not_found", message: "project not found" } } : { json: docs }) });
+    await t.page.getByRole("heading", { name: "Handbook" }).waitFor();
+    gone = true;
+    await t.page.evaluate(() => window.refetchProjects());
+    await t.page.getByText("Project not found").first().waitFor();
+    expect(await t.page.getByRole("heading", { name: "Handbook" }).count()).toBe(0);
+    await t.close();
+  }, 30_000);
+
+  test("a deleted workspace project leaves the list and its drawer", async () => {
+    const data = answers();
+    const t = await open({ data });
+    await t.page.locator('[data-slot="project-row"]', { hasText: "Handbook" }).click();
+    await t.page.getByRole("button", { name: "Open project" }).waitFor();
+    data["/api/projects"] = data["/api/projects"].filter((p) => p.id !== "docs");
+    await t.page.evaluate(() => window.refetchProjects());
+    await t.page.getByRole("button", { name: "Open project" }).waitFor({ state: "detached" });
+    expect(await names(t.page, "Workspace projects")).toEqual(["Storefront", "Orders API"]);
+    await t.close();
+  }, 30_000);
+});

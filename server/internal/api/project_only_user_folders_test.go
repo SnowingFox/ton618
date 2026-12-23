@@ -195,8 +195,8 @@ func TestRemovingItsDeviceMovesNoOnlyUserProject(t *testing.T) {
 	}
 }
 
-// The person decides on what they read. Another answer by now is asked about, and a check that failed
-// is never taken for "everybody".
+// A folder that can't be a workspace project is never made personal without asking, and a check that
+// failed is never taken for "everybody".
 func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 	f := newGitFolders(t)
 	count := func() (n int) {
@@ -210,7 +210,11 @@ func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 		for k, v := range said {
 			body[k] = v
 		}
-		rec := f.as(f.ada, "POST", "/api/projects", body)
+		path := "/api/projects"
+		if said["scope"] != nil {
+			path += "/scoped"
+		}
+		rec := f.as(f.ada, "POST", path, body)
 		var p protocol.Project
 		var again struct {
 			Code        string
@@ -223,21 +227,18 @@ func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 		}
 		return rec.Code, p, again.FolderCheck
 	}
-	for _, c := range []struct {
-		name, origin string
-		shown        bool
-	}{{"works-now", gitHubPrivate, true}, {"gone-now", "", false}} {
+	for name, asked := range map[string]map[string]any{"scope": {"scope": "workspace"}, "older dialog": {"onlyYou": false}} {
 		before := count()
-		code, _, check := add(c.name, c.origin, map[string]any{"onlyYou": c.shown})
-		if code != http.StatusConflict || check.OnlyYou == c.shown || count() != before {
-			t.Errorf("%s: %d, the new answer is %+v", c.name, code, check)
+		code, _, check := add(name, "", asked)
+		if code != http.StatusConflict || !check.OnlyYou || check.Check.Status != "no_remote" || count() != before {
+			t.Errorf("%s: %d, the answer is %+v", name, code, check)
 		}
-		// Having read that, they create it.
-		if code, p, _ := add(c.name+"-again", c.origin, map[string]any{"onlyYou": check.OnlyYou}); code != http.StatusCreated || (p.OnlyUserID == f.ada) != check.OnlyYou {
-			t.Errorf("%s: %d, only for %q", c.name, code, p.OnlyUserID)
+		// Having read that, they create it for themselves.
+		if code, p, _ := add(name+"-again", "", map[string]any{"scope": "personal"}); code != http.StatusCreated || p.OnlyUserID != f.ada {
+			t.Errorf("%s: %d, only for %q", name, code, p.OnlyUserID)
 		}
 	}
-	code, p, _ := add("unchecked", gitHubPrivate, map[string]any{"onlyYou": true, "notChecked": true})
+	code, p, _ := add("unchecked", gitHubPrivate, map[string]any{"scope": "workspace", "notChecked": true})
 	if code != http.StatusCreated || p.OnlyUserID != f.ada || p.RepoURL != "" {
 		t.Errorf("not checked: %d, only for %q, address %q", code, p.OnlyUserID, p.RepoURL)
 	}
@@ -252,7 +253,7 @@ func TestAThreadStatedForEverybodyIsRefusedInAnOnlyUserProject(t *testing.T) {
 	f := newGitFolders(t)
 	p := f.create(f.bob, "own", "")
 	rec := f.as(f.bob, "POST", "/api/threads", map[string]any{"projectId": p.ID, "visibility": "workspace"})
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Only you see this thread's project") {
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Only you can open this thread's project") {
 		t.Errorf("stated for everybody: %d %s", rec.Code, rec.Body)
 	}
 	for _, body := range []map[string]any{{"projectId": p.ID}, {"projectId": p.ID, "visibility": "private"}} {

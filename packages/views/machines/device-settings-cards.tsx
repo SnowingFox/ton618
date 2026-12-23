@@ -1,20 +1,12 @@
 /**
- * Building blocks of the Device settings drawer (TON-331, Capy two-tier settings): a header with
- * the device's badge and live status, quiet section labels over hairline cards, and compact
- * label/value fact rows.
+ * The Device settings drawer's header with the device's badge and live status, and its facts
+ * (TON-331, Capy two-tier settings).
  */
 import * as React from "react";
 import { useUpdateDeviceDaemon, type PairedDevice } from "@ton618/core";
-import {
-  Button,
-  SettingsCard,
-  SideSheetBack,
-  SideSheetClose,
-  SideSheetHeader,
-  cn,
-  toast,
-} from "@ton618/ui";
+import { Button, cn, toast } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
+import { FactRow, SettingsDrawerHeader } from "../common/settings-drawer";
 import { DeviceAddedAgain } from "./device-added-again";
 import { deviceRowView, deviceUpdateView, displayVersion, sshHostAddress } from "./add-device-model";
 import { DeviceKindBadge, DeviceStatus, deviceKindOf } from "./device-badges";
@@ -30,49 +22,13 @@ export function DeviceSheetHeader({
 }): React.JSX.Element {
   const status = device ? deviceRowView(device, null) : null;
   return (
-    <SideSheetHeader className="min-h-14 items-center gap-2.5 px-4 py-2.5">
-      <SideSheetBack />
-      {device && <DeviceKindBadge kind={deviceKindOf(device)} size="lg" />}
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-label font-medium text-foreground">{title}</span>
-        {device && status ? (
-          <DeviceStatus online={device.online} label={status.label} />
-        ) : (
-          title !== "Device settings" && <span className="text-caption text-muted-foreground-2">Device settings</span>
-        )}
-      </span>
-      <SideSheetClose />
-    </SideSheetHeader>
-  );
-}
-
-/** A quiet 12px label above a card, like Settings v2. */
-export function SettingsGroup({
-  label,
-  children,
-  className,
-}: React.PropsWithChildren<{ label: string; className?: string }>): React.JSX.Element {
-  return (
-    <section aria-label={label} className={cn("flex flex-col gap-2", className)}>
-      <h3 className="px-0.5 text-caption font-medium text-muted-foreground-2">{label}</h3>
-      <SettingsCard>{children}</SettingsCard>
-    </section>
-  );
-}
-
-/** One label/value line inside a card: 12px muted label left, 13px value right. */
-export function FactRow({
-  label,
-  children,
-  className,
-}: React.PropsWithChildren<{ label: React.ReactNode; className?: string }>): React.JSX.Element {
-  return (
-    <div className={cn("flex min-h-10 items-center justify-between gap-4 px-4 py-2", className)}>
-      <span className="shrink-0 text-caption text-muted-foreground-2">{label}</span>
-      <span className="flex min-w-0 items-center justify-end gap-2 text-right text-label text-foreground">
-        {children}
-      </span>
-    </div>
+    <SettingsDrawerHeader title={title} badge={device && <DeviceKindBadge kind={deviceKindOf(device)} size="lg" />}>
+      {device && status ? (
+        <DeviceStatus online={device.online} label={status.label} />
+      ) : (
+        title !== "Device settings" && <span className="text-caption text-muted-foreground-2">Device settings</span>
+      )}
+    </SettingsDrawerHeader>
   );
 }
 

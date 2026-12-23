@@ -103,6 +103,15 @@ export class Ton618ApiError extends Error {
   }
 }
 
+/**
+ * True when the server has no such route (an older ton618-server), as opposed to a 404 for a missing
+ * resource. The fallback for unknown `/api/*` routes answers with this exact message.
+ */
+export const isMissingEndpointError = (error: unknown): boolean =>
+  error instanceof Ton618ApiError &&
+  error.status === 404 &&
+  (error.message === "endpoint not found" || /failed with status 404$/.test(error.message));
+
 /** A Retry-After header (delta-seconds or an HTTP date) as whole seconds from now. */
 export function parseRetryAfterSeconds(value: string | null | undefined): number | undefined {
   const trimmed = value?.trim();

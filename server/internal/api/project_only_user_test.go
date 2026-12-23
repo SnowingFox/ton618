@@ -31,12 +31,16 @@ type onlyBobs struct {
 	mcp      protocol.MCPServer
 }
 
-func newOnlyBobs(t *testing.T) *onlyBobs {
+func newOnlyBobs(t *testing.T) *onlyBobs { return newOnlyBobsFrom(t, onlyBobsRepo) }
+
+// newOnlyBobsFrom makes it from a folder with this origin: one that Bob's account reaches may run in the
+// cloud and is personal only because he said so (TON-408).
+func newOnlyBobsFrom(t *testing.T, origin string) *onlyBobs {
 	t.Helper()
 	f := &onlyBobs{gitFolders: newGitFolders(t)}
 	recordAutomations(t, f.srv, f.store)
-	f.project = f.create(f.bob, "zebra-secret", onlyBobsRepo)
-	if f.project.OnlyUserID != f.bob || f.project.RepoURL != "" || f.project.GitCheck == nil || f.project.GitCheck.OK {
+	f.project = f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "zebra-secret", "targetId": f.target, "cwd": f.folder("zebra-secret", origin), "scope": "personal"}), http.StatusCreated)
+	if reachable := origin != onlyBobsRepo; f.project.OnlyUserID != f.bob || (f.project.RepoURL != "") != reachable || f.project.GitCheck == nil || f.project.GitCheck.OK != reachable {
 		t.Fatalf("created %+v, check %+v", f.project, f.project.GitCheck)
 	}
 	post := func(path string, body map[string]any, out any) {
@@ -98,7 +102,7 @@ func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 		{"PATCH", "/api/issues/" + f.issue.ID, map[string]any{"assignedThreadId": open.ID}},
 		{"POST", "/api/issues", map[string]any{"projectId": f.project.ID, "captainId": open.ID, "title": "more"}},
 	} {
-		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Others can read team-captain, so nothing from a project that only you see can go there") {
+		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Others can read team-captain, so nothing from your personal project can go there") {
 			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
 		}
 	}
@@ -106,8 +110,12 @@ func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 
 // Every GET route, asked by the workspace owner, an admin and a member: none names the project or
 // anything in it, by id it is 404, and Bob still gets his answers.
-func TestNobodyElseSeesAnOnlyUserProject(t *testing.T) {
-	f := newOnlyBobs(t)
+func TestNobodyElseSeesAnOnlyUserProject(t *testing.T) { nobodyElseSees(t, onlyBobsRepo) }
+
+func TestNobodyElseSeesAProjectChosenAsPersonal(t *testing.T) { nobodyElseSees(t, gitHubPrivate) }
+
+func nobodyElseSees(t *testing.T, origin string) {
+	f := newOnlyBobsFrom(t, origin)
 	env, err := f.srv.envs.GetForProject(f.ctx, f.project.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +154,9 @@ func TestNobodyElseSeesAnOnlyUserProject(t *testing.T) {
 	for _, route := range routes {
 		if strings.Contains(route, "/events/stream") || strings.HasSuffix(route, "/stream") {
 			continue
+		}
+		if route == "/projects/members" {
+			continue // the one list that names it, to admins: TestAdminsKnowThatMembersHavePersonalProjects
 		}
 		byID := false
 		for _, id := range ids {

@@ -43,7 +43,7 @@ async function open(repoUrl, git, more = {}) {
       if (request.postDataJSON().shared) project = { ...project, onlyUserId: undefined };
       else project = { ...project, repoUrl: SAVED }; // the server saves the https form
     }
-    return route.fulfill({ json: path === "/api/projects/p" ? { ...project, runsOn: runsOn(project) } : [] });
+    return route.fulfill({ json: path === "/api/projects/p" ? { ...project, runsOn: runsOn(project), shareable: Boolean(project.onlyUserId && project.repoUrl) } : [] });
   });
   await page.goto("https://fixture.invalid/");
   return { page, patches, field: page.getByRole("textbox", { name: "Git address" }) };

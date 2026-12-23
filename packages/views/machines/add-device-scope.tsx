@@ -6,13 +6,10 @@
  */
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger, Pressable, cn } from "@ton618/ui";
+import { Popover, PopoverContent, PopoverTrigger, Pressable } from "@ton618/ui";
+import { ScopeChoice } from "../common/scope-choice";
 import { PERSONAL, type DeviceSharing } from "./device-access-controls";
 import { DeviceAudienceRows, scopeCaption } from "./device-audience-controls";
-
-type Scope = "personal" | "workspace";
-const SCOPES: readonly Scope[] = ["personal", "workspace"];
-const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 
 export function AddDeviceScope({
   value,
@@ -24,57 +21,19 @@ export function AddDeviceScope({
   canShare: boolean;
 }): React.JSX.Element {
   const workspace = value.access !== "personal";
-  const refs = React.useRef<Partial<Record<Scope, HTMLElement | null>>>({});
-  const pick = (scope: Scope) => {
-    if (scope === "personal" && workspace) onChange(PERSONAL);
-    if (scope === "workspace" && !workspace && canShare) onChange({ access: "shared" });
-  };
   return (
-    <span className="flex min-w-0 items-center gap-2" data-slot="add-device-scope">
-      <span
-        role="radiogroup"
-        aria-label="Scope"
-        className="inline-flex shrink-0 items-center gap-0.5"
-        onKeyDown={(e) => {
-          if (!ARROWS.has(e.key)) return;
-          e.preventDefault();
-          const next: Scope = workspace ? "personal" : "workspace";
-          if (next === "workspace" && !canShare) return;
-          pick(next);
-          refs.current[next]?.focus();
-        }}
-      >
-        {SCOPES.map((scope) => {
-          const checked = (scope === "workspace") === workspace;
-          const disabled = scope === "workspace" && !canShare;
-          return (
-            <Pressable
-              key={scope}
-              ref={(el: HTMLElement | null) => {
-                refs.current[scope] = el;
-              }}
-              role="radio"
-              aria-checked={checked}
-              tabIndex={checked ? 0 : -1}
-              disabled={disabled}
-              title={disabled ? "Only admins can share devices" : undefined}
-              onClick={() => pick(scope)}
-              className={cn(
-                "h-6 rounded-md px-1.5 text-caption transition-colors duration-100 disabled:pointer-events-auto disabled:cursor-not-allowed disabled:opacity-40",
-                checked ? "bg-row-hover text-foreground" : "text-muted-foreground-2 hover:text-foreground",
-              )}
-            >
-              {scope === "personal" ? "Personal" : "Workspace"}
-            </Pressable>
-          );
-        })}
-      </span>
+    <ScopeChoice
+      slot="add-device-scope"
+      value={workspace ? "workspace" : "personal"}
+      onChange={(next) => onChange(next === "personal" ? PERSONAL : { access: "shared" })}
+      off={canShare ? undefined : { workspace: "Only admins can share devices" }}
+    >
       {workspace ? (
         <AudiencePicker value={value} onChange={onChange} />
       ) : (
         <span className="truncate text-muted-foreground-3 max-sm:hidden">Only you can use it</span>
       )}
-    </span>
+    </ScopeChoice>
   );
 }
 

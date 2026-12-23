@@ -35,6 +35,7 @@ import {
   CreateStep,
 } from "./new-project-create-steps";
 import { NewProjectAccessRows } from "./new-project-access-rows";
+import { NewProjectScope } from "./new-project-scope";
 import {
   useNewProjectFlow,
   type LocateFolderTarget,
@@ -209,6 +210,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
     });
     React.useImperativeHandle(ref, () => ({ back: f.back }), [f.back]);
 
+    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={f.pending} />;
     const stepClass =
       f.direction === "forward" ? "ton-step-forward" : "ton-step-back";
     const machineFor = (id?: string) =>
@@ -219,6 +221,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       case "source":
         body = (
           <SourceStep
+            scope={scope}
             machines={f.machines}
             onPick={f.pickSource}
             onClose={onClose}
@@ -246,6 +249,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             inputSlot={PaletteInput}
             footerSlot={({ hints, action, onBack: onStepBack }) => (
               <PaletteFooter
+                start={scope}
                 hints={hints}
                 action={
                   <>
@@ -377,6 +381,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
             pending={f.pending}
+            scope={scope}
             canCreate={f.access?.canCreate}
             access={
               f.access && (

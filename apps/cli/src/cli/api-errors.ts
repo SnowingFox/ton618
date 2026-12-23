@@ -1,5 +1,7 @@
-import { Ton618ApiError } from '@ton618/core/api';
+import { Ton618ApiError, isMissingEndpointError } from '@ton618/core/api';
 import { SilentError } from '../errors';
+
+export { isMissingEndpointError };
 
 /** What the failing command was about, for actionable messages. */
 export type ApiErrorContext = {
@@ -13,28 +15,16 @@ export type ApiErrorContext = {
   listCommand?: string;
 };
 
-/** The SPA fallback answers unknown `/api/*` routes with this exact message. */
-const isMissingEndpoint = (error: Ton618ApiError): boolean =>
-  error.status === 404 &&
-  (error.message === 'endpoint not found' || /failed with status 404$/.test(error.message));
-
 /**
  * Turn the API failures a user can act on into a {@link SilentError} with the next step
  * (wake the machine, top up credits, pass a token, upgrade the server). Anything else is
  * returned unchanged so the generic `API error <status>` formatting still applies.
  */
-/**
- * True when the server has no such route (an older ton618-server), as opposed to a 404 for a
- * missing resource. Commands use it to fall back to older endpoints.
- */
-export const isMissingEndpointError = (error: unknown): boolean =>
-  error instanceof Ton618ApiError && isMissingEndpoint(error);
-
 export const explainApiError = (error: unknown, ctx: ApiErrorContext): unknown => {
   if (!(error instanceof Ton618ApiError)) return error;
   const what = ctx.noun && ctx.ref ? `${ctx.noun} "${ctx.ref}"` : ctx.noun ?? 'resource';
 
-  if (isMissingEndpoint(error)) {
+  if (isMissingEndpointError(error)) {
     return new SilentError(
       `This ton618-server has no ${ctx.feature} API (404 endpoint not found). Update ton618-server to a newer build, or check --api-url.`,
       { cause: error }
