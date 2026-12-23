@@ -13,9 +13,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/githttp"
 )
 
 const (
@@ -44,19 +45,6 @@ type APIError struct {
 	Path    string
 	// Limited: GitHub refused because of how often it was asked. That says nothing about access.
 	Limited bool
-}
-
-var limitMessageRe = regexp.MustCompile(`(?i)rate limit|abuse detection|too many requests|has been spammed`)
-
-// limited reports whether an answer is GitHub's request limit, which it also sends as a 403.
-func limited(status int, h http.Header, message string) bool {
-	switch status {
-	case http.StatusTooManyRequests:
-		return true
-	case http.StatusForbidden, http.StatusUnprocessableEntity:
-		return h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0" || limitMessageRe.MatchString(message)
-	}
-	return false
 }
 
 // IsLimited reports whether err is GitHub limiting requests.
@@ -133,7 +121,7 @@ func (p *Platform) call(ctx context.Context, method, url, auth string, body any,
 			Message string `json:"message"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		return &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url), Limited: limited(resp.StatusCode, resp.Header, e.Message)}
+		return &APIError{Status: resp.StatusCode, Message: e.Message, Path: pathOf(url), Limited: githttp.Limited(resp.StatusCode, resp.Header, e.Message)}
 	}
 	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
 		return nil
