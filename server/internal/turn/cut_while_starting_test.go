@@ -95,7 +95,15 @@ type lostStart struct {
 	*db.DB
 	stored bool
 	lose   func()
+	asked  func() // while the server finds out what became of the start
 	once   sync.Once
+}
+
+func (s *lostStart) StartedTurn(ctx context.Context, threadID, turnID string) (protocol.TurnRecord, error) {
+	if s.asked != nil {
+		s.asked()
+	}
+	return s.DB.StartedTurn(ctx, threadID, turnID)
 }
 
 func (s *lostStart) StartThreadTurn(ctx context.Context, next protocol.TurnRecord, queued []string, settings *protocol.Thread) (rec protocol.TurnRecord, err error) {
@@ -179,4 +187,48 @@ func TestAServerStopsWhileAStartIsNotKnown(t *testing.T) {
 		t.Error("the sender still waits")
 	}
 	e.noneStarted()
+}
+
+// The page is loaded again as the database comes back, and the server looks for threads that are stuck. This one
+// is not: its turn is stored, and the agent is about to start.
+func TestAStartThatIsNotKnownYetIsNotTakenForStuck(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	store := &lostStart{DB: e.store, stored: true, lose: func() {}}
+	c, th := e.serverOn(store), e.thread(false)
+	store.asked = func() {
+		if err := c.ReconcileStaleRunningThread(ctx, th.ID); err == nil {
+			t.Error("the thread was taken for stuck")
+		}
+	}
+	if _, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "first", UserID: db.DefaultUserID}); err != nil {
+		t.Errorf("send: %v", err)
+	}
+	e.ranOnce(c, th.ID, "first")
+}
+
+// Somebody presses Stop in that moment: no agent starts.
+func TestStopWhileAStartIsNotKnown(t *testing.T) {
+	e := newHoldEnv(t)
+	ctx := context.Background()
+	store := &lostStart{DB: e.store, stored: true, lose: func() {}}
+	c, th := e.serverOn(store), e.thread(false)
+	store.asked = func() {
+		if err := c.CancelTurn(ctx, th.ID); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	}
+	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "first", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("send: %+v, %v", res, err)
+	}
+	e.noneStarted()
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := c.WaitThreadIdle(waitCtx, th.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tr, err := e.store.GetTurn(ctx, res.Turn.ID); err != nil || tr.Status != protocol.TurnStatusCancelled {
+		t.Errorf("the turn is %s, %v", tr.Status, err)
+	}
 }
