@@ -162,11 +162,11 @@ func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []s
 			}
 			continue
 		}
-		permit, reason, nobody := CloudPermitUnused, protocol.CloudEndThreadDeleted, ""
+		permit, reason := CloudPermitUnused, protocol.CloudEndThreadDeleted
 		if b.Use > 0 {
 			permit = CloudPermitPerson
 		}
-		if err := d.transitionCloudSandboxTx(ctx, tx, b.ID, -1, protocol.CloudSandboxKilling, CloudSandboxPatch{EndReason: &reason, BusyHolder: &nobody},
+		if err := d.transitionCloudSandboxTx(ctx, tx, b.ID, -1, protocol.CloudSandboxKilling, CloudSandboxPatch{EndReason: &reason, EndHolds: true},
 			&CloudEventRow{Type: protocol.CloudEventKilling, Reason: reason, ActorKind: protocol.CloudActorUser, Data: map[string]any{"permit": string(permit)}},
 			storePermit(b.ID, permit, b.CloudDiskUse)); err != nil {
 			return nil, fmt.Errorf("permit the end of a sandbox of a deleted thread: %w", err)

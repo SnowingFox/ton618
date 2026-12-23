@@ -661,13 +661,12 @@ func TestCloudShellReattachExitedPIDStartsFreshPTY(t *testing.T) {
 }
 
 func TestCloudShellAbandonedPTYTerminatedAndSIGKILLEscalation(t *testing.T) {
-	origDetach := shellDetachGrace
-	origEsc := shellKillEscalationGrace
-	shellDetachGrace = 120 * time.Millisecond
-	shellKillEscalationGrace = 50 * time.Millisecond
+	const abandoned, reattach = 120 * time.Millisecond, time.Second
+	origDetach := shellDetachGraceNS.Swap(int64(abandoned))
+	origEsc := shellKillEscalationGraceNS.Swap(int64(50 * time.Millisecond))
 	t.Cleanup(func() {
-		shellDetachGrace = origDetach
-		shellKillEscalationGrace = origEsc
+		shellDetachGraceNS.Store(origDetach)
+		shellKillEscalationGraceNS.Store(origEsc)
 	})
 
 	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
@@ -742,13 +741,15 @@ func TestCloudShellAbandonedPTYTerminatedAndSIGKILLEscalation(t *testing.T) {
 			pid2 = m.PID
 		}
 	}
+	shellDetachGraceNS.Store(int64(reattach)) // a busy machine needs longer than 120ms to connect again
 	_ = conn2.Close()
 	conn2b, _, err := dialShellWS(t, ts.URL, fmt.Sprintf("/ws/cloud/sandboxes/%s/shell?pid=%d", sb.ID, pid2), f.creatorTok, f.teamWS.ID)
 	if err != nil {
 		t.Fatalf("reattach dial: %v", err)
 	}
 	readShellUntil(t, conn2b, "", 5*time.Second)
-	time.Sleep(220 * time.Millisecond) // longer than shellDetachGrace (120ms)
+	time.Sleep(reattach + 200*time.Millisecond)
+	shellDetachGraceNS.Store(int64(abandoned))
 	if !e2bSrv.PTYAlive(sb.ProviderRef, pid2) {
 		t.Fatalf("reattached PTY pid=%d was wrongly terminated", pid2)
 	}

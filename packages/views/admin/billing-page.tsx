@@ -507,7 +507,8 @@ function windowBounds(usageWindow: UsageWindow, account: BillingAccount | undefi
 
 function bucketCell(groupBy: GroupBy, b: BillingUsageBucket): React.ReactNode {
   const label = b.label || b.key;
-  switch (groupBy) {
+  // "Other threads" is a sum without a page of its own.
+  switch (b.key ? groupBy : undefined) {
     case "day":
       return <span className="text-foreground tabular-nums">{formatBucketLabel(`${b.key}T12:00:00`, "day")}</span>;
     case "machine":

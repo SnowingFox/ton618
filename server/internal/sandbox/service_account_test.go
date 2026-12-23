@@ -156,3 +156,46 @@ func TestOneEntryPerAccount(t *testing.T) {
 		}
 	}
 }
+
+// Several operators save the same account at the same moment, on different servers (TON-444): one entry comes out of it,
+// and the others hear why not.
+func TestOneEntryPerAccountWhenSavedAtOnce(t *testing.T) {
+	ctx, store := context.Background(), openStore(t)
+	cfg, err := sandbox.LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Provider = "e2b"
+	suffix := uuid.NewString()[:8]
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE name LIKE '%' || $1`, suffix)
+	})
+	const servers = 6
+	start, errs := make(chan struct{}), make(chan error, servers)
+	for i := range servers {
+		svc := sandbox.New(sandbox.Options{Store: store, Config: cfg, Billing: NoopBillingForTest{}, Scope: "test-account",
+			Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderE2B: func(db.CloudServiceRow) (sandbox.Driver, error) { return fake.New(fake.Options{Record: true}), nil }}})
+		name := string(rune('a'+i)) + "-" + suffix
+		go func() {
+			<-start
+			_, err := svc.SaveService(ctx, "", protocol.CloudServiceInput{Provider: "e2b", Name: &name, APIKey: "key-" + suffix})
+			errs <- err
+		}()
+	}
+	close(start)
+	saved := 0
+	for range servers {
+		if err := <-errs; err == nil {
+			saved++
+		} else if !strings.Contains(err.Error(), "already uses this address and API key") {
+			t.Errorf("refused with %v", err)
+		}
+	}
+	var entries int
+	if err := store.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM cloud_services WHERE name LIKE '%' || $1`, suffix).Scan(&entries); err != nil {
+		t.Fatal(err)
+	}
+	if saved != 1 || entries != 1 {
+		t.Errorf("%d saves worked, %d entries, want one", saved, entries)
+	}
+}

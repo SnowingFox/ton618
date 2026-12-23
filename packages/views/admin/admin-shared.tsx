@@ -12,7 +12,7 @@ import {
 import { AppLink } from "../navigation";
 import { machineStatusMeta, shortId, type MachineTone } from "./admin-format";
 
-export { UsageCard as AdminCard } from "../settings/usage/usage-sections";
+export { UsageCard as AdminCard } from "../settings/usage/usage-parts";
 export { SettingsPageHeader as AdminPageHeader } from "../settings/settings-page-header";
 
 /** Re-render every `ms` so live durations tick. */

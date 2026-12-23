@@ -18,7 +18,7 @@ import { AppLink } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { DevboxRow } from "../devboxes/devbox-row";
 import { isMachineTarget } from "../devboxes/devbox-utils";
-import { CloudSizePicker } from "../cloud/cloud-size-picker";
+import { sandboxesPath } from "../cloud/cloud-model";
 import { AddDeviceDialog, PairingRequestsBanner } from "./devices-section";
 import { DeviceConfigDrawer, DeviceSheet } from "./device-config-drawer";
 import { isPersonalDevice } from "./device-access-controls";
@@ -211,27 +211,23 @@ function DeviceList(): React.JSX.Element {
   );
 }
 
+/** Cloud is one place to run, not a device: its sandboxes are under Settings › Usage. */
 function CloudDevicesRow({ config }: { config: CloudConfig }) {
+  const available = config.provider?.available !== false;
   return (
-    <div data-slot="devices-cloud-row" className="flex h-11 min-w-0 items-center gap-3 px-3 text-caption">
+    <AppLink
+      to={sandboxesPath()}
+      data-slot="devices-cloud-row"
+      className="flex h-11 min-w-0 items-center gap-3 rounded-(--radius-card) px-3 text-caption transition-colors hover:bg-section"
+    >
       <Cloud className="size-4 shrink-0 text-muted-foreground-1" />
       <span className="text-label font-medium">Sandbox</span>
-      <CloudSizePicker config={config} />
-      {config.provider?.available && (
-        <span className="inline-flex items-center gap-1.5 text-muted-foreground-2">
-          <span aria-hidden className="size-1.5 rounded-full bg-emerald-500/80" /> Available
-        </span>
-      )}
-      {config.provider && !config.provider.available && (
-        <span className="min-w-0 truncate text-warning-fg">{config.provider.problem || "Unavailable"}</span>
-      )}
-      <AppLink
-        to="/devices/cloud"
-        className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 text-muted-foreground-2 hover:text-foreground"
-      >
-        History <ChevronRight className="size-3.5" />
-      </AppLink>
-    </div>
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground-2">
+        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", available ? "bg-emerald-500/80" : "bg-muted-foreground-3/65")} />
+        <span className="truncate">{available ? "Available" : config.provider?.problem || "Unavailable"}</span>
+      </span>
+      <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-3" />
+    </AppLink>
   );
 }
 

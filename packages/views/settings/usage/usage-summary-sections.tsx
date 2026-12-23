@@ -3,6 +3,7 @@ import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
   useBillingAccount,
   useUsageSummary,
+  type CloudPeriodUsage,
   type UsageAllowanceCard,
   type UsageSummary,
   type UsageSummarySource,
@@ -21,6 +22,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { ChartLegend, StackedColumns } from "../../admin/charts";
+import { CloudPeriodLines, freeHours, monthDay } from "./cloud-period-lines";
 import { AppLink } from "../../navigation";
 import { formatTokenCount } from "./usage-model";
 import {
@@ -160,6 +162,7 @@ function WhatsLeftSection({
                 key={card.key}
                 card={card}
                 planName={summary?.planName ?? ""}
+                cloud={card.key === "machine_minutes" ? summary?.cloudPeriod : undefined}
                 showRunsOutFirst={cards.length > 1}
               />
             ))}
@@ -172,17 +175,23 @@ function AllowanceCardView({
   card,
   loading = false,
   planName,
+  cloud,
   showRunsOutFirst = true,
 }: {
   card?: UsageAllowanceCard;
   loading?: boolean;
   planName: string;
+  /** The machine minutes card: where they went. */
+  cloud?: CloudPeriodUsage;
   showRunsOutFirst?: boolean;
 }): React.JSX.Element {
-  const hasAllowance = (card?.total ?? 0) > 0;
-  const left = card?.fractionLeft ?? 0;
+  const time = card?.key === "machine_minutes";
+  // Without a plan the free hours are what there is.
+  const free = time && !card.total ? cloud?.free : undefined;
+  const hasAllowance = Boolean(free) || (card?.total ?? 0) > 0;
+  const left = free ? Math.max(0, 1 - free.usedMinutes / free.allowedMinutes) : (card?.fractionLeft ?? 0);
   const runsOutFirst = showRunsOutFirst && Boolean(card?.runsOutFirst);
-  const footer = card ? allowanceFooter(card, planName) : "";
+  const footer = free ? `Starts again ${monthDay(free.startsAgainAt)}` : card ? allowanceFooter(card, planName) : "";
 
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card p-4 shadow-card">
@@ -190,7 +199,7 @@ function AllowanceCardView({
         {loading || !card ? (
           <Skeleton className="h-3.5 w-28" />
         ) : (
-          <span className="truncate text-label font-medium text-foreground">{card.label}</span>
+          <span className="truncate text-label font-medium text-foreground">{time ? "Cloud time" : card.label}</span>
         )}
         {runsOutFirst && (
           <span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border-[0.5px] border-warning-fg/25 bg-warning-subtle px-2 text-micro font-medium text-warning-fg">
@@ -205,11 +214,11 @@ function AllowanceCardView({
         ) : (
           <>
             <span className="text-[24px] leading-8 font-semibold tracking-[-0.02em] text-foreground">
-              {formatAllowance(card.remaining, card.unit)} left
+              {free ? `${freeHours(free.allowedMinutes - free.usedMinutes)} hours` : `${formatAllowance(card.remaining, card.unit)}${time ? " minutes" : ""}`} left
             </span>
             {hasAllowance && (
               <span className="truncate text-caption text-muted-foreground-2">
-                of {formatAllowance(card.total, card.unit)}
+                of {free ? freeHours(free.allowedMinutes) : formatAllowance(card.total, card.unit)}
               </span>
             )}
           </>
@@ -231,6 +240,7 @@ function AllowanceCardView({
       <div className="h-4 truncate text-caption text-muted-foreground-2 tabular-nums">
         {loading || !card ? <Skeleton className="h-3.5 w-40" /> : footer}
       </div>
+      {cloud && !loading && <CloudPeriodLines cloud={cloud} showFree={!free} />}
     </div>
   );
 }
@@ -240,7 +250,7 @@ function allowanceFooter(card: UsageAllowanceCard, planName: string): string {
   const resets = shortDate(card.resetsAt);
   const plan = planName || "This";
   if (card.key === "machine_minutes") {
-    return card.total > 0 ? `Resets ${resets}` : `${plan} plan includes no machine minutes`;
+    return card.total > 0 ? `${formatAllowance(card.total - card.remaining, card.unit)} used · resets ${resets}` : "Your plan has no Cloud time";
   }
   const balance = card.balanceMicros ?? 0;
   const included = card.total - balance;
@@ -316,7 +326,7 @@ function statSpecs(summary: UsageSummary | undefined, official: boolean): StatSp
       id: "billed",
       label: "Billed by ton618",
       value: formatMicrosCompact(t?.billedMicros),
-      caption: official ? "Paid from your workspace credits" : "Cloud charges",
+      caption: t && !t.billedMicros && t.estApiMicros > 0 ? "Your models ran on your own plans" : official ? "Paid from your workspace credits" : "Cloud charges",
       title:
         t && t.machineBilledMicros > 0
           ? official

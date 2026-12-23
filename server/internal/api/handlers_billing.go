@@ -208,7 +208,7 @@ func (s *Server) handleListBillingLedger(w http.ResponseWriter, r *http.Request)
 		}
 		before = n
 	}
-	entries, err := s.ledger.ListLedger(r.Context(), s.requestWorkspaceID(r), limit, before)
+	entries, err := s.ledger.ListLedger(r.Context(), s.requestWorkspaceID(r), s.threadsForReader(r), limit, before)
 	if err != nil {
 		writeBillingError(w, err)
 		return
@@ -251,7 +251,7 @@ func (s *Server) handleGetBillingUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation_error", "to must be RFC3339 or YYYY-MM-DD")
 		return
 	}
-	report, err := s.ledger.UsageReport(r.Context(), s.requestWorkspaceID(r), from, to, strings.TrimSpace(q.Get("groupBy")))
+	report, err := s.ledger.UsageReport(r.Context(), s.requestWorkspaceID(r), s.threadsForReader(r), from, to, strings.TrimSpace(q.Get("groupBy")))
 	if err != nil {
 		writeBillingError(w, err)
 		return

@@ -122,6 +122,16 @@ func (m *memStore) RevokeNodeTokens(_ context.Context, nodeID string, at time.Ti
 	}
 	return n, nil
 }
+func (m *memStore) BindNodeToken(_ context.Context, id, process string, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.nodes[id]
+	if t.BoundTo == "" {
+		t.BoundTo = process
+		m.nodes[id] = t
+	}
+	return t.BoundTo == process, nil
+}
 func (m *memStore) TouchNodeToken(context.Context, string, time.Time) error { return nil }
 
 type clock struct {

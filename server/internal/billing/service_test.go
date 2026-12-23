@@ -107,9 +107,18 @@ func account(t *testing.T, l *billing.Ledger, ws string) billing.AccountView {
 	return a
 }
 
+// everyThread is a reader who may open them all.
+func everyThread(_ context.Context, ids []string) (map[string]billing.ReportThread, error) {
+	out := map[string]billing.ReportThread{}
+	for _, id := range ids {
+		out[id] = billing.ReportThread{Code: "TH-" + id, Title: "title of " + id, ShowsCost: true}
+	}
+	return out, nil
+}
+
 func ledger(t *testing.T, l *billing.Ledger, ws string) []billing.LedgerEntry {
 	t.Helper()
-	entries, err := l.ListLedger(context.Background(), ws, 500, 0)
+	entries, err := l.ListLedger(context.Background(), ws, everyThread, 500, 0)
 	if err != nil {
 		t.Fatalf("ListLedger: %v", err)
 	}
@@ -824,7 +833,7 @@ func TestUsageReportGrouping(t *testing.T) {
 	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
 	report := func(group string) billing.UsageReport {
 		t.Helper()
-		r, err := l.UsageReport(ctx, ws, from, to, group)
+		r, err := l.UsageReport(ctx, ws, everyThread, from, to, group)
 		if err != nil {
 			t.Fatalf("UsageReport(%s): %v", group, err)
 		}
@@ -863,15 +872,15 @@ func TestUsageReportGrouping(t *testing.T) {
 		t.Fatalf("by member: %+v", member)
 	}
 
-	if _, err := l.UsageReport(ctx, ws, from, to, "project"); err == nil {
+	if _, err := l.UsageReport(ctx, ws, everyThread, from, to, "project"); err == nil {
 		t.Fatal("unknown grouping should fail")
 	}
-	if _, err := l.UsageReport(ctx, ws, to, from, "day"); err == nil {
+	if _, err := l.UsageReport(ctx, ws, everyThread, to, from, "day"); err == nil {
 		t.Fatal("inverted range should fail")
 	}
 	// Defaults: current period start → now.
 	clk.Add(time.Minute)
-	r, err := l.UsageReport(ctx, ws, time.Time{}, time.Time{}, "")
+	r, err := l.UsageReport(ctx, ws, everyThread, time.Time{}, time.Time{}, "")
 	if err != nil || r.GroupBy != "day" || r.Totals.ModelMicros != 9000 {
 		t.Fatalf("default report: %+v %v", r, err)
 	}

@@ -2,18 +2,17 @@ import { describe, expect, test } from "bun:test";
 import type { CloudSandbox, CloudSandboxEvent } from "@ton618/core";
 import {
   runtimeSwitchError,
-  historyQueryStates,
-  stateFilterLabel,
   cloudEndReasonLabel,
   cloudRunMs,
   cloudServiceLabel,
+  cloudRecordState,
   cloudStateMeta,
+  cloudThreadName,
   cloudTimeline,
   cloudTurns,
   formatCloudCost,
   formatCloudSize,
-  parseCloudFilters,
-  serializeCloudFilters,
+  sandboxesPath,
 } from "./cloud-model";
 
 const NOW = Date.parse("2026-12-18T14:20:00Z");
@@ -60,6 +59,25 @@ describe("cloudStateMeta", () => {
     expect(cloudStateMeta(null, "ready").label).toBe("Running");
     expect(cloudStateMeta(null, "failed").label).toBe("Sleeping");
   });
+});
+
+describe("cloudRecordState", () => {
+  test("history and details say what became of the sandbox, not that the thread sleeps", () => {
+    const said = (patch: Partial<CloudSandbox>) => cloudRecordState(sandbox(patch));
+    expect(said({ display: "ended", state: "killed" })).toBe("Ended");
+    expect(said({ display: "paused", state: "paused" })).toBe("Paused");
+    expect(said({ display: "failed", state: "failed" })).toBe("Couldn't start");
+    expect(said({ display: "starting" })).toBe("Waking");
+    expect(said({ busy: true })).toBe("Running");
+    expect(said({})).toBe("Idle");
+  });
+});
+
+test("a sandbox without its thread says deleted only when that ended it", () => {
+  expect(cloudThreadName(sandbox({ thread: { id: "th", code: "TH-7", title: "Readme" } }))).toBe("Readme");
+  expect(cloudThreadName(sandbox({ thread: { id: "th", code: "TH-7" } as CloudSandbox["thread"] }))).toBe("TH-7");
+  expect(cloudThreadName(sandbox({ display: "ended", endReason: "thread_deleted" }))).toBe("Thread deleted");
+  expect(cloudThreadName(sandbox({ display: "ended", endReason: "idle" }))).toBe("A thread you can't open");
 });
 
 describe("cloudRunMs", () => {
@@ -181,19 +199,9 @@ describe("cloudTimeline", () => {
   });
 });
 
-describe("filters", () => {
-  test("round-trip through the URL", () => {
-    const f = parseCloudFilters(new URLSearchParams("state=running,paused,bogus&range=24h"));
-    expect(f).toEqual({ states: ["running", "sleeping"], range: "24h", projectId: undefined });
-    expect(serializeCloudFilters(f)).toEqual({ state: "running,sleeping", range: "24h" });
-    expect(serializeCloudFilters({ states: [], range: "7d" })).toEqual({});
-  });
-  test("state filters match chip wording but send only valid lifecycle states", () => {
-    const { states } = parseCloudFilters(new URLSearchParams("state=working,idle,starting"));
-    expect(stateFilterLabel(states)).toBe("Running, Idle, Waking");
-    expect(historyQueryStates(states)).toEqual(["running", "requested", "creating", "resuming"]);
-    expect(historyQueryStates(["sleeping"])).toBeUndefined();
-  });
+test("one address for the section, the history and a sandbox in it", () => {
+  expect(sandboxesPath()).toBe("/settings/usage#sandboxes");
+  expect(sandboxesPath("sbx_1&x")).toBe("/settings/usage?sandbox=sbx_1%26x#sandboxes");
 });
 
 describe("review nits (captain)", () => {

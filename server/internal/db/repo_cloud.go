@@ -126,7 +126,11 @@ func (d *DB) scanCloudService(row pgx.Row) (CloudServiceRow, error) {
 
 // ListCloudServices returns every service in priority order (then name).
 func (d *DB) ListCloudServices(ctx context.Context) ([]CloudServiceRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT `+cloudServiceCols+` FROM cloud_services ORDER BY priority, lower(name), id`)
+	return d.listCloudServices(ctx, d.pool)
+}
+
+func (d *DB) listCloudServices(ctx context.Context, q rowQuerier) ([]CloudServiceRow, error) {
+	rows, err := q.Query(ctx, `SELECT `+cloudServiceCols+` FROM cloud_services ORDER BY priority, lower(name), id`)
 	if err != nil {
 		return nil, fmt.Errorf("list cloud services: %w", err)
 	}
@@ -159,6 +163,29 @@ func keyHint(key string) string {
 // stored API key when s.APIKey is empty (a PATCH without a new key). Health columns are left
 // alone on update.
 func (d *DB) UpsertCloudService(ctx context.Context, s CloudServiceRow, keepKey bool) (CloudServiceRow, error) {
+	return d.SaveCloudService(ctx, s, keepKey, nil)
+}
+
+// SaveCloudService is UpsertCloudService after check has allowed it. check gets all services as they are now, and no
+// other service is saved between it and the write, on any server (TON-444). It must not use the database.
+func (d *DB) SaveCloudService(ctx context.Context, s CloudServiceRow, keepKey bool, check func(all []CloudServiceRow) error) (CloudServiceRow, error) {
+	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return CloudServiceRow{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:cloud_services'))`); err != nil {
+		return CloudServiceRow{}, fmt.Errorf("lock cloud services: %w", err)
+	}
+	if check != nil {
+		all, err := d.listCloudServices(ctx, tx)
+		if err != nil {
+			return CloudServiceRow{}, err
+		}
+		if err := check(all); err != nil {
+			return CloudServiceRow{}, err
+		}
+	}
 	config := s.Config
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
@@ -173,7 +200,7 @@ func (d *DB) UpsertCloudService(ctx context.Context, s CloudServiceRow, keepKey 
 	}
 	hint := keyHint(s.APIKey)
 	updateKey := !(keepKey && s.APIKey == "")
-	_, err = d.pool.Exec(ctx, `
+	_, err = tx.Exec(ctx, `
 		INSERT INTO cloud_services (id, name, provider, enabled, priority, max_running, source, config,
 			api_key, api_key_enc, api_key_hint, sizes)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -198,6 +225,9 @@ func (d *DB) UpsertCloudService(ctx context.Context, s CloudServiceRow, keepKey 
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return CloudServiceRow{}, fmt.Errorf("a %s service named %q already exists: %w", s.Provider, s.Name, ErrConflict)
 		}
+		return CloudServiceRow{}, fmt.Errorf("upsert cloud service: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return CloudServiceRow{}, fmt.Errorf("upsert cloud service: %w", err)
 	}
 	return d.GetCloudService(ctx, s.ID)

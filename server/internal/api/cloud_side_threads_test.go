@@ -222,11 +222,9 @@ func TestCloudSideThreadAPIEndpointsRuntimeSwitchAndCredentials(t *testing.T) {
 	}
 	releaseSide(ctx)
 
-	// 5b. A stale DB busy_holder left over after a server crash (no in-process lease) must NOT lock
-	//     out runtime switching.
-	stale := "trn_crashed"
-	if _, err := f.store.TransitionCloudSandbox(ctx, row.ID, -1, "", db.CloudSandboxPatch{BusyHolder: &stale}, nil); err != nil {
-		t.Fatalf("seed stale busy_holder: %v", err)
+	// 5b. A hold left over after a server crash (no in-process lease) must NOT lock out runtime switching.
+	if _, err := f.store.TakeCloudHold(ctx, db.CloudHold{SandboxID: row.ID, Server: "crashed", Number: 1, Holder: "trn_crashed"}, false); err != nil {
+		t.Fatalf("seed a hold of a crashed server: %v", err)
 	}
 
 	// 6. Deleting a second side thread never kills the parent's sandbox.

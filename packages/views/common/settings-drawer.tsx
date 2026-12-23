@@ -28,6 +28,17 @@ export function SettingsDrawer({
   header: React.ReactNode;
   footer?: React.ReactNode;
 }>): React.JSX.Element {
+  return (
+    <SettingsDrawerFrame label={label} onClose={onClose}>
+      {header}
+      <SideSheetBody className="flex flex-col gap-5 bg-bg px-4 pt-4 pb-6 text-caption">{children}</SideSheetBody>
+      {footer}
+    </SettingsDrawerFrame>
+  );
+}
+
+/** The drawer without a header or body, for content that brings its own. */
+export function SettingsDrawerFrame({ label, onClose, children }: React.PropsWithChildren<{ label: string; onClose: () => void }>): React.JSX.Element {
   const phone = useIsPhone();
   return (
     <SideSheet
@@ -37,9 +48,7 @@ export function SettingsDrawer({
       presentation={phone ? "fullscreen" : "overlay"}
       className={phone ? undefined : "w-[min(440px,calc(100%-48px))]"}
     >
-      {header}
-      <SideSheetBody className="flex flex-col gap-5 bg-bg px-4 pt-4 pb-6 text-caption">{children}</SideSheetBody>
-      {footer}
+      {children}
     </SideSheet>
   );
 }

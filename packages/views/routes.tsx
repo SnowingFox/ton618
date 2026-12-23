@@ -12,7 +12,7 @@ import {
 import { AdminLayout } from "./admin/admin-layout";
 import { AutomationDetailPage } from "./automations/automation-detail-page";
 import { AutomationsBoard, AutomationsPage } from "./automations/automations-page";
-import { CloudHistoryPage } from "./cloud/cloud-history-page";
+import { sandboxesPath } from "./cloud/cloud-model";
 import { CaptainPage } from "./captains/captain-page";
 import { FleetPage } from "./captains/fleet-page";
 import { HomePage } from "./home/home-page";
@@ -156,6 +156,11 @@ function MachineRedirect(): React.JSX.Element {
   return <Navigate to="/devices" replace />;
 }
 
+/** The Cloud page moved into Settings › Usage. Its links are in messages and bookmarks. */
+function SandboxesRedirect(): React.JSX.Element {
+  return <Navigate to={sandboxesPath(useParams<{ sandboxId?: string }>().sandboxId)} replace />;
+}
+
 /** /automations/new?template=<id>: the list with the New automation dialog open, prefilled. */
 function NewAutomationRoute(): React.JSX.Element {
   return <AutomationsPage newFromTemplate />;
@@ -196,8 +201,7 @@ export function Ton618Routes(): React.JSX.Element {
       <Route path="/projects" element={<ProjectsPage />} />
       <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
       <Route path="/devices" element={<MachinesPage />} />
-      <Route path="/devices/cloud" element={<CloudHistoryPage />} />
-      <Route path="/devices/cloud/:sandboxId" element={<CloudHistoryPage />} />
+      <Route path="/devices/cloud/:sandboxId?" element={<SandboxesRedirect />} />
       <Route path="/devices/:machineId" element={<MachineRedirect />} />
       <Route path="/machines" element={<Navigate to="/devices" replace />} />
       <Route path="/machines/:machineId" element={<MachineRedirect />} />

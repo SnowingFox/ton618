@@ -23,7 +23,6 @@ packages/views/automations/automations-page.tsx 9
 packages/views/automations/captain-automations-pane.tsx 1
 packages/views/automations/new-automation-dialog.tsx 2
 packages/views/captains/bot-soul-panel.tsx 1
-packages/views/cloud/cloud-history-page.tsx 5
 packages/views/cloud/cloud-logs-sheet.tsx 1
 packages/views/cloud/cloud-sandbox-detail.tsx 1
 packages/views/cloud/cloud-size-picker.tsx 1

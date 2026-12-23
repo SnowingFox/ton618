@@ -133,14 +133,18 @@ export const formatUsageReportText = (r: BillingUsageReport, colorize: boolean):
     `${bold(`Usage ${r.from.slice(0, 10)} → ${r.to.slice(0, 10)} by ${r.groupBy}:`)}  machine=${formatCount(t.machineMinutes)} min (${formatMicros(t.machineMicros)})  model=${formatMicros(t.modelMicros)}  tokens in=${formatTokens(t.inputTokens)} out=${formatTokens(t.outputTokens)}${t.byokTokens ? ` byok=${formatTokens(t.byokTokens)}` : ''}  total=${formatMicros(t.machineMicros + t.modelMicros)}`,
   ];
   if (r.buckets.length === 0) {
-    lines.push('  (no usage in this window)');
+    lines.push(
+      r.groupBy === 'thread' && t.machineMicros + t.modelMicros + t.inputTokens + t.outputTokens > 0
+        ? '  (threads are listed only for a signed-in person)'
+        : '  (no usage in this window)'
+    );
     return lines.join('\n');
   }
   lines.push(
     renderTable(
       [r.groupBy.toUpperCase(), 'MACHINE MIN', 'MACHINE $', 'MODEL $', 'IN TOK', 'OUT TOK', 'BYOK TOK', 'TOTAL $'],
       r.buckets.map((b) => [
-        truncate(b.label && b.label !== b.key ? `${b.label} (${shortId(b.key, 12)})` : b.key, 40),
+        truncate(!b.key ? b.label || '-' : b.label && b.label !== b.key ? `${b.label} (${shortId(b.key, 12)})` : b.key, 40),
         formatCount(b.machineMinutes),
         formatMicros(b.machineMicros),
         formatMicros(b.modelMicros),

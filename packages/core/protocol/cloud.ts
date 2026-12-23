@@ -315,7 +315,7 @@ export interface CloudConfig {
   defaultSize: string;
   /** The deployment's default (TON618_CLOUD_DEFAULT_SIZE). */
   deploymentDefaultSize?: string;
-  /** The workspace's own default (TON-209, Devices › Cloud); absent = the deployment's. */
+  /** The workspace's own default (TON-209, Settings › Usage › Sandboxes); absent = the deployment's. */
   workspaceDefaultSize?: string;
   /** The caller is a workspace owner or admin (may change the workspace default). */
   canSetDefaultSize?: boolean;
@@ -654,6 +654,80 @@ export type CloudTurnErrorCode =
   | "harness_missing"
   /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */
   | "run_limit_reached";
+
+/** GET /api/cloud/memory: what holds the caller's Cloud memory, over all their workspaces (TON-424). */
+export interface CloudMemory {
+  /** Everything that holds memory now. Paused sandboxes hold none. */
+  usedMb: number;
+  /** 0 = no cap. */
+  allowedMb: number;
+  sandboxes: CloudMemorySandbox[];
+  /** The provider's account. Only the server's operator gets it. */
+  service?: { name: string; usedMb: number; allowedMb: number; balanceMicros: number; readAt?: string };
+}
+
+export interface CloudMemorySandbox extends Pick<CloudSandbox, "id" | "state" | "used" | "useCount" | "failure" | "savesFirst"> {
+  /** The thread's fields are missing when the caller can't open it any more. */
+  threadId?: string;
+  threadCode?: string;
+  threadTitle?: string;
+  workspaceId?: string;
+  size?: string;
+  memoryMb: number;
+  /** A turn runs there. */
+  working: boolean;
+  /** When this state began. */
+  since?: string;
+  keepUntil?: string;
+}
+
+/** GET /api/usage/sandboxes (TON-431): what the caller's own sandboxes used in this workspace in a range. A unit is 1 vCPU / 4 GB. */
+export interface CloudSandboxUsage {
+  from: string;
+  to: string;
+  seconds: number;
+  unitSeconds: number;
+  freeUnitSeconds: number;
+  planUnitSeconds: number;
+  /** The plan's credits or the balance. */
+  paidUnitSeconds: number;
+  /** Created or woken in the range. */
+  started: number;
+  /** The most that ran at once. */
+  peakMemoryMb: number;
+  /** Estimated, at the provider's prices. */
+  micros: number;
+  /** Every day of the range, in the asked time zone. */
+  days: { date: string; seconds: number; sandboxes: number }[];
+  /** Most first, at most 50. One entry without threadId: their deleted threads, those they can't open any more, and the rest. */
+  threads: { threadId?: string; threadCode?: string; threadTitle?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
+  sizes: { vcpu: number; memoryMb: number; seconds: number; sandboxes: number }[];
+  /** The most at once from `at` to the next point. */
+  memory?: { at: string; usedMb: number }[];
+}
+
+export interface CloudSandboxUsageQuery {
+  from?: string;
+  to?: string;
+  tz?: string;
+}
+
+/** The billing period's Cloud time, for the Usage page's card. */
+export interface CloudPeriodUsage {
+  from: string;
+  to: string;
+  seconds: number;
+  /** One unit is 1 vCPU / 4 GB. */
+  unitSeconds: number;
+  freeUnitSeconds: number;
+  planUnitSeconds: number;
+  /** The plan's credits or the balance. */
+  paidUnitSeconds: number;
+  /** Most first, at most 20. One entry without threadId stands for all others. */
+  threads: { threadId?: string; threadCode?: string; threadTitle?: string; seconds: number; unitSeconds: number }[];
+  /** Without a plan, or when the plan's minutes are used up. */
+  free?: { usedMinutes: number; allowedMinutes: number; startsAgainAt: string };
+}
 
 /** GET /api/usage/summary → `cloud`: sandbox running time, count and cost over the range. */
 export interface CloudUsage {
