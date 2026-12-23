@@ -38,7 +38,7 @@ import {
 import { formatRelativeTime, formatRelativeTimeAgo } from "../common/format";
 import { useNow } from "../machines/use-live-ui";
 import { formatCompactCost } from "../thread/thread-metrics";
-import { crewRowSpend } from "./crew-activity-model";
+import { crewRowSpend, paidByPlan } from "./crew-activity-model";
 import { ThreadEntityChip } from "../entities";
 import { AppLink } from "../navigation";
 import { THREAD_ROW_TITLE_LINE, ThreadGlyph } from "../entities/thread-glyph";
@@ -170,7 +170,9 @@ function CrewRowSpend({
   const now = useNow(1000, ticking);
   const spend = crewRowSpend(usage, running, now, member.totalCostUsd);
   if (spend.workedMs === undefined && spend.costUsd === undefined) return null;
-  const cost = spend.costUsd !== undefined ? formatCompactCost(spend.costUsd) : undefined;
+  const estimated = paidByPlan(member.routeId);
+  const cost =
+    spend.costUsd !== undefined ? `${estimated ? "≈" : ""}${formatCompactCost(spend.costUsd)}` : undefined;
   return (
     <>
       <span aria-hidden="true" className="text-muted-foreground-3">·</span>
@@ -178,7 +180,7 @@ function CrewRowSpend({
         data-slot="crew-spend"
         title={[
           spend.workedMs !== undefined ? `Worked ${formatDuration(spend.workedMs)}` : "",
-          cost ? `Cost ${cost}` : "",
+          cost ? (estimated ? "Estimated API value, paid by your plan" : `Cost ${cost}`) : "",
         ]
           .filter(Boolean)
           .join(" · ")}
