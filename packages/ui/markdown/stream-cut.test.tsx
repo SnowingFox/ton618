@@ -58,6 +58,24 @@ describe("what of a streaming text can be seen", () => {
     expect(seen("| a | b |\n| - | - |\n| c")).toBe("| a | b |\n| - | - |");
   });
 
+  test("an escaped mark is only itself, also while the text pauses", () => {
+    const tick = "`";
+    for (const [text, shown] of [
+      [`Use \\${tick} as the first character.`, `Use${tick}asthefirstcharacter.`],
+      ["Type \\**name to search.", "Type**nametosearch."],
+      ["Type \\~~name &amp; more", "Type~~name&amp;more"],
+      ["See \\[the guide", "See[theguide"],
+      [`| Name | Example |\n| --- | --- |\n| Separator | Write \\${tick} then a space.`, `NameExampleSeparatorWrite${tick}thenaspace.`],
+    ] as const) {
+      const markup = drawn(text);
+      expect(words(markup)).toBe(shown);
+      expect(markup).not.toMatch(/<(?:code|strong|del|a)[ >]/);
+    }
+    // Two backslashes are one backslash: the mark behind them is a mark.
+    expect(drawn("a \\\\**bold now")).toMatch(/\\<strong[^>]*>bold now<\/strong>/);
+    expect(drawn("a \\\\**R&amp;D now")).toMatch(/\\<strong[^>]*>R&amp;D now<\/strong>/);
+  });
+
   test("a first row with an escape or an entity is a table too, or stays a line of text", () => {
     for (const row of ["| A\\|B | Notes |", "| A &amp; B | Notes |", "| A\\|B | **No"]) expect(drawn(row)).toMatch(/<table[\s\S]*Notes?|<table[\s\S]*No/);
     for (const row of ["|", "||"]) expect(drawn(row)).toBe("");
