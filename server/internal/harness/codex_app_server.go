@@ -127,7 +127,7 @@ func codexRefusedLateSteer(err error) bool {
 
 func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerInput) (SteerReceipt, error) {
 	if t.cancelled.Load() {
-		return SteerReceipt{}, errors.New("turn cancelled")
+		return SteerReceipt{}, fmt.Errorf("%w: codex turn cancelled", ErrTurnClosing)
 	}
 	if !t.AcceptsInput() {
 		return SteerReceipt{}, fmt.Errorf("%w: codex turn finished", ErrTurnClosing)
@@ -169,6 +169,10 @@ func (t *codexAppServerTurn) SteerWithOptions(ctx context.Context, input SteerIn
 		}
 		if codexRefusedLateSteer(err) {
 			return SteerReceipt{}, fmt.Errorf("%w: codex has no active turn", ErrTurnClosing)
+		}
+		var refused *rpcError
+		if errors.As(err, &refused) {
+			return SteerReceipt{}, fmt.Errorf("%w: %w", ErrInputRefused, err)
 		}
 		return SteerReceipt{}, err
 	}

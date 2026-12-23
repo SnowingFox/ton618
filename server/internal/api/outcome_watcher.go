@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -66,7 +67,7 @@ func (s *Server) checkOutcomeBudgets(ctx context.Context) {
 	defer cancel()
 	list, err := s.db.OpenOutcomesForSpendCheck(cctx)
 	if err != nil {
-		log.Printf("outcomes: budget check: %v", err)
+		log.Printf("outcomes: budget check: %s", errkind.Of(err))
 		return
 	}
 	for _, st := range list {
@@ -79,7 +80,7 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	o := st.Outcome
 	b, _, err := s.outcomeBudgetNow(ctx, st, time.Now())
 	if err != nil {
-		log.Printf("outcomes: skip budget transition for %s (spend lookup failed): %v", o.Code, err)
+		log.Printf("outcomes: skip budget transition for %s (spend lookup failed): %s", o.Code, errkind.Of(err))
 		return
 	}
 	actx := db.WithIssueActor(ctx, db.IssueActor{Kind: protocol.IssueActorSystem, Name: "ton618"})
@@ -88,7 +89,7 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	// (TON-185).
 	if req := o.Budget.PendingRequest; req != nil && req.Auto && b.SpentUSD < b.TotalUSD {
 		if ok, err := s.db.WithdrawAutoBudgetRequest(actx, o.ID, req.ID, fmt.Sprintf("spent $%.2f of $%.2f", b.SpentUSD, b.TotalUSD)); err != nil {
-			log.Printf("outcomes: withdraw auto request on %s: %v", o.Code, err)
+			log.Printf("outcomes: withdraw auto request on %s: %s", o.Code, errkind.Of(err))
 		} else if ok {
 			o.Budget.PendingRequest = nil
 			defer s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
@@ -107,7 +108,7 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 				Data: map[string]any{"spentUsd": b.SpentUSD, "totalUsd": b.TotalUSD}}},
 			map[string]any{"oneTimeUsd": round2(suggest), "reason": "Budget used up", "auto": true}, o.CaptainID)
 		if err != nil {
-			log.Printf("outcomes: pause %s: %v", o.Code, err)
+			log.Printf("outcomes: pause %s: %s", o.Code, errkind.Of(err))
 			return
 		}
 		if !ok {

@@ -1,6 +1,6 @@
 ---
 title: Troubleshooting
-description: Fixes for the problems people hit most often, from sign-in to stuck threads and sleeping machines.
+description: Fixes for the problems people hit most often, from sign-in to stuck threads and refused pushes.
 icon: Wrench
 ---
 
@@ -37,20 +37,29 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 
 ## Machines and targets
 
-### Cloud machine errors: `machine_asleep` or `out_of_credits`
+### A Cloud sandbox doesn't start
 
-- `machine_asleep` (409): wake it with `ton devices wake <id> --wait`, or just send its thread a message.
-- `out_of_credits` (402): included minutes and the balance are used up. Check `ton billing` and top up, or switch the out-of-credits policy.
+The message in the thread says why:
 
-### A cloud machine won't start
+- `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up, or change the out-of-credits policy.
+- `limit_reached`: too many sandboxes run at once. End one with `ton cloud kill <id>`, or wait.
+- `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.
 
-- Cloud machines are retired: new cloud work runs in [Cloud sandboxes](/docs/cli/cloud) (`ton cloud`). Machines exist only where an operator kept `TON618_MACHINES_ENABLED=true` with the Cloudflare provider.
-- `ton devices events <id>` and the machine's detail sheet show lifecycle errors; `ton admin stability` summarizes failures.
-- A failed prebuild leaves the previous snapshot serving; read `ton env prebuild-log <id>`.
+`ton cloud show <thread>` lists every step of the sandbox with its request id. Quote that id when you ask for help.
 
-### `git push` fails on a cloud machine
+The older cloud machines are retired. They exist only where an operator kept them on; see [Machines](/docs/workspace/machines#cloud-machines).
 
-Machines get GitHub credentials from the broker. Check the app can reach the repository (`ton github installations`) and that a grant allows the machine to write: `ton grants check --connector github --principal machine:<id> --resource repo:owner/name --action write`.
+### `git push` fails in the cloud or on a shared computer
+
+There a push uses the GitHub account of the person the turn works for, usually the one who sent the message. [Whose access is used](/docs/integrations/github#whose-access-is-used) has the full list. That person opens **Settings → Account → Integrations → GitHub** and checks three things:
+
+- The account is connected. If GitHub refuses the sign-in, reconnect it.
+- The repository is in the list. If not, install the App on the account that owns it, or add the repository there.
+- The account may write to the repository on GitHub.
+
+GitHub also refuses pushes that change files in `.github/workflows`. Push those yourself. For GitLab and other Git hosts, check the [saved token](/docs/workspace/projects#git-host-tokens) and that **Use in the cloud and on shared computers** is on.
+
+On your own computer, git uses its own login.
 
 ### An SSH host shows Needs a key, Key not accepted or Host key changed
 

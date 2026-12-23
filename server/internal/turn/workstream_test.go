@@ -440,6 +440,8 @@ func TestWorkstreamRunsOnDevices(t *testing.T) {
 	}
 }
 
+// A personal captain's turn still takes input only from its own person; another editor's message is the
+// next turn, as that editor.
 func TestPersonalCaptainKeepsOwnerOnlyRule(t *testing.T) {
 	e := newWorkstreamEnv(t)
 	e.store.mu.Lock()
@@ -453,8 +455,13 @@ func TestPersonalCaptainKeepsOwnerOnlyRule(t *testing.T) {
 	}
 	e.waitStarted(t)
 	defer func() { e.release <- struct{}{} }()
-	if _, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-bob"}); !errors.Is(err, turn.ErrTurnOwnerOnly) {
-		t.Fatalf("personal captain, other member = %v (want ErrTurnOwnerOnly, no server queue)", err)
+	if res, err := e.coord.SendOrQueue(ctx, wsThreadID, turn.StartTurnInput{Message: "hi", UserID: "u-bob"}); err != nil || res.Queued == nil {
+		t.Fatalf("personal captain, other member = %+v, %v, want it queued", res, err)
+	}
+	e.release <- struct{}{}
+	e.waitStarted(t)
+	if got := e.turnUsers(); !slices.Equal(got, []string{"u-alice", "u-bob"}) {
+		t.Fatalf("turns ran as %q", got)
 	}
 }
 

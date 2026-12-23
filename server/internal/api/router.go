@@ -501,7 +501,7 @@ func dbErrorResponse(err error, notFoundMsg string) (status int, code, msg strin
 	case errors.Is(err, db.ErrConflict):
 		return http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again"
 	}
-	logInternalError(nil, "internal_error", err)
+	logInternalError("internal_error", err)
 	return http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again"
 }
 

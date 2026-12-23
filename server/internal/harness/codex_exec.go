@@ -130,7 +130,7 @@ type codexExecTurn struct {
 }
 
 func (t *codexExecTurn) Steer(_ context.Context, _ string) error {
-	return errors.New("steer is not supported in codex exec fallback mode")
+	return fmt.Errorf("%w: codex exec takes no messages while it works", ErrInputRefused)
 }
 
 func (t *codexExecTurn) Cancel(_ context.Context) error {

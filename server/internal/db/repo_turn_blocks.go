@@ -80,11 +80,13 @@ func turnBlocksBatch(turnID string, blocks []protocol.ChatBlock, throughSeq int6
 	return batch, nil
 }
 
-// upsertBlockSQL writes one block row; its arguments come from upsertBlockArgs.
+// upsertBlockSQL writes one block row; its arguments come from upsertBlockArgs. It names the thread in
+// an update too, so the database refuses the write when the row belongs to another one (migration 102).
 const upsertBlockSQL = `
 	INSERT INTO thread_blocks (id, thread_id, turn_id, kind, seq, payload, created_at, updated_at)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 	ON CONFLICT (id) DO UPDATE SET
+		thread_id = EXCLUDED.thread_id,
 		turn_id = COALESCE(EXCLUDED.turn_id, thread_blocks.turn_id),
 		kind = EXCLUDED.kind,
 		seq = CASE WHEN EXCLUDED.seq > 0 THEN EXCLUDED.seq ELSE thread_blocks.seq END,

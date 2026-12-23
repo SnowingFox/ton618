@@ -24,7 +24,7 @@ const MaxQueuedMessagesPerThread = 50
 const MaxHeldMessagesPerThread = 1000
 
 // ErrQueueFull: the thread already holds MaxQueuedMessagesPerThread queued messages.
-var ErrQueueFull = fmt.Errorf("too many queued messages: wait for the workstream to catch up")
+var ErrQueueFull = fmt.Errorf("too many messages already wait in this thread: send it again when some of them have run")
 
 const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error, after_cut`
 

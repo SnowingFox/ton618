@@ -43,6 +43,7 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 		return nil, err
 	}
 
+	logFallback(req, "opencode run", err)
 	return r.startRunFallbackTurn(ctx, execTarget, req, cb)
 }
 

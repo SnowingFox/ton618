@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -47,7 +48,7 @@ func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.C
 			return update
 		}
 		if try == turnEndTries {
-			log.Printf("turn %s (thread %s): its end is not saved yet: %v", e.turnID, e.threadID, err)
+			log.Printf("turn %s (thread %s): its end is not saved yet: %s", e.turnID, e.threadID, errkind.Of(err))
 			c.mu.Lock()
 			c.unwritten[e.turnID] = e
 			c.mu.Unlock()

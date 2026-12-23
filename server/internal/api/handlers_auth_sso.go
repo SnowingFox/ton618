@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
 )
@@ -59,7 +60,7 @@ func (s *Server) allowSSORateLimit(w http.ResponseWriter, r *http.Request, actio
 	key := "ratelimit:sso:" + action + ":ip:" + s.clientIP(r) + ":" + window
 	n, err := counters.Incr(r.Context(), key, ssoRateLimitWindow)
 	if err != nil {
-		log.Printf("[sso] rate limit counter error (%s): %T", action, err)
+		log.Printf("[sso] rate limit counter error (%s): %s", action, errkind.Of(err))
 		w.Header().Set("Retry-After", "5")
 		writeError(w, http.StatusServiceUnavailable, "service_unavailable", "SSO sign-in is temporarily unavailable; please try again shortly.")
 		return false
@@ -119,7 +120,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	state, err := secureRandomHex(16)
 	if err != nil {
-		log.Printf("[sso] failed to generate oauth state: %T", err)
+		log.Printf("[sso] failed to generate oauth state: %s", errkind.Of(err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "SSO sign-in is temporarily unavailable")
 		return
 	}
@@ -127,7 +128,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 	if s.ssoOAuth.Config.PKCE {
 		verifier, err = secureRandomBase64URL(32)
 		if err != nil {
-			log.Printf("[sso] failed to generate PKCE verifier: %T", err)
+			log.Printf("[sso] failed to generate PKCE verifier: %s", errkind.Of(err))
 			writeError(w, http.StatusInternalServerError, "internal_error", "SSO sign-in is temporarily unavailable")
 			return
 		}
@@ -136,7 +137,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 	if s.ssoOAuth.HasOpenIDScope() {
 		nonce, err = secureRandomHex(24)
 		if err != nil {
-			log.Printf("[sso] failed to generate OIDC nonce: %T", err)
+			log.Printf("[sso] failed to generate OIDC nonce: %s", errkind.Of(err))
 			writeError(w, http.StatusInternalServerError, "internal_error", "SSO sign-in is temporarily unavailable")
 			return
 		}
@@ -144,7 +145,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 	redirectURI := s.requestOrigin(r) + "/api/auth/sso/callback"
 	authURL, err := s.ssoOAuth.AuthorizeURL(ctx, redirectURI, state, verifier, nonce)
 	if err != nil {
-		log.Printf("[sso] authorize URL setup failed: %T", err)
+		log.Printf("[sso] authorize URL setup failed: %s", errkind.Of(err))
 		writeError(w, http.StatusBadGateway, "sso_unavailable", "SSO sign-in is temporarily unavailable")
 		return
 	}
@@ -160,7 +161,7 @@ func (s *Server) handleSSOLogin(w http.ResponseWriter, r *http.Request) {
 		raw, _ := json.Marshal(st)
 		return raw
 	}); err != nil {
-		log.Printf("[sso] failed to persist oauth flow state: %T", err)
+		log.Printf("[sso] failed to persist oauth flow state: %s", errkind.Of(err))
 		writeError(w, http.StatusInternalServerError, "internal_error", "SSO sign-in is temporarily unavailable")
 		return
 	}

@@ -274,10 +274,6 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 
 	case "AskUserQuestion":
 		items := parseClaudeQuestions(req.Input)
-		questionID := requestID
-		if questionID == "" {
-			questionID = uuid.NewString()
-		}
 		if t.cb.OnQuestion == nil {
 			_ = t.sendControlResponse(requestID, map[string]any{
 				"behavior": "deny",
@@ -286,7 +282,7 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			return
 		}
 		answers, skipped, err := t.cb.OnQuestion(t.turnCtx, QuestionRequest{
-			QuestionID: questionID,
+			QuestionID: uuid.NewString(), // requestID is Claude's own: another turn's may be the same
 			Questions:  items,
 		})
 		if err != nil || skipped {
@@ -326,10 +322,6 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			})
 			return
 		}
-		approvalID := requestID
-		if approvalID == "" {
-			approvalID = uuid.NewString()
-		}
 		summary := NormalizeApprovalSummary(req.ToolName, req.Input, firstNonEmpty(req.DecisionReason, req.Description))
 		if downgraded != "" {
 			note := fmt.Sprintf("Skip permissions was downgraded to %q by local Claude settings.", downgraded)
@@ -340,7 +332,7 @@ func (t *claudeActiveTurn) handleControlRequest(requestID string, rawReq json.Ra
 			}
 		}
 		decision, err := t.cb.OnApproval(t.turnCtx, ApprovalRequest{
-			ApprovalID: approvalID,
+			ApprovalID: uuid.NewString(), // like QuestionID above
 			CallID:     req.ToolUseID,
 			ToolName:   req.ToolName,
 			Reason:     summary,

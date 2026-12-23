@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -131,7 +132,7 @@ func (c *Coordinator) prepareRuntimeCLI(ctx context.Context, l turnLaunch, res *
 	reason := ""
 	if cerr != nil {
 		err, reason = cerr, cerr.reason
-		log.Printf("target %s: ton CLI for agents: %s", l.tgtCfg.ID, sanitizeSetupDetail(firstNonEmptyStr(cerr.detail, cerr.reason)))
+		log.Printf("target %s: ton CLI for agents: %s", l.tgtCfg.ID, errkind.Text(firstNonEmptyStr(cerr.detail, cerr.reason)))
 	}
 	c.noteNoCLI(ctx, l, reason, env.path.bin == "")
 	res.addSpan("runtime.cli", start, err, map[string]any{"installed": installed})

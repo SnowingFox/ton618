@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -67,7 +68,7 @@ func (n *Normalizer) persistUsageBaseline(ctx context.Context, snap *protocol.Us
 		return
 	}
 	if err := bs.PutUsageBaseline(ctx, n.threadID, harnessID, snap.SessionID, *snap); err != nil {
-		log.Printf("thread %s: persist usage baseline: %v", n.threadID, err)
+		log.Printf("thread %s: persist usage baseline: %s", n.threadID, errkind.Of(err))
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -66,9 +67,9 @@ func (c *Coordinator) finishTurn(
 		if onFin != nil {
 			onFin(thread.ID)
 		}
-		// Members who wrote while this turn ran are next (TON-228).
+		// What was written while this turn ran is next (TON-228, TON-381).
 		if !m.shutdown.Load() {
-			c.afterWorkstreamTurn(thread)
+			go c.DrainThreadQueue(context.Background(), thread.ID)
 		}
 	}()
 
@@ -123,7 +124,7 @@ func (c *Coordinator) finishTurn(
 					}
 				}
 			} else {
-				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %s", turnRecord.ID, thread.ID, errkind.Of(retryErr))
 			}
 		}
 	}

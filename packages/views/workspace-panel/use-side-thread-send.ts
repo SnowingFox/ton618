@@ -272,6 +272,10 @@ export function useSideThreadSend({
                 steerTurn.mutateAsync({ threadId: sideThreadId, text, attachments: att, replyTo }),
                 {
                   onSuccess: (receipt) => {
+                    if (isQueuedSendResponse(receipt)) {
+                      useThreadInteractionStore.getState().removeSteer(sideThreadId, queueId);
+                      return;
+                    }
                     if (att && receipt?.steerId) {
                       useThreadStreamStore
                         .getState()

@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/connectors"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -221,7 +222,7 @@ func (s *Server) saveRegisteredLarkConnector(ctx context.Context, workspaceID, u
 			return
 		}
 		if err := s.db.LinkConnectorIdentity(ctx, connectorID, res.InstallerOpenID, "", userID); err != nil {
-			log.Printf("lark registration: link installer: %v", err)
+			log.Printf("lark registration: link installer: %s", errkind.Of(err))
 		}
 	}
 	for _, c := range existing {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -284,7 +285,7 @@ func (s *Server) reconcileWorkstream(ctx context.Context, id string) (retry bool
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Printf("workstream %s: reconcile tracking issue status: %v", id, err)
+			log.Printf("workstream %s: reconcile tracking issue status: %s", id, errkind.Of(err))
 		}
 		return true // transient: retry with backoff, and the sweep covers it regardless
 	}
@@ -311,7 +312,7 @@ func (s *Server) sweepWorkstreams(ctx context.Context) {
 		r.mu.Unlock()
 		if err != nil {
 			if ctx.Err() == nil {
-				log.Printf("workstream status sweep: %v", err)
+				log.Printf("workstream status sweep: %s", errkind.Of(err))
 			}
 			return // the next sweep starts over
 		}

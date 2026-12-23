@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -290,7 +291,7 @@ func (c *Coordinator) hydrateAttachmentsForHarness(
 		if kind == "file" && strings.TrimSpace(out[i].Path) == "" && execTarget != nil {
 			materializedPath, cleanup, matErr := materializeBlobOnTarget(ctx, blobs, row, thread.ID, execTarget)
 			if matErr != nil {
-				log.Printf("attachments: failed to materialize %s on target %s: %v", row.ID, execTarget.Kind(), matErr)
+				log.Printf("attachments: failed to materialize %s on target %s: %s", row.ID, execTarget.Kind(), errkind.Of(matErr))
 				continue
 			}
 			if cleanup != nil {
@@ -373,7 +374,7 @@ func materializeBlobOnTarget(
 	cleanup := func(cleanCtx context.Context) {
 		once.Do(func() {
 			if err := target.RemoveDirUnder(cleanCtx, execTarget, baseDir, subDirs, true); err != nil {
-				log.Printf("attachments: cleanup staged dir %s on target %s: %v", strings.Join(subDirs, "/"), execTarget.Kind(), err)
+				log.Printf("attachments: thread %s: cleanup staged files on target %s: %s", threadID, execTarget.Kind(), errkind.Of(err))
 			}
 		})
 	}

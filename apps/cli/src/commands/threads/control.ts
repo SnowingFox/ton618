@@ -57,8 +57,7 @@ export const runThreadsSendCommand = async (
       writeLine(runtime, `${HELD_NOTE}  id=${turn.queued.id}`);
       return 0;
     }
-    // A workstream: another member's turn runs; this message goes next (TON-228).
-    writeLine(runtime, `Queued on workstream ${shortId(threadId)}: it sends when the running turn ends  id=${turn.queued.id}`);
+    writeLine(runtime, `Queued on thread ${shortId(threadId)}: it runs when the running turn ends  id=${turn.queued.id}`);
     return 0;
   }
   const colorize = shouldColorize(options, runtime);
@@ -138,10 +137,15 @@ export const runThreadsSteerCommand = async (
 
   const client = runtime.createClient(options);
   const threadId = await resolveThreadId(client, rawId, runtime, options);
-  await client.steerTurn(threadId, text);
+  const res = await client.steerTurn(threadId, text);
+  const queued = isQueuedSendResponse(res) ? res.queued : undefined;
 
   if (isJsonMode(options)) {
-    writeJson(runtime, { ok: true, threadId, action: 'steer', text });
+    writeJson(runtime, { ok: true, threadId, action: 'steer', text, ...(queued ? { queued } : {}) });
+    return 0;
+  }
+  if (queued) {
+    writeLine(runtime, `Queued on thread ${shortId(threadId)}: the running turn takes no messages, it runs next  id=${queued.id}`);
     return 0;
   }
 
