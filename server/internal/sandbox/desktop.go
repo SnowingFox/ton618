@@ -79,7 +79,7 @@ func (s *Service) MarkDesktopUnavailable(ctx context.Context, serviceID string) 
 		}
 		rowSnap := cur.row
 		s.mu.Unlock()
-		ci := capsInfo(rowSnap, caps, s.reachable(e, now), rowSnap.HealthError)
+		ci := s.capsInfo(rowSnap, caps, s.reachable(e, now), rowSnap.HealthError)
 		if ci.Template == "" {
 			ci.Template = s.serviceTemplate(e)
 		}

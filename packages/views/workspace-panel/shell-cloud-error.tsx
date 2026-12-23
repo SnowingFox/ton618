@@ -8,18 +8,20 @@ export function ShellCloudError({ code, message, onRetry }: {
   /** Missing when the viewer can't open a terminal here. */
   onRetry?: () => void;
 }): React.JSX.Element {
-  // Written for people, and nothing broke: they may not open one, or not any more.
-  const refused = code === "read_only" || code === "access_revoked";
+  // Written for people, and nothing broke: they may not open one, or not any more, or this sandbox has none.
+  const refused = ["read_only", "access_revoked", "no_terminal", "old_agent"].includes(code ?? "");
+  const sleeping = code === "sandbox_sleeping";
+  const calm = refused || sleeping;
   return (
     <div data-slot="shell-overlay" className="absolute inset-0 flex items-center justify-center">
       <Notice
         form="block"
         live
-        tone={refused ? "neutral" : "error"}
-        details={refused ? [] : [...(message ? [{ label: "Message", value: message }] : []), ...(code ? [{ label: "Code", value: code }] : [])]}
-        action={onRetry && !refused ? <NoticeAction onClick={onRetry}>Try again</NoticeAction> : undefined}
+        tone={calm ? "neutral" : "error"}
+        details={calm ? [] : [...(message ? [{ label: "Message", value: message }] : []), ...(code ? [{ label: "Code", value: code }] : [])]}
+        action={onRetry && !refused ? <NoticeAction onClick={onRetry}>{sleeping ? "Wake" : "Try again"}</NoticeAction> : undefined}
       >
-        {refused ? message : code === "wake_failed" ? "The sandbox couldn't wake." : "The terminal couldn't open."}
+        {refused ? message : sleeping ? "The sandbox is asleep." : code === "wake_failed" ? "The sandbox couldn't wake." : "The terminal couldn't open."}
       </Notice>
     </div>
   );

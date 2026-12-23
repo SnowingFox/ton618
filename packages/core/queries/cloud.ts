@@ -319,7 +319,7 @@ export function useWakeThreadSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<CloudSandbox, Error, { threadId: string; source?: "manual" | "auto" }>({
-    mutationFn: ({ threadId }) => api.wakeThreadSandbox(threadId),
+    mutationFn: ({ threadId, source }) => api.wakeThreadSandbox(threadId, source),
     onMutate: ({ threadId, source }) => {
       if (source !== "auto") {
         clearCloudThreadManuallySlept(threadId);

@@ -289,6 +289,11 @@ export function resolveShellSandboxRecovery(
   return { action: "retry_same" };
 }
 
+/** What the tab shows when a wake was refused: "no_terminal" is an answer, everything else a failure. */
+export function shellWakeErrorCode(err: unknown): "no_terminal" | "wake_failed" {
+  return (err as { code?: unknown } | null)?.code === "no_terminal" ? "no_terminal" : "wake_failed";
+}
+
 /** Whether the bottom status bar should offer a Wake machine action for this shell error state. */
 export function shouldOfferShellWake(errorCode: string | null): boolean {
   return (
@@ -379,6 +384,8 @@ export type ShellServerFrame =
       cwd?: string;
       readOnly?: boolean;
       reattached?: boolean;
+      /** One line for the person, e.g. that the earlier shell has ended. */
+      message?: string;
     }
   | { type: "exit"; exitCode?: number; status?: string; message?: string }
   | { type: "error"; code?: string; message?: string }
@@ -406,6 +413,7 @@ export function parseShellServerFrame(raw: string): ShellServerFrame | null {
           cwd: typeof parsed.cwd === "string" ? parsed.cwd : undefined,
           readOnly: parsed.readOnly === true,
           reattached: parsed.reattached === true,
+          message: typeof parsed.message === "string" ? parsed.message : undefined,
         };
       case "exit":
         return {

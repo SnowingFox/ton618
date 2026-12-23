@@ -163,6 +163,8 @@ type Info struct {
 	PausedAt     time.Time // since when it is paused (zero = the provider does not say)
 	DeletesAt    time.Time // when the provider itself would delete it (zero = never, or it does not say)
 	Metadata     map[string]string
+	// SettingsVersion counts the changes of the settings that Create makes a sandbox with. Only from Create.
+	SettingsVersion int
 }
 
 // Conn is how the service reaches a sandbox after Create/Connect.

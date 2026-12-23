@@ -42,6 +42,8 @@ type PTYSpec struct {
 	Env  map[string]string
 	// IdleTimeout overrides DefaultPTYIdleTimeout when > 0 (clamped to MaxPTYIdleTimeout).
 	IdleTimeout time.Duration
+	// KeepWhileRunning: the timeout waits for a program that runs in front of the shell.
+	KeepWhileRunning bool
 	// HomeDirOverride overrides os.UserHomeDir for deterministic tests.
 	HomeDirOverride string
 	// OnDone, when set, is invoked once after a local PTY exits or is closed (embedded slot release).
@@ -86,6 +88,8 @@ type PTYStartPayload struct {
 	Rows          uint16            `json:"rows,omitempty"`
 	Env           map[string]string `json:"env,omitempty"`
 	IdleTimeoutMS int64             `json:"idleTimeoutMs,omitempty"`
+	// KeepWhileRunning is PTYSpec.KeepWhileRunning. Daemons before it close the shell all the same.
+	KeepWhileRunning bool `json:"keepWhileRunning,omitempty"`
 }
 
 // PTYStartedPayload acknowledges node.pty.start with the spawned shell's PID and actual cwd.

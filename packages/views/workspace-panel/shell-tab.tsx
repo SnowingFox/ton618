@@ -30,6 +30,7 @@ import {
   deriveShellTabTooltip,
   parseShellServerFrame,
   resolveShellSandboxRecovery,
+  shellWakeErrorCode,
   shouldOfferShellWake,
 } from "./shell-model";
 import {
@@ -258,7 +259,7 @@ export function ShellTab({
     } catch (err) {
       if (!mountedRef.current) return;
       setPhase("error");
-      setErrorCode("wake_failed");
+      setErrorCode(shellWakeErrorCode(err));
       setErrorMessage(err instanceof Error ? err.message : "Could not wake the cloud machine");
     } finally {
       wakeInFlightRef.current = false;
@@ -441,6 +442,7 @@ export function ShellTab({
           setErrorCode(null);
           setErrorMessage(null);
           updateTooltip(true);
+          if (frame.message) termRef.current?.writeln(`\r\n\x1b[2m${frame.message}\x1b[0m`);
           requestAnimationFrame(() => {
             fitAndSync({ forceResize: !frame.readOnly });
             if (activeRef.current) termRef.current?.focus();
