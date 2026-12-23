@@ -55,6 +55,9 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
+	if c.waitsForGitHost(threadID) {
+		return SendResult{}, ErrTurnAlreadyActive
+	}
 	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}

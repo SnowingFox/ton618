@@ -30,6 +30,9 @@ type GitAccessInput struct {
 type GitHostProblem struct {
 	Message string // a sentence for the person, with what to do
 	Err     error
+	Host    string
+	// Away: it gave no answer, or one that says "later" (Limited: it was asked too often). Asking again can help.
+	Away, Limited bool
 }
 
 func (e *GitHostProblem) Error() string { return e.Message }
@@ -53,6 +56,8 @@ type GitAccess struct {
 	CloneURL string
 	// Message, Fix: when not usable, who has to do what, and the button the thread offers.
 	Message, Fix string
+	// Left: the person isn't in the workspace any more, in words. A public repository is usable all the same.
+	Left string
 }
 
 // GitAccessSource is how the coordinator learns a person's access. An error means the Git host
@@ -81,7 +86,10 @@ func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt pro
 }
 
 // gitAccessError: the person can't use the project's repository. Its text names who has to act.
-type gitAccessError struct{ message, fix string }
+type gitAccessError struct {
+	message, fix string
+	problem      *GitHostProblem // the host couldn't be asked
+}
 
 func (e *gitAccessError) Error() string { return e.message }
 
@@ -90,14 +98,15 @@ func (e *gitAccessError) Error() string { return e.message }
 func (c *Coordinator) requireGitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, after GitAccess) (GitAccess, error) {
 	a, err := c.gitAccess(ctx, workspaceID, tgt, project, false, after)
 	why := "its Git host didn't answer. Try again"
-	if p := (*GitHostProblem)(nil); errors.As(err, &p) {
+	var p *GitHostProblem
+	if errors.As(err, &p) {
 		why = p.Message
 	}
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return a, ctx.Err()
 	case err != nil:
-		return a, &gitAccessError{fix: protocol.CheckoutFixRetry,
+		return a, &gitAccessError{fix: protocol.CheckoutFixRetry, problem: p,
 			message: "Couldn't check access to " + protocol.RepoDisplayName(project) + ": " + why}
 	case !a.OwnComputer && !a.Usable:
 		return a, &gitAccessError{message: a.Message, fix: a.Fix}
@@ -130,14 +139,21 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 		return true
 	}
 	start := time.Now()
+	if isCloudTarget(l.tgtCfg) {
+		l.m.gitWait.Store(start.UnixNano())
+		defer l.m.gitWait.Store(0)
+	}
 	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj, GitAccess{})
+	if hostAway(err) != nil && isCloudTarget(l.tgtCfg) {
+		err = c.waitForGitHost(ctx, l, thread, proj, err)
+	}
 	res.addSpan("git.access", start, err, map[string]any{"projectId": proj.ID})
 	if err == nil {
 		return true
 	}
 	var denied *gitAccessError
 	if !errors.As(err, &denied) {
-		c.failLaunch(l, "", nil) // cancelled meanwhile
+		c.failLaunch(l, "", nil) // stopped meanwhile, by a person or with the server
 		return false
 	}
 	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)

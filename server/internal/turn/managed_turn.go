@@ -35,6 +35,8 @@ type managedTurn struct {
 	agents harness.AgentProcesses
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
+	// gitWait is since when a Cloud turn asks its Git host, in Unix nanoseconds (0 = it doesn't).
+	gitWait atomic.Int64
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
 	runNode string
