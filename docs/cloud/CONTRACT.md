@@ -273,7 +273,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes never waits.
 
-`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it.
+`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. `GET /api/usage/sandboxes?from=&to=&tz=` is the same for any range, also by day and size, with the most memory that ran at once.
 
 **Server address seen from sandboxes**:
 
@@ -301,7 +301,8 @@ Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So do
 - **Key.** The service remembers a mark of its key, not the key. With another key, nothing counts as gone and nothing new starts until its list shows one of our sandboxes: a key of another Agent37 workspace would find none of them.
 - **Memory.** The account lets only so much run at once (`memory_limit_gb`: 32 GB before the first top-up, 40 after it, 200 from 50 USD). ton618 reads it with the balance about once a minute, so a top-up counts without a change of a setting.
 - **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
-- **Not there yet:** terminal, desktop, port previews, snapshots, metrics and logs. Opening a thread starts nothing; a message does.
+- **Metrics.** CPU, memory and disk, about one sample a minute, from two minutes after the start. They are read only while somebody looks, at most every 30 seconds for a window of time, and that doesn't wake a paused sandbox. A paused one shows its last values.
+- **Not there yet:** terminal, desktop, port previews, snapshots and logs. Opening a thread starts nothing; a message does.
 - Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 
 ## Network: what a sandbox must reach

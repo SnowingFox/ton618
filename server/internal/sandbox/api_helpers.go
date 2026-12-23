@@ -122,8 +122,11 @@ func (s *Service) Metrics(ctx context.Context, r db.CloudSandboxRow, rng time.Du
 		return nil, ErrNoMetrics
 	}
 	to := s.now()
-	if r.EndedAt != nil {
+	switch {
+	case r.EndedAt != nil:
 		to = *r.EndedAt
+	case r.State == protocol.CloudSandboxPaused && r.PausedAt != nil:
+		to = *r.PausedAt // its last values, however long ago that is
 	}
 	ms, err := mr.Metrics(ctx, CallMeta{RequestID: NewRequestID()}, r.ProviderRef, to.Add(-rng), to)
 	if err != nil {

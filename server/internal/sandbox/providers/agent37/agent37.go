@@ -63,6 +63,7 @@ type Driver struct {
 	asleep   map[string]time.Time // when we put it to sleep: their status can be a moment behind
 	lastUsed map[string]time.Time // when a command last went there
 	woken    map[string]time.Time
+	metrics  map[metricsKey]*metricsRead
 }
 
 // New builds a driver. It fails only on settings that can't work.
@@ -70,7 +71,7 @@ func New(cfg Config) (*Driver, error) {
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return nil, errors.New("no API key (TON618_AGENT37_API_KEY)")
 	}
-	d := &Driver{cfg: cfg, client: cfg.HTTPClient, retryGap: cfg.RetryGap, otherKey: cfg.KeyChanged, asleep: map[string]time.Time{}, lastUsed: map[string]time.Time{}, woken: map[string]time.Time{}}
+	d := &Driver{cfg: cfg, client: cfg.HTTPClient, retryGap: cfg.RetryGap, otherKey: cfg.KeyChanged, asleep: map[string]time.Time{}, lastUsed: map[string]time.Time{}, woken: map[string]time.Time{}, metrics: map[metricsKey]*metricsRead{}}
 	for _, u := range []struct {
 		name, raw, def string
 		to             *string
@@ -110,7 +111,7 @@ func (d *Driver) Provider() sandbox.ProviderID { return sandbox.ProviderAgent37 
 // Capabilities implements sandbox.Driver. Terminal, desktop, ports, snapshots, metrics and logs are off: nothing here
 // serves them yet.
 func (d *Driver) Capabilities() sandbox.Capabilities {
-	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, Isolation: sandbox.IsolationGVisor, Template: d.cfg.Template}
+	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, Isolation: sandbox.IsolationGVisor, Metrics: true, Template: d.cfg.Template}
 }
 
 type resources struct {
@@ -385,4 +386,5 @@ var (
 	_ sandbox.Driver        = (*Driver)(nil)
 	_ sandbox.FileWriter    = (*Driver)(nil)
 	_ sandbox.BalanceReader = (*Driver)(nil)
+	_ sandbox.MetricsReader = (*Driver)(nil)
 )

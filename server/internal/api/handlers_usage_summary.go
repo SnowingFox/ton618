@@ -20,24 +20,9 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	from, err := parseUsageTime(q.Get("from"), false)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", "from must be RFC3339 or YYYY-MM-DD")
+	from, to, loc, ok := usageRange(w, r)
+	if !ok {
 		return
-	}
-	to, err := parseUsageTime(q.Get("to"), true)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "validation_error", "to must be RFC3339 or YYYY-MM-DD")
-		return
-	}
-	loc := time.UTC
-	if tz := strings.TrimSpace(q.Get("tz")); tz != "" {
-		l, err := time.LoadLocation(tz)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "validation_error", "tz must be an IANA time zone")
-			return
-		}
-		loc = l
 	}
 
 	wsID, uid := s.callerWorkspaceID(r), s.callerUserID(r)
@@ -58,6 +43,49 @@ func (s *Server) handleGetUsageSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, summary)
+}
+
+// usageRange reads from, to and tz. When one is wrong, it has written the answer.
+func usageRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, loc *time.Location, ok bool) {
+	q := r.URL.Query()
+	from, err := parseUsageTime(q.Get("from"), false)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "from must be RFC3339 or YYYY-MM-DD")
+		return from, to, nil, false
+	}
+	if to, err = parseUsageTime(q.Get("to"), true); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", "to must be RFC3339 or YYYY-MM-DD")
+		return from, to, nil, false
+	}
+	loc = time.UTC
+	if tz := strings.TrimSpace(q.Get("tz")); tz != "" {
+		if loc, err = time.LoadLocation(tz); err != nil || loc == time.Local {
+			writeError(w, http.StatusBadRequest, "validation_error", "tz must be an IANA time zone")
+			return from, to, nil, false
+		}
+	}
+	return from, to, loc, true
+}
+
+// handleGetSandboxUsage serves GET /api/usage/sandboxes?from&to&tz: what the workspace's cloud sandboxes used. 404 when Cloud
+// is off for the caller.
+func (s *Server) handleGetSandboxUsage(w http.ResponseWriter, r *http.Request) {
+	if !s.billingReady(w) {
+		return
+	}
+	from, to, loc, ok := usageRange(w, r)
+	if !ok {
+		return
+	}
+	out, err := s.ledger.SandboxUsage(r.Context(), s.requestWorkspaceID(r), billing.SummaryQuery{From: from, To: to, Location: loc, ViewerUserID: s.callerUserID(r)})
+	switch {
+	case err != nil:
+		writeBillingError(w, err)
+	case out == nil:
+		writeError(w, http.StatusNotFound, "not_found", "Cloud is not enabled on this server")
+	default:
+		writeJSON(w, http.StatusOK, out)
+	}
 }
 
 // listPriceMicros prices tokens at the catalog list price (harness.PriceUsage), in micro-USD.
