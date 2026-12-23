@@ -208,6 +208,17 @@ describe("Cloud footer and popover", () => {
     expect(wakeHtml).not.toContain('data-slot="footer-cloud-metrics-skeleton"');
   });
 
+  test("no disk line until the disk was measured: a sandbox never uses 0 GB (TON-425)", () => {
+    const qc = createDefaultQueryClient();
+    qc.setQueryData(queryKeys.auth.whoami(), OWNER);
+    qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_new", { busy: true }));
+    qc.setQueryData(queryKeys.cloud.metrics("sbx_new", "15m"), [sample(-5_000, 19, 0.5, 0)]);
+    const html = renderOpen(qc);
+    expect(html).toContain("0.5 of 8 GB");
+    expect(html).not.toContain(">Disk<");
+    expect(html).not.toContain('role="meter"');
+  });
+
   test("omits metrics for non-owner viewers, when provider disables them, during sandbox switch, or when empty", () => {
     const qc = createDefaultQueryClient();
     const live = sandbox("sbx_nom", { busy: false });
