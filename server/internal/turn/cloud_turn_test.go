@@ -557,7 +557,7 @@ func TestCloudSubscriptionRouteIsRefusedAndNeverPlaced(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := e.f.store.turns[rec.ID]
-			if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodeCloudSubscription || !strings.Contains(got.ErrorMessage, "Run on a device") {
+			if got.Status != protocol.TurnStatusFailed || got.ErrorCode != turn.ErrorCodeCloudSubscription || !strings.Contains(got.ErrorMessage, "add one in Settings > Models") || !strings.Contains(got.ErrorMessage, "connect a computer") {
 				t.Fatalf("turn = %s %s %q", got.Status, got.ErrorCode, got.ErrorMessage)
 			}
 			if rows, _, err := e.pg.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ThreadID: th.ID, Limit: 5}); err != nil || len(rows) != 0 {
