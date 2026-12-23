@@ -14,10 +14,11 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// A project only one person sees (TON-369, Project.OnlyUserID). It is made from a Git folder whose
-// remote is missing or can't be reached with that person's account. canAccessProject hides it from
-// everybody else, admins included, and everything about it asks canAccessProject. Its threads are
-// private (a trigger on threads, 091). Until its address is saved it runs on its device only.
+// A project only one person sees (Project.OnlyUserID): because they chose Personal (TON-408), or
+// because its Git remote is missing or can't be reached with their account (TON-369). canAccessProject
+// hides it from everybody else, admins included, and everything about it asks canAccessProject. That it
+// exists is all an admin learns, from one list (mayKnowOfProject). Its threads are private (a trigger
+// on threads, 091). Until its address is saved it runs on its device only.
 
 const (
 	errCodeOnlyYouProject = "project_only_you"
@@ -28,6 +29,13 @@ const (
 // maySeeOnly reports whether p is the one person something belongs to ("" = it is everybody's).
 func (s *Server) maySeeOnly(p auth.Principal, onlyUserID string) bool {
 	return onlyUserID == "" || onlyUserID == s.principalUserID(p)
+}
+
+// mayKnowOfProject reports whether p may learn that somebody else's personal project exists: workspace
+// admins, themselves and not their agents (canChangeWorkspaceConfig). It opens nothing: what they get is
+// protocol.MemberProject, and by id the project stays 404 for them (canAccessProject).
+func (s *Server) mayKnowOfProject(p auth.Principal, workspaceID string) bool {
+	return s.inCallerWorkspace(p, workspaceID) && s.canChangeWorkspaceConfig(p)
 }
 
 // visibleProjects keeps what p may see.
@@ -171,11 +179,13 @@ func (s *Server) checkProjectSharing(w http.ResponseWriter, r *http.Request, pro
 	}
 	switch {
 	case !*in.Shared && proj.OnlyUserID == "":
-		writeError(w, http.StatusBadRequest, "validation_error", "a project the workspace sees can't be made private again")
+		writeError(w, http.StatusBadRequest, "validation_error", "a workspace project can't be made personal")
 		return nil, false
 	case !*in.Shared:
 		writeError(w, http.StatusBadRequest, "validation_error", "shared can only be true")
 		return nil, false
+	case s.shareableAsItIs(r.Context(), proj):
+		return nil, true
 	case proj.OnlyUserID != "" && in.addressAfter(proj) == "":
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, "Your account can't reach the project's Git remote yet, so it can't be shared. Check it again first")
 		return nil, false
@@ -263,36 +273,13 @@ func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID 
 	return true
 }
 
-// decideFolders checks the folders of a project that is being created. shown is what the person read
-// before: only they will see it, or everybody (nil: nothing). Not known is never shared: when the
-// dialog couldn't check, the project is theirs alone and nothing is asked. When the answer is another
-// one by now, the request is answered with it (ok = false), so that they decide on what is true.
-func (s *Server) decideFolders(w http.ResponseWriter, r *http.Request, workspaceID string, exec target.ExecutionTarget, folders []folderToCheck, shown *bool, notChecked bool) (addresses []string, check *protocol.ProjectGitCheck, ok bool) {
-	if notChecked {
-		return nil, &protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: "The Git remote wasn't checked"}, true
-	}
-	addresses, out := s.checkFolders(r, workspaceID, exec, folders)
-	if shown == nil || out.OnlyYou == *shown {
-		return addresses, &out.Check, true
-	}
-	if !s.sayRefused(w, r, workspaceID, &out) {
-		return nil, nil, false
-	}
-	message := "This changed since you looked: only you would see the project now. Look again, then create it"
-	if !out.OnlyYou {
-		message = "This changed since you looked: everyone in the workspace would see the project now. Look again, then create it"
-	}
-	writeJSON(w, http.StatusConflict, map[string]any{"code": errCodeAccessChanged, "error": message, "message": message, "folderCheck": out})
-	return nil, nil, false
-}
-
 // mayAddFolders: a project that others see, or that can run in the cloud, takes no Git folder that the
 // person's account can't reach (TON-369). It isn't made private for that: they add the folder as a
 // project of its own. A plain folder in a project everybody sees stays allowed, as before. The address
 // that was checked is the one to save, so it is set on add.
-func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
-	if proj.OnlyUserID != "" && strings.TrimSpace(proj.RepoURL) == "" {
-		return true // it stays on its device anyway
+func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
+	if strings.TrimSpace(proj.RepoURL) == "" && (proj.OnlyUserID != "" || s.sharedWithWorkspace(r.Context(), tgt)) {
+		return true // it stays on its device, or everybody reaches the folder there
 	}
 	var folders []folderToCheck
 	var at []int
@@ -317,38 +304,6 @@ func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj prot
 	writeJSON(w, http.StatusConflict, map[string]any{"code": errCodeOnlyYouProject, "folderCheck": out,
 		"message": out.Check.Message + ". Add it as a project of its own: only you will see it", "error": out.Check.Message})
 	return false
-}
-
-// newProjectAccess decides who sees a new project: only the person who adds it when its Git address
-// can't be used. It answers the request itself (ok = false) when the workspace has no private threads,
-// because a project like that has nothing else.
-func (s *Server) newProjectAccess(w http.ResponseWriter, r *http.Request, workspaceID string, check *protocol.ProjectGitCheck) (onlyUserID string, ok bool) {
-	if check == nil || check.OK {
-		return "", true
-	}
-	person := s.callerUserID(r)
-	if person == "" {
-		writeError(w, http.StatusForbidden, "forbidden", "Only a signed-in person can add a project whose Git address can't be used")
-		return "", false
-	}
-	ws, err := s.db.GetWorkspace(r.Context(), workspaceID)
-	if err != nil {
-		handleDBError(w, err, "workspace not found")
-		return "", false
-	}
-	if !ws.AllowPrivateThreads {
-		writeError(w, http.StatusConflict, "private_threads_disabled", onlyYouRefused(check))
-		return "", false
-	}
-	return person, true
-}
-
-func onlyYouRefused(check *protocol.ProjectGitCheck) string {
-	why := ""
-	if check != nil && !check.OK {
-		why = check.Message + ". "
-	}
-	return why + "It could only be added for you alone, and this workspace doesn't allow private threads"
 }
 
 // POST /api/projects/check-folder {targetId, cwd, folders}: what adding this folder, or these
@@ -382,7 +337,7 @@ func (s *Server) handleCheckProjectFolder(w http.ResponseWriter, r *http.Request
 		exec, _ = rt.Target(tgt)
 	}
 	wsID := s.callerWorkspaceID(r)
-	_, out := s.checkFolders(r, wsID, exec, selectedFolders(append([]string{primary}, extra...)...))
+	_, out := s.checkFoldersOn(r, wsID, tgt, exec, selectedFolders(append([]string{primary}, extra...)...))
 	if !s.sayRefused(w, r, wsID, &out) {
 		return
 	}

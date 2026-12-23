@@ -10,6 +10,7 @@ import {
   useUpdateProject,
   type ExecutionTarget,
   type Project,
+  type ProjectScope,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { isMachineTarget } from "../devboxes/devbox-utils";
@@ -128,16 +129,22 @@ export function useNewProjectFlow({
   const checksFolder = step.kind === "create" && draft.source === "folder" && Boolean(draft.targetId && draft.path);
   const pickedFolders = pathsOf(draft);
   const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
-  const workspaceName = useBootstrap().data?.workspace?.name;
+  const workspace = useBootstrap().data?.workspace;
+  // Who it is for (TON-408): personal unless the person says otherwise, as for a device.
+  const [pickedScope, setScope] = React.useState<ProjectScope>("personal");
+  const personalOff = workspace?.allowPrivateThreads === false ? "This workspace doesn't allow private threads" : undefined;
+  const wanted: ProjectScope = personalOff ? "workspace" : pickedScope;
   const sandboxes = useCloudConfig({ enabled: checksFolder });
   const access = checksFolder
     ? folderAccessView({
+        scope: wanted,
         check: folderCheck.data,
         failed: folderCheck.isError,
-        workspaceName,
         cloudEnabled: sandboxes.data?.enabled ?? (sandboxes.isError ? false : undefined),
       })
     : undefined;
+  const scopeOff = { personal: personalOff, workspace: access?.workspaceOff };
+  const scope: ProjectScope = scopeOff.workspace && !personalOff ? "personal" : wanted;
 
   const go = (next: NewProjectStep) => {
     setError(null);
@@ -192,17 +199,17 @@ export function useNewProjectFlow({
         const folders = pathsOf(d);
         created = await createProject.mutateAsync({
           name,
+          scope,
           cwd: folders[0]!,
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
           ...(folders.length > 1 ? { folders } : {}),
-          // What the person read. The server asks again when that isn't true any more.
-          ...(access ? { onlyYou: access.onlyYou } : {}),
           ...(access?.notChecked ? { notChecked: true } : {}),
         });
       } else if (d.source === "empty") {
         created = await createProject.mutateAsync({
           name,
+          scope,
           cwd: (d.path ?? emptyProjectDir(name)).trim(),
           targetId: d.targetId!,
           empty: true,
@@ -210,6 +217,7 @@ export function useNewProjectFlow({
       } else if (d.source === "git-url") {
         created = await createProject.mutateAsync({
           name,
+          scope,
           cwd: "",
           targetId: "",
           repoUrl: d.gitUrl!.trim(),
@@ -222,6 +230,7 @@ export function useNewProjectFlow({
         const knownBranch = d.repo?.defaultBranch;
         created = await createProject.mutateAsync({
           name,
+          scope,
           cwd: onCloud ? "" : (d.path ?? "").trim(),
           targetId: onCloud ? CLOUD_PROJECT_TARGET : d.targetId!,
           repoUrl,
@@ -265,6 +274,7 @@ export function useNewProjectFlow({
     try {
       const created = await createProject.mutateAsync({
         name,
+        scope,
         cwd: "",
         targetId: "",
         repoUrl,
@@ -504,6 +514,9 @@ export function useNewProjectFlow({
     : MAX_PROJECT_FOLDERS;
 
   return {
+    scope,
+    setScope,
+    scopeOff,
     machines,
     targetsLoading: targetsQuery.isPending,
     cloudEnabled,

@@ -173,6 +173,7 @@ func (s *Server) Router() http.Handler {
 		api.Post("/projects", s.handleCreateProject)
 		api.Post("/projects/probe-git-url", s.handleProbeProjectGitURL)
 		api.Post("/projects/check-folder", s.handleCheckProjectFolder)
+		api.Get("/projects/members", s.handleListMemberProjects)
 		api.Get("/projects/{id}", s.handleGetProject)
 		api.Get("/projects/{id}/git-address", s.handleGetProjectGitAddress)
 		api.Get("/projects/{id}/overview", s.handleGetProjectOverview)

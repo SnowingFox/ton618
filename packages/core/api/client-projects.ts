@@ -6,7 +6,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
 } from "../protocol/targets";
-import type { ProjectFolderCheck, ProjectGitAddress } from "../protocol/project-git";
+import type { MemberProject, ProjectFolderCheck, ProjectGitAddress, ProjectScope } from "../protocol/project-git";
 import type {
   Environment,
   EnvironmentVersion,
@@ -48,11 +48,11 @@ export interface CreateProjectInput {
    */
   folders?: string[];
   /**
-   * What the dialog told the person: only they will see it, or everybody. 409 `project_access_changed`
-   * with the new `folderCheck` when that isn't true any more.
+   * Who it is for (TON-408). 409 `project_access_changed` with the `folderCheck` when a folder can't be
+   * a workspace project. Without a scope it is the workspace's when it can be.
    */
-  onlyYou?: boolean;
-  /** The dialog couldn't check the folders. The project is theirs alone then. */
+  scope?: ProjectScope;
+  /** The dialog couldn't check the folders. The project is personal then. */
   notChecked?: boolean;
 }
 
@@ -130,6 +130,11 @@ export const projectClientMethods = {
   async listProjects(this: Ton618ApiTransport, signal?: AbortSignal): Promise<Project[]> {
     const data = await this.request<unknown>("/api/projects", { signal });
     return asArray<Project>(data);
+  },
+
+  /** Admins only: that other people's personal projects exist, and nothing from inside them. */
+  async listMemberProjects(this: Ton618ApiTransport, signal?: AbortSignal): Promise<MemberProject[]> {
+    return asArray<MemberProject>(await this.request<unknown>("/api/projects/members", { signal }));
   },
 
   getProject(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<Project> {

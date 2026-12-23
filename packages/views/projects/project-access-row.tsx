@@ -13,9 +13,9 @@ import {
   toast,
 } from "@ton618/ui";
 
-/** "Access" in the settings of a project only one person sees (TON-369). Sharing it is their own
- * choice, and there is no way back. */
-export function ProjectAccessRow({ project }: { project: Project }): React.JSX.Element | null {
+/** Who sees a personal project, and the way to show it to the workspace (TON-369). That is its person's
+ * own choice, and one-way for now, which the question says. */
+export function ProjectAccessRow({ project, title = "Access" }: { project: Project; title?: string }): React.JSX.Element | null {
   const update = useUpdateProject();
   const [confirm, setConfirm] = React.useState(false);
   if (!project.onlyUserId) return null;
@@ -35,15 +35,17 @@ export function ProjectAccessRow({ project }: { project: Project }): React.JSX.E
     <>
       <SettingsRow
         data-slot="project-access"
-        title="Access"
+        title={title}
         description={
-          deviceOnly
+          deviceOnly && !project.shareable
             ? `Only you see this project, and ${project.targetId ? "it runs only on its device" : "its device was removed"}. It can be shared once its Git address works.`
-            : "Only you see this project. It can run in the cloud."
+            : deviceOnly
+              ? "Only you see this project. The workspace can use the device it is on."
+              : "Only you see this project. It can run in the cloud."
         }
         className="flex-col items-stretch gap-2.5 sm:flex-row sm:items-center"
         control={
-          <Button type="button" variant="outline" size="sm" className="w-fit" disabled={deviceOnly} onClick={() => setConfirm(true)}>
+          <Button type="button" variant="outline" size="sm" className="w-fit" disabled={!project.shareable} onClick={() => setConfirm(true)}>
             Share with the workspace
           </Button>
         }
@@ -53,7 +55,7 @@ export function ProjectAccessRow({ project }: { project: Project }): React.JSX.E
           <DialogHeader>
             <DialogTitle>Share {project.name}?</DialogTitle>
             <DialogDescription>
-              Everyone in the workspace will see the project and its issues. Your threads stay private. You can't make the project yours alone again.
+              Everyone in the workspace will see the project and its issues, and can work in it. For now, you can't make it personal again.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

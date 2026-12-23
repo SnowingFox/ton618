@@ -73,7 +73,7 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
     if (path.startsWith("/api/captains") && body) return route.fulfill({ json: { ...answers["/api/captains"][0], ...body } });
     if (path === "/api/projects/p") return projects?.list ? route.fulfill({ status: 404, json: { message: "project not found" } }) : route.fulfill({ json: notes });
     if (path === "/api/projects") {
-      if (body) return route.fulfill(create?.(body) ?? { json: { ...notes, id: "new", onlyUserId: body.onlyYou ? "u" : undefined } });
+      if (body) return route.fulfill(create?.(body) ?? { json: { ...notes, id: "new", onlyUserId: body.scope === "personal" ? "u" : undefined } });
       await projects?.promise;
       return route.fulfill({ json: projects?.list ?? [notes] });
     }
@@ -98,7 +98,7 @@ async function dialog(options, folders = ["story"]) {
   await box.getByRole("textbox").press("Meta+Enter");
   const rows = box.locator('[data-slot="new-project-access"]');
   await rows.waitFor();
-  return { ...t, box, rows, create: box.getByRole("button", { name: /^Create/ }).last() };
+  return { ...t, box, rows, scope: (name) => box.getByRole("radio", { name }), create: box.getByRole("button", { name: /^Create/ }).last() };
 }
 
 describe.skipIf(!hasChromium())("projects only you see", () => {
@@ -152,10 +152,10 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const t = await dialog({ check: [async () => (await wait.promise, DENIED)] });
     expect(await t.create.isDisabled()).toBe(true);
     wait.resolve();
-    await t.rows.getByText("Only you", { exact: true }).waitFor();
+    await t.rows.getByText("Only this device", { exact: true }).waitFor();
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects")).toMatchObject([{ cwd: "~/story", targetId: "mac", onlyYou: true }]);
+    expect(t.posted("/api/projects")).toMatchObject([{ cwd: "~/story", targetId: "mac", scope: "personal" }]);
     expect(t.posted("/api/projects")[0].notChecked).toBeUndefined();
     await t.close();
   }, 30_000);
@@ -163,26 +163,28 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
   test("a failed check says only you, and the server learns that it wasn't checked", async () => {
     const t = await dialog({ check: [null] });
     await t.rows.getByText("couldn't be checked").waitFor();
-    expect(await t.rows.innerText()).toContain("Only you");
+    expect(await t.rows.innerText()).toContain("Only this device");
+    expect(await t.scope("Workspace").isDisabled()).toBe(true);
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects")).toMatchObject([{ onlyYou: true, notChecked: true }]);
+    expect(t.posted("/api/projects")).toMatchObject([{ scope: "personal", notChecked: true }]);
     await t.close();
   }, 30_000);
 
-  test("another answer at creation is shown, and only a second click creates", async () => {
+  test("a workspace project that isn't possible any more is shown, and only a second click creates", async () => {
     const t = await dialog({
       check: [OPEN],
-      create: (body) => (body.onlyYou ? undefined : { status: 409, json: { code: "project_access_changed", message: "This changed since you looked", folderCheck: DENIED } }),
+      create: (body) => (body.scope === "personal" ? undefined : { status: 409, json: { code: "project_access_changed", message: "Connect GitHub. It can only be a personal project for now", folderCheck: DENIED } }),
     });
-    await t.rows.getByText("Everyone at Acme").waitFor();
+    await t.scope("Workspace").click();
+    await t.rows.getByText("Devices and the cloud").waitFor();
     await t.create.click();
-    await t.rows.getByText("Only you", { exact: true }).waitFor();
-    await t.box.getByText("This changed since you looked").waitFor();
-    expect(t.posted("/api/projects").map((p) => p.onlyYou)).toEqual([false]);
+    await t.rows.getByText("It can only be personal for now.").waitFor();
+    expect(await t.scope("Personal").getAttribute("aria-checked")).toBe("true");
+    expect(t.posted("/api/projects").map((p) => p.scope)).toEqual(["workspace"]);
     await t.create.click();
     await settle(t.page);
-    expect(t.posted("/api/projects").map((p) => p.onlyYou)).toEqual([false, true]);
+    expect(t.posted("/api/projects").map((p) => p.scope)).toEqual(["workspace", "personal"]);
     await t.close();
   }, 30_000);
 
@@ -190,13 +192,15 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     const both = { onlyYou: true, folder: "~/notes", check: { ok: false, status: "no_remote", message: "notes: The folder has no Git remote" } };
     const t = await dialog({ check: [({ folders }) => (folders.length > 1 ? both : OPEN)] }, ["story", "notes"]);
     await t.rows.getByText("notes: The folder has no Git remote.").waitFor();
+    expect(await t.scope("Workspace").isDisabled()).toBe(true);
     await t.rows.getByRole("button", { name: "Leave it out" }).click();
-    await t.rows.getByText("Everyone at Acme").waitFor();
+    await t.rows.getByText("Devices and the cloud").waitFor();
+    await t.scope("Workspace").click();
     expect(t.checked).toEqual([["~/story", "~/notes"], ["~/story"]]);
     await t.create.click();
     await settle(t.page);
     const [created] = t.posted("/api/projects");
-    expect(created).toMatchObject({ cwd: "~/story", onlyYou: false });
+    expect(created).toMatchObject({ cwd: "~/story", scope: "workspace" });
     expect(created.folders).toBeUndefined();
     await t.close();
   }, 30_000);

@@ -28,6 +28,9 @@ export type ProjectsCommandOptions = GlobalCliOptions & {
   yes?: boolean;
   /** TON-194: repeatable; on create the first is the primary folder (cwd), the rest extra folders. */
   folder?: string | string[];
+  /** TON-408: who a new project is for. Personal unless `--workspace` is given. */
+  personal?: boolean;
+  workspace?: boolean;
 };
 
 const folderList = (raw: string | string[] | undefined): string[] =>
@@ -42,7 +45,9 @@ const repoUrlPatch = (raw: unknown): string | undefined => {
 
 /** Who sees the project and why the cloud can't use it, when the server just found out. */
 const cloudNote = (project: Project): string | undefined => {
-  if (!project.gitCheck || project.gitCheck.ok) return undefined;
+  if (!project.gitCheck || project.gitCheck.ok) {
+    return project.onlyUserId ? "Personal: only you see it. Share it in the project's settings, or create it with --workspace" : undefined;
+  }
   const why = project.gitCheck.message;
   return project.onlyUserId ? `Only you see it, and it runs only on its device: ${why}` : `Not available in the cloud: ${why}`;
 };
@@ -124,6 +129,7 @@ export const formatProjectListText = (
   const rows = projects.map((proj) => [
     shortId(proj.id),
     proj.name,
+    proj.onlyUserId ? 'personal' : 'workspace',
     proj.targetId || (projectPlaceProblem(proj, 'cloud') ? 'device removed' : 'cloud'),
     proj.defaultBranch || '-',
     proj.defaultHarness || '-',
@@ -133,7 +139,7 @@ export const formatProjectListText = (
   return [
     bold(`Projects (${projects.length}):`),
     renderTable(
-      ['ID', 'NAME', 'TARGET', 'BRANCH', 'HARNESS', 'CWD'],
+      ['ID', 'NAME', 'SCOPE', 'TARGET', 'BRANCH', 'HARNESS', 'CWD'],
       rows,
       colorize
     ),
@@ -223,10 +229,13 @@ export const runProjectsCommand = async (
       if (folders.length > MAX_PROJECT_FOLDERS) {
         throw new SilentError(`A project has at most ${MAX_PROJECT_FOLDERS} folders (got ${folders.length}).`);
       }
+      if (options.personal && options.workspace) {
+        throw new SilentError('Pass either --personal or --workspace, not both.');
+      }
       const cwd = options.cwd?.trim() || folders[0];
       if (!name && !options.repoUrl) {
         throw new SilentError(
-          'Usage: ton projects create --name <name> (--cwd <path> | --folder <path> [--folder <path>...]) [--target <id>]'
+          'Usage: ton projects create --name <name> (--cwd <path> | --folder <path> [--folder <path>...]) [--target <id>] [--personal | --workspace]'
         );
       }
       // Cloud-first: a GitHub repo without --target (or --target cloud) is a cloud project,
@@ -250,6 +259,7 @@ export const runProjectsCommand = async (
         defaultModelKey: options.model,
         defaultRouteId: options.route,
         description: options.description,
+        scope: options.workspace ? 'workspace' : 'personal',
         ...(folders.length > 1 || (folders.length > 0 && options.cwd) ? { folders } : {}),
       });
 
@@ -355,6 +365,8 @@ export const registerProjectsCommand = (
     .option('--cwd <path>', 'Project directory on target')
     .option('--folder <path>', `A project folder, repeatable (up to ${MAX_PROJECT_FOLDERS}): on create the first is the primary (working directory); also for folders add`)
     .option('--repo-url <url>', 'Git address the cloud clones; on update "none" removes it')
+    .option('--personal', 'Only you see the new project (default)')
+    .option('--workspace', 'Everyone in the workspace sees the new project')
     .option('--clone', 'Clone repository if missing')
     .option('--branch <name>', 'Default branch')
     .option('--harness <id>', 'Default harness')

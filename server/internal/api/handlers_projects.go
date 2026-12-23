@@ -52,10 +52,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		// Folders (TON-194): several existing folders on the target, in order. The first is the
 		// primary (cwd when cwd is empty); the rest are extra folders. At most MaxProjectFolders.
 		Folders []string `json:"folders"`
-		// OnlyYou is what the dialog told the person before (nil: nothing), NotChecked that it couldn't
-		// check the folders. See decideFolders.
-		OnlyYou    *bool `json:"onlyYou"`
-		NotChecked bool  `json:"notChecked"`
+		// Scope is who it is for, "personal" or "workspace" (TON-408). OnlyYou is how an older dialog
+		// said it. NotChecked: the dialog couldn't check the folders. See newProjectScope.
+		Scope      string `json:"scope"`
+		OnlyYou    *bool  `json:"onlyYou"`
+		NotChecked bool   `json:"notChecked"`
 		// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 		ShareCreatorGitToken bool `json:"shareCreatorGitToken"`
 	}
@@ -88,6 +89,10 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	scope, ok := newProjectScope(w, in.Scope, in.OnlyYou, in.NotChecked)
+	if !ok {
+		return
+	}
 	cwd, extraFolders, ok := pickFolders(w, in.Cwd, in.Folders)
 	if !ok {
 		return
@@ -289,7 +294,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			// is the person's alone (TON-369).
 			_, check := s.checkProjectGitAddress(r, wsID, repoURL)
 			gitCheck = &check
-			if _, ok := s.newProjectAccess(w, r, wsID, gitCheck); !ok {
+			if _, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, gitCheck); !ok {
 				return
 			}
 			// As the person who asks: their account, and on their own computer its git login.
@@ -361,7 +366,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		picked := selectedFolders(paths...)
 		picked[0].address = repoURL
-		addresses, check, decided := s.decideFolders(w, r, wsID, execTarget, picked, in.OnlyYou, in.NotChecked)
+		addresses, check, decided := s.decideFolders(w, r, wsID, tgtForClone, execTarget, picked, scope, in.NotChecked)
 		if !decided {
 			return
 		}
@@ -375,7 +380,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	} else if gitCheck != nil && !gitCheck.OK {
 		repoURL = ""
 	}
-	onlyUserID, ok := s.newProjectAccess(w, r, wsID, gitCheck)
+	onlyUserID, ok := s.newProjectAccess(w, r, wsID, scope, tgtForClone, gitCheck)
 	if !ok {
 		return
 	}
@@ -532,7 +537,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	oldAddress := ""
+	asItIs, oldAddress := s.shareableAsItIs(r.Context(), before), ""
 	updated, err := s.db.EditCheckedProject(r.Context(), before.ID, others, func(now *protocol.Project) error {
 		saved := *now
 		oldAddress = saved.RepoURL
@@ -547,7 +552,8 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			(in.toCloud() || address.set) && isCloudProject(*now) && now.RepoURL == "",
 			projectSharedConfigChanged(saved, *now) && !s.canChangeWorkspaceConfig(auth.FromContext(r.Context())),
 			!s.canAccessProject(auth.FromContext(r.Context()), saved),
-			saved.OnlyUserID != "" && now.RepoURL == "" && (in.Shared != nil || now.TargetID != saved.TargetID):
+			in.Shared != nil && asItIs && saved.TargetID != before.TargetID,
+			saved.OnlyUserID != "" && now.RepoURL == "" && ((in.Shared != nil && !asItIs) || now.TargetID != saved.TargetID):
 			return db.ErrConflict // what was checked above isn't true any more
 		}
 		if in.Shared != nil {

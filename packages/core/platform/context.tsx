@@ -179,6 +179,9 @@ export function CoreProvider({
         forgetOpenThreads(queryClient);
         void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
+        // A project may have been deleted, or the person's role changed (which closes the socket).
+        void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
       }
     });
     const unsubEvents = workspaceWs.onEvent((event) => {

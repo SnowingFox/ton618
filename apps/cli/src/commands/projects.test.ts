@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Project } from '@ton618/core/protocol';
 import { runCli } from '../cli/app';
+import { formatProjectListText } from './projects';
 import { stripAnsi } from '../ui/format';
 import { createTestRuntime } from '../../tests/unit/helpers';
 
@@ -158,5 +159,42 @@ describe('a place the project cannot run on', () => {
   test('its own device, and an address given in the same request, are the server\'s to check', async () => {
     expect(await run(['threads', 'create', '--project', 'stack', '--target', 'Mac', '-m', 'go'])).toMatchObject({ code: 0, sent: 1 });
     expect(await run(['projects', 'update', 'stack', '--target', 'Linux', '--repo-url', 'https://github.com/acme/web.git'])).toMatchObject({ code: 0, sent: 1 });
+  });
+});
+
+describe('ton projects create --personal | --workspace (TON-408)', () => {
+  const create = async (...flags: string[]) => {
+    const { runtime, output, requests } = createTestRuntime(({ method }) =>
+      method === 'POST'
+        ? { status: 201, body: { ...TWO, folders: undefined, onlyUserId: flags.includes('--workspace') ? undefined : 'u' } }
+        : { status: 404, body: { error: 'nope' } }
+    );
+    const code = await runCli(['node', 'ton', 'projects', 'create', '--name', 'stack', '--cwd', '/w/web', ...flags], '/repo', runtime);
+    const sent = requests.find((r) => r.method === 'POST')?.body as { scope?: string } | undefined;
+    return { code, scope: sent?.scope, said: stripAnsi(output.stdout + output.stderr) };
+  };
+
+  test('personal is the default, and says so', async () => {
+    for (const flags of [[], ['--personal']]) {
+      const got = await create(...flags);
+      expect(got).toMatchObject({ code: 0, scope: 'personal' });
+      expect(got.said).toContain('Personal: only you see it');
+    }
+  });
+
+  test('--workspace is for everyone', async () => {
+    const got = await create('--workspace');
+    expect(got).toMatchObject({ code: 0, scope: 'workspace' });
+    expect(got.said).not.toContain('only you');
+  });
+
+  test('both at once is refused before anything is sent', async () => {
+    expect(await create('--personal', '--workspace')).toMatchObject({ code: 1, scope: undefined, said: expect.stringContaining('not both') });
+  });
+
+  test('the list says which is which', () => {
+    const text = formatProjectListText([TWO, { ...TWO, id: 'p2', name: 'notes', onlyUserId: 'u' }], false);
+    expect(text).toMatch(/stack\s+workspace/);
+    expect(text).toMatch(/notes\s+personal/);
   });
 });

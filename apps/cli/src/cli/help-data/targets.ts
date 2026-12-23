@@ -41,7 +41,7 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
   usageText: 'ton projects <list|create|update|delete|folders> [...args] [options]',
   subcommands: [
     ['projects list', 'List workspace projects'],
-    ['projects create --name <name> --cwd <path> [options]', 'Register a new project'],
+    ['projects create --name <name> --cwd <path> [--personal | --workspace] [options]', 'Register a new project: for you alone (default) or for the workspace'],
     ['projects create --name <name> --folder <a> --folder <b> [options]', 'One project with several folders (first = primary, max 10)'],
     ['projects update <id> [options]', 'Update project defaults or instructions'],
     ['projects update <id> --repo-url <url|none>', 'Set, change or remove the Git address (checked before it is saved)'],
@@ -57,6 +57,8 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
     ['--cwd <path>', 'Repository path on target'],
     ['--folder <path>', 'A project folder, repeatable (up to 10); the first is the primary'],
     ['--repo-url <url>', 'Git address the cloud clones; on update "none" removes it'],
+    ['--personal', 'Only you see the new project (default)'],
+    ['--workspace', 'Everyone in the workspace sees the new project'],
     ['--clone', 'Clone --repo-url if directory does not exist'],
     ['--branch <name>', 'Default branch'],
     ['--harness <id>', 'Default harness'],
@@ -69,7 +71,8 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
       title: 'Managing projects',
       examples: [
         ['ton projects list', 'List all workspace projects with target and default harness.'],
-        ['ton projects create --name ton618 --cwd /path/to/repo', 'Register a local repository as a project.'],
+        ['ton projects create --name ton618 --cwd /path/to/repo', 'Register a local repository as a personal project.'],
+        ['ton projects create --name api --repo-url https://github.com/acme/api.git --workspace', 'A project that everyone in the workspace sees.'],
         ['ton projects create --name stack --folder ~/dev/web --folder ~/dev/api', 'One project with two folders; threads start in web.'],
         ['ton projects folders add stack ~/dev/docs', 'Add another folder to the project.'],
         ['ton projects folders set-primary stack api', 'Threads start in api from now on.'],
