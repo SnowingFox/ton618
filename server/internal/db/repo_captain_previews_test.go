@@ -41,6 +41,8 @@ func TestCaptainPreviewLeavesOutRoutineTurns(t *testing.T) {
 		"routine, with a question":        {protocol.TurnRecord{Source: from(routine)}, []protocol.ChatBlock{{Kind: protocol.BlockKindQuestion}, text("I asked you.")}, "I asked you.", true},
 		"a finished job":                  {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("PR 1 is ready.")}, "PR 1 is ready.", true},
 		"a finished job, [no-reply]":      {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("`[No Reply]` ")}, "Earlier.", true},
+		"a finished job, wide blanks":     {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("\u00a0[no\u00a0reply]\u3000\ufeff")}, "Earlier.", true},
+		"only wide blanks":                {protocol.TurnRecord{}, []protocol.ChatBlock{text("\u00a0\u2003")}, "Earlier.", true},
 		"a message without a mark":        {protocol.TurnRecord{Source: from("")}, []protocol.ChatBlock{text("Told TH-7.")}, "Told TH-7.", true},
 		"a person":                        {protocol.TurnRecord{}, []protocol.ChatBlock{text("All good."), text("[no-reply]")}, "All good.", true},
 		"another thread is as before":     {protocol.TurnRecord{Source: from(routine)}, []protocol.ChatBlock{text("Told TH-7.")}, "Told TH-7.", false},
@@ -53,7 +55,7 @@ func TestCaptainPreviewLeavesOutRoutineTurns(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
 			var seq int64
-			add := func(tr protocol.TurnRecord, blocks ...protocol.ChatBlock) {
+			add := func(tr protocol.TurnRecord, blocks ...protocol.ChatBlock) string {
 				tr.ThreadID, tr.UserMessage = th.ID, "x"
 				if tr.Status == "" {
 					tr.Status = protocol.TurnStatusCompleted
@@ -62,20 +64,33 @@ func TestCaptainPreviewLeavesOutRoutineTurns(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, b := range blocks {
+				for i := range blocks {
 					seq++
-					b.ID, b.ThreadID, b.TurnID, b.Seq = fmt.Sprintf("%s-%d", th.ID, seq), th.ID, rec.ID, seq
-					if _, err := store.UpsertBlock(ctx, b); err != nil {
-						t.Fatal(err)
-					}
+					blocks[i].ID, blocks[i].ThreadID, blocks[i].TurnID, blocks[i].Seq = fmt.Sprintf("%s-%d", th.ID, seq), th.ID, rec.ID, seq
+				}
+				if err := store.StoreTurnBlocks(ctx, rec.ID, blocks, seq, tr.Status != protocol.TurnStatusRunning); err != nil {
+					t.Fatal(err)
+				}
+				return rec.ID
+			}
+			check := func(when, want string) {
+				t.Helper()
+				previews, err := store.ListLatestThreadPreviews(ctx, db.DefaultWorkspaceID)
+				if err != nil || previews[th.ID] != want {
+					t.Fatalf("%spreview %q, %v, want %q", when, previews[th.ID], err, want)
 				}
 			}
 			add(protocol.TurnRecord{}, text("Earlier."))
-			add(tc.turn, tc.blocks...)
-			previews, err := store.ListLatestThreadPreviews(ctx, db.DefaultWorkspaceID)
-			if err != nil || previews[th.ID] != tc.want {
-				t.Fatalf("preview %q, %v, want %q", previews[th.ID], err, tc.want)
+			turnID := add(tc.turn, tc.blocks...)
+			check("", tc.want)
+			if name != "routine" {
+				return
 			}
+			// The turn ended and its last blocks could not be stored: a mark may be missing, so it shows.
+			if err := store.StoreTurnBlocks(ctx, turnID, nil, seq, false); err != nil {
+				t.Fatal(err)
+			}
+			check("with blocks missing: ", "Told TH-7.")
 		})
 	}
 }
