@@ -1,4 +1,5 @@
 import * as React from "react";
+import { OVERVIEW_LAYOUT } from "./section-bar";
 import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
   isWorkstream,
@@ -322,7 +323,7 @@ function ThreadOverview({
   return (
     <div
       data-slot="workspace-overview-tab"
-      className={cn("flex flex-col gap-3 px-3 py-3", className)}
+      className={cn(OVERVIEW_LAYOUT, className)}
     >
       {/* 0. Context: the captain this thread is crew of and the issue(s) it works on */}
       <ThreadContextSection

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { OVERVIEW_LAYOUT } from "./section-bar";
 import { ArrowUpDown, CalendarClock, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
@@ -699,7 +700,7 @@ export function BotOverview({
   }
 
   return (
-    <div data-slot="bot-overview" className={cn("flex flex-col gap-3 px-3 py-3", className)}>
+    <div data-slot="bot-overview" className={cn(OVERVIEW_LAYOUT, className)}>
       {header}
       {team && <WorkstreamPinnedIssue issue={pinned.issue} loading={pinned.loading} ctx={rowCtx} />}
       {/* Outcome: the captain's open measurable goal, one line */}

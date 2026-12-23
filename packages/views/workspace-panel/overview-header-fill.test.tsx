@@ -25,9 +25,13 @@ describe("Overview section headers keep the grey pill fill", () => {
     expect(html).not.toContain("bg-transparent");
   });
 
+  test("Outcomes uses the shared fill directly or via the shared section", () => {
+    expect(read("workspace-panel/outcomes-tab.tsx")).toMatch(/SECTION_BAR_INTERACTIVE|<OverviewSection\b/);
+  });
+
   test.each([
     ["workspace-panel/integrations-summary.tsx", 1],
-    ["workspace-panel/outcomes-tab.tsx", 1],
+    ["workspace-panel/panel-pending-skeleton.tsx", 1],
     ["workspace-panel/pr-stacks-section.tsx", 1],
     ["workspace-panel/bot-overview-settling.tsx", 2],
     ["workspace-panel/issues-tab.tsx", 1],
@@ -35,7 +39,7 @@ describe("Overview section headers keep the grey pill fill", () => {
     ["memory/memory-overview-card.tsx", 2],
   ])("%s header bars (and their skeletons) use the shared fill", (file, count) => {
     const src = read(file);
-    expect(src.split(/className=\{cn\("[^"]*", SECTION_BAR(?:_INTERACTIVE)?\)\}/).length - 1).toBe(count);
+    expect(src.split(/className=\{cn\((?:"[^"]*"|OVERVIEW_BAR), SECTION_BAR(?:_INTERACTIVE)?\)\}/).length - 1).toBe(count);
     expect(src).not.toContain("bg-secondary/65");
   });
 
