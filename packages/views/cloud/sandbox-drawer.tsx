@@ -19,7 +19,7 @@ import {
 } from "@ton618/ui";
 import { SettingsDrawerFrame } from "../common/settings-drawer";
 import { useNow } from "../machines/use-live-ui";
-import { cloudRecordState, cloudRunMs, cloudSizeLabel, cloudStateMeta, formatCloudRunTime, formatCloudStarted, isCloudSandboxTicking } from "./cloud-model";
+import { cloudRecordState, cloudRunMs, cloudSizeLabel, cloudStateMeta, cloudThreadName, formatCloudRunTime, formatCloudStarted, isCloudSandboxTicking } from "./cloud-model";
 import { CloudSandboxDetailSkeleton, CloudSandboxDetailView } from "./cloud-sandbox-detail";
 import { CloudStateMark } from "./cloud-state";
 
@@ -132,7 +132,7 @@ function HistoryRow({ sandbox: sb, size, now, onOpen }: { sandbox: CloudSandbox;
       <span className="flex min-w-0 items-center gap-2 text-caption">
         <span className="inline-flex size-3 shrink-0 items-center justify-center"><CloudStateMark meta={meta} size={9} /></span>
         <span className="min-w-0 flex-1 truncate text-foreground">
-          {sb.kind === "prebuild" ? `Snapshot of ${sb.projectName || "a project"}` : sb.thread?.title || sb.thread?.code || "Thread deleted"}
+          {sb.kind === "prebuild" ? `Snapshot of ${sb.projectName || "a project"}` : cloudThreadName(sb)}
         </span>
         <span className="shrink-0 text-muted-foreground-1 tabular-nums">{ran >= 1000 ? formatCloudRunTime(ran) : "—"}</span>
       </span>

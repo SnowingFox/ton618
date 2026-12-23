@@ -7,6 +7,7 @@ import {
   cloudServiceLabel,
   cloudRecordState,
   cloudStateMeta,
+  cloudThreadName,
   cloudTimeline,
   cloudTurns,
   formatCloudCost,
@@ -70,6 +71,13 @@ describe("cloudRecordState", () => {
     expect(said({ busy: true })).toBe("Running");
     expect(said({})).toBe("Idle");
   });
+});
+
+test("a sandbox without its thread says deleted only when that ended it", () => {
+  expect(cloudThreadName(sandbox({ thread: { id: "th", code: "TH-7", title: "Readme" } }))).toBe("Readme");
+  expect(cloudThreadName(sandbox({ thread: { id: "th", code: "TH-7" } as CloudSandbox["thread"] }))).toBe("TH-7");
+  expect(cloudThreadName(sandbox({ display: "ended", endReason: "thread_deleted" }))).toBe("Thread deleted");
+  expect(cloudThreadName(sandbox({ display: "ended", endReason: "idle" }))).toBe("A thread you can't open");
 });
 
 describe("cloudRunMs", () => {

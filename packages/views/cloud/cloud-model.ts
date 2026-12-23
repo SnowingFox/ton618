@@ -51,6 +51,11 @@ export function cloudRecordState(sandbox: Pick<CloudSandbox, "display" | "busy" 
   return cloudStateMeta(sandbox).label;
 }
 
+/** Whose sandbox it is. The server leaves the thread out when it is deleted, or not the reader's to open. */
+export function cloudThreadName(sandbox: Pick<CloudSandbox, "thread" | "endReason">): string {
+  return sandbox.thread?.title || sandbox.thread?.code || (sandbox.endReason === "thread_deleted" ? "Thread deleted" : "A thread you can't open");
+}
+
 /** A sandbox still holds (or is about to hold) provider resources. */
 export function isCloudSandboxLive(sandbox: Pick<CloudSandbox, "state">): boolean {
   return sandbox.state !== "killed" && sandbox.state !== "failed";

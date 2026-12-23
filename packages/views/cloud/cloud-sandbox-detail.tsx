@@ -48,6 +48,7 @@ import {
   cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
+  cloudThreadName,
   cloudTimeline,
   cloudTurns,
   formatBytes,
@@ -109,7 +110,7 @@ export function CloudSandboxDetailView({
   const title =
     sb.kind === "prebuild"
       ? `Project snapshot build${sb.projectName ? ` · ${sb.projectName}` : ""}`
-      : sb.thread?.title || sb.thread?.code || "Thread deleted";
+      : cloudThreadName(sb);
 
   return (
     <>
