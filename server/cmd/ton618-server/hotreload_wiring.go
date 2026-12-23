@@ -231,22 +231,24 @@ func runServeLoop(d serveLoopDeps) {
 	mainHandler := d.apiServer.Router()
 	// W12: GET /?ls=<local secret> sets the browser's ton618_ls cookie (main listener only).
 	mainEntry := d.authSvc.LocalLoginHandler(mainHandler)
-	httpServer := &http.Server{
+	httpServer := newHandoverServer(&http.Server{
 		Addr:              d.cfg.Addr,
 		Handler:           mainEntry,
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
-	}
+	}, d.ln)
 	// W11: machine-facing listener (TON618_MACHINE_ADDR, default port+10). Same router, but
 	// only /ws/nodes, /gateway/* and /api/*, and every caller needs a token (no local owner).
-	var machineServer *http.Server
+	servers := []*handoverServer{httpServer}
+	var machineServer *handoverServer
 	if d.machineLn != nil {
-		machineServer = &http.Server{
+		machineServer = newHandoverServer(&http.Server{
 			Addr:              d.cfg.MachineAddr,
 			Handler:           d.apiServer.MachineHandler(mainHandler),
 			ReadHeaderTimeout: 15 * time.Second,
 			IdleTimeout:       120 * time.Second,
-		}
+		}, d.machineLn)
+		servers = append(servers, machineServer)
 	}
 
 	sigTermCh := make(chan os.Signal, 2)
@@ -268,14 +270,14 @@ func runServeLoop(d serveLoopDeps) {
 			}
 			d.logger.Print(auth.LocalLoginHint(loginBase, d.cfg.LocalSecretFile))
 		}
-		if err := httpServer.Serve(d.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := httpServer.serve(); err != nil {
 			errCh <- err
 		}
 	}()
 	if machineServer != nil {
 		go func() {
 			d.logger.Printf("machine listener on http://%s (tokens only; machines use %s)", d.cfg.MachineAddr, d.cfg.MachineBaseURL())
-			if err := machineServer.Serve(d.machineLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := machineServer.serve(); err != nil {
 				errCh <- fmt.Errorf("machine listener %s: %w", d.cfg.MachineAddr, err)
 			}
 		}()
@@ -313,6 +315,11 @@ func runServeLoop(d serveLoopDeps) {
 			drainSrv := ds.srv
 			// New server generation is live on cfg.Addr. Hand off all serving responsibilities
 			// and stay alive only until our in-flight turns finish naturally.
+			// First of all stop accepting: what we accept from here on could end without an answer (TON-405).
+			for _, s := range servers {
+				s.leave()
+			}
+			quietUntil := time.Now().Add(quietConnWait)
 			d.logger.Printf("entering drain mode (pid=%d, activeTurns=%d, successor=%d)...", os.Getpid(), d.coordinator.ActiveCount(), ds.child.PID)
 			d.peerHub.Close()
 			d.cancelWatch()
@@ -331,18 +338,23 @@ func runServeLoop(d serveLoopDeps) {
 			cancelWatchStop()
 			d.jobManager.Close()
 
-			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
-			shutdownHTTPServers(httpShutCtx, httpServer, machineServer, d.logger, "drain")
-			cancelHTTPShut()
 			// Our listener is closed, so every reconnect below lands on the new generation.
 			// Devices are told to open a session there now; the ones our turns run on keep their
 			// socket here too until those turns end (TON-145). Interactive local/device shells
 			// close immediately so no embedded PTY survives the old generation (TON-246).
 			d.apiServer.CloseInteractiveShells("server_reload")
-			d.nodeHub.BeginDrain(d.coordinator.ActiveNodeIDs(), 5*time.Second)
+			d.nodeHub.BeginDrain(d.coordinator.ActiveNodeIDs(), deviceGrace)
 			d.browserHost.CloseAll()
 			// Close old WebSocket connections so clients immediately reconnect to the new server.
 			d.realtimeHub.Close()
+
+			// Devices and browsers are on their way to the new server. Now answer what we have accepted.
+			for _, s := range servers {
+				s.answerAccepted(quietUntil)
+			}
+			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
+			shutdownHTTPServers(httpShutCtx, servers, d.logger, "drain")
+			cancelHTTPShut()
 
 			drainTurnsThenStopCloud(d.coordinator, cloudLife, drainTimeout(), func(drainWaitCtx context.Context, cancelDrainWait context.CancelFunc) {
 				replacements := 0
@@ -419,7 +431,7 @@ func runServeLoop(d serveLoopDeps) {
 			d.apiServer.CloseInteractiveShells("server_shutdown")
 			d.nodeHub.Shutdown()
 			d.realtimeHub.Close()
-			shutdownHTTPServers(shutCtx, httpServer, machineServer, d.logger, "graceful")
+			shutdownHTTPServers(shutCtx, servers, d.logger, "graceful")
 			d.telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
 			if err := d.telemetryRT.Close(shutCtx); err != nil {
 				d.logger.Printf("telemetry shutdown error: %s", errkind.Of(err))

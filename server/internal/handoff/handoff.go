@@ -168,10 +168,6 @@ func SignalReady() {
 	_ = f.Close()
 }
 
-type fileListener interface {
-	File() (*os.File, error)
-}
-
 // SpawnAndHandoff spawns execPath with a duplicated copy of ln (FD 3) and a readiness pipe (FD 4),
 // then waits up to readyTimeout for the child to call SignalReady(). If the child fails to boot or
 // times out, it is terminated and an error is returned while the caller's listener remains intact.
@@ -237,11 +233,7 @@ func SpawnChild(
 		return nil, fmt.Errorf("reload binary %q is a directory", execPath)
 	}
 
-	fl, ok := ln.(fileListener)
-	if !ok {
-		return nil, fmt.Errorf("listener %T does not support File() handoff", ln)
-	}
-	lnFile, err := fl.File()
+	lnFile, err := socketFile(ln)
 	if err != nil {
 		return nil, fmt.Errorf("dup listener fd: %w", err)
 	}
@@ -260,18 +252,16 @@ func SpawnChild(
 	}
 	var machineLnFile *os.File
 	if machineLn != nil {
-		if mfl, ok := machineLn.(fileListener); ok {
-			if mf, err := mfl.File(); err == nil {
-				machineLnFile = mf
-				defer func() { _ = machineLnFile.Close() }()
-				extraFiles = append(extraFiles, machineLnFile) // FD 5 = machine listener
-				childExtra[EnvInheritedMachineListenerFD] = "5"
-				addr := strings.TrimSpace(machineAddr)
-				if addr == "" && machineLn.Addr() != nil {
-					addr = machineLn.Addr().String()
-				}
-				childExtra[EnvInheritedMachineAddr] = addr
+		if mf, err := socketFile(machineLn); err == nil {
+			machineLnFile = mf
+			defer func() { _ = machineLnFile.Close() }()
+			extraFiles = append(extraFiles, machineLnFile) // FD 5 = machine listener
+			childExtra[EnvInheritedMachineListenerFD] = "5"
+			addr := strings.TrimSpace(machineAddr)
+			if addr == "" && machineLn.Addr() != nil {
+				addr = machineLn.Addr().String()
 			}
+			childExtra[EnvInheritedMachineAddr] = addr
 		}
 	}
 
