@@ -182,11 +182,8 @@ export function holdNotice(queue: readonly QueuedMessage[], viewerId: string | u
 
 /** The cut turn that messages wait behind, and what the thread says about it. The latest cut counts. */
 export function afterCutNotice(queue: readonly QueuedMessage[]): { turnId: string; text: string } | null {
-  const waiting = queue.filter((q) => q.afterCut);
-  const turnId = waiting[waiting.length - 1]?.afterCut;
-  if (!turnId) return null;
-  const text = "Check what the last run did, then send";
-  return { turnId, text: peopleQueue(waiting).length > 0 ? text : `Automatic messages wait. ${text}` };
+  const turnId = queue.findLast((q) => q.afterCut)?.afterCut;
+  return turnId ? { turnId, text: "Check what the last run did, then send" } : null;
 }
 
 /** Queued messages grouped by consecutive sender, the way the server sends them (one turn each). */

@@ -26,9 +26,11 @@ func (d *DB) EndCutTurn(ctx context.Context, turnID string, status protocol.Turn
 	})
 }
 
-// markCut notes whether the agents of cut turns have stopped. If not, everything that waits in their
-// threads is tied to the cut turn (the last one, should a thread have several), also what was tied to an earlier one: a click on the earlier hold then
-// sends nothing.
+// markCut notes whether the agents of cut turns have stopped. If not, what people and other agents sent and
+// what waits in their threads is tied to the cut turn (the last one, should a thread have several), also what
+// was tied to an earlier one: a click on the earlier hold then sends nothing. Crew updates, timers and
+// automations go on, and so does everything in a captain's or workstream's thread: it coordinates and must
+// not stand still. The agent of the next turn is told about the cut run.
 func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool) error {
 	// The lock of EnqueueThreadMessage: a message stored right now is either seen here or comes after the cut.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id IN (SELECT thread_id FROM turns WHERE id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`, turnIDs); err != nil {
@@ -37,8 +39,9 @@ func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool
 	if _, err := tx.Exec(ctx, `
 		WITH cut AS (UPDATE turns SET agent_stopped = $2 WHERE id = ANY($1) RETURNING id, thread_id, turn_index),
 		last AS (SELECT DISTINCT ON (thread_id) id, thread_id FROM cut ORDER BY thread_id, turn_index DESC, id)
-		UPDATE thread_queued_messages q SET after_cut = last.id, held = FALSE FROM last
-		WHERE NOT $2 AND q.thread_id = last.thread_id AND q.start_error = ''`, turnIDs, agentStopped); err != nil {
+		UPDATE thread_queued_messages q SET after_cut = last.id, held = FALSE FROM last JOIN threads t ON t.id = last.thread_id
+		WHERE NOT $2 AND q.thread_id = t.id AND q.start_error = '' AND NOT t.is_captain
+			AND COALESCE(q.source->>'kind', '') IN ('', 'connector', 'thread')`, turnIDs, agentStopped); err != nil {
 		return fmt.Errorf("mark cut turns: %w", err)
 	}
 	return nil

@@ -46,22 +46,26 @@ func (e *cutEnv) told(turnID string) string {
 	return e.log.told[turnID]
 }
 
-func (e *cutEnv) queue(th protocol.Thread, message string) {
+func (e *cutEnv) queue(th protocol.Thread, message string, source *protocol.MessageSource) {
 	e.t.Helper()
-	if _, err := e.store.EnqueueThreadMessage(context.Background(), protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: db.DefaultUserID, Message: message}, e.ws); err != nil {
+	if _, err := e.store.EnqueueThreadMessage(context.Background(), protocol.QueuedMessage{ThreadID: th.ID, SenderUserID: db.DefaultUserID, Message: message, Source: source}, e.ws); err != nil {
 		e.t.Fatal(err)
 	}
 }
 
-// crash is a turn that the next start of the server ends, with a message that waited behind it.
-func (e *cutEnv) crash(th protocol.Thread, message string) (cutTurn string) {
+// crash is a turn that the next start of the server ends, with a person's message that waited behind it, and
+// one of each of these kinds.
+func (e *cutEnv) crash(th protocol.Thread, message string, kinds ...protocol.MessageSourceKind) (cutTurn string) {
 	e.t.Helper()
 	ctx := context.Background()
 	tr, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "work", UserID: db.DefaultUserID, Status: protocol.TurnStatusRunning}, nil, nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	e.queue(th, message)
+	e.queue(th, message, nil)
+	for _, kind := range kinds {
+		e.queue(th, string(kind), &protocol.MessageSource{Kind: kind})
+	}
 	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
 		e.t.Fatal(err)
 	}
@@ -151,6 +155,10 @@ func TestAStaleClickCannotSendWhatWaitsForANewerCut(t *testing.T) {
 	th := e.thread(false)
 	ctx := context.Background()
 	c := e.server()
+	// A turn of an even earlier server that still says running is cut with it. The last one counts.
+	if _, err := e.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "leftover", Status: protocol.TurnStatusRunning}); err != nil {
+		t.Fatal(err)
+	}
 	first := e.crash(th, "one")
 	if got := e.waiting(th.ID); len(got) != 1 || got[0] != first+" one" {
 		t.Fatalf("after the first cut: %q", got)
@@ -183,7 +191,7 @@ func TestAHoldAndANewMessageLeaveTheCutQueueAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.queue(th, "old")
+	e.queue(th, "old", nil)
 	e.hold(c)
 	if _, err := e.store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
 		t.Fatal(err)
@@ -205,27 +213,46 @@ func TestAHoldAndANewMessageLeaveTheCutQueueAlone(t *testing.T) {
 	}
 }
 
-// In a workstream a message goes through the queue whenever something waits there. What a member sends now
-// must still start, past the messages that wait for a person.
-func TestANewWorkstreamMessagePassesTheOnesBehindACut(t *testing.T) {
+// A captain coordinates and must not stand still: everything goes on there, and its agent is told.
+func TestCaptainsAndWorkstreamsGoOnAfterACut(t *testing.T) {
+	for _, kind := range []string{"", protocol.CaptainKindWorkstream} {
+		t.Run("kind "+kind, func(t *testing.T) {
+			e := newCutEnv(t)
+			ctx := context.Background()
+			th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp", Title: "room", TitleSource: "user",
+				Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: kind, CreatedByUserID: db.DefaultUserID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = e.store.DeleteThread(context.Background(), th.ID) })
+			e.crash(th, "from a person", protocol.MessageSourceCrewUpdate, protocol.MessageSourceTimer)
+			c := e.server()
+			for i, want := range []string{"from a person", "crew_update", "timer"} {
+				c.SweepQueues(ctx)
+				id := e.waitStarted()
+				if told := e.told(id); !strings.Contains(told, want) || strings.Contains(told, cutNote) != (i == 0) {
+					t.Errorf("turn %d, want %q and the note only in the first:\n%s", i+1, want, told)
+				}
+				e.finish <- struct{}{}
+				if err := c.WaitThreadIdle(ctx, th.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// Elsewhere only what a person or another agent sent waits. A timer goes on, past the ones before it.
+func TestAutomaticMessagesGoOnAfterACut(t *testing.T) {
 	e := newCutEnv(t)
-	ctx := context.Background()
-	th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp", Title: "room", TitleSource: "user",
-		Harness: protocol.HarnessClaudeCode, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream, CreatedByUserID: db.DefaultUserID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = e.store.DeleteThread(context.Background(), th.ID) })
-	cut := e.crash(th, "old")
+	th := e.thread(false)
+	cut := e.crash(th, "from a person", protocol.MessageSourceThread, protocol.MessageSourceConnector, protocol.MessageSourceTimer)
 	c := e.server()
-	if _, err := c.SendOrQueue(ctx, th.ID, turn.StartTurnInput{Message: "now", UserID: db.DefaultUserID}); err != nil {
-		t.Fatal(err)
+	c.SweepQueues(context.Background())
+	if told := e.told(e.waitStarted()); !strings.Contains(told, "timer") || !strings.Contains(told, cutNote) {
+		t.Errorf("told:\n%s", told)
 	}
-	e.waitStarted()
-	if got := e.messages(th.ID); len(got) != 2 || got[1] != "now" {
-		t.Errorf("turns: %q", got)
-	}
-	if got := e.waiting(th.ID); len(got) != 1 || got[0] != cut+" old" {
+	if got := e.waiting(th.ID); len(got) != 3 || got[0] != cut+" from a person" || got[1] != cut+" thread" || got[2] != cut+" connector" {
 		t.Errorf("waiting: %q", got)
 	}
 }
@@ -272,7 +299,7 @@ func TestPlannedStopWritesDownWhetherTheAgentEnded(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.waitStarted()
-			e.queue(th, "next")
+			e.queue(th, "next", nil)
 			e.stop(c)
 			var stopped *bool
 			if err := e.store.Pool().QueryRow(context.Background(), `SELECT agent_stopped FROM turns WHERE id = $1`, res.Turn.ID).Scan(&stopped); err != nil || stopped == nil || *stopped != tc.stopped {

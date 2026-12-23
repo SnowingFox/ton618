@@ -43,12 +43,6 @@ describe("messages that wait after an interrupted run (TON-374)", () => {
     expect(buttons(render(theirs, { readOnly: true }))).toEqual([]);
   });
 
-  test("an automatic message has no row, and the line says that it waits", () => {
-    const html = render([q({ afterCut: "turn-1", source: { kind: "timer" } })]);
-    expect(html).toContain("Automatic messages wait. Check what the last run did, then send");
-    expect(buttons(html)).toEqual(["Send"]);
-  });
-
   test("a message that waits for a running turn looks as before", () => {
     const html = render([q({})]);
     expect(html).toContain("Up next");
