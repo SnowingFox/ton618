@@ -6,7 +6,7 @@ import type {
   LedgerEntry,
 } from '@ton618/core/protocol';
 import { runCli } from '../../src/cli/app';
-import { parseUsdToMicros } from '../../src/commands/billing';
+import { formatUsageReportText, parseUsdToMicros } from '../../src/commands/billing';
 import { formatMicros } from '../../src/ui/format';
 import { apiError, missingEndpoint, plain, ton } from './cloud-fixtures';
 import { createTestRuntime } from './helpers';
@@ -244,5 +244,25 @@ describe('ton billing', () => {
     const missing = createTestRuntime(() => missingEndpoint());
     expect(await runCli(ton('billing'), '/repo', missing.runtime)).toBe(1);
     expect(missing.output.stderr).toContain('This ton618-server has no billing API');
+  });
+});
+
+describe('usage by thread without a list', () => {
+  const none = { key: 'total', machineMinutes: 0, machineMicros: 0, modelMicros: 0, inputTokens: 0, outputTokens: 0, byokTokens: 0 };
+  const text = (totals: Partial<BillingUsageReport['totals']>, buckets: BillingUsageReport['buckets'] = []) =>
+    formatUsageReportText({ from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z', groupBy: 'thread', totals: { ...none, ...totals }, buckets }, false);
+
+  test('says that nothing was used only when nothing was', () => {
+    expect(text({})).toContain('no usage in this window');
+    for (const used of [{ inputTokens: 10 }, { machineMinutes: 10 }, { awakeSeconds: 30 }, { byokTokens: 5 }]) {
+      expect(text(used)).toContain('signed-in person');
+      expect(text(used)).not.toContain('no usage in this window');
+    }
+  });
+
+  test('other threads are a line without an id', () => {
+    const out = text({ inputTokens: 10 }, [{ ...none, key: '', label: 'Other threads', inputTokens: 10 }]);
+    expect(out).toContain('Other threads');
+    expect(out).not.toContain('Other threads (');
   });
 });

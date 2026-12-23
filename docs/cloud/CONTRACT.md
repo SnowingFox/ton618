@@ -131,7 +131,7 @@ Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `
 
 ## Routes (all under `/api`, JSON, errors `{code, error, message}`)
 
-Members see their own sandboxes. Workspace owners and admins see every sandbox in the workspace. Operator routes (`/api/admin/cloud/*`) follow the billing-operator rule (`TON618_OFFICIAL_OWNER_USER_ID`, or the local owner in local auth mode) and are never open to workspace admins or turn tokens.
+Members see their own sandboxes. Workspace owners and admins see every sandbox in the workspace. For one whose thread they can't open, `thread`, `threadId`, `error` and `stateReason` are missing, its events, metrics and logs are 404, and a search by its thread doesn't find it. They still see whose it is, its project, size, state and cost, and can pause or end it. Operator routes (`/api/admin/cloud/*`) follow the billing-operator rule (`TON618_OFFICIAL_OWNER_USER_ID`, or the local owner in local auth mode) and are never open to workspace admins or turn tokens.
 
 | Route | Who | Turn token | Returns |
 |---|---|---|---|

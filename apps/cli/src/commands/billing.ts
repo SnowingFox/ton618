@@ -134,7 +134,7 @@ export const formatUsageReportText = (r: BillingUsageReport, colorize: boolean):
   ];
   if (r.buckets.length === 0) {
     lines.push(
-      r.groupBy === 'thread' && t.machineMicros + t.modelMicros + t.inputTokens + t.outputTokens > 0
+      r.groupBy === 'thread' && t.machineMinutes + (t.awakeSeconds ?? 0) + t.machineMicros + t.modelMicros + t.inputTokens + t.outputTokens + t.byokTokens > 0
         ? '  (threads are listed only for a signed-in person)'
         : '  (no usage in this window)'
     );
