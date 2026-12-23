@@ -59,6 +59,24 @@ func TestASilentHostIsNotMissingAccess(t *testing.T) {
 	}
 }
 
+// A host that was asked too often may say so with a 403. That is never missing access, with a token or
+// without one.
+func TestARequestLimitIsNotMissingAccess(t *testing.T) {
+	f := newGitPeople(t)
+	mustExecAPI(t, f.store, `UPDATE user_git_host_tokens SET allow_sandbox = TRUE WHERE user_id = $1`, f.ada)
+	f.atHost(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"API rate limit exceeded for 192.0.2.1."}`)
+	})
+	for _, with := range []string{"with ada's token", "without one"} {
+		a, err := f.preflight("https://gitlab.example.com/team/app.git", inTheCloud)
+		if err == nil || err.Error() != "gitlab.example.com is limiting requests right now. Try again in a few minutes" || a.Message != "" || a.Fix != "" {
+			t.Errorf("%s: err = %v, message %q, fix %q", with, err, a.Message, a.Fix)
+		}
+		mustExecAPI(t, f.store, `DELETE FROM user_git_host_tokens WHERE user_id = $1`, f.ada)
+	}
+}
+
 // The project page reads the default branch from the list, which only the older protocol sends.
 func TestTheProjectProbeKeepsTheOlderProtocol(t *testing.T) {
 	f := newGitPeople(t)

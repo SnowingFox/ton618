@@ -139,7 +139,7 @@ func (p *Platform) publicRepo(ctx context.Context, ownerRepo string) (bool, erro
 	if err != nil || a.Status == http.StatusOK {
 		return a.Git, err
 	}
-	err = &APIError{Status: a.Status, Path: "/" + ownerRepo, Limited: limited(a.Status, a.Header, a.Text)}
+	err = &APIError{Status: a.Status, Path: "/" + ownerRepo, Limited: a.Limited}
 	if IsStatus(err, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound) {
 		return false, nil
 	}

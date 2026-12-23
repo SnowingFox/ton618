@@ -7,26 +7,30 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/netguard"
 )
 
-// A question ends after timeout, with everything in it. The first request gets firstTry of that, so
-// that one that got lost leaves room for a second, which needs at least leastTry.
+// A question ends after timeout, with everything in it. The first request gets firstTry of that, and
+// firstConnect to open its connection, so that one that got lost leaves room for a second. That one
+// has the rest, at least leastTry.
 var (
-	timeout  = 10 * time.Second
-	firstTry = 6 * time.Second
-	leastTry = 2 * time.Second
+	timeout      = 10 * time.Second
+	firstConnect = 4 * time.Second
+	firstTry     = 6 * time.Second
+	leastTry     = 2 * time.Second
 )
 
+var errNoConnection = errors.New("the connection didn't open")
+
 // Answer is what a host said. Git is set for a 200 that really came from Git, not from a sign-in page.
-// Text is the start of a 403, which some hosts also send when they were asked too often.
+// Limited is set when the host was asked too often: that says nothing about access, also as a 403.
 type Answer struct {
-	Status int
-	Header http.Header
-	Git    bool
-	Text   string
+	Status  int
+	Git     bool
+	Limited bool
 }
 
 // Ask asks for the repository whose info/refs address is url, the way git does, with a login or
@@ -36,9 +40,26 @@ type Answer struct {
 func Ask(ctx context.Context, client *http.Client, url, username, secret string) (Answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	a, err := ask(ctx, client, url, username, secret)
+	a, err := askFirst(ctx, client, url, username, secret)
 	if end, _ := ctx.Deadline(); err != nil && worthAnother(err) && time.Until(end) >= leastTry {
 		return ask(ctx, client, url, username, secret)
+	}
+	return a, err
+}
+
+// askFirst is ask with the limits of the first request.
+func askFirst(ctx context.Context, client *http.Client, url, username, secret string) (Answer, error) {
+	ctx, cancel := context.WithTimeout(ctx, firstTry)
+	defer cancel()
+	ctx, giveUp := context.WithCancelCause(ctx)
+	defer giveUp(nil)
+	opening := time.AfterFunc(firstConnect, func() { giveUp(errNoConnection) })
+	defer opening.Stop()
+	a, err := ask(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { opening.Stop() },
+	}), client, url, username, secret)
+	if err != nil && errors.Is(context.Cause(ctx), errNoConnection) {
+		return a, errNoConnection
 	}
 	return a, err
 }
@@ -55,7 +76,7 @@ func worthAnother(err error) bool {
 }
 
 func ask(ctx context.Context, client *http.Client, url, username, secret string) (Answer, error) {
-	ctx, cancel := context.WithTimeout(ctx, firstTry)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -80,13 +101,13 @@ func ask(ctx context.Context, client *http.Client, url, username, secret string)
 		cancel() // before Close, so that nothing reads the rest
 		_ = resp.Body.Close()
 	}()
-	a := Answer{Status: resp.StatusCode, Header: resp.Header}
+	a := Answer{Status: resp.StatusCode, Limited: Limited(resp.StatusCode, resp.Header, "")}
 	switch a.Status {
 	case http.StatusOK:
 		a.Git, err = readsAsGit(resp.Header.Get("Content-Type"), resp.Body)
 	case http.StatusForbidden:
 		text, _ := io.ReadAll(io.LimitReader(resp.Body, 4096)) // the 403 counts, however this ends
-		a.Text = string(text)
+		a.Limited = Limited(a.Status, resp.Header, string(text))
 	}
 	return a, err
 }

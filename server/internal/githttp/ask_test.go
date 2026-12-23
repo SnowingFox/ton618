@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -183,7 +184,7 @@ func TestAskWithoutAnAnswer(t *testing.T) {
 		"cut inside twice":            {cutInside, 5 * time.Second, 2, false},
 		"ends inside, then answered":  {thenAnswers(endsInside), 5 * time.Second, 2, true},
 		"ends inside twice":           {endsInside, 5 * time.Second, 2, false},
-		"silent twice":                {silent, 5 * time.Second, 2, false},
+		"silent twice":                {silent, time.Second, 2, false},
 		"silent, no room for another": {silent, 150 * time.Millisecond, 1, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -207,8 +208,73 @@ func TestAskKeepsAProofBeforeTheCut(t *testing.T) {
 
 // The limits hold together: two tries fit into one question.
 func TestAskHasRoomForTwoTries(t *testing.T) {
-	if firstTry+leastTry > timeout {
-		t.Errorf("%s and %s don't fit into %s", firstTry, leastTry, timeout)
+	if firstConnect >= firstTry || firstTry+leastTry > timeout {
+		t.Errorf("%s, %s and %s don't fit into %s", firstConnect, firstTry, leastTry, timeout)
+	}
+}
+
+// A connection that doesn't open is given up early and tried once more. One that is open keeps its time.
+func TestAskGivesUpAConnectionThatDoesNotOpen(t *testing.T) {
+	defer func(c time.Duration) { firstConnect = c }(firstConnect)
+	firstConnect = 300 * time.Millisecond
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * firstConnect)
+		gitAnswer(gitService+gitV2)(w, r)
+	}))
+	defer slow.Close()
+	for name, c := range map[string]struct {
+		closed, dials int // connections that never open, and all that are tried
+		git           bool
+	}{
+		"open, a slow answer":     {0, 1, true},
+		"closed, then open":       {1, 2, true},
+		"closed twice, no answer": {2, 2, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var dials atomic.Int32
+			tr := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if int(dials.Add(1)) <= c.closed {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return (&net.Dialer{}).DialContext(ctx, network, addr)
+			}}
+			defer tr.CloseIdleConnections()
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			a, err := Ask(ctx, &http.Client{Transport: tr}, slow.URL, "", "")
+			if a.Git != c.git || (err == nil) != c.git || int(dials.Load()) != c.dials {
+				t.Errorf("git %v, %v, %d connections", a.Git, err, dials.Load())
+			}
+		})
+	}
+}
+
+// A host that was asked too often says nothing about access, whichever way it says so.
+func TestAskKnowsARequestLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		status       int
+		header, text string
+		limited      bool
+	}{
+		"429":                   {429, "", "", true},
+		"403 with Retry-After":  {403, "Retry-After", "", true},
+		"403 with only a text":  {403, "", `{"message":"API rate limit exceeded for 192.0.2.1."}`, true},
+		"403 without any of it": {403, "", "Repository access blocked", false},
+		"404":                   {404, "", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := askHost(t, 5*time.Second, func(w http.ResponseWriter, _ *http.Request) {
+				if c.header != "" {
+					w.Header().Set(c.header, "60")
+				}
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, c.text)
+			})
+			if got.err != nil || got.answer.Status != c.status || got.answer.Limited != c.limited || got.times != 1 {
+				t.Errorf("%+v, %v, asked %d times", got.answer, got.err, got.times)
+			}
+		})
 	}
 }
 

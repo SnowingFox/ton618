@@ -297,7 +297,10 @@ func (s *Server) askRepository(ctx context.Context, ref githost.RepoRef, usernam
 		return err
 	}
 	refused := &githost.APIError{Host: ref.Host, StatusCode: a.Status, Message: "unexpected response"}
-	switch a.Status {
+	if a.Limited {
+		refused.StatusCode, refused.Message = http.StatusTooManyRequests, "limiting requests"
+	}
+	switch refused.StatusCode {
 	case http.StatusOK:
 		if a.Git {
 			return nil
