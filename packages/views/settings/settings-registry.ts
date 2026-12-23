@@ -21,6 +21,8 @@ export interface SettingsPageEntry {
     title: string;
     keywords: readonly string[];
     path?: string;
+    /** Only on a site with ads. */
+    needsAds?: boolean;
   }[];
 }
 
@@ -60,6 +62,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
       { title: "Send message with Enter", keywords: ["enter", "submit", "composer", "keyboard"] },
       { title: "Model picker grouping", keywords: ["route", "provider", "list", "group"] },
       { title: "Welcome suggestions", keywords: ["pills", "home", "onboarding"] },
+      { title: "Ads under answers", keywords: ["ads", "advertising", "sponsored", "sample ad"], needsAds: true },
     ],
   },
   {
@@ -279,7 +282,7 @@ export function settingsIndex(scope: SettingsScope): string {
 }
 
 /** With a query, group results by destination scope instead of filtering the current sidebar. */
-export function settingsNavigation(scope: SettingsScope, search: string) {
+export function settingsNavigation(scope: SettingsScope, search: string, hasAds = false) {
   const query = search.trim().toLowerCase();
   const groups: { label: string; pages: SettingsPageEntry[] }[] = [];
   const rows: { page: SettingsPageEntry; title: string; path: string; scope: SettingsScope }[] = [];
@@ -289,7 +292,7 @@ export function settingsNavigation(scope: SettingsScope, search: string) {
     const pages = SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
       if (!query) return true;
-      const hits = page.rows.filter((row) => matches(row.title) || row.keywords.some(matches));
+      const hits = page.rows.filter((row) => (hasAds || !row.needsAds) && (matches(row.title) || row.keywords.some(matches)));
       for (const row of hits) {
         rows.push({ page, title: row.title, path: row.path ?? page.path, scope: group.scope });
       }

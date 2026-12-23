@@ -4,7 +4,7 @@ import {
   CreditCard, GitBranch, KeyRound, Keyboard, Palette, Plug, Search, Server,
   SlidersHorizontal, Sparkles, Users, X,
 } from "lucide-react";
-import { useUpdaterStore } from "@ton618/core";
+import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { Button, Input, Kbd, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 import { settingsNavigation, type SettingsScope } from "./settings-registry";
@@ -37,6 +37,7 @@ export function SettingsNavigation({
   compact: boolean;
 }): React.JSX.Element {
   const nav = useNavigation();
+  const { answerAds } = usePlatform();
   const updateState = useUpdaterStore((s) => s.status.state);
   const hasPendingUpdate = updateState === "downloaded" || updateState === "available";
   const [search, setSearch] = React.useState("");
@@ -59,7 +60,7 @@ export function SettingsNavigation({
     return () => window.removeEventListener("keydown", focusSearch);
   }, [compact]);
 
-  const { groups, rows, destination } = settingsNavigation(scope, search);
+  const { groups, rows, destination } = settingsNavigation(scope, search, Boolean(answerAds?.live || answerAds?.sample));
 
   return (
     <nav

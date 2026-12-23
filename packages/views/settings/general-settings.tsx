@@ -28,6 +28,7 @@ import {
   Switch,
   toast,
 } from "@ton618/ui";
+import { AnswerAdsSetting } from "../ads/answer-ads-setting";
 import { getEffortLabel, HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { SettingsPageHeader } from "./settings-page-header";
 
@@ -182,6 +183,8 @@ export function GeneralSettings(): React.JSX.Element {
           />
         </SettingsCard>
       </SettingsSection>
+
+      <AnswerAdsSetting />
 
       {platform.desktopAuth && (
         <DesktopServerConnectionSection desktopAuth={platform.desktopAuth} />

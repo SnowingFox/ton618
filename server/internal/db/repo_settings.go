@@ -32,6 +32,7 @@ type UserPreferencesPatch struct {
 	Favorites       *[]protocol.FavoriteModelSlot `json:"favorites,omitempty"`
 	// DismissedCards replaces the list of closed sidebar cards (TON-196).
 	DismissedCards *[]string `json:"dismissedCards,omitempty"`
+	AnswerAds      *bool     `json:"answerAds,omitempty"`
 }
 
 func (d *DB) GetUserPreferences(ctx context.Context, userID string) (protocol.UserPreferences, error) {
@@ -47,13 +48,13 @@ func (d *DB) GetUserPreferences(ctx context.Context, userID string) (protocol.Us
 		SELECT user_id, workspace_id, theme_mode, color_theme, code_font_size,
 			diff_view, diff_colors, bg_effect, enter_to_send,
 			default_harness, default_model_key, default_route_id, default_effort,
-			default_fast_mode, model_grouping, favorites, dismissed_cards, updated_at
+			default_fast_mode, model_grouping, favorites, dismissed_cards, answer_ads, updated_at
 		FROM user_preferences WHERE user_id = $1
 	`, userID).Scan(
 		&p.UserID, &p.WorkspaceID, &p.ThemeMode, &p.ColorTheme, &p.CodeFontSize,
 		&p.DiffView, &p.DiffColors, &p.BgEffect, &p.EnterToSend,
 		&harness, &p.DefaultModelKey, &p.DefaultRouteID, &effort,
-		&p.DefaultFastMode, &p.ModelGrouping, &rawFavs, &rawDismissed, &updatedAt,
+		&p.DefaultFastMode, &p.ModelGrouping, &rawFavs, &rawDismissed, &p.AnswerAds, &updatedAt,
 	)
 	if err != nil {
 		return protocol.UserPreferences{}, mapNotFound(err)
@@ -132,27 +133,30 @@ func (d *DB) PatchUserPreferences(ctx context.Context, userID string, patch User
 	var rawFavs, rawDismissed []byte
 	var updatedAt time.Time
 
+	// answer_ads is written only when it is in the patch: saving another setting at the same moment
+	// must not turn ads on again.
 	err = d.pool.QueryRow(ctx, `
 		UPDATE user_preferences
 		SET theme_mode = $2, color_theme = $3, code_font_size = $4,
 			diff_view = $5, diff_colors = $6, bg_effect = $7, enter_to_send = $8,
 			default_harness = $9, default_model_key = $10, default_route_id = $11,
 			default_effort = $12, default_fast_mode = $13, model_grouping = $14,
-			favorites = $15, updated_at = $16, dismissed_cards = $17
+			favorites = $15, updated_at = $16, dismissed_cards = $17,
+			answer_ads = COALESCE($18, answer_ads)
 		WHERE user_id = $1
 		RETURNING user_id, workspace_id, theme_mode, color_theme, code_font_size,
 			diff_view, diff_colors, bg_effect, enter_to_send,
 			default_harness, default_model_key, default_route_id, default_effort,
-			default_fast_mode, model_grouping, favorites, dismissed_cards, updated_at
+			default_fast_mode, model_grouping, favorites, dismissed_cards, answer_ads, updated_at
 	`, cur.UserID, cur.ThemeMode, cur.ColorTheme, cur.CodeFontSize,
 		cur.DiffView, cur.DiffColors, cur.BgEffect, cur.EnterToSend,
 		string(cur.DefaultHarness), cur.DefaultModelKey, cur.DefaultRouteID,
 		string(cur.DefaultEffort), cur.DefaultFastMode, cur.ModelGrouping,
-		favsJSON, now, dismissedJSON).Scan(
+		favsJSON, now, dismissedJSON, patch.AnswerAds).Scan(
 		&cur.UserID, &cur.WorkspaceID, &cur.ThemeMode, &cur.ColorTheme, &cur.CodeFontSize,
 		&cur.DiffView, &cur.DiffColors, &cur.BgEffect, &cur.EnterToSend,
 		&harness, &cur.DefaultModelKey, &cur.DefaultRouteID, &effort,
-		&cur.DefaultFastMode, &cur.ModelGrouping, &rawFavs, &rawDismissed, &updatedAt,
+		&cur.DefaultFastMode, &cur.ModelGrouping, &rawFavs, &rawDismissed, &cur.AnswerAds, &updatedAt,
 	)
 	if err != nil {
 		return protocol.UserPreferences{}, mapNotFound(err)
