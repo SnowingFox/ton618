@@ -131,6 +131,18 @@ export const connectorClientMethods = {
     );
   },
 
+  /** Send what is missing of a stored reply (`replyId`); nothing goes out when it is complete. */
+  retryExternalConversationReply(
+    this: Ton618ApiTransport,
+    conversationId: string,
+    replyId: string,
+  ): Promise<ConnectorReplyResult> {
+    return this.request<ConnectorReplyResult>(
+      `/api/connectors/conversations/${enc(conversationId)}/reply`,
+      { method: "POST", body: { retry: replyId } },
+    );
+  },
+
   /** A captain's integration conversations (Lark DMs, groups, topics) with per-provider counts. */
   getBotIntegrations(this: Ton618ApiTransport, botId: string, signal?: AbortSignal): Promise<BotIntegrations> {
     return this.request<BotIntegrations>(`/api/bots/${enc(botId)}/integrations`, { signal });

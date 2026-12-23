@@ -40,15 +40,12 @@ type LarkResource = ChatMedia
 
 // --- SDK implementation of the media, history and reaction calls ---
 
-func (a *sdkLarkAPI) Send(ctx context.Context, receiveIDType, receiveID, msgType, content string) (string, error) {
-	req := larkim.NewCreateMessageReqBuilder().
-		ReceiveIdType(receiveIDType).
-		Body(larkim.NewCreateMessageReqBodyBuilder().
-			ReceiveId(receiveID).
-			MsgType(msgType).
-			Content(content).
-			Build()).
-		Build()
+func (a *sdkLarkAPI) Send(ctx context.Context, receiveIDType, receiveID, msgType, content, key string) (string, error) {
+	body := larkim.NewCreateMessageReqBodyBuilder().ReceiveId(receiveID).MsgType(msgType).Content(content)
+	if key != "" {
+		body.Uuid(key)
+	}
+	req := larkim.NewCreateMessageReqBuilder().ReceiveIdType(receiveIDType).Body(body.Build()).Build()
 	resp, err := a.client.Im.V1.Message.Create(ctx, req)
 	if err != nil {
 		return "", err
@@ -234,10 +231,10 @@ func LarkFileType(name string) string {
 // a few calls embed it.
 type NopLarkAPI struct{}
 
-func (NopLarkAPI) Reply(context.Context, string, string, string, bool) (string, error) {
+func (NopLarkAPI) Reply(context.Context, string, string, string, bool, string) (string, error) {
 	return "", nil
 }
-func (NopLarkAPI) Send(context.Context, string, string, string, string) (string, error) {
+func (NopLarkAPI) Send(context.Context, string, string, string, string, string) (string, error) {
 	return "", nil
 }
 func (NopLarkAPI) ResolveEmails(context.Context, []string) (map[string]string, error) {

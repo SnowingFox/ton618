@@ -398,6 +398,8 @@ type ConnectorReplyResult struct {
 	ExternalMessageID string   `json:"externalMessageId,omitempty"`
 	ExternalIDs       []string `json:"externalIds,omitempty"`
 	URL               string   `json:"url,omitempty"`
+	// ReplyID names an agent's reply for a retry.
+	ReplyID string `json:"replyId,omitempty"`
 }
 
 // Account-link notices (TON-131), sent only to the ton618 user the chat account was linked to

@@ -181,23 +181,24 @@ func (m *Manager) resolveChatTarget(ctx context.Context, p ChatProvider, c proto
 }
 
 // isBoundConversationForThread reports whether conv is currently bound to threadID on connector c
-// (used by NotifyTurnCompleted / NotifyMessagesDropped so replies mirror to the right group and
+// (used by answerChat / NotifyMessagesDropped so replies mirror to the right group and
 // rebinding/unbinding never leaks replies into an old group).
-func (m *Manager) isBoundConversationForThread(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, threadID string) bool {
+func (m *Manager) isBoundConversationForThread(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, threadID string) (bool, error) {
 	if conv.ThreadID != threadID || strings.TrimSpace(conv.Meta.ChatID) == "" {
-		return false
+		return false, nil
 	}
 	if bs, ok := m.deps.Store.(ChatBindingStore); ok {
-		if b, err := bs.GetChatBindingByThread(ctx, threadID); err == nil {
-			return b.ConnectorID == c.ID && strings.TrimSpace(b.ExternalChatID) == strings.TrimSpace(conv.Meta.ChatID)
+		b, err := bs.GetChatBindingByThread(ctx, threadID)
+		if err == nil {
+			return b.ConnectorID == c.ID && strings.TrimSpace(b.ExternalChatID) == strings.TrimSpace(conv.Meta.ChatID), nil
 		}
-		if c.IsWorkstreamsScope() {
-			return false
+		if !errors.Is(err, db.ErrNotFound) {
+			return false, err
 		}
 	}
 	if c.IsWorkstreamsScope() {
-		return false
+		return false, nil
 	}
 	boundID, _ := m.boundGroup(ctx, c)
-	return boundID != "" && strings.TrimSpace(conv.Meta.ChatID) == boundID && threadID == c.BotID
+	return boundID != "" && strings.TrimSpace(conv.Meta.ChatID) == boundID && threadID == c.BotID, nil
 }

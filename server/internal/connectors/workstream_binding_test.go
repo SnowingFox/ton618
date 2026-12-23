@@ -192,10 +192,10 @@ func TestWorkstreamLarkBindingEnforcesMembersAndUsesSendOrQueue(t *testing.T) {
 	// Simulate DrainThreadQueue merging om_q1 + om_q2 into one turn (MergedMessageIDs = ["om_q1"], ExternalMessageID = "om_q2").
 	mergedSrc := *gotQ2.input.Source
 	mergedSrc.MergedMessageIDs = []string{gotQ1.input.Source.ExternalMessageID}
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-ada", ThreadID: wsThread.ID, Source: gotAda.input.Source,
 	}, protocol.TurnStatusCompleted, "Migration started.")
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-owner-merged", ThreadID: wsThread.ID, Source: &mergedSrc,
 	}, protocol.TurnStatusCompleted, "Checked fees and taxes.")
 
@@ -250,7 +250,7 @@ func TestWorkstreamChatBindingOverridesDisabledGroupSwitchAndClearsMergedLaunchF
 	// Launch failure on merged turn clears typing reactions for BOTH om_1 and om_2.
 	mergedSrc := *got2.input.Source
 	mergedSrc.MergedMessageIDs = []string{got1.input.Source.ExternalMessageID}
-	h.m.NotifyTurnLaunchFailed(wsThread, protocol.TurnRecord{
+	h.m.turnNotStarted(wsThread, protocol.TurnRecord{
 		ID: "turn-fail", ThreadID: wsThread.ID, Source: &mergedSrc,
 	}, "sandbox_error", db.ErrNotFound)
 
@@ -366,11 +366,11 @@ func TestWorkspaceWorkstreamsLarkBotRoutesMultipleWorkstreams1To1(t *testing.T) 
 	}
 
 	// 6. Completed turns mirror back to each workstream's own bound group.
-	h.m.NotifyTurnCompleted(wsPayments, protocol.TurnRecord{ID: "t-pay", ThreadID: wsPayments.ID, Source: gotPay.input.Source}, protocol.TurnStatusCompleted, "Webhooks audited.")
+	h.m.turnEnded(wsPayments, protocol.TurnRecord{ID: "t-pay", ThreadID: wsPayments.ID, Source: gotPay.input.Source}, protocol.TurnStatusCompleted, "Webhooks audited.")
 	if last := h.api.lastReply(t); last.messageID != "om_ap" || !strings.Contains(last.content, "Webhooks audited.") {
 		t.Fatalf("Payments reply went to wrong target: %+v", last)
 	}
-	h.m.NotifyTurnCompleted(wsInfra, protocol.TurnRecord{ID: "t-inf", ThreadID: wsInfra.ID, Source: gotInf.input.Source}, protocol.TurnStatusCompleted, "Nodes healthy.")
+	h.m.turnEnded(wsInfra, protocol.TurnRecord{ID: "t-inf", ThreadID: wsInfra.ID, Source: gotInf.input.Source}, protocol.TurnStatusCompleted, "Nodes healthy.")
 	if last := h.api.lastReply(t); last.messageID != "om_bi" || !strings.Contains(last.content, "Nodes healthy.") {
 		t.Fatalf("Infra reply went to wrong target: %+v", last)
 	}
@@ -380,7 +380,7 @@ func TestWorkspaceWorkstreamsLarkBotRoutesMultipleWorkstreams1To1(t *testing.T) 
 	bs.bmu.Lock()
 	delete(bs.bindings, wsPayments.ID)
 	bs.bmu.Unlock()
-	h.m.NotifyTurnCompleted(wsPayments, protocol.TurnRecord{ID: "t-pay-2", ThreadID: wsPayments.ID, Source: &protocol.MessageSource{
+	h.m.turnEnded(wsPayments, protocol.TurnRecord{ID: "t-pay-2", ThreadID: wsPayments.ID, Source: &protocol.MessageSource{
 		Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: gotPay.input.Source.ConversationID, ExternalMessageID: "om_ap_2",
 	}}, protocol.TurnStatusCompleted, "Should not leak.")
 	if h.api.replyCount() != repliesBeforeUnbind {

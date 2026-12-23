@@ -147,13 +147,16 @@ func TestLarkProviderMentionDetectionAndReplyToChatWithoutReplyMessage(t *testin
 		t.Fatal("non-bot mention falsely detected as bot mention")
 	}
 
-	// Outbound Reply with ChatID only (no ReplyToMessageID) sends directly to the group via Send("chat_id", ...).
-	res, err := p.Reply(context.Background(), c, ChatReplyRequest{
+	// A reply with ChatID only (no ReplyToMessageID) sends directly to the group via Send("chat_id", ...).
+	msgs, err := p.PlanReply(context.Background(), c, ChatReplyRequest{
 		Target: ChatReplyTarget{ChatID: "oc_workstream", ChatKind: ChatKindGroup, ChatType: "group"},
 		Text:   "Update posted to group.",
 	})
-	if err != nil || len(res.ExternalIDs) != 1 {
-		t.Fatalf("Reply without target message: %+v %v", res, err)
+	if err != nil || len(msgs) != 1 {
+		t.Fatalf("reply without target message: %q %v", msgs, err)
+	}
+	if _, err := p.PostMessage(context.Background(), c, msgs[0], "key"); err != nil {
+		t.Fatal(err)
 	}
 	h.api.mu.Lock()
 	sends := append([]larkReply(nil), h.api.sends...)

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -99,6 +100,9 @@ func (g *TargetGH) Run(ctx context.Context, args []string, stdin []byte) (string
 	tgt, err := g.Resolve()
 	if err != nil {
 		return "", fmt.Errorf("gh is unavailable: %w", err)
+	}
+	if testing.Testing() {
+		return "", errRealServiceInTest
 	}
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{
 		Command: "gh",
@@ -528,42 +532,50 @@ func (r *githubRunner) getJSON(ctx context.Context, endpoint string, dst any) er
 
 // --- Reply & test ---
 
-func (m *Manager) replyGitHub(ctx context.Context, c protocol.Connector, conv protocol.ExternalConversation, text string) (protocol.ConnectorReplyResult, error) {
+// githubOutlet posts replies as comments. GitHub has no key against doubles, so a comment is only posted
+// again when the agent asks for it.
+func (m *Manager) githubOutlet(c protocol.Connector, conv protocol.ExternalConversation, in ReplyInput) (outlet, error) {
 	repo, num := conv.Meta.Repo, conv.Meta.Number
 	if repo == "" || num <= 0 {
-		return protocol.ConnectorReplyResult{}, errors.New("conversation has no GitHub issue to reply to")
+		return outlet{}, errors.New("conversation has no GitHub issue to reply to")
 	}
 	if _, ok := NormalizeGitHubRepo(repo); !ok {
-		return protocol.ConnectorReplyResult{}, fmt.Errorf("invalid repository %q", repo)
+		return outlet{}, fmt.Errorf("invalid repository %q", repo)
 	}
 	gh, err := m.gh()
 	if err != nil {
-		return protocol.ConnectorReplyResult{}, err
+		return outlet{}, err
 	}
-	marker := GitHubMarker(c.BotID)
-	var res protocol.ConnectorReplyResult
-	for _, chunk := range splitText(text, githubCommentLimit) {
-		body, _ := json.Marshal(map[string]string{"body": chunk + "\n\n" + marker})
-		out, err := gh.Run(ctx, []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", repo, num), "--input", "-"}, body)
-		if err != nil {
-			return res, err
-		}
-		var created struct {
-			ID      int64  `json:"id"`
-			HTMLURL string `json:"html_url"`
-		}
-		_ = json.Unmarshal([]byte(out), &created)
-		if created.ID != 0 {
-			id := strconv.FormatInt(created.ID, 10)
-			res.ExternalIDs = append(res.ExternalIDs, id)
-			res.ExternalMessageID = id
-			_, _ = m.deps.Store.MarkConnectorMessage(ctx, c.ID, "gh:comment:"+id)
-		}
-		if created.HTMLURL != "" {
-			res.URL = created.HTMLURL
-		}
-	}
-	return res, nil
+	return outlet{
+		tries: 1,
+		seen:  func(id string) string { return "gh:comment:" + id },
+		plan: func(context.Context) ([]string, error) {
+			if len(in.Files) > 0 {
+				return nil, errors.New("GitHub replies can't carry files; link to them in the text")
+			}
+			chunks := splitText(in.Text, githubCommentLimit)
+			for i, chunk := range chunks {
+				chunks[i] = chunk + "\n\n" + GitHubMarker(c.BotID)
+			}
+			return chunks, nil
+		},
+		post: func(ctx context.Context, comment, _ string) (id, url string, err error) {
+			body, _ := json.Marshal(map[string]string{"body": comment})
+			out, err := gh.Run(ctx, []string{"api", "-X", "POST", fmt.Sprintf("repos/%s/issues/%d/comments", repo, num), "--input", "-"}, body)
+			if err != nil {
+				return "", "", err
+			}
+			var created struct {
+				ID      int64  `json:"id"`
+				HTMLURL string `json:"html_url"`
+			}
+			_ = json.Unmarshal([]byte(out), &created)
+			if created.ID != 0 {
+				id = strconv.FormatInt(created.ID, 10)
+			}
+			return id, created.HTMLURL, nil
+		},
+	}, nil
 }
 
 func (m *Manager) testGitHub(ctx context.Context, c protocol.Connector) protocol.ConnectorTestResult {
