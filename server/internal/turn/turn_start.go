@@ -288,6 +288,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	placeholder.runNode = tgtCfg.NodeID
+	placeholder.gitCheck.Store(isCloudTarget(tgtCfg))
 	c.mu.Unlock()
 	c.cfgMu.RLock()
 	onStart := c.onTurnStarted

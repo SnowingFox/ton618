@@ -141,10 +141,6 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 		return true
 	}
 	start := time.Now()
-	if isCloudTarget(l.tgtCfg) {
-		l.m.gitWait.Store(start.UnixNano())
-		defer l.m.gitWait.Store(0)
-	}
 	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj, GitAccess{})
 	if hostAway(err) != nil && isCloudTarget(l.tgtCfg) {
 		err = c.waitForGitHost(ctx, l, thread, proj, err)

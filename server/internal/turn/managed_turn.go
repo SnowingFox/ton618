@@ -37,8 +37,10 @@ type managedTurn struct {
 	agents harness.AgentProcesses
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
-	// gitWait is since when a Cloud turn asks its Git host, in Unix nanoseconds (0 = it doesn't).
-	gitWait atomic.Int64
+	// gitCheck: a Cloud turn has no answer yet about access to its repository. What is sent to it is stored and
+	// becomes the next turn: kept in memory, it would be lost when the server stops or hands over during a wait
+	// (waitForGitHost), and nobody knows before the first answer whether there will be one.
+	gitCheck atomic.Bool
 	// runLimit is set when its cloud sandbox has run for as long as it may (cloud_run_limit.go).
 	runLimit atomic.Pointer[sandbox.RunLimit]
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the

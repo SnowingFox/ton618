@@ -336,6 +336,57 @@ func TestStopAndAMessageDuringTheWait(t *testing.T) {
 	}
 }
 
+// heldProject holds up the first look at a project after a turn was stored: the turn has begun, and its Git host
+// has not been asked yet.
+type heldProject struct {
+	*db.DB
+	armed            atomic.Bool
+	reached, release chan struct{}
+}
+
+func (s *heldProject) StartThreadTurn(ctx context.Context, tr protocol.TurnRecord, queued []string, th *protocol.Thread) (protocol.TurnRecord, error) {
+	out, err := s.DB.StartThreadTurn(ctx, tr, queued, th)
+	s.armed.Store(err == nil)
+	return out, err
+}
+
+func (s *heldProject) GetProject(ctx context.Context, id string) (protocol.Project, error) {
+	if s.armed.Swap(false) {
+		close(s.reached)
+		<-s.release
+	}
+	return s.DB.GetProject(ctx, id)
+}
+
+// A message sent just before the first question is stored as well: a wait may follow, and a hand-over in it.
+func TestAMessageBeforeTheFirstQuestion(t *testing.T) {
+	ctx := context.Background()
+	e := newGitWaitEnv(t, awayForever)
+	c := e.server()
+	s := &heldProject{DB: e.store, reached: make(chan struct{}), release: make(chan struct{})}
+	c.SetStoreForTest(s)
+	tr := e.start(c)
+	select {
+	case <-s.reached:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the turn doesn't look at its project")
+	}
+	if len(e.persons()) != 0 {
+		t.Fatal("the Git host was asked already")
+	}
+	res, err := c.SendOrSteer(ctx, e.th.ID, turn.StartTurnInput{Message: "and this", UserID: db.DefaultUserID})
+	close(s.release)
+	if err != nil || res.Queued == nil {
+		t.Errorf("send = %+v, %v, want it stored", res, err)
+	}
+	e.waits()
+	c.SetCrewWakeForwarder(func(string, string, *protocol.MessageSource) {})
+	e.cutWithRetry(c, tr.ID)
+	if q, err := e.store.ListThreadQueuedMessages(ctx, e.th.ID); err != nil || len(q) != 1 {
+		t.Errorf("stored: %+v, %v", q, err)
+	}
+}
+
 // The first question can take long too. A message sent meanwhile is stored, not only kept in memory.
 func TestAMessageDuringASlowFirstQuestion(t *testing.T) {
 	asked, release := make(chan struct{}), make(chan struct{})

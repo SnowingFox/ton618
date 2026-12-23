@@ -102,9 +102,9 @@ func (c *Coordinator) ResetAutoWakes(botID string) { c.crewWaker.ResetBot(botID)
 
 // SetGitWaitForTest shortens the wait for a Git host, and returns the restore func.
 func SetGitWaitForTest(pause, limited, most time.Duration) func() {
-	p, l, m, q, k := gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitQuick, gitWaitLook
-	gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitQuick, gitWaitLook = []time.Duration{pause}, limited, most, 0, 20*time.Millisecond
-	return func() { gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitQuick, gitWaitLook = p, l, m, q, k }
+	p, l, m, k := gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook
+	gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook = []time.Duration{pause}, limited, most, 20*time.Millisecond
+	return func() { gitWaitPauses, gitWaitLimited, gitWaitMax, gitWaitLook = p, l, m, k }
 }
 
 // GitWaitTimes are the real pauses and the longest wait.

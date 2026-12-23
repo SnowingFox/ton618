@@ -15,7 +15,6 @@ var (
 	gitWaitPauses  = []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second} // the last one repeats
 	gitWaitLimited = time.Minute                                                                            // after a request limit
 	gitWaitMax     = 5 * time.Minute                                                                        // the last question is asked then
-	gitWaitQuick   = 2 * time.Second                                                                        // a first answer usually comes sooner
 	gitWaitLook    = time.Second                                                                            // how often it looks whether this server still starts work
 )
 
@@ -127,17 +126,4 @@ func (c *Coordinator) checkWaitingSender(ctx context.Context, l turnLaunch) erro
 		return &gitAccessError{fix: protocol.CheckoutFixRetry, message: "Whoever sent this can no longer write in this thread"}
 	}
 	return &gitAccessError{fix: protocol.CheckoutFixRetry, message: "Couldn't check whether its sender can still write in this thread. Try again"}
-}
-
-// waitsForGitHost: what is sent to the thread now is stored and becomes the next turn, so that a restart
-// during the wait doesn't lose it. That begins with a first question that takes long.
-func (c *Coordinator) waitsForGitHost(threadID string) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	m := c.active[threadID]
-	if m == nil || !c.canQueue() {
-		return false
-	}
-	since := m.gitWait.Load()
-	return since != 0 && time.Since(time.Unix(0, since)) >= gitWaitQuick
 }
