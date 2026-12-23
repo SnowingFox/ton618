@@ -102,9 +102,9 @@ describe("SidebarCaptainsSection loading", () => {
     const html = render(<SidebarCaptainsSection threads={[]} />);
     expect(html).toContain('data-slot="sidebar-captains-loading"');
     expect(count(html, 'data-slot="captain-row-skeleton"')).toBe(2);
-    // Same box as CaptainRow: 32px avatar in a 52px row.
-    expect(html).toContain("size-8");
-    expect(html).toContain("h-[52px] gap-2.5 pr-2 pl-1.5");
+    // Same box as CaptainRow: 28px avatar inside py-1.5 pr-2 pl-1.5.
+    expect(html).toContain("size-7");
+    expect(html).toContain("py-1.5 pr-2 pl-1.5");
     expect(html).not.toContain("New Captain</span>");
   });
 

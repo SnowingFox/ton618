@@ -53,7 +53,7 @@ export function SidebarWorkstreamsSection({
 
   return (
     <div data-slot="sidebar-workstreams" className="flex flex-col gap-0.5">
-      <div className="flex h-8 items-center justify-between pr-1 pl-2 text-caption font-medium text-foreground">
+      <div className="flex h-6 items-center justify-between pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
         <span>Workstreams</span>
         <Tooltip>
           <TooltipTrigger
@@ -134,18 +134,17 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
     <div
       className={cn(
         "group/ws relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-        active ? "bg-foreground/[0.055] dark:bg-white/[0.085]" : "hover:bg-row-hover",
+        active ? "bg-row-active" : "hover:bg-row-hover",
       )}
     >
       <AppLink
         to={workstreamRoutePath(ws.id)}
-          aria-current={active ? "page" : undefined}
         onClick={onNavigate}
         data-slot="workstream-row"
-        className="flex min-w-0 flex-1 items-center h-[52px] gap-2.5 pr-2 pl-1.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"
       >
-        <span className="relative flex shrink-0">
-          <CaptainAvatar avatar={ws.captainAvatar} name={name} seed={ws.id} size={32} />
+        <span className="relative shrink-0">
+          <CaptainAvatar avatar={ws.captainAvatar} name={name} seed={ws.id} size={28} />
           {needsYou && (
             <span title="Needs you" className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-chrome" />
           )}
@@ -155,11 +154,11 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
             </span>
           )}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1">
             <span
               className={cn(
-                "mask-fade-r min-w-0 flex-1 overflow-hidden text-[13px] leading-4 whitespace-nowrap",
+                "mask-fade-r min-w-0 flex-1 overflow-hidden text-caption whitespace-nowrap",
                 active || needsYou ? "font-medium text-foreground" : "text-foreground/85",
               )}
             >
@@ -169,7 +168,7 @@ function WorkstreamRow({ ws, active, onNavigate }: { ws: WorkstreamCard; active:
               {formatRelativeTime(ws.lastActivityAt)}
             </span>
           </span>
-          <span className="flex min-w-0 items-center gap-1 text-[11.5px] leading-4 text-muted-foreground-2">
+          <span className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
             {secondary}
             {faces.length > 0 && (
               <span

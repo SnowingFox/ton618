@@ -73,7 +73,7 @@ export function SidebarAccountFooter({
   return (
     <div
       data-slot="sidebar-account-footer"
-      className="flex items-center justify-between h-11 shrink-0 gap-1 px-2"
+      className="flex items-center justify-between gap-1 border-t-[0.5px] border-border-1 px-2 py-2"
     >
       <SidebarAccountMenu
         status={{ online, connecting, text, title, hasMagpie }}
@@ -113,7 +113,7 @@ export function SidebarWorkspaceBrand({
         onClick={onCloseMobile}
         className="desktop-no-drag flex min-w-0 items-center gap-2 text-label font-semibold tracking-[-0.02em] text-foreground outline-none hover:opacity-90"
       >
-        <Ton618Mark size={20} />
+        <Ton618Mark size={18} />
         <span className="truncate">ton618</span>
       </AppLink>
     );
@@ -131,7 +131,7 @@ export function SidebarWorkspaceBrand({
             />
           }
         >
-          <Ton618Mark size={20} className="shrink-0" />
+          <Ton618Mark size={18} className="shrink-0" />
           <span className="truncate">{activeWs?.name || "ton618"}</span>
           <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground-3" />
         </DropdownMenuTrigger>

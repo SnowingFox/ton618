@@ -1,12 +1,11 @@
 import * as React from "react";
 import { CalendarClock, CircleDashed, FolderKanban, List } from "lucide-react";
-import { SIDEBAR_PRIMARY_NAV } from "./sidebar-primary-nav";
-import { useFleetSummary, useIssues } from "@ton618/core";
+import { useIssues } from "@ton618/core";
 import { SlideIndicator, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
 
 /** Count kinds a footer item can show; each is computed once inside SidebarFooterNav. */
-export type SidebarFooterBadgeKind = "issues" | "fleet";
+export type SidebarFooterBadgeKind = "issues";
 
 export interface SidebarFooterItem {
   to: string;
@@ -19,12 +18,9 @@ export interface SidebarFooterItem {
 
 /**
  * Pages reached from the sidebar's bottom row (TON-160 / TON-161), as small icon buttons between
- * the account block and Settings: Threads, Issues, Projects, Automations. Devices and Fleet stay visible here too.
+ * the account block and Settings: Threads, Issues, Projects, Automations. The top nav keeps Devices and Fleet.
  */
 export const SIDEBAR_FOOTER_ITEMS: readonly SidebarFooterItem[] = [
-  ...SIDEBAR_PRIMARY_NAV.filter((i) => i.to === "/devices" || i.to === "/fleet").map((item) => ({
-    ...item, badge: item.to === "/fleet" ? "fleet" as const : undefined,
-  })),
   {
     // The whole workspace's threads (TON-161); /threads/:id is a thread, not this page.
     to: "/threads",
@@ -69,17 +65,15 @@ export function SidebarFooterNav({
 }): React.JSX.Element | null {
   const nav = useNavigation();
   const issuesCount = useIssuesNeedingYou(items.some((i) => i.badge === "issues"));
-  const fleet = useFleetSummary({ enabled: items.some((i) => i.badge === "fleet") }).data;
-  const attention = fleet?.needsAttentionCount ?? 0;
   if (items.length === 0) return null;
-  const counts: Record<SidebarFooterBadgeKind, number> = { issues: issuesCount, fleet: attention || fleet?.workingCount || 0 };
+  const counts: Record<SidebarFooterBadgeKind, number> = { issues: issuesCount };
   const activeKey = items.find((i) => i.match(nav.pathname))?.to ?? null;
 
   return (
     <nav
       aria-label="More"
       data-slot="sidebar-footer-nav"
-      className="relative flex min-w-0 flex-1 items-center justify-evenly"
+      className="relative flex shrink-0 items-center gap-0.5"
     >
       {/* One plate slides to the active page instead of each button lighting up on its own. */}
       <SlideIndicator
@@ -90,8 +84,6 @@ export function SidebarFooterNav({
         const Icon = item.icon;
         const active = item.match(nav.pathname);
         const count = item.badge ? counts[item.badge] : 0;
-        const working = item.badge === "fleet" && !attention;
-        const label = count > 0 ? `${item.label}, ${count} ${working ? "working" : "need you"}` : item.label;
         return (
           <Tooltip key={item.to}>
             <TooltipTrigger
@@ -99,11 +91,11 @@ export function SidebarFooterNav({
                 <AppLink
                   to={item.to}
                   onClick={onNavigate}
-                  aria-label={label}
+                  aria-label={count > 0 ? `${item.label}, ${count} need you` : item.label}
                   aria-current={active ? "page" : undefined}
                   data-indicator-key={item.to}
                   className={cn(
-                    "relative inline-flex h-7 w-7 min-w-0 focus-visible:ring-1 focus-visible:ring-ring/40 items-center justify-center rounded-md transition-colors",
+                    "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
                     active
                       ? "text-foreground"
                       : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
@@ -111,18 +103,18 @@ export function SidebarFooterNav({
                 />
               }
             >
-              <Icon className="size-4" />
+              <Icon className="size-3.5" />
               {count > 0 && (
                 <span
                   data-slot="sidebar-footer-badge"
                   aria-hidden="true"
-                  className={cn("absolute -top-px -right-px inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-[3px] text-[9px] leading-none font-medium tabular-nums ring-2 ring-chrome", working ? "bg-secondary text-foreground" : "bg-foreground text-background")}
+                  className="absolute -top-px -right-px inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-foreground px-[3px] text-[9px] leading-none font-medium text-background tabular-nums ring-2 ring-chrome"
                 >
                   {count > 9 ? "9+" : count}
                 </span>
               )}
             </TooltipTrigger>
-            <TooltipContent side="top">{label}</TooltipContent>
+            <TooltipContent side="top">{item.label}</TooltipContent>
           </Tooltip>
         );
       })}
