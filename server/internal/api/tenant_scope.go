@@ -69,7 +69,9 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 			} else if _, wsErr := s.db.GetWorkspace(r.Context(), reqWS); wsErr == nil {
 				p.WorkspaceID = reqWS
 			} else {
-				writeError(w, http.StatusNotFound, "not_found", "workspace not found")
+				if !s.databaseAway(w, r) {
+					writeError(w, http.StatusNotFound, "not_found", "workspace not found")
+				}
 				return p, false
 			}
 		}
@@ -112,7 +114,9 @@ func (s *Server) resolveCallerWorkspace(w http.ResponseWriter, r *http.Request, 
 			return p, false
 		}
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify workspace membership")
+			if !s.databaseAway(w, r) {
+				writeError(w, http.StatusInternalServerError, "internal_error", "failed to verify workspace membership")
+			}
 			return p, false
 		}
 		p.WorkspaceID = targetWS

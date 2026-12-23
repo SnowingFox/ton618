@@ -21,7 +21,8 @@ func (d *DB) CreateTurn(ctx context.Context, turn protocol.TurnRecord) (protocol
 // refused leaves no trace. settings are the thread's settings and place when this start changes
 // them (nil = unchanged). queuedIDs are the queued messages the turn is made of: they leave the queue
 // here, so a crash leaves either them or the turn. Those are refused with ErrThreadBusy while another
-// turn of the thread runs, and with ErrQueuedMessageGone when one was withdrawn or already sent.
+// turn of the thread runs, and with ErrQueuedMessageGone when one was withdrawn or already sent. After
+// ErrCommitUnknown ask StartedTurn.
 func (d *DB) StartThreadTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs []string, settings *protocol.Thread) (protocol.TurnRecord, error) {
 	return d.createTurn(ctx, turn, queuedIDs, func(ctx context.Context, tx pgx.Tx) error {
 		return markThreadRunning(ctx, tx, turn.ThreadID, settings)
@@ -170,7 +171,7 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return protocol.TurnRecord{}, fmt.Errorf("commit create turn tx: %w", err)
+		return protocol.TurnRecord{}, fmt.Errorf("commit create turn tx: %w: %w", ErrCommitUnknown, err)
 	}
 
 	return hydrateTurnReplyTo(rawReplyTo, hydrateTurnSetup(rawSetup, hydrateTurn(turn, userID, rawAtt, rawSource, harness, effort, status, startedAt, completedAt))), nil

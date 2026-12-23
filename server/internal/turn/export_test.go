@@ -36,6 +36,13 @@ func SteerFromChat(c *Coordinator, threadID string) {
 	c.active[threadID].rememberSteerSource("s1", &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "c1"})
 }
 
+// SetMaxHeldBytes changes how much of one turn waits in memory.
+func SetMaxHeldBytes(n int) (restore func()) {
+	old := maxHeldBytes
+	maxHeldBytes = n
+	return func() { maxHeldBytes = old }
+}
+
 // SetReconnectNoticeDelay changes when c's chats say "Reconnecting".
 func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Lock()

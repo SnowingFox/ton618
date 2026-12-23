@@ -375,7 +375,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	var answers []db.ChatAnswer
 	cut := false
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
-		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
+		update = c.writeTurnEnd(ctx, turnEnd{events: l.norm, threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
 			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers, cut: cut, agentStopped: cut && l.m.agents.Ended(agentExitWait)})
 	}
 	if code == "" {
@@ -404,6 +404,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	if update != nil {
 		c.sendCrewUpdate(ctx, *update)
 	}
+	l.norm.waitHeld()
 	c.releaseSlot(l.m)
 	c.broadcastThreadSnapshot(ctx, l.thread.ID)
 	c.cfgMu.RLock()
