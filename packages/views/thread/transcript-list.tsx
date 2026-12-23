@@ -1,7 +1,8 @@
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
-import type { ChatBlock, LoadEarlierOptions, Thread, ThreadStreamState, TurnRecord } from "@ton618/core";
-import { Pressable, cn, DotGridLoader } from "@ton618/ui";
+import type { ChatBlock, LoadEarlierOptions, QueuedMessage, Thread, ThreadStreamState, TurnRecord } from "@ton618/core";
+import { Pressable, cn } from "@ton618/ui";
+import { useChatRoom } from "../workstreams/chat-presentation";
 import {
   SCROLL_KEYS,
   SCROLL_UP_KEYS,
@@ -26,11 +27,14 @@ import {
   type RevealTurnDetail,
 } from "./transcript-paging";
 import { ConversationSkeleton } from "./chat-transcript-skeleton";
+import { LoadEarlierRow } from "./load-earlier-row";
 import { PrependScrollAnchor } from "./prepend-scroll-anchor";
 import { quietHistoryRequest, useQuietHistory } from "./quiet-history";
 import { useStableTurnKeys } from "./turn-row-keys";
-import { TranscriptTurnRow } from "./transcript-turn-row";
+import { TranscriptTurnRow, waitingTurnRows } from "./transcript-turn-row";
 import { useTurnOrigins } from "./arriving-turns";
+import { useWaitingMessages, type WaitingTurn } from "./use-waiting-messages";
+import { WaitingNotice } from "./waiting-notice";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import { resolveSetupAnchor, type SetupEnvironmentView } from "./setup-environment-model";
 
@@ -86,6 +90,10 @@ export interface TranscriptListProps {
   setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
   /** The idle Cloud sandbox line below the last answer while no turn runs (TON-204). */
   afterLastTurn?: React.ReactNode;
+  /** Messages that wait for their turn: at the end, as the messages they will be (TON-433). */
+  queue?: readonly QueuedMessage[];
+  /** The viewer may withdraw anybody's waiting message. */
+  canModerate?: boolean;
   className?: string;
 }
 
@@ -109,6 +117,8 @@ export function TranscriptList({
   setupView,
   setupThread,
   afterLastTurn,
+  queue,
+  canModerate = false,
   className,
 }: TranscriptListProps): React.JSX.Element {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -181,7 +191,6 @@ export function TranscriptList({
   // earlier turns" row) until a page is revealed: nothing appears above without anchoring.
   const windowStart = resolveWindowStart(turnIds, windowStartId);
   const visibleTurns = windowStart > 0 ? turns.slice(windowStart) : turns;
-  const rowKey = useStableTurnKeys(turnIds);
   const windowStartRef = React.useRef(windowStart);
   windowStartRef.current = windowStart;
   const turnIdsRef = React.useRef(turnIds);
@@ -192,6 +201,9 @@ export function TranscriptList({
   const landedRef = React.useRef(landed);
   landedRef.current = landed;
   const origin = useTurnOrigins(turnIds, landed);
+  const inChat = useChatRoom() !== null;
+  const waiting = useWaitingMessages({ threadId, queue, turns, inChat, settled: landed, canModerate });
+  const rowKey = useStableTurnKeys(turnIds, waiting.keyOf);
 
   const updatePinned = React.useCallback((next: boolean) => {
     setPinnedToBottom((prev) => (prev === next ? prev : next));
@@ -664,6 +676,10 @@ export function TranscriptList({
 
   const lastIndex = turns.length - 1;
   const threadBusy = activeTurnId !== null;
+  const rowProps = { threadId, targetId, isCloud, cwd, threadBusy, onOpenDiff, onOpenFile };
+  const waitingRows = (pick: (w: WaitingTurn) => boolean, prev: string | undefined) => waitingTurnRows(waiting.rows.filter(pick), prev, rowProps);
+  const lastWaiting = waiting.rows.findLast((w) => !w.leaving);
+  const firstWaiting = waiting.rows.find((w) => !w.leaving)?.turn.id;
 
   return (
     <div className={cn("relative flex min-h-0 flex-1 flex-col", className)}>
@@ -701,7 +717,7 @@ export function TranscriptList({
         )}
       >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
-          {turns.length === 0 ? (
+          {turns.length === 0 && waiting.rows.length === 0 ? (
             standaloneSetup ?? (
               <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
                 No messages in this thread yet. Send a prompt below to get started.
@@ -709,32 +725,7 @@ export function TranscriptList({
             )
           ) : (
             <>
-              {hasEarlier && (
-                <div
-                  data-slot="transcript-load-earlier"
-                  className="mb-3 flex h-8 items-center justify-center"
-                >
-                  {loadingEarlier || quiet.searching ? (
-                    <span className="inline-flex items-center gap-2 text-caption text-muted-foreground-2">
-                      <DotGridLoader size={10} label="Loading earlier turns" />
-                      <span>Loading earlier turns…</span>
-                    </span>
-                  ) : (
-                    <Pressable
-                      type="button"
-                      onClick={handleLoadEarlierClick}
-                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border-2/80 bg-transparent px-2.5 text-caption text-muted-foreground-1 transition-colors hover:bg-secondary/70 hover:text-foreground"
-                    >
-                      <span>Load earlier turns</span>
-                      {remainingEarlierCount !== null && remainingEarlierCount > 0 && (
-                        <span className="font-mono text-micro text-muted-foreground-3 tabular-nums">
-                          ({remainingEarlierCount})
-                        </span>
-                      )}
-                    </Pressable>
-                  )}
-                </div>
-              )}
+              {hasEarlier && <LoadEarlierRow loading={loadingEarlier || quiet.searching} remaining={remainingEarlierCount} onLoad={handleLoadEarlierClick} />}
               <PrependScrollAnchor
                 firstTurnId={firstVisibleId}
                 scrollRef={scrollRef}
@@ -742,42 +733,39 @@ export function TranscriptList({
               >
               {/* A block (not flex) column: a growing streaming turn never re-runs flex layout over every loaded row */}
               <div data-slot="transcript-turns">
-              {visibleTurns.map((turn, i) => {
+              {visibleTurns.flatMap((turn, i) => {
                 const index = windowStart + i;
                 const isLatest = index === lastIndex;
                 const isSetupTurn = turn.id === setupTurnId;
-                return (
+                return [
+                  ...waitingRows((w) => w.above === turn.id, visibleTurns[i - 1]?.id),
                   <TranscriptTurnRow
                     // One row per send made in this tab; a mounted row's key never changes (TON-335)
                     key={rowKey(turn.id)}
-                    threadId={threadId}
-                    targetId={targetId}
-                    isCloud={isCloud}
-                    cwd={cwd}
-                    turn={turn}
+                    {...rowProps}
+                    {...waiting.started(turn)}
                     origin={origin(turn.id)}
                     blocks={blocksByTurn.get(turn.id) ?? EMPTY_BLOCKS}
                     isActiveTurn={turn.id === activeTurnId}
-                    threadBusy={threadBusy}
-                    onOpenDiff={onOpenDiff}
-                    onOpenFile={onOpenFile}
                     isLatestTurn={isLatest}
                     waitingHint={isLatest ? waitingHint : null}
                     waitingForRepo={isLatest ? waitingForRepo : undefined}
                     setupView={isSetupTurn ? setupView : undefined}
                     setupThread={isSetupTurn ? setupThread : undefined}
                     prevTurnId={visibleTurns[i - 1]?.id}
-                    nextTurnId={visibleTurns[i + 1]?.id}
-                  />
-                );
-              })}
+                    nextTurnId={visibleTurns[i + 1]?.id ?? firstWaiting}
+                  />,
+                ];
+              }).concat(
+                // What belongs to the last turn: a setup no turn owns (a failed prepare), the idle sandbox
+                standaloneSetup ? <React.Fragment key="setup">{standaloneSetup}</React.Fragment> : [],
+                !threadBusy && afterLastTurn && hasTurns ? <div key="after" className="px-[var(--conversation-text-inset)] pt-1">{afterLastTurn}</div> : [],
+                // In the same list, so a turn takes over the row of its message
+                waitingRows((w) => !w.above, visibleTurns.at(-1)?.id),
+              )}
               </div>
               </PrependScrollAnchor>
-              {/* Setup no turn owns (a failed prepare after earlier turns): at the end, never on top */}
-              {standaloneSetup}
-              {!threadBusy && afterLastTurn && (
-                <div className="px-[var(--conversation-text-inset)] pt-1">{afterLastTurn}</div>
-              )}
+              <WaitingNotice threadId={threadId} queue={queue} viewerId={waiting.viewerId} canModerate={canModerate} atEnd={!lastWaiting?.turn.source} onSend={waiting.release} onRemove={waiting.withdraw} />
             </>
           )}
         </div>

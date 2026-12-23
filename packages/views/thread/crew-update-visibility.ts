@@ -1,4 +1,4 @@
-import type { ChatBlock, MessageSource, SteerBlock, TextBlock, ToolCallBlock, TurnAttachment, TurnRecord } from "@ton618/core";
+import { isOptimisticTurnId, type ChatBlock, type MessageSource, type SteerBlock, type TextBlock, type ToolCallBlock, type TurnAttachment, type TurnRecord } from "@ton618/core";
 import { isSilentReplyText, mayBecomeSilentReply } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
@@ -40,6 +40,17 @@ export function isRoutineCrewMessage(source: MessageSource | null | undefined, t
   if (source?.kind === "thread") return !source.isBot && isId(source.threadId) && !FLOW_PROPOSAL_RE.test(text);
   if (source?.kind !== "crew_update" || !Array.isArray(source.items) || source.items.length === 0) return false;
   return source.items.every((it) => isId(it?.threadId) && (it.status === "completed" || (it.status === "cancelled" && source.report === "done")));
+}
+
+/**
+ * A crew message shows while it waits (TON-433) and goes once its turn starts, because the chat leaves it
+ * out from then on. `false` here keeps its row in the chat, drawn as it was while it waited.
+ */
+export const CREW_MESSAGE_GOES_ONCE_STARTED = true;
+
+/** The chat doesn't draw this message once its turn has started. */
+export function leavesOnceStarted(source: MessageSource | null | undefined, text: string, attachments: readonly TurnAttachment[] | undefined): boolean {
+  return isRoutineCrewMessage(source, text, attachments) && (CREW_MESSAGE_GOES_ONCE_STARTED || source?.kind !== "thread");
 }
 
 /**
@@ -198,10 +209,12 @@ export function crewTurnView({ inChat, inbound, turn, segments: all, marks, chro
 }): CrewTurnView {
   const segments = inChat && isActiveTurn ? muteArriving(all) : all;
   const asIs: CrewTurnView = { mode: "full", hidePrompt: false, segments, decision: { draw: false, requests: [] } };
-  if (!inChat || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
+  // What waits for its turn shows, whoever wrote it.
+  if (!inChat || isOptimisticTurnId(turn.id) || turn.status === "failed" || turn.status === "cancelled" || turn.errorCode || turn.errorMessage) return asIs;
+  const routinePrompt = isRoutineCrewMessage(turn.source, turn.userMessage, turn.attachments);
   const texts = (of: readonly TurnSegment[]) => captainTexts(of, (steer) => (steer ? steerAudience(steer) : turnAudience(turn)), marks);
   const hide = (hidePrompt: boolean): CrewTurnView => {
-    if (!hidePrompt && !segments.some((seg) => seg.steerAfter && isHiddenCrewSteer(seg.steerAfter))) return asIs;
+    if (!routinePrompt && !segments.some((seg) => seg.steerAfter && isHiddenCrewSteer(seg.steerAfter))) return asIs;
     // In a running turn the last part is drawn as it arrives; the parts before it are finished.
     const ended = isActiveTurn ? segments.slice(0, -1) : segments;
     const { shown, kept } = texts(ended);
@@ -219,7 +232,6 @@ export function crewTurnView({ inChat, inbound, turn, segments: all, marks, chro
   };
   if (segments.some((seg) => seg.blocks.some(isGate))) return asIs;
 
-  const routinePrompt = isRoutineCrewMessage(turn.source, turn.userMessage, turn.attachments);
   const routine = routinePrompt && segments.every((seg) => !seg.steerAfter || isHiddenCrewSteer(seg.steerAfter));
   if (!isActiveTurn && !routine && turn.source && isCrewTraffic(inbound)) {
     const decision = decideCrewUpdate({ roomPresent: true, inbound, turn, segments, chronological, hasSetupView });
@@ -228,7 +240,7 @@ export function crewTurnView({ inChat, inbound, turn, segments: all, marks, chro
     const crewOnly = (from: MessageAudience): MessageAudience => (from === "other" ? "crew" : from);
     if (decision.draw && !media) return { ...asIs, mode: "row", ...captainTexts(segments, (steer) => crewOnly(steer ? steerAudience(steer) : turnAudience(turn)), marks), decision };
   }
-  return hide(routinePrompt);
+  return hide(leavesOnceStarted(turn.source, turn.userMessage, turn.attachments));
 }
 
 /** The subagents of the captain are its own business in a turn that nobody wrote in. */

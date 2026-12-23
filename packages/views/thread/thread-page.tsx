@@ -362,6 +362,8 @@ function ThreadPageContent({
                           }
                           setupView={d.setupView}
                           setupThread={d.thread}
+                          queue={d.queuedMessages}
+                          canModerate={d.chatRoom?.canModerate}
                           afterLastTurn={
                             d.onCloud || d.idleSandbox ? (
                               <SandboxIdleLine
@@ -431,8 +433,6 @@ function ThreadPageContent({
                       onJumpToLatest={() =>
                         docks.scrollToBottomRef.current?.("smooth")
                       }
-                      chatRoom={d.chatRoom}
-                      queuedMessages={d.queuedMessages}
                       steerQueue={steer.steerQueue}
                       onEditQueued={steer.handleEditQueued}
                       onSendNowQueued={(item) => void steer.handleSendNowQueued(item)}

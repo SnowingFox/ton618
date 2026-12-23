@@ -318,7 +318,7 @@ describe("messages that stay away can be read", () => {
   test("a message below a line starts a new group, with its own name", () => {
     const html = chat(opened(undefined, [text("On it.")]), opened(wrote("routine"), [text("Told TH-7."), steer(update("done", "completed")), text("All are merged.")]));
     expect(lines(html)).toEqual(["1 earlier update"]);
-    expect(count(html, '<span class="font-medium text-muted-foreground-2">aaa</span>')).toBe(2);
+    expect(count(html, '<span class="min-w-0 truncate font-medium text-muted-foreground-2">aaa</span>')).toBe(2);
   });
 
   test("each run has its own line", () => {

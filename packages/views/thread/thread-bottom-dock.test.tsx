@@ -64,8 +64,8 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
       activitySummary={summarizeActivity([])} activityTab={null} activityVisible={false} onActivityTabChange={noop}
       crewPillValue={null} crewPillLeaving={false} onOpenCrewOverview={noop} integrationNotice={null}
       onOpenIntegrationNotice={noop} captainRequests={[]} requestsOpen={false} onOpenCaptainRequests={noop} onCloseCaptainRequests={noop} onOpenIssue={noop} trays={trays}
-      onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop} chatRoom={null}
-      queuedMessages={undefined} steerQueue={[]} onEditQueued={noop} onSendNowQueued={noop} onRemoveQueued={noop}
+      onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop}
+      steerQueue={[]} onEditQueued={noop} onSendNowQueued={noop} onRemoveQueued={noop}
       answerAd={null} composerPlaceholder="Reply to Atlas" harness="claude-code" onHarnessChange={noop} modelKey="claude-opus-5-6"
       routeId="default" onSelectModel={noop} effort="high" onEffortChange={noop} fastMode={false} onFastModeChange={noop}
       planMode={false} onPlanModeChange={noop} permissionMode="bypassPermissions" onPermissionModeChange={noop}

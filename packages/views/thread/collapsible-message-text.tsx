@@ -2,17 +2,19 @@ import * as React from "react";
 import { flushSync } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { Pressable, cn } from "@ton618/ui";
+import { useMessageRow } from "./waiting-row";
 
 /** Collapsed height of a long chat bubble (~15 lines at 13.5px / 1.58). */
 const COLLAPSED_MESSAGE_PX = 320;
 /** Only collapse when it hides a meaningful amount, so "Show more" never reveals one line. */
 const COLLAPSE_SLACK_PX = 96;
-const COLLAPSED_FADE = "linear-gradient(to bottom, black calc(100% - 56px), transparent)";
-const COLLAPSED_MESSAGE_STYLE: React.CSSProperties = {
-  maxHeight: COLLAPSED_MESSAGE_PX,
-  maskImage: COLLAPSED_FADE,
-  WebkitMaskImage: COLLAPSED_FADE,
-};
+/** Line height of the message text (12.5px / 1.55). */
+const LINE_PX = 19.375;
+
+function collapsedStyle(height: number): React.CSSProperties {
+  const fade = `linear-gradient(to bottom, black calc(100% - ${Math.min(56, Math.round(height / 3))}px), transparent)`;
+  return { maxHeight: height, maskImage: fade, WebkitMaskImage: fade };
+}
 
 /**
  * Clamps long message text to `COLLAPSED_MESSAGE_PX` with a fade and a Show more /
@@ -26,9 +28,15 @@ const COLLAPSED_MESSAGE_STYLE: React.CSSProperties = {
  */
 export function CollapsibleMessageText({
   children,
+  lines,
 }: {
   children: React.ReactNode;
+  /** Collapse to this many lines instead (a crew message in the chat). */
+  lines?: number;
 }): React.JSX.Element {
+  const collapsedPx = lines ? Math.round(lines * LINE_PX) : COLLAPSED_MESSAGE_PX;
+  const limitPx = collapsedPx + (lines ? LINE_PX : COLLAPSE_SLACK_PX);
+  const { waiting } = useMessageRow();
   const innerRef = React.useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = React.useState(false);
   const [overflows, setOverflows] = React.useState(false);
@@ -41,14 +49,14 @@ export function CollapsibleMessageText({
       const entry = entries[entries.length - 1];
       if (!entry) return;
       const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-      const next = height > COLLAPSED_MESSAGE_PX + COLLAPSE_SLACK_PX;
+      const next = height > limitPx;
       if (next === current) return;
       current = next;
       flushSync(() => setOverflows(next));
     });
     observer.observe(inner);
     return () => observer.disconnect();
-  }, []);
+  }, [limitPx]);
 
   const collapsed = overflows && !expanded;
   return (
@@ -56,8 +64,8 @@ export function CollapsibleMessageText({
       <div
         data-slot="message-collapsible"
         data-collapsed={collapsed || undefined}
-        style={collapsed ? COLLAPSED_MESSAGE_STYLE : undefined}
-        className={cn("relative", collapsed && "overflow-hidden")}
+        style={collapsed ? collapsedStyle(collapsedPx) : undefined}
+        className={cn("relative transition-opacity duration-200", collapsed && "overflow-hidden", waiting && "opacity-60")}
       >
         <div ref={innerRef}>{children}</div>
       </div>

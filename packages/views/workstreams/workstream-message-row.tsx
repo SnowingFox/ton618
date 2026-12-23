@@ -13,6 +13,7 @@ import type { RowPlace } from "../thread/chat-row-groups";
 import { isSilentReplyText } from "../thread/chat-silent-turn-model";
 import { OutcomeCommandStatus } from "../thread/outcome-command";
 import { TurnReplyHeader } from "../thread/turn-reply-header";
+import { WaitingActions, useMessageRow } from "../thread/waiting-row";
 import {
   ChatCaptainColumn,
   ChatHumanMessage,
@@ -127,7 +128,8 @@ export function WorkstreamHumanTurnRow({
   place?: RowPlace;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const locked = readOnly || Boolean(origin?.via);
+  const { waiting } = useMessageRow();
+  const locked = readOnly || Boolean(origin?.via || waiting);
   return (
     <ChatHumanMessage
       person={person}
@@ -145,7 +147,9 @@ export function WorkstreamHumanTurnRow({
           />
         ) : undefined
       }
-      actions={
+      actions={waiting ? (
+        <WaitingActions waiting={waiting} text={text} at={person.isYou ? "start" : "end"} word={person.isYou || place?.name === false} />
+      ) : (
         <ChatMessageActions
           threadId={threadId}
           turnId={turnId}
@@ -162,7 +166,7 @@ export function WorkstreamHumanTurnRow({
           timestampIso={meta.humanTimeIso}
           showTimestamp={person.isYou || place?.name === false}
         />
-      }
+      )}
       reactions={
         !isOptimisticTurnId(turnId) ? (
           <ChatReactionChips
@@ -183,7 +187,7 @@ export function WorkstreamHumanTurnRow({
       >
         {children}
       </div>
-      {outcomeCommand && (
+      {outcomeCommand && !waiting && (
         <OutcomeCommandStatus
           className="mt-1"
           captainId={threadId}

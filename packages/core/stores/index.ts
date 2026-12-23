@@ -4,6 +4,7 @@ export {
   confirmLocalSteer,
   convertLocalSendToSteer,
   localSendIdFor,
+  queuedSendIdFor,
   registerLocalSteer,
   resetLocalSends,
   sendAgeMs,

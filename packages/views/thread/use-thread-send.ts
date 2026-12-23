@@ -252,12 +252,9 @@ export function useThreadSend({
                 createdAt: Date.now(),
               });
             } else if (isQueuedSendResponse(res)) {
-              // A workstream member's message while someone else's turn runs (TON-228): it
-              // waits on the server, shown to everyone under the transcript, and runs next.
-              if (tempTurnId) {
-                useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
-              }
-              rememberQueued(res.queued);
+              // It waits on the server (another member's turn runs, TON-228, or an update is
+              // installed), shown to everyone at the end of the transcript, and runs next.
+              rememberQueued(res.queued, tempTurnId);
             } else if (tempTurnId) {
               useThreadStreamStore
                 .getState()

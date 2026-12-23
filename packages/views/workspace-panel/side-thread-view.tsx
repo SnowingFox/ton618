@@ -12,7 +12,6 @@ import {
   useThreadFolder,
   useThreadStream,
   type Thread,
-  type WorkstreamMember,
 } from "@ton618/core";
 import { cn, toast } from "@ton618/ui";
 import { ComposerCard } from "../composer/composer-card";
@@ -32,14 +31,11 @@ import { ThreadReadOnlyContext } from "../thread/thread-read-only";
 import { ThreadRunSettingsProvider } from "../thread/thread-run-settings";
 import { useFocusTurn } from "../thread/use-focus-turn";
 import { useRequestTrays } from "../thread/use-request-trays";
-import { QueuedMessages } from "../workstreams";
 import { SideThreadDivider } from "./side-thread-divider";
 import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { sideThreadRelation } from "./side-thread-relation";
 import { useSideThreadSend } from "./use-side-thread-send";
 import { useSideThreadSettings } from "./use-side-thread-settings";
-
-const EMPTY_MEMBERS: readonly WorkstreamMember[] = [];
 
 /**
  * A thread in the page's right pane: a side thread (TON-163), or any thread opened from a link on
@@ -167,7 +163,7 @@ export function SideThreadView({
         <SideThreadDivider relation={relation} thread={thread} parent={parent} onOpenParent={onOpenParent} fullPageHref={own ? fullPageHref : undefined} />
         {isLoading && !stream ? (
           <TranscriptSkeleton />
-        ) : (stream?.turnOrder.length ?? 0) === 0 ? (
+        ) : (stream?.turnOrder.length ?? 0) === 0 && !queuedMessages?.length ? (
           <div
             data-slot="side-thread-empty"
             className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center"
@@ -211,6 +207,7 @@ export function SideThreadView({
             }
             setupView={setupView}
             setupThread={thread}
+            queue={queuedMessages}
           />
         )}
 
@@ -226,13 +223,6 @@ export function SideThreadView({
           )}
           {!readOnly && (
             <RequestTrays threadId={sideThreadId} thread={thread} cwd={folder.cwd} trays={trays} ownsKeyboard={false} />
-          )}
-          {queuedMessages && queuedMessages.length > 0 && (
-            <QueuedMessages
-              threadId={sideThreadId}
-              queue={queuedMessages}
-              members={EMPTY_MEMBERS}
-            />
           )}
           {!readOnly && (
             <SteerQueue

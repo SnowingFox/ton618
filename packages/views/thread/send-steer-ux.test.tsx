@@ -604,7 +604,7 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
     }
   });
 
-  test("SideThreadView renders QueuedMessages in markup when server-queued messages exist (TON-295)", () => {
+  test("SideThreadView shows the messages that wait on the server (TON-295)", () => {
     // Provide minimal window.history for WebNavigationProvider during SSR render inside this headless test file.
     const g = globalThis as { window?: { history?: { length: number } } };
     const prevHistory = g.window?.history;
@@ -643,7 +643,7 @@ describe("Send/steer UX regressions (TON-295, TON-293)", () => {
         </CoreProvider>,
       );
 
-      expect(html).toContain('data-slot="workstream-queue"');
+      expect(html).toContain('data-slot="waiting-word"');
       expect(html).toContain("Visible queued side msg");
     } finally {
       if (g.window) {

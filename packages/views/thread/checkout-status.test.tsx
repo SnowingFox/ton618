@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as React from "react";
-import type { ThreadCheckoutStatus } from "@ton618/core";
+import { CoreProvider, type ThreadCheckoutStatus } from "@ton618/core";
 import {
   CHECKOUT_STALE_MS,
   isCheckoutPreparing,
@@ -574,14 +574,19 @@ describe("SetupEnvironmentLine", () => {
 });
 
 describe("TranscriptList with the setup line", () => {
+  const platform = { isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1", openExternal: () => undefined } as const;
+  const renderList = (props: Partial<React.ComponentProps<typeof TranscriptList>> = {}) =>
+    renderToStaticMarkup(
+      <CoreProvider platform={platform} autoConnectWorkspaceEvents={false}>
+        <TranscriptList threadId="t1" stream={undefined} {...props} />
+      </CoreProvider>,
+    );
   test("a new thread getting ready shows only the setup line, no hint or placeholder", () => {
     const view = setupEnvironmentView(
       { phase: "cloning", repo: "acme/web", step: "Receiving objects", percent: 46, updatedAt: at(0) },
       { now },
     )!;
-    const html = renderToStaticMarkup(
-      <TranscriptList threadId="t1" stream={undefined} setupView={view} />,
-    );
+    const html = renderList({ setupView: view });
     expect(html).toContain('data-slot="transcript-setup-environment"');
     expect(html).toContain("Starting environment");
     expect(html).not.toContain("No messages in this thread yet");
@@ -593,15 +598,13 @@ describe("TranscriptList with the setup line", () => {
       { phase: "ready", repo: "acme/web", elapsedMs: 3400, updatedAt: at(0) },
       { now },
     )!;
-    const html = renderToStaticMarkup(
-      <TranscriptList threadId="t1" stream={undefined} setupView={view} />,
-    );
+    const html = renderList({ setupView: view });
     expect(html).toContain("No messages in this thread yet");
     expect(html).not.toContain('data-slot="transcript-setup-environment"');
   });
 
   test("plain empty thread without setup keeps the standard empty placeholder", () => {
-    const html = renderToStaticMarkup(<TranscriptList threadId="t1" stream={undefined} />);
+    const html = renderList();
     expect(html).toContain("No messages in this thread yet");
     expect(html).not.toContain('data-slot="transcript-setup-environment"');
   });

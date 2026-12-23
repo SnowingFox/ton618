@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  notifyManager,
   useMutation,
   useQuery,
   useQueryClient,
@@ -15,6 +16,8 @@ import type {
   WorkstreamCard,
   WorkstreamDetail,
 } from "../protocol/workstreams";
+import { linkQueuedSend } from "../stores/local-send-registry";
+import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { queryKeys } from "./keys";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { resetCrewReplies } from "./crew-replies";
@@ -123,8 +126,9 @@ export function useWithdrawQueuedMessage() {
       );
       return { prev };
     },
-    onError: (_err, { threadId }, ctx) => {
-      if (ctx?.prev) {
+    onError: (err, { threadId }, ctx) => {
+      // 404: it was sent or withdrawn meanwhile, so it doesn't come back.
+      if (ctx?.prev && (err as { status?: number }).status !== 404) {
         queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(threadId), (d) =>
           d ? { ...d, queuedMessages: ctx.prev } : d,
         );
@@ -151,8 +155,20 @@ export function rememberQueuedMessage(queryClient: QueryClient, q: QueuedMessage
   });
 }
 
-/** `rememberQueuedMessage` bound to the app's query client (for views). */
-export function useRememberQueuedMessage(): (q: QueuedMessage) => void {
+/**
+ * `rememberQueuedMessage` bound to the app's query client (for views). `sentAs` is the optimistic turn
+ * of a send that turned out to wait: it goes in the same render in which the waiting message comes.
+ */
+export function useRememberQueuedMessage(): (q: QueuedMessage, sentAs?: string | null) => void {
   const queryClient = useQueryClient();
-  return React.useCallback((q: QueuedMessage) => rememberQueuedMessage(queryClient, q), [queryClient]);
+  return React.useCallback(
+    (q: QueuedMessage, sentAs?: string | null) =>
+      notifyManager.batch(() => {
+        rememberQueuedMessage(queryClient, q);
+        if (!sentAs) return;
+        linkQueuedSend(sentAs, q.id);
+        notifyManager.schedule(() => useThreadStreamStore.getState().removeOptimisticTurn(q.threadId, sentAs));
+      }),
+    [queryClient],
+  );
 }

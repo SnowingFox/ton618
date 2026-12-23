@@ -127,6 +127,19 @@ export function parseCrewUpdateLine(line: string): MessageSourceItem | null {
   return item;
 }
 
+/**
+ * What a thread wrote, without ton618's own "[message from …]" line. Messages of one sender that waited
+ * together arrive as one text, each with its line (TON-433).
+ */
+function threadMessageBody(body: string, ref: string): string {
+  const own = (line: string) => THREAD_HEADER_RE.exec(line.trim())?.[1] === ref;
+  return body
+    .split("\n")
+    .filter((line, i, all) => !(own(line) && (i === 0 || !all[i - 1]!.trim())))
+    .join("\n")
+    .trim();
+}
+
 function parseLegacy(text: string, hasFileAttachments = false): InboundMessage | null {
   const trimmed = text.replace(/^\s+/, "");
   if (!trimmed.startsWith("[")) return null;
@@ -148,7 +161,7 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
     const isCode = /^[A-Z][A-Z0-9]*-\d+$/.test(ref);
     return {
       kind: "thread",
-      body: body.trim(),
+      body: threadMessageBody(body, ref),
       items: [],
       threadCode: isCode ? ref : undefined,
       threadId: isCode ? undefined : ref,
