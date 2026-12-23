@@ -64,8 +64,9 @@ func RewindCodexThread(
 
 	// Resume thread first so it is loaded in app-server.
 	_, _ = conn.Call(callCtx, "thread/resume", map[string]any{
-		"threadId": sessionID,
-		"cwd":      req.Cwd,
+		"threadId":     sessionID,
+		"cwd":          req.Cwd,
+		"excludeTurns": true, // one line can't carry a long history (TON-381)
 	})
 
 	// 1. Prefer native `thread/revert` when we know the exact codex turn ID to drop.
@@ -81,8 +82,9 @@ func RewindCodexThread(
 	// 2. Fallback: `thread/fork` through `prevTurnID` (inclusive), returning the forked threadId.
 	if strings.TrimSpace(prevTurnID) != "" {
 		if raw, err := conn.Call(callCtx, "thread/fork", map[string]any{
-			"threadId":   sessionID,
-			"lastTurnId": prevTurnID,
+			"threadId":     sessionID,
+			"lastTurnId":   prevTurnID,
+			"excludeTurns": true,
 		}); err == nil {
 			if newTID := extractCodexThreadID(raw); newTID != "" {
 				return newTID, true
@@ -121,6 +123,11 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		if ans, err := askCodexAppServerSideQuestion(ctx, execTarget, req, sid, prompt, imgPaths); err == nil && strings.TrimSpace(ans) != "" {
 			return strings.TrimSpace(ans), nil
+		} else if ctx.Err() == nil {
+			if err == nil {
+				err = &agentCallError{method: "the answer", kind: "empty", err: errors.New("empty answer")}
+			}
+			logFallback(req, "codex exec for a side question, without the conversation", err)
 		}
 	}
 
@@ -207,17 +214,18 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	_ = conn.Notify("initialized", map[string]any{})
 
 	forkRaw, err := conn.Call(callCtx, "thread/fork", map[string]any{
-		"threadId":  sessionID,
-		"ephemeral": true,
-		"cwd":       req.Cwd,
-		"sandbox":   "read-only",
+		"threadId":     sessionID,
+		"ephemeral":    true,
+		"cwd":          req.Cwd,
+		"sandbox":      "read-only",
+		"excludeTurns": true,
 	})
 	if err != nil {
 		return "", err
 	}
 	forkID := extractCodexThreadID(forkRaw)
 	if forkID == "" {
-		return "", errors.New("codex thread/fork returned empty threadId")
+		return "", &agentCallError{method: "thread/fork", kind: "no thread id", err: errors.New("codex thread/fork returned empty threadId")}
 	}
 
 	var buf strings.Builder
@@ -282,9 +290,9 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 		if buf.Len() > 0 {
 			return strings.TrimSpace(buf.String()), nil
 		}
-		return "", errors.New("codex side question connection closed")
+		return "", conn.callFailed("the answer", errors.New("codex side question connection closed"))
 	case <-callCtx.Done():
-		return "", callCtx.Err()
+		return "", conn.callFailed("the answer", callCtx.Err())
 	}
 }
 
