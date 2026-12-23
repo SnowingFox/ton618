@@ -8,7 +8,7 @@ icon: CircleHelp
 
 ### Does ton618 replace Claude Code, Codex or OpenCode?
 
-No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols. You keep their tools, skills, MCP servers, settings and sign-ins. ton618 adds what one CLI does not have: many threads at once, captains that coordinate them, machines to run them on, issues and pull requests, and one place to watch it all.
+No. ton618 drives the real `claude`, `codex` and `opencode` binaries over their native streaming protocols. You keep their tools, skills, MCP servers, settings and sign-ins. ton618 adds what one CLI does not have: many threads at once, captains that coordinate them, devices and Cloud to run them on, issues and pull requests, and one place to watch it all.
 
 ### Is it open source?
 
@@ -26,7 +26,7 @@ Yes, on a device. A signed-in Claude Code or Codex CLI appears as a `subscriptio
 
 ### Can I use my own API keys?
 
-Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a devbox or cloud machine.
+Yes. Add Anthropic, OpenAI, OpenRouter, Google, xAI, a coding plan, Ollama or any OpenAI- or Anthropic-compatible endpoint in **Settings → Models & Connections**. Keys stay encrypted on the server; agents reach them through the gateway with a turn token, so the key never lands on a device or in a Cloud sandbox.
 
 ## Threads and captains
 
@@ -64,6 +64,6 @@ No. ton618 has its own tracker with codes like `TON-12`. You can import GitHub i
 
 Choose a local repository, a paired device, an SSH host or a Cloud sandbox for the thread. The server needs a checkout only when it also runs the thread.
 
-### Do cloud machines cost money when idle?
+### Does an idle Cloud sandbox cost money?
 
-Not when asleep. A machine sleeps two minutes after its last run and costs nothing while sleeping; it wakes on the next message. Awake time uses machine minutes at its size's rate. See [Machines](/docs/workspace/machines#sleep-wake-and-keep-awake).
+Only for a short time. A sandbox counts while it runs. By default it ends five minutes after its last turn, and an ended or paused sandbox costs nothing. Your next message starts a new one, or wakes the paused one. Before an idle sandbox ends, ton618 pushes your work to the thread's branch. `ton cloud list` shows how long each one ran and what it cost. See [`ton cloud`](/docs/cli/cloud).

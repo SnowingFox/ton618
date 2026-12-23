@@ -29,6 +29,7 @@ type memStore struct {
 	convs      map[string]protocol.ExternalConversation
 	messages   map[string]bool
 	statuses   []string
+	memAnswers
 }
 
 func newMemStore() *memStore {
@@ -269,9 +270,11 @@ type fakeLarkAPI struct {
 	uploads   []string
 	reactions map[string]string // reaction id -> message id (live reactions)
 	nextReact int
+	onReply   func(content, key string) error // fails a reply
+	imageErr  error
 }
 
-func (f *fakeLarkAPI) Send(_ context.Context, idType, id, msgType, content string) (string, error) {
+func (f *fakeLarkAPI) Send(_ context.Context, idType, id, msgType, content, _ string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sends = append(f.sends, larkReply{idType + ":" + id, msgType, content, false})
@@ -296,6 +299,9 @@ func (f *fakeLarkAPI) Resource(_ context.Context, messageID, key, kind string) (
 func (f *fakeLarkAPI) UploadImage(_ context.Context, data []byte) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.imageErr != nil {
+		return "", f.imageErr
+	}
 	f.uploads = append(f.uploads, "image")
 	return fmt.Sprintf("img_up_%d", len(f.uploads)), nil
 }
@@ -334,9 +340,14 @@ func (f *fakeLarkAPI) liveReactions() int {
 
 func (f *fakeLarkAPI) BotInfo(context.Context) (LarkBot, error) { return f.bot, f.botErr }
 
-func (f *fakeLarkAPI) Reply(_ context.Context, messageID, msgType, content string, inThread bool) (string, error) {
+func (f *fakeLarkAPI) Reply(_ context.Context, messageID, msgType, content string, inThread bool, key string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.onReply != nil {
+		if err := f.onReply(content, key); err != nil {
+			return "", err
+		}
+	}
 	f.replies = append(f.replies, larkReply{messageID, msgType, content, inThread})
 	return fmt.Sprintf("om_reply_%d", len(f.replies)), nil
 }

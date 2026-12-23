@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { personStorage, registerPersonStore } from "../platform/person-storage";
 import type { TurnAttachment, TurnReplyRef } from "../protocol/targets";
 import { MAX_STORED_QUEUE_CHARS, NO_PASTED, storable, type PastedPart } from "./pasted-parts";
+import { isThreadLost } from "./thread-stream-store";
 
 export type ThreadQueuedSteerStatus = "sending" | "queued" | "delivered";
 
@@ -182,9 +183,10 @@ export const useThreadInteractionStore = create<ThreadInteractionStore>()(
     (set) => ({
       steerQueueByThread: {},
 
-      enqueueSteer: (threadId, item) =>
+      enqueueSteer: (threadId, queued) =>
         set((state) => {
           const prev = state.steerQueueByThread[threadId] ?? [];
+          const item = isThreadLost(threadId) ? { ...queued, replyTo: undefined } : queued;
           return {
             steerQueueByThread: {
               ...state.steerQueueByThread,

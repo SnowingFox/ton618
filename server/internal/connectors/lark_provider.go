@@ -138,18 +138,28 @@ func (p *larkProvider) DownloadMedia(ctx context.Context, c protocol.Connector, 
 	return p.m.larkAPI(c).Resource(ctx, messageID, mediaKey, larkKind)
 }
 
-func (p *larkProvider) Reply(ctx context.Context, c protocol.Connector, req ChatReplyRequest) (ChatReplyResult, error) {
-	target := firstNonEmpty(req.Target.ReplyToMessageID, req.Target.RootMessageID)
-	chatID := strings.TrimSpace(req.Target.ChatID)
-	if target == "" && chatID == "" {
-		return ChatReplyResult{}, errors.New("conversation has no Lark message or chat to reply to")
+// larkRequest is a message as Lark is asked to post it.
+type larkRequest struct {
+	ReplyTo  string `json:"replyTo,omitempty"` // a message, else ChatID
+	ChatID   string `json:"chatId,omitempty"`
+	InThread bool   `json:"inThread,omitempty"`
+	Type     string `json:"type"`
+	Content  string `json:"content"`
+}
+
+func (p *larkProvider) PlanReply(ctx context.Context, c protocol.Connector, req ChatReplyRequest) ([]string, error) {
+	to := larkRequest{
+		ReplyTo:  firstNonEmpty(req.Target.ReplyToMessageID, req.Target.RootMessageID),
+		ChatID:   strings.TrimSpace(req.Target.ChatID),
+		InThread: req.Target.ChatType != "p2p" && req.Target.RootMessageID != "" && req.Target.RootMessageID != req.Target.ReplyToMessageID,
+	}
+	if to.ReplyTo == "" && to.ChatID == "" {
+		return nil, errors.New("conversation has no Lark message or chat to reply to")
 	}
 	api := p.m.larkAPI(c)
-	inThread := req.Target.ChatType != "p2p" && req.Target.RootMessageID != "" && req.Target.RootMessageID != req.Target.ReplyToMessageID
 
 	// Upload media first: images go inline, everything else (or an image Lark refuses) as files.
-	var imageKeys []string
-	var fileKeys []string
+	var imageKeys, fileKeys []string
 	for _, f := range req.Files {
 		if isReplyImage(f) {
 			if key, err := api.UploadImage(ctx, f.Data); err == nil {
@@ -160,55 +170,52 @@ func (p *larkProvider) Reply(ctx context.Context, c protocol.Connector, req Chat
 			}
 		}
 		if len(f.Data) > LarkMaxFileBytes {
-			return ChatReplyResult{}, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
+			return nil, fmt.Errorf("%s is larger than the 30 MB Lark file limit", f.Name)
 		}
 		key, err := api.UploadFile(ctx, firstNonEmpty(f.Name, "file"), f.Data)
 		if err != nil {
-			return ChatReplyResult{}, fmt.Errorf("upload %s: %w", f.Name, err)
+			return nil, fmt.Errorf("upload %s: %w", f.Name, err)
 		}
 		fileKeys = append(fileKeys, key)
 	}
-
 	payloads := LarkReplyPayloads(req.Text, imageKeys...)
 	for _, k := range fileKeys {
 		b, _ := json.Marshal(map[string]string{"file_key": k})
 		payloads = append(payloads, LarkPayload{"file", string(b)})
 	}
-	var ids []string
-	for _, pl := range payloads {
-		var (
-			id  string
-			err error
-		)
-		if target != "" {
-			id, err = api.Reply(ctx, target, pl.MsgType, pl.Content, inThread)
-		} else {
-			id, err = api.Send(ctx, "chat_id", chatID, pl.MsgType, pl.Content)
-		}
+	out := make([]string, len(payloads))
+	for i, pl := range payloads {
+		to.Type, to.Content = pl.MsgType, pl.Content
+		b, err := json.Marshal(to)
 		if err != nil {
-			return ChatReplyResult{ExternalIDs: ids}, err
+			return nil, err
 		}
-		if id != "" {
-			ids = append(ids, id)
-		}
+		out[i] = string(b)
 	}
-	res := ChatReplyResult{ExternalIDs: ids}
-	if len(ids) > 0 {
-		res.ExternalMessageID = ids[len(ids)-1]
+	return out, nil
+}
+
+func (p *larkProvider) PostMessage(ctx context.Context, c protocol.Connector, request, key string) (string, error) {
+	var r larkRequest
+	if err := json.Unmarshal([]byte(request), &r); err != nil {
+		return "", fmt.Errorf("read a stored message: %w", err)
 	}
-	return res, nil
+	if r.ReplyTo != "" {
+		return p.m.larkAPI(c).Reply(ctx, r.ReplyTo, r.Type, r.Content, r.InThread, key)
+	}
+	return p.m.larkAPI(c).Send(ctx, "chat_id", r.ChatID, r.Type, r.Content, key)
 }
 
 func (p *larkProvider) SendNotice(ctx context.Context, c protocol.Connector, msg ChatMessage, text string) error {
 	body, _ := json.Marshal(map[string]string{"text": text})
 	inThread := msg.ChatType != "p2p" && (msg.ThreadID != "" || msg.RootID != "")
-	_, err := p.m.larkAPI(c).Reply(ctx, msg.MessageID, "text", string(body), inThread)
+	_, err := p.m.larkAPI(c).Reply(ctx, msg.MessageID, "text", string(body), inThread, "")
 	return err
 }
 
 func (p *larkProvider) SendDirectMessage(ctx context.Context, c protocol.Connector, externalUserID, text string) error {
 	body, _ := json.Marshal(map[string]string{"text": text})
-	_, err := p.m.larkAPI(c).Send(ctx, "open_id", externalUserID, "text", string(body))
+	_, err := p.m.larkAPI(c).Send(ctx, "open_id", externalUserID, "text", string(body), "")
 	return err
 }
 

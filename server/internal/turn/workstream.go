@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -282,7 +283,7 @@ func (c *Coordinator) snapshotCloudBotHome(thread protocol.Thread, files bothome
 		}
 	}
 	if err := ss.SaveBotHomeSnapshot(ctx, thread.ID, next); err != nil {
-		log.Printf("bot home snapshot for %s: %v", thread.ID, err)
+		log.Printf("bot home snapshot for %s: %s", thread.ID, errkind.Of(err))
 	}
 }
 
@@ -309,7 +310,7 @@ func (c *Coordinator) ensureBotHome(ctx context.Context, thread protocol.Thread,
 			continue
 		}
 		if werr := bothome.WriteFile(ctx, execTarget, files.Dir, f.name, f.saved); werr != nil {
-			log.Printf("bot home restore for %s: %s: %v", thread.ID, f.name, werr)
+			log.Printf("bot home restore for %s: %s: %s", thread.ID, f.name, errkind.Of(werr))
 			continue
 		}
 		*f.dst = f.saved

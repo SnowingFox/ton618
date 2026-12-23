@@ -8,7 +8,7 @@ A **Captain** is your persistent personal AI agent. Ask it to review incoming bu
 
 Your Captain stores files in [Drive](/docs/workspace/drive). It keeps your preferences and decisions in [Memory](/docs/cli/memory). Schedule the morning review with an [Automation](/docs/agent/automations), or set an [Outcome](/docs/agent/outcomes) to keep the backlog below ten bugs.
 
-<Screenshot src="captain.webp" alt="A captain thread with quiet wake rows above its replies, and its workspace panel on the Overview tab showing crew threads, issues and pull requests" />
+<Screenshot src="captain.webp" alt="A captain's chat: its plan, one message when three pull requests are ready, a scheduled PR sweep and the Needs you button, with the Overview tab beside it showing the flow, open questions, issues and crew threads" />
 
 When a requirement needs its own history or collaborators, create a [Workstream](/docs/agent/workstreams). It has the same capabilities, with its own crew, Drive, Memory and tracking Issue. You can start alone and invite teammates later.
 
@@ -22,7 +22,7 @@ The CLI calls captains **bots**. Use `ton bots` (alias `ton captains`), `--capta
 
 The description becomes the first line of the captain's `SOUL.md`. In your first message, tell the captain what it's for and how you like to hear from it; it writes that into its soul and memory.
 
-Choose a pixel avatar in the dialog or change it later in **Captain settings → General**.
+Each captain gets its own planet, star or galaxy as a picture. **Shuffle** draws another one. You can also upload an image, or change the picture later in **Captain settings → General**.
 
 ## Talk with a captain
 
@@ -30,7 +30,8 @@ A captain's thread works like any thread: send a message, and it answers and act
 
 - When a crew thread finishes, errors or needs input, the captain wakes on its own and decides what to do next. Crew messages stay in the crew threads. You see what the captain writes to you, plus a line when a crew thread fails, asks something or sends a file.
 - It also wakes for a scheduled [automation](/docs/agent/automations), a reminder it set itself with `ton wake`, and an [outcome check](/docs/agent/outcomes#scheduled-checks). Each of these shows as a quiet row above the turn it started: **Scheduled · Daily PR sweep**, **Reminder you set · 2h ago**, **Outcome check · *metric***.
-- When it needs you, for a decision, an approval or access, the issue moves to `needs_you` and the captain says exactly what it needs. Outcome and automation decisions come as cards in its chat.
+- When it needs you, for a decision, an approval or access, it asks on the issue. The **Needs you** button above the message box counts the open questions of the captain and its crew and [opens them one after another](/docs/agent/issues#needs-you-asks). Outcome and automation decisions come as cards in its chat.
+- Click a crew thread, in the chat or in **Overview**, to read it [beside the chat](/docs/agent/threads#open-a-thread-beside-another).
 - Message it from outside: in [Lark](/docs/integrations/lark), or by mentioning `@ton618` on a [GitHub](/docs/integrations/github#issue-and-pr-mentions) issue or PR. It answers where you asked.
 
 ## The Captains page
@@ -59,20 +60,19 @@ Opening a captain switches the workspace panel to captain mode:
 | **Memory** | [Decisions and preferences](/docs/cli/memory) that carry over between turns |
 | **Integrations** | Its Lark conversations and connections |
 
-Use **+** to open a side thread, Files, Pull requests, Automations or Setup. Additional options depend on the thread and runtime, including Changes, Subagents, [Shell and Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Sandbox Preview](/docs/workspace/machines#sandbox-preview).
+Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and to bring back a tab you closed. Additional options depend on the thread and runtime, including Changes, Subagents, [Shell and Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Sandbox Preview](/docs/workspace/machines#sandbox-preview).
 
-{/* Refresh the panel menu here with Drive, Memory and the available runtime tabs. */}
-<Screenshot src="panel-plus.webp" alt="The captain panel's tab strip, Overview, Flows, Outcomes, Issues and the Integrations plug icon, with the + menu open: New side thread, Automations, Pull requests, Files and Setup" />
+<Screenshot src="panel-plus.webp" alt="The + menu of the captain panel: New side thread, the tabs that are open, Files, Pull requests, Automations, Setup and Shell" />
 
 ## Captain settings
 
 **⋯ → Captain settings** opens the settings for a captain. The header shows its face, name and who can see it (*Everyone at …* or *Only you*).
 
-<Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain's face and name, a Profile card with Name and Description, Organize with Pin, and Remove with Turn back into a thread, Archive and Delete" />
+<Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain's face and name, the Profile card with Name and Description, Pin and Save uploads to Drive" />
 
 | Pane | What it holds |
 | --- | --- |
-| **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Remove**: Turn back into a thread, Archive and Delete |
+| **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Drive**: save pasted images and files automatically. **Remove**: Turn back into a thread, Archive and Delete |
 | **Instructions** | `SOUL.md`, `CREW.md`, `NOTES.md` and `MEMORY.md`, editable in place |
 | **Sharing** | Who can see it and who can edit it: general access (Private, or the workspace can view) and editors |
 | **Integrations** | Its Lark bot: how people message it, and its conversations |
@@ -92,13 +92,14 @@ Use **+** to open a side thread, Files, Pull requests, Automations or Setup. Add
 | **Branch prefix** | Prefix for crew branches |
 | **Open PRs as draft** | Crew open draft pull requests |
 | **Auto-wake on crew finish** | Wake the captain when a crew thread finishes (on by default) |
+| **Save uploads to Drive** | Save the images and files you paste under `owner/` in its [Drive](/docs/workspace/drive) (on by default) |
 | **Environment variables** | Non-secret defaults passed to every crew run |
 
 The same settings are in the **Setup** tab of the panel.
 
 ## The ⋯ menu
 
-<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Copy link, and Archive with the A shortcut" narrow />
+<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Share, Copy link, and Archive with the A shortcut" narrow />
 
 | Item | What it does |
 | --- | --- |
@@ -106,6 +107,7 @@ The same settings are in the **Setup** tab of the panel.
 | **Captain settings** | The settings above |
 | **Pin** / **Unpin** | Keep it at the top of the sidebar |
 | **Mark as unread** `U` | Show it bold until you open it again |
+| **Share** | Who can see and edit it; the current setting stands beside it |
 | **Copy link** | Copy a link to the captain |
 | **Archive** `A` | Hide it and its crew from the sidebar; restore any time |
 

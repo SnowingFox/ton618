@@ -3,6 +3,7 @@ package connectors
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -222,20 +223,26 @@ func (p *slackStubProvider) DownloadMedia(_ context.Context, _ protocol.Connecto
 	return m, nil
 }
 
-func (p *slackStubProvider) Reply(_ context.Context, _ protocol.Connector, req ChatReplyRequest) (ChatReplyResult, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.nextID++
-	ts := fmt.Sprintf("1700000000.%06d", p.nextID)
-	files := make([]ReplyFile, len(req.Files))
-	copy(files, req.Files)
-	p.sent = append(p.sent, slackSentMessage{
+func (p *slackStubProvider) PlanReply(_ context.Context, _ protocol.Connector, req ChatReplyRequest) ([]string, error) {
+	b, err := json.Marshal(slackSentMessage{
 		Channel:  req.Target.ChatID,
 		ThreadTS: firstNonEmpty(req.Target.ThreadID, req.Target.RootMessageID, req.Target.ReplyToMessageID),
 		Text:     req.Text,
-		Files:    files,
+		Files:    req.Files,
 	})
-	return ChatReplyResult{ExternalMessageID: ts, ExternalIDs: []string{ts}}, nil
+	return []string{string(b)}, err
+}
+
+func (p *slackStubProvider) PostMessage(_ context.Context, _ protocol.Connector, request, _ string) (string, error) {
+	var msg slackSentMessage
+	if err := json.Unmarshal([]byte(request), &msg); err != nil {
+		return "", err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextID++
+	p.sent = append(p.sent, msg)
+	return fmt.Sprintf("1700000000.%06d", p.nextID), nil
 }
 
 func (p *slackStubProvider) SendNotice(_ context.Context, _ protocol.Connector, msg ChatMessage, text string) error {
@@ -515,11 +522,11 @@ func TestChatProviderStubSlackEndToEnd(t *testing.T) {
 		t.Fatalf("ListGroups: %+v %v", groups, err)
 	}
 
-	// 6. NotifyTurnLaunchFailed routes generically through ChatProvider.
+	// 6. A turn that did not start is told generically through ChatProvider.
 	before := h.slack.sentCount()
-	h.m.NotifyTurnLaunchFailed(th, protocol.TurnRecord{
+	h.m.turnNotStarted(th, protocol.TurnRecord{
 		ID: "turn-fail", ThreadID: th.ID, UserID: "user-ada",
-		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "slack", Author: "Ada Lovelace"},
+		Source: &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "slack", Author: "Ada Lovelace", ConversationID: conv.ID},
 	}, "model_error", errors.New("secret error"))
 	waitFor(t, "slack launch failure notice", func() bool { return h.slack.sentCount() == before+1 })
 	if msg := h.slack.lastSent(); msg.Text != chatTurnFailedText || strings.Contains(msg.Text, "secret") {

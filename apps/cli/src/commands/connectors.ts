@@ -18,6 +18,7 @@ import {
 export type ConnectorsCommandOptions = GlobalCliOptions & {
   file?: string;
   attach?: string | string[];
+  retry?: string;
   output?: string;
   message?: string;
   bot?: string;
@@ -189,12 +190,18 @@ export const runConnectorsCommand = async (
       }
       const text = readReplyText(rest.slice(1), options, runtime).trim();
       const files = readAttachments(options.attach, runtime);
-      if (!text && files.length === 0) {
+      const retry = options.retry?.trim();
+      if (retry && (text || files.length > 0)) {
+        throw new SilentError('--retry sends the stored reply: leave out the text, --file and --attach.');
+      }
+      if (!retry && !text && files.length === 0) {
         throw new SilentError(
           'Reply text is required: ton connectors reply <conversationId> "<text>" (or --file <path> for long replies, --attach <path> for images and files).'
         );
       }
-      const result = await client.replyExternalConversation(conversationId, text, files);
+      const result = retry
+        ? await client.retryExternalConversationReply(conversationId, retry)
+        : await client.replyExternalConversation(conversationId, text, files);
       if (isJsonMode(options)) {
         writeJson(runtime, result);
         return 0;
@@ -246,6 +253,7 @@ export const registerConnectorsCommand = (
     .usage('ton connectors <list|reply|file> [...args]')
     .option('--file <path>', 'Read the reply text from a file (reply)')
     .option('--attach <path>', 'Send an image or file with the reply (Lark; repeatable)')
+    .option('--retry <replyId>', 'Send what is missing of a reply that failed half-way (reply; the error names the id)')
     .option('-o, --output <path>', 'Where to save a downloaded file (file)')
     .option('--message <messageId>', 'Lark message that carries the file (file; default: latest)')
     .option('--bot <id>', 'Only conversations of this bot (list)')

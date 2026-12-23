@@ -13,6 +13,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -86,7 +87,7 @@ func (s *Server) workstreamMembers(ctx context.Context, th protocol.Thread) []pr
 func (s *Server) workstreamCard(ctx context.Context, th protocol.Thread, viewer string) protocol.WorkstreamCard {
 	cards := []protocol.WorkstreamCard{{CaptainCard: s.buildCaptainCard(ctx, th, viewer), Members: s.workstreamMembers(ctx, th)}}
 	if err := s.db.AttachWorkstreamTracking(ctx, th.WorkspaceID, cards); err != nil {
-		log.Printf("workstream %s: load tracking: %v", th.ID, err)
+		log.Printf("workstream %s: load tracking: %s", th.ID, errkind.Of(err))
 	}
 	return cards[0]
 }
@@ -317,7 +318,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	// Goal is optional: only fire an initial turn when the caller supplied one.
 	if goal != "" && s.coordinator != nil {
 		if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}); err != nil {
-			log.Printf("workstream %s: first turn not started: %v", created.ID, err)
+			log.Printf("workstream %s: first turn not started: %s", created.ID, errkind.Of(err))
 			writeJSON(w, http.StatusCreated, struct {
 				protocol.WorkstreamDetail
 				StartError string `json:"startError"`
@@ -408,7 +409,7 @@ func (s *Server) applyWorkstreamMembers(ctx context.Context, th protocol.Thread,
 		return protocol.Thread{}, err
 	}
 	for _, change := range changes {
-		s.notifyLostThreadAccess(change.Before, change.After)
+		s.notifyLostThreadAccess(change.Before, change.After, change.After.ID)
 		s.broadcastThreadUpdated(change.After)
 		s.recheckCloudWSThread(change.After.ID)
 	}
@@ -546,7 +547,7 @@ func (s *Server) removeFromWorkstreams(ctx context.Context, workspaceID, userID 
 			continue
 		}
 		if _, err := s.applyWorkstreamMembers(ctx, th, nil, userID); err != nil {
-			log.Printf("workstream %s: remove departed member: %v", id, err)
+			log.Printf("workstream %s: remove departed member: %s", id, errkind.Of(err))
 		}
 	}
 }

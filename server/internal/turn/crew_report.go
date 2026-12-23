@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -36,7 +37,7 @@ func (c *Coordinator) workingCrew(ctx context.Context, botID string) (ids []stri
 	}
 	ids, err := store.CrewAtWork(ctx, botID)
 	if err != nil {
-		log.Printf("thread %s: its crew can't be read: %v", botID, err)
+		log.Printf("thread %s: its crew can't be read: %s", botID, errkind.Of(err))
 		return nil, false
 	}
 	if c.crewWakeForwardSet() {
