@@ -15,8 +15,6 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
   // the thread's next snapshot re-reads them too, in case access was given back (M14).
   markThreadAccessUncertain(client, id);
   resetCrewReplies(client, id);
-  // The thread itself goes whether or not an issue links it (TON-360 H1).
-  forgetThread(client, id);
   const streams = client.getQueryData<WorkstreamCard[]>(queryKeys.workstreams.all);
   const room = streams?.find((item) => item.id === id) ??
     client.getQueryData<WorkstreamCard>(queryKeys.workstreams.detail(id));
@@ -31,6 +29,9 @@ export function resetThreadIssueAccess(client: QueryClient, id: string): void {
       .some(([, data]) => data?.issues?.some(matches)) ||
     client.getQueriesData<IssueDetail>({ queryKey: ["issues", "detail"] })
       .some(([, detail]) => detail && (matches(detail.issue) || detail.subIssues?.some(matches)));
+  // The thread itself goes whether or not an issue links it (TON-360). After the look above: the
+  // workstream's card can be the only thing here that says which issue it tracks.
+  forgetThread(client, id);
   if (!linked) {
     // Panel counts, partial windows and label options can depend on a thread no loaded row
     // names (TON-338): refresh them through the same debounced refetch as any issue event.

@@ -351,6 +351,10 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   replaceOptimisticTurn: (threadId, tempId, realTurn) =>
     set((store) => {
+      if (isThreadLost(threadId)) {
+        dropLocalSend(tempId);
+        return store;
+      }
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
       // The reply names the pair; the send keeps its row only if that row is still the one shown.
@@ -488,6 +492,15 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null, besideThreads: {} }),
 }));
+
+/**
+ * The person lost this thread, and no answer from the server has given it back since. What somebody
+ * else wrote in it must not be put anywhere again, also not by an answer that arrives late.
+ */
+export function isThreadLost(threadId: string): boolean {
+  const { forgotten, threads } = useThreadStreamStore.getState();
+  return (forgotten[threadId] ?? 0) > 0 && !threads[threadId]?.hydratedThread;
+}
 
 /** Taken before a read: false once the thread was forgotten meanwhile, so the answer is dropped. */
 export function threadReadGuard(threadId: string): () => boolean {

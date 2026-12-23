@@ -1,4 +1,6 @@
 import { notifyManager, type Query, type QueryClient } from "@tanstack/react-query";
+import { useComposerStore } from "../stores/composer-store";
+import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { isWorkspaceScopedQuery } from "./session-isolation";
 import { discardThreadSnapshot } from "./thread-snapshots";
@@ -7,6 +9,20 @@ import { discardThreadSnapshot } from "./thread-snapshots";
 export function isThreadRefusal(error: unknown): boolean {
   const status = (error as { status?: unknown } | null | undefined)?.status;
   return status === 403 || status === 404;
+}
+
+/**
+ * What this browser keeps of a thread outside the query cache: the conversation, its snapshot on
+ * disk, and quotes of it in the composer and in queued messages. What the person wrote stays.
+ */
+function dropKeptText(threadId: string): void {
+  useThreadStreamStore.getState().forgetThread(threadId);
+  discardThreadSnapshot(threadId);
+  useComposerStore.getState().clearReplyTo(threadId);
+  const queues = useThreadInteractionStore.getState();
+  if (queues.steerQueueByThread[threadId]?.some((item) => item.replyTo)) {
+    queues.setSteerQueue(threadId, (items) => items.map((item) => ({ ...item, replyTo: undefined })));
+  }
 }
 
 /** Whether a query can show something of `threadId`. Issues and crew replies have their own reset. */
@@ -44,8 +60,7 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  * query library reuses a first read that is still running: a reset cancels it and starts a new one.
  */
 export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>): void {
-  useThreadStreamStore.getState().forgetThread(threadId);
-  discardThreadSnapshot(threadId);
+  dropKeptText(threadId);
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
       if (query.queryHash === refused?.queryHash || !canShow(query, threadId)) continue;
@@ -73,7 +88,6 @@ export function dropRefusedThread(client: QueryClient, error: unknown, query: Qu
     forgetThread(client, id, query);
   } else {
     // Nothing on screen yet, but a copy on disk may be on its way there.
-    useThreadStreamStore.getState().forgetThread(id);
-    discardThreadSnapshot(id);
+    dropKeptText(id);
   }
 }
