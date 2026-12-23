@@ -314,9 +314,6 @@ export function fillDailySeries(
 
 export interface HeatCell {
   day: string;
-  totalTokens: number;
-  costUsd: number;
-  turns: number;
   intensity: 0 | 1 | 2 | 3 | 4;
 }
 
@@ -324,7 +321,7 @@ export interface HeatCell {
  * GitHub-style week columns (Sunday at top). Days outside the data are `null` so the first
  * and last columns line up with weekdays.
  */
-export function buildHeatmapWeeks(daily: readonly UsageDailyPoint[]): (HeatCell | null)[][] {
+export function buildHeatmapWeeks(daily: readonly { day: string; intensity: number }[]): (HeatCell | null)[][] {
   if (daily.length === 0) return [];
   const sorted = [...daily].sort((a, b) => (a.day < b.day ? -1 : 1));
   const cells: (HeatCell | null)[] = [];
@@ -334,9 +331,6 @@ export function buildHeatmapWeeks(daily: readonly UsageDailyPoint[]): (HeatCell 
   for (const p of sorted) {
     cells.push({
       day: p.day,
-      totalTokens: p.totalTokens,
-      costUsd: p.costUsd,
-      turns: p.turns,
       intensity: Math.max(0, Math.min(4, Math.round(p.intensity))) as HeatCell["intensity"],
     });
   }
@@ -364,4 +358,11 @@ export function formatUsd(value: number | undefined): string {
   if (n < 0.01) return "<$0.01";
   if (n < 100) return `$${n.toFixed(2)}`;
   return `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+}
+
+/** Running time as a total says no seconds: "1h 5m", "12m", and "40s" only below a minute. */
+export function formatRunningTime(seconds: number): string {
+  if (seconds < 60) return `${Math.max(0, Math.round(seconds))}s`;
+  const minutes = Math.floor(seconds / 60);
+  return [minutes >= 60 && `${Math.floor(minutes / 60).toLocaleString("en-US")}h`, minutes % 60 > 0 && `${minutes % 60}m`].filter(Boolean).join(" ");
 }

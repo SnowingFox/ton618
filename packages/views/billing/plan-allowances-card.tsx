@@ -14,7 +14,7 @@ import {
   formatMicros,
 } from "../admin/admin-format";
 import { Pill } from "../admin/admin-shared";
-import { UsageCard } from "../settings/usage/usage-sections";
+import { UsageCard } from "../settings/usage/usage-parts";
 import { hasIncludedPlan } from "./billing-checkout-model";
 import {
   BillingSegmentedMeter,

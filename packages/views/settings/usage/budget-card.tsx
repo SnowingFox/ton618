@@ -4,7 +4,7 @@ import { useUsage } from "@ton618/core";
 import { Button, Input, Skeleton, cn } from "@ton618/ui";
 import { useMonthlyBudget } from "./budget-store";
 import { budgetStatus, formatUsd, monthBounds, parseBudgetInput } from "./usage-model";
-import { UsageCard } from "./usage-sections";
+import { UsageCard } from "./usage-parts";
 
 /** Calendar-month spend against a user-set budget (stored locally). */
 export function BudgetCard({ harness }: { harness: string }): React.JSX.Element {

@@ -102,7 +102,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 
 **Snapshot builds** record their steps on the snapshot (`CloudSnapshot.buildSteps`, `buildRequestId`): `start_sandbox`, `clone` (detail `main @ a1b2c3d`), `initialize` (skipped without a script), `scrub`, `snapshot`, `saved` (detail `<name> · 1.2 GB`), live while building. A failed step keeps the last lines of the build log in `output`; later steps are dropped. A prebuild sandbox's detail returns the same steps as `CloudSandbox.setupSteps`. The thread that queued a build carries `sandbox.snapshotBuildId`/`snapshotBuildBranch` for its "Building a snapshot for main in the background · View" line.
 
-**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Devices › Cloud) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
+**Sizes**: project environment `size` > workspace default (`PATCH /cloud/default-size`, Settings › Usage › Sandboxes) > `TON618_CLOUD_DEFAULT_SIZE`. A change applies to the next sandbox. Sizes carry `ratePerHourMicros` only when the operator set `TON618_CLOUD_RATE_*` (`CloudConfig.ratesSet`).
 
 ## States
 

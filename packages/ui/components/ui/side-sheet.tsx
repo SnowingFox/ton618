@@ -182,7 +182,7 @@ export function SideSheet({
       style={docked ? { width, ...style } : style}
       className={cn(
         !exiting && "glass-side-sheet-enter",
-        "flex flex-col bg-panel",
+        "flex flex-col bg-panel outline-none",
         docked &&
           "relative h-full max-w-[45%] min-w-[320px] shrink-0 border-l-[0.5px] border-border-1 transition-[border-color] has-[>[data-slot=side-sheet-resize]:hover]:border-border-2",
         presentation === "overlay" &&
@@ -300,11 +300,15 @@ export function SideSheetBody({
 export function SideSheetBack({
   className,
   onClick,
+  always = false,
   ...props
-}: React.ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element | null {
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  /** Also beside a page: the way back is inside the sheet. */
+  always?: boolean
+}): React.JSX.Element | null {
   const close = React.useContext(SideSheetCloseContext)
   const presentation = React.useContext(SideSheetPresentationContext)
-  if (presentation !== "fullscreen") return null
+  if (presentation !== "fullscreen" && !always) return null
   return (
     <button
       type="button"

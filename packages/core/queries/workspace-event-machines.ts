@@ -224,6 +224,7 @@ export function applyMachineOrCloudWorkspaceEvent(
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
       invalidateSharedContextWorkspaceEvent(queryClient, { type: "sandbox_preview.updated", threadId: sb?.threadId ?? event.threadId });
       void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });

@@ -17,6 +17,9 @@ import type {
   CloudDiskUse,
   CloudEndSeen,
   CloudKept,
+  CloudMemory,
+  CloudSandboxUsage,
+  CloudSandboxUsageQuery,
   CloudMetricsRange,
   CloudProjectSnapshots,
   CloudSnapshot,
@@ -67,6 +70,27 @@ export function useCloudConfig(options?: QueryOptionOverrides<CloudConfig, Retur
     ...options,
     queryKey: queryKeys.cloud.config(),
     queryFn: ({ signal }) => api.getCloudConfig(signal),
+  });
+}
+
+/** What holds the caller's Cloud memory. Refetched on cloud_sandbox.updated. */
+export function useCloudMemory(options?: QueryOptionOverrides<CloudMemory, ReturnType<typeof queryKeys.cloud.memory>>) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.memory(),
+    queryFn: ({ signal }) => api.getCloudMemory(signal),
+  });
+}
+
+/** What the person's own sandboxes used in this workspace in a range. The last range stays while the next one loads. */
+export function useSandboxUsage(query: CloudSandboxUsageQuery) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.cloud.sandboxUsage(query),
+    queryFn: ({ signal }) => api.getSandboxUsage(query, signal),
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
   });
 }
 
