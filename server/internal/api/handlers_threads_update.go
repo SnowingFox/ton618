@@ -464,16 +464,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if ev.ScopeToThread(updated) {
 			s.realtimeHub.BroadcastWorkspaceEvent(ev)
 		}
-		if changesSharing {
-			s.notifyLostThreadAccess(before, updated)
-		}
 	}
 	if changesSharing {
-		// Side threads follow their parent's sharing (TON-163).
-		if err := s.db.SyncSideThreadSharing(r.Context(), updated); err != nil {
-			log.Printf("thread %s: sync side thread sharing: %s", updated.ID, errkind.Of(err))
-		}
-		go s.recheckCloudWSThread(updated.ID)
+		s.followSharingChange(r.Context(), before, updated)
 	}
 	writeJSON(w, http.StatusOK, updated)
 }
@@ -499,37 +492,6 @@ func (s *Server) validateThreadEditors(ctx context.Context, th protocol.Thread, 
 
 // maxThreadEditors caps a thread's editor list.
 const maxThreadEditors = 50
-
-// notifyLostThreadAccess tells the people who could see before but not after a sharing change
-// (the workspace, when a thread goes private; removed editors of a private thread) that the
-// thread changed — an id-only event, so their lists refetch and drop it — and closes their
-// open thread sockets.
-func (s *Server) notifyLostThreadAccess(before, after protocol.Thread) {
-	if s.realtimeHub == nil {
-		return
-	}
-	prev, next := protocol.ThreadAudience(before), protocol.ThreadAudience(after)
-	if next == nil {
-		return // workspace-visible now: nobody lost access
-	}
-	ev := protocol.WorkspaceEvent{WorkspaceID: after.WorkspaceID, Type: "thread.updated", ThreadID: after.ID}
-	if prev != nil {
-		keep := make(map[string]bool, len(next))
-		for _, id := range next {
-			keep[id] = true
-		}
-		for _, id := range prev {
-			if !keep[id] {
-				ev.OnlyUserIDs = append(ev.OnlyUserIDs, id)
-			}
-		}
-		if len(ev.OnlyUserIDs) == 0 {
-			return
-		}
-	}
-	s.realtimeHub.BroadcastWorkspaceEvent(ev)
-	go s.realtimeHub.ReauthorizeThread(after.ID)
-}
 
 // hasActiveTurnOrSideTurn reports whether th, any of its side threads, or (for a cloud thread)
 // its live running sandbox currently has an active in-process turn lease (TON-217). Relies on

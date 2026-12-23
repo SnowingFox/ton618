@@ -100,7 +100,8 @@ export function applyWorkspaceEventToQueryClient(
           },
         );
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      // An id-only notice already restarted every thread read (resetThreadIssueAccess).
+      if (event.thread) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       if (event.thread?.captainKind === "workstream") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all, predicate: (q) => !isPanelIssueQuery(q) });
         schedulePanelIssueRefresh(queryClient);
@@ -154,17 +155,6 @@ export function applyWorkspaceEventToQueryClient(
 
     case "thread.deleted": {
       resetThreadIssueAccess(queryClient, event.threadId);
-      queryClient.removeQueries({
-        queryKey: queryKeys.threads.detail(event.threadId),
-      });
-      queryClient.setQueriesData<Thread[]>(
-        { queryKey: ["threads", "list"] },
-        (prev) => {
-          if (!Array.isArray(prev)) return prev;
-          return prev.filter((item) => item.id !== event.threadId);
-        },
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
       break;
     }
 
