@@ -130,6 +130,8 @@ func (n *RemoteDaemonNode) StartPTY(ctx context.Context, spec PTYSpec) (PTYSessi
 		Cols: cols,
 		Rows: rows,
 		Env:  SanitizePTYEnv(spec.Env),
+
+		KeepWhileRunning: spec.KeepWhileRunning,
 	}
 	if spec.IdleTimeout > 0 {
 		payload.IdleTimeoutMS = spec.IdleTimeout.Milliseconds()

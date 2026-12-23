@@ -286,6 +286,59 @@ func TestRemoteDaemonPTYSessionCapAndIdleTimeout(t *testing.T) {
 	waitForPIDGone(t, s1.PID(), 3*time.Second)
 }
 
+func TestForegroundGroup(t *testing.T) {
+	for stat, want := range map[string]int32{
+		"22 (bash) S 21 22 22 34816 26 0 0 0":    26, // as a gVisor sandbox writes it
+		"22 (a) b (c) S 21 22 22 34816 26 0 0 0": 26,
+		"22 (bash) S 21 22 22 0 -1 0 0 0":        -1, // no terminal
+		"22 (bash) S 21 22":                      0, "22 (bash)": 0, "": 0, "no such": 0,
+	} {
+		if got := foregroundGroup(stat); got != want {
+			t.Errorf("%q: %d, want %d", stat, got, want)
+		}
+	}
+}
+
+// The idle timeout of a sandbox's terminal waits for the program in front of the shell, and not for one in the background.
+func TestIdleTimeoutWaitsForAProgram(t *testing.T) {
+	const idle = 1200 * time.Millisecond
+	_, _, remote := startTestDaemonOnHub(t, DaemonConfig{PTYIdleTimeout: idle})
+	for name, tc := range map[string]struct {
+		keep    bool
+		command string
+		atLeast time.Duration
+	}{
+		"a program in front":      {true, "sleep 3\n", 3 * time.Second},
+		"one in the background":   {true, "sleep 30 &\n", 0},
+		"a computer's own shell":  {false, "sleep 30\n", 0},
+		"nothing runs in a shell": {true, "true\n", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := remote.StartPTY(t.Context(), PTYSpec{Cwd: t.TempDir(), KeepWhileRunning: tc.keep})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.Write(t.Context(), []byte("echo RE''ADY\n")); err != nil { // a login shell can take longer to start than idle
+				t.Fatal(err)
+			}
+			waitForPTYOutput(t, s, "READY", 5*time.Second)
+			begun := time.Now()
+			if err := s.Write(t.Context(), []byte(tc.command)); err != nil {
+				t.Fatal(err)
+			}
+			_, exit := waitForPTYOutput(t, s, "", 10*time.Second)
+			took := time.Since(begun)
+			if exit == nil || exit.Status != "idle_timeout" {
+				t.Fatalf("ended with %+v", exit)
+			}
+			if took < tc.atLeast || (tc.atLeast == 0 && took > 3*time.Second) {
+				t.Errorf("closed after %v", took)
+			}
+		})
+	}
+}
+
 func TestRemoteDaemonDisconnectKillsActivePTY(t *testing.T) {
 	origGrace := localPTYKillGrace
 	localPTYKillGrace = 100 * time.Millisecond

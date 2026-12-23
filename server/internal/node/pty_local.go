@@ -51,6 +51,7 @@ type localPTYSession struct {
 
 	idleMu      sync.Mutex
 	idleTimeout time.Duration
+	keepRunning bool
 	idleTimer   *time.Timer
 	timedOut    atomic.Bool
 }
@@ -108,6 +109,7 @@ func StartLocalPTY(ctx context.Context, spec PTYSpec) (PTYSession, error) {
 		readDone:    make(chan struct{}),
 		onDone:      spec.OnDone,
 		idleTimeout: idleTimeout,
+		keepRunning: spec.KeepWhileRunning,
 	}
 
 	sess.idleMu.Lock()
@@ -147,6 +149,10 @@ func (s *localPTYSession) stopIdleTimer() {
 }
 
 func (s *localPTYSession) onIdleTimeout() {
+	if s.keepRunning && s.runsSomething() {
+		s.touchActivity()
+		return
+	}
 	if !s.timedOut.CompareAndSwap(false, true) || s.closed.Load() {
 		return
 	}

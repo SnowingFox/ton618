@@ -220,7 +220,7 @@ Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandbo
 
 Each provider driver reports `Capabilities` (exposed on `CloudProviderInfo` in `GET /api/cloud`, `GET /api/cloud/sandboxes/{id}`, and `GET /api/admin/cloud`):
 
-- `pty` — interactive PTY sessions through envd (gates the Shell tab). Default `true` for E2B, `false` for `fake`.
+- `pty` — interactive PTY sessions through envd (gates the Shell tab). Default `true` for E2B, `false` for `fake`. Agent37 has no PTY of its own: there the agent runs the shell.
 - `ports` — HTTP/WebSocket port routing (`<port>-<id>.<domain>` or `E2b-Sandbox-Port` header via `SandboxURL`). Default `true` for E2B, `false` for `fake`.
 - `desktop` — on-demand XFCE + TigerVNC + websockify desktop stack inside the template (gates the Desktop tab). Default `auto` for E2B (`Check()` probes `GET /templates/aliases/{template}` for optional `{os, capabilities: {pty, desktop, ports, desktopPort}}`), overridable per service or via `TON618_E2B_DESKTOP`.
 - `desktopPort` — WebSocket VNC port inside the sandbox when `desktop` is true (default `6080`).
@@ -302,7 +302,10 @@ Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So do
 - **Memory.** The account lets only so much run at once (`memory_limit_gb`: 32 GB before the first top-up, 40 after it, 200 from 50 USD). ton618 reads it with the balance about once a minute, so a top-up counts without a change of a setting.
 - **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
 - **Metrics.** CPU, memory and disk, about one sample a minute, from two minutes after the start. They are read only while somebody looks, at most every 30 seconds for a window of time, and that doesn't wake a paused sandbox. A paused one shows its last values.
-- **Not there yet:** terminal, desktop, port previews, snapshots and logs. Opening a thread starts nothing; a message does.
+- **Terminal.** It has none of its own, so the Shell tab uses the agent's: a shell of the sandbox user, in the same folder and with the same environment as the agent's commands. Everybody who may open the thread sees the same shell, and only its editors write in it: that is asked again before input, a resize or a signal, at most every 2 seconds. A shell closes after 30 minutes without input, unless a program runs in front of it. An open tab keeps the sandbox awake until then, but not beyond its longest run.
+  - Only a click wakes a sandbox for it. A page that is loaded again gets `sandbox_sleeping`, and `POST /api/threads/{id}/sandbox/wake` without `source: "manual"` gets 409 `nothing_to_open`.
+  - `cloud_sandboxes.settings_version` says with which version of the settings a sandbox was created. It is set once, at the create. A terminal needs version 1. Below that the answer is `no_terminal`, and nothing wakes the sandbox for one.
+- **Not there yet:** desktop, port previews, snapshots and logs. Opening a thread starts nothing; a message or a click on the terminal does.
 - A sandbox is created with a `PATH` of system folders only, which can't be changed later. The agent adds the folders in the user's home for what it runs.
 - Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 

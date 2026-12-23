@@ -281,7 +281,7 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 			s.mu.Unlock()
 			var nextCaps *protocol.CloudProviderInfo
 			if res.Caps != nil {
-				ci := capsInfo(e.row, *res.Caps, res.OK, res.Error)
+				ci := s.capsInfo(e.row, *res.Caps, res.OK, res.Error)
 				if ci.Template == "" {
 					ci.Template = s.serviceTemplate(e)
 				}
@@ -402,7 +402,7 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 		}
 	}
 	if res.Caps != nil {
-		ci := capsInfo(e.row, *res.Caps, out.OK, out.Error)
+		ci := s.capsInfo(e.row, *res.Caps, out.OK, out.Error)
 		if ci.Template == "" {
 			ci.Template = s.serviceTemplate(e)
 		}
@@ -411,7 +411,7 @@ func (s *Service) TestService(ctx context.Context, id string) (protocol.CloudSer
 	return out, nil
 }
 
-func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem string) protocol.CloudProviderInfo {
+func (s *Service) capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem string) protocol.CloudProviderInfo {
 	desktopPort := 0
 	if c.Desktop {
 		desktopPort = c.DesktopPort
@@ -423,7 +423,7 @@ func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem st
 		ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
 		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots, KeepsPaused: c.KeepsPaused,
 		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs,
-		PTY: c.PTY, Desktop: c.Desktop, Ports: c.Ports, DesktopPort: desktopPort,
+		PTY: c.PTY || (c.RootApart && s.hasAgentTerminals()), Desktop: c.Desktop, Ports: c.Ports, DesktopPort: desktopPort,
 		Template: c.Template, OS: c.OS,
 	}
 }
@@ -463,7 +463,7 @@ func (s *Service) serviceView(e *svcEntry, running int) protocol.CloudService {
 		v.Sizes = append(v.Sizes, sz)
 	}
 	if e.driver != nil {
-		ci := capsInfo(r, e.driver.Capabilities(), r.Health != string(protocol.CloudServiceUnhealthy), r.HealthError)
+		ci := s.capsInfo(r, e.driver.Capabilities(), r.Health != string(protocol.CloudServiceUnhealthy), r.HealthError)
 		if ci.Template == "" {
 			ci.Template = s.serviceTemplate(e)
 		}
@@ -517,7 +517,7 @@ func (s *Service) PrimaryProviderInfo() *protocol.CloudProviderInfo {
 		available = false
 		problem = ErrNoServerURL.Error()
 	}
-	ci := capsInfo(first.row, caps, available, problem)
+	ci := s.capsInfo(first.row, caps, available, problem)
 	if ci.Template == "" {
 		ci.Template = s.serviceTemplate(first)
 	}

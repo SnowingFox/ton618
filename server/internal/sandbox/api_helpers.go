@@ -19,7 +19,7 @@ func (s *Service) ProviderInfoFor(serviceID string) *protocol.CloudProviderInfo 
 	if e == nil || e.driver == nil {
 		return nil
 	}
-	ci := capsInfo(e.row, e.driver.Capabilities(), s.reachable(e, s.now()), "")
+	ci := s.capsInfo(e.row, e.driver.Capabilities(), s.reachable(e, s.now()), "")
 	if ci.Template == "" {
 		ci.Template = s.serviceTemplate(e)
 	}
@@ -39,12 +39,7 @@ func (s *Service) CanPTY(serviceID string) bool {
 		return false
 	}
 	if strings.TrimSpace(serviceID) != "" {
-		e := s.entry(serviceID)
-		if e == nil || e.driver == nil {
-			return false
-		}
-		_, ok := e.driver.(PTYRunner)
-		return ok && e.driver.Capabilities().PTY
+		return s.hasTerminal(s.entry(serviceID))
 	}
 	info := s.PrimaryProviderInfo()
 	return info != nil && info.PTY
@@ -93,6 +88,9 @@ func (s *Service) StartPTY(ctx context.Context, r db.CloudSandboxRow, spec PTYSp
 	}
 	pr, ok := e.driver.(PTYRunner)
 	if !ok || !e.driver.Capabilities().PTY {
+		if t := s.agentTerminals(e); t != nil {
+			return s.startAgentTerminal(ctx, t, r, spec)
+		}
 		return nil, ErrNoPTY
 	}
 	return pr.StartPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, spec)
@@ -106,6 +104,9 @@ func (s *Service) ConnectPTY(ctx context.Context, r db.CloudSandboxRow, pid uint
 	}
 	pr, ok := e.driver.(PTYRunner)
 	if !ok || !e.driver.Capabilities().PTY {
+		if s.agentTerminals(e) != nil {
+			return s.connectAgentTerminal(r, pid, tag)
+		}
 		return nil, ErrNoPTY
 	}
 	return pr.ConnectPTY(ctx, CallMeta{RequestID: NewRequestID()}, c, pid, tag)
@@ -436,11 +437,12 @@ func (s *Service) SetWorkspaceDefaultSize(ctx context.Context, workspaceID, size
 	return s.db.SetWorkspaceCloudDefaultSize(ctx, workspaceID, size)
 }
 
-// CanOpen reports whether a wake that is no message has a purpose. On Agent37, where every start costs from a prepaid
-// balance, it has one only when there is a shell or a desktop to open.
-func (s *Service) CanOpen() bool {
-	return s.cfg.Provider != string(ProviderAgent37) || slices.ContainsFunc(s.entries(), func(e *svcEntry) bool {
-		return e != nil && e.row.Enabled && e.driver != nil && (e.driver.Capabilities().PTY || e.driver.Capabilities().Desktop)
+// CanOpen reports whether a wake that is no message has a purpose. On Agent37, where every start costs from a prepaid balance,
+// it has one only when somebody clicked (asked) and there is a terminal or a desktop to open. A page asks for a wake also
+// when a thread is only looked at.
+func (s *Service) CanOpen(asked bool) bool {
+	return s.cfg.Provider != string(ProviderAgent37) || asked && slices.ContainsFunc(s.entries(), func(e *svcEntry) bool {
+		return e != nil && e.row.Enabled && e.driver != nil && (s.hasTerminal(e) || e.driver.Capabilities().Desktop)
 	})
 }
 
