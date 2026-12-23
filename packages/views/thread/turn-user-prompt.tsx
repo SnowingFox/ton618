@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, Copy, FileCode2, History, ImagePlus, Pencil, X } from "lucide-react";
 import {
+  editedClipboardRanges,
   trimBlankLines,
   useEditTurn,
   useRewindTurn,
@@ -204,7 +205,7 @@ export function TurnUserPrompt({
 
   const addEditFiles = async (files: readonly File[]) => {
     if (files.length === 0) return;
-    const uploadCount = editAttachments.filter((a) => a.kind !== "skill").length;
+    const uploadCount = editAttachments.filter((a) => a.kind !== "skill" && a.kind !== "clipboard").length;
     const { attachments: added, errors } = await processAttachmentFiles(files, uploadCount);
     for (const msg of errors) toast.error(msg);
     if (added.length > 0) {
@@ -232,7 +233,7 @@ export function TurnUserPrompt({
     // Read at submit time: subscribing re-rendered every mounted turn on each composer change.
     const { harness, modelKey, routeId, effort, fastMode, planMode, permissionMode } = runSettings.read();
     const trimmed = trimBlankLines(editDraft);
-    const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill");
+    const visibleEditAttachments = editAttachments.filter((a) => a.kind !== "skill" && a.kind !== "clipboard");
     if ((!trimmed && visibleEditAttachments.length === 0) || editTurn.isPending) return;
     // Reuse already-stored images/files by ID (and blobId for uploads) without re-sending their
     // bytes; only newly pasted/picked attachments carry `dataUrl`. The stored compact URL is a
@@ -261,7 +262,7 @@ export function TurnUserPrompt({
         turnId: turn.id,
         input: {
           message: trimmed,
-          attachments: wireAttachments,
+          attachments: editedClipboardRanges(userMessageText, trimmed, wireAttachments),
           harness: harness || turn.harness,
           modelKey: modelKey || turn.modelKey,
           routeId: routeId || turn.routeId,

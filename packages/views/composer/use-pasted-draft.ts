@@ -46,12 +46,23 @@ export function usePastedDraft(
   );
   const onEditRef = React.useRef(onEdit);
   onEditRef.current = onEdit;
+  // A chip edit has no native textarea undo entry. Only intercept undo while this
+  // exact edit is still current. Typing, switching threads or sending invalidates it.
+  const lastEdit = React.useRef<{ key: typeof draftKey; before: Draft; after: Draft } | null>(null);
+  React.useEffect(() => {
+    const step = lastEdit.current;
+    if (step && (step.key !== draftKey || step.after.text !== text || step.after.pasted !== pasted)) lastEdit.current = null;
+  }, [draftKey, text, pasted]);
   const editCards = React.useCallback(
     (change: (draft: Draft) => Draft) => {
       onEditRef.current?.();
-      edit(change);
+      edit((before) => {
+        const after = change(before);
+        lastEdit.current = { key: draftKey, before, after: after.pasted.length ? after : { ...after, pasted: NO_PASTED } };
+        return after;
+      });
     },
-    [edit],
+    [draftKey, edit],
   );
   /** The last key pressed was "paste as plain text". Its paste event comes right after it. */
   const plainPasteRef = React.useRef(false);
@@ -78,6 +89,15 @@ export function usePastedDraft(
     },
     onKeyDown: (event: React.KeyboardEvent<HTMLElement>) => {
       plainPasteRef.current = isPlainPasteKey(event);
+      const step = lastEdit.current;
+      if (step && step.key === draftKey && step.after.text === text && step.after.pasted === pasted &&
+          !event.nativeEvent.isComposing && event.keyCode !== 229 && !event.shiftKey &&
+          (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        lastEdit.current = null;
+        onEditRef.current?.();
+        edit(() => step.before);
+      }
     },
     onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       const plain = plainPasteRef.current;

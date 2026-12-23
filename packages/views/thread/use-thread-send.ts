@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  withClipboardRanges,
   convertLocalSendToSteer,
   EMPTY_ATTACHMENTS,
   NO_PASTED,
@@ -148,9 +149,7 @@ export function useThreadSend({
           )
         : [];
       const extraAttachments = options.attachments ?? [];
-      const outgoingAttachments = options.fromComposer
-        ? [...baseAttachments, ...extraAttachments]
-        : extraAttachments;
+      const outgoingAttachments = withClipboardRanges(text, pasted, [...baseAttachments, ...extraAttachments]);
       const effectivePlanMode = options.planMode ?? false;
       const replyTo = options.fromComposer
         ? (composer.replyToByThread[targetThreadId] ?? undefined)

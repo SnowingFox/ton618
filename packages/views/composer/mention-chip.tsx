@@ -16,6 +16,7 @@ import { PersonAvatar } from "../automations/person-avatar";
 import { IssueEntityChip, IssueStatusGlyph, ThreadEntityChip } from "../entities/entity-chips";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { useResolvedThreadRef } from "../thread/inbound-message";
+import { REFERENCE_STYLE } from "./pasted-card";
 import { fileIconForName } from "../thread/file-workspace";
 import {
   MENTION_ICON_SLOT,
@@ -67,7 +68,7 @@ function IssueIcon({ code, size = 13 }: { code?: string; size?: number }) {
 
 /** The small icon in front of a mention: avatar, thread square, issue state, file type... */
 function MentionIcon({ kind, attachment }: { kind: string; attachment: TurnAttachment }) {
-  const muted = "shrink-0 text-muted-foreground-1";
+  const muted = "shrink-0 text-current";
   switch (kind) {
     case "captain":
       return <CaptainIcon id={mentionEntityId(attachment)} name={attachment.name} />;
@@ -122,8 +123,8 @@ export function ComposerMentionChip({
       data-token-kind="mention"
       data-mention-kind={kind}
       className={cn(
-        "rounded-[4px] [box-decoration-break:clone]",
-        hovered ? "bg-foreground/10" : "bg-secondary",
+        REFERENCE_STYLE, "[box-decoration-break:clone]",
+        hovered && "decoration-current",
       )}
     >
       <span className="relative text-transparent">
@@ -134,7 +135,7 @@ export function ComposerMentionChip({
       </span>
       {hasCode ? (
         <>
-          <span className="text-muted-foreground-2">{code}</span>
+          <span className="text-inherit">{code}</span>
           {label.slice(code.length)}
         </>
       ) : (
@@ -146,11 +147,10 @@ export function ComposerMentionChip({
 
 /* ── Transcript ────────────────────────────────────────────────────────────── */
 
-/** Neutral inline chip: icon + name on the text baseline, a soft hover, no link blue. */
-const CHIP_CLASS =
-  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] cursor-pointer items-center gap-1 rounded-[4px] px-0.5 align-baseline text-foreground no-underline whitespace-nowrap outline-none transition-colors hover:bg-secondary focus-visible:bg-secondary [[data-mine=true]_&]:text-chat-bubble-mine-foreground [[data-mine=true]_&]:hover:bg-white/15 [[data-mine=true]_&]:focus-visible:bg-white/15";
-const STATIC_CHIP_CLASS =
-  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] items-center gap-1 align-baseline text-foreground whitespace-nowrap [[data-mine=true]_&]:text-chat-bubble-mine-foreground";
+const STATIC_CHIP_CLASS = cn(REFERENCE_STYLE,
+  "mx-0.5 inline-flex min-w-0 max-w-[min(100%,24rem)] items-center gap-1 align-baseline whitespace-nowrap [[data-mine=true]_&]:[&_svg]:text-current",
+);
+const CHIP_CLASS = cn(STATIC_CHIP_CLASS, "cursor-pointer px-0 hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring/40");
 const LABEL_CLASS = "min-w-0 self-baseline truncate";
 
 function CaptainMention({ attachment, handle, fallback }: { attachment?: TurnAttachment; handle: string; fallback: string }) {
@@ -184,9 +184,9 @@ function ThreadMention({ attachment, handle, fallback }: { attachment?: TurnAtta
   return (
     <ThreadEntityChip thread={ref} codeLabel={displayCode || undefined} className={cn(CHIP_CLASS, CHAT_CHIP_SIZE)}>
       <span data-slot="mention-chip" data-mention-kind="thread" className="contents">
-        <ThreadGlyph threadId={threadId} status={resolved?.status} size={14} className="shrink-0 text-muted-foreground-1" />
+        <ThreadGlyph threadId={threadId} status={resolved?.status} size={14} className="shrink-0 text-current" />
         {displayCode && (
-          <span className="shrink-0 self-baseline font-mono text-[0.92em] text-muted-foreground-2 tabular-nums">
+          <span className="shrink-0 self-baseline font-mono text-[0.92em] text-inherit tabular-nums">
             {displayCode}
           </span>
         )}
@@ -217,7 +217,7 @@ function PRMention({ attachment, handle, fallback }: { attachment?: TurnAttachme
   if (node) return <>{node}</>;
   return (
     <span data-slot="mention-chip" data-mention-kind="pr" title={url || undefined} className={cn(STATIC_CHIP_CLASS, CHAT_CHIP_SIZE)}>
-      <GitPullRequest strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground-1" />
+      <GitPullRequest strokeWidth={1.75} className="size-3.5 shrink-0 text-current" />
       <span className={LABEL_CLASS}>{attachment?.name || (number !== undefined ? `#${number}` : fallback)}</span>
     </span>
   );

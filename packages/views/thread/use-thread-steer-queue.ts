@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  withClipboardRanges,
   EMPTY_ATTACHMENTS,
   EMPTY_STEER_QUEUE,
   confirmLocalSteer,
@@ -314,9 +315,8 @@ export function useThreadSteerQueue({
       name: sk.name,
       path: sk.path,
     }));
-    const combinedAttachments = [...baseAttachments, ...skillAttachments];
-    const steerAttachments =
-      combinedAttachments.length > 0 ? combinedAttachments : undefined;
+    const combinedAttachments = withClipboardRanges(text, pasted, [...baseAttachments, ...skillAttachments]);
+    const steerAttachments = combinedAttachments.length ? combinedAttachments : undefined;
     if (!trimmed && !steerAttachments) return;
     if (
       fromComposer &&

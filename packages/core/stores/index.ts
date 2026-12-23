@@ -11,6 +11,7 @@ export {
   steerEnterKey,
 } from "./local-send-registry";
 export * from "./pasted-parts";
+export * from "./clipboard-ranges";
 export * from "./shell-store";
 export * from "./theme-store";
 export * from "./thread-interaction-store";

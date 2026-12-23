@@ -483,6 +483,7 @@ export function ComposerCard({
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     pasted.onKeyDown(event);
+    if (event.defaultPrevented) return;
     // IME composition guard
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
       return;

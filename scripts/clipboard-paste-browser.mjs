@@ -50,7 +50,7 @@ async function open(browser, script, css, { width = 1440, height = 900 } = {}) {
     return {
       status: 201,
       json: {
-        id: `turn-${n}`, threadId: "th-1", userMessage: body?.message, harness: "claude-code",
+        id: `turn-${n}`, threadId: "th-1", userMessage: body?.message, attachments: body?.attachments, harness: "claude-code",
         modelKey: "m", routeId: "r", status: "completed", startedAt: now,
       },
     };

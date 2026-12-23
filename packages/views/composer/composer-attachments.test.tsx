@@ -40,7 +40,7 @@ describe("CircularProgressRing", () => {
 });
 
 describe("ComposerAttachmentStrip (Capy-style redesign)", () => {
-  test("renders Capy-style large file card while uploading at 0% and 64% with middle truncation and quiet inline remove", () => {
+  test("renders inline file reference while uploading at 0% and 64% with middle truncation and quiet inline remove", () => {
     const items: ComposerAttachmentItem[] = [
       {
         id: "dmg-0",
@@ -73,10 +73,10 @@ describe("ComposerAttachmentStrip (Capy-style redesign)", () => {
     );
     expect(html).toContain('data-slot="composer-file-card"');
     expect(html).toContain('data-status="processing"');
-    expect(html).toContain("border-[0.5px]");
-    expect(html).toContain("border-border-2");
-    expect(html).toContain("bg-card");
-    expect(html).toContain("shadow-none");
+    expect(html).not.toContain("border-[0.5px]");
+    expect(html).not.toContain("bg-card");
+    expect(html).toContain("text-[var(--text-link)]");
+    expect(html).toContain("underline-offset-[3px]");
     // Middle-truncated filename preserving prefix + extension, full name in title
     expect(html).toContain("Aside-2.0.…-arm64.dmg");
     expect(html).toContain('title="Aside-2.0.14-universal-arm64.dmg"');
