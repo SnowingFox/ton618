@@ -126,7 +126,9 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
   }, async ({ page, tabs, pane }) => {
     const home = page.locator('[data-slot="panel-home"]');
     const search = home.getByRole("combobox");
-    await home.getByText("Faster checkout").waitFor();
+    const goal = home.getByRole("button", { name: /Faster checkout/ });
+    await goal.waitFor();
+    expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
     expect(await tabs()).toEqual(["overview"]);
     expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "Limits", "More"]);
     expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
@@ -144,6 +146,9 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
     expect(await search.evaluate((el) => el === document.activeElement)).toBe(true);
     expect(await home.getByText("Budget").isVisible()).toBe(true);
+    await goal.click();
+    await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
+    await page.locator('[data-tab="new"] [role=tab]').click();
     await search.fill("files");
     await search.press("Enter");
     await page.locator('[data-tab="files"] [aria-selected=true]').waitFor();
