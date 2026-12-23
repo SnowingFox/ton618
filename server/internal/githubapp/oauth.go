@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githttp"
 )
 
 // --- OAuth web flow (Sign in with GitHub) ---
@@ -78,6 +79,9 @@ func (p *Platform) oauthToken(ctx context.Context, form url.Values) (UserToken, 
 		return UserToken{}, fmt.Errorf("github oauth: %w", err)
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= http.StatusInternalServerError {
+		return UserToken{}, &APIError{Status: res.StatusCode, Path: "/login/oauth/access_token", Limited: githttp.Limited(res.StatusCode, res.Header, "")}
+	}
 	if err := json.NewDecoder(res.Body).Decode(&resp); err != nil {
 		return UserToken{}, fmt.Errorf("github oauth: decode: %w (status %d)", err, res.StatusCode)
 	}

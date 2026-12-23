@@ -37,6 +37,10 @@ type managedTurn struct {
 	agents harness.AgentProcesses
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
+	// storesMessages: what is sent to the turn is stored and becomes the next turn. A Cloud turn does that until its
+	// Git host has answered about access: kept in memory, a message would be lost when the server stops or hands over
+	// during a wait (waitForGitHost), and nobody knows before the first answer whether there will be one.
+	storesMessages atomic.Bool
 	// runLimit is set when its cloud sandbox has run for as long as it may (cloud_run_limit.go).
 	runLimit atomic.Pointer[sandbox.RunLimit]
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the

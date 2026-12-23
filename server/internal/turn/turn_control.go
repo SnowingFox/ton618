@@ -55,7 +55,9 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); ok {
+	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); err != nil {
+		return SendResult{}, err
+	} else if ok {
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
@@ -432,7 +434,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	intent := SteerIntentFrom(ctx)
 	replyTo := SteerReplyToFrom(ctx)
 	person := steerFromPerson(ctx, source)
-	if receipt, ok := c.queueWhilePreparing(ctx, threadID, sender, text, attachments, source, intent, replyTo); ok {
+	if receipt, ok, err := c.queueWhilePreparing(ctx, threadID, sender, text, attachments, source, intent, replyTo); err != nil {
+		return protocol.SteerReceipt{}, err
+	} else if ok {
 		return receipt, nil
 	}
 	replyPrefix := ""

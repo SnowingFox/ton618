@@ -75,11 +75,17 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
 		Refused: in.After.Token, AccountID: in.After.AccountID})
 	if err != nil {
-		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err}
+		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err,
+			Host: a.Ref.Host, Away: gitHostAway(err), Limited: gitHostLimits(err)}
 	}
 	usable := a.State == gitAccessOK || !in.Write && a.usable()
 	out := turn.GitAccess{OwnComputer: own, Usable: own || usable, Username: a.Username, Token: a.Token, AccountID: a.AccountID,
 		Account: gitAccountName(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for"), a)}
+	if left := strings.TrimSpace(in.PersonID); left != "" && person == "" {
+		gone := a
+		gone.State, gone.PersonID = gitAccessPersonLeft, left
+		out.Left, _ = s.gitAccessHelp(ctx, gone)
+	}
 	switch {
 	case own && a.Ref.Scheme != "https":
 		out.Username, out.Token = "", "" // their ssh key does it
