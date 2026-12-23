@@ -12,8 +12,6 @@ import {
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { ThreadEntityChip } from "../entities/entity-chips";
-import { openCrewBeside, opensBesideCaptain } from "../entities/open-crew-beside";
-import { useIsMobile } from "../composer/use-is-mobile";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-model";
 import { ChatTraceDialog } from "./chat-trace-dialog";
@@ -29,12 +27,11 @@ import {
 import { useResolvedThreadRef } from "./inbound-message";
 import { AttachmentThumbnails } from "./turn-attachments";
 
-/** A crew thread chip: opens the crew beside the captain chat, or on its full page on a phone. */
-export function CrewChip({ item, captainId }: { item: { threadId?: string; threadCode?: string; title?: string }; captainId: string }) {
+/** A crew thread chip; like every thread link it opens beside the chat (TON-219). */
+export function CrewChip({ item }: { item: { threadId?: string; threadCode?: string; title?: string } }) {
   const resolved = useResolvedThreadRef(item.threadId || undefined, item.threadCode);
   const id = item.threadId || (resolved ? ("threadId" in resolved ? resolved.threadId : resolved.id) : "");
   const title = item.title || resolved?.title;
-  const beside = opensBesideCaptain({ pageThreadId: captainId, captainId, threadCaptainId: captainId, isPhone: useIsMobile() });
   if (!id) {
     return <span className="truncate font-mono text-[11.5px] text-muted-foreground-1">{item.threadCode || "crew thread"}</span>;
   }
@@ -42,7 +39,6 @@ export function CrewChip({ item, captainId }: { item: { threadId?: string; threa
     <ThreadEntityChip
       variant="reference"
       thread={{ id, code: item.threadCode || resolved?.code, title }}
-      onNavigateThread={beside ? (threadId) => openCrewBeside(captainId, threadId) : undefined}
       className="min-w-0 max-w-[16rem] text-[12px] text-foreground/90"
     />
   );
@@ -79,11 +75,11 @@ export function CrewLabel({ label }: { label: Exclude<CrewUpdateLabel, null> }) 
 }
 
 /** One crew request in the expanded line: who, what, the whole message and its files. */
-function RequestBody({ item, captainId }: { item: CrewUpdateItem; captainId: string }) {
+function RequestBody({ item }: { item: CrewUpdateItem }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-        <CrewChip item={item} captainId={captainId} />
+        <CrewChip item={item} />
         <span className="shrink-0">{crewStatusWord(item.status)}</span>
         {item.issueCode && <span className="shrink-0 font-mono text-muted-foreground-3">{item.issueCode}</span>}
       </div>
@@ -149,7 +145,7 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
       <div className="flex min-w-0 flex-col gap-0.5">
         <div className="flex min-h-6 min-w-0 items-center gap-1.5 text-[12.5px] text-muted-foreground-2">
           <span className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
-            {first && <CrewChip item={first} captainId={captainId} />}
+            {first && <CrewChip item={first} />}
             {extra > 0 && <span className="shrink-0 text-muted-foreground-3 tabular-nums">+{extra}</span>}
           </span>
           {status && <span className="shrink-0">{status}</span>}
@@ -184,12 +180,12 @@ export function CrewUpdateRow({ room, turn, blocks, pairs, extraReplies, label, 
           <div id={bodyId} data-slot="crew-update-body" className="glass-rise-in flex min-w-0 flex-col gap-2.5 pt-1 pb-1">
             {pairs.map((p, idx) => (
               <div key={`${p.item.threadId || p.item.threadCode}-${idx}`} data-slot="crew-update-request" className="flex min-w-0 flex-col gap-1">
-                <RequestBody item={p.item} captainId={captainId} />
-                {p.reply && <CrewReplyRow captainId={captainId} reply={p.reply} chip={<CrewChip item={p.reply} captainId={captainId} />} />}
+                <RequestBody item={p.item} />
+                {p.reply && <CrewReplyRow captainId={captainId} reply={p.reply} chip={<CrewChip item={p.reply} />} />}
               </div>
             ))}
             {extraReplies.map((r, ri) => (
-              <CrewReplyRow key={`extra-${r.callId ?? ri}`} captainId={captainId} reply={r} chip={<CrewChip item={r} captainId={captainId} />} />
+              <CrewReplyRow key={`extra-${r.callId ?? ri}`} captainId={captainId} reply={r} chip={<CrewChip item={r} />} />
             ))}
             {narration && <p className="text-[12px] leading-[1.5] break-words whitespace-pre-wrap text-muted-foreground-2">{narration}</p>}
             {steps.length > 0 && (

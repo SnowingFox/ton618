@@ -892,8 +892,13 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 		OutcomeID:    w.OutcomeID,
 		Metric:       w.Metric,
 	}
+	message := FormatWakeupMessage(w, s.now())
+	if th.IsCaptain && w.Source == protocol.WakeupSourceTimer && w.CreatedByThreadID == th.ID {
+		src.Report = protocol.CrewReportRoutine // the captain's own check (TON-357)
+		message += "\n" + turn.OwnReminderNote
+	}
 	res, err := s.hooks.Send(ctx, th.ID, turn.StartTurnInput{
-		Message:  FormatWakeupMessage(w, s.now()),
+		Message:  message,
 		UserID:   w.CreatedByUserID,
 		AutoWake: true,
 		Source:   src,

@@ -121,6 +121,21 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		return rec
 	}
 
+	// `--done` is for a crew's own captain, and a mark needs a running turn of the captain itself (TON-357).
+	for _, tc := range []struct {
+		token, path, body string
+		want              int
+	}{
+		{"ton_tt_bot", "/api/threads/" + crew.ID + "/messages", `{"message":"x","done":true}`, http.StatusBadRequest},
+		{"ton_tt_bot", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusConflict},
+		{"ton_tt_crew", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusForbidden},
+		{"ton_tt_crew", "/api/threads/" + crew.ID + "/for-owner", ``, http.StatusForbidden},
+	} {
+		if rec := post(tc.token, tc.path, tc.body); rec.Code != tc.want {
+			t.Fatalf("%s %s: %d %s, want %d", tc.token, tc.path, rec.Code, rec.Body, tc.want)
+		}
+	}
+
 	// The captain is working on a crew update.
 	capTurn, err := coord.StartTurn(ctx, bot.ID, turn.StartTurnInput{
 		Message: "[crew update]\n- " + crew.Code, AutoWake: true,
@@ -149,6 +164,36 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 	if rec := post("ton_tt_crew", "/api/threads/"+bot.ID+"/messages", `{"message":"Blocked on the migration number."}`); rec.Code != http.StatusAccepted {
 		t.Fatalf("crew -> captain: %d %s", rec.Code, rec.Body)
 	}
+	// The captain marks that turn for its owner, and asks its owner on an issue. Calls with the token of an
+	// earlier turn mark nothing (review of #362, M2).
+	tokens["ton_tt_live"] = auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: db.DefaultWorkspaceID, ThreadID: bot.ID, TurnID: capTurn.ID}
+	if rec := post("ton_tt_bot", "/api/threads/"+bot.ID+"/for-owner", ``); rec.Code != http.StatusConflict {
+		t.Fatalf("mark from an earlier turn: %d %s", rec.Code, rec.Body)
+	}
+	if rec := post("ton_tt_live", "/api/threads/"+bot.ID+"/for-owner", ``); rec.Code != http.StatusNoContent {
+		t.Fatalf("mark for the owner: %d %s", rec.Code, rec.Body)
+	}
+	iss, err := store.CreateIssue(ctx, protocol.Issue{WorkspaceID: db.DefaultWorkspaceID, Title: "Which one?", CaptainID: bot.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []string{"ton_tt_bot", "ton_tt_live"} {
+		if rec := post(token, "/api/issues/"+iss.ID+"/ask", `{"question":"A or B?"}`); rec.Code != http.StatusCreated {
+			t.Fatalf("ask with %s: %d %s", token, rec.Code, rec.Body)
+		}
+	}
+	// The CLI on the local server has no turn token: it names its thread and turn.
+	for turnID, want := range map[string]int{capTurn.ID: http.StatusNoContent, "tu-b": http.StatusConflict, "": http.StatusConflict} {
+		req := httptest.NewRequest(http.MethodPost, "/api/threads/"+bot.ID+"/for-owner", nil)
+		req.RemoteAddr, req.Host = "127.0.0.1:50000", "127.0.0.1:8618"
+		req.Header.Set(ActingThreadHeader, bot.ID)
+		req.Header.Set(ActingTurnHeader, turnID)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("mark by the CLI from turn %q: %d %s, want %d", turnID, rec.Code, rec.Body, want)
+		}
+	}
 	// Captain -> crew.
 	if rec := post("ton_tt_bot", "/api/threads/"+crew.ID+"/messages", `{"message":"Use 087 and restack on main."}`); rec.Code != http.StatusCreated {
 		t.Fatalf("captain -> crew: %d %s", rec.Code, rec.Body)
@@ -160,10 +205,17 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	var replies []protocol.ChatBlock
+	var marks []any
 	for _, b := range blocks {
+		if b.ToolName == protocol.ForOwnerToolName {
+			marks = append(marks, b.Input["via"])
+		}
 		if b.Kind == protocol.BlockKindToolCall && b.ToolName == protocol.CrewReplyToolName {
 			replies = append(replies, b)
 		}
+	}
+	if len(marks) != 3 || marks[0] != turn.ForOwnerMarked || marks[1] != turn.ForOwnerAsked || marks[2] != turn.ForOwnerMarked {
+		t.Fatalf("marks for the owner = %v", marks)
 	}
 	if len(replies) != 1 {
 		t.Fatalf("captain turn has %d crew reply records, want 1 (blocks=%+v)", len(replies), blocks)

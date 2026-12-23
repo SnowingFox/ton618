@@ -373,11 +373,11 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers})
 	}
 	if code == "" {
-		cCode, cMsg, reason := "", "", "cancelled"
+		cCode, cMsg, reason, tell := "", "", "cancelled", crewStatusCancelled
 		if l.m.shutdown.Load() {
-			cCode, cMsg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
+			cCode, cMsg, reason, tell = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode, ""
 		}
-		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, "")
+		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
 			Type: "turn_cancelled", TurnID: l.turnRecord.ID, Reason: reason, Code: cCode, Message: cMsg, CompletedAt: completedAt,
 		})

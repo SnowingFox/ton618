@@ -1,18 +1,17 @@
 import * as React from "react";
-import { CircleDot, CornerDownRight, FileCode2, GitFork, Globe, MessagesSquare, Workflow } from "lucide-react";
+import { CircleDot, CornerDownRight, FileCode2, Globe, Workflow } from "lucide-react";
 import {
   useFlow,
   useIssue,
   useSandboxPreview,
-  useThread,
-  useThreadLiveStatus,
   type Flow,
 } from "@ton618/core";
-import { DotGridLoader, Skeleton } from "@ton618/ui";
+import { DotGridLoader } from "@ton618/ui";
 import { useWorkingSteps } from "./flow-live";
 import { IssueTabLabelSkeleton } from "./issue-detail/issue-detail-skeleton";
 import { IssueStatusIcon } from "./issue-primitives";
 import { isLegacySideChatId, useSideChat } from "./side-chat-store";
+import { ThreadTabLabel } from "./thread-tab";
 
 export function IssueTabLabel({
   issueIdOrCode,
@@ -114,38 +113,7 @@ export function SideTabLabel({
   if (isLegacySideChatId(sideId)) {
     return <LegacySideChatTabLabel threadId={threadId} sideId={sideId} />;
   }
-  return <SideThreadTabLabel sideThreadId={sideId} />;
-}
-
-function SideThreadTabLabel({ sideThreadId }: { sideThreadId: string }): React.JSX.Element {
-  const query = useThread(sideThreadId);
-  const side = query.data?.thread;
-  const live = useThreadLiveStatus(sideThreadId, side?.status);
-  const working = Boolean(query.data?.liveActive) || live === "running";
-  const title = side && side.title && side.title !== "New Thread" ? side.title : "Untitled thread";
-  return (
-    <span className="flex max-w-[160px] items-center gap-1.5" title={title}>
-      {working ? (
-        <DotGridLoader size={9} label="Working" className="shrink-0 text-foreground/75" />
-      ) : side?.captainId && !side.parentThreadId ? (
-        // A crew thread opened beside its captain (TON-349).
-        <MessagesSquare className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      ) : (
-        <GitFork className="size-3 shrink-0 text-muted-foreground-2" aria-hidden="true" />
-      )}
-      {side || !query.isLoading ? (
-        <span
-          key={title}
-          data-slot="wtab-label"
-          className="animate-crossfade-in max-w-[140px] truncate whitespace-nowrap"
-        >
-          {title}
-        </span>
-      ) : (
-        <Skeleton className="h-3 w-20 rounded-sm" />
-      )}
-    </span>
-  );
+  return <ThreadTabLabel pageThreadId={threadId} threadId={sideId} />;
 }
 
 function LegacySideChatTabLabel({

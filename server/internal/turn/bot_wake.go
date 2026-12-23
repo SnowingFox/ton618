@@ -59,6 +59,8 @@ type crewWakeCoalescer struct {
 	consecutive    map[string]int
 	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
 	dropped        func(updateIDs []string) // stored updates that will never be delivered
+	crewDone       func(botID string) bool  // no crew of the bot works any more
+	pastCap        map[string]bool          // the end of a batch that went past the cap
 	delivering     int
 	idle           chan struct{} // closed when delivering is 0 again
 }
@@ -75,6 +77,7 @@ func newCrewWakeCoalescer(debounce time.Duration, maxConsecutive int, deliver fu
 		maxConsecutive: maxConsecutive,
 		pending:        make(map[string]*botWakeBucket),
 		consecutive:    make(map[string]int),
+		pastCap:        make(map[string]bool),
 		deliver:        deliver,
 	}
 }
@@ -150,12 +153,13 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 }
 
 // send delivers a batch that was taken out of pending. Only a turn that it starts counts toward the cap, and
-// it is counted here only. Two batches for one bot at the same moment may go over the cap by one.
+// it is counted here only. Two batches for one bot at the same moment may go over the cap by one. The end of
+// the crew's work passes the cap once: a summary would be missing without it.
 func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
 	w.mu.Lock()
-	over := w.consecutive[botID] >= w.maxConsecutive
+	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
 	w.mu.Unlock()
-	if over {
+	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
 		w.drop(b)
 		return
 	}
@@ -167,6 +171,11 @@ func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
 	}
 	if len(evs) > 0 && w.deliver != nil && w.deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs)) {
 		w.count(botID)
+		if over {
+			w.mu.Lock()
+			w.pastCap[botID] = true
+			w.mu.Unlock()
+		}
 	}
 }
 
@@ -200,6 +209,7 @@ func (w *crewWakeCoalescer) ResetBot(botID string) {
 	}
 	w.mu.Lock()
 	delete(w.consecutive, strings.TrimSpace(botID))
+	delete(w.pastCap, strings.TrimSpace(botID))
 	w.mu.Unlock()
 }
 

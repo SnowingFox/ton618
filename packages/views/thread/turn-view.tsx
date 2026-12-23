@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   localSendIdFor,
   useApi,
-  useComposerStore,
   useEditTurn,
   usePlatform,
   useShellStore,
@@ -36,7 +35,8 @@ import {
   isSilentCompletedChatTurn,
   isSilentReplyText,
 } from "./chat-silent-turn-model";
-import { CrewSteerLabels, CrewUpdateTurn, useCrewTurnView } from "./crew-update-turn";
+import { CrewSteerLabels, CrewUpdateTurn, useChatTurn, useCrewTurnView } from "./crew-update-turn";
+import { EarlierUpdates } from "./earlier-updates";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
 import { TurnRetryLine } from "./machine-turn-status";
@@ -45,6 +45,7 @@ import { isOutcomeCommand, outcomeCommandGoal } from "./outcome-command";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
+import { useThreadRunSettings } from "./thread-run-settings";
 import {
   estimateTokensFromBlocks,
   isMainAgentStreaming,
@@ -63,7 +64,7 @@ import {
 } from "./turn-attachments";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, threadTurnPlaces } from "./chat-row-groups";
-import { ChatRowGap, ChatRowsPublisher, useChatTail } from "./chat-row-rhythm";
+import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
 import { segmentContent } from "./chat-segment-content";
 import { ShownTextsContext } from "./chat-trace-steps";
 import { ChatSendEnter } from "./chat-send-enter";
@@ -120,9 +121,9 @@ export const TurnView = React.memo(function TurnView({
   targetId,
   isCloud = false,
   cwd,
-  turn,
-  blocks,
-  isActiveTurn = false,
+  turn: storedTurn,
+  blocks: storedBlocks,
+  isActiveTurn: running = false,
   threadBusy = false,
   onOpenDiff,
   onOpenFile,
@@ -134,6 +135,8 @@ export const TurnView = React.memo(function TurnView({
   prevTurnId,
   nextTurnId,
 }: TurnViewProps): React.JSX.Element {
+  const room = useChatRoom();
+  const { turn, blocks, isActiveTurn } = useChatTurn(room, storedTurn, storedBlocks, running);
   const platform = usePlatform();
   const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
@@ -158,7 +161,6 @@ export const TurnView = React.memo(function TurnView({
    * Chat presentation (TON-228): a workstream (or a captain set to chat) draws every human
    * message with its sender and folds the captain's steps away once it has answered.
    */
-  const room = useChatRoom();
   const chatOrigin = room ? messageOrigin(turn.source) : undefined;
   // A person writing from a chat app (Lark) is still a person in the room: drawn as their
   // message with a small "from Lark" mark, not as an integration card.
@@ -185,6 +187,7 @@ export const TurnView = React.memo(function TurnView({
   );
   // Message groups (TON-335, TON-382): the row right above this turn.
   const prevTail = useChatTail(room ? prevTurnId : undefined);
+  const keptAbove = useKeptAbove(room ? prevTurnId : undefined);
 
   // Retry a failed turn (F14): the same message and attachments, sent again in its place with
   // the composer's current model (so a model or connection fixed meanwhile is used). The
@@ -201,10 +204,10 @@ export const TurnView = React.memo(function TurnView({
     !inboundMessage &&
     turn.errorCode !== "checkout_failed" &&
     (Boolean(turn.userMessage.trim()) || (turn.attachments?.length ?? 0) > 0);
+  const runSettings = useThreadRunSettings();
   const retryTurn = () => {
     if (editTurn.isPending) return;
-    const { harness, modelKey, routeId, effort, fastMode, permissionMode } =
-      useComposerStore.getState();
+    const { harness, modelKey, routeId, effort, fastMode, permissionMode } = runSettings.read();
     editTurn.mutate(
       {
         threadId,
@@ -518,6 +521,7 @@ export const TurnView = React.memo(function TurnView({
         segments,
         captainShown: contents.map((c) => c.drawn && !silentChatTurn),
         legacySteers: hasChronologicalSteers ? undefined : turn.steers,
+        kept: crew.mode === "full" ? crew.kept : undefined, keptAbove,
         prev: prevTail,
         nextTurnId,
       })
@@ -629,7 +633,7 @@ export const TurnView = React.memo(function TurnView({
   if (crew.hidePrompt && silentChatTurn && !segments.some((seg) => seg.steerAfter)) {
     return (
       <TurnArticle turnId={turn.id} quiet>
-        <ChatRowsPublisher turnId={turn.id} above={prevTurnId} below={nextTurnId} />
+        <ChatRowsPublisher turnId={turn.id} above={prevTurnId} below={nextTurnId} keptFirst={crew.kept?.flat()} keptLast={crew.kept?.flat()} />
       </TurnArticle>
     );
   }
@@ -654,6 +658,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const fullTurn = (
     <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : "gap-2.5 py-3")}>
+      {room && <EarlierUpdates updates={places?.prompt?.updates} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
       {/* Only a send made in this tab enters, keyed by its optimistic id (never by text, TON-335). */}
       {userPrompt && <ChatSendEnter enterKey={localSendIdFor(turn.id)}>{userPrompt}</ChatSendEnter>}
@@ -672,11 +677,11 @@ export const TurnView = React.memo(function TurnView({
         </WorkstreamCaptainFrame>
       )}
       {/* A turn without a row of its own stands for its neighbours */}
-      {places && <ChatRowsPublisher turnId={turn.id} head={places.head} tail={places.tail} above={places.tail ? undefined : prevTurnId} below={places.head ? undefined : nextTurnId} />}
+      {places && <ChatRowsPublisher turnId={turn.id} head={places.head} tail={places.tail} above={places.tail ? undefined : prevTurnId} below={places.head ? undefined : nextTurnId} keptFirst={places.head ? places.keptFirst : places.keptLast} keptLast={places.keptLast} />}
     </TurnArticle>
   );
   // A crew message that needs a look (a failure, a question, a file) is one update line; an error
   // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} prev={prevTail} nextTurnId={nextTurnId} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
+  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} prev={prevTail} kept={crew.kept?.flat()} keptAbove={keptAbove} nextTurnId={nextTurnId} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
   return fullTurn;
 });

@@ -128,6 +128,9 @@ func steerOrigin(source *protocol.MessageSource, person bool, sender, text strin
 		if source.Kind == protocol.MessageSourceConnector {
 			key = source.Via + "/" + source.ConversationID + "/" + source.Author
 		}
+		if source.Report != "" {
+			key += "/" + string(source.Report) // messages with different marks stay apart (TON-357)
+		}
 		return string(source.Kind) + ":" + key
 	}
 	if !person {

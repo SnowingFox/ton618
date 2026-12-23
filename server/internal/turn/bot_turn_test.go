@@ -536,7 +536,7 @@ func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {
 	}
 	_ = coord.WaitThreadIdle(ctx, "bot-w")
 
-	// 2. Manual cancel on crew does NOT wake the bot.
+	// 2. Somebody stops the last working crew: the bot hears that its crew is done (TON-357).
 	if _, err := coord.StartTurn(ctx, "crew-cancel", turn.StartTurnInput{Message: "wait"}); err != nil {
 		t.Fatal(err)
 	}
@@ -549,9 +549,13 @@ func TestCoordinatorCrewAutoWakeSteerAndSkipCancel(t *testing.T) {
 	}
 	select {
 	case msg := <-botPrompts:
-		t.Fatalf("manual cancel must not wake bot, got %q", msg)
-	case <-time.After(80 * time.Millisecond):
+		if !strings.Contains(msg, `TH-22 "Cancelled job" [cancelled]`) || !strings.Contains(msg, "No crew of yours is working any more.") {
+			t.Fatalf("after the last crew was stopped the bot got %q", msg)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the bot did not hear that its last crew was stopped")
 	}
+	_ = coord.WaitThreadIdle(ctx, "bot-w")
 
 	// 3. When the bot is busy, crew completion steers it instead of interrupting.
 	hold := make(chan struct{})

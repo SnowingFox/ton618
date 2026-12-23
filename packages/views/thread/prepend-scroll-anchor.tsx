@@ -1,4 +1,5 @@
 import * as React from "react";
+import { passHeights } from "@ton618/ui";
 
 function findTurnRow(scroller: HTMLElement, turnId: string): HTMLElement | null {
   const id = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(turnId) : turnId;
@@ -53,6 +54,7 @@ export class PrependScrollAnchor extends React.Component<PrependAnchorProps> {
     snapshot: PrependAnchorSnapshot | null,
   ): void {
     if (snapshot) {
+      passHeights();
       this.hold(snapshot);
       // Below a silent turn, a message learns only now who is above it and can drop its name line in
       // a follow-up render. This one joins it, so the position is held once more before paint.

@@ -3,6 +3,7 @@ import { ArrowUpRight, Cloud, Crown, FileText, GitPullRequest, ListTree, Message
 import { usePlatform, type TurnAttachment } from "@ton618/core";
 import { cn } from "@ton618/ui";
 import { ThreadPreview } from "../entities/entity-chips";
+import { useOpenThread } from "../entities/open-thread-beside";
 import { captainRoutePath, useNavigation } from "../navigation";
 import { useResolvedThreadRef } from "../thread/inbound-message";
 import { ThreadGlyph } from "../entities/thread-glyph";
@@ -77,6 +78,7 @@ export function MentionHoverCard({
   onMouseLeave?: () => void;
 }): React.JSX.Element {
   const nav = useNavigation();
+  const openThread = useOpenThread();
   const platform = usePlatform();
   const isThreadLike = attachment.kind === "thread" || attachment.kind === "captain";
   const ref = attachment.ref ?? "";
@@ -103,8 +105,11 @@ export function MentionHoverCard({
             : ref;
 
   const open = (e: React.MouseEvent) => {
+    // A modified click on the thread's own link opens a browser tab.
+    if (e.currentTarget instanceof HTMLAnchorElement && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return;
     e.preventDefault();
     if (url) void platform.openExternal(url);
+    else if (threadId) openThread({ id: threadId, isCaptain: attachment.kind === "captain", captainKind });
     else if (to) nav.push(to);
   };
 

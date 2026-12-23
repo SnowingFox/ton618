@@ -97,7 +97,8 @@ export function useThreadStream(
 
   // The thread on screen is never evicted from memory; opening it bumps its recency.
   useEffect(() => {
-    if (!threadId || secondary) return;
+    if (!threadId) return;
+    if (secondary) return useThreadStreamStore.getState().showBeside(threadId);
     useThreadStreamStore.getState().setActiveThread(threadId);
     return () => {
       if (useThreadStreamStore.getState().activeThreadId === threadId) {

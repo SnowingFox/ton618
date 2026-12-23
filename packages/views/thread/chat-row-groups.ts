@@ -1,4 +1,4 @@
-import type { SteerBlock, TurnRecord } from "@ton618/core";
+import type { ChatBlock, SteerBlock, TurnRecord } from "@ton618/core";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import { messageOrigin, type ChatPerson } from "../workstreams/workstream-model";
 import { legacySteerPresentation, steerPresentation } from "./coalesced-steer-model";
@@ -17,6 +17,8 @@ export type ChatRowSender = string;
 
 export const CAPTAIN_ROW: ChatRowSender = "captain";
 export const INBOUND_ROW: ChatRowSender = "inbound";
+/** The "N earlier updates" line (TON-357) stands between two rows, so they are no group. */
+export const UPDATES_LINE: ChatRow = { sender: "updates", named: false };
 
 export function personRow(userId: string | undefined): ChatRowSender {
   return `u:${userId ?? ""}`;
@@ -43,6 +45,8 @@ export interface RowPlace {
   /** The next row, which decides who carries the avatar; the turn's last row looks into `belowTurnId`. */
   below?: ChatRow;
   belowTurnId?: string;
+  /** What the captain wrote since the row above that stays out of the chat: the line above this row. */
+  updates?: readonly ChatBlock[];
 }
 
 const GROUP_GAP_MS = 10 * 60_000;
@@ -118,10 +122,13 @@ export interface ChatTurnPlaces {
   /** The turn's first and last row, for the turns around it. */
   head?: ChatRow;
   tail?: ChatRow;
+  /** Hidden updates of this turn above its first row, and those below its last one, for the next turn. */
+  keptFirst?: readonly ChatBlock[];
+  keptLast?: readonly ChatBlock[];
 }
 
 /** Places every row a chat turn draws. */
-export function chatTurnPlaces({ room, turn, prompt, person, segments, captainShown, legacySteers, prev, nextTurnId }: {
+export function chatTurnPlaces({ room, turn, prompt, person, segments, captainShown, legacySteers, kept = [], keptAbove = [], prev, nextTurnId }: {
   room: ChatRoom;
   turn: TurnRecord;
   prompt: ChatRowSender | undefined;
@@ -130,27 +137,51 @@ export function chatTurnPlaces({ room, turn, prompt, person, segments, captainSh
   /** Per segment: the captain draws something in it. */
   captainShown: readonly boolean[];
   legacySteers: readonly string[] | undefined;
+  /** Per segment: what the captain wrote in it that stays out of the chat. */
+  kept?: ReadonlyArray<readonly ChatBlock[]>;
+  /** The same of the turns above, since the last row on screen. */
+  keptAbove?: readonly ChatBlock[];
   prev: ChatRow | undefined;
   nextTurnId: string | undefined;
 }): ChatTurnPlaces {
   const rows: ChatRow[] = [];
-  const add = (row: ChatRow | undefined) => (row ? rows.push(row) - 1 : -1);
+  const updates = new Map<number, readonly ChatBlock[]>();
+  let waiting: readonly ChatBlock[] = [];
+  let keptFirst: readonly ChatBlock[] = [];
+  const add = (row: ChatRow | undefined) => {
+    if (!row) return -1;
+    const first = rows.length === 0;
+    if (first) keptFirst = waiting;
+    if (waiting.length > 0) rows.push(UPDATES_LINE);
+    const above = first ? [...keptAbove, ...waiting] : waiting;
+    waiting = [];
+    const at = rows.push(row) - 1;
+    if (above.length > 0) updates.set(at, above);
+    return at;
+  };
   const promptAt = add(prompt === undefined ? undefined : messageRow(prompt, person, turn.startedAt, turn.source));
-  const segmentsAt = segments.map((seg, i) => ({
-    captain: add(captainShown[i] ? { sender: CAPTAIN_ROW, named: true, startMs: seg.startedAtMs, endMs: seg.endedAtMs } : undefined),
-    steer: add(seg.steerAfter && drawsSteer(seg.steerAfter)
+  const segmentsAt = segments.map((seg, i) => {
+    const captain = add(captainShown[i] ? { sender: CAPTAIN_ROW, named: true, startMs: seg.startedAtMs, endMs: seg.endedAtMs } : undefined);
+    if (kept[i]?.length) waiting = [...waiting, ...kept[i]];
+    const steer = add(seg.steerAfter && drawsSteer(seg.steerAfter)
       ? messageRow(steerRowSender(seg.steerAfter, room, person), person, seg.steerAfter.createdAt, seg.steerAfter.source)
-      : undefined),
-  }));
+      : undefined);
+    return { captain, steer };
+  });
   const legacyAt = (legacySteers ?? []).filter((text) => text.trim()).map((text) =>
     add(messageRow(legacySteerPresentation(text) === "group" ? INBOUND_ROW : personRow(person?.userId ?? room.viewerId), person, undefined)));
+  if (waiting.length > 0 && rows.length > 0) rows.push(UPDATES_LINE);
   const places = placeTurnRows(rows, prev, nextTurnId);
+  updates.forEach((list, at) => { places[at]!.updates = list; });
+  const drawn = rows.filter((row) => row !== UPDATES_LINE);
   return {
     prompt: places[promptAt],
     segments: segmentsAt.map((at) => ({ captain: places[at.captain], steer: places[at.steer] })),
     legacy: legacyAt.map((at) => places[at]!),
-    head: rows[0],
-    tail: rows[rows.length - 1],
+    head: drawn[0],
+    tail: drawn.at(-1),
+    keptFirst,
+    keptLast: waiting,
   };
 }
 

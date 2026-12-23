@@ -236,6 +236,7 @@ func (c *Coordinator) finishTurn(
 		} else {
 			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
 			answer(db.ChatAnswerNothingToDo, "")
+			tell = crewStatusCancelled
 		}
 		end(protocol.TurnStatusCancelled, code, msg, protocol.ThreadStatusIdle)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{

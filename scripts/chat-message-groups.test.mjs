@@ -131,7 +131,7 @@ describe.skipIf(!hasChromium())("message groups in Chromium (TON-382)", () => {
         window.fixture.event({ type: "text_delta", turnId: "quiet", blockId: "none", delta: "[no-reply]" });
         window.fixture.event({ type: "turn_completed", turnId: "quiet", completedAt: new Date().toISOString(), durationMs: 900 });
       });
-      await page.waitForFunction(() => document.querySelector('[data-transcript-turn="quiet"] > [data-quiet]'));
+      await page.waitForFunction(() => document.querySelector('[data-transcript-turn="quiet"] [data-quiet]'));
       await page.waitForTimeout(350);
       const frames = await page.evaluate(() => (cancelAnimationFrame(window.looking), window.frames_));
       const order = frames.map((f) => f.avatars).filter((a, i, list) => a !== list[i - 1]);

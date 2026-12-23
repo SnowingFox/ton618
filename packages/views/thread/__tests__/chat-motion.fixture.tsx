@@ -13,6 +13,7 @@ import {
   createDefaultQueryClient,
   registerLocalSteer,
   createIndexedDbSnapshotCache,
+  queryKeys,
   resetLocalSends,
   useLoadEarlierTurns,
   useThreadStreamStore,
@@ -157,6 +158,8 @@ declare global {
       send: (text: string, attachments?: unknown[]) => void;
       /** Simulate a failed current-user lookup: sends carry no viewer id. */
       unknownViewer: () => void;
+      /** Someone reacted to a turn's message (the server's list for that turn). */
+      react: (turnId: string, emojis: string[], messageKey?: string) => void;
       /** Persist the thread through the real IndexedDB snapshot cache, then read it back. */
       persist: () => Promise<void>;
       loadPersisted: () => Promise<boolean>;
@@ -199,6 +202,10 @@ window.fixture = {
   unknownViewer: () => {
     viewerKnown = false;
   },
+  react: (turnId, emojis, messageKey = "assistant") =>
+    queryClient.setQueryData(queryKeys.reactions.turn(THREAD, turnId), {
+      reactions: emojis.map((emoji, i) => ({ id: `r-${turnId}-${i}`, turnId, messageKey, emoji, actorKind: "user", userId: "u-ana", createdAt: new Date().toISOString() })),
+    }),
   persist: async () => {
     const json = window.fixture.snapshot();
     if (json) await createIndexedDbSnapshotCache()?.put("u-me:team", THREAD, JSON.parse(json) as ThreadDetail, 0);

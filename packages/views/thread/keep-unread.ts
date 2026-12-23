@@ -1,4 +1,5 @@
 import * as React from "react";
+import { useSetThreadUnread, type Thread } from "@ton618/core";
 
 /**
  * "Mark as unread" pressed while a thread is open must survive until the next open (TON-170),
@@ -34,4 +35,19 @@ export function useKeepUnreadWhileOpen(threadId: string | undefined): { readonly
     };
   }, [threadId]);
   return ref;
+}
+
+/**
+ * Opening a thread reads it (TON-170): while it is open, any unread mark that shows up (cached or
+ * freshly fetched, e.g. set from another device) is cleared, unless the person pressed "Mark as
+ * unread" here during this visit; that mark stays until the next open.
+ */
+export function useReadWhileOpen(thread: Pick<Thread, "id" | "unread"> | undefined): void {
+  const setThreadUnread = useSetThreadUnread();
+  const keepUnread = useKeepUnreadWhileOpen(thread?.id);
+  React.useEffect(() => {
+    if (!thread?.unread || keepUnread.current || setThreadUnread.isPending) return;
+    setThreadUnread.mutate({ id: thread.id, unread: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thread?.id, thread?.unread]);
 }

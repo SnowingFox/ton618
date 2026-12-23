@@ -1,6 +1,6 @@
 import { ThreadEntityChip } from "../entities";
 import * as React from "react";
-import { AppLink, workstreamRoutePath } from "../navigation";
+import { ThreadLink } from "../entities/open-thread-beside";
 import { GitPullRequest, Pin, Workflow } from "lucide-react";
 import { useIssues, usePrefetchIssue, useUpdateIssue, type Issue } from "@ton618/core";
 import { Pressable, Skeleton, cn, toast } from "@ton618/ui";
@@ -368,15 +368,15 @@ export function IssueListRow({
 
         <span className={cn("flex shrink-0 items-center gap-1.5", askQuestion && "h-5")}>
           {workstreamId && (
-            <AppLink
-              to={workstreamRoutePath(workstreamId)}
+            <ThreadLink
+              thread={{ id: workstreamId, isCaptain: true, captainKind: "workstream" }}
               title="Open Workstream chat"
               aria-label={`Open Workstream for ${issue.code}`}
               className={cn(PILL, "hover:border-border-3 hover:text-foreground")}
             >
               <Workflow className="size-3" aria-hidden="true" />
               <span className="hidden sm:inline">Workstream</span>
-            </AppLink>
+            </ThreadLink>
           )}
           {progress.total > 0 && (
             <Pressable

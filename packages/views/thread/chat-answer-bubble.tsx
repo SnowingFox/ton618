@@ -25,7 +25,7 @@ export function MaybeAnswerBubble({
   timestampIso,
 }: {
   bubble: boolean;
-  /** The reply is still streaming: the bubble eases to its growing content (TON-335). */
+  /** The reply is still streaming: the bubble follows its growing text. */
   streaming?: boolean;
   /** Hide hover actions while the turn is still streaming. */
   showActions?: boolean;
@@ -43,7 +43,7 @@ export function MaybeAnswerBubble({
   const rowReveal = useChatRowReveal();
   const bubbleRef = React.useRef<HTMLDivElement>(null);
   const contentRef = React.useRef<HTMLDivElement>(null);
-  const growing = useAnswerGrowth(bubbleRef, contentRef, bubble && streaming);
+  useAnswerGrowth(bubbleRef, contentRef, bubble && streaming);
   if (!bubble) return <>{children}</>;
   return (
     <div
@@ -55,15 +55,11 @@ export function MaybeAnswerBubble({
         data-slot="chat-bubble-anchor"
         className="relative flex w-fit max-w-[92%] min-w-0 flex-col items-start sm:max-w-[77%]"
       >
-        <ChatAnswerBubble bubbleRef={bubbleRef} growing={growing}>
-          {growing ? (
-            // Natural width; the growth hook caps it at the anchor's max width so it wraps like the settled bubble
-            <div ref={contentRef} data-slot="chat-answer-content" className="w-max">
-              {children}
-            </div>
-          ) : (
-            children
-          )}
+        <ChatAnswerBubble bubbleRef={bubbleRef}>
+          {/* Always there, so the text keeps its elements when the stream ends */}
+          <div ref={contentRef} data-slot="chat-answer-content">
+            {children}
+          </div>
         </ChatAnswerBubble>
         {showActions && text && threadId && turnId ? (
           <ChatMessageActions

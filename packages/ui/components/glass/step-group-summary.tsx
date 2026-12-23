@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { MOTION_SIZE_MS } from "../../lib/motion"
 import { Cable } from "lucide-react"
 import { cn } from "../../lib/utils"
 import { useKeysAtMount } from "../../lib/use-presence"
@@ -185,16 +186,16 @@ export function StepGroupSummary<T extends TranscriptStep = TranscriptStep>({
       return
     }
     if (!listMounted) return
-    const timer = window.setTimeout(() => setListMounted(false), 220)
+    const timer = window.setTimeout(() => setListMounted(false), MOTION_SIZE_MS + 40)
     return () => window.clearTimeout(timer)
   }, [listOpen, listMounted])
 
-  // The expanded panel's rows mount on open and stay through the 160ms close transition.
+  // The expanded panel's rows mount on open and stay through the close transition.
   const [panelRowsMounted, setPanelRowsMounted] = React.useState(expanded)
   if (expanded && !panelRowsMounted) setPanelRowsMounted(true)
   React.useEffect(() => {
     if (expanded || !panelRowsMounted) return
-    const timer = window.setTimeout(() => setPanelRowsMounted(false), 220)
+    const timer = window.setTimeout(() => setPanelRowsMounted(false), MOTION_SIZE_MS + 40)
     return () => window.clearTimeout(timer)
   }, [expanded, panelRowsMounted])
 
