@@ -75,7 +75,7 @@ func TestLimitsPerPersonOverAllWorkspaces(t *testing.T) {
 			defer mu.Unlock()
 			if err == nil {
 				in = append(in, st)
-			} else if code, text := codeAndText(err); code != protocol.CloudErrKeptLimitReached || !strings.Contains(text, "Only one of your sandboxes can run") {
+			} else if code, text := codeAndText(err); code != protocol.CloudErrLimitReached || !strings.Contains(text, "Only one of your sandboxes can run") {
 				t.Errorf("%s: %s", code, text)
 			}
 		}()
@@ -98,7 +98,7 @@ func TestLimitsPerPersonOverAllWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = e.svc.Resume(ctx, in[0].Row.ID, person)
-	if code, text := codeAndText(err); code != protocol.CloudErrKeptLimitReached || !strings.Contains(text, "Only one of your sandboxes can run") {
+	if code, text := codeAndText(err); code != protocol.CloudErrLimitReached || !strings.Contains(text, "Only one of your sandboxes can run") {
 		t.Fatalf("wake: %v", err)
 	}
 	if got := e.get(in[0].Row.ID); got.State != protocol.CloudSandboxPaused {

@@ -23,6 +23,14 @@ type CloudUsageRow struct {
 	Micros  int64
 }
 
+// CloudThreadTime is the metered sandbox time of a thread, in seconds and in units of 1 vCPU / 4 GiB: all, from a person's
+// free time, and from the plan's minutes.
+type CloudThreadTime struct {
+	ThreadID                                      string
+	Seconds                                       int64
+	UnitSeconds, FreeUnitSeconds, PlanUnitSeconds int64
+}
+
 // CloudUsageRows sums metered sandbox seconds and cost in [from, to) by UTC hour.
 func (d *DB) CloudUsageRows(ctx context.Context, workspaceID string, from, to time.Time) ([]CloudUsageRow, error) {
 	rows, err := d.pool.Query(ctx, `
@@ -48,6 +56,63 @@ func (d *DB) CloudUsageRows(ctx context.Context, workspaceID string, from, to ti
 		}
 		r.Hour = time.Date(r.Hour.Year(), r.Hour.Month(), r.Hour.Day(), r.Hour.Hour(), 0, 0, 0, time.UTC)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CloudUsageByThread is the metered sandbox time in [from, to) by thread, the largest first. It has only their ids: who may
+// read which name is not decided here (billing.ThreadsForReader).
+func (d *DB) CloudUsageByThread(ctx context.Context, workspaceID string, from, to time.Time) ([]CloudThreadTime, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT COALESCE(thread_id, ''),
+			COALESCE(SUM((quantity->>'seconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'unitSeconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'freeUnitSeconds')::bigint), 0)::bigint,
+			COALESCE(SUM((quantity->>'includedUnitSeconds')::bigint), 0)::bigint
+		FROM billing_ledger
+		WHERE workspace_id = $1 AND created_at >= $2 AND created_at < $3
+			AND entry_type = 'sandbox_time' AND quantity ? 'seconds'
+		GROUP BY 1
+		ORDER BY 3 DESC, 1
+	`, workspaceID, from.UTC(), to.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("cloud usage by thread: %w", err)
+	}
+	defer rows.Close()
+	out := []CloudThreadTime{}
+	for rows.Next() {
+		var u CloudThreadTime
+		if err := rows.Scan(&u.ThreadID, &u.Seconds, &u.UnitSeconds, &u.FreeUnitSeconds, &u.PlanUnitSeconds); err != nil {
+			return nil, fmt.Errorf("scan cloud usage of a thread: %w", err)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CloudSandboxOwner is whose sandboxes a thread used: one row for each person and project.
+type CloudSandboxOwner struct {
+	ThreadID, WorkspaceID, OwnerUserID, ProjectOnlyUserID string
+}
+
+// CloudSandboxOwners are those of the threads.
+func (d *DB) CloudSandboxOwners(ctx context.Context, threadIDs []string) ([]CloudSandboxOwner, error) {
+	rows, err := d.pool.Query(ctx, `
+		SELECT DISTINCT s.thread_id, s.workspace_id, s.owner_user_id, COALESCE(p.only_user_id, '')
+		FROM cloud_sandboxes s LEFT JOIN projects p ON p.id = NULLIF(s.project_id, '')
+		WHERE s.thread_id = ANY($1) AND s.thread_id <> '' AND s.kind = 'thread'
+	`, threadIDs)
+	if err != nil {
+		return nil, fmt.Errorf("owners of cloud sandboxes: %w", err)
+	}
+	defer rows.Close()
+	var out []CloudSandboxOwner
+	for rows.Next() {
+		var o CloudSandboxOwner
+		if err := rows.Scan(&o.ThreadID, &o.WorkspaceID, &o.OwnerUserID, &o.ProjectOnlyUserID); err != nil {
+			return nil, fmt.Errorf("scan the owner of a cloud sandbox: %w", err)
+		}
+		out = append(out, o)
 	}
 	return out, rows.Err()
 }

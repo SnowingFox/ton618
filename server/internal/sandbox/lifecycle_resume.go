@@ -61,29 +61,25 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if !s.hasDisk(e, wakeDiskFloor) {
 			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
 		}
-		if req.TurnID == "" {
-			if err := admit(); err != nil {
-				return nil, err
-			}
+		if err := admit(); err != nil { // again for a turn: a pause since then has metered what ran before it
+			return nil, err
 		}
-		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.limitsFor(r.OwnerUserID), e.row.MaxRunning,
+		if err := s.notItsTurn(req, r); err != nil {
+			return nil, err
+		}
+		limits := s.limitsFor(r.OwnerUserID)
+		limits.Waits = req.Waits
+		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, s.serviceAdmission(e), limits,
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 		if err != nil {
 			return nil, heldStart(err, r)
 		}
 		if outcome.RefusedCode != "" {
-			var aerr error
-			switch {
-			case outcome.ServiceLimit > 0: // all of them together, not this workspace
-				s.logSandbox(outcome.Row, "no wake: %d of %d are running on the service", outcome.ServiceCount, outcome.ServiceLimit)
-				aerr, outcome.RefusedCode = ErrCloudFull, protocol.CloudErrFull
-			case outcome.RefusedCode == protocol.CloudErrKeptLimitReached:
-				aerr = fmt.Errorf("%w: %s", ErrKeptLimit, outcome.RefusedText)
-			default:
-				aerr = fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning)
+			if !req.Waits {
+				s.logSandbox(outcome.Row, "no wake: %s of the %s is full", outcome.Place.Unit, outcome.Place.Scope)
+				req.progress(protocol.SandboxStageFailed, outcome.RefusedText, &outcome.Row)
 			}
-			req.progress(protocol.SandboxStageFailed, aerr.Error(), &outcome.Row)
-			return nil, gateErr(outcome.RefusedCode, outcome.Row, aerr)
+			return nil, placeErr(outcome.Place, r)
 		}
 		r = outcome.Row
 		s.emit(r)
@@ -136,6 +132,9 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		// the request id and the next message tries again. Only a gone sandbox or an
 		// unreachable service retires it.
 		code := protocol.CloudErrSandboxStartFailed
+		if p := noRoomPlace(err, r.ServiceID); p != nil && req.Waits {
+			return nil, &GateError{Code: protocol.CloudErrLimitReached, RequestID: r.RequestID, SandboxID: r.ID, Err: err, Place: p, transient: true}
+		}
 		if errors.Is(err, ErrNoRoom) {
 			code, err = protocol.CloudErrFull, fmt.Errorf("%w (%w)", ErrCloudFull, err)
 		}

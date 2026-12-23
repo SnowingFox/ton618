@@ -72,6 +72,29 @@ function expectEased(frames) {
 }
 
 describe.skipIf(!hasChromium())("the live line's time in Chromium (TON-375)", () => {
+  test("mobile cloud startup hands back to Thinking without a resize or an empty reply slot (TON-18)", async () => {
+    const page = await openLive({ width: 393, height: 380 }, 1_000);
+    try {
+      const stage = (status) => page.evaluate((status) => {
+        window.fixture.event({ type: "sandbox_status", turnId: "lv", status });
+      }, status);
+      const slot = page.locator('[data-slot="chat-live-slot"]');
+      await stage("starting");
+      await page.locator('[data-slot="sandbox-status-line"]').waitFor();
+      // An empty slot hidden with :has(>div:empty) can stay display:none in WebKit 18.4
+      // after the summary mounts. Check its absence even on engines that repaint correctly.
+      expect(await slot.count()).toBe(0);
+      await stage("ready");
+      await page.locator(`${LINE} [role=timer]`).waitFor();
+      expect(await slot.count()).toBe(1);
+      expect(await slot.getAttribute("data-state")).toBe("working");
+      expect(await page.locator(`${LINE} .ton-shimmer-base`).innerText()).toBe("Thinking");
+      expect(await page.locator('[data-slot="sandbox-status-line"], [data-live-slot-ghost]').count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  });
+
   test("Thinking becomes Working on the same clock: the word rolls and the row eases", async () => {
     const page = await openLive({}, 8_100);
     try {

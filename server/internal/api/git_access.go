@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -119,16 +121,39 @@ var gitAccessTimeout = 25 * time.Second
 
 // gitHostProblem says why gitAccessFor returned an error. It is never the person's fault.
 func gitHostProblem(host string, err error) string {
-	var answer *githost.APIError
 	switch {
 	case errors.Is(err, githubapp.ErrAccountChanged):
 		return err.Error()
-	case githubapp.IsLimited(err), errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests:
+	case gitHostLimits(err):
 		return host + " is limiting requests right now. Try again in a few minutes"
 	case errors.Is(err, errNoGitHubToken):
 		return host + " gave no working token for it, although the account has access. Try again in a few minutes, or reconnect the account: Settings → Account → Integrations → GitHub"
 	}
 	return host + " didn't answer. Try again"
+}
+
+// gitHostLimits: the host was asked too often, which says nothing about access.
+func gitHostLimits(err error) bool {
+	var answer *githost.APIError
+	return githubapp.IsLimited(err) || errors.As(err, &answer) && answer.StatusCode == http.StatusTooManyRequests
+}
+
+// gitHostAway: the host gave no answer, or one that says "later" (TON-417). Every other error is the same one
+// next time: what GitHub refuses, an account that changed, a certificate or a secret that isn't good.
+func gitHostAway(err error) bool {
+	var github *githubapp.APIError
+	var other *githost.APIError
+	var untrusted *tls.CertificateVerificationError
+	var lost net.Error // also a timeout, and everything else that an http.Client returns
+	switch {
+	case errors.Is(err, githubapp.ErrAccountChanged), errors.Is(err, errNoGitHubToken), errors.As(err, &untrusted):
+		return false
+	case errors.As(err, &github):
+		return github.Limited || temporaryStatus(github.Status)
+	case errors.As(err, &other):
+		return temporaryStatus(other.StatusCode)
+	}
+	return errors.As(err, &lost) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func (s *Server) gitHubAccess(ctx context.Context, in gitAccessRequest, out gitAccess) (gitAccess, error) {

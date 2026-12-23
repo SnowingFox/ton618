@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { crewRowSpend } from "./crew-activity-model";
+import { crewRowSpend, paidByPlan } from "./crew-activity-model";
 
 describe("crewRowSpend", () => {
   const now = Date.parse("2026-12-15T10:00:00Z");
@@ -30,4 +30,10 @@ describe("crewRowSpend", () => {
   test("falls back to the thread's own cost when no summary is loaded yet", () => {
     expect(crewRowSpend(undefined, false, now, 3.5)).toEqual({ workedMs: undefined, costUsd: 3.5 });
   });
+});
+
+test("only a thread on a person's own plan shows an estimate", () => {
+  expect(paidByPlan("subscription:codex")).toBe(true);
+  expect(paidByPlan("official")).toBe(false);
+  expect(paidByPlan(undefined)).toBe(false);
 });

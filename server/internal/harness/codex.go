@@ -17,6 +17,7 @@ import (
 type CodexRunner struct {
 	pool             *WarmSessionPool
 	handshakeTimeout time.Duration
+	resumeTimeout    time.Duration // a long session is read from disk first
 }
 
 // NewCodexRunner constructs a CodexRunner backed by an optional WarmSessionPool.
@@ -24,6 +25,7 @@ func NewCodexRunner(pool *WarmSessionPool) *CodexRunner {
 	return &CodexRunner{
 		pool:             pool,
 		handshakeTimeout: 8 * time.Second,
+		resumeTimeout:    30 * time.Second,
 	}
 }
 
@@ -150,7 +152,6 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	// Start or resume thread.
 	sessionID := strings.TrimSpace(req.ProviderSessionID)
 	sessionFallback := false
-	threadCtx, cancelThread := context.WithTimeout(ctx, r.handshakeTimeout)
 	var threadRaw json.RawMessage
 	var threadErr error
 	if sessionID != "" {
@@ -164,9 +165,12 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		if req.SystemInstructions != "" {
 			resumeParams["developerInstructions"] = req.SystemInstructions
 		}
-		threadRaw, threadErr = conn.Call(threadCtx, "thread/resume", resumeParams)
-		if threadErr != nil && !conn.Alive() {
-			cancelThread()
+		resumeCtx, cancelResume := context.WithTimeout(ctx, r.resumeTimeout)
+		threadRaw, threadErr = conn.Call(resumeCtx, "thread/resume", resumeParams)
+		tooSlow := resumeCtx.Err() != nil
+		cancelResume()
+		// A session that is only slow is still there, and the fallback goes on with it.
+		if threadErr != nil && (tooSlow || !conn.Alive()) {
 			_ = conn.Close()
 			return nil, fmt.Errorf("codex thread/resume: %w", threadErr)
 		}
@@ -175,6 +179,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 			// conversation ton618 rendered, so nothing is lost (TON-141).
 			sessionID = ""
 			sessionFallback = true
+			logStepFailed(req, "a new codex thread", threadErr)
 		}
 	}
 	if sessionID == "" {
@@ -191,9 +196,10 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		if req.SystemInstructions != "" {
 			startParams["developerInstructions"] = req.SystemInstructions
 		}
-		threadRaw, threadErr = conn.Call(threadCtx, "thread/start", startParams)
+		startCtx, cancelStart := context.WithTimeout(ctx, r.handshakeTimeout)
+		threadRaw, threadErr = conn.Call(startCtx, "thread/start", startParams)
+		cancelStart()
 	}
-	cancelThread()
 	if threadErr != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("codex thread setup: %w", threadErr)
@@ -235,6 +241,8 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		toolInputs:      make(map[string]map[string]any),
 		activeTasks:     make(map[string]*protocol.BackgroundTask),
 		tempCleanups:    []func(){cleanupImgs},
+		// A Codex thread that this turn started has used nothing before.
+		mainUsage: codexMeter{known: sessionID != strings.TrimSpace(req.ProviderSessionID)},
 	}
 
 	conn.SetHandlers(active.handleNotification, active.handleServerRequest)
@@ -294,9 +302,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		return nil, fmt.Errorf("codex turn/start: %w", err)
 	}
 
-	active.mu.Lock()
-	active.codexTurnID = extractCodexTurnID(startRaw)
-	active.mu.Unlock()
+	active.turnAnswered(extractCodexTurnID(startRaw))
 
 	go active.waitLoop()
 	return active, nil

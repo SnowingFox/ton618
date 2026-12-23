@@ -16,7 +16,7 @@ import {
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
 import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
-import { dropRefusedThread } from "../queries/thread-access-loss";
+import { dropRefusedCaptainStore, dropRefusedThread } from "../queries/thread-access-loss";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -60,7 +60,12 @@ function isUnauthorizedError(error: unknown): boolean {
 /** The app's query client with its defaults (tests and embedders pass one to CoreProvider). */
 export function createDefaultQueryClient(): QueryClient {
   const client: QueryClient = new QueryClient({
-    queryCache: new QueryCache({ onError: (error, query) => dropRefusedThread(client, error, query) }),
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        dropRefusedThread(client, error, query);
+        dropRefusedCaptainStore(client, error, query.queryKey);
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 10_000,

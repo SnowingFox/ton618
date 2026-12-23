@@ -12,6 +12,9 @@ import (
 )
 
 func (t *codexAppServerTurn) handleItemStarted(params json.RawMessage) {
+	if t.noteSubagents("", params) {
+		return
+	}
 	var p struct {
 		Item struct {
 			ID              string         `json:"id"`
@@ -143,6 +146,9 @@ func (t *codexAppServerTurn) handleItemStarted(params json.RawMessage) {
 }
 
 func (t *codexAppServerTurn) handleItemCompleted(params json.RawMessage) {
+	if t.noteSubagents("", params) {
+		return
+	}
 	var p struct {
 		Item struct {
 			ID               string `json:"id"`
@@ -210,25 +216,7 @@ func (t *codexAppServerTurn) handleItemCompleted(params json.RawMessage) {
 		return
 	}
 
-	status := string(protocol.ToolCallCompleted)
-	errMsg := ""
-	switch strings.ToLower(p.Item.Status) {
-	case "failed", "error":
-		status = string(protocol.ToolCallError)
-	case "declined", "denied":
-		status = string(protocol.ToolCallDenied)
-	case "cancelled", "interrupted":
-		status = string(protocol.ToolCallCancelled)
-	}
-	if p.Item.ExitCode != nil && *p.Item.ExitCode != 0 && status == string(protocol.ToolCallCompleted) {
-		status = string(protocol.ToolCallError)
-	}
-	if p.Item.Error != nil {
-		errMsg = fmt.Sprint(p.Item.Error)
-		if status == string(protocol.ToolCallCompleted) {
-			status = string(protocol.ToolCallError)
-		}
-	}
+	status, errMsg := codexItemStatus(p.Item.Status, p.Item.ExitCode, p.Item.Error)
 
 	var output any = p.Item.AggregatedOutput
 	if output == "" && p.Item.Output != nil {
@@ -307,6 +295,29 @@ func (t *codexAppServerTurn) handleItemCompleted(params json.RawMessage) {
 		CompletedAt: nowRFC3339(),
 		Diff:        diffRaw,
 	})
+}
+
+// codexItemStatus maps how a tool item ended to a tool call status and an error text.
+func codexItemStatus(itemStatus string, exitCode *int, itemErr any) (status, errMsg string) {
+	status = string(protocol.ToolCallCompleted)
+	switch strings.ToLower(itemStatus) {
+	case "failed", "error":
+		status = string(protocol.ToolCallError)
+	case "declined", "denied":
+		status = string(protocol.ToolCallDenied)
+	case "cancelled", "interrupted":
+		status = string(protocol.ToolCallCancelled)
+	}
+	if exitCode != nil && *exitCode != 0 && status == string(protocol.ToolCallCompleted) {
+		status = string(protocol.ToolCallError)
+	}
+	if itemErr != nil {
+		errMsg = fmt.Sprint(itemErr)
+		if status == string(protocol.ToolCallCompleted) {
+			status = string(protocol.ToolCallError)
+		}
+	}
+	return status, errMsg
 }
 
 func countPatchLines(patch string) (adds, dels int) {
