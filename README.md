@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/captain.webp" alt="A captain thread: wake rows for crew updates, a scheduled automation and an outcome check above its replies, with its panel showing crew threads, issues and pull requests" width="960" />
+  <img src="docs/images/captain.webp" alt="A captain's chat: its plan, one message when three pull requests are ready, a scheduled PR sweep and the Needs you button, with the Overview beside it showing the flow, open questions, issues and crew threads" width="960" />
 </p>
 
 ton618 is an open-source workspace for coding agents. Start a thread for a single task, or let a captain coordinate a larger effort.
@@ -35,23 +35,22 @@ Creating a Workstream also creates a native **[Issue](https://docs-ton618.ai-ski
 
 ## Features
 
-<!-- Screenshot refresh: replace the Captain and Workstream views in place after the UI update. -->
 <table>
 <tr>
 <td width="50%" valign="top">
 <img src="docs/images/captains.webp" alt="The Captains page: one card per captain with its latest line, open outcome and crew threads" />
 <h3>Captains · personal agents</h3>
-Keep one conversation across requests. Your Captain wakes when crew finish or need a decision. <a href="https://docs-ton618.ai-skills.sh/docs/agent/bots">Captains →</a>
+Keep one conversation across requests. Your Captain writes when work is done, not for every step. The <strong>Needs you</strong> button collects the questions of its whole crew. <a href="https://docs-ton618.ai-skills.sh/docs/agent/bots">Captains →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with a seven-person team, Lark-origin messages, crew progress and shared Drive files" />
+<img src="docs/images/workstreams-fl20-light.webp" alt="A Workstream room with messages from three people, one of them written in Lark, crew threads and Drive files" />
 <h3>Workstreams · issue-backed team captains</h3>
 Follow the tracking Issue from the Workstreams list, then open the room for decisions, live crew progress and PRs. <a href="https://docs-ton618.ai-skills.sh/docs/agent/workstreams">Workstreams →</a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/issues.webp" alt="The issues board grouped by status, with linked pull requests and assignees" />
+<img src="docs/images/issues.webp" alt="The Issues page grouped into Needs you, In progress and In review" />
 <h3>Native Issues</h3>
 Track work and sub-issues, link PRs, or import from GitHub. Answering a <strong>Needs you</strong> question can wake the captain or crew thread that asked it. <a href="https://docs-ton618.ai-skills.sh/docs/agent/issues">Issues →</a>
 </td>
@@ -63,7 +62,7 @@ See which steps can run in parallel, what each step depends on and which Issue a
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/outcomes.webp" alt="The Outcomes board: four outcome cards with a chart against the target, budget left and status" />
+<img src="docs/images/outcomes.webp" alt="The Outcomes board: one card per goal with a chart against the target, the budget and the status" />
 <h3>One-time and ongoing Outcomes</h3>
 Track progress against a baseline and target, and see how much budget remains. Review proof when a one-time goal is met or keep monitoring an ongoing goal. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
 </td>
@@ -99,9 +98,9 @@ Every thread grouped by what it needs: working, waiting, idle, and the ones that
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/machines.webp" alt="The Devices page: this computer and an SSH host under Your devices" />
+<img src="docs/images/machines.webp" alt="The Devices page with this computer, a shared SSH host and the Cloud row" />
 <h3>Your devices, or Cloud</h3>
-Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. The server handles model keys and brokers Git access at runtime. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
+Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. Each person connects their own GitHub or GitLab account, and agents push as them. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" />
@@ -285,7 +284,7 @@ flowchart LR
 
 One Go server stores threads, turns, captains, Workstreams, issues, flows, outcomes, automations, devices, credentials and billing in PostgreSQL. The server coordinates turns and schedules Automations, wake-ups and Outcome checks. Drive files use the configured storage provider. Paired devices and Cloud sandboxes join through `ton618-daemon` over `/ws/nodes`. The server connects to SSH hosts directly with the key you add.
 
-Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git prefers a short-lived GitHub App token for the project repository. GitLab and self-hosted Git can use a saved HTTPS token enabled for Cloud. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
+Model provider keys stay on the server. Cloud agents call the model gateway with a turn token. For GitHub, the server checks grants and can supply `git` and `gh` with credentials at runtime. Git uses the GitHub account of the person the turn works for, through a short-lived token for the project's repository only. GitLab and other Git hosts use a token that person saved and allowed for Cloud. See [credential handling](https://docs-ton618.ai-skills.sh/docs/account/security#credential-broker-and-grants) and the [Cloud contract](docs/cloud/CONTRACT.md).
 
 ```text
 apps/

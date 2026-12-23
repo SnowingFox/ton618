@@ -46,14 +46,18 @@ Comments on issues wake threads too: a human comment wakes the thread it @-menti
 
 ## Escalation
 
-When a crew thread is blocked on you (a decision, an approval, access), it sets its issue to `needs_you` and comments exactly what it needs:
+When a crew thread is blocked on you (a decision, an approval, access), it asks a question on its issue:
 
 ```bash
-ton issues update TON-12 --status needs_you
-ton issues comment TON-12 "Need the prod OAuth client id"
+ton issues ask TON-12 \
+  --question 'Which OAuth client should production use?' \
+  --option 'The existing one' \
+  --option 'A new one'
 ```
 
-Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/agent/fleet) board and on the captain's card. When you reply on a `needs_you` issue, it moves back to `in_progress` (or `todo` if unassigned) and the thread wakes.
+This sets the issue to `needs_you`. You find the question under the **Needs you** button in the captain's chat, in its **Overview** and on the issue. See [Needs-you asks](/docs/agent/issues#needs-you-asks).
+
+Gates (approvals, questions, plans) on crew threads can only be decided by a human; they surface under **Needs you** on the [Fleet](/docs/agent/fleet) board and on the captain's card. When you answer, the issue moves back to `in_progress` (or `todo` if unassigned) and the thread that asked wakes.
 
 ## Managing crew
 
