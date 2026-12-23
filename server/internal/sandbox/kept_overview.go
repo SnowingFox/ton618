@@ -29,7 +29,7 @@ func (s *Service) KeptOverview(ctx context.Context) (out Kept, err error) {
 		case r.State == protocol.CloudSandboxRunning && r.PauseError != "":
 			out.CantPause = append(out.CantPause, r)
 		case r.UseCount == 0 || r.KeepUntil == nil || now.Before(*r.KeepUntil):
-		case r.SaveOutcome == db.CloudSaveNoResult:
+		case r.SaveOutcome == db.CloudSaveNoResult || r.RefusalOld && lastSaves(r) >= maxLastSaves:
 			out.CantSave = append(out.CantSave, r)
 		case r.SaveOutcome != db.CloudSaveSaved:
 			out.Waiting++

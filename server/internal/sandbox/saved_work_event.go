@@ -74,5 +74,9 @@ func (e marked) Unwrap() []error { return []error{e.error, e.mark} }
 // RefusedForTheWork marks a refusal whose reason lies in the work itself.
 func RefusedForTheWork(err error) error { return marked{err, ErrInTheWork} }
 
+// NoAccess and DiskFull mark why a save can't work now.
+func NoAccess(err error) error { return marked{err, ErrNoAccess} }
+func DiskFull(err error) error { return marked{err, ErrDiskFull} }
+
 // NotCopied marks a save that left files for Drive only in the sandbox, which another try can copy.
 func NotCopied(err error) error { return marked{err, ErrNotCopied} }

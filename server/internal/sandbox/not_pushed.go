@@ -17,8 +17,19 @@ import (
 var ErrNotPushed = errors.New("not pushed")
 
 // ErrInTheWork is also in the error when the refusal lies in the work itself: secret files in the commits, or files
-// that the Git host doesn't take from ton618. A refused sign-in or missing access is not: that can be repaired.
+// that the Git host doesn't take from ton618.
 var ErrInTheWork = errors.New("because of what is in it")
+
+// ErrNoAccess is also in the error when the person this thread works for can't push to its repository: no account, not
+// enough rights, or no such repository. They can repair that, so one more save runs before such a sandbox ends. A Git
+// host that doesn't answer, or limits requests, is no such refusal.
+var ErrNoAccess = errors.New("no access to the repository")
+
+// ErrDiskFull is also in the error when the sandbox's disk is full. It counts as refused after fullDiskDays.
+var ErrDiskFull = errors.New("the disk is full")
+
+// fullDiskDays is on how many different days a save has to find the disk full before that is the last word.
+const fullDiskDays = 3
 
 // ErrNothingToPushTo: the thread has no repository in its sandbox, so no save can work.
 var ErrNothingToPushTo = errors.New("the thread has no checkout in its sandbox")

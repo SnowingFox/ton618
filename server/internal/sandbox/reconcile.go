@@ -169,8 +169,8 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	switch info.State {
 	case ProviderGone:
 		reason := protocol.CloudEndLost
-		if until := r.ProviderUntil; r.State == protocol.CloudSandboxPaused && until != nil && until.Sub(now) <= s.lastSaveWindow() {
-			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date
+		if until := r.ProviderUntil; r.State == protocol.CloudSandboxPaused && until != nil && until.Sub(now) <= s.lastSaveWindow() && r.SaveOutcome == db.CloudSaveSaved {
+			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date, and all was saved
 		}
 		_, _ = s.markGone(ctx, r, r.StateVersion, reason, "", nil)
 		return
