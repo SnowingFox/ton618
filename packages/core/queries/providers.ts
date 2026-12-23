@@ -251,17 +251,19 @@ export function useUpdatePreferences() {
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation<UserPreferences, Error, Partial<UserPreferences>>({
-    // A read that began before the change would bring the old value back.
-    onMutate: async () => {
-      if (queryClient.getQueryData(queryKeys.preferences.all)) await queryClient.cancelQueries({ queryKey: queryKeys.preferences.all });
-    },
     mutationFn: (patch) => api.updatePreferences(patch),
-    onSuccess: (updated) => {
-      queryClient.setQueryData<UserPreferences>(
-        queryKeys.preferences.all,
-        updated,
-      );
+    // Another save may overlap with this one, and replies come in any order: this one counts only for
+    // the settings it changed.
+    onSuccess: (updated, patch) => {
+      const saved = Object.fromEntries((Object.keys(patch) as (keyof UserPreferences)[]).map((key) => [key, updated[key]]));
+      queryClient.setQueryData<UserPreferences>(queryKeys.preferences.all, (known) => known && { ...known, ...saved });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+    // Also after a failed save: drop a read that is under way and read again, so what the server has after
+    // the last save wins. invalidateQueries drops every read but the very first, so that one goes here.
+    onSettled: () => {
+      if (!queryClient.getQueryData(queryKeys.preferences.all)) void queryClient.cancelQueries({ queryKey: queryKeys.preferences.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.preferences.all });
     },
   });
 }

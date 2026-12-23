@@ -42,10 +42,10 @@ function openThread({ visibility = "workspace", on = true, live = false, answerA
   const client = createDefaultQueryClient();
   const server = { onlyViewer: true, thread: { id: "t", workspaceId: "ws", createdByUserId: "me", visibility, status: "idle" } as Thread, hold: Promise.resolve(), reads: 0 };
   const reply = () => ({ thread: { ...server.thread }, onlyViewer: server.onlyViewer, turns: [], blocks: [], latestSeq: 0 }) as unknown as ThreadDetail;
-  const page = { turnId: "turn-1", show: false, slot: null as ReturnType<typeof useAnswerAdSlot>, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null), setAds: (_on: boolean) => Promise.resolve<unknown>(null) };
+  const page = { turnId: "turn-1", show: false, slot: null as ReturnType<typeof useAnswerAdSlot>, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null), setAds: (_on: boolean) => Promise.resolve<unknown>(null), setDark: () => Promise.resolve<unknown>(null) };
   const holds = { send: Promise.resolve(), ad: Promise.resolve() };
   const ads = { asked: [] as unknown[], reply: { ad: null } as object };
-  const settings = { answerAds, hold: settingsHold };
+  const settings = { answerAds, hold: settingsHold, themeMode: "system", fails: false, loseReply: false, saveHold: Promise.resolve(), themeReply: Promise.resolve() };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input), "https://example.test").pathname;
     if (path === "/ads/answer") {
@@ -54,9 +54,17 @@ function openThread({ visibility = "workspace", on = true, live = false, answerA
       return Response.json(ads.reply);
     }
     if (path === "/api/preferences") {
-      if (init?.method === "PATCH") Object.assign(settings, JSON.parse(String(init.body)));
-      const now = { answerAds: settings.answerAds };
-      if (init?.method !== "PATCH") await settings.hold;
+      if (settings.fails) return Response.json({ code: "forbidden", message: "no" }, { status: 403 });
+      const patch = init?.method === "PATCH" ? (JSON.parse(String(init.body)) as object) : undefined;
+      if (patch) {
+        await settings.saveHold;
+        Object.assign(settings, patch);
+        if (settings.loseReply) throw new TypeError("connection lost");
+      }
+      // What the server had when it answered, however late the answer comes.
+      const now = { answerAds: settings.answerAds, themeMode: settings.themeMode };
+      if (!patch) await settings.hold;
+      else if ("themeMode" in patch) await settings.themeReply;
       init?.signal?.throwIfAborted();
       return Response.json(now);
     }
@@ -89,6 +97,7 @@ function openThread({ visibility = "workspace", on = true, live = false, answerA
     const link = useCreateWorkspaceInviteLink();
     const save = useUpdatePreferences();
     page.setAds = (answerAds) => save.mutateAsync({ answerAds });
+    page.setDark = () => save.mutateAsync({ themeMode: "dark" });
     page.send = () => send.mutateAsync({ threadId: "t", input: { message: "hello" } });
     page.create = () => create.mutateAsync({ initialMessage: "hello" } as Parameters<typeof create.mutateAsync>[0]);
     page.invite = () => invite.mutateAsync({ workspaceId: "ws", input: { email: "you@example.test", role: "member" } });
@@ -331,5 +340,142 @@ describe("ads turned off in Settings", () => {
     const t = openThread({ answerAds: null });
     await t.answer("older-server");
     expect(t.page.slot).toBeNull();
+  });
+});
+
+// The four orders TH-2764 found in the review of #386, and what must hold in each.
+describe("the ads switch when replies are slow, fail or come late", () => {
+  const later = () => {
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => (release = resolve));
+    return { wait, release: () => release() };
+  };
+  const stored = (t: ReturnType<typeof openThread>) => t.client.getQueryData<{ answerAds?: boolean; themeMode?: string }>(queryKeys.preferences.all);
+
+  test("a new answer waits for its own reading: nothing meanwhile, then what the server says", async () => {
+    for (const nowOn of [true, false]) {
+      const t = openThread();
+      await t.answer(`early-${nowOn}`);
+      expect(t.page.slot).toBe("sample");
+      const slow = later();
+      t.settings.hold = slow.wait;
+      t.settings.answerAds = nowOn;
+      await t.answer(`slow-${nowOn}`);
+      expect(t.page.slot).toBeNull();
+      slow.release();
+      await settle();
+      expect(t.page.slot).toBe(nowOn ? "sample" : null);
+      unmount();
+    }
+  });
+
+  test("a failed reading leaves the answer without, and takes a card on screen away for good", async () => {
+    const t = openThread();
+    await t.answer("card-stands");
+    expect(t.page.slot).toBe("sample");
+    t.settings.fails = true;
+    await t.client.refetchQueries({ queryKey: queryKeys.preferences.all });
+    await settle();
+    expect(t.page.slot).toBeNull();
+    await t.answer("no-reading");
+    expect(t.page.slot).toBeNull();
+    t.settings.fails = false;
+    await t.client.refetchQueries({ queryKey: queryKeys.preferences.all });
+    await settle();
+    expect(t.page.slot).toBeNull();
+    await t.answer("readable-again");
+    expect(t.page.slot).toBe("sample");
+  });
+
+  test("a card on screen stays while the setting is read again, and goes when it is off", async () => {
+    const t = openThread();
+    await t.answer("read-again");
+    const slow = later();
+    t.settings.hold = slow.wait;
+    t.settings.answerAds = false;
+    const reading = t.client.refetchQueries({ queryKey: queryKeys.preferences.all });
+    await settle();
+    expect(t.page.slot).toBe("sample");
+    slow.release();
+    await reading;
+    await settle();
+    expect(t.page.slot).toBeNull();
+  });
+
+  test("a reading that began during the save can't bring the old value back", async () => {
+    const t = openThread();
+    await t.answer("late-reading");
+    const save = later();
+    const slow = later();
+    t.settings.saveHold = save.wait;
+    const saving = t.page.setAds(false);
+    await settle();
+    t.settings.hold = slow.wait;
+    const reading = t.client.refetchQueries({ queryKey: queryKeys.preferences.all });
+    await settle();
+    t.settings.hold = Promise.resolve();
+    save.release();
+    await saving;
+    await settle();
+    expect(stored(t)?.answerAds).toBe(false);
+    slow.release();
+    await reading;
+    await settle();
+    expect(stored(t)?.answerAds).toBe(false);
+  });
+
+  test("a late reply about another setting changes that one only", async () => {
+    const t = openThread();
+    await t.answer("late-reply");
+    const theme = later();
+    const slow = later();
+    t.settings.themeReply = theme.wait;
+    const saving = t.page.setDark();
+    await settle();
+    await t.page.setAds(false);
+    t.settings.hold = slow.wait;
+    theme.release();
+    await saving;
+    // Before the reading that follows the last save has an answer.
+    expect(stored(t)).toEqual({ answerAds: false, themeMode: "dark" });
+    slow.release();
+    await settle();
+    expect(stored(t)).toEqual({ answerAds: false, themeMode: "dark" });
+  });
+
+  test("a save whose reply is lost: the server is asked what it has", async () => {
+    const t = openThread();
+    await t.answer("lost-reply");
+    t.settings.loseReply = true;
+    expect(await t.page.setAds(false).then(() => "saved", () => "failed")).toBe("failed");
+    await settle();
+    expect(stored(t)?.answerAds).toBe(false);
+    expect(t.page.slot).toBeNull();
+  });
+
+  test("another setting saved while an answer waits for its reading: it waits for the next one", async () => {
+    const t = openThread();
+    await t.answer("before-the-save");
+    const slow = later();
+    t.settings.hold = slow.wait;
+    await t.answer("save-between");
+    t.settings.answerAds = false; // in another window
+    await t.page.setDark();
+    await settle();
+    expect(t.page.slot).toBeNull();
+    slow.release();
+    await settle();
+    expect(stored(t)).toEqual({ answerAds: false, themeMode: "dark" });
+    expect(t.page.slot).toBeNull();
+  });
+
+  test("a setting saved during the very first reading is not undone by it", async () => {
+    const slow = later();
+    const t = openThread({ settingsHold: slow.wait });
+    await settle();
+    await t.page.setDark();
+    slow.release();
+    await settle();
+    expect(stored(t)?.themeMode).toBe("dark");
   });
 });
