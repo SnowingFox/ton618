@@ -31,6 +31,7 @@ type CloudAdmissionOutcome struct {
 	Row            CloudSandboxRow
 	Ending         string // there is no room yet: this sandbox of the thread is being deleted, wait for it. No row was made
 	RefusedCode    string // "" when admitted; protocol.CloudErrLimitReached or protocol.CloudErrUnavailable
+	RefusedText    string // of a refused wake
 	WorkspaceCount int
 	ServiceID      string
 	ServiceCount   int
@@ -39,6 +40,12 @@ type CloudAdmissionOutcome struct {
 
 func lockCloudWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:cloud_admit_ws'), hashtext($1))`, workspaceID)
+	return err
+}
+
+// lockCloudPersonTx comes after the workspace and before the services, in every admission.
+func lockCloudPersonTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:cloud_admit_person'), hashtext($1))`, userID)
 	return err
 }
 
@@ -247,7 +254,8 @@ func (d *DB) AdmitResumeCloudSandbox(
 	id string,
 	expectVersion int64,
 	workspaceID, serviceID string,
-	maxWorkspaceRunning, maxServiceRunning int,
+	limits CloudLimits,
+	maxServiceRunning int,
 	evResuming CloudEventRow,
 ) (CloudAdmissionOutcome, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
@@ -263,6 +271,15 @@ func (d *DB) AdmitResumeCloudSandbox(
 	}
 	if err := lockCloudWorkspaceTx(ctx, tx, workspaceID); err != nil {
 		return CloudAdmissionOutcome{}, err
+	}
+	var person string // it never changes
+	if err := tx.QueryRow(ctx, `SELECT CASE WHEN kind = 'thread' THEN owner_user_id ELSE '' END FROM cloud_sandboxes WHERE id = $1`, id).Scan(&person); err != nil {
+		return CloudAdmissionOutcome{}, mapNotFound(err)
+	}
+	if limits.PersonRunning > 0 && person != "" {
+		if err := lockCloudPersonTx(ctx, tx, person); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
 	}
 	if maxServiceRunning > 0 && serviceID != "" {
 		if err := lockCloudServicesTx(ctx, tx, []CloudServiceAdmission{{ServiceID: serviceID, MaxRunning: maxServiceRunning}}); err != nil {
@@ -291,64 +308,45 @@ func (d *DB) AdmitResumeCloudSandbox(
 		return CloudAdmissionOutcome{}, ErrCloudStateConflict
 	}
 
-	if maxWorkspaceRunning > 0 {
-		var wsCount int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes
-			WHERE workspace_id = $1
-			  AND state IN ('requested','creating','running','pausing','resuming')
-			  AND id <> $2`, cur.ws, id).Scan(&wsCount); err != nil {
+	others := func(where, value string) (n int, err error) {
+		err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes
+			WHERE `+where+` = $1 AND state IN ('requested','creating','running','pausing','resuming') AND id <> $2`, value, id).Scan(&n)
+		return n, err
+	}
+	refuse := func(out CloudAdmissionOutcome, msg string) (CloudAdmissionOutcome, error) {
+		if err := insertCloudEvent(ctx, tx, CloudEventRow{SandboxID: id, WorkspaceID: cur.ws, Type: protocol.CloudEventAdmissionRefused, Reason: out.RefusedCode,
+			RequestID: cur.request, ServiceID: cur.service, ExecutionSeq: cur.seq, Data: map[string]any{"error": msg}}); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
-		if wsCount >= maxWorkspaceRunning {
-			msg := fmt.Sprintf("too many running cloud sandboxes: %d of %d are running", wsCount, maxWorkspaceRunning)
-			refEv := CloudEventRow{
-				SandboxID: id, WorkspaceID: cur.ws, Type: protocol.CloudEventAdmissionRefused,
-				Reason: protocol.CloudErrLimitReached, RequestID: cur.request, ServiceID: cur.service,
-				ExecutionSeq: cur.seq, Data: map[string]any{"error": msg},
-			}
-			if err := insertCloudEvent(ctx, tx, refEv); err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			out, err := d.GetCloudSandbox(ctx, id)
-			if err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			return CloudAdmissionOutcome{Row: out, RefusedCode: protocol.CloudErrLimitReached, WorkspaceCount: wsCount}, nil
+		if err := tx.Commit(ctx); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+		out.RefusedText = msg
+		var err error
+		out.Row, err = d.GetCloudSandbox(ctx, id)
+		return out, err
+	}
+	if limits.PersonRunning > 0 && person != "" {
+		if n, err := others("kind = 'thread' AND owner_user_id", person); err != nil {
+			return CloudAdmissionOutcome{}, err
+		} else if n >= limits.PersonRunning {
+			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrKeptLimitReached}, personRunningText(limits.PersonRunning))
 		}
 	}
-
-	if maxServiceRunning > 0 && cur.service != "" {
-		var svcCount int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes
-			WHERE service_id = $1
-			  AND state IN ('requested','creating','running','pausing','resuming')
-			  AND id <> $2`, cur.service, id).Scan(&svcCount); err != nil {
+	if limits.WorkspaceRunning > 0 {
+		if n, err := others("workspace_id", cur.ws); err != nil {
 			return CloudAdmissionOutcome{}, err
+		} else if n >= limits.WorkspaceRunning {
+			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrLimitReached, WorkspaceCount: n},
+				fmt.Sprintf("too many running cloud sandboxes: %d of %d are running", n, limits.WorkspaceRunning))
 		}
-		if svcCount >= maxServiceRunning {
-			msg := fmt.Sprintf("too many running cloud sandboxes on service: %d of %d are running", svcCount, maxServiceRunning)
-			refEv := CloudEventRow{
-				SandboxID: id, WorkspaceID: cur.ws, Type: protocol.CloudEventAdmissionRefused,
-				Reason: protocol.CloudErrLimitReached, RequestID: cur.request, ServiceID: cur.service,
-				ExecutionSeq: cur.seq, Data: map[string]any{"error": msg},
-			}
-			if err := insertCloudEvent(ctx, tx, refEv); err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			if err := tx.Commit(ctx); err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			out, err := d.GetCloudSandbox(ctx, id)
-			if err != nil {
-				return CloudAdmissionOutcome{}, err
-			}
-			return CloudAdmissionOutcome{
-				Row: out, RefusedCode: protocol.CloudErrLimitReached,
-				ServiceID: cur.service, ServiceCount: svcCount, ServiceLimit: maxServiceRunning,
-			}, nil
+	}
+	if maxServiceRunning > 0 && cur.service != "" {
+		if n, err := others("service_id", cur.service); err != nil {
+			return CloudAdmissionOutcome{}, err
+		} else if n >= maxServiceRunning {
+			return refuse(CloudAdmissionOutcome{RefusedCode: protocol.CloudErrLimitReached, ServiceID: cur.service, ServiceCount: n, ServiceLimit: maxServiceRunning},
+				fmt.Sprintf("too many running cloud sandboxes on service: %d of %d are running", n, maxServiceRunning))
 		}
 	}
 

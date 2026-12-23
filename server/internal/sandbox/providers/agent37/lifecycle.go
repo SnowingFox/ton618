@@ -48,6 +48,9 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if spec.FromSnapshot != "" {
 		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, &sandbox.ProviderError{Op: "create sandbox", Message: "it has no snapshots", Kind: sandbox.ErrNotFound}
 	}
+	if err := d.checkKey(ctx, meta); err != nil {
+		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, err
+	}
 	body := newInstance{Template: spec.Template, Name: d.cfg.NamePrefix + spec.Key, MountPath: workspaceDir, Metadata: spec.Metadata, Env: noSpending(spec.Env),
 		Resources: resources{CPU: spec.Size.VCPU, Memory: spec.Size.MemoryMB / 1024, Disk: spec.Size.DiskMB / 1024},
 		Budget:    map[string]int64{"monthly_cap_micros": 0, "credit_micros": 0}, AutoSleep: true, IdleTimeout: int(sleepNet / time.Second)}
@@ -73,8 +76,10 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 // waitRunning asks until ref runs. Their status can be a few seconds behind. Without a clear end the answer stays open,
 // and the service looks again later.
 func (d *Driver) waitRunning(ctx context.Context, meta sandbox.CallMeta, op, ref string) (instance, error) {
+	onItsWay := false // what it said last
 	for try := 0; ; try++ {
 		i, err := d.get(ctx, meta, ref)
+		cut := err != nil && ctx.Err() != nil // our time ended during the question
 		if err != nil && !errors.Is(err, sandbox.ErrRetryable) {
 			if yes, gerr := d.gone(ctx, meta, ref, err); yes {
 				return i, &sandbox.ProviderError{Op: op, Message: "it no longer exists", Kind: sandbox.ErrNotFound}
@@ -91,9 +96,13 @@ func (d *Driver) waitRunning(ctx context.Context, meta sandbox.CallMeta, op, ref
 		}
 		select {
 		case <-ctx.Done():
+			if err == nil || (cut && onItsWay) { // it says that it is on its way, from their cold storage for example: no fault of the service
+				return i, &sandbox.ProviderError{Op: op, Status: http.StatusGatewayTimeout, Message: "it is still starting", Kind: sandbox.ErrConflict}
+			}
 			return i, &sandbox.ProviderError{Op: op, Message: "timed out", Kind: sandbox.ErrRetryable}
 		case <-time.After(d.retryGap):
 		}
+		onItsWay = err == nil
 	}
 }
 
@@ -192,14 +201,15 @@ func (d *Driver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (
 func (d *Driver) Kill(ctx context.Context, meta sandbox.CallMeta, permit sandbox.EndPermit) (sandbox.CallResult, error) {
 	ref := permit.Ref()
 	var out struct {
-		Deleted bool `json:"deleted"`
+		ID      string `json:"id"`
+		Deleted bool   `json:"deleted"`
 	}
 	res, _, err := d.send(ctx, meta, call{op: "delete sandbox", method: http.MethodDelete, url: d.api + "/instances/" + url.PathEscape(ref), out: &out}, 10*d.retryGap)
 	if err != nil {
 		if yes, gerr := d.gone(ctx, meta, ref, err); !yes {
 			return res, gerr
 		}
-	} else if !out.Deleted {
+	} else if !out.Deleted || out.ID != ref {
 		return res, &sandbox.ProviderError{Op: "delete sandbox", Message: "the answer doesn't confirm it", Kind: sandbox.ErrRetryable}
 	}
 	d.mu.Lock()

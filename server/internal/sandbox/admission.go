@@ -11,9 +11,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// admitBilling checks workspace credit admission before creating or resuming a sandbox.
-func (s *Service) admitBilling(ctx context.Context, workspaceID string) (code string, err error) {
-	if ok, c, msg := s.billing.AdmitSandbox(ctx, workspaceID); !ok {
+// admitBilling checks credit admission of the workspace and the person before creating or resuming a sandbox.
+func (s *Service) admitBilling(ctx context.Context, workspaceID, userID string) (code string, err error) {
+	if ok, c, msg := s.billing.AdmitSandbox(ctx, workspaceID, userID); !ok {
 		if c == "" {
 			c = protocol.CloudErrOutOfCredits
 		}

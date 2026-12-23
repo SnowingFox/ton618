@@ -60,7 +60,7 @@ func newBarrierBilling(target int) *barrierBilling {
 	return &barrierBilling{target: target, release: make(chan struct{})}
 }
 
-func (b *barrierBilling) AdmitSandbox(ctx context.Context, _ string) (bool, string, string) {
+func (b *barrierBilling) AdmitSandbox(ctx context.Context, _, _ string) (bool, string, string) {
 	b.mu.Lock()
 	b.arrived++
 	if b.arrived == b.target {
@@ -388,7 +388,7 @@ func TestConcurrentCreatesRespectPerServiceMaxRunningAndFailover(t *testing.T) {
 				return
 			}
 			var ge *sandbox.GateError
-			if errors.As(err, &ge) && ge.Code == protocol.CloudErrUnavailable {
+			if errors.As(err, &ge) && ge.Code == protocol.CloudErrFull {
 				unavailCount.Add(1)
 				return
 			}

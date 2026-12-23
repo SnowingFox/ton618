@@ -48,15 +48,18 @@ type CloudBilling struct {
 	l *Ledger
 }
 
-var _ sandbox.Billing = (*CloudBilling)(nil)
+var (
+	_ sandbox.Billing         = (*CloudBilling)(nil)
+	_ sandbox.FreeTimeBilling = (*CloudBilling)(nil)
+)
 
 // NewCloudBilling returns the Cloud side of l (nil l: admits everything, bills nothing).
 func NewCloudBilling(l *Ledger) *CloudBilling { return &CloudBilling{l: l} }
 
 // AdmitSandbox checks the workspace may start or resume a sandbox: always on a server that
-// doesn't enforce billing; otherwise it needs included machine minutes, included model credits
-// or balance left (overdraft accounts always pass).
-func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID string) (bool, string, string) {
+// doesn't enforce billing; otherwise it needs free time of this person, included machine minutes, included model
+// credits or balance left (overdraft accounts always pass).
+func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID, userID string) (bool, string, string) {
 	if c == nil || c.l == nil || !c.l.enforce {
 		return true, "", ""
 	}
@@ -65,15 +68,34 @@ func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID string) (bo
 	if err != nil {
 		return false, protocol.CloudErrUnavailable, "Billing is unavailable: " + err.Error()
 	}
-	if !l.mayOverdraw(acct) &&
-		remainingMinutes(acct, plan) <= 0 && remainingModel(acct, plan) <= 0 && acct.BalanceMicros <= 0 {
-		a := l.deny(workspaceID, protocol.CloudErrOutOfCredits,
-			fmt.Sprintf("Out of credits: included machine minutes and credits are used up until %s. Add balance to keep using Cloud",
-				acct.PeriodEnd.Format("Jan 2")),
+	if l.nothingPaid(acct, plan) {
+		again := acct.PeriodEnd
+		if free, err := l.CloudFree(ctx, userID); err != nil {
+			return false, protocol.CloudErrUnavailable, "Billing is unavailable: " + err.Error()
+		} else if free != nil && free.Left > 0 {
+			return true, "", ""
+		} else if free != nil && (plan.IncludedMachineMinutes <= 0 && plan.IncludedModelMicros <= 0 || free.ResetsAt.Before(again)) {
+			again = free.ResetsAt
+		}
+		a := l.deny(workspaceID, protocol.CloudErrOutOfCredits, fmt.Sprintf("Out of credits for Cloud until %s. Add balance to go on now", again.Format("Jan 2")),
 			map[string]any{"kind": "cloud"})
 		return false, a.Code, a.Message
 	}
 	return true, "", ""
+}
+
+// nothingPaid: no plan, credits or balance is left to pay with, and the account can't be overdrawn.
+func (l *Ledger) nothingPaid(a db.BillingAccount, p db.BillingPlan) bool {
+	return !l.mayOverdraw(a) && remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0
+}
+
+// OnFreeTime reports whether only free time can pay for this workspace's sandboxes.
+func (c *CloudBilling) OnFreeTime(ctx context.Context, workspaceID string) (bool, error) {
+	if c == nil || c.l == nil || !c.l.enforce {
+		return false, nil
+	}
+	acct, plan, err := c.l.current(ctx, workspaceID)
+	return err == nil && c.l.nothingPaid(acct, plan), err
 }
 
 // RecordSandboxUsage bills one metered window of a running sandbox. Idempotent on
@@ -123,11 +145,16 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		if err != nil {
 			return err
 		}
+		free, err := tx.DrawCloudFree(ctx, u.OwnerUserID, cloudFreeMonth(now), unitSeconds, l.freeCloud.Load()*60)
+		if err != nil {
+			return err
+		}
+		rest := unitSeconds - free
 		// Consume any already-paid included unit-seconds from an earlier rounded-up minute of this
 		// sandbox before drawing new included minutes or charging overage (TON-306).
 		prepaidLeft := max(int64(0), paidMinutes*60-prevIncluded)
-		fromPrepaid := min(unitSeconds, prepaidLeft)
-		remaining := unitSeconds - fromPrepaid
+		fromPrepaid := min(rest, prepaidLeft)
+		remaining := rest - fromPrepaid
 
 		needMinutes := ceilDiv(remaining, 60)
 		left := remainingMinutes(*a, *p)
@@ -135,7 +162,7 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		a.MachineMinutesUsed += fromIncluded
 		fromNewIncluded := min(remaining, fromIncluded*60)
 		includedCovered := fromPrepaid + fromNewIncluded
-		overUnitSeconds := unitSeconds - includedCovered
+		overUnitSeconds := rest - includedCovered
 
 		// The part of the window's cost not covered by prepaid or newly drawn included minutes.
 		cost := max(0, u.Micros)
@@ -148,6 +175,9 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 			"seconds": u.Seconds, "vcpu": u.VCPU, "memoryMb": u.MemoryMB, "units": units,
 			"unitSeconds": unitSeconds, "includedUnitSeconds": includedCovered, "costMicros": cost,
 			"sandboxId": u.SandboxID,
+		}
+		if free > 0 {
+			quantity["freeUnitSeconds"] = free
 		}
 		if u.RequestID != "" {
 			quantity["requestId"] = u.RequestID
@@ -165,6 +195,7 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 			delete(q, "seconds")
 			delete(q, "unitSeconds")
 			delete(q, "includedUnitSeconds")
+			delete(q, "freeUnitSeconds")
 			delete(q, "costMicros")
 			return q
 		}
@@ -242,6 +273,35 @@ func (l *Ledger) recordSandboxUsage(ctx context.Context, u sandbox.SandboxUsage)
 		l.notify(u.WorkspaceID)
 	}
 	return nil
+}
+
+// CloudFree is what a person has of the free Cloud time this month, in minutes of one unit (1 vCPU / 4 GiB).
+type CloudFree struct {
+	Minutes  int64     `json:"minutes"`
+	Left     int64     `json:"left"`
+	ResetsAt time.Time `json:"resetsAt"`
+}
+
+// SetCloudFree gives every person that many unit minutes a month (0 = none).
+func (l *Ledger) SetCloudFree(unitMinutes int64) { l.freeCloud.Store(unitMinutes) }
+
+func cloudFreeMonth(now time.Time) time.Time {
+	now = now.UTC()
+	return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// CloudFree returns it, or nil when this server gives none or nobody is known. A minute that has begun counts as used.
+func (l *Ledger) CloudFree(ctx context.Context, userID string) (*CloudFree, error) {
+	limit := l.freeCloud.Load()
+	if limit <= 0 || strings.TrimSpace(userID) == "" {
+		return nil, nil
+	}
+	month := cloudFreeMonth(l.now())
+	used, err := l.store.CloudFreeUsed(ctx, userID, month)
+	if err != nil {
+		return nil, err
+	}
+	return &CloudFree{Minutes: limit, Left: max(0, limit-ceilDiv(used, 60)), ResetsAt: month.AddDate(0, 1, 0)}, nil
 }
 
 func ceilDiv(a, b int64) int64 {

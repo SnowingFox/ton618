@@ -26,7 +26,7 @@ type Store interface {
 
 	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
 	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, limits db.CloudLimits, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
-	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, maxWorkspaceRunning, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, limits db.CloudLimits, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	GetTurnHold(ctx context.Context) (db.TurnHold, error)
 	BeginCloudStart(ctx context.Context, id string) error
 	EndCloudStart(ctx context.Context, id string) error
@@ -82,8 +82,8 @@ type Store interface {
 
 // Billing is what the service needs from billing (admission + metering).
 type Billing interface {
-	// AdmitSandbox checks credits before a sandbox starts or resumes.
-	AdmitSandbox(ctx context.Context, workspaceID string) (ok bool, code, message string)
+	// AdmitSandbox checks credits before a sandbox starts or resumes. userID is whose sandbox it is.
+	AdmitSandbox(ctx context.Context, workspaceID, userID string) (ok bool, code, message string)
 	// RecordSandboxUsage bills one metered window (idempotent on key).
 	RecordSandboxUsage(ctx context.Context, u SandboxUsage) error
 }
@@ -91,6 +91,7 @@ type Billing interface {
 // SandboxUsage is one metered window.
 type SandboxUsage struct {
 	WorkspaceID    string
+	OwnerUserID    string // whose free time it draws first
 	SandboxID      string
 	ThreadID       string
 	RequestID      string
@@ -105,8 +106,10 @@ type SandboxUsage struct {
 // NoopBilling admits everything and bills nothing.
 type NoopBilling struct{}
 
-func (NoopBilling) AdmitSandbox(context.Context, string) (bool, string, string) { return true, "", "" }
-func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error      { return nil }
+func (NoopBilling) AdmitSandbox(context.Context, string, string) (bool, string, string) {
+	return true, "", ""
+}
+func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error { return nil }
 
 // NodeTokens mints the scoped token a sandbox's daemon registers with.
 type NodeTokens interface {
@@ -196,6 +199,7 @@ type Service struct {
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
+	ender          TurnEnder
 
 	stop         chan struct{}
 	loopCtx      context.Context

@@ -47,7 +47,7 @@ type billing struct {
 	usages []sandbox.SandboxUsage
 }
 
-func (b *billing) AdmitSandbox(context.Context, string) (bool, string, string) {
+func (b *billing) AdmitSandbox(context.Context, string, string) (bool, string, string) {
 	if b.deny {
 		return false, protocol.CloudErrOutOfCredits, "Out of credits"
 	}
@@ -749,7 +749,7 @@ func (d *dynamicCapsDriver) Check(ctx context.Context, meta sandbox.CallMeta) sa
 
 type NoopBillingForTest struct{}
 
-func (NoopBillingForTest) AdmitSandbox(context.Context, string) (bool, string, string) {
+func (NoopBillingForTest) AdmitSandbox(context.Context, string, string) (bool, string, string) {
 	return true, "", ""
 }
 func (NoopBillingForTest) RecordSandboxUsage(context.Context, sandbox.SandboxUsage) error {

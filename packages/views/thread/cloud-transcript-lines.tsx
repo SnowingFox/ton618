@@ -56,7 +56,7 @@ export function SandboxStatusLine({
 
 const FAILED_REASON: Record<string, string> = {
   sandbox_start_failed: "",
-  out_of_credits: "out of credits",
+  out_of_credits: "", // the message says until when
   limit_reached: "too many sandboxes running",
   kept_limit_reached: "",
   cloud_full: "",

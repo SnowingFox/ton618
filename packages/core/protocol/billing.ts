@@ -52,6 +52,8 @@ export interface BillingAccount {
    * subscription or key never is.
    */
   outOfCredits: boolean;
+  /** The caller's own free Cloud time this month, over all their workspaces, in minutes of 1 vCPU / 4 GiB. */
+  cloudFree?: { minutes: number; left: number; resetsAt: string };
   updatedAt: string;
 }
 

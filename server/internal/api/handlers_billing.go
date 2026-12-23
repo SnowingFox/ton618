@@ -109,10 +109,16 @@ type accountJSON struct {
 	billing.AccountView
 	Checkout string `json:"checkout"`
 	Operator bool   `json:"operator,omitempty"`
+	// CloudFree is the caller's own free Cloud time this month, over all their workspaces.
+	CloudFree *billing.CloudFree `json:"cloudFree,omitempty"`
 }
 
 func (s *Server) accountResponse(r *http.Request, acct billing.AccountView) accountJSON {
-	return accountJSON{AccountView: acct, Checkout: s.checkoutMode(), Operator: s.isBillingOperator(r)}
+	out := accountJSON{AccountView: acct, Checkout: s.checkoutMode(), Operator: s.isBillingOperator(r)}
+	if s.cloudOn(r.Context()) {
+		out.CloudFree, _ = s.ledger.CloudFree(r.Context(), s.callerUserID(r))
+	}
+	return out
 }
 
 // requestActor names the caller for ledger rows and audit entries.

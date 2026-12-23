@@ -2,8 +2,10 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -11,39 +13,56 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// Who may use Cloud (TON-418). TON618_CLOUD_ONLY_USERS names people by their user id, or "*" for everybody. For anybody
-// else Cloud is off: every start, wake and build asks here, and so do the routes that show it.
+// Who may use Cloud (TON-418). TON618_CLOUD_ONLY_USERS names people by their user id, "*" for everybody or "none" for
+// nobody. For anybody else Cloud is off: every start, wake and build asks here, and so do the routes that show it.
 
 // OnlyUsers is that list. The zero value has no list.
 type OnlyUsers struct {
-	set, all bool
-	ids      []string
+	set, all, none bool
+	ids            []string
 }
 
-// ParseOnlyUsers reads the setting: user ids separated by commas or spaces, or "*".
+func (o OnlyUsers) String() string {
+	switch {
+	case o.none:
+		return "nobody"
+	case o.all || !o.set:
+		return "everybody"
+	}
+	return fmt.Sprintf("%d named people", len(o.ids))
+}
+
+// ParseOnlyUsers reads the setting: user ids separated by commas or spaces, "*" or "none". "none" beats everything beside it.
 func ParseOnlyUsers(raw string) OnlyUsers {
 	ids := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' })
-	return OnlyUsers{set: len(ids) > 0, all: slices.Contains(ids, "*"), ids: ids}
+	if slices.ContainsFunc(ids, func(id string) bool { return strings.EqualFold(id, "none") }) {
+		return OnlyUsers{set: true, none: true}
+	}
+	slices.Sort(ids)
+	return OnlyUsers{set: len(ids) > 0, all: slices.Contains(ids, "*"), ids: slices.Compact(ids)}
 }
 
 // Allows reports whether this person may use Cloud. Nobody in particular ("") may not, when there is a list.
 func (o OnlyUsers) Allows(userID string) bool {
 	userID = strings.TrimSpace(userID)
-	return !o.set || o.all || (userID != "" && slices.Contains(o.ids, userID))
+	return !o.none && (!o.set || o.all || (userID != "" && slices.Contains(o.ids, userID)))
 }
 
-// gateFile reads the list again from TON618_CLOUD_ONLY_USERS_FILE while the server runs. A file that can't be read or
-// names nobody changes nothing: the list stays as it was.
+// gateFile reads the list again from TON618_CLOUD_ONLY_USERS_FILE while the server runs. A file that is missing, empty or
+// can't be read changes nothing: the list stays as it was. "none" closes Cloud.
 type gateFile struct {
 	mu   sync.Mutex
 	path string
 	list OnlyUsers
 	next time.Time
+	said string
 }
 
 const gateFileEvery = 5 * time.Second
 
-func (g *gateFile) now() OnlyUsers {
+// onlyUsers is the list as it is now. Every change of it is one line in the log.
+func (s *Service) onlyUsers() OnlyUsers {
+	g := &s.gate
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.path != "" && !time.Now().Before(g.next) {
@@ -53,6 +72,10 @@ func (g *gateFile) now() OnlyUsers {
 				g.list = l
 			}
 		}
+	}
+	if who := g.list.String(); g.list.set && who+strings.Join(g.list.ids, " ") != g.said {
+		g.said = who + strings.Join(g.list.ids, " ")
+		s.logf("cloud: it is open for %s", who)
 	}
 	return g.list
 }
@@ -95,8 +118,33 @@ func (c *Config) loadGate(get func(string) string) (errs []string) {
 	if !c.RatesSet {
 		c.RateVCPUSecondNanos, c.RateGiBSecondNanos = agent37RateVCPUSecondNanos, agent37RateGiBSecondNanos
 	}
+	for key, def := range map[string]struct {
+		to *int
+		n  int
+	}{"TON618_CLOUD_MAX_RUNNING_PERSON": {&c.Person.Running, 1}, "TON618_CLOUD_MAX_KEPT_PERSON": {&c.MaxKeptPerson, 2}, "TON618_CLOUD_MAX_KEPT_SERVICE": {&c.MaxKeptService, 15}} {
+		if get(key) == "" {
+			*def.to = def.n
+		}
+	}
+	if c.Person.FreeMaxRun <= 0 { // also when the value is wrong
+		c.Person.FreeMaxRun = 2 * time.Hour
+	}
+	for key, def := range map[string]struct {
+		to *float64
+		n  float64
+	}{"TON618_CLOUD_BALANCE_LOW": {&c.Person.BalanceLow, 1.5}, "TON618_CLOUD_BALANCE_STOP": {&c.Person.BalanceStop, 0.75}} {
+		*def.to = def.n
+		if raw := get(key); raw != "" {
+			n, err := strconv.ParseFloat(raw, 64)
+			if err != nil || n < 0 {
+				errs = append(errs, key+" is not an amount in USD")
+				continue
+			}
+			*def.to = n
+		}
+	}
 	if !c.OnlyUsers.set {
-		errs = append(errs, `TON618_CLOUD_ONLY_USERS is not set: Cloud on agent37 stays off ("*" is everybody)`)
+		errs = append(errs, `TON618_CLOUD_ONLY_USERS is not set: Cloud on agent37 stays off ("*" is everybody, "none" nobody)`)
 	}
 	if get("TON618_CLOUD_SIZES") != "" {
 		for _, s := range c.Sizes {
@@ -115,15 +163,15 @@ func (c *Config) loadGate(get func(string) string) (errs []string) {
 var ErrNotForYou = errors.New("Cloud is not enabled on this server")
 
 // Allows reports whether this person may use Cloud here.
-func (s *Service) Allows(userID string) bool { return s != nil && s.gate.now().Allows(userID) }
+func (s *Service) Allows(userID string) bool { return s != nil && s.onlyUsers().Allows(userID) }
 
 // AllowsEverybody reports whether nobody is left out.
 func (s *Service) AllowsEverybody() bool {
 	if s == nil {
 		return false
 	}
-	l := s.gate.now()
-	return !l.set || l.all
+	l := s.onlyUsers()
+	return !l.none && (!l.set || l.all)
 }
 
 // refuse is the error for the first of these people who may not use Cloud.

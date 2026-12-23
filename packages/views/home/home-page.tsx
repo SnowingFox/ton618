@@ -96,6 +96,7 @@ import { AddProjectDialog } from "../projects/add-project-dialog";
 import { ComposerProjectPicker } from "../projects/composer-project-picker";
 import { machineSubtitleForProject, projectCwdOnTarget, targetForPickedProject, threadCreateCwd, userCloudReadinessForProject } from "../projects/new-project-model";
 import { TopBar } from "../shell/topbar";
+import { useCloudModel } from "./use-cloud-model";
 
 
 function TargetKindIcon({
@@ -255,6 +256,7 @@ export function HomePage(): React.JSX.Element {
       "main";
 
   const runsOnCloudSelected = isCloudAuto;
+  useCloudModel({ onCloud: isCloudAuto, models, harness, modelKey, routeId, setModel });
   const selectedModelEntry = findModelEntry(models, modelKey, routeId);
   const usesOfficialSelected = isOfficialSelection(
     routeId,
