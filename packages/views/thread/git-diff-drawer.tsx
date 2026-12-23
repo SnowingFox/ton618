@@ -71,6 +71,7 @@ export function GitDiffDrawer({
   const updatePrefs = useUpdatePreferences();
 
   const gitQuery = useTargetGit(targetId, folder.cwd, {
+    threadId: folder.threadId,
     enabled: Boolean(targetId && folder.cwd),
   });
 

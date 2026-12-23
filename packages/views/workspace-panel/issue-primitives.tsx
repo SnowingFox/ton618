@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   CalendarDays,
   Check,
-  ChevronDown,
   ChevronRight,
   Search,
   Tag,
@@ -15,7 +14,7 @@ import type {
   Thread,
 } from "@ton618/core";
 import {
-  Button, Pressable, DropdownMenu,
+  Button, Input, Pressable, DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
@@ -37,69 +36,7 @@ import {
   normalizeIssueStatus,
   priorityBarCount,
 } from "./issue-model";
-import { SECTION_BAR_INTERACTIVE } from "./section-bar";
-
-/* -------------------------------------------------------------------------- */
-/* Section header                                                             */
-/* -------------------------------------------------------------------------- */
-
-export interface SectionHeaderProps {
-  label: React.ReactNode;
-  /** Count after the label; `null` renders a same-size skeleton while loading. */
-  count?: number | null;
-  open: boolean;
-  onToggle: () => void;
-  /** Small icon actions on the right (kept outside the toggle button). */
-  actions?: React.ReactNode;
-  icon?: React.ReactNode;
-  className?: string;
-  "data-section"?: string;
-}
-
-/** Full-width rounded grey bar: label, muted count, chevron; click toggles collapse. */
-export function SectionHeader({
-  label,
-  count,
-  open,
-  onToggle,
-  actions,
-  icon,
-  className,
-  ...rest
-}: SectionHeaderProps): React.JSX.Element {
-  return (
-    <div
-      data-slot="panel-section-header"
-      data-section={rest["data-section"]}
-      className={cn("group/sect flex h-8 shrink-0 items-center gap-1 rounded-lg pr-1 transition-colors", SECTION_BAR_INTERACTIVE, className)}
-    >
-      <Pressable
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg pl-2.5 text-left text-label font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
-      >
-        {icon}
-        <span className="truncate">{label}</span>
-        {count === null ? (
-          <Skeleton className="h-3 w-4 rounded-[3px]" />
-        ) : count !== undefined ? (
-          <span className="min-w-[1.5ch] text-caption text-muted-foreground-2 tabular-nums">
-            {count}
-          </span>
-        ) : null}
-        <ChevronDown
-          aria-hidden="true"
-          className={cn(
-            "size-3.5 shrink-0 text-muted-foreground-2 transition-transform duration-150",
-            !open && "-rotate-90",
-          )}
-        />
-      </Pressable>
-      {actions && <div className="flex shrink-0 items-center gap-0.5">{actions}</div>}
-    </div>
-  );
-}
+export { SectionHeader, CollapsibleGroup, type SectionHeaderProps } from "./panel-section";
 
 /** Small square icon button used in section headers and toolbars. */
 export const PanelIconButton = React.forwardRef<
@@ -119,31 +56,6 @@ export const PanelIconButton = React.forwardRef<
     />
   );
 });
-
-/** Smooth 170ms CSS-grid collapsible wrapper backed by `.ton-collapse-grid` in motion.css. */
-export function CollapsibleGroup({
-  open,
-  children,
-  className,
-  innerClassName,
-}: {
-  open: boolean;
-  children: React.ReactNode;
-  className?: string;
-  innerClassName?: string;
-}): React.JSX.Element {
-  return (
-    <div
-      data-slot="collapsible-group"
-      data-open={open ? "true" : undefined}
-      aria-hidden={!open || undefined}
-      inert={!open || undefined}
-      className={cn("ton-collapse-grid", className)}
-    >
-      <div className={cn("min-h-0 overflow-hidden", innerClassName)}>{children}</div>
-    </div>
-  );
-}
 
 /* -------------------------------------------------------------------------- */
 /* Status icon                                                                */
@@ -661,13 +573,13 @@ export function AssigneePicker({
       <PopoverContent align={align} className="w-[min(17rem,calc(100vw-1.5rem))] gap-0 p-0 flat-overlay">
         <div className="flex items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
           <Search className="size-3.5 shrink-0 text-muted-foreground-3" />
-          <input
+          <Input
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Assign to…"
             aria-label="Search assignees"
-            className="h-9 min-w-0 flex-1 bg-transparent text-caption outline-none placeholder:text-muted-foreground-3"
+            className="h-9 min-w-0 flex-1 border-0 bg-transparent px-0 text-caption outline-none placeholder:text-muted-foreground-3"
           />
         </div>
         <div className="max-h-64 overflow-y-auto p-1">
@@ -754,7 +666,7 @@ export function DuePicker({
           <CalendarDays className="size-3.5 text-muted-foreground-2" />
           Due date
         </span>
-        <input
+        <Input
           type="date"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -869,7 +781,7 @@ export function LabelsEditor({
         ) : (
           <p className="text-micro text-muted-foreground-3">No labels yet.</p>
         )}
-        <input
+        <Input
           autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

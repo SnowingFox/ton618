@@ -72,9 +72,11 @@ export function FileViewerColumn({
   const machine = useWorkspaceMachine(targetId);
   const queryable = canQueryTargetFiles(machine);
   const fileQuery = useTargetFile(targetId, cwd, filePath, {
+    threadId: folder.threadId,
     enabled: Boolean(targetId && cwd && filePath) && queryable,
   });
   const gitQuery = useTargetGit(targetId, cwd, {
+    threadId: folder.threadId,
     enabled: Boolean(targetId && cwd) && queryable,
   });
   const fileError = fileQuery.error;

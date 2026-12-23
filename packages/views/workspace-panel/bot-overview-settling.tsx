@@ -2,7 +2,7 @@ import * as React from "react";
 import { memoryQueryKeys, queryKeys, useCore } from "@ton618/core";
 import { Skeleton, cn } from "@ton618/ui";
 import { IssueOverviewRowSkeleton } from "./issue-row";
-import { SECTION_BAR } from "./section-bar";
+import { OVERVIEW_BAR, OVERVIEW_LAYOUT, SECTION_BAR } from "./section-bar";
 
 /**
  * The captain Overview's sections each load on their own; drawn as they land, an empty one
@@ -73,17 +73,17 @@ export function useOverviewSettling(keys: readonly (readonly unknown[])[]): bool
 /** One placeholder for the whole Overview while its sections settle: section bars + rows. */
 export function BotOverviewSkeleton(): React.JSX.Element {
   return (
-    <div data-slot="bot-overview-skeleton" aria-busy="true" aria-label="Loading overview" className="flex flex-col gap-3 px-3 py-3">
+    <div data-slot="bot-overview-skeleton" aria-busy="true" aria-label="Loading overview" className={OVERVIEW_LAYOUT}>
       {[2, 2, 3].map((rows, section) => (
         <div key={section} className="flex flex-col gap-0.5">
-          <div className={cn("flex h-8 items-center gap-1.5 rounded-lg pl-2.5", SECTION_BAR)}>
+          <div className={cn(OVERVIEW_BAR, SECTION_BAR)}>
             <Skeleton className="h-3 w-20 rounded-[3px]" />
             <Skeleton className="h-3 w-4 rounded-[3px]" />
           </div>
-          <div className="flex flex-col pt-0.5">
+          <div className="flex flex-col">
             {Array.from({ length: rows }, (_, i) => (
-              <div key={i} className="flex items-start gap-2 px-1.5 py-1.5">
-                <Skeleton className="mt-0.5 size-3.5 rounded-full" />
+              <div key={i} className="flex items-start gap-2 px-2 py-1.5">
+                <Skeleton className="mt-0.5 size-4 rounded-full" />
                 <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
                   <Skeleton className="h-3 w-3/5 rounded-[3px]" />
                   <Skeleton className="h-2.5 w-2/5 rounded-[3px]" />
@@ -99,8 +99,8 @@ export function BotOverviewSkeleton(): React.JSX.Element {
 
 export function CrewThreadRowSkeleton() {
   return (
-    <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
-      <Skeleton className="mt-0.5 size-3.5 rounded-[3px]" />
+    <div className="flex items-start gap-2 px-2 py-1.5" aria-hidden="true">
+      <Skeleton className="mt-0.5 size-4 rounded-[3px]" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
         <div className="flex items-center justify-between gap-2">
           <Skeleton className="h-3 w-3/5 rounded-[3px]" />
@@ -124,7 +124,7 @@ export function NeedsYouSectionSkeleton() {
       aria-hidden="true"
       className="flex flex-col gap-0.5"
     >
-      <div className={cn("flex h-8 shrink-0 items-center gap-1.5 rounded-lg pr-1 pl-2.5", SECTION_BAR)}>
+      <div className={cn(OVERVIEW_BAR, SECTION_BAR)}>
         <Skeleton className="h-3 w-16 rounded-[3px]" />
         <Skeleton className="h-3 w-4 rounded-[3px]" />
       </div>

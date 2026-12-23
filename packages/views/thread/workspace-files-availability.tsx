@@ -137,12 +137,13 @@ export function useWorkspaceMachine(
 export function useWorkspaceFilesState(
   targetId: string | undefined,
   folder: ThreadFolder,
-  options: { limit: number; staleTime: number },
+  options: { limit: number; staleTime: number; query?: string },
 ) {
   const cwd = folder.cwd;
   const machine = useWorkspaceMachine(targetId);
   const queryable = canQueryTargetFiles(machine);
-  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
+  const filesQuery = useTargetFiles(targetId, cwd, options.query, {
+    threadId: folder.threadId,
     limit: options.limit,
     staleTime: options.staleTime,
     enabled: Boolean(targetId && cwd) && queryable,
@@ -151,6 +152,7 @@ export function useWorkspaceFilesState(
   // missing cwd never fails the listing itself (local targets list nothing, and the server
   // may fall back to the target's default folder), but git reports it reliably.
   const gitQuery = useTargetGit(targetId, cwd, {
+    threadId: folder.threadId,
     enabled: Boolean(targetId && cwd) && queryable,
   });
   const gitMissing = Boolean(gitQuery.error && isMissingPathError(gitQuery.error));

@@ -205,6 +205,7 @@ export function useThreadDerived({
   // A sleeping cloud machine has no node to answer git until a turn wakes it.
   const targetReachable = !target?.machineId || target.status === "online";
   const gitQuery = useTargetGit(thread?.targetId, effectiveCwd, {
+    threadId: thread?.id,
     enabled: Boolean(thread?.targetId && effectiveCwd) && targetReachable,
   });
 

@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { TurnAttachment } from "@ton618/core";
-import { Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
+import { Pressable, Dialog, DialogContent, DialogTitle, cn } from "@ton618/ui";
 import {
   formatFileSize,
   formatMiddleEllipsisFilename,
@@ -226,10 +226,7 @@ export interface ComposerAttachmentStripProps {
 
 /**
  * Pending attachments in a composer (shared by main ComposerCard and SideChatTab):
- * - Flat monochrome Capy-style file cards with left soft-tinted square tile (thin SVG circular
- *   progress ring while uploading, crisp file icon when ready), two tight middle lines
- *   (middle-truncated filename + `Uploading NN%` / size / concise error + Retry), and a quiet
- *   inline `×` remove button.
+ * - File cards with a type icon, name, size or upload progress, retry and remove actions.
  * - Matching restrained image tiles with instant `blob:` preview, subtle centered circular ring
  *   while uploading (no opaque dark scrim or pill bars), and an inset corner `×` button.
  * Memoized so typing never re-renders cards or thumbnails.
@@ -244,8 +241,8 @@ export const ComposerAttachmentStrip = React.memo(function ComposerAttachmentStr
 }: ComposerAttachmentStripProps): React.JSX.Element | null {
   const visibleItems = items.filter(
     (item) =>
-      item.kind !== "skill" &&
-      // @mentions live inline in the text (blue tokens), not as attachment cards.
+      item.kind !== "skill" && item.kind !== "clipboard" &&
+      // @mentions live inline in the text, not as attachment cards.
       !isMentionAttachmentKind(item.kind),
   );
   if (visibleItems.length === 0) return null;
@@ -404,17 +401,9 @@ function ImageAttachmentTile({
   );
 }
 
-function FileAttachmentCard({
-  item,
-  slotPrefix,
-  onRemove,
-  onRetry,
-}: {
-  item: ComposerAttachmentItem;
-  slotPrefix: string;
-  onRemove?: (id: string) => void;
-  onRetry?: (id: string) => void;
-}): React.JSX.Element {
+function FileAttachmentCard({ item, slotPrefix, onRemove, onRetry }: Pick<
+  ComposerAttachmentStripProps, "onRemove" | "onRetry"
+> & { item: ComposerAttachmentItem; slotPrefix: string }): React.JSX.Element {
   const isProcessing = item.status === "processing";
   const isError = item.status === "error";
   const canRetry = canRetryAttachmentItem(item, onRetry);
@@ -481,7 +470,7 @@ function FileAttachmentCard({
                 {formatConciseAttachmentError(item.error)}
               </span>
               {canRetry && (
-                <button
+                <Pressable
                   type="button"
                   onClick={() => onRetry?.(item.id)}
                   aria-label={`Retry ${item.name}`}
@@ -489,7 +478,7 @@ function FileAttachmentCard({
                   className="shrink-0 cursor-pointer font-medium text-foreground/85 underline decoration-border-3 underline-offset-2 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
                 >
                   Retry
-                </button>
+                </Pressable>
               )}
             </>
           ) : (
@@ -500,7 +489,7 @@ function FileAttachmentCard({
 
       {/* Right quiet inline remove button */}
       {onRemove && (
-        <button
+        <Pressable
           type="button"
           onClick={() => onRemove(item.id)}
           aria-label={`Remove ${item.name}`}
@@ -508,7 +497,7 @@ function FileAttachmentCard({
           className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
         >
           <X className="size-3.5" strokeWidth={1.75} />
-        </button>
+        </Pressable>
       )}
     </div>
   );

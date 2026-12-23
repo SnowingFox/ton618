@@ -40,9 +40,9 @@ function renderPanel(threadId: string, isBot: boolean, thread?: Thread): string 
         >
           <TooltipProvider>
             <WorkspacePanel
+              isBot={isBot}
               threadId={threadId}
               thread={thread}
-              isBot={isBot}
               open
               onClose={() => undefined}
             />
@@ -55,14 +55,10 @@ function renderPanel(threadId: string, isBot: boolean, thread?: Thread): string 
 
 function renderTabBar({
   threadId = "th-bar",
-  isBot = true,
-  isWorkstream = false,
   visibleTabs,
   activeTab = "overview",
 }: {
   threadId?: string;
-  isBot?: boolean;
-  isWorkstream?: boolean;
   visibleTabs: readonly WorkspacePanelTabId[];
   activeTab?: WorkspacePanelTabId;
 }): string {
@@ -77,29 +73,19 @@ function renderTabBar({
           <TooltipProvider>
             <WorkspacePanelTabBar
               threadId={threadId}
-              isBot={isBot}
-              isWorkstream={isWorkstream}
               isFullscreen={false}
               presentation="docked"
               visibleTabs={visibleTabs}
               activeTab={activeTab}
-              activeDesktopId={null}
               desktopExpanded={false}
               onToggleDesktopExpanded={() => undefined}
               openIssueCount={0}
               integrationAttention={0}
-              subagentCount={0}
-              openPRCount={0}
-              changedCount={0}
-              hasCheckout={false}
-              browserAvailable={false}
-              shellAvailable={false}
-              desktopAvailable={false}
               shellTooltips={{}}
               onSelectTab={() => undefined}
               onCloseTab={() => undefined}
               onIssueTabResolved={() => undefined}
-              onOpenMenuPage={() => undefined}
+              onNewTab={() => undefined}
               onClose={() => undefined}
             />
           </TooltipProvider>
@@ -142,7 +128,11 @@ describe("WorkspacePanel tab strip accessibility", () => {
   });
 
   test("captain strip order: Overview pinned, every other tab closable with × (TON-320)", () => {
-    const strip = tablist(renderPanel("th-order-bot", true));
+    expect(tablist(renderPanel("th-order-bot", true)).match(/data-tab="[^"]+"/g)).toEqual(['data-tab="overview"']);
+    for (const tab of ["flows", "outcomes", "issues", "drive", "memory", "integrations"] as const) {
+      getWorkspacePanelStore().openTab("th-order-bot", tab, { isBot: true });
+    }
+    const strip = tablist(renderTabBar({ visibleTabs: getWorkspacePanelStore().byThread["th-order-bot"]!.openTabs }));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
     // Only Overview omits the close button; every other tab renders one.
@@ -170,12 +160,11 @@ describe("WorkspacePanel tab strip accessibility", () => {
   });
 
   test("workstream strip shows Overview (pinned) + Flows/Issues/Drive/Memory (all closable) and remembers closures", () => {
-    const wsThread = {
-      id: "ws-1",
-      isCaptain: true,
-      captainKind: "workstream",
-    } as Thread;
-    const strip = tablist(renderPanel("ws-1", true, wsThread));
+
+    for (const tab of ["flows", "issues", "drive", "memory"] as const) {
+      getWorkspacePanelStore().openTab("ws-1", tab, { isBot: true, isWorkstream: true });
+    }
+    const strip = tablist(renderTabBar({ visibleTabs: getWorkspacePanelStore().byThread["ws-1"]!.openTabs }));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(order).toEqual(["overview", "flows", "issues", "drive", "memory"]);
     expect(tabChunk(strip, "overview")).not.toContain("Close ");
@@ -201,8 +190,6 @@ describe("WorkspacePanel tab strip accessibility", () => {
     const afterClose = tablist(
       renderTabBar({
         threadId: "ws-1",
-        isBot: true,
-        isWorkstream: true,
         visibleTabs: visiblePanelTabs(afterCloseState.openTabs, true, true),
         activeTab: afterCloseState.activeTab,
       }),
@@ -223,8 +210,6 @@ describe("WorkspacePanel tab strip accessibility", () => {
     const afterReopen = tablist(
       renderTabBar({
         threadId: "ws-1",
-        isBot: true,
-        isWorkstream: true,
         visibleTabs: visiblePanelTabs(afterReopenState.openTabs, true, true),
         activeTab: afterReopenState.activeTab,
       }),
@@ -274,7 +259,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
   });
 
   test("role=tab and aria-selected sit on the focusable select button, not the wrapper", () => {
-    const strip = tablist(renderPanel("th-a11y-bot", true));
+    const strip = tablist(renderTabBar({ visibleTabs: ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"] }));
 
     const [overviewWrapper, overviewSelect] = tabTags(strip, "overview");
     expect(overviewWrapper).toContain('role="presentation"');
@@ -335,7 +320,6 @@ describe("WorkspacePanel tab strip accessibility", () => {
     const afterClose = tablist(
       renderTabBar({
         threadId: "th-proj",
-        isBot: false,
         visibleTabs: visiblePanelTabs(closedState.openTabs, false),
         activeTab: closedState.activeTab,
       }),

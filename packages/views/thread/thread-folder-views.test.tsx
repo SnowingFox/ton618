@@ -134,7 +134,7 @@ function PageViews({ thread, onDerived }: { thread: Thread; onDerived?: (d: Deri
       </div>
       <div data-view="composer">
         <ComposerCard
-          threadId={thread.id} draftKey={thread.id} target={d.target} cwd={d.composerCwd} harness="claude-code"
+          threadId={thread.id} draftKey={thread.id} fileTargetId={thread.targetId} target={d.target} cwd={d.composerCwd} harness="claude-code"
           onHarnessChange={() => undefined} modelKey="m" routeId="r" onSelectModel={() => undefined}
           effort="high" onEffortChange={() => undefined} fastMode={false} onFastModeChange={() => undefined}
           planMode={false} onPlanModeChange={() => undefined} onSubmit={() => undefined}
@@ -293,6 +293,19 @@ describe("threads whose folder isn't the project's to decide", () => {
       expect([d.effectiveCwd, d.filesCwd, d.composerCwd]).toEqual([D, D, D]);
       expect(askedAboutThread()).toBe(0);
       expect(foldersAsked()).toEqual([D]);
+    }
+  });
+
+  test("a hidden cloud target uses the owning thread for both listing and preview", async () => {
+    targets = [];
+    const thread = { ...THREAD, targetId: "cloud:ws", cwd: "/workspace", worktreePath: P, runOn: "cloud" } as Thread;
+    await stored(thread);
+    const files = requests.filter((url) => /\/targets\/[^/]+\/files?$/.test(url.pathname));
+    expect(files.some((url) => url.pathname.endsWith("/files"))).toBe(true);
+    expect(files.some((url) => url.pathname.endsWith("/file"))).toBe(true);
+    for (const url of files) {
+      expect(url.searchParams.get("threadId")).toBe(thread.id);
+      expect(url.searchParams.get("cwd")).toBe(P);
     }
   });
 

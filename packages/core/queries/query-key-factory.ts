@@ -28,13 +28,13 @@ export const queryKeys = {
   },
   targets: {
     all: ["targets"] as const,
-    files: (id: string, cwd: string, query?: string, limit?: number) =>
-      ["targets", id, "files", cwd, query ?? "", limit ?? 0] as const,
-    file: (id: string, cwd: string, filePath: string) =>
-      ["targets", id, "file", cwd, filePath] as const,
+    files: (id: string, cwd: string, query?: string, limit?: number, threadId?: string) =>
+      ["targets", id, "files", cwd, query ?? "", limit ?? 0, threadId ?? ""] as const,
+    file: (id: string, cwd: string, filePath: string, threadId?: string) =>
+      ["targets", id, "file", cwd, filePath, threadId ?? ""] as const,
     skills: (id: string, cwd?: string, harness?: string) =>
       ["targets", id, "skills", cwd ?? "", harness ?? ""] as const,
-    git: (id: string, cwd: string) => ["targets", id, "git", cwd] as const,
+    git: (id: string, cwd: string, threadId?: string) => ["targets", id, "git", cwd, ...(threadId ? [threadId] : [])] as const,
     dirs: (id: string, query?: string, limit?: number) =>
       ["targets", id, "dirs", query ?? "", limit ?? 0] as const,
     branches: (id: string, cwd: string) =>

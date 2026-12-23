@@ -29,6 +29,8 @@ import (
 
 type cloudTokens struct{}
 
+func (cloudTokens) LiveNodeTokens(context.Context, string) (int, error) { return 0, nil }
+
 func (cloudTokens) IssueSandboxNodeToken(context.Context, string, string, string, int64, time.Duration) (string, error) {
 	return "ton_nt_test", nil
 }

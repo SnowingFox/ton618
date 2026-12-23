@@ -17,12 +17,12 @@ function AnswerAdsSection(): React.JSX.Element {
     <SettingsSection title="Ads">
       <SettingsCard>
         <SettingsRow
-          title="Ads under answers"
+          title="Ads above the message box"
           description="Off hides every ad on this site, sample ads too, on all your devices."
           control={
             saved !== undefined ? (
               <Switch
-                aria-label="Ads under answers"
+                aria-label="Ads above the message box"
                 checked={save.isPending ? (save.variables.answerAds ?? saved) : saved}
                 readOnly={save.isPending}
                 onCheckedChange={(next) => {

@@ -10,7 +10,6 @@ import {
   queryKeys,
 } from "@ton618/core";
 import { cn } from "@ton618/ui";
-import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
 import { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
 import { FundingSheet } from "../billing/funding-sheet";
 import { openEditCaptainDialog } from "../captains/captain-dialog-store";
@@ -364,19 +363,12 @@ function ThreadPageContent({
                           setupView={d.setupView}
                           setupThread={d.thread}
                           afterLastTurn={
-                            answerAd || d.onCloud || d.idleSandbox ? (
-                              <>
-                                {answerAd && (answerAd === "sample" ? <AnswerAdSample /> : <AnswerAdCard ad={answerAd} />)}
-                                {(d.onCloud || d.idleSandbox) && (
-                                  <SandboxIdleLine
-                                    sandbox={d.idleSandbox}
-                                    startFailed={failedToStart(d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""])}
-                                    retentionSeconds={
-                                      d.cloudConfig?.limits.pausedRetentionSeconds
-                                    }
-                                  />
-                                )}
-                              </>
+                            d.onCloud || d.idleSandbox ? (
+                              <SandboxIdleLine
+                                sandbox={d.idleSandbox}
+                                startFailed={failedToStart(d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""])}
+                                retentionSeconds={d.cloudConfig?.limits.pausedRetentionSeconds}
+                              />
                             ) : undefined
                           }
                         />
@@ -445,6 +437,7 @@ function ThreadPageContent({
                       onEditQueued={steer.handleEditQueued}
                       onSendNowQueued={(item) => void steer.handleSendNowQueued(item)}
                       onRemoveQueued={steer.handleRemoveQueued}
+                      answerAd={conversation.endsWith("skeleton") ? null : answerAd}
                       composerPlaceholder={
                         docks.questionRouting.answerAsOther
                           ? docks.questionRouting.placeholder
