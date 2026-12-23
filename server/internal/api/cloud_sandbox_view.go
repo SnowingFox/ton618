@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -69,7 +70,7 @@ func matchTells(f db.CloudSandboxFilter, row db.CloudSandboxRow, seesProject, se
 	if !seesProject && f.ThreadID+f.ProjectID+f.Query != "" {
 		return true
 	}
-	return !seesThread && (f.ThreadID != "" || (f.Query != "" && f.Query != row.ID && f.Query != row.RequestID))
+	return !seesThread && (f.ThreadID != "" || (f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))))
 }
 
 // managersByThread splits the people who manage sb by whether they can open its thread. Nobody can when it can't be read.
@@ -165,10 +166,15 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "could not list sandboxes")
 		return
 	}
+	all, err := s.operatorSees(r, slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers)...)
+	if err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
 	view := func(rows []db.CloudSandboxRow) []protocol.CloudSandbox {
 		out := make([]protocol.CloudSandbox, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, s.sandboxView(auth.FromContext(r.Context()), row, true, true))
+			out = append(out, s.operatorView(auth.FromContext(r.Context()), row, all(row)))
 		}
 		return out
 	}
@@ -192,11 +198,16 @@ func (s *Server) handleAdminCloudEnd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such sandbox without a thread")
 		return
 	}
+	all, err := s.operatorSees(r, row)
+	if err != nil {
+		handleDBError(w, err, "could not read the sandbox")
+		return
+	}
 	out, err := s.cloud.Kill(r.Context(), id, sandbox.Seen{Disk: seenDisk(id, seen), NoSave: true},
 		sandbox.Actor{Kind: protocol.CloudActorUser, ID: s.callerUserID(r)}, protocol.CloudEndAdmin)
 	if err != nil {
-		writeCloudActionError(w, err, s.maySeeOnly(auth.FromContext(r.Context()), row.ProjectOnlyUserID))
+		writeCloudActionError(w, err, all(row))
 		return
 	}
-	writeJSON(w, http.StatusOK, s.sandboxView(auth.FromContext(r.Context()), out, true, true))
+	writeJSON(w, http.StatusOK, s.operatorView(auth.FromContext(r.Context()), out, all(row)))
 }

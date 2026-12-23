@@ -145,3 +145,65 @@ func TestSandboxNamesItsThreadToWhoCanOpenIt(t *testing.T) {
 		t.Errorf("its person, after the thread was deleted: %.300s", raw)
 	}
 }
+
+// The operator runs the service: ids, sizes, states and its answers. The thread only when they can open it.
+func TestOperatorReadsNoThreadNames(t *testing.T) {
+	f := newSharingFixture(t)
+	shared, private, sharedBox, privateBox := usedSandboxes(t, f)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(f.ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for box, th := range map[string]protocol.Thread{sharedBox: shared, privateBox: private} {
+		exec(`UPDATE cloud_sandboxes SET error = $2, state_reason = 'not_pushed', save_failed_at = NOW(), save_failures = 1, use_count = 1, pause_error = 'the provider said no' WHERE id = $1`, box, "Not pushed: work-of-"+th.Code)
+		for typ, data := range map[string]map[string]any{protocol.CloudEventWIPFailed: {"branch": "work-of-" + th.Code}, protocol.CloudEventPauseRefused: {"error": "the provider said no"}} {
+			if err := f.store.AppendCloudSandboxEvent(f.ctx, db.CloudEventRow{SandboxID: box, Type: typ, TurnID: "turn-of-" + th.ID, Data: data}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, who := range []struct {
+		name, id, token string
+		shared, private bool // can open the thread
+	}{
+		{"of another workspace", f.outsider.ID, f.outsideTok, false, false},
+		{"admin of this one", f.admin.ID, f.adminTok, true, false},
+		{"creator of the threads", f.creator.ID, f.creatorTok, true, true},
+	} {
+		f.srv.cfg.OfficialGateway.OwnerUserID = who.id
+		get := func(path string) string {
+			t.Helper()
+			rec := f.do(who.token, "", http.MethodGet, "/api/admin/cloud/"+path, nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s, %s: %d %.200s", who.name, path, rec.Code, rec.Body)
+			}
+			return rec.Body.String()
+		}
+		for _, path := range []string{"sandboxes?workspaceId=" + f.teamWS.ID, "kept"} {
+			raw := get(path)
+			if !strings.Contains(raw, sharedBox) || !strings.Contains(raw, privateBox) || !strings.Contains(raw, "the provider said no") {
+				t.Errorf("operator %s, %s: a sandbox or its problem is missing", who.name, path)
+			}
+			if namesThread(raw, shared) != who.shared || namesThread(raw, private) != who.private {
+				t.Errorf("operator %s, %s: names the shared thread %v, the private one %v", who.name, path, namesThread(raw, shared), namesThread(raw, private))
+			}
+		}
+		raw := get("sandboxes/" + privateBox)
+		if namesThread(raw, private) != who.private || !strings.Contains(raw, `"providerRef"`) || strings.Count(raw, "the provider said no") != 2 || !strings.Contains(raw, protocol.CloudEventWIPFailed) {
+			t.Errorf("operator %s, details: names the thread %v: %.600s", who.name, namesThread(raw, private), raw)
+		}
+		for q, finds := range map[string]bool{"threadId=" + private.ID: who.private, "q=" + strings.ToLower(private.Code) + "&workspaceId=" + f.teamWS.ID: who.private, "q=" + private.ID: who.private, "q=" + privateBox: true, "q=" + f.teamWS.ID: true} {
+			if raw := get("sandboxes?" + q); strings.Contains(raw, privateBox) != finds || (!finds && strings.Contains(raw, `"next"`)) {
+				t.Errorf("operator %s searches %s: finds it %v", who.name, q, !finds)
+			}
+		}
+	}
+	f.srv.cfg.OfficialGateway.OwnerUserID = f.outsider.ID
+	exec(`UPDATE cloud_sandboxes SET spare = TRUE WHERE id = $1`, privateBox)
+	rec := f.do(f.outsideTok, "", http.MethodPost, "/api/admin/cloud/sandboxes/"+privateBox+"/end", map[string]any{"use": 1, "failure": 1})
+	if rec.Code != http.StatusOK || namesThread(rec.Body.String(), private) {
+		t.Errorf("an operator ends a disk without a thread: %d, names the thread %v", rec.Code, namesThread(rec.Body.String(), private))
+	}
+}

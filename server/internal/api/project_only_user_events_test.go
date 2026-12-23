@@ -298,7 +298,7 @@ func TestOnlyUserProjectAndTheCloud(t *testing.T) {
 	}
 	if kept, err := svc.KeptOverview(f.ctx); err != nil || len(kept.CantSave) != 1 {
 		t.Fatalf("the operator's list = %+v, %v", kept, err)
-	} else if v := f.srv.sandboxView(auth.Principal{Kind: auth.PrincipalUser, UserID: f.eve}, kept.CantSave[0], true, true); v.Error != "" || v.ThreadID != "" || v.UseCount != 1 {
+	} else if v := f.srv.operatorView(auth.Principal{Kind: auth.PrincipalUser, UserID: f.eve}, kept.CantSave[0], true); v.Error != "" || v.ThreadID != "" || v.UseCount != 1 {
 		t.Errorf("an operator reads %+v", v)
 	}
 	for _, by := range []string{"threadId=" + onCloud.ID, "projectId=" + p.ID, "q=" + onCloud.Code} {

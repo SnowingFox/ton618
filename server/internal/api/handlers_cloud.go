@@ -748,51 +748,6 @@ func (s *Server) handleAdminCloudTestService(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleAdminCloudSandboxes(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCloudOperator(w, r) {
-		return
-	}
-	f, ok := cloudFilterFrom(w, r)
-	if !ok {
-		return
-	}
-	f.WorkspaceID = strings.TrimSpace(r.URL.Query().Get("workspaceId")) // "" = every workspace
-	rows, next, err := s.db.ListCloudSandboxes(r.Context(), f)
-	if err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
-	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
-	for _, row := range rows {
-		out.Sandboxes = append(out.Sandboxes, s.sandboxView(auth.FromContext(r.Context()), row, true, true))
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCloudOperator(w, r) {
-		return
-	}
-	row, err := s.db.GetCloudSandbox(r.Context(), strings.TrimSpace(chi.URLParam(r, "id")))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
-		return
-	}
-	out := protocol.CloudSandboxDetail{Sandbox: s.sandboxView(auth.FromContext(r.Context()), row, true, true), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
-		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
-	if !s.maySeeOnly(auth.FromContext(r.Context()), row.ProjectOnlyUserID) {
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
-	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
-		for _, e := range events {
-			out.Events = append(out.Events, sandbox.EventView(e))
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // --- realtime ---
 
 // BroadcastCloudSandbox sends cloud_sandbox.updated: the full view to the sandbox's owner and the workspace's owners and
