@@ -356,9 +356,6 @@ func (c *Coordinator) EditTurn(
 		}
 	}
 
-	// Retry replaces the turn that was cut, so the note about it can't be found out later.
-	note := c.noteAfterCut(ctx, threadID, anyTurn, newMessage)
-
 	// 3. Delete turns, blocks, events, and usage from TurnIndex onward.
 	fromIdx := targetTurn.TurnIndex
 	if fromIdx <= 0 {
@@ -394,7 +391,7 @@ func (c *Coordinator) EditTurn(
 			input.ReplyTo = cloneTurnReplyRef(targetTurn.ReplyTo)
 		}
 	}
-	input.Message, input.PromptPrefix = newMessage, note+input.PromptPrefix
+	input.Message = newMessage
 	res, err := c.StartOrHold(ctx, threadID, input)
 	if err != nil || res.Turn == nil {
 		return protocol.TurnRecord{}, err // stored: turns are held

@@ -107,7 +107,7 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, mapNotFound(err)
 	}
 	var n int
-	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_queued_messages WHERE thread_id = $1`, q.ThreadID).Scan(&n); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_queued_messages WHERE thread_id = $1 AND after_cut = ''`, q.ThreadID).Scan(&n); err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("count queued messages: %w", err)
 	}
 	limit := MaxQueuedMessagesPerThread

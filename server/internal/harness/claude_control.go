@@ -130,7 +130,7 @@ func runClaudeControlOnce(
 		env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
 	}
 
-	proc, err := req.startAgent(runCtx, execTarget, target.ExecRequest{
+	proc, err := execTarget.ExecStream(runCtx, target.ExecRequest{
 		Command: "claude",
 		Args:    args,
 		Cwd:     req.Cwd,

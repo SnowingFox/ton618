@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -26,11 +25,11 @@ func (d *DB) EndCutTurn(ctx context.Context, turnID string, status protocol.Turn
 	})
 }
 
-// markCut notes whether the agents of cut turns have stopped. If not, what people and other agents sent and
-// what waits in their threads is tied to the cut turn (the last one, should a thread have several), also what
-// was tied to an earlier one: a click on the earlier hold then sends nothing. Crew updates, timers and
-// automations go on, and so does everything in a captain's or workstream's thread: it coordinates and must
-// not stand still. The agent of the next turn is told about the cut run.
+// markCut notes whether the agents of cut turns have stopped. If not, the next agent in their threads is told,
+// and what people and other agents sent and what waits there is tied to the cut turn (the last one, should a
+// thread have several), also what was tied to an earlier one: a click on the earlier hold then sends nothing.
+// What the server itself sends (crew updates, timers, automations) goes on, and so does everything in a
+// captain's or workstream's thread: it coordinates and must not stand still.
 func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool) error {
 	// The lock of EnqueueThreadMessage: a message stored right now is either seen here or comes after the cut.
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id IN (SELECT thread_id FROM turns WHERE id = ANY($1)) ORDER BY id FOR NO KEY UPDATE`, turnIDs); err != nil {
@@ -38,10 +37,11 @@ func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool
 	}
 	if _, err := tx.Exec(ctx, `
 		WITH cut AS (UPDATE turns SET agent_stopped = $2 WHERE id = ANY($1) RETURNING id, thread_id, turn_index),
-		last AS (SELECT DISTINCT ON (thread_id) id, thread_id FROM cut ORDER BY thread_id, turn_index DESC, id)
+		last AS (SELECT DISTINCT ON (thread_id) id, thread_id FROM cut WHERE NOT $2 ORDER BY thread_id, turn_index DESC, id),
+		warned AS (UPDATE threads t SET warn_after_cut = TRUE FROM last WHERE t.id = last.thread_id)
 		UPDATE thread_queued_messages q SET after_cut = last.id, held = FALSE FROM last JOIN threads t ON t.id = last.thread_id
-		WHERE NOT $2 AND q.thread_id = t.id AND q.start_error = '' AND NOT t.is_captain
-			AND COALESCE(q.source->>'kind', '') IN ('', 'connector', 'thread')`, turnIDs, agentStopped); err != nil {
+		WHERE q.thread_id = t.id AND q.start_error = '' AND NOT t.is_captain
+			AND COALESCE(q.source->>'kind', '') NOT IN ('crew_update', 'timer', 'automation', 'outcome', 'flow')`, turnIDs, agentStopped); err != nil {
 		return fmt.Errorf("mark cut turns: %w", err)
 	}
 	return nil
@@ -57,13 +57,14 @@ func (d *DB) SendAfterCut(ctx context.Context, threadID, cutTurnID string) (bool
 	return tag.RowsAffected() > 0, nil
 }
 
-// AgentMayStillRun reports whether the thread's last turn before turnIndex was cut and nobody knows that its
-// agent has ended.
-func (d *DB) AgentMayStillRun(ctx context.Context, threadID string, turnIndex int) (bool, error) {
-	var may bool
-	err := d.pool.QueryRow(ctx, `SELECT agent_stopped IS FALSE FROM turns WHERE thread_id = $1 AND turn_index < $2 ORDER BY turn_index DESC, created_at DESC LIMIT 1`, threadID, turnIndex).Scan(&may)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	return may, err
+// WarnAfterCut reports whether the thread's next agent has to be told that the last run was cut.
+func (d *DB) WarnAfterCut(ctx context.Context, threadID string) (warn bool, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT warn_after_cut FROM threads WHERE id = $1`, threadID).Scan(&warn)
+	return warn, err
+}
+
+// WarnedAfterCut: an agent that was told runs.
+func (d *DB) WarnedAfterCut(ctx context.Context, threadID string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE threads SET warn_after_cut = FALSE WHERE id = $1 AND warn_after_cut`, threadID)
+	return err
 }

@@ -201,7 +201,7 @@ func (c *Coordinator) finishTurn(
 	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.AllExited(agentExitWait)})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait)})
 	}
 
 	switch {

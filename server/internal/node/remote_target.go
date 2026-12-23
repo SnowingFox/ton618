@@ -171,7 +171,7 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 	cancelFn := func() error { st.cancel(); return nil }
 	proc := target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn)
 	if r.cfg.Kind == protocol.TargetKindLocal || r.cfg.Kind == "" { // else it is the end of a docker client
-		proc.Exited = func() bool { return exitedItself(st.wait()) }
+		proc.Exited = func() bool { <-st.done; return st.exit }
 	}
 	return proc, nil
 }

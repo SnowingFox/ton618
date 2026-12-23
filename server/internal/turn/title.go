@@ -35,7 +35,6 @@ func (c *Coordinator) autoTitleAsync(
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	turnReq.Agents = nil // it only names the thread and has no tools: not this turn's agent
 
 	// Re-check before doing any LLM work in case the user already renamed the thread.
 	latest, err := c.store.GetThread(ctx, thread.ID)

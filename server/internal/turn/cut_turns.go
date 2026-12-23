@@ -3,7 +3,6 @@ package turn
 import (
 	"context"
 	"log"
-	"math"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -23,26 +22,34 @@ const afterCutNote = `[The last run in this thread was cut when the ton618 serve
 type cutTurnStore interface {
 	EndCutTurn(ctx context.Context, turnID string, status protocol.TurnStatus, code, message string, durationMS *int64, agentStopped bool) error
 	SendAfterCut(ctx context.Context, threadID, cutTurnID string) (bool, error)
-	AgentMayStillRun(ctx context.Context, threadID string, turnIndex int) (bool, error)
+	WarnAfterCut(ctx context.Context, threadID string) (bool, error)
+	WarnedAfterCut(ctx context.Context, threadID string) error
 }
 
-// noteAfterCut returns afterCutNote when the last turn before turnIndex was cut and its agent may still run.
-func (c *Coordinator) noteAfterCut(ctx context.Context, threadID string, turnIndex int, message string) string {
+// noteAfterCut returns afterCutNote when the last run was cut and its agent may still work. A slash command has
+// no place for it: the note stays for the next message.
+func (c *Coordinator) noteAfterCut(ctx context.Context, threadID, message string) string {
 	cs, ok := c.store.(cutTurnStore)
 	if !ok || harness.IsSlashCommand(message) {
 		return ""
 	}
-	may, err := cs.AgentMayStillRun(ctx, threadID, turnIndex)
+	warn, err := cs.WarnAfterCut(ctx, threadID)
 	if err != nil {
 		log.Printf("thread %s: was its last run cut? %v", threadID, err)
-	}
-	if err == nil && !may {
+	} else if !warn {
 		return ""
 	}
 	return afterCutNote
 }
 
-const anyTurn = math.MaxInt32
+// agentWasTold takes the note away once an agent runs with it.
+func (c *Coordinator) agentWasTold(ctx context.Context, threadID, note string) {
+	if cs, ok := c.store.(cutTurnStore); ok && note != "" {
+		if err := cs.WarnedAfterCut(ctx, threadID); err != nil {
+			log.Printf("thread %s: the next agent is told about the cut run again: %v", threadID, err)
+		}
+	}
+}
 
 // SendAfterCut starts the messages that wait behind a cut turn: a person has looked at what it did. False:
 // nothing waits behind that turn (any more).

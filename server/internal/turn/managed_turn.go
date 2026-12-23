@@ -30,8 +30,8 @@ type managedTurn struct {
 	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
 	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
 	shutdown atomic.Bool
-	// agents are the processes that run this turn's agent. When the server ends the turn, it writes down
-	// whether they have all exited.
+	// agents are the processes of this turn's agent. When the server ends the turn, it writes down whether
+	// the agent has ended.
 	agents harness.AgentProcesses
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
@@ -374,7 +374,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	cut := false
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers, cut: cut, agentStopped: cut && l.m.agents.AllExited(agentExitWait)})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers, cut: cut, agentStopped: cut && l.m.agents.Ended(agentExitWait)})
 	}
 	if code == "" {
 		cCode, cMsg, reason, tell := "", "", "cancelled", crewStatusCancelled

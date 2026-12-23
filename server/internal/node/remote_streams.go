@@ -57,13 +57,16 @@ type remoteStream struct {
 	once sync.Once
 	done chan struct{}
 	err  error // set before done closes
+	exit bool  // the device saw the process exit by itself; set before done closes
 
 	mu        sync.Mutex
 	cancelled bool
 	holdTimer *time.Timer
 }
 
-func (s *remoteStream) finish(err error) {
+func (s *remoteStream) finish(err error) { s.end(false, err) }
+
+func (s *remoteStream) end(exit bool, err error) {
 	s.once.Do(func() {
 		s.keeper.remove(s)
 		s.mu.Lock()
@@ -71,7 +74,7 @@ func (s *remoteStream) finish(err error) {
 			s.holdTimer.Stop()
 		}
 		s.mu.Unlock()
-		s.err = err
+		s.exit, s.err = exit, err
 		s.link.finish()
 		s.stdout.closeWithError(nil)
 		s.stderr.closeWithError(nil)
@@ -461,12 +464,7 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 		st.finish(nil)
 		return true
 	case FrameExecStreamExit:
-		var exit StreamExitPayload
-		if err := json.Unmarshal(f.Payload, &exit); err != nil {
-			st.finish(fmt.Errorf("decode the end of the process: %w", err))
-			return true
-		}
-		st.finish(exit.err())
+		st.end(readExit(f.Payload))
 		return true
 	}
 	st.confirmIfRoom()

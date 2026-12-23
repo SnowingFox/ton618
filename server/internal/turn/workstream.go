@@ -76,6 +76,8 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 	if err != nil {
 		return QueueResult{}, err
 	}
+	// What waits for a person holds nobody up.
+	pending = slices.DeleteFunc(pending, func(q protocol.QueuedMessage) bool { return q.StartError != "" || q.AfterCut != "" })
 	// Waiting senders go first unless the live turn already acts as sender (in which case only a
 	// live steer is allowed; never fall through to StartTurn ahead of the queue).
 	if len(pending) > 0 {

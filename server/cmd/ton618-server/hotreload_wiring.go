@@ -83,19 +83,21 @@ func newReloadPeerHub(
 				time.Sleep(50 * time.Millisecond)
 			}
 		},
-		OnPeerDropped: func(orphanedThreadIDs []string) {
+		OnPeerDropped: func(turns map[string]string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if stats, err := store.ReconcileOrphanedActiveStateForThreads(ctx, orphanedThreadIDs); err != nil {
-				logger.Printf("warning: failed to reconcile dropped draining peer threads: %v", err)
-			} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 {
-				logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)
-				if c := coordinatorRef.Load(); c != nil {
-					for _, id := range orphanedThreadIDs {
-						c.NotifyQueueChanged(ctx, id)
-					}
+			stats, err := store.ReconcileOrphanedTurns(ctx, turns)
+			if err != nil {
+				logger.Printf("warning: the turns of a lost draining peer are not recorded as cut yet: %v", err)
+				return err
+			}
+			logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)
+			if c := coordinatorRef.Load(); c != nil {
+				for id := range turns {
+					c.NotifyQueueChanged(ctx, id)
 				}
 			}
+			return nil
 		},
 	})
 }

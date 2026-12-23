@@ -102,7 +102,7 @@ type TurnRequest struct {
 	// OpenCode session/load) calls it once and puts the result before the prompt of that fresh
 	// session, so the conversation is never lost unnoticed. It may record a status line.
 	ResumeFallback func() string
-	// Agents notes the processes that run this turn's agent (nil: nobody asks).
+	// Agents notes the processes of this turn's agent (nil: nobody asks).
 	Agents *AgentProcesses
 }
 
