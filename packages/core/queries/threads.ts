@@ -69,6 +69,7 @@ import {
   seedThreadDetailReactions,
   seedThreadHistoryReactions,
 } from "./reactions";
+import { readWithNewestQueue } from "./thread-queue-during-read";
 import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useThreads(
@@ -120,10 +121,12 @@ export function useThread(
     queryKey,
     queryFn: async ({ signal }) => {
       const fetchedAt = Date.now();
-      const detail = await api.getThread(id!, signal, {
-        limitTurns: effectiveLimit,
-        compactAttachments: effectiveCompact,
-      });
+      const detail = await readWithNewestQueue(queryClient, id!, () =>
+        api.getThread(id!, signal, {
+          limitTurns: effectiveLimit,
+          compactAttachments: effectiveCompact,
+        }),
+      );
       seedThreadDetailReactions(queryClient, id!, detail, fetchedAt);
       return detail;
     },
@@ -143,10 +146,12 @@ export function usePrefetchThread() {
           queryKey: queryKeys.threads.detail(threadId),
           queryFn: async ({ signal }) => {
             const fetchedAt = Date.now();
-            const detail = await api.getThread(threadId, signal, {
-              limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
-              compactAttachments: true,
-            });
+            const detail = await readWithNewestQueue(queryClient, threadId, () =>
+              api.getThread(threadId, signal, {
+                limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
+                compactAttachments: true,
+              }),
+            );
             seedThreadDetailReactions(queryClient, threadId, detail, fetchedAt);
             return detail;
           },

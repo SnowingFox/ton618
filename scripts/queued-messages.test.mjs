@@ -55,8 +55,10 @@ async function open({ firstMessage = "Work on the release", width = 1280, height
     }
     if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role: "owner", name: "Me" } });
     if (p === "/api/threads") return route.fulfill({ json: [thread, crew] });
+    // What the server saw when it was asked, also when the answer takes its time.
+    const seen = queue;
     if (p === "/api/threads/th-a" && held) await held.promise;
-    if (p === "/api/threads/th-a") return route.fulfill({ json: { thread, turns: [turn], blocks: [answer], latestSeq: 4, liveActive: live, activeTurnId: live ? "turn-1" : undefined, totalTurns: 1, queuedMessages: queue } });
+    if (p === "/api/threads/th-a") return route.fulfill({ json: { thread, turns: [turn], blocks: [answer], latestSeq: 4, liveActive: live, activeTurnId: live ? "turn-1" : undefined, totalTurns: 1, queuedMessages: seen } });
     if (p === "/api/fleet/summary") return route.fulfill({ json: { threads: [], captains: [], totalThreads: 0, workingCount: 0 } });
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found", message: "not found" } });
   });
@@ -75,7 +77,7 @@ async function open({ firstMessage = "Work on the release", width = 1280, height
     holdAnswers: () => {
       held = Promise.withResolvers();
       events.send(JSON.stringify({ workspaceId: "ws", type: "thread.updated", threadId: "th-a", thread }));
-      return () => { held.resolve(); held = undefined; };
+      return () => { held?.resolve(); held = undefined; };
     },
     /** An event as the thread's own socket brings it. */
     send: (seq, event) => socket.send(JSON.stringify({ type: "event", seq, ts: new Date().toISOString(), event })),
@@ -377,6 +379,29 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
       await app.close();
     }
   }, 20_000);
+
+  for (const first of ["answer", "queue"]) {
+    test(`a message that comes while the thread is read stays (${first} first)`, async () => {
+      const [own, later] = [waiting("q1", "Also run the tests"), waiting("q2", "And the docs", { createdAt: ago(1) })];
+      const app = await open({ queue: [own] });
+      try {
+        const answer = app.holdAnswers();
+        await app.page.waitForTimeout(900);
+        if (first === "answer") {
+          answer();
+          await app.page.waitForTimeout(150);
+        }
+        app.setQueue([own, later]);
+        await app.rows.getByText(later.message).waitFor();
+        answer();
+        await app.page.waitForTimeout(1500);
+        expect(await app.rows.count()).toBe(2);
+        expect(await app.rows.nth(1).getByRole("button", { name: "Withdraw this message" }).count()).toBe(1);
+      } finally {
+        await app.close();
+      }
+    }, 20_000);
+  }
 
   test("a send that turns out to wait keeps its row", async () => {
     const app = await open({ live: false, onSend: (route) => route.fulfill({ status: 202, json: { queued: waiting("q9", route.request().postDataJSON().message, { held: true, createdAt: new Date().toISOString() }) } }) });
