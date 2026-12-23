@@ -18,6 +18,7 @@ export const WORKSPACE_EVENT_TYPES = [
   "job.failed",
   "git.changed",
   "projects.updated",
+  "workspace.members_changed",
   "machine.updated",
   "machine.deleted",
   "prebuild.updated",
