@@ -419,7 +419,7 @@ func TestEmbeddedLocalNodePTYClosedOnBeginDrain(t *testing.T) {
 	}
 
 	// BeginDrain (hot-reload handoff) MUST close embedded local PTYs promptly so no orphan shell survives.
-	hub.BeginDrain(nil, 50*time.Millisecond)
+	hub.BeginDrain()
 	waitForPIDGone(t, pid, 2*time.Second)
 }
 
