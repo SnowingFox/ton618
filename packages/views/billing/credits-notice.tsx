@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowUpRight, Info } from "lucide-react";
-import { useBillingAccount } from "@ton618/core";
+import { useBillingAccount, useCloudConfig } from "@ton618/core";
 import { Button, cn } from "@ton618/ui";
 import { openModelPicker } from "../model-picker/model-picker";
 import { AppLink } from "../navigation";
@@ -84,8 +84,10 @@ export function ComposerCreditsNotice({
  */
 export function UsageCreditsNotice({ className }: { className?: string }): React.JSX.Element | null {
   const accountQuery = useBillingAccount();
-  const notice = usageCreditsNotice(accountQuery.data);
-  if (!notice) return null;
+  const cloud = useCloudConfig();
+  const notice = usageCreditsNotice(accountQuery.data, cloud.data?.enabled !== false);
+  // Not before Cloud's answer: the text would change under the reader's eyes.
+  if (!notice || cloud.isLoading) return null;
   return (
     <div
       role="status"
