@@ -208,7 +208,7 @@ func TestCloudProjectNeedsTheCreatorsAccess(t *testing.T) {
 	if code, body := create(f.ada, gitHubPrivate); code != http.StatusCreated || !strings.Contains(body, `"defaultBranch":"main"`) {
 		t.Errorf("ada: %d %s", code, body)
 	}
-	for person, says := range map[string]string{f.eve: "Eve's GitHub account", f.dan: "Dan has to connect GitHub"} {
+	for person, says := range map[string]string{f.eve: "You can't use acme/api", f.dan: "Connect GitHub to use acme/api"} {
 		if code, body := create(person, gitHubPrivate); code != http.StatusConflict || !strings.Contains(body, says) {
 			t.Errorf("%s: %d %s", person, code, body)
 		}

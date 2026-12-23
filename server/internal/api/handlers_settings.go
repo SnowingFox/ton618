@@ -122,7 +122,7 @@ func (s *Server) handleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, err := s.db.GetMCPServer(r.Context(), id)
-	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) {
+	if err != nil || existing.WorkspaceID != s.callerWorkspaceID(r) || !s.projectAccessibleBy(r, existing.ProjectID) {
 		writeError(w, http.StatusNotFound, "not_found", "mcp server not found")
 		return
 	}

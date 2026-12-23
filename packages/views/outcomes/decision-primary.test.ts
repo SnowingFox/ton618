@@ -53,6 +53,8 @@ describe("decision primary (TON-181)", () => {
       "settings/integrations/git-host-token-form.tsx",
       // Hold or resume new turns for the whole server: the one decision this page is for (TON-386).
       "admin/updates-page.tsx",
+      // Share a project only you see: a dialog with one submit, and there is no way back (TON-369).
+      "projects/project-access-row.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

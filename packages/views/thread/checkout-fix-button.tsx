@@ -11,9 +11,10 @@ import {
 import { Pressable, toast } from "@ton618/ui";
 import { runtimeSwitchError } from "../cloud/cloud-model";
 import { useOptionalNavigation } from "../navigation";
+import { useProjectPlaces } from "../projects/use-project-places";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { useOpenGitHub } from "../settings/integrations/use-open-github";
-import { checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
+import { CHECKOUT_FIX_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
 
 /** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
 export function CheckoutFixAction({
@@ -47,11 +48,14 @@ export function CheckoutFixButton({
   thread,
   view,
 }: {
-  thread: Pick<Thread, "id">;
+  thread: Pick<Thread, "id" | "projectId">;
   view: SetupEnvironmentView & { fix: NonNullable<SetupEnvironmentView["fix"]> };
 }): React.JSX.Element {
   const me = useAuthMe();
-  const fix = checkoutFixFor(view.fix, me.data?.userId);
+  const places = useProjectPlaces(view.fix.kind === "use_cloud" ? thread.projectId : null);
+  const fix = places.problemAt("cloud")
+    ? { kind: "retry" as const, label: CHECKOUT_FIX_LABELS.retry }
+    : checkoutFixFor(view.fix, me.data?.userId);
   const retry = useRetryCheckout();
   const github = useOpenGitHub();
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false, enabled: fix.kind === "add_repo_access" });

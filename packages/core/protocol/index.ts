@@ -23,3 +23,4 @@ export * from "./integrations";
 export * from "./workstreams";
 export * from "./previews";
 export * from "./project-git";
+export * from "./project-places";

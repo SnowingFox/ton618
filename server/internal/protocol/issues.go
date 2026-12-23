@@ -108,6 +108,7 @@ type Issue struct {
 	ID                string        `json:"id"`
 	WorkspaceID       string        `json:"workspaceId,omitempty"`
 	ProjectID         string        `json:"projectId,omitempty"`
+	ProjectOnlyUserID string        `json:"-"` // Project.OnlyUserID of ProjectID, read with the issue.
 	CaptainID         string        `json:"captainId,omitempty"`
 	Code              string        `json:"code"`
 	Number            int           `json:"number"`

@@ -31,6 +31,8 @@ type projectPatch struct {
 	SortOrder *int `json:"sortOrder"`
 	// ShareCreatorGitToken is accepted from older clients and ignored (TON-371).
 	ShareCreatorGitToken *bool `json:"shareCreatorGitToken"`
+	// Shared shows a project of one person to the whole workspace, see checkProjectSharing.
+	Shared *bool `json:"shared"`
 }
 
 // toCloud: the request takes the project off its device.

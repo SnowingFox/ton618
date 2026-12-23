@@ -24,7 +24,6 @@ import {
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
-  useProjects,
   useTargets,
   useThreadCloudChanges,
   useThreadCloudUsage,
@@ -57,6 +56,7 @@ import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudState
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
 import { useNavigation } from "../navigation";
+import { useProjectPlaces } from "../projects/use-project-places";
 import { useThreadReadOnly } from "./thread-read-only";
 
 /** The footer and its popover share one status. Details live in Cloud history. */
@@ -479,10 +479,9 @@ function MoveToDeviceView({
   onDone: () => void;
 }): React.JSX.Element {
   const targetsQuery = useTargets();
-  const projectsQuery = useProjects();
+  const { project, problemAt } = useProjectPlaces(thread.projectId);
   const updateThread = useUpdateThread();
   const [note, setNote] = React.useState<string | null>(null);
-  const project = thread.projectId ? projectsQuery.data?.find((p) => p.id === thread.projectId) : undefined;
   // A thread on a copied folder stays on it when its project gets a Git address later (TON-368).
   const isFolderProject = useThreadCloudChanges(thread.id).data?.mode === "folder" || Boolean(project && !project.repoUrl?.trim());
   const devices = (targetsQuery.data ?? []).filter(
@@ -525,7 +524,7 @@ function MoveToDeviceView({
         ) : devices.length === 0 ? (
           <span className="px-2.5 py-2 text-caption text-muted-foreground-2">No devices yet. Add one on Devices.</span>
         ) : (
-          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending} onClick={() => move(t)} />)
+          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || Boolean(problemAt(t))} onClick={() => move(t)} />)
         )}
       </div>
     </div>
@@ -612,11 +611,10 @@ export function ContinueInCloudPanel({
 }): React.JSX.Element {
   const configQuery = useCloudConfig();
   const updateThread = useUpdateThread();
-  const projectsQuery = useProjects();
+  const { project } = useProjectPlaces(thread.projectId);
   const [note, setNote] = React.useState<string | null>(null);
   const enabled = configQuery.data?.enabled;
   // A folder project (no git remote) has no code to fetch there (TON-209): say so before moving.
-  const project = thread.projectId ? projectsQuery.data?.find((p) => p.id === thread.projectId) : undefined;
   const noRemote = Boolean(project && !project.repoUrl?.trim());
   if (configQuery.isLoading) {
     return (

@@ -155,6 +155,19 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" {
+		place, projectID := newSandbox, in.ProjectID
+		if !s.cloudEnabled() {
+			place = newCloudMachine
+		}
+		if strings.TrimSpace(projectID) == "" && owningBot != nil {
+			projectID = owningBot.ProjectID
+		}
+		if s.refusePlace(ctx, w, projectID, place) {
+			return
+		}
+	}
+
 	// Cloud (TON-203): runOn == "cloud" binds the workspace cloud target; the first turn starts
 	// the thread's sandbox. Turn tokens may only when their own thread runs in the cloud.
 	if strings.EqualFold(strings.TrimSpace(in.RunOn), "cloud") && machineID == "" && targetID == "" && s.cloudEnabled() {
@@ -277,6 +290,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	if targetID == "" {
 		targetID = db.DefaultLocalTargetID
+	}
+	if s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseSharedReader(ctx, w, in.ProjectID, in.CaptainID) ||
+		s.refuseOnlyYouSharing(ctx, w, in.ProjectID, strings.TrimSpace(in.Visibility) == "workspace") {
+		return
 	}
 	// An explicitly picked route must be the caller's or shared; one inherited from a bot or
 	// project default is checked when a turn runs (a calm "pick your own model" there).

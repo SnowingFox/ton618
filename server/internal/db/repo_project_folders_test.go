@@ -53,10 +53,10 @@ func TestProjectFolderRepoGuards(t *testing.T) {
 	if err != nil || len(ids) != 1 {
 		t.Fatalf("AddProjectFolders valid = %v %v", ids, err)
 	}
-	if err := store.PutProjectFolderPath(ctx, ids[0], db.DefaultLocalTargetID, "/etc"); !errors.Is(err, target.ErrUnsafeFolderPath) {
+	if err := store.PutProjectFolderPath(ctx, ids[0], db.DefaultLocalTargetID, "/etc", nil); !errors.Is(err, target.ErrUnsafeFolderPath) {
 		t.Fatalf("PutProjectFolderPath /etc = %v, want ErrUnsafeFolderPath", err)
 	}
-	if err := store.PutProjectFolderPath(ctx, ids[0], db.DefaultLocalTargetID, "~/dev/ok-repo"); err != nil {
+	if err := store.PutProjectFolderPath(ctx, ids[0], db.DefaultLocalTargetID, "~/dev/ok-repo", nil); err != nil {
 		t.Fatalf("PutProjectFolderPath valid = %v", err)
 	}
 }

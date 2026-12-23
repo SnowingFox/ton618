@@ -1,7 +1,7 @@
 import * as React from "react";
 import { CircleHelp, Cloud, Folder, Laptop, Lock, Server, UserRound, Users } from "lucide-react";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { Skeleton, cn } from "@ton618/ui";
 import { PersonAvatar } from "../automations/person-avatar";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { CanvasStars, CrewActivity, PacketLink } from "./workstream-activity";
@@ -26,7 +26,8 @@ export interface WorkstreamPreviewCanvasProps {
   seed: string;
   people: readonly WorkstreamPreviewPerson[];
   visibility: keyof typeof WORKSTREAM_VISIBILITY;
-  runtimeLabel: string;
+  /** Undefined until it is known where the workstream would run. */
+  runtimeLabel?: string;
   runtimeKind: "cloud" | "device" | "ssh";
   projectName?: string;
 }
@@ -61,8 +62,14 @@ export function WorkstreamPreviewCanvas({
     >
       <CanvasStars />
       <span className="absolute top-4 left-4 inline-flex max-w-[calc(100%-2rem)] items-center gap-1.5 truncate rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 font-mono text-[11px] text-muted-foreground-1 shadow-sm">
-        <RuntimeIcon className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate">{runtimeLabel}</span>
+        {runtimeLabel ? (
+          <>
+            <RuntimeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{runtimeLabel}</span>
+          </>
+        ) : (
+          <Skeleton className="my-[3px] h-2.5 w-16 rounded-[3px]" />
+        )}
       </span>
 
       <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center">
@@ -115,7 +122,7 @@ export function WorkstreamPreviewCanvas({
             <CrewActivity key={slot} slot={slot} />
           ))}
         </div>
-        <span className="mt-2 max-w-[calc(100%-2rem)] truncate text-[11px] text-muted-foreground-2">crew on {runtimeLabel}</span>
+        <span className="mt-2 max-w-[calc(100%-2rem)] truncate text-[11px] text-muted-foreground-2">{runtimeLabel ? `crew on ${runtimeLabel}` : "crew"}</span>
       </div>
 
       <span className="absolute bottom-4 left-4 inline-flex items-center gap-1.5 rounded-md border-[0.5px] border-border-2 bg-card/90 px-2 py-1 text-[11px] text-muted-foreground-1 shadow-sm">

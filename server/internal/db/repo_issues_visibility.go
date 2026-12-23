@@ -37,7 +37,8 @@ func WithIssueViewer(ctx context.Context, userID, threadID string) context.Conte
 }
 
 // appendIssueVisibilityCond restricts ListIssues rows to issues whose owning captain (or, when
-// captain-less, whose assigned thread) is visible to ViewerUserID / ViewerThreadID.
+// captain-less, whose assigned thread) is visible to ViewerUserID / ViewerThreadID, and whose project
+// isn't somebody else's only (TON-369).
 func appendIssueVisibilityCond(conds []string, addArg func(any) string, f IssueFilter) []string {
 	conds = append(conds, "i.deleted_private_thread_id IS NULL",
 		"(i.workstream_id IS NULL OR (i.captain_id = i.workstream_id AND i.assigned_thread_id = i.workstream_id))")
@@ -57,7 +58,8 @@ func appendIssueVisibilityCond(conds []string, addArg func(any) string, f IssueF
 				)) OR
 				(t.created_by_user_id IS NULL AND t.workspace_id = 'default'
 				 AND t.captain_kind <> 'workstream' AND %[1]s = 'local-owner'))
-		))`, viewer, turnTh))
+		))`, viewer, turnTh),
+		"NOT EXISTS (SELECT 1 FROM projects op WHERE op.id = i.project_id AND op.only_user_id NOT IN ('', "+viewer+"))")
 	return conds
 }
 

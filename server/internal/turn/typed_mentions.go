@@ -166,7 +166,7 @@ func ResolveTypedMentions(
 			})
 		case "issue":
 			iss, err := store.GetIssue(db.WithIssueViewer(ctx, viewerUserID, ""), workspaceID, tm.Value)
-			if err != nil {
+			if err != nil || (iss.ProjectOnlyUserID != "" && iss.ProjectOnlyUserID != viewerUserID) {
 				continue
 			}
 			// A typed reference confers no access. Resolve the current audience,

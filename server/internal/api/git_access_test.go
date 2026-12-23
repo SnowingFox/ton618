@@ -2,9 +2,12 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 )
 
@@ -89,5 +92,52 @@ func TestGitAccessHelpNamesThePersonAndTheFix(t *testing.T) {
 	b, _ := f.srv.gitAccessHelp(f.ctx, made)
 	if strings.ReplaceAll(a, "acme/api", "R") != strings.ReplaceAll(b, "acme/xyz", "R") {
 		t.Errorf("eve can tell the private repository exists:\n%s\n%s", a, b)
+	}
+}
+
+// The person themself reads "you". Their agent, and anybody else, reads the name.
+func TestGitAccessAnswerSaysYouToThePersonThemself(t *testing.T) {
+	f := newGitPeople(t)
+	ask := func(bearer, person, repo string) string {
+		t.Helper()
+		a, err := f.srv.gitAccessFor(f.ctx, gitAccessRequest{WorkspaceID: f.ws, PersonID: person, RepoURL: repo, Shared: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/", nil)
+		p, err := f.authSvc.ResolveToken(f.ctx, bearer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, _ := f.srv.gitAccessAnswer(r.WithContext(auth.WithPrincipal(f.ctx, p)), a)
+		return msg
+	}
+	for _, c := range []struct{ person, name, repo, want string }{
+		{f.dan, "Dan", gitHubPrivate, "Connect GitHub to use acme/api: Settings → Account → Integrations → GitHub"},
+		{f.dan, "Dan", gitLabPrivate, "Connect gitlab.example.com to use team/app: Settings → Account → Integrations → GitLab"},
+		{f.eve, "Eve", gitHubPrivate, "You can't use acme/api: the ton618 GitHub App isn't installed on acme, or your GitHub account (@eve-gh) has no access to it"},
+		{f.ada, "Ada", gitLabPrivate, "Your gitlab.example.com token may only be used on your own computer. Allow it for the cloud and shared computers in Settings → Account → Integrations → GitLab"},
+	} {
+		if got := ask(f.session(c.person), c.person, c.repo); got != c.want {
+			t.Errorf("%s reads %q, want %q", c.name, got, c.want)
+		}
+		if got := ask(f.session(f.bob), c.person, c.repo); !strings.Contains(got, c.name) {
+			t.Errorf("Bob reads %q, which doesn't name %s", got, c.name)
+		}
+		if got := ask(f.liveTurn("", c.person, c.person, nil).token, c.person, c.repo); !strings.Contains(got, c.name) {
+			t.Errorf("%s's agent reads %q", c.name, got)
+		}
+	}
+	// Every state has a wording for the person that isn't about somebody else.
+	for _, state := range []gitAccessState{gitAccessNotConnected, gitAccessReconnect, gitAccessAppMissing, gitAccessAppRequested, gitAccessPersonLeft,
+		gitAccessAppSuspended, gitAccessNotIncluded, gitAccessNone, gitAccessReadOnly, gitAccessNotForShared, gitAccessNotConfigured, gitAccessPublic} {
+		for _, repo := range []string{gitHubPrivate, "https://gitlab.com/team/app.git"} {
+			a := gitAccess{State: state, PersonID: "x"}
+			a.Ref, _ = githost.ParseURL(repo)
+			msg, fix := gitAccessLine(a, "You", "your GitHub account", true)
+			if msg == "" || fix == "" || strings.Contains(msg, "You's") || strings.Contains(msg, "You has") || strings.Contains(msg, "their") || strings.Contains(msg, "them") {
+				t.Errorf("%s: %q, fix %q", state, msg, fix)
+			}
+		}
 	}
 }

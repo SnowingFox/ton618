@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Cloud, GitBranch, Laptop } from "lucide-reac
 import {
   messageOf,
   newThreadDraftKey,
+  projectPlaceProblem,
   useBootstrap,
   useCloudConfig,
   useComposerStore,
@@ -37,6 +38,8 @@ import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
+import { PlaceProblem } from "../projects/place-problem";
+import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, pickedProject, startPlace } from "../projects/project-access-model";
 import { getDevboxSubtitle, isMachineTarget } from "../devboxes/devbox-utils";
 import { findModelEntry, isModelSelectable, pickCompatibleModel } from "../model-picker/model-compat";
 import { useNavigation } from "../navigation";
@@ -146,14 +149,19 @@ function NewThreadPaletteBody({
     [targetsQuery.data],
   );
   const models = modelsQuery.data ?? [];
-  const project = projects.find((p) => p.id === selectedProjectId) ?? null;
-  const explicitDevice =
-    selectedTargetId && selectedTargetId !== CLOUD_AUTO_TARGET_ID
-      ? devices.find((t) => t.id === selectedTargetId)
-      : undefined;
+  // A project handed in by the opener (the Threads page's Project filter) wins once, on open.
+  const [initial, setInitial] = React.useState(initialProjectId);
+  const { project, state: projectState } = pickedProject(initial ?? selectedProjectId, projectsQuery);
+  const projectKnown = projectState === "none" || projectState === "ready";
   // Cloud when chosen (or nothing chosen) and the server has it; else the default device.
-  const onCloud = !explicitDevice && cloudEnabled;
-  const target = onCloud ? undefined : (explicitDevice ?? devices.find((t) => t.isDefault) ?? devices[0]);
+  const { onCloud, target, chosen: deviceChosen, problem: placeProblem, loading: placeLoading } = startPlace({
+    project,
+    projectKnown,
+    choice: selectedTargetId,
+    devices: targetsQuery.data && devices,
+    cloudEnabled: cloudLoading ? undefined : cloudEnabled,
+  });
+  const cloudProblem = projectPlaceProblem(project, "cloud");
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -164,22 +172,17 @@ function NewThreadPaletteBody({
       : pickCompatibleModel(models, harness, { modelKey, routeId }, favorites);
 
   const pickProject = (next: Project | null) => {
+    setInitial(undefined);
     setSelectedProjectId(next?.id ?? null);
     setSelectedBranch(next?.defaultBranch ?? null);
     if (!next) return;
     const t = targetForPickedProject(next, { onCloud, targetId: target?.id }, CLOUD_AUTO_TARGET_ID);
     if (t) setSelectedTargetId(t);
   };
-  // A project handed in by the opener (the Threads page's Project filter) wins once, on open.
-  const appliedInitial = React.useRef(false);
   React.useEffect(() => {
-    if (appliedInitial.current || !initialProjectId) return;
-    const p = projects.find((x) => x.id === initialProjectId);
-    if (!p) return;
-    appliedInitial.current = true;
-    pickProject(p);
+    if (initial && project) pickProject(project);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialProjectId, projects]);
+  }, [initial, project]);
 
   const pickTarget = (next: ExecutionTarget | "cloud") => {
     setSelectedTargetId(next === "cloud" ? CLOUD_AUTO_TARGET_ID : next.id);
@@ -187,7 +190,19 @@ function NewThreadPaletteBody({
 
   const start = async () => {
     const { text } = messageOf(draft);
-    if (!text || !pasted.checkComplete() || createThread.isPending || (cloudLoading && !explicitDevice)) return;
+    if (!text || !pasted.checkComplete() || createThread.isPending) return;
+    if (!projectKnown) {
+      if (projectState === "gone") toast.error(PROJECT_GONE);
+      return;
+    }
+    if (placeLoading) {
+      if (targetsQuery.isError) toast.error(DEVICES_UNKNOWN);
+      return;
+    }
+    if (placeProblem) {
+      toast.error(placeProblem);
+      return;
+    }
     const resolved = model;
     if (resolved && (resolved.key !== modelKey || resolved.routeId !== routeId)) {
       setModel(resolved.key, resolved.routeId);
@@ -233,7 +248,11 @@ function NewThreadPaletteBody({
             }
           >
             {project ? <ProjectGlyph project={project} size={13} /> : null}
-            <span className="max-w-[180px] truncate">{project?.name ?? "No project"}</span>
+            {projectState === "loading" ? (
+              <Skeleton className="h-3 w-20 rounded-[3px]" />
+            ) : (
+              <span className="max-w-[180px] truncate">{project?.name ?? (projectState === "gone" ? "Pick a project" : "No project")}</span>
+            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56 flat-overlay">
             <DropdownMenuLabel>Project</DropdownMenuLabel>
@@ -274,6 +293,7 @@ function NewThreadPaletteBody({
         className="block field-sizing-fixed min-h-28 w-full flex-1 resize-none rounded-none border-0 bg-transparent px-4 py-3 text-label text-foreground shadow-none outline-none placeholder:text-muted-foreground-2 focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:min-h-40"
       />
 
+      <PlaceProblem className="px-4 pb-1.5">{placeProblem}</PlaceProblem>
       {/* Where it runs: machine, branch, model. */}
       <div className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-2 text-caption text-muted-foreground-1">
         <DropdownMenu>
@@ -287,7 +307,7 @@ function NewThreadPaletteBody({
             }
           >
             {onCloud ? <Cloud className="size-3.5 shrink-0" /> : <Laptop className="size-3.5 shrink-0" />}
-            {cloudLoading && !explicitDevice ? (
+            {(placeLoading || projectState === "loading") && !deviceChosen ? (
               <Skeleton className="h-3 w-16 rounded-[3px]" />
             ) : (
             <span className="max-w-[200px] truncate">
@@ -307,7 +327,7 @@ function NewThreadPaletteBody({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64 flat-overlay">
             <DropdownMenuLabel>Run in</DropdownMenuLabel>
-            {cloudEnabled ? (
+            {cloudEnabled && !cloudProblem ? (
               <DropdownMenuItem data-slot="palette-cloud" onClick={() => pickTarget("cloud")}>
                 <Cloud className="size-3.5" />
                 <span className="flex-1">Cloud</span>
@@ -321,11 +341,11 @@ function NewThreadPaletteBody({
               <DropdownMenuItem disabled data-slot="palette-cloud-off" className="text-muted-foreground-2">
                 <Cloud className="size-3.5" />
                 <span className="flex-1">Cloud</span>
-                <span className="text-micro text-muted-foreground-3">not set up</span>
+                <span className="text-micro text-muted-foreground-3">{cloudEnabled ? DEVICE_ONLY_HINT : "not set up"}</span>
               </DropdownMenuItem>
             )}
             {devices.map((t) => (
-              <DropdownMenuItem key={t.id} onClick={() => pickTarget(t)}>
+              <DropdownMenuItem key={t.id} disabled={Boolean(projectPlaceProblem(project, t))} onClick={() => pickTarget(t)}>
                 <Laptop className="size-3.5" />
                 <span className="min-w-0 flex-1 truncate">{t.name}</span>
                 <span className="max-w-[45%] truncate text-micro text-muted-foreground-3">
@@ -349,7 +369,7 @@ function NewThreadPaletteBody({
       <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2">
         <span className="inline-flex items-center gap-1.5">
           <Kbd>↵</Kbd>
-          <span>{createThread.isPending ? "Starting…" : "Start"}</span>
+          <span>{createThread.isPending ? "Starting…" : projectState === "loading" ? "Loading the project…" : placeLoading && !targetsQuery.isError ? "Loading…" : "Start"}</span>
         </span>
         <span className="inline-flex items-center gap-1.5 max-sm:hidden">
           <Kbd>Esc</Kbd>

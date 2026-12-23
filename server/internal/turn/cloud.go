@@ -223,6 +223,10 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			return nil, false
 		}
 	}
+	if proj != nil && proj.PlaceProblem(tgtCfg) != "" { // before anything is uploaded
+		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New(proj.PlaceProblem(tgtCfg)))
+		return nil, false
+	}
 	var repo sandbox.RepoInfo
 	if proj != nil && repoInfoFn != nil {
 		repo = repoInfoFn(ctx, *proj)
