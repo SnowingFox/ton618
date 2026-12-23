@@ -23,10 +23,28 @@ export interface ProjectFolderCheck {
   check: ProjectGitCheck;
   /** That folder, as it was sent, when there are several: one is enough to close the project. */
   folder?: string;
-  /** The project would be the person's alone and stay on its device. */
+  /** It can't be a workspace project. A personal one stays on its device while `check` isn't ok. */
   onlyYou: boolean;
   /** Why the folder can't be added at all. */
   refused?: string;
+}
+
+/** Who a project is for: its person alone, or everybody in the workspace (TON-408). */
+export type ProjectScope = "personal" | "workspace";
+
+/**
+ * GET /api/projects/members: what a workspace admin sees of somebody else's personal project. It is
+ * its own type, so that it is never taken for a project that one can open or start work in.
+ */
+export interface MemberProject {
+  id: string;
+  name: string;
+  person: { userId: string; name: string; avatarUrl?: string };
+  /** The saved Git address; empty for a folder. */
+  repoUrl?: string;
+  /** The computer it is on; empty when it is only in the cloud. */
+  machine?: string;
+  lastUsedAt: string;
 }
 
 /** GET /api/projects/{id}/git-address. */

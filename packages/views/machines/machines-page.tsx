@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronRight, Cloud, ListFilter, Plus, Search, X } from "lucide-react";
+import { ChevronRight, Cloud, ListFilter, Plus } from "lucide-react";
 import { useCloudConfig, useDevices, useNodes, useTargets, type CloudConfig } from "@ton618/core";
 import {
   Button,
@@ -9,12 +9,11 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
-  Input,
-  Pressable,
   SettingsCard,
   Skeleton,
   cn,
 } from "@ton618/ui";
+import { HeaderSearch, ListEmpty, ListGroup, ListLineSkeleton, ScopeBar } from "../common/scoped-list";
 import { AppLink } from "../navigation";
 import { TopBar } from "../shell/topbar";
 import { DevboxRow } from "../devboxes/devbox-row";
@@ -23,35 +22,12 @@ import { CloudSizePicker } from "../cloud/cloud-size-picker";
 import { AddDeviceDialog, PairingRequestsBanner } from "./devices-section";
 import { DeviceConfigDrawer, DeviceSheet } from "./device-config-drawer";
 import { isPersonalDevice } from "./device-access-controls";
-import { DeviceRow, DeviceRowSkeleton, LocalRow } from "./device-row";
+import { DeviceRow, LocalRow } from "./device-row";
 import { DeviceIllustration } from "./device-illustrations";
 import { osLabel, useDeviceSessionKey } from "./device-pairing";
 
 const scopes = ["All", "Your devices", "Workspace", "Cloud"] as const;
 type Scope = (typeof scopes)[number];
-
-function Group({ title, count, children }: React.PropsWithChildren<{ title: string; count?: number }>) {
-  const [open, setOpen] = React.useState(true);
-  if (count === 0) return null;
-  return (
-    <section aria-label={title} className="mb-2">
-      <Pressable
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex h-9 w-full items-center gap-2 rounded-(--radius-card) bg-section px-2 text-left text-label font-medium"
-      >
-        <ChevronRight
-          className={cn("size-3.5 text-muted-foreground-2 transition-transform", open && "rotate-90")}
-        />
-        {title}
-        {count !== undefined && (
-          <span className="text-caption font-normal text-muted-foreground-2 tabular-nums">{count}</span>
-        )}
-      </Pressable>
-      {open && children}
-    </section>
-  );
-}
 
 export function MachinesPage(): React.JSX.Element {
   const session = useDeviceSessionKey();
@@ -115,27 +91,7 @@ function DeviceList(): React.JSX.Element {
         title="Devices"
         actions={
           <>
-            {search !== null && (
-              <Input
-                autoFocus
-                aria-label="Search devices"
-                placeholder="Search devices"
-                value={search}
-                className="h-7 w-[min(34vw,220px)] text-caption"
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setSearch(null);
-                }}
-              />
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={search === null ? "Search" : "Close search"}
-              onClick={() => setSearch(search === null ? "" : null)}
-            >
-              {search === null ? <Search /> : <X />}
-            </Button>
+            <HeaderSearch label="Search devices" value={search} onChange={setSearch} />
             <Button variant="ghost" size="icon-sm" aria-label="Add device" onClick={() => setAdding(true)}>
               <Plus />
             </Button>
@@ -148,30 +104,7 @@ function DeviceList(): React.JSX.Element {
           <span className="text-caption text-muted-foreground-2 tabular-nums">{count}</span>
         )}
       </TopBar>
-      <div className="flex min-h-11 shrink-0 items-center gap-2 px-2">
-        <div
-          className="scrollbar-hide flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1.5"
-          role="group"
-          aria-label="Device scope"
-        >
-          {scopes
-            .filter((s) => s !== "Cloud" || enabled)
-            .map((s) => (
-              <Pressable
-                key={s}
-                aria-pressed={scope === s}
-                onClick={() => setActive(s)}
-                className={cn(
-                  "inline-flex h-7 shrink-0 items-center rounded-[var(--radius-button)] border-[0.5px] border-border-2 px-2 text-xs font-medium whitespace-nowrap transition-colors sm:px-2.5",
-                  scope === s
-                    ? "bg-secondary-hover text-foreground"
-                    : "bg-button text-muted-foreground-1 shadow-plate hover:bg-button-hover hover:text-foreground",
-                )}
-              >
-                {s}
-              </Pressable>
-            ))}
-        </div>
+      <ScopeBar label="Device scope" scopes={scopes.filter((s) => s !== "Cloud" || enabled)} value={scope} onChange={setActive}>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
@@ -195,14 +128,14 @@ function DeviceList(): React.JSX.Element {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+      </ScopeBar>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pt-1">
         <PairingRequestsBanner focusCode={pairCode} />
         {loading ? (
           <>
             <Skeleton className="h-9 w-full" />
             {[1, 2, 3].map((i) => (
-              <DeviceRowSkeleton key={i} />
+              <ListLineSkeleton key={i} />
             ))}
           </>
         ) : failed ? (
@@ -225,7 +158,7 @@ function DeviceList(): React.JSX.Element {
               const group = visible.filter((d) => isPersonalDevice(d) === mine);
               const localGroup = localRows.filter((t) => Boolean(byNode.get(t.nodeId)?.embedded) === mine);
               return (
-                <Group
+                <ListGroup
                   key={String(mine)}
                   title={mine ? "Your devices" : "Workspace devices"}
                   count={group.length + localGroup.length}
@@ -241,13 +174,13 @@ function DeviceList(): React.JSX.Element {
                   {group.map((item) => (
                     <DeviceRow key={item.nodeId} device={item} onOpen={() => setSelected({ node: item.nodeId })} />
                   ))}
-                </Group>
+                </ListGroup>
               );
             })}
             {showCloud && cloud.data && (
-              <Group title="Cloud">
+              <ListGroup title="Cloud">
                 <CloudDevicesRow config={cloud.data} />
-              </Group>
+              </ListGroup>
             )}
             {empty ? (
               <NoDeviceRow onAddDevice={() => setAdding(true)} />
@@ -304,15 +237,14 @@ function CloudDevicesRow({ config }: { config: CloudConfig }) {
 
 export function NoDeviceRow({ onAddDevice }: { onAddDevice: () => void }) {
   return (
-    <div
-      data-slot="no-device"
-      className="flex min-h-[50vh] flex-col items-center justify-center gap-3 px-3 text-center"
+    <ListEmpty
+      slot="no-device"
+      art={<DeviceIllustration kind="empty" className="h-16 w-24" />}
+      text="Connect a computer to run threads on it."
     >
-      <DeviceIllustration kind="empty" className="h-16 w-24" />
-      <p className="text-label text-muted-foreground-1">Connect a computer to run threads on it.</p>
       <Button variant="plate" size="sm" onClick={onAddDevice}>
         <Plus /> Add a device
       </Button>
-    </div>
+    </ListEmpty>
   );
 }

@@ -21,6 +21,8 @@ type Project struct {
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
 	// OnlyUserID is the one person who sees the project (TON-369), "" = everybody in the workspace.
 	OnlyUserID string `json:"onlyUserId,omitempty"`
+	// Shareable: its person can show a personal project to the workspace now (TON-408). Set for them only.
+	Shareable bool `json:"shareable,omitempty"`
 	// RunsOn is Places(), set on every read: every place that offers a computer or the cloud goes by it.
 	RunsOn *ProjectPlaces `json:"runsOn,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting

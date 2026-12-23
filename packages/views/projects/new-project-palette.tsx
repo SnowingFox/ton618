@@ -160,11 +160,14 @@ export function PaletteFooter({
   hints,
   action,
   bare,
+  start,
 }: {
   hints: readonly { keys: string; label: string }[];
   action?: React.ReactNode;
   /** Only the hints and action, for a footer that holds more (Add a device's scope). */
   bare?: boolean;
+  /** At the left end: who the project is for. */
+  start?: React.ReactNode;
 }): React.JSX.Element {
   if (bare) {
     return (
@@ -179,7 +182,8 @@ export function PaletteFooter({
     );
   }
   return (
-    <div className="flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className={cn("flex h-11 shrink-0 items-center justify-end gap-4 border-t-[0.5px] border-border-1 px-4 text-caption text-muted-foreground-2 max-sm:h-auto max-sm:py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]", start && "max-sm:flex-wrap")}>
+      {start && <span className="mr-auto flex min-w-0 max-sm:w-full">{start}</span>}
       <span className="flex items-center gap-4 max-sm:hidden">
         {hints.map((h) => (
           <Hint key={h.label} {...h} />

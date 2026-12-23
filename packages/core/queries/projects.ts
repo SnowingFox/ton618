@@ -3,6 +3,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type {
   CreateProjectInput,
   ProjectGitUrlProbeResult,
@@ -13,7 +14,7 @@ import type {
 import {
   useApi,
 } from "../platform/context";
-import type { ProjectFolderCheck } from "../protocol/project-git";
+import type { MemberProject, ProjectFolderCheck } from "../protocol/project-git";
 import type {
   Project,
   ProjectFileContent,
@@ -21,6 +22,7 @@ import type {
   ProjectPullRequestsResponse,
   TargetFileEntry,
 } from "../protocol/targets";
+import { useCanChangeWorkspaceConfig } from "./github";
 import {
   queryKeys,
 } from "./keys";
@@ -38,6 +40,30 @@ export function useProjects(
     queryKey: queryKeys.projects.all,
     queryFn: ({ signal }) => api.listProjects(signal),
   });
+}
+
+/**
+ * Other people's personal projects, for workspace admins (TON-408). Never part of `useProjects`, and
+ * gone at once for somebody who isn't an admin any more.
+ */
+export function useMemberProjects(): { projects: MemberProject[]; loading: boolean } {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const { canChange: admin } = useCanChangeWorkspaceConfig();
+  const query = useQuery({
+    queryKey: queryKeys.projects.members,
+    queryFn: ({ signal }) => api.listMemberProjects(signal),
+    enabled: admin,
+  });
+  const refused = (query.error as { status?: number } | null)?.status === 403;
+  useEffect(() => {
+    if (!admin) queryClient.removeQueries({ queryKey: queryKeys.projects.members });
+  }, [admin, queryClient]);
+  // The role changed and this app doesn't know yet: ask for it, not for the list again.
+  useEffect(() => {
+    if (refused) void queryClient.invalidateQueries({ queryKey: queryKeys.auth.me() });
+  }, [refused, queryClient]);
+  return { projects: admin && !refused ? (query.data ?? []) : [], loading: admin && query.isLoading };
 }
 
 export function useProject(

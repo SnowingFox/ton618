@@ -22,6 +22,7 @@ export {
   Ton618ApiError,
   blobIdFromAttachmentUrl,
   isInlineAttachmentData,
+  isMissingEndpointError,
   parseRetryAfterSeconds,
   toWireAttachments,
   type Ton618ApiClientOptions,
@@ -49,6 +50,7 @@ export type {
   UpdateTargetInput,
 } from "./client-targets";
 
+export { SERVER_TOO_OLD } from "./client-projects";
 export type {
   AddProjectFoldersInput,
   AddProjectLocationInput,

@@ -13,7 +13,8 @@ import { CloneToStep, CreateStep } from "./new-project-create-steps";
 import { GitUrlStep } from "./new-project-git-url-step";
 import { userCloudReadinessForProject } from "./new-project-model";
 import { PaletteFooter, PaletteInput, PrimaryButton } from "./new-project-palette";
-import { ProjectRow } from "./projects-page";
+import { ProjectDrawer } from "./project-drawer";
+import { ProjectRow } from "./project-row";
 import { LarkBoundGroupSection } from "../settings/connectors/lark-bound-group";
 
 const PLATFORM: PlatformAdapter = {
@@ -243,7 +244,7 @@ describe("Machine-free GitUrlStep (TON-323)", () => {
     expect(html).toContain("Create service");
   });
 
-  test("M5b: ProjectRow renders Devices only and omits Cloud in both row and expanded Machines when allowSandbox is false", () => {
+  test("M5b: ProjectRow renders Devices only and omits Cloud in the row and the drawer when allowSandbox is false", () => {
     const project = {
       id: "proj-priv",
       workspaceId: "ws-1",
@@ -261,40 +262,23 @@ describe("Machine-free GitUrlStep (TON-323)", () => {
     ]);
     expect(deniedReadiness).toBe(false);
 
-    const deniedHtml = renderWithCore(
-      <TooltipProvider>
-        <ProjectRow
-          project={project}
-          cloudReady={deniedReadiness}
-          pinned={false}
-          targetsById={new Map()}
-          expanded
-          onToggle={() => undefined}
-          onOpen={() => undefined}
-          onTogglePin={() => undefined}
-          onAddMachine={() => undefined}
-        />
-      </TooltipProvider>,
-    );
-    expect(deniedHtml).toContain("Devices only");
-    expect(deniedHtml).not.toContain(">Cloud<");
-    expect(deniedHtml).not.toContain("/workspace/private-api");
-
-    const normalHtml = renderWithCore(
-      <TooltipProvider>
-        <ProjectRow
-          project={project}
-          cloudReady={undefined}
-          pinned={false}
-          targetsById={new Map()}
-          expanded
-          onToggle={() => undefined}
-          onOpen={() => undefined}
-          onTogglePin={() => undefined}
-          onAddMachine={() => undefined}
-        />
-      </TooltipProvider>,
-    );
-    expect(normalHtml).toContain(">Cloud<");
+    const actions = { onOpen: () => undefined, onNewThread: () => undefined, onTogglePin: () => undefined, onAddMachine: () => undefined };
+    const render = (cloudReady: boolean | undefined) => ({
+      row: renderWithCore(
+        <TooltipProvider>
+          <ProjectRow project={project} cloudReady={cloudReady} pinned={false} targetName={() => undefined} onSelect={() => undefined} actions={actions} />
+        </TooltipProvider>,
+      ),
+      drawer: renderWithCore(
+        <TooltipProvider>
+          <ProjectDrawer project={project} cloudReady={cloudReady} pinned={false} targetsById={new Map()} actions={actions} onClose={() => undefined} />
+        </TooltipProvider>,
+      ),
+    });
+    const denied = render(deniedReadiness);
+    expect(denied.row).toContain("Devices only");
+    expect(denied.row).not.toContain("Cloud");
+    expect(denied.drawer).not.toContain("/workspace/private-api");
+    expect(render(undefined).row).toContain("Cloud");
   });
 });

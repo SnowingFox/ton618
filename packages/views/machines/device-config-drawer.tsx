@@ -17,11 +17,9 @@ import {
   DialogTitle,
   Input,
   SettingsRow,
-  SideSheet,
-  SideSheetBody,
   toast,
 } from "@ton618/ui";
-import { useIsPhone } from "../settings/responsive";
+import { FactRow, SettingsDrawer, SettingsDrawerFooter, SettingsGroup } from "../common/settings-drawer";
 import {
   isPersonalDevice,
   useCanManageDevice,
@@ -31,14 +29,9 @@ import {
 } from "./device-access-controls";
 import { DeviceAudienceRows, DeviceScopeTrack, scopeCaption } from "./device-audience-controls";
 import { isImeEnter, shareDialogAfterRevision } from "./device-settings-model";
-import { DeviceFacts, DeviceSheetHeader, FactRow, SettingsGroup } from "./device-settings-cards";
+import { DeviceFacts, DeviceSheetHeader } from "./device-settings-cards";
 import { SshKeyForm } from "./ssh-host-form";
 
-/**
- * The right-hand Device settings drawer (TON-331). A modal sheet portalled over the whole
- * viewport, sidebar included, with a focus trap. Its body is the calm canvas that the white
- * settings cards float on; an optional footer stays pinned under the scrolling cards.
- */
 export function DeviceSheet({
   onClose,
   title = "Device settings",
@@ -51,19 +44,15 @@ export function DeviceSheet({
   device?: PairedDevice;
   footer?: React.ReactNode;
 }>) {
-  const phone = useIsPhone();
   return (
-    <SideSheet
-      modal
+    <SettingsDrawer
       label="Device settings"
       onClose={onClose}
-      presentation={phone ? "fullscreen" : "overlay"}
-      className={phone ? undefined : "w-[min(440px,calc(100%-48px))]"}
+      header={<DeviceSheetHeader title={title} device={device} />}
+      footer={footer}
     >
-      <DeviceSheetHeader title={title} device={device} />
-      <SideSheetBody className="flex flex-col gap-5 bg-bg px-4 pt-4 pb-6 text-caption">{children}</SideSheetBody>
-      {footer}
-    </SideSheet>
+      {children}
+    </SettingsDrawer>
   );
 }
 
@@ -140,10 +129,7 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
   const readOnly = accessSummary(device);
   const dirty = editable && (renamed || sharingChanged);
   const footer = dirty ? (
-    <div
-      data-slot="device-settings-footer"
-      className="flex shrink-0 items-center justify-end gap-2 border-t-[0.5px] border-border-1 bg-panel px-4 py-3 max-sm:pb-[calc(env(safe-area-inset-bottom)+0.75rem)]"
-    >
+    <SettingsDrawerFooter slot="device-settings-footer">
       <span className="mr-auto text-caption text-muted-foreground-2">Unsaved changes</span>
       <Button
         variant="ghost"
@@ -164,7 +150,7 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
       >
         {update.isPending ? "Saving…" : "Save changes"}
       </Button>
-    </div>
+    </SettingsDrawerFooter>
   ) : null;
   return (
     <DeviceSheet onClose={onClose} title={device.name} device={device} footer={footer}>

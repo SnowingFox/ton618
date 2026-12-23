@@ -56,7 +56,10 @@ export function SourceStep({
   onPick,
   onClose,
   onManageGitHub,
+  scope,
 }: {
+  /** Personal or Workspace. */
+  scope?: React.ReactNode;
   machines: readonly ExecutionTarget[];
   onPick: (source: NewProjectSource) => void;
   onClose: () => void;
@@ -153,6 +156,7 @@ export function SourceStep({
         )}
       </div>
       <PaletteFooter
+        start={scope}
         hints={[
           { keys: "↵", label: "Open" },
           { keys: "Esc", label: "Close" },

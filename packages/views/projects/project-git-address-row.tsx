@@ -40,7 +40,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
       {
         onSuccess: (p) => {
           setDraft(p.repoUrl ?? ""); // the saved form, also when that is what the project had
-          const note = p.gitCheck?.note ?? (project.onlyUserId && p.repoUrl && !saved ? `${p.name} can run in the cloud now. Still only you see it` : undefined);
+          const note = p.gitCheck?.note ?? (project.onlyUserId && p.repoUrl && !saved ? `${p.name} can run in the cloud now. Still only you can open it` : undefined);
           toast.success(p.repoUrl ? "Git address saved" : "Git address removed", note ? { description: note, duration: 10_000 } : undefined);
         },
       },
