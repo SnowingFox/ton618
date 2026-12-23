@@ -13,6 +13,7 @@ import {
   useCreateWorkspaceInviteLink,
   useSendTurn,
   useThread,
+  useUpdatePreferences,
   useWorkspaceStore,
   type PlatformAdapter,
   type Thread,
@@ -35,21 +36,29 @@ afterEach(() => {
 });
 
 /** A page on thread "t" whose newest answer is `turnId`, signed in as "me". */
-function openThread({ visibility = "workspace", on = true, live = false }: { visibility?: Thread["visibility"]; on?: boolean; live?: boolean } = {}) {
+function openThread({ visibility = "workspace", on = true, live = false, answerAds = true, settingsHold = Promise.resolve() }: { visibility?: Thread["visibility"]; on?: boolean; live?: boolean; answerAds?: boolean | null; settingsHold?: Promise<void> } = {}) {
   const storage = createMemoryStorage();
   setCoreStorageAdapter(storage);
   const client = createDefaultQueryClient();
   const server = { onlyViewer: true, thread: { id: "t", workspaceId: "ws", createdByUserId: "me", visibility, status: "idle" } as Thread, hold: Promise.resolve(), reads: 0 };
   const reply = () => ({ thread: { ...server.thread }, onlyViewer: server.onlyViewer, turns: [], blocks: [], latestSeq: 0 }) as unknown as ThreadDetail;
-  const page = { turnId: "turn-1", show: false, slot: null as ReturnType<typeof useAnswerAdSlot>, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null) };
+  const page = { turnId: "turn-1", show: false, slot: null as ReturnType<typeof useAnswerAdSlot>, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null), setAds: (_on: boolean) => Promise.resolve<unknown>(null) };
   const holds = { send: Promise.resolve(), ad: Promise.resolve() };
   const ads = { asked: [] as unknown[], reply: { ad: null } as object };
+  const settings = { answerAds, hold: settingsHold };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(input), "https://example.test").pathname;
     if (path === "/ads/answer") {
       ads.asked.push(JSON.parse(String(init?.body)));
       await holds.ad;
       return Response.json(ads.reply);
+    }
+    if (path === "/api/preferences") {
+      if (init?.method === "PATCH") Object.assign(settings, JSON.parse(String(init.body)));
+      const now = { answerAds: settings.answerAds };
+      if (init?.method !== "PATCH") await settings.hold;
+      init?.signal?.throwIfAborted();
+      return Response.json(now);
     }
     if (path === "/api/threads/t/turns") {
       const id = page.turnId;
@@ -78,6 +87,8 @@ function openThread({ visibility = "workspace", on = true, live = false }: { vis
     const create = useCreateThread();
     const invite = useCreateWorkspaceInvitation();
     const link = useCreateWorkspaceInviteLink();
+    const save = useUpdatePreferences();
+    page.setAds = (answerAds) => save.mutateAsync({ answerAds });
     page.send = () => send.mutateAsync({ threadId: "t", input: { message: "hello" } });
     page.create = () => create.mutateAsync({ initialMessage: "hello" } as Parameters<typeof create.mutateAsync>[0]);
     page.invite = () => invite.mutateAsync({ workspaceId: "ws", input: { email: "you@example.test", role: "member" } });
@@ -111,7 +122,7 @@ function openThread({ visibility = "workspace", on = true, live = false }: { vis
   };
   const event = (thread: Partial<Thread>) =>
     applyWorkspaceEventToQueryClient(client, { type: "thread.updated", threadId: "t", thread: { ...server.thread, ...thread } } as Parameters<typeof applyWorkspaceEventToQueryClient>[1]);
-  return { page, ads, server, holds, client, answer, event, signIn, rerender: () => root.render(tree()) };
+  return { page, ads, settings, server, holds, client, answer, event, signIn, rerender: () => root.render(tree()) };
 }
 
 describe("the sample under an answer", () => {
@@ -248,5 +259,77 @@ describe("a real ad under an answer", () => {
     shared.client.setQueryData(queryKeys.threads.detail("t"), (d: ThreadDetail | undefined) => (d ? { ...d, onlyViewer: false } : d));
     await shared.answer("quiet-2");
     expect(shared.ads.asked).toEqual([]);
+  });
+});
+
+describe("ads turned off in Settings", () => {
+  const AD = { brand: "Brand", title: "Title", text: "Text", cta: "Go", href: "https://api.trygravity.ai/track/click?p=1" };
+
+  test("neither an ad nor the sample, and nothing is asked for", async () => {
+    for (const live of [true, false]) {
+      const t = openThread({ live, answerAds: false });
+      t.ads.reply = { ad: AD };
+      await t.answer(`off-${live}`);
+      expect(t.page.slot).toBeNull();
+      expect(t.ads.asked).toEqual([]);
+      unmount();
+    }
+  });
+
+  test("a card on screen goes at once; turned on again, only the next answer has one", async () => {
+    const t = openThread({ live: true });
+    t.ads.reply = { ad: AD };
+    await t.answer("card");
+    expect(t.page.slot).toEqual(AD);
+    await t.page.setAds(false);
+    await settle();
+    expect(t.page.slot).toBeNull();
+    await t.page.setAds(true);
+    await settle();
+    expect(t.page.slot).toBeNull();
+    await t.answer("card-2");
+    expect(t.page.slot).toEqual(AD);
+  });
+
+  test("turned off in another window: the next answer here has none, real or sample", async () => {
+    for (const live of [true, false]) {
+      const t = openThread({ live });
+      t.ads.reply = { ad: AD };
+      await t.answer(`before-${live}`);
+      expect(t.page.show).toBe(true);
+      const asked = t.ads.asked.length;
+      t.settings.answerAds = false;
+      await t.answer(`after-${live}`, async () => {
+        await t.page.send();
+        await settle();
+      });
+      expect(t.page.slot).toBeNull();
+      expect(t.ads.asked).toHaveLength(asked);
+      unmount();
+    }
+  });
+
+  test("nothing while the setting is unknown, and a late old reading doesn't turn ads on again", async () => {
+    let release = () => {};
+    const t = openThread({ settingsHold: new Promise<void>((resolve) => (release = resolve)) });
+    await t.answer("unknown");
+    expect(t.page.slot).toBeNull();
+    release();
+    await settle();
+    expect(t.page.slot).toBe("sample");
+    t.settings.hold = new Promise<void>((resolve) => (release = resolve));
+    const late = t.client.refetchQueries({ queryKey: queryKeys.preferences.all });
+    await t.page.setAds(false);
+    release();
+    await late;
+    await settle();
+    expect(t.client.getQueryData<{ answerAds?: boolean }>(queryKeys.preferences.all)?.answerAds).toBe(false);
+    expect(t.page.slot).toBeNull();
+  });
+
+  test("a server that doesn't know the setting gets no ads", async () => {
+    const t = openThread({ answerAds: null });
+    await t.answer("older-server");
+    expect(t.page.slot).toBeNull();
   });
 });

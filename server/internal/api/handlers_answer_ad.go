@@ -60,6 +60,10 @@ func (s *Server) claimAnswerAd(r *http.Request) adClaim {
 	if started, err := time.Parse(time.RFC3339Nano, turn.StartedAt); err != nil || time.Since(started) > adTurnMaxAge {
 		return no
 	}
+	// Turned off in Settings (TON-409): their message is not looked at. Not knowing counts as off.
+	if prefs, err := s.db.GetUserPreferences(ctx, uid); err != nil || !prefs.AnswerAds {
+		return no
+	}
 	topic := adtopic.For(turn.UserMessage)
 	if topic == "" {
 		return adClaim{Reason: "no_topic"}
