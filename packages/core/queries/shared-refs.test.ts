@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import { resetCrewReplies } from "./crew-replies";
-import { parseSharedRef, SHARED_REFS_ROOT } from "./shared-refs";
+import { parseSharedRef } from "./shared-refs";
+import { SHARED_REFS_ROOT } from "./shared-refs-keys";
 
 test("a reference is read exactly, anything else is none", () => {
   assert.deepEqual(parseSharedRef({ kind: "quote", ref: "cap-1:t-4/s-1" }), { kind: "quote", threadId: "cap-1", messageRef: "t-4/s-1" });

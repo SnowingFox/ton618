@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ListCaptainMemoryParams } from "../protocol/memory";
 
 import { invalidatePreviewWorkspaceEvent } from "./preview-keys";
+import { SHARED_REFS_ROOT } from "./shared-refs-keys";
 
 export const memoryQueryKeys = {
   all: ["memory"] as const,
@@ -21,6 +22,11 @@ export function invalidateSharedContextWorkspaceEvent(
   if (event.type === "drive.updated") {
     void queryClient.invalidateQueries({
       queryKey: event.threadId ? (["drive", event.threadId] as const) : (["drive"] as const),
+    });
+    // Cards of its files hold an id: a moved or renamed file is somewhere else now.
+    void queryClient.invalidateQueries({
+      queryKey: SHARED_REFS_ROOT,
+      predicate: ({ queryKey: [, , source, kind] }) => kind === "drive" && (!event.threadId || source === event.threadId),
     });
     return;
   }

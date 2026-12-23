@@ -37,4 +37,5 @@ export * from "./cache-clear";
 export * from "./issue-panel";
 export * from "./crew-replies";
 export * from "./shared-refs";
+export * from "./shared-refs-keys";
 export * from "./message-return";

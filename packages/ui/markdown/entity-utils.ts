@@ -97,7 +97,7 @@ const ENTITY_SCAN_RE = new RegExp(
     // 7: ISSUE-123
     `(([A-Z][A-Z0-9]{1,7})-(\\d+))`,
     // 8: @captain:name (a typed mention)
-    `(@(?:captain|thread|issue|person):[^\\s@,;()\\[\\]{}<>"'\`]+)`,
+    `(@(?:captain|thread|issue|person):[^\\s@,;()\\[\\]{}<>"'\`。，！？；：、…（）【】「」『』《》“”]+)`,
   ].join("|"),
   "g"
 )
@@ -307,7 +307,7 @@ export function tokenizeEntities(text: string): EntityTokenSegment[] {
     }
 
     if (match[18] !== undefined && (!prevChar || !/[\w.+-]/.test(prevChar))) {
-      const raw = match[18].replace(/[.!?:。，！？；：、]+$/, "")
+      const raw = match[18].replace(/[.!?:]+$/, "")
       effectiveEnd = matchStart + raw.length
       ref = { kind: "mention", raw, id: raw }
     }

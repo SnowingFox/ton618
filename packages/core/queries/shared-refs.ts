@@ -4,14 +4,13 @@ import { useApi } from "../platform/context";
 import type { TurnAttachment } from "../protocol/targets";
 import type { ChatMessage, SharedDriveFile } from "../protocol/thread-chat";
 import { useAuthMe } from "./github";
+import { isSharedFrom, SHARED_REFS_ROOT } from "./shared-refs-keys";
 
 /**
  * What a message hands over from another chat or a Drive (TON-428). The message holds only where it is; this reads it
  * from there with the viewer's rights now. Never written to disk, read again when a card comes back into view, and
- * dropped at once when somebody's access to a thread changes.
+ * dropped at once when somebody's access to a thread changes, or the server refuses its source's thread or Drive.
  */
-export const SHARED_REFS_ROOT = ["shared-refs"] as const;
-
 export type SharedRef =
   | { kind: "quote"; threadId: string; messageRef: string }
   | { kind: "drive"; captainId: string; entryId: string; version: number };
@@ -82,7 +81,7 @@ export function useSharedContent(ref: SharedRef) {
 /** Drops what was read from `threadId` (everything without one). Cards on screen read again. */
 export function resetSharedRefs(client: QueryClient, threadId?: string): void {
   generation(client).n += 1;
-  const filters = { queryKey: SHARED_REFS_ROOT, predicate: (q: Query) => !threadId || q.queryKey[2] === threadId };
+  const filters = { queryKey: SHARED_REFS_ROOT, predicate: (q: Query) => !threadId || isSharedFrom(q, threadId) };
   void client.cancelQueries(filters);
   void client.resetQueries(filters);
 }

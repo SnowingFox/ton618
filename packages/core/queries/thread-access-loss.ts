@@ -1,8 +1,9 @@
-import { notifyManager, type Query, type QueryClient } from "@tanstack/react-query";
+import { notifyManager, type Query, type QueryCache, type QueryClient } from "@tanstack/react-query";
 import { useComposerStore } from "../stores/composer-store";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { isWorkspaceScopedQuery } from "./session-isolation";
+import { isSharedFrom, SHARED_REFS_ROOT } from "./shared-refs-keys";
 import { discardThreadSnapshot } from "./thread-snapshots";
 
 /** The server refused this person the thread: it is gone, or no longer theirs to see. */
@@ -25,7 +26,23 @@ function dropKeptText(threadId: string): void {
   }
 }
 
-/** Whether a query can show something of `threadId`. Issues and crew replies have their own reset. */
+/** What is on screen takes the refusal without asking again; a read that is still running never arrives. */
+function takeRefusal(cache: QueryCache, query: Query, error: unknown): void {
+  if (query.getObserversCount() === 0) {
+    cache.remove(query);
+    return;
+  }
+  query.reset();
+  query.setState({ status: "error", error: error as Error, errorUpdatedAt: Date.now(), errorUpdateCount: 1 });
+}
+
+/** `source` was refused as a whole: the cards that messages in other chats show of it close (TON-428). */
+function closeSharedRefs(client: QueryClient, error: unknown, source: string): void {
+  const cache = client.getQueryCache();
+  for (const query of cache.findAll({ queryKey: SHARED_REFS_ROOT, predicate: (q) => isSharedFrom(q, source) })) takeRefusal(cache, query, error);
+}
+
+/** Whether a query can show something of `threadId`. Issues, crew replies and shared cards have their own reset. */
 function canShow(query: Query, threadId: string): boolean {
   const [root, kind, id] = query.queryKey;
   if (!isWorkspaceScopedQuery(query) || root === "issues" || root === "crew-replies" || root === "shared-refs") return false;
@@ -82,6 +99,7 @@ export function forgetThread(client: QueryClient, threadId: string, refused?: Qu
 export function dropRefusedThread(client: QueryClient, error: unknown, query: Query<unknown, unknown>): void {
   const [root, kind, id] = query.queryKey;
   if (root !== "threads" || kind !== "detail" || typeof id !== "string" || !isThreadRefusal(error)) return;
+  notifyManager.batch(() => closeSharedRefs(client, error, id));
   const shown = query.state.data !== undefined || id in useThreadStreamStore.getState().threads;
   query.setState({ data: undefined, dataUpdatedAt: 0 });
   if (shown) {
@@ -92,15 +110,15 @@ export function dropRefusedThread(client: QueryClient, error: unknown, query: Qu
   }
 }
 
-/** The server refused one file, not the captain: it is gone, or can't be read as a file. */
-function isAboutOneFile(error: unknown): boolean {
+/** The server refused one file or message, not where it is from: it is gone, or can't be read as a file. */
+function isAboutOneItem(error: unknown): boolean {
   const { message, code } = error as { message?: unknown; code?: unknown };
-  return message === "drive entry not found" || message === "file not found" || code === "read_only_file" || code === "symlink_rejected";
+  return message === "drive entry not found" || message === "file not found" || message === "message not found" || code === "read_only_file" || code === "symlink_rejected";
 }
 
 /** The server refused this person a captain's Drive, memory or home files as a whole. */
 export function isCaptainRefusal(error: unknown): boolean {
-  return isThreadRefusal(error) && !isAboutOneFile(error);
+  return isThreadRefusal(error) && !isAboutOneItem(error);
 }
 
 /** What is read from a captain's home; its pull requests come from the Git host. */
@@ -121,18 +139,16 @@ function sameStore([root, captainId, kind]: readonly unknown[], key: readonly un
  * more. Each list, search and file has an answer of its own, and the others would come back from memory as
  * soon as somebody clears the search or opens a file again. All of them go at once: what is on screen takes
  * the refusal, a read that is still running is cancelled, and nothing shows until the server gives it again.
+ *
+ * A card in another chat reads the same Drive, so a refusal of either closes both.
  */
 export function dropRefusedCaptainStore(client: QueryClient, error: unknown, refusedKey: readonly unknown[]): void {
   if (!isCaptainRefusal(error)) return;
+  const card = refusedKey[0] === SHARED_REFS_ROOT[0];
+  const store = card ? ["drive", refusedKey[2]] : refusedKey;
   const cache = client.getQueryCache();
   notifyManager.batch(() => {
-    for (const query of cache.findAll({ predicate: ({ queryKey }) => sameStore(refusedKey, queryKey) })) {
-      if (query.getObserversCount() === 0) {
-        cache.remove(query);
-        continue;
-      }
-      query.reset();
-      query.setState({ status: "error", error: error as Error, errorUpdatedAt: Date.now(), errorUpdateCount: 1 });
-    }
+    for (const query of cache.findAll({ predicate: ({ queryKey }) => sameStore(store, queryKey) })) takeRefusal(cache, query, error);
+    if (store[0] === "drive" && typeof store[1] === "string") closeSharedRefs(client, error, store[1]);
   });
 }
