@@ -108,4 +108,6 @@ type MessageSource struct {
 	WakeupID     string `json:"wakeupId,omitempty"`
 	SetAt        string `json:"setAt,omitempty"`
 	ScheduledFor string `json:"scheduledFor,omitempty"`
+	// restart: the turn it goes on with.
+	CutTurnID string `json:"cutTurnId,omitempty"`
 }

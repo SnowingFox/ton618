@@ -60,7 +60,7 @@ func ChatAnswersFor(th protocol.Thread, turnID string, status ChatAnswerStatus, 
 	var out []ChatAnswer
 	at := map[string]int{}
 	for _, src := range sources {
-		// Connector messages have a conversation, and so has a turn that goes on after a restart (TON-374).
+		// Only messages from a chat have a conversation.
 		if src == nil || src.ConversationID == "" {
 			continue
 		}

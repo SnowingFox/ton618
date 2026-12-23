@@ -29,6 +29,13 @@ func PressStop(c *Coordinator, threadID string) {
 	c.active[threadID].stopped.Store(true)
 }
 
+// SteerFromChat is a chat message that the thread's running turn has taken.
+func SteerFromChat(c *Coordinator, threadID string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	c.active[threadID].rememberSteerSource("s1", &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "c1"})
+}
+
 // SetReconnectNoticeDelay changes when c's chats say "Reconnecting".
 func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Lock()

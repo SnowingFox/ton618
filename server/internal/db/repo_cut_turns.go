@@ -21,10 +21,13 @@ func (d *DB) EndCutTurn(ctx context.Context, turnID string, status protocol.Turn
 		if err := markCut(ctx, tx, []string{turnID}, agentStopped); err != nil {
 			return err
 		}
-		if _, err := updateTurnStatus(ctx, tx, turnID, status, errCode, errMsg, durationMS); err != nil || !agentStopped || goOn == (GoOn{}) {
-			return err
+		if agentStopped {
+			if err := letGoOn(ctx, tx, turnID, goOn); err != nil {
+				return err
+			}
 		}
-		return letGoOn(ctx, tx, turnID, goOn)
+		_, err := updateTurnStatus(ctx, tx, turnID, status, errCode, errMsg, durationMS)
+		return err
 	})
 }
 

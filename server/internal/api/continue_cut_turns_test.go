@@ -105,8 +105,7 @@ func (f restartFixture) waits(cut protocol.TurnRecord) bool {
 
 func TestThreadGoesOnAsTheSamePersonInTheSameSession(t *testing.T) {
 	f := newRestartFixture(t)
-	chat := &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: "lark", ConversationID: "c1", ExternalMessageID: "m1"}
-	cut := f.cut(f.thread("workspace", false), f.editor.ID, chat)
+	cut := f.cut(f.thread("workspace", false), f.editor.ID, nil)
 	f.round()
 	if f.next(cut) != nil || !f.waits(cut) {
 		t.Fatal("it must wait while its device is away")
@@ -120,8 +119,8 @@ func TestThreadGoesOnAsTheSamePersonInTheSameSession(t *testing.T) {
 	if next.UserID != f.editor.ID || next.UserMessage != continueMessage {
 		t.Errorf("went on as %s with:\n%s", next.UserID, next.UserMessage)
 	}
-	if s := next.Source; s.Via != "lark" || s.ConversationID != "c1" || s.ExternalMessageID != "m1" {
-		t.Errorf("the chat message it answers is lost: %+v", s)
+	if next.Source.CutTurnID != cut.ID {
+		t.Errorf("it goes on with %q, want %q", next.Source.CutTurnID, cut.ID)
 	}
 	f.round()
 	if last := f.next(cut); last == nil || last.ID != next.ID || f.waits(cut) {
@@ -174,7 +173,7 @@ func TestThreadWaitsForAPersonWhenSomethingChanged(t *testing.T) {
 			change(th, cut)
 			// The check in the transaction alone, without the friendlier ones before it.
 			_, err := f.store.StartThreadTurn(f.ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "x", UserID: f.creator.ID, Status: protocol.TurnStatusRunning,
-				Source: &protocol.MessageSource{Kind: protocol.MessageSourceRestart}}, nil, nil)
+				Source: &protocol.MessageSource{Kind: protocol.MessageSourceRestart, CutTurnID: cut.ID}}, nil, nil)
 			if !errors.Is(err, db.ErrContinueOver) {
 				t.Errorf("the transaction says %v", err)
 			}
@@ -183,6 +182,64 @@ func TestThreadWaitsForAPersonWhenSomethingChanged(t *testing.T) {
 				t.Errorf("it still waits = %v, or went on: %+v, %v", f.waits(cut), turns, err)
 			}
 		})
+	}
+}
+
+// Two planned stops. The first cut still waits for its device when newer work of the same person is cut too: it
+// must not start in the name of the newer one, nor take its place away.
+func TestAnEarlierCutNeverGoesOnForALaterOne(t *testing.T) {
+	f := newRestartFixture(t)
+	th := f.thread("workspace", true)
+	first := f.cut(th, f.creator.ID, nil)
+	f.round() // its device is away
+	latest := f.cut(th, f.creator.ID, nil)
+	f.online()
+	if !f.waits(first) || !f.waits(latest) {
+		t.Fatal("both were going to go on: else this proves nothing")
+	}
+	if err := f.srv.goOn(f.ctx, db.TurnToContinue{ThreadID: th.ID, TurnID: first.ID, UserID: f.creator.ID, TargetID: th.TargetID}); !errors.Is(err, db.ErrContinueOver) {
+		t.Errorf("the earlier cut: %v", err)
+	}
+	if f.next(latest) != nil || !f.waits(latest) {
+		t.Fatal("the earlier cut used up the newer one")
+	}
+	f.round()
+	if next := f.next(latest); next == nil || next.Source.CutTurnID != latest.ID || f.waits(first) || f.waits(latest) {
+		t.Errorf("went on with %+v, the first still waits = %v", next, f.waits(first))
+	}
+}
+
+// Whoever wrote in a chat may have got an answer already, so such a turn waits for a person.
+func TestTurnsThatAnswerAChatNeverGoOn(t *testing.T) {
+	f := newRestartFixture(t)
+	f.online()
+	for _, via := range []string{"lark", "github"} {
+		cut := f.cut(f.thread("workspace", true), f.creator.ID, &protocol.MessageSource{Kind: protocol.MessageSourceConnector, Via: via, ConversationID: "c1", ExternalMessageID: "m1"})
+		if f.waits(cut) {
+			t.Errorf("%s: it waits to go on", via)
+		}
+		if f.round(); f.next(cut) != nil {
+			t.Errorf("%s: it went on", via)
+		}
+	}
+}
+
+// Going on is switched off for a start so short that the scheduler hardly leads: what waited stays with the
+// person all the same.
+func TestAShortStartWithTheSwitchOffCounts(t *testing.T) {
+	f := newRestartFixture(t)
+	f.online()
+	cut := f.cut(f.thread("workspace", false), f.creator.ID, nil)
+	ctx, stop := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); f.srv.ContinueCutTurns(ctx, false) }() // no scheduler here, so it never leads
+	for deadline := time.Now().Add(3 * time.Second); f.waits(cut) && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	<-done
+	if f.round(); f.next(cut) != nil {
+		t.Error("it went on after the switch was on again")
 	}
 }
 

@@ -126,9 +126,23 @@ func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
 	return true
 }
 
-// CancelTurn gracefully stops the currently active turn on threadID.
+// CancelTurn gracefully stops the currently active turn on threadID. Its thread does not go on by itself after a
+// restart either: dontContinue comes first, so a turn that starts by itself right now is found by cancelTurn.
+// No turn found can also mean that a draining server has just cut it and let the thread go on: once more, then.
 func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
-	c.dontContinue(ctx, threadID) // first: a turn that starts by itself right now is then found below
+	err := c.dontContinue(ctx, threadID)
+	cancelErr := c.cancelTurn(ctx, threadID)
+	if errors.Is(cancelErr, ErrNoActiveTurn) {
+		err = c.dontContinue(ctx, threadID)
+		cancelErr = c.cancelTurn(ctx, threadID)
+	}
+	if err != nil {
+		return err // the turn is stopped, but nobody may believe that this is all
+	}
+	return cancelErr
+}
+
+func (c *Coordinator) cancelTurn(ctx context.Context, threadID string) error {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
 	var active harness.ActiveTurn

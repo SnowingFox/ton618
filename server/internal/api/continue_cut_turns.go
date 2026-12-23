@@ -35,7 +35,7 @@ var errDeviceAway = errors.New("the device is not connected")
 // on false (the operator's choice) they wait for a person, for good.
 func (s *Server) ContinueCutTurns(ctx context.Context, on bool) {
 	for {
-		if s.automations != nil && s.automations.IsLeader() {
+		if !on || s.automations != nil && s.automations.IsLeader() {
 			if err := s.continueCutTurns(ctx, on); err != nil && ctx.Err() == nil {
 				log.Printf("restart: cut threads: %s", errkind.Of(err))
 			}
@@ -69,7 +69,7 @@ func (s *Server) continueCutTurns(ctx context.Context, on bool) error {
 			// later
 		default:
 			log.Printf("restart: thread %s waits for a person: %s", cut.ThreadID, errkind.Of(err))
-			if err := s.db.DontContinue(ctx, cut.ThreadID); err != nil {
+			if err := s.db.DontContinueTurn(ctx, cut.TurnID); err != nil {
 				return err
 			}
 		}
@@ -81,10 +81,6 @@ func (s *Server) continueCutTurns(ctx context.Context, on bool) error {
 // it still may is decided in the transaction that starts it (db.takeContinue).
 func (s *Server) goOn(ctx context.Context, cut db.TurnToContinue) error {
 	th, err := s.db.GetThread(ctx, cut.ThreadID)
-	if err != nil {
-		return err
-	}
-	tr, err := s.db.GetTurn(ctx, cut.TurnID)
 	if err != nil {
 		return err
 	}
@@ -106,11 +102,7 @@ func (s *Server) goOn(ctx context.Context, cut db.TurnToContinue) error {
 	if th.IsCaptain && !s.coordinator.CanAutoWakeCaptain(ctx, th.ID) {
 		return errors.New("the captain is not woken automatically now")
 	}
-	source := &protocol.MessageSource{Kind: protocol.MessageSourceRestart}
-	if from := tr.Source; from != nil && from.ConversationID != "" { // the answer still belongs to that chat message
-		source.Via, source.Author, source.Title = from.Via, from.Author, from.Title
-		source.ConversationID, source.ExternalMessageID, source.MergedMessageIDs = from.ConversationID, from.ExternalMessageID, from.MergedMessageIDs
-	}
+	source := &protocol.MessageSource{Kind: protocol.MessageSourceRestart, CutTurnID: cut.TurnID}
 	if _, err := s.coordinator.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: continueMessage, UserID: cut.UserID, AutoWake: true, Source: source}); err != nil {
 		return err
 	}

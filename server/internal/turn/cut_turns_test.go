@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -459,13 +460,14 @@ func (r workingRunner) StartTurn(ctx context.Context, on target.ExecutionTarget,
 // Which threads a planned stop lets go on by themselves.
 func TestPlannedStopLetsTheThreadGoOn(t *testing.T) {
 	for name, tc := range map[string]struct {
-		off, silent, stopped bool
-		want                 int
+		off, silent, stopped, chat bool
+		want                       int
 	}{
 		"an agent that worked":         {want: 1},
 		"switched off":                 {off: true},
 		"an agent that had not begun":  {silent: true},
 		"somebody pressed Stop before": {stopped: true},
+		"a chat wrote to it meanwhile": {chat: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newCutEnv(t)
@@ -490,6 +492,9 @@ func TestPlannedStopLetsTheThreadGoOn(t *testing.T) {
 			if tc.stopped {
 				turn.PressStop(c, th.ID)
 			}
+			if tc.chat {
+				turn.SteerFromChat(c, th.ID)
+			}
 			e.stop(c)
 			list, err := e.store.TurnsToContinue(ctx)
 			if err != nil || len(list) != tc.want {
@@ -499,6 +504,98 @@ func TestPlannedStopLetsTheThreadGoOn(t *testing.T) {
 				t.Errorf("goes on as %+v", list[0])
 			}
 		})
+	}
+}
+
+// slowEnd holds the first end of a cut turn back until it is released.
+type slowEnd struct {
+	*db.DB
+	writing, release chan struct{}
+	once             sync.Once
+}
+
+func (s *slowEnd) EndCutTurn(ctx context.Context, id string, status protocol.TurnStatus, code, message string, ms *int64, stopped bool, goOn db.GoOn) error {
+	s.once.Do(func() { close(s.writing); <-s.release })
+	return s.DB.EndCutTurn(ctx, id, status, code, message, ms, stopped, goOn)
+}
+
+// Somebody presses Stop while the server that stops is already writing down that the thread goes on.
+func TestStopWhileTheEndOfACutTurnIsWritten(t *testing.T) {
+	e := newCutEnv(t)
+	e.wrap = func(r harness.Runner) harness.Runner { return workingRunner{r} }
+	slow := &slowEnd{DB: e.store, writing: make(chan struct{}), release: make(chan struct{})}
+	ctx := context.Background()
+	th := e.thread(false)
+	c := e.serverOn(slow)
+	c.SetContinueAfterRestart(true)
+	res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "work", UserID: db.DefaultUserID})
+	if err != nil || res.Turn == nil {
+		t.Fatalf("start: %+v, %v", res, err)
+	}
+	e.waitStarted()
+	done := make(chan struct{})
+	go func() { defer close(done); e.stop(c) }()
+	<-slow.writing
+	err = c.CancelTurn(ctx, th.ID)
+	close(slow.release)
+	<-done
+	if err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if list, err := e.store.TurnsToContinue(ctx); err != nil || slices.ContainsFunc(list, func(w db.TurnToContinue) bool { return w.TurnID == res.Turn.ID }) {
+		t.Errorf("Stop said ok, and the thread goes on: %+v, %v", list, err)
+	}
+}
+
+// otherServerEnds writes the end of a turn that another server cut right after a Stop has looked for it here.
+type otherServerEnds struct {
+	*db.DB
+	end  func()
+	once sync.Once
+}
+
+func (s *otherServerEnds) DontContinue(ctx context.Context, threadID string) error {
+	err := s.DB.DontContinue(ctx, threadID)
+	s.once.Do(s.end)
+	return err
+}
+
+// After a hot reload the old server cuts a turn while Stop has reached the new one. By the time the new one
+// asks for the turn, it is over there.
+func TestStopWhileTheOldServerCutsTheTurn(t *testing.T) {
+	e := newCutEnv(t)
+	ctx := context.Background()
+	th := e.thread(false)
+	if err := e.store.UpdateThreadSessionID(ctx, th.ID, "session", true); err != nil {
+		t.Fatal(err)
+	}
+	cut, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "work", Harness: th.Harness, Status: protocol.TurnStatusRunning}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := func() bool {
+		list, err := e.store.TurnsToContinue(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(list, func(w db.TurnToContinue) bool { return w.TurnID == cut.ID })
+	}
+	c := e.serverOn(&otherServerEnds{DB: e.store, end: func() {
+		if err := e.store.EndCutTurn(ctx, cut.ID, protocol.TurnStatusCancelled, turn.ServerRestartedCode, "", nil, true, db.GoOn{UserID: db.DefaultUserID, TargetID: th.TargetID}); err != nil {
+			t.Error(err)
+		}
+		if err := e.store.UpdateThreadStatus(ctx, th.ID, protocol.ThreadStatusIdle); err != nil {
+			t.Error(err)
+		}
+		if !waits() {
+			t.Error("the old server let nothing go on: else this proves nothing")
+		}
+	}})
+	if err := c.CancelTurn(ctx, th.ID); err != nil && !errors.Is(err, turn.ErrNoActiveTurn) {
+		t.Fatalf("Stop: %v", err)
+	}
+	if waits() {
+		t.Error("Stop said ok, and the thread goes on")
 	}
 }
 
