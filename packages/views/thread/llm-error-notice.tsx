@@ -46,6 +46,7 @@ const NON_GATEWAY_EXCLUDED_CODES = new Set([
   "device_offline",
   "cloud_no_route",
   "cloud_subscription",
+  "run_limit_reached",
 ]);
 
 /**
@@ -106,6 +107,7 @@ const GENERIC_ERROR_TITLES: Record<string, string> = {
   device_offline: "Device went offline",
   cloud_no_route: "Pick a model for this thread",
   cloud_subscription: "Subscription sign-ins aren't supported in Cloud",
+  run_limit_reached: "Cloud run limit reached",
 };
 
 /**

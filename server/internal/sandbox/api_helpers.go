@@ -170,7 +170,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 	out := protocol.CloudConfig{Enabled: s.Enabled(), DefaultSize: cfg.DefaultSize, DeploymentDefaultSize: cfg.DefaultSize, Sizes: []protocol.CloudSize{},
 		Limits: protocol.CloudLimits{MaxRunning: cfg.MaxRunning, IdleAction: string(cfg.IdleAction),
 			IdleAfterSeconds: int64(cfg.IdleAfter / time.Second), PausedRetentionSeconds: int64(cfg.PausedRetention / time.Second),
-			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
+			MaxRunSeconds: int64(s.longestRun(ctx, db.CloudSandboxRow{WorkspaceID: workspaceID, Kind: string(protocol.CloudSandboxKindThread)}).Max / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
 	out.RatesSet = cfg.RatesSet
 	for _, sz := range cfg.Sizes {
 		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}

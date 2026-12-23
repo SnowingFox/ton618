@@ -22,6 +22,25 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		}
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New(s.serviceProblem(e)))
 	}
+	admit := func() error {
+		code, aerr := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID)
+		if aerr == nil {
+			return nil
+		}
+		req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
+		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
+		return &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: aerr, transient: true} // it says nothing against the sandbox
+	}
+	var err error
+	if req.TurnID != "" {
+		// Every new turn asks, also on a sandbox that runs or that another turn holds. One that runs already goes on.
+		if err = admit(); err != nil {
+			return nil, err
+		}
+		if r, err = s.restBeforeTurn(ctx, req, r); err != nil {
+			return nil, err
+		}
+	}
 	// Fast-path attach (TON-217): if the sandbox is already running, actively held by another
 	// turn (e.g. main turn while a side turn attaches), and its daemon is connected, reuse it
 	// immediately without an extra provider Connect or CAS bump that could race its heartbeat.
@@ -30,7 +49,6 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		_ = s.markAgent(ctx, started, false)
 		return started, nil
 	}
-	var err error
 	if r, err = s.waitForOperation(ctx, req, e, r); err != nil {
 		return nil, err
 	}
@@ -44,10 +62,10 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if !s.hasDisk(e, wakeDiskFloor) {
 			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
 		}
-		if code, aerr := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID); aerr != nil {
-			req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
-			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
-			return nil, gateErr(code, r, aerr)
+		if req.TurnID == "" {
+			if err := admit(); err != nil {
+				return nil, err
+			}
 		}
 		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.limitsFor(r.OwnerUserID), e.row.MaxRunning,
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})

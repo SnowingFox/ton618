@@ -242,7 +242,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_MAX_RUNNING_SERVICE` | `5`: how many sandboxes run at once on the Agent37 service, over all workspaces |
 | `TON618_CLOUD_MAX_RUNNING_PERSON` | no limit; `1` on Agent37. How many of a person's sandboxes run at once, over all workspaces |
 | `TON618_CLOUD_MAX_RUNNING_OWNER`, `TON618_CLOUD_MAX_KEPT_OWNER` | `3` and `5`: the same for the server's owner (`TON618_OFFICIAL_OWNER_USER_ID`), when they are more than everybody's |
-| `TON618_CLOUD_FREE_MINUTES` | `0`: free Cloud time per person and calendar month (UTC), over all workspaces, in minutes of 1 vCPU / 4 GiB. It is used before a plan's minutes and credits. 1200 are 10 hours of 2 vCPU / 4 GB |
+| `TON618_CLOUD_FREE_MINUTES` | `0`: free Cloud time per person and calendar month (UTC), over all workspaces, in minutes of 1 vCPU / 4 GiB. It is used before a plan's minutes and credits. 1200 are 10 hours of 2 vCPU / 4 GB. Every new turn asks billing, also on a sandbox that runs; a turn that runs already finishes. Known limit: time that is metered across the end of a month counts for the new month |
 | `TON618_CLOUD_BALANCE_LOW`, `TON618_CLOUD_BALANCE_STOP` | Agent37 only: `1.50` and `0.75` USD. Below the first only the owner gets new sandboxes, below the second nobody does. People read that Cloud is full, the log says why |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
@@ -251,7 +251,8 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
 | `TON618_CLOUD_PAUSED_RETENTION` | `168h`: how long a used sandbox is kept at least after its last use. The provider itself keeps it without an end |
-| `TON618_CLOUD_MAX_RUN` | `24h` |
+| `TON618_CLOUD_MAX_RUN` | `24h`: how long a sandbox runs without a pause. Then its turns end with `run_limit_reached`, push their branch, and the sandbox is saved and paused. The next message wakes it. Turns that have not ended after 5 minutes lose it |
+| `TON618_CLOUD_MAX_RUN_FREE` | unset = like everybody; `2h` on Agent37. The same for a workspace that has no plan, credits or balance left, so that only free time pays |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
 | `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
 | `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 `2`: running and paused sandboxes per person, over all workspaces |

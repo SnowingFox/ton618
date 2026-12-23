@@ -185,7 +185,10 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		return
 	}
 	busy := r.BusyHolder != "" || s.Busy(r.ID)
-	tooLong := s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun
+	_, over, tooLong := s.ranTooLong(ctx, r, now)
+	if tooLong && busy && over < endTurnsGrace && s.canPause(r) {
+		return // the servers that run its turns end them now (endLongTurns)
+	}
 	// The provider's own timeout trails ExpiresAt by idleGrace, so ton618 acts first, with time to save.
 	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
 	if !tooLong && !idle {

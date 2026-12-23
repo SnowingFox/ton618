@@ -65,9 +65,10 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		now := s.now()
 		d := time.Duration(minutes) * time.Minute
 		var maxLeft time.Duration
-		hasMaxRun := s.cfg.MaxRun > 0 && r.LastRunningAt != nil
+		longest := s.longestRun(ctx, r).Max
+		hasMaxRun := longest > 0 && r.LastRunningAt != nil
 		if hasMaxRun {
-			maxLeft = s.cfg.MaxRun - now.Sub(*r.LastRunningAt)
+			maxLeft = longest - now.Sub(*r.LastRunningAt)
 			if maxLeft <= 0 {
 				return r, fmt.Errorf("%w: sandbox reached its maximum continuous run time", db.ErrConflict)
 			}
@@ -90,7 +91,7 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		}
 		exp := s.now().Add(d)
 		if hasMaxRun {
-			if maxDeadline := r.LastRunningAt.Add(s.cfg.MaxRun); exp.After(maxDeadline) {
+			if maxDeadline := r.LastRunningAt.Add(longest); exp.After(maxDeadline) {
 				exp = maxDeadline
 			}
 		}

@@ -651,7 +651,9 @@ export type CloudTurnErrorCode =
   | "cloud_full"
   | "cloud_unavailable"
   /** The thread's harness CLI isn't in the sandbox and couldn't be installed (TON-209). */
-  | "harness_missing";
+  | "harness_missing"
+  /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */
+  | "run_limit_reached";
 
 /** GET /api/usage/summary → `cloud`: sandbox running time, count and cost over the range. */
 export interface CloudUsage {

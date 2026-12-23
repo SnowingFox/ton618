@@ -202,6 +202,7 @@ func (l *sandboxLease) tick(requestID string) bool {
 	if r.State != protocol.CloudSandboxRunning {
 		return false
 	}
+	l.s.endLongTurns(ctx, r)
 	if e := l.s.entry(r.ServiceID); e != nil && e.driver != nil {
 		if _, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: requestID}, r.ProviderRef, l.s.cfg.TurnLeaseTTL); err == nil {
 			if l.ctx.Err() == nil && l.s.isLeaseCurrent(l) {

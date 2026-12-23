@@ -48,7 +48,10 @@ type CloudBilling struct {
 	l *Ledger
 }
 
-var _ sandbox.Billing = (*CloudBilling)(nil)
+var (
+	_ sandbox.Billing         = (*CloudBilling)(nil)
+	_ sandbox.FreeTimeBilling = (*CloudBilling)(nil)
+)
 
 // NewCloudBilling returns the Cloud side of l (nil l: admits everything, bills nothing).
 func NewCloudBilling(l *Ledger) *CloudBilling { return &CloudBilling{l: l} }
@@ -65,8 +68,7 @@ func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID, userID str
 	if err != nil {
 		return false, protocol.CloudErrUnavailable, "Billing is unavailable: " + err.Error()
 	}
-	if !l.mayOverdraw(acct) &&
-		remainingMinutes(acct, plan) <= 0 && remainingModel(acct, plan) <= 0 && acct.BalanceMicros <= 0 {
+	if l.nothingPaid(acct, plan) {
 		again := acct.PeriodEnd
 		if free, err := l.CloudFree(ctx, userID); err != nil {
 			return false, protocol.CloudErrUnavailable, "Billing is unavailable: " + err.Error()
@@ -80,6 +82,20 @@ func (c *CloudBilling) AdmitSandbox(ctx context.Context, workspaceID, userID str
 		return false, a.Code, a.Message
 	}
 	return true, "", ""
+}
+
+// nothingPaid: no plan, credits or balance is left to pay with, and the account can't be overdrawn.
+func (l *Ledger) nothingPaid(a db.BillingAccount, p db.BillingPlan) bool {
+	return !l.mayOverdraw(a) && remainingMinutes(a, p) <= 0 && remainingModel(a, p) <= 0 && a.BalanceMicros <= 0
+}
+
+// OnFreeTime reports whether only free time can pay for this workspace's sandboxes.
+func (c *CloudBilling) OnFreeTime(ctx context.Context, workspaceID string) (bool, error) {
+	if c == nil || c.l == nil || !c.l.enforce {
+		return false, nil
+	}
+	acct, plan, err := c.l.current(ctx, workspaceID)
+	return err == nil && c.l.nothingPaid(acct, plan), err
 }
 
 // RecordSandboxUsage bills one metered window of a running sandbox. Idempotent on

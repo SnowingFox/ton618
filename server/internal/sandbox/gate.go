@@ -126,6 +126,9 @@ func (c *Config) loadGate(get func(string) string) (errs []string) {
 			*def.to = def.n
 		}
 	}
+	if c.Person.FreeMaxRun <= 0 { // also when the value is wrong
+		c.Person.FreeMaxRun = 2 * time.Hour
+	}
 	for key, def := range map[string]struct {
 		to *float64
 		n  float64

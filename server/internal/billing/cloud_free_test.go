@@ -81,6 +81,15 @@ func TestFreeCloudTimePerPerson(t *testing.T) {
 	if a := account(t, l, second); a.MachineMinutesUsed != before+4 {
 		t.Errorf("the plan paid %d minutes, want 4", a.MachineMinutesUsed-before)
 	}
+	// Only free time pays for the first workspace, a plan for the second.
+	for ws, want := range map[string]bool{first: true, second: false} {
+		if free, err := cb.OnFreeTime(ctx, ws); err != nil || free != want {
+			t.Errorf("only free time for %s: %v %v, want %v", ws, free, err, want)
+		}
+	}
+	if free, err := billing.NewCloudBilling(nil).OnFreeTime(ctx, first); err != nil || free {
+		t.Errorf("without a ledger: %v %v", free, err)
+	}
 	clk.Add(10 * 24 * time.Hour)
 	if ok, msg := admit(first, user); !ok {
 		t.Errorf("a new month: %s", msg)

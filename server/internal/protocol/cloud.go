@@ -768,6 +768,8 @@ const (
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
 	CloudErrHarnessMissing = "harness_missing"
+	// CloudErrRunLimit: the sandbox ran for as long as it may without a pause, so its turn ended.
+	CloudErrRunLimit = "run_limit_reached"
 )
 
 // CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox

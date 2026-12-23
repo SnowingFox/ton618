@@ -202,6 +202,11 @@ describe("LlmErrorNotice", () => {
     expect(html).not.toContain("127.0.0.1");
   });
 
+  test("a turn that its cloud sandbox's longest run ended has its own title", () => {
+    expect(isLlmGatewayError("run_limit_reached", "A cloud sandbox runs for at most 24 hours without a pause")).toBe(false);
+    expect(formatGenericErrorTitle("run_limit_reached")).toBe("Cloud run limit reached");
+  });
+
   test("returns null for non-gateway errors", () => {
     const html = renderToStaticMarkup(
       React.createElement(LlmErrorNotice, {

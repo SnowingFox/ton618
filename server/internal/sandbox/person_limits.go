@@ -21,6 +21,8 @@ type PersonLimits struct {
 	BalanceLow, BalanceStop float64
 	// FreeMinutes a month that every person has for nothing, in minutes of 1 vCPU / 4 GiB.
 	FreeMinutes int
+	// FreeMaxRun is how long a sandbox runs without a pause for somebody who has only those (0 = like everybody's).
+	FreeMaxRun time.Duration
 }
 
 func (s *Service) isOwner(userID string) bool {

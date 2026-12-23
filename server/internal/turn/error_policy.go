@@ -86,6 +86,9 @@ func (c *Coordinator) classifyErrorForTurn(
 	m *managedTurn,
 	rawCode, rawMessage string,
 ) turnFailureResult {
+	if rawCode == protocol.CloudErrRunLimit { // ours, and written for the person
+		return turnFailureResult{Code: rawCode, Message: rawMessage, Sanitized: true}
+	}
 	var isCloudMachine, usedPlatformRelay, webSignIn bool
 	var targetName, nodeID string
 	if m != nil {

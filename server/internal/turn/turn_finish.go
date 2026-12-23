@@ -159,6 +159,10 @@ func (c *Coordinator) finishTurn(
 		}
 	}
 
+	if over, ok := m.overRunLimit(); ok && (outcome.Cancelled || outcome.ErrorMessage != "") {
+		outcome.Cancelled, outcome.ErrorCode, outcome.ErrorMessage = false, over.Code, over.Message
+	}
+
 	planDecided := m.planDecided.Load()
 	isCancelled := !planDecided && outcome.Cancelled
 	isFailed := !planDecided && !isCancelled && outcome.ErrorMessage != ""

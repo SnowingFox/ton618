@@ -198,6 +198,7 @@ type Service struct {
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
 	setup          SetupRunner
 	saver          WorkSaver
+	ender          TurnEnder
 
 	stop         chan struct{}
 	loopCtx      context.Context
