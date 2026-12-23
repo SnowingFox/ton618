@@ -2,20 +2,22 @@ package main
 
 import (
 	"context"
+	"log"
 	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/node"
 )
 
 // quietConnWait is how long the old server waits for a request on a connection it has accepted and that is
 // silent. A proxy keeps such connections and may use one at any moment.
 const quietConnWait = 3 * time.Second
 
-// deviceGrace is how long devices stay connected to the old server too: longer than the requests it still
-// answers may take, because those can need a device.
-const deviceGrace = 15 * time.Second
+// deviceGrace is the time devices get to connect to the new server before an old connection is closed.
+const deviceGrace = 5 * time.Second
 
 // handoverServer is an HTTP server that can leave its listener to the next process without losing a request
 // (TON-405). http.Server.Shutdown alone does lose some: it closes a connection without an answer when its
@@ -91,4 +93,16 @@ func (h *handoverServer) answerAccepted(until time.Time) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+// answerThenRelease answers what the old server has accepted, and only then lets devices go: the very last
+// request can start a turn on a device that was idle until then.
+func answerThenRelease(servers []*handoverServer, quietUntil time.Time, hub *node.NodeHub, active func() map[string]bool, grace time.Duration, logger *log.Logger) {
+	for _, s := range servers {
+		s.answerAccepted(quietUntil)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	shutdownHTTPServers(ctx, servers, logger, "drain")
+	hub.ReleaseIdleDevices(active, grace)
 }

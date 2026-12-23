@@ -79,7 +79,8 @@ func TestNodeDrainHandsDaemonToNextGeneration(t *testing.T) {
 
 	// Reload: the new generation owns the socket, the old one drains and keeps the device.
 	sw.set(newHub)
-	oldHub.BeginDrain(map[string]bool{"device-d": true}, 50*time.Millisecond)
+	oldHub.BeginDrain()
+	oldHub.ReleaseIdleDevices(func() map[string]bool { return map[string]bool{"device-d": true} }, 50*time.Millisecond)
 	waitFor(t, "registration with the new generation", 5*time.Second, func() bool { _, ok := newHub.GetNode("device-d"); return ok })
 	// The draining generation's stream still counts as work (no idle self-upgrade under it).
 	if n := client.ActiveWork(); n < 1 {
@@ -132,7 +133,8 @@ func TestNodeDrainReleasesIdleDevices(t *testing.T) {
 	waitFor(t, "registration", 5*time.Second, func() bool { _, ok := oldHub.GetNode("device-idle"); return ok })
 
 	sw.set(newHub)
-	oldHub.BeginDrain(nil, 50*time.Millisecond)
+	oldHub.BeginDrain()
+	oldHub.ReleaseIdleDevices(func() map[string]bool { return nil }, 50*time.Millisecond)
 	waitFor(t, "new generation", 5*time.Second, func() bool { _, ok := newHub.GetNode("device-idle"); return ok })
 	waitFor(t, "old generation released the idle device", 5*time.Second, func() bool { _, ok := oldHub.GetNode("device-idle"); return !ok })
 }

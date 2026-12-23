@@ -104,7 +104,8 @@ func newReloadedServer(t *testing.T, firstIsOlder, nextIsOlder bool) *reloadedSe
 func (s *reloadedServer) reload(t *testing.T) {
 	t.Helper()
 	s.port.set(s.next)
-	s.first.BeginDrain(map[string]bool{"device-o": true}, 50*time.Millisecond)
+	s.first.BeginDrain()
+	s.first.ReleaseIdleDevices(func() map[string]bool { return map[string]bool{"device-o": true} }, 50*time.Millisecond)
 	waitFor(t, "the device on the next process", 10*time.Second, func() bool { _, ok := s.next.GetNode("device-o"); return ok })
 }
 

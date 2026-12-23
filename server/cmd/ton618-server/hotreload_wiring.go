@@ -343,18 +343,13 @@ func runServeLoop(d serveLoopDeps) {
 			// socket here too until those turns end (TON-145). Interactive local/device shells
 			// close immediately so no embedded PTY survives the old generation (TON-246).
 			d.apiServer.CloseInteractiveShells("server_reload")
-			d.nodeHub.BeginDrain(d.coordinator.ActiveNodeIDs(), deviceGrace)
+			d.nodeHub.BeginDrain()
 			d.browserHost.CloseAll()
 			// Close old WebSocket connections so clients immediately reconnect to the new server.
 			d.realtimeHub.Close()
 
 			// Devices and browsers are on their way to the new server. Now answer what we have accepted.
-			for _, s := range servers {
-				s.answerAccepted(quietUntil)
-			}
-			httpShutCtx, cancelHTTPShut := context.WithTimeout(context.Background(), 10*time.Second)
-			shutdownHTTPServers(httpShutCtx, servers, d.logger, "drain")
-			cancelHTTPShut()
+			answerThenRelease(servers, quietUntil, d.nodeHub, d.coordinator.ActiveNodeIDs, deviceGrace, d.logger)
 
 			drainTurnsThenStopCloud(d.coordinator, cloudLife, drainTimeout(), func(drainWaitCtx context.Context, cancelDrainWait context.CancelFunc) {
 				replacements := 0
