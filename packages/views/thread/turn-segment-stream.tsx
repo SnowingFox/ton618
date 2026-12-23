@@ -24,6 +24,7 @@ import { isSilentReplyText } from "./chat-silent-turn-model";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import type { ChatTurnPlaces, ThreadRowPlace } from "./chat-row-groups";
 import { ChatRowGap } from "./chat-row-rhythm";
+import { EarlierUpdates } from "./earlier-updates";
 import type { SegmentContent } from "./chat-segment-content";
 import { Arrival } from "./chat-arrival";
 import { ChatLiveSlot } from "./chat-live-slot";
@@ -544,6 +545,7 @@ export function TurnSegmentStream({
         if (room) {
           return (
             <React.Fragment key={seg.id}>
+              <EarlierUpdates updates={place?.captain?.updates} onUrlClick={onUrlClick} onFileClick={onFileClick} />
               {place?.captain?.gap && <ChatRowGap />}
               {segHasCaptainContent && (
                 <WorkstreamCaptainFrame
@@ -560,6 +562,7 @@ export function TurnSegmentStream({
                   {isLastSegment && canRetry && turnFooter}
                 </WorkstreamCaptainFrame>
               )}
+              <EarlierUpdates updates={place?.steer?.updates} onUrlClick={onUrlClick} onFileClick={onFileClick} />
               <ChatSteerSlot
                 steerId={seg.steerAfter?.steerId}
                 gap={Boolean(place?.steer?.gap)}
@@ -580,6 +583,7 @@ export function TurnSegmentStream({
       })}
 
       {/* Legacy fallback when steer texts exist on turn record without steer blocks */}
+      <EarlierUpdates updates={places?.legacy[0]?.updates} onUrlClick={onUrlClick} onFileClick={onFileClick} />
       {!hasChronologicalSteers && turn.steers && turn.steers.length > 0 && (
         <TurnLegacySteers
           steers={turn.steers}

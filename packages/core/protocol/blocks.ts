@@ -49,6 +49,8 @@ export type ToolKind =
   | "action_card"
   /** What a captain told one of its crew threads (TON-349); hidden, read by the crew update line. */
   | "crew_reply"
+  /** The captain marked its turn as one for its owner (TON-357); hidden from steps. */
+  | "for_owner"
   | "other";
 
 /**

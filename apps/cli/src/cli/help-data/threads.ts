@@ -15,6 +15,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
     ['threads send <id> <message>', 'Send a new user turn to an idle thread'],
     ['threads steer <id> <text>', 'Steer an actively running turn mid-flight'],
     ['threads tell <id> <message>', 'Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle.'],
+    ['threads for-owner', 'Captains only: mark your running turn as one your owner should read, because they must know or decide something (a correction, an incident, a risk). Your last message then shows in the chat, whoever opened the turn. Not for progress.'],
     ['threads react <emoji> [options]', 'React with an emoji (👍 ❤️ 🎉 👀 ✅ 😂) to a turn message (defaults to $TON618_THREAD_ID, latest/current turn, messageKey=user)'],
     ['threads cancel <id>', 'Cancel the active turn on a thread'],
     ['threads compact <id>', 'Compact conversation context on a thread'],
@@ -54,6 +55,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
       options: [
         ['--title <title>', 'Thread title (create, update)'],
         ['-m, --message <text>', 'Initial or turn message (create, send, steer, tell)'],
+        ['--done', 'Your whole job for your captain is finished, so its owner hears about it. Once per job, never for questions, progress or review rounds (tell, to your own captain)'],
         ['--crew', 'Assign created thread to the active bot ($TON618_BOT_ID / $TON618_CAPTAIN_ID / --captain); project, machine and model default to the bot\'s crew settings'],
         ['--cwd <path>', 'Working directory (create)'],
         ['--branch <name>', 'Git branch (create)'],

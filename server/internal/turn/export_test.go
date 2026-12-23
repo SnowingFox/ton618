@@ -68,3 +68,6 @@ func (c *Coordinator) AutoWakes(botID string) int { return c.crewWaker.Consecuti
 
 // WaitCrewWakes returns when no delivery is under way.
 func (c *Coordinator) WaitCrewWakes(ctx context.Context) { c.crewWaker.Wait(ctx) }
+
+// ResetAutoWakes is what a person's message does to the cap on wakes without one.
+func (c *Coordinator) ResetAutoWakes(botID string) { c.crewWaker.ResetBot(botID) }

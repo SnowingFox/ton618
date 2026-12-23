@@ -31,7 +31,7 @@ func TestCrewReplyReadFollowsCrewAccess(t *testing.T) {
 	crewTurn, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{
 		ID: "tu-crew-h1-" + crew.ID[:6], ThreadID: crew.ID, Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusCompleted,
 		UserMessage: threadMessageHeader(captain) + "\nSECRET-PLAN: rotate the prod keys tonight.",
-		Source:      threadMessageSource(captain, crew),
+		Source:      threadMessageSource(captain, crew, false),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,17 +80,41 @@ func TestThreadMessageSourceRelation(t *testing.T) {
 	capB := protocol.Thread{ID: "cap-b", Code: "TH-2", Title: "B", IsCaptain: true}
 	crewOfA := protocol.Thread{ID: "crew-1", CaptainID: "cap-a"}
 	peer := protocol.Thread{ID: "crew-2", CaptainID: "cap-a"}
-	if got := threadMessageSource(capA, crewOfA).Relation; got != "captain" {
+	if got := threadMessageSource(capA, crewOfA, false).Relation; got != "captain" {
 		t.Fatalf("own captain -> crew relation = %q", got)
 	}
-	if got := threadMessageSource(capB, crewOfA).Relation; got != "" {
+	if got := threadMessageSource(capB, crewOfA, false).Relation; got != "" {
 		t.Fatalf("another captain -> crew relation = %q, want none", got)
 	}
-	if got := threadMessageSource(peer, crewOfA).Relation; got != "" {
+	if got := threadMessageSource(peer, crewOfA, false).Relation; got != "" {
 		t.Fatalf("crew peer relation = %q, want none", got)
 	}
-	if got := threadMessageSource(capA, capB).Relation; got != "" {
+	if got := threadMessageSource(capA, capB, false).Relation; got != "" {
 		t.Fatalf("captain -> captain relation = %q, want none", got)
+	}
+}
+
+// TestCrewMessageReport: only a captain's own crew has a report mark, and only `--done` makes it done (TON-357).
+func TestCrewMessageReport(t *testing.T) {
+	captain := protocol.Thread{ID: "cap", IsCaptain: true}
+	crew := protocol.Thread{ID: "crew", CaptainID: "cap"}
+	for _, tc := range []struct {
+		name           string
+		sender, target protocol.Thread
+		done           bool
+		want           protocol.CrewReport
+	}{
+		{"own crew, done", crew, captain, true, protocol.CrewReportDone},
+		{"own crew", crew, captain, false, protocol.CrewReportRoutine},
+		{"another captain's crew", protocol.Thread{ID: "x", CaptainID: "other"}, captain, true, ""},
+		{"a thread without a captain", protocol.Thread{ID: "x"}, captain, true, ""},
+		{"another captain", protocol.Thread{ID: "cap2", IsCaptain: true, CaptainID: "cap"}, captain, true, ""},
+		{"the captain to its crew", captain, crew, true, ""},
+		{"crew to fellow crew", crew, protocol.Thread{ID: "crew2", CaptainID: "cap"}, true, ""},
+	} {
+		if got := threadMessageSource(tc.sender, tc.target, tc.done).Report; got != tc.want {
+			t.Errorf("%s: report = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 

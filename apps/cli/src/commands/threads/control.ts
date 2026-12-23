@@ -96,7 +96,7 @@ export const runThreadsTellCommand = async (
   if (threadId === canonicalSelfId) {
     throw new SilentError('Cannot tell your own thread; pass another thread id.');
   }
-  const res = await client.tellThread(threadId, { message });
+  const res = await client.tellThread(threadId, { message, ...(options.done ? { done: true } : {}) });
 
   if (isJsonMode(options)) {
     writeJson(runtime, res);

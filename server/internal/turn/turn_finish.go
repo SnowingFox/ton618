@@ -240,6 +240,7 @@ func (c *Coordinator) finishTurn(
 			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {
 			m.normalizer.FinalizeOpenTasks(ctx, protocol.BackgroundTaskStopped)
+			tell = crewStatusCancelled
 		}
 		end(protocol.TurnStatusCancelled, code, msg, protocol.ThreadStatusIdle)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{

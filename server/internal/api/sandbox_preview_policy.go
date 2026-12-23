@@ -209,6 +209,7 @@ var sensitivePreviewInboundHeaders = []string{
 	"X-Api-Key",
 	"X-Workspace-Id",
 	"X-Ton618-Acting-Thread",
+	"X-Ton618-Acting-Turn",
 	"E2b-Traffic-Access-Token",
 	"E2b-Sandbox-Id",
 	"E2b-Sandbox-Port",

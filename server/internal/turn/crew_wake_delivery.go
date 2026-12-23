@@ -172,11 +172,14 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 		if left, err = c.withoutDelivered(ctx, source); err != nil {
 			break
 		}
-		if left != source {
+		if source != nil && len(source.Items) > 0 {
+			if len(left.Items) > 0 {
+				left, message = c.reportCrewWake(ctx, botID, left)
+			}
 			if len(left.Items) == 0 {
 				return false
 			}
-			source, message = left, formatCrewWakeMessage(crewWakeEvents(left))
+			source = left
 		}
 		res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, AutoWake: true, Source: source})
 		if err == nil {

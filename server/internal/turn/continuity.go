@@ -385,7 +385,7 @@ func renderToolCall(b protocol.ChatBlock) string {
 	}
 	info := protocol.DescribeTool(name)
 	switch info.Kind {
-	case protocol.ToolKindToolSearch, protocol.ToolKindPlanExit, protocol.ToolKindQuestion, protocol.ToolKindCrewReply:
+	case protocol.ToolKindToolSearch, protocol.ToolKindPlanExit, protocol.ToolKindQuestion, protocol.ToolKindCrewReply, protocol.ToolKindForOwner:
 		// Plumbing, a call whose plan/question block is rendered on its own, or a crew reply
 		// record (the captain's own `ton threads tell` call already says it).
 		return ""

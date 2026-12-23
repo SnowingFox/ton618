@@ -149,9 +149,16 @@ func (s *Server) crewReplyMessage(r *http.Request, crewID, turnID, steerID strin
 
 // threadMessageSource is the structured sender of a thread-to-thread message. Relation names
 // the receiving crew's own captain, so the crew thread can draw it as the captain's message
-// (TON-349) and never does for another captain or an unrelated thread.
-func threadMessageSource(sender, target protocol.Thread) *protocol.MessageSource {
+// (TON-349) and never does for another captain or an unrelated thread. Report says to a captain whether its
+// own crew is done with a job (TON-357).
+func threadMessageSource(sender, target protocol.Thread, done bool) *protocol.MessageSource {
 	src := agentThreadSource(sender)
+	if target.IsCaptain && !sender.IsCaptain && sender.CaptainID == target.ID {
+		src.Report = protocol.CrewReportRoutine
+		if done {
+			src.Report = protocol.CrewReportDone
+		}
+	}
 	if sender.IsCaptain && !target.IsCaptain && target.CaptainID == sender.ID {
 		src.Relation = "captain"
 	}
@@ -166,5 +173,5 @@ func (s *Server) captainBrief(r *http.Request, crew protocol.Thread, brief strin
 	if !isAgent || !agent.IsCaptain || crew.CaptainID != agent.ID || strings.TrimSpace(brief) == "" {
 		return brief, nil
 	}
-	return threadMessageHeader(agent) + "\n" + brief, threadMessageSource(agent, crew)
+	return threadMessageHeader(agent) + "\n" + brief, threadMessageSource(agent, crew, false)
 }
