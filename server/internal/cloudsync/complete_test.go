@@ -134,3 +134,64 @@ func TestCompletePushNeedsAFullAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A sandbox can end without a warning only when nobody made anything in it since the checkout. Nothing was ever pushed
+// here, as for a person without a Git account (TON-419).
+func TestUntouched(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(r *pushRig, root string)
+		want   bool
+	}{
+		"as cloned":             {func(*pushRig, string) {}, true},
+		"on the default branch": {func(r *pushRig, _ string) { r.git(r.work, "checkout", "-q", "main") }, true},
+		"not on a branch":       {func(r *pushRig, _ string) { r.git(r.work, "checkout", "-q", "--detach") }, true},
+		"installed packages":    {func(r *pushRig, _ string) { r.write("node_modules/dep/index.js", "x") }, true},
+		"files for Drive":       {func(_ *pushRig, root string) { writeAt(root, ".drive/a.md") }, true}, // they have a check of their own
+		"an ignored file":       {func(r *pushRig, _ string) { r.write("build/out.bin", "x") }, false},
+		"a secret file":         {func(r *pushRig, _ string) { r.write(".env", "x") }, false},
+		"a changed file":        {func(r *pushRig, _ string) { r.write("app.txt", "changed\n") }, false},
+		"a new file":            {func(r *pushRig, _ string) { r.write("new.txt", "x") }, false},
+		"a commit":              {func(r *pushRig, _ string) { r.write("new.txt", "x"); r.commit("new") }, false},
+		"a commit on another branch": {func(r *pushRig, _ string) {
+			r.git(r.work, "checkout", "-q", "-b", "side")
+			r.write("side.txt", "x")
+			r.commit("side")
+			r.git(r.work, "checkout", "-q", "ton/fix")
+		}, false},
+		"a stash":                      {func(r *pushRig, _ string) { r.write("app.txt", "changed\n"); r.git(r.work, "stash", "-q") }, false},
+		"a file beside the repository": {func(_ *pushRig, root string) { writeAt(root, "notes.md") }, false},
+		"the remote doesn't answer": {func(r *pushRig, _ string) {
+			if err := os.Rename(r.remote, r.remote+".away"); err != nil {
+				r.t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newPushRig(t)
+			root := filepath.Join(t.TempDir(), "workspace")
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(r.work, filepath.Join(root, "work")); err != nil {
+				t.Fatal(err)
+			}
+			r.work = filepath.Join(root, "work")
+			r.git(r.work, "checkout", "-q", "main")
+			r.write(".gitignore", "node_modules/\nbuild/\n.env\n")
+			r.write("app.txt", "v1\n")
+			r.commit("base")
+			r.git(r.work, "push", "-q", "origin", "main")
+			r.git(r.work, "checkout", "-q", "-B", "ton/fix")
+			tc.change(r, root)
+			if got, err := r.push().Untouched(context.Background(), root); got != tc.want {
+				t.Errorf("untouched %v, %v, want %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func writeAt(root, name string) {
+	p := filepath.Join(root, name)
+	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	_ = os.WriteFile(p, []byte("x"), 0o600)
+}

@@ -39,7 +39,8 @@ type Store interface {
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
-	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration) error
+	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration, woke bool) error
+	CloudFailedSaveDays(ctx context.Context, id, why string) (int, error)
 	CloudPersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error)
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
 	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)

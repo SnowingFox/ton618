@@ -16,8 +16,11 @@ import (
 const (
 	// saveBudget is for all tries of one end, so whoever waits for it waits no longer than for one save.
 	saveBudget = 90 * time.Second
-	// saveReserve is how long a save keeps others out. It is longer than a save can take.
-	saveReserve = 2 * saveBudget
+	// saveReserve is how long a save keeps others out. It is longer than a save can take (saveBudget).
+	saveReserve = db.CloudSaveTime
+	// maxLastSaves is how many last saves the work of one use gets. Each can wake the sandbox, and nobody asked for that.
+	// Then it stays paused, and an operator has to look.
+	maxLastSaves = 10
 )
 
 // errSaving: another server saves this work now. Whoever saves also pauses or ends the sandbox.
@@ -27,26 +30,29 @@ func (s *Service) canSave(r db.CloudSandboxRow) bool {
 	return s.workSaver() != nil && r.Kind == string(protocol.CloudSandboxKindThread) && r.ThreadID != "" && !r.Spare && r.State == protocol.CloudSandboxRunning
 }
 
-// saveOutcome says whether a failure is the last word. Only a reason that lies in the work itself is: the same
-// save gives the same answer again. A service that is down, a lost connection or a full disk is not.
-func saveOutcome(why error) db.CloudSaveOutcome {
+// saveOutcome says whether a failure is the last word: the same save gives the same answer again, until a person does
+// something. A service that is down or a lost connection is not, and a full disk only when it was full on fullDays days.
+func saveOutcome(why error, fullDays int) db.CloudSaveOutcome {
 	if errors.Is(why, ErrNotCopied) {
 		return db.CloudSaveNoResult
 	}
-	for _, final := range []error{ErrInTheWork, ErrProtectedBranch, ErrNothingToPushTo} {
+	for _, final := range []error{ErrInTheWork, ErrNoAccess, ErrProtectedBranch, ErrNothingToPushTo} {
 		if errors.Is(why, final) {
 			return db.CloudSaveRefused
 		}
+	}
+	if errors.Is(why, ErrDiskFull) && fullDays >= fullDiskDays {
+		return db.CloudSaveRefused
 	}
 	return db.CloudSaveNoResult
 }
 
 // judgeSave is the one place that says what a save has shown. Saved needs a proof (TON-362): that nothing failed is
-// none. why is the reason a person hears when the work may be only in the sandbox.
-func judgeSave(saved SavedWork, err error) (res db.CloudSaveResult, why error) {
+// none. why is the reason a person hears when the work may be only in the sandbox. fullDays: see saveOutcome.
+func judgeSave(saved SavedWork, err error, fullDays int) (res db.CloudSaveResult, why error) {
 	switch {
 	case err != nil:
-		return db.CloudSaveResult{Outcome: saveOutcome(err), Why: notSavedText(err)}, err
+		return db.CloudSaveResult{Outcome: saveOutcome(err, fullDays), Why: notSavedText(err)}, err
 	case !saved.Complete:
 		why = unproven{errors.New(firstNonEmpty(saved.Doubt, "nothing shows that this was everything"))}
 		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(why)}, why
@@ -70,10 +76,16 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 	saved, serr := s.workSaver().SaveWork(ctx, &Started{Row: out, Conn: s.conn(out), NodeID: NodeIDFor(out.ID)}, out.ThreadID)
 	ctx = context.WithoutCancel(ctx) // the outcome counts also when the time is over
 	s.recordSavedWork(ctx, out, saved, serr)
-	res, why := judgeSave(saved, serr)
+	fullDays := 0
+	if errors.Is(serr, ErrDiskFull) {
+		if fullDays, err = s.db.CloudFailedSaveDays(ctx, r.ID, serr.Error()); err != nil {
+			s.logSandbox(out, "count the days with a full disk: %v", err) // it stays a failure that is tried again
+		}
+	}
+	res, why := judgeSave(saved, serr, fullDays)
 	res.Use = r.UseCount
 	if last && res.Outcome == db.CloudSaveNoResult {
-		res.Wait = s.lastSaveGap()
+		res.Wait = s.lastSaveWait(lastSaves(out))
 	}
 	fin, err := s.db.FinishCloudSave(ctx, r.ID, res)
 	if err != nil {
@@ -104,10 +116,12 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 				return r, err
 			case out.UseCount != use || out.State != protocol.CloudSandboxRunning || (version != anyVersion && out.StateVersion != version):
 				return out, db.ErrCloudStateConflict
-			case out.SaveWaits:
+			case out.SaveRuns:
 				return out, errSaving
 			case why == nil && out.SaveFailedAt != nil:
 				why = errors.New(savedText(out)) // no try is left: the row says why
+			case why == nil:
+				why = unproven{errors.New("no save of it has worked yet")}
 			}
 			return out, why
 		}
@@ -129,16 +143,31 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 	}
 }
 
-// lastSaveWindow is how long before its date a sandbox gets the last save, lastSaveGap how long until that one
-// may begin again.
+// lastSaveWindow is how long before its date a sandbox gets the last save.
 func (s *Service) lastSaveWindow() time.Duration { return min(time.Hour, s.cfg.PausedRetention/8) }
-func (s *Service) lastSaveGap() time.Duration    { return s.lastSaveWindow() / 4 }
 
-// lastSaveDue reports whether it is time for the last save: this work was never saved, nothing in it stands
-// against that, its date is near or has passed, and no turn uses the sandbox. For a running one the caller knows that
-// it is idle, or that somebody waits for the end of its date.
+// lastSaveWait is how long after the n-th last save the next one may begin: 15 minutes, 1 hour, 4 hours, then once a day.
+func (s *Service) lastSaveWait(n int) time.Duration {
+	gap := s.lastSaveWindow() / 4
+	switch n {
+	case 0, 1:
+		return gap
+	case 2:
+		return 4 * gap
+	case 3:
+		return 16 * gap
+	}
+	return 96 * gap
+}
+
+// lastSaves is how many last saves the work of r's last use had.
+func lastSaves(r db.CloudSandboxRow) int { return max(0, r.SaveTries-db.CloudSaveTries) }
+
+// lastSaveDue reports whether it is time for the last save: this work was never saved, or was refused so long ago that
+// the reason may be gone, its date is near or has passed, and no turn uses the sandbox. For a running one the caller
+// knows that it is idle, or that somebody waits for the end of its date.
 func (s *Service) lastSaveDue(r db.CloudSandboxRow) bool {
-	if r.UseCount == 0 || r.Spare || r.SaveOutcome != db.CloudSaveNoResult || r.SaveWaits || r.KeepUntil == nil || r.KeepUntil.Sub(s.now()) > s.lastSaveWindow() ||
+	if r.UseCount == 0 || r.Spare || (r.SaveOutcome != db.CloudSaveNoResult && !r.RefusalOld) || lastSaves(r) >= maxLastSaves || r.SaveWaits || r.KeepUntil == nil || r.KeepUntil.Sub(s.now()) > s.lastSaveWindow() ||
 		r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID == "" || s.workSaver() == nil {
 		return false
 	}
@@ -152,9 +181,15 @@ func (s *Service) lastSaveDue(r db.CloudSandboxRow) bool {
 // wake: the hold, the running limit and the room at the provider. When it can't run or gets no result, the
 // sandbox stays, also after its date, and the save begins again later.
 func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSandboxRow {
+	before := r
 	later := func(why error) db.CloudSandboxRow {
 		s.logSandbox(r, "its last save can't run now, it is kept: %v", why)
-		if err := s.db.DelayCloudSave(ctx, r.ID, r.UseCount, s.lastSaveGap()); err != nil {
+		cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+		woke, n := err != nil || cur.OpSeq != before.OpSeq, lastSaves(before) // or it may have been woken
+		if woke {
+			n++
+		}
+		if err := s.db.DelayCloudSave(ctx, r.ID, r.UseCount, s.lastSaveWait(n), woke); err != nil {
 			s.logSandbox(r, "%v", err)
 		}
 		return r

@@ -52,14 +52,20 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
-	err = pushRefusal(res, err)
+	err = fullDisk(c.pushProblem(ctx, thread, res, err))
 	if svc, _ := c.cloudService(); svc != nil {
 		// Only a proof settles an earlier failure, so look only when there is one.
 		complete := false
-		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
+		switch {
+		case errors.Is(err, sandbox.ErrNoAccess): // nothing to warn about when nobody made anything
+			if complete = untouched(ctx, cl.exec, cwd, thread, branch, def); complete {
+				err = nil
+			}
+		case err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID):
 			left, doubt, perr := pushProof(ctx, cl.exec, cwd, thread, branch, def)
-			complete = perr == nil && doubt == "" && len(left) == 0 && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
+			complete = perr == nil && doubt == "" && len(left) == 0
 		}
+		complete = complete && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
 	if err != nil {
@@ -70,6 +76,12 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 // pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
 func pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
 	return branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
+}
+
+// untouched is the proof that nobody made anything in the sandbox (cloudsync.BranchPush.Untouched). Unknown = no.
+func untouched(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) bool {
+	ok, err := branchPush(tgt, cwd, thread.ID, branch, def).Untouched(ctx, sandboxWorkspaceRoot(ctx, tgt))
+	return ok && err == nil
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -110,7 +122,8 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
 	// What it didn't copy counts like any other work that is only here (TON-362).
 	copied := c.saveCloudDriveBeforeKill(ctx, tgt, thread)
-	return copied.also(w.saveCheckout(ctx, st, thread, tgt))
+	saved, err := w.saveCheckout(ctx, st, thread, tgt)
+	return copied.also(saved, fullDisk(err))
 }
 
 // saveCheckout is SaveWork for everything but the files for Drive.
@@ -129,30 +142,40 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)
-	def := "main"
+	def, noRepository := "main", thread.ProjectID == "" && branch == ""
 	if thread.ProjectID != "" {
 		p, err := c.store.GetProject(ctx, thread.ProjectID)
 		if err != nil && !errors.Is(err, db.ErrNotFound) { // a guess could push to the default branch
 			return sandbox.SavedWork{Branch: branch}, fmt.Errorf("can't look up the project's default branch: %w", err)
 		}
-		def = firstNonEmptyStr(p.DefaultBranch, def)
+		def, noRepository = firstNonEmptyStr(p.DefaultBranch, def), err == nil && strings.TrimSpace(p.RepoURL) == ""
 	}
-	if branch == "" || branch == def {
+	if noRepository {
+		return saveWithoutRepository(ctx, tgt, cwd)
+	}
+	own := branch != "" && branch != def
+	if cwd == "" && own {
+		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
+	} else if cwd == "" {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
 	}
-	if cwd == "" {
-		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
+	res, err := cloudsync.PushResult{}, sandbox.ErrProtectedBranch
+	if own {
+		push := branchPush(tgt, cwd, thread.ID, branch, def)
+		push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
+		res, err = pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
+			return push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
+		})
 	}
-	push := branchPush(tgt, cwd, thread.ID, branch, def)
-	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
-	res, err := pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
-		return push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)
-	})
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
 	}
 	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}
-	if err = pushRefusal(res, err); err != nil {
+	if err = c.pushProblem(ctx, thread, res, err); err != nil {
+		// Nothing may be pushed. A sandbox in which nobody made anything has nothing to lose.
+		if (errors.Is(err, sandbox.ErrNoAccess) || errors.Is(err, sandbox.ErrProtectedBranch)) && untouched(ctx, tgt, cwd, thread, branch, def) {
+			return sandbox.SavedWork{Branch: branch, Complete: true}, nil
+		}
 		return saved, err
 	}
 	left, doubt, err := pushProof(ctx, tgt, cwd, thread, branch, def)

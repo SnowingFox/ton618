@@ -72,18 +72,19 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		// A path on that computer, or an address no person's account applies to.
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Shared: !own,
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
 		Refused: in.After.Token, AccountID: in.After.AccountID})
 	if err != nil {
 		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err}
 	}
-	out := turn.GitAccess{OwnComputer: own, Usable: own || a.usable(), Username: a.Username, Token: a.Token, AccountID: a.AccountID,
+	usable := a.State == gitAccessOK || !in.Write && a.usable()
+	out := turn.GitAccess{OwnComputer: own, Usable: own || usable, Username: a.Username, Token: a.Token, AccountID: a.AccountID,
 		Account: gitAccountName(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for"), a)}
 	switch {
 	case own && a.Ref.Scheme != "https":
 		out.Username, out.Token = "", "" // their ssh key does it
 	case own:
-	case a.usable():
+	case usable:
 		out.CloneURL = a.Ref.HTTPSURL
 	default:
 		out.Message, out.Fix = s.gitAccessHelp(ctx, a)

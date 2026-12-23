@@ -155,7 +155,12 @@ func (p BranchPush) push(ctx context.Context, out outgoingCommits) (PushResult, 
 }
 
 func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (string, error) {
-	res, err := p.Run(ctx, "branch="+shQuote(p.Branch)+"\ndefault="+shQuote(p.Default)+"\n"+checkoutScript+script, stdin)
+	return p.runIn(ctx, "", script, stdin)
+}
+
+// runIn is run with shell assignments before the checks of checkoutScript.
+func (p BranchPush) runIn(ctx context.Context, set, script string, stdin []byte) (string, error) {
+	res, err := p.Run(ctx, set+"branch="+shQuote(p.Branch)+"\ndefault="+shQuote(p.Default)+"\n"+checkoutScript+script, stdin)
 	switch {
 	case err != nil:
 		return "", err
@@ -260,13 +265,13 @@ func decodeNames(encoded string) ([]string, error) {
 func shQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }
 
 // checkoutScript starts every script: only the thread's own branch, git's real history (no replaced
-// commits), file names taken literally. A failing git command ends the script, so none runs
+// commits), file names taken literally. With readonly, any branch: that script publishes nothing. A failing git command ends the script, so none runs
 // inside a pipe. Exit 3: wrong branch. Exit 4: the push can't be checked. Exit 5: the
 // checkout changed during the save.
 const checkoutScript = `set -eu
 export LC_ALL=C GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1 GIT_LITERAL_PATHSPECS=1
 cur=$(git symbolic-ref -q --short HEAD) || cur=
-if [ -z "$cur" ] || [ "$cur" != "$branch" ] || [ "$cur" = "$default" ]; then
+if [ -z "${readonly:-}" ] && { [ -z "$cur" ] || [ "$cur" != "$branch" ] || [ "$cur" = "$default" ]; }; then
   echo "refused: on ${cur:-no branch}" >&2; exit 3
 fi
 # sha: the last commit. An empty repository has none; its files are compared with an empty tree.
@@ -286,6 +291,16 @@ emit() {
   base64 < "$tmp/packed" | tr -d '\n'
   echo
 }
+# at prints the commit of a ref in $tmp/heads. fetch_moved_heads gets the heads that this branch can come from.
+at() { awk -v ref="$1" '$2 == ref { print $1 }' "$tmp/heads"; }
+fetch_moved_heads() {
+  for ref in HEAD "refs/heads/$default" "refs/heads/$cur"; do
+    id=$(at "$ref")
+    if [ -n "$id" ] && ! git cat-file -e "$id^{commit}" 2>/dev/null; then
+      git fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-recurse-submodules -- "$url" "$ref" >&2 || :
+    fi
+  done
+}
 `
 
 // outgoingScript prints HEAD, then "none" or every file each unpublished commit changes. What the
@@ -302,13 +317,7 @@ esac
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then echo "origin pushes to more than one address" >&2; exit 4; fi
 git ls-remote -- "$url" HEAD 'refs/heads/*' > "$tmp/heads"
-at() { awk -v ref="$1" '$2 == ref { print $1 }' "$tmp/heads"; }
-for ref in HEAD "refs/heads/$default" "refs/heads/$cur"; do
-  id=$(at "$ref")
-  if [ -n "$id" ] && ! git cat-file -e "$id^{commit}" 2>/dev/null; then
-    git fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-recurse-submodules -- "$url" "$ref" >&2 || :
-  fi
-done
+fetch_moved_heads
 there=$(at "refs/heads/$cur")
 if [ -n "$there" ]; then
   if [ "$there" = "$sha" ] || git merge-base --is-ancestor "$sha" "$there" 2>/dev/null; then echo none; exit 0; fi
