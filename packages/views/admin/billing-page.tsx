@@ -551,7 +551,7 @@ function UsageReportSection({ account }: { account: BillingAccount | undefined }
     if (groupBy === "day") return list.slice().sort((a, b) => a.key.localeCompare(b.key));
     return list
       .slice()
-      .sort((a, b) => b.machineMicros + b.modelMicros - (a.machineMicros + a.modelMicros) || a.key.localeCompare(b.key));
+      .sort((a, b) => Number(!a.key) - Number(!b.key) || b.machineMicros + b.modelMicros - (a.machineMicros + a.modelMicros) || a.key.localeCompare(b.key));
   }, [report?.buckets, groupBy]);
 
   const columns = React.useMemo<ColumnBucket[]>(

@@ -75,7 +75,8 @@ type cloudCaller struct {
 	workspaceID string
 	userID      string
 	admin       bool
-	turnThread  string // a turn token's own thread ("" otherwise)
+	turnThread  string                     // a turn token's own thread ("" otherwise)
+	threads     map[string]protocol.Thread // of a list's rows, read at once; nil = read them one by one
 }
 
 func (s *Server) cloudCallerOf(r *http.Request) cloudCaller {
@@ -110,7 +111,7 @@ func (s *Server) cloudSandboxOwnerThread(ctx context.Context, p auth.Principal, 
 }
 
 // sandboxAccess is what the caller may do with a sandbox row: see it (state), see it in full
-// (events, metrics, logs), manage it (actions).
+// (events, metrics, logs), manage it (actions). Who manages it without opening its thread doesn't see it in full.
 func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSandboxRow) (see, full, manage bool) {
 	if r.WorkspaceID != c.workspaceID {
 		return false, false, false
@@ -130,7 +131,7 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 		return false, false, false
 	}
 	if c.admin || (c.userID != "" && r.OwnerUserID == c.userID) {
-		return true, s.maySeeOnly(c.p, r.ProjectOnlyUserID), true
+		return true, s.maySeeOnly(c.p, r.ProjectOnlyUserID) && s.opensSandboxThread(ctx, c, r), true
 	}
 	if r.ThreadID != "" {
 		if th, err := s.db.GetThread(ctx, r.ThreadID); err == nil && s.canAccessThread(c.p, th) {
@@ -266,13 +267,20 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 		handleDBError(w, err, "could not list sandboxes")
 		return
 	}
+	if c.threads, err = s.threadsOfSandboxes(r.Context(), rows); err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
 	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
 	for _, row := range rows {
-		if f.ThreadID+f.ProjectID+f.Query != "" && !s.maySeeOnly(c.p, row.ProjectOnlyUserID) {
-			continue // the match alone would say what it is for
+		_, full, manage := s.sandboxAccess(r.Context(), c, row)
+		if matchTells(f, row, s.maySeeOnly(c.p, row.ProjectOnlyUserID), full || !manage) {
+			continue
 		}
-		_, full, _ := s.sandboxAccess(r.Context(), c, row)
-		out.Sandboxes = append(out.Sandboxes, s.sandboxView(c.p, row, full))
+		out.Sandboxes = append(out.Sandboxes, s.sandboxView(c.p, row, full, manage))
+	}
+	if len(out.Sandboxes) == 0 {
+		out.Next = "" // it would tell that something matches
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -330,7 +338,7 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := protocol.CloudSandboxDetail{
-		Sandbox:   s.sandboxView(c.p, row, full),
+		Sandbox:   s.sandboxView(c.p, row, full, manage),
 		Events:    []protocol.CloudSandboxEvent{},
 		CanManage: manage,
 		Provider:  s.cloud.ProviderInfoFor(row.ServiceID),
@@ -482,7 +490,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeCloudActionError(w, err, full)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full))
+		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full, manage))
 	}
 }
 
@@ -508,8 +516,8 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := s.cloudCallerOf(r)
-	_, full, _ := s.sandboxAccess(r.Context(), c, row)
-	writeJSON(w, http.StatusOK, s.sandboxView(c.p, row, full))
+	_, full, manage := s.sandboxAccess(r.Context(), c, row)
+	writeJSON(w, http.StatusOK, s.sandboxView(c.p, row, full, manage))
 }
 
 // GET /api/threads/{id}/cloud-usage: every sandbox the thread used (count, runs, time, cost)
@@ -538,6 +546,7 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c := s.cloudCallerOf(r)
+	c.threads = map[string]protocol.Thread{owner.ID: owner}
 	out.ShowsCost = true
 	for i, row := range rows {
 		_, full, _ := s.sandboxAccess(r.Context(), c, row)
@@ -552,7 +561,7 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		out.RunSeconds += row.RunSeconds
 		out.CostMicros += row.CostMicros
 		if i == 0 {
-			v := s.sandboxView(c.p, row, full)
+			v := s.sandboxView(c.p, row, full, false) // they have opened its thread
 			out.Latest = &v
 		}
 	}
@@ -739,56 +748,11 @@ func (s *Server) handleAdminCloudTestService(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) handleAdminCloudSandboxes(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCloudOperator(w, r) {
-		return
-	}
-	f, ok := cloudFilterFrom(w, r)
-	if !ok {
-		return
-	}
-	f.WorkspaceID = strings.TrimSpace(r.URL.Query().Get("workspaceId")) // "" = every workspace
-	rows, next, err := s.db.ListCloudSandboxes(r.Context(), f)
-	if err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
-	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
-	for _, row := range rows {
-		out.Sandboxes = append(out.Sandboxes, s.sandboxView(auth.FromContext(r.Context()), row, true))
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request) {
-	if !s.requireCloudOperator(w, r) {
-		return
-	}
-	row, err := s.db.GetCloudSandbox(r.Context(), strings.TrimSpace(chi.URLParam(r, "id")))
-	if err != nil {
-		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
-		return
-	}
-	out := protocol.CloudSandboxDetail{Sandbox: s.sandboxView(auth.FromContext(r.Context()), row, true), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
-		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
-	if !s.maySeeOnly(auth.FromContext(r.Context()), row.ProjectOnlyUserID) {
-		writeJSON(w, http.StatusOK, out)
-		return
-	}
-	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
-	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
-		for _, e := range events {
-			out.Events = append(out.Events, sandbox.EventView(e))
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
 // --- realtime ---
 
-// BroadcastCloudSandbox sends cloud_sandbox.updated: the full view to the sandbox's owner and
-// the workspace's owners and admins; the state-only view to the other readers of its thread. A
-// sandbox whose thread is gone (deleted) goes to the owner and admins only.
+// BroadcastCloudSandbox sends cloud_sandbox.updated: the full view to the sandbox's owner and the workspace's owners and
+// admins, as far as they can open its thread (managedSandbox to the others); the state-only view to the other readers of
+// its thread. A sandbox whose thread is gone (deleted) goes to the owner and admins only.
 func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 	if s.realtimeHub == nil || sb.WorkspaceID == "" {
 		return
@@ -819,7 +783,10 @@ func (s *Server) BroadcastCloudSandbox(sb protocol.CloudSandbox) {
 		}
 	}
 	if only, ok := s.onlyUserOf(ctx, sb.ProjectID); ok && only == "" {
-		send(&full, keysOf(managers))
+		opens, rest := s.managersByThread(ctx, sb, managers)
+		managed := managedSandbox(sb)
+		send(&full, opens)
+		send(&managed, rest)
 	} else {
 		// Somebody's own project: the admins learn that a sandbox runs, not what for.
 		hidden := hiddenSandbox(sb)
