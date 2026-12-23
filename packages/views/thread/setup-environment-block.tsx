@@ -175,7 +175,7 @@ function RunningDetails({
 }): React.JSX.Element | null {
   if (!view.activeLabel && !elapsed) return null;
   return (
-    <span data-slot="setup-environment-current" aria-hidden="true" className="inline-flex min-w-0 items-center gap-1.5">
+    <span data-slot="setup-environment-current" aria-hidden="true" className="inline-flex min-w-0 max-w-full items-center gap-1.5">
       {view.activeLabel && (
         <>
           <span className="text-muted-foreground-3">·</span>
@@ -227,7 +227,7 @@ function SetupReadyRow({
         action={view.title}
         details={
           view.sandboxNote || duration || view.noCodeReason ? (
-            <span className="inline-flex min-w-0 items-baseline gap-1.5">
+            <span className="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
               {view.noCodeReason ? (
                 <>
                   <span className="text-muted-foreground-3">·</span>
@@ -482,7 +482,7 @@ function SetupStepRow({ step }: { step: SetupEnvironmentStep }): React.JSX.Eleme
   const duration = step.status === "completed" ? formatSettledSetupDuration(step.durationMs) : undefined;
   const detail = step.detail?.trim();
   const details = (
-    <span className="inline-flex min-w-0 items-baseline gap-1.5">
+    <span className="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
       {object && <span className="min-w-0 truncate">{object}</span>}
       {isPending && step.command && (
         <span className="min-w-0 truncate font-mono text-[12px]">{step.command}</span>

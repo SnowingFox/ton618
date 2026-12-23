@@ -31,8 +31,8 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440, workspaces } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
   const posts = [], asked = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
   await context.routeWebSocket(/.*/, () => undefined);
@@ -80,6 +80,21 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(await t.section.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(400); // the address opens the page there
     expect(t.errors).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  test("the memory chart ends where the range ends, and its last step is as wide as the others", async () => {
+    // 30 days in steps of 7.2 hours. Seen at 02:26 on Dec 24 the last step began on Dec 23, seen at 23:30 the range ends at midnight.
+    const step = 7.2 * 3_600_000;
+    for (const [to, first] of [[Date.parse("2026-12-23T19:00:00Z"), "Nov 24"], [Date.parse("2026-12-24T16:00:00Z"), "Nov 25"]]) {
+      const memory = Array.from({ length: 100 }, (_, i) => ({ at: new Date(to - (100 - i) * step).toISOString(), usedMb: i === 99 ? 4096 : 0 }));
+      const t = await open("/settings/usage", { timezoneId: "Asia/Shanghai", answers: { "/api/usage/sandboxes": { ...USAGE, from: memory[0].at, to: new Date(to).toISOString(), peakMemoryMb: 4096, memory } } });
+      const chart = t.section.getByLabel("Memory over time, peak 4 GB");
+      await chart.waitFor();
+      expect(await chart.locator("path").last().getAttribute("d")).toMatch(/H396V0H400$/);
+      const card = chart.locator("xpath=../..");
+      expect((await card.innerText()).split("\n").filter(Boolean)).toEqual([first, "Dec 24"]);
+      await t.close();
+    }
   }, 30_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {

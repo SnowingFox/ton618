@@ -34,7 +34,7 @@ const threads = () => ({
 const SAID = "See TH-2 and TH-3. Also TH-1, TH-4 and TH-5.";
 const detail = (t, said = SAID) => ({
   thread: t, latestSeq: 5, totalTurns: 1, liveActive: false,
-  turns: [{ id: `turn-${t.id}`, threadId: t.id, userMessage: `Question to ${t.title}`, senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: "completed", startedAt: at, completedAt: at }],
+  turns: [{ id: `turn-${t.id}`, threadId: t.id, userMessage: `Question to ${t.title}`, senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: "completed", startedAt: at, completedAt: at, setupStatus: t.setup }],
   blocks: [{ id: `text-${t.id}`, turnId: `turn-${t.id}`, seq: 2, kind: "text", content: said, createdAt: at, updatedAt: at }],
 });
 
@@ -122,6 +122,27 @@ describe.skipIf(!hasChromium())("a thread the server can't send (TON-407)", () =
     delete status["th-c"];
     await page.getByRole("button", { name: "Try again" }).click();
     await page.getByText("Question to Slow query").waitFor();
+  }), TIMEOUT);
+});
+
+describe.skipIf(!hasChromium())("the setup line on a phone (TON-425)", () => {
+  test("a long reason ends in an ellipsis, and the time beside it stays visible", () => run({
+    path: "/threads/th-c", width: 390, height: 844,
+    all: { ...threads(), "th-c": thread("th-c", 3, "Slow query", { setup: {
+      phase: "ready", elapsedMs: 14_000, sandbox: { sandboxId: "s", requestId: "r", noCode: true, noCodeReason: "the thread has no project, so there is nothing to check out" },
+      steps: [{ id: "sandbox_start", label: "Start sandbox", status: "completed", detail: "Agent37 · default · Small, started from a snapshot of the main branch", durationMs: 880 }],
+    } }) },
+  }, async ({ page }) => {
+    const reason = page.locator('[data-slot="setup-no-code"]');
+    await reason.waitFor();
+    expect(await reason.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const right = (l) => l.evaluate((el) => el.getBoundingClientRect().right);
+    const line = await right(page.locator('[data-slot="setup-environment"]'));
+    expect(await right(reason.locator("xpath=following-sibling::span"))).toBeLessThanOrEqual(line);
+    await page.getByRole("button", { name: /Set up environment/ }).click();
+    const took = page.locator('[data-slot="setup-environment"]').getByText("0.9s");
+    await took.waitFor();
+    expect(await right(took)).toBeLessThanOrEqual(line);
   }), TIMEOUT);
 });
 
