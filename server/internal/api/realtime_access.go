@@ -194,6 +194,15 @@ func (s *Server) scopeWorkspaceEvent(ev *protocol.WorkspaceEvent) bool {
 		return true
 	}
 
+	if ev.EnvironmentID != "" {
+		if env, err := s.db.GetEnvironment(ctx, ev.EnvironmentID); err == nil && !s.scopeToProject(ctx, ev, env.ProjectID) {
+			return false
+		}
+	}
+	if len(ev.ThreadIDs) > 0 && !s.scopeGitChange(ctx, ev) {
+		return false
+	}
+
 	nodeID := strings.TrimSpace(ev.NodeID)
 	if nodeID == "" && ev.Node != nil {
 		nodeID = strings.TrimSpace(ev.Node.ID)

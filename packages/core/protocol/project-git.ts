@@ -9,8 +9,24 @@ export interface ProjectGitCheck {
   message: string;
   /** What the person can do about it from here. */
   fix?: CheckoutFix;
+  /** The repository `fix` is for. It may be another folder's than the project's own. */
+  address?: string;
   /** Something else to know after a change of the address. */
   note?: string;
+}
+
+/** POST /api/projects/check-folder: what adding these folders would make, before they are added. */
+export interface ProjectFolderCheck {
+  /** The origin of the folder `check` is about, when it has one that can be shown. */
+  detected?: string;
+  /** About the first folder that the cloud can't clone, else about the first one. */
+  check: ProjectGitCheck;
+  /** That folder, as it was sent, when there are several: one is enough to close the project. */
+  folder?: string;
+  /** The project would be the person's alone and stay on its device. */
+  onlyYou: boolean;
+  /** Why the folder can't be added at all. */
+  refused?: string;
 }
 
 /** GET /api/projects/{id}/git-address. */

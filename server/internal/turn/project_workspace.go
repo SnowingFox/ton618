@@ -26,6 +26,10 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		return false
 	}
 	ws.systemInstructions = proj.Instructions
+	if why := proj.PlaceProblem(tgtCfg); why != "" && ownFolder {
+		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
+		return false
+	}
 	if ownFolder {
 		// A captain's side thread or integration thread stays in the captain's folder and only
 		// reads the project's instructions and folder list.

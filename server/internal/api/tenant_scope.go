@@ -376,9 +376,10 @@ func (s *Server) inCallerWorkspace(p auth.Principal, rowWorkspaceID string) bool
 	return strings.TrimSpace(rowWorkspaceID) == ws
 }
 
-// canAccessProject: a project is visible to members of its workspace only.
+// canAccessProject: a project is visible to members of its workspace only, and one that belongs to
+// one person only to them (TON-369), admins included.
 func (s *Server) canAccessProject(p auth.Principal, proj protocol.Project) bool {
-	return s.inCallerWorkspace(p, proj.WorkspaceID)
+	return s.inCallerWorkspace(p, proj.WorkspaceID) && s.maySeeOnly(p, proj.OnlyUserID)
 }
 
 // loadAccessibleProject loads project {id} for the caller, 404 on any other workspace's project

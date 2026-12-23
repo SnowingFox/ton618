@@ -119,6 +119,10 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if s.refuseOnlyYouSharing(r.Context(), w, existing.ProjectID, (in.Visibility != nil && strings.TrimSpace(*in.Visibility) == "workspace") ||
+		(in.EditorUserIDs != nil && len(*in.EditorUserIDs) > 0)) {
+		return
+	}
 	var nextEditors []string
 	if in.EditorUserIDs != nil {
 		var status int
@@ -188,6 +192,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			nextMachineID = tgt.MachineID
 		}
 		if newTargetID != "" && newTargetID != existing.TargetID {
+			if s.refusePlace(r.Context(), w, existing.ProjectID, newTargetID) {
+				return
+			}
 			switchedRuntime = true
 			existing.TargetID = newTargetID
 			if isCloudTargetID(newTargetID) {
@@ -310,6 +317,9 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// crew events: the caller must be able to change the captain too (TON-116).
 		if capRef != "" && capRef != existing.CaptainID && !s.threadRefWritable(r, capRef) {
 			writeReadOnly(w)
+			return
+		}
+		if s.refuseSharedReader(r.Context(), w, existing.ProjectID, capRef) {
 			return
 		}
 		existing.CaptainID = capRef

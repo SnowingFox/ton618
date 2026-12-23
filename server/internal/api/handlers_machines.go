@@ -158,6 +158,9 @@ func (s *Server) handleCreateMachine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "project not found")
 		return
 	}
+	if s.refusePlace(r.Context(), w, in.ProjectID, newCloudMachine) {
+		return
+	}
 	if envID := strings.TrimSpace(in.EnvironmentID); envID != "" {
 		if s.envs == nil {
 			writeError(w, http.StatusNotFound, "not_found", "environment not found")

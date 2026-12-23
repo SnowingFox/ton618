@@ -296,7 +296,9 @@ func (d *DB) DeleteTarget(ctx context.Context, id string) error {
 		if _, err := tx.Exec(ctx, `UPDATE threads SET target_id = $1, updated_at = NOW() WHERE target_id = $2`, fallbackID, id); err != nil {
 			return fmt.Errorf("reassign threads from deleted target: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE projects SET target_id = $1, updated_at = NOW() WHERE target_id = $2`, fallbackID, id); err != nil {
+		// A project that runs only on this device goes nowhere else (protocol.Project.PlaceProblem).
+		if _, err := tx.Exec(ctx, `UPDATE projects SET target_id = CASE WHEN only_user_id <> '' AND repo_url = '' THEN NULL ELSE $1 END, updated_at = NOW()
+			WHERE target_id = $2`, fallbackID, id); err != nil {
 			return fmt.Errorf("reassign projects from deleted target: %w", err)
 		}
 	}

@@ -316,6 +316,7 @@ func (d *DB) ListMCPServersForUser(ctx context.Context, workspaceID, userID, pro
 		WHERE workspace_id = $1
 			AND ($2 = '' OR project_id = $2 OR project_id IS NULL)
 			AND (scope NOT IN ('user', 'personal') OR owner_user_id = '' OR ($3 <> '' AND owner_user_id = $3))
+			AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = mcp_servers.project_id AND p.only_user_id NOT IN ('', $3))
 		ORDER BY created_at ASC
 	`, workspaceID, projectID, userID)
 	if err != nil {

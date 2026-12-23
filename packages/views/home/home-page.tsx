@@ -1,5 +1,8 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
+import { PlaceProblem } from "../projects/place-problem";
+import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace } from "../projects/project-access-model";
+import { CloudPlaceItem } from "./cloud-place-item";
 import {
   Check,
   ChevronDown,
@@ -26,6 +29,7 @@ import {
   draftAt,
   mapTyped,
   newThreadDraftKey,
+  projectPlaceProblem,
   useBootstrap,
   useComposerStore,
   useCloudConfig,
@@ -38,7 +42,6 @@ import {
   useTargets,
   useWorkspaceStore,
   withoutSent,
-  type CloudConfig,
   type ExecutionTarget,
   type ModelCatalogEntry,
   type Project,
@@ -128,61 +131,6 @@ function targetStatusDotClass(status: ExecutionTarget["status"]): string {
   }
 }
 
-/**
- * The Cloud entry of the place menu (TON-204): one row, no size picker (size lives in the
- * project's setup). When the server has no provider it reads "Cloud · not set up", muted.
- */
-export function CloudPlaceItem({
-  config,
-  loading,
-  selected,
-  onSelect,
-  onOpenHistory,
-}: {
-  config: CloudConfig | undefined;
-  loading: boolean;
-  selected: boolean;
-  onSelect: () => void;
-  onOpenHistory?: () => void;
-}): React.JSX.Element {
-  if (loading) {
-    return (
-      <div aria-hidden className="flex h-8 items-center gap-2 px-2">
-        <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
-        <Skeleton className="h-3 w-24 rounded-[3px]" />
-      </div>
-    );
-  }
-  if (!config?.enabled) {
-    return (
-      <DropdownMenuItem disabled data-slot="cloud-place-off" className="text-muted-foreground-2">
-        <Cloud className="size-3.5 shrink-0 text-muted-foreground-3" />
-        <span className="flex-1">Cloud</span>
-        <span className="text-micro text-muted-foreground-3">not set up</span>
-      </DropdownMenuItem>
-    );
-  }
-  const running = config.running > 0 ? `${config.running} running` : "";
-  return (
-    <>
-      <DropdownMenuItem data-slot="cloud-place" onClick={onSelect}>
-        <Cloud className="size-3.5 shrink-0 text-muted-foreground-1" />
-        <span className="flex-1 font-medium text-foreground">Cloud</span>
-        {running && <span className="text-micro text-muted-foreground-2 tabular-nums">{running}</span>}
-        {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-      </DropdownMenuItem>
-      {onOpenHistory && config.running > 0 && (
-        <DropdownMenuItem
-          onClick={onOpenHistory}
-          className="pl-7 text-micro text-muted-foreground-2 hover:text-foreground"
-        >
-          Cloud history
-        </DropdownMenuItem>
-      )}
-    </>
-  );
-}
-
 export function HomePage(): React.JSX.Element {
   const nav = useNavigation();
   const bootstrapQuery = useBootstrap();
@@ -254,11 +202,6 @@ export function HomePage(): React.JSX.Element {
 
   const workspace = bootstrapQuery.data?.workspace;
   const allowPrivateThreads = workspace?.allowPrivateThreads !== false;
-  const defaultVisibility: "workspace" | "private" =
-    workspace?.defaultThreadVisibility === "private" ? "private" : "workspace";
-  const threadVisibility: "workspace" | "private" = allowPrivateThreads
-    ? (visibilityChoice ?? defaultVisibility)
-    : "workspace";
 
   const projects = (projectsQuery.data ?? []).filter((p) => !p.archived);
   const allTargets = targetsQuery.data ?? [];
@@ -270,38 +213,21 @@ export function HomePage(): React.JSX.Element {
   const cloudConfig = cloudConfigQuery.data;
   const cloudEnabled = Boolean(cloudConfig?.enabled);
 
-  const explicitLocalTarget = React.useMemo(() => {
-    if (!selectedTargetId || selectedTargetId === CLOUD_AUTO_TARGET_ID) {
-      return undefined;
-    }
-    return targets.find((t) => t.id === selectedTargetId);
-  }, [selectedTargetId, targets]);
+  const { project: selectedProject, state: projectState } = pickedProject(selectedProjectId, projectsQuery);
+  const projectKnown = projectState === "none" || projectState === "ready";
+  const onlyYou = Boolean(selectedProject?.onlyUserId); // its threads are always private
+  const threadVisibility = newThreadVisibility(selectedProject, workspace, visibilityChoice);
 
   // Cloud (a sandbox per thread, TON-204) is the default when the server has it and no device
   // was explicitly chosen. Size comes from the project's setup (no picker here).
-  const isCloudAuto = cloudEnabled && !explicitLocalTarget;
-
-  const selectedProject = React.useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) ?? null,
-    [projects, selectedProjectId],
-  );
-
-  // Auto-resolve target: cloud -> undefined, explicit device -> project's device -> default local
-  const activeTarget = React.useMemo(() => {
-    if (isCloudAuto) return undefined;
-    if (explicitLocalTarget) return explicitLocalTarget;
-    if (selectedProject) {
-      const projTarget = targets.find((t) => t.id === selectedProject.targetId);
-      if (projTarget) return projTarget;
-    }
-    return defaultLocalTarget;
-  }, [
-    isCloudAuto,
-    explicitLocalTarget,
-    selectedProject,
-    targets,
-    defaultLocalTarget,
-  ]);
+  const place = startPlace({
+    project: selectedProject,
+    projectKnown,
+    choice: selectedTargetId,
+    devices: targetsQuery.data && targets,
+    cloudEnabled: cloudConfigQuery.isLoading ? undefined : cloudEnabled,
+  });
+  const { onCloud: isCloudAuto, target: activeTarget, chosen: deviceChosen, problem: placeProblem, loading: placeLoading = false } = place;
 
   // A project lives on one or more of my machines, each with its own path (TON-161). On a
   // machine where it isn't checked out yet the target's default folder stands in (a repo project
@@ -371,6 +297,18 @@ export function HomePage(): React.JSX.Element {
       meta?: ComposerSubmitMeta,
       opts?: { skipFundingCheck?: boolean },
     ) => {
+      if (!projectKnown) {
+        if (projectState === "gone") toast.error(PROJECT_GONE);
+        return;
+      }
+      if (placeLoading) {
+        if (targetsQuery.isError) toast.error(DEVICES_UNKNOWN);
+        return;
+      }
+      if (placeProblem) {
+        toast.error(placeProblem);
+        return;
+      }
       if (!isCloudAuto && !activeTarget) {
         toast.error("No machine available. Add one on the Devices page first.");
         return;
@@ -495,12 +433,17 @@ export function HomePage(): React.JSX.Element {
       models,
       nav,
       permissionMode,
+      placeLoading,
+      placeProblem,
+      projectKnown,
+      projectState,
       removeAttachment,
       routeId,
       selectedProject?.defaultBranch,
       selectedProject?.id,
       setModel,
       setPlanMode,
+      targetsQuery.isError,
       threadVisibility,
     ],
   );
@@ -538,6 +481,7 @@ export function HomePage(): React.JSX.Element {
             <ComposerProjectPicker
               projects={projects}
               selected={selectedProject}
+              unknown={projectKnown ? undefined : projectState === "gone" ? "gone" : "loading"}
               activeTargetId={isCloudAuto ? undefined : activeTarget?.id}
               activeTargetName={activeTarget?.name}
               onSelect={handleSelectProject}
@@ -556,7 +500,7 @@ export function HomePage(): React.JSX.Element {
                   />
                 }
               >
-                {cloudConfigQuery.isLoading && !explicitLocalTarget ? (
+                {(placeLoading || projectState === "loading") && !deviceChosen ? (
                   <>
                     <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
                     <Skeleton className="h-3.5 w-14" />
@@ -600,6 +544,7 @@ export function HomePage(): React.JSX.Element {
                   config={cloudConfig}
                   loading={cloudConfigQuery.isLoading}
                   selected={isCloudAuto}
+                  unavailable={projectPlaceProblem(selectedProject, "cloud") && DEVICE_ONLY_HINT}
                   onSelect={() => {
                     selectCloudAuto();
                     setTargetMenuOpen(false);
@@ -641,6 +586,7 @@ export function HomePage(): React.JSX.Element {
                         return (
                           <DropdownMenuItem
                             key={target.id}
+                            disabled={Boolean(projectPlaceProblem(selectedProject, target))}
                             onClick={() => selectTarget(target)}
                             className="flex items-start gap-2 py-1.5"
                           >
@@ -704,7 +650,9 @@ export function HomePage(): React.JSX.Element {
                         type="button"
                         data-slot="thread-visibility-toggle"
                         aria-pressed={threadVisibility === "private"}
+                        aria-disabled={onlyYou || undefined}
                         onClick={() =>
+                          !onlyYou &&
                           setVisibilityChoice(
                             threadVisibility === "private"
                               ? "workspace"
@@ -733,7 +681,9 @@ export function HomePage(): React.JSX.Element {
                     )}
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    {threadVisibility === "private"
+                    {onlyYou
+                      ? "Only you see this project, so its threads are private"
+                      : threadVisibility === "private"
                       ? "Private thread — only visible to you"
                       : "Team thread — visible to workspace members"}
                   </TooltipContent>
@@ -796,6 +746,8 @@ export function HomePage(): React.JSX.Element {
             </div>
           </div>
 
+          <PlaceProblem className="mb-2 px-1">{placeProblem}</PlaceProblem>
+
           {/* Credits only where they matter: an Official model or Cloud on a server
               that bills them, and the workspace can't pay (TON-92). */}
           <ComposerCreditsNotice
@@ -815,7 +767,7 @@ export function HomePage(): React.JSX.Element {
               clearDraft(draftKey);
               clearAttachments(draftKey);
             }}
-            isSubmitting={createThread.isPending}
+            isSubmitting={createThread.isPending || projectState === "loading" || (placeLoading && !targetsQuery.isError)}
             target={activeTarget}
             cwd={effectiveCwd}
             harness={harness}

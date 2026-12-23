@@ -5,7 +5,7 @@ import { gitAddressView } from "./project-git-address-model";
 const WEB = "https://git.example.org/acme/web.git";
 const NEXT = "https://git.example.org/acme/next.git";
 const ok = { ok: true, status: "ok", message: "The cloud can clone it with your account" } as const;
-const refused = { ok: false, status: "no_access", message: "Dan has to connect GitHub", fix: "connect_github" } as const;
+const refused = { ok: false, status: "no_access", message: "Connect GitHub to use acme/web: Settings → Account → Integrations → GitHub", fix: "connect_github" } as const;
 const state = (s: Partial<ProjectGitAddress>): ProjectGitAddress => ({ address: "", check: ok, canEdit: true, ...s });
 
 describe("Git address row (TON-368)", () => {
@@ -26,7 +26,7 @@ describe("Git address row (TON-368)", () => {
 
   test("a detected address the cloud can't clone says why instead", () => {
     expect(gitAddressView({ saved: "", draft: "", data: state({ detected: WEB, check: refused }) })).toMatchObject({
-      offer: undefined, problem: true, line: refused.message, fix: "connect_github", canRecheck: true,
+      offer: undefined, problem: true, line: "Connect GitHub to use acme/web", fix: "connect_github", canRecheck: true,
     });
   });
 

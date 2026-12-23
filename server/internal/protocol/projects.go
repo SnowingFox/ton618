@@ -19,6 +19,10 @@ type Project struct {
 	GitCheck *ProjectGitCheck `json:"gitCheck,omitempty"`
 	// CreatedByUserID records who added the project. It gives nobody Git access.
 	CreatedByUserID string `json:"createdByUserId,omitempty"`
+	// OnlyUserID is the one person who sees the project (TON-369), "" = everybody in the workspace.
+	OnlyUserID string `json:"onlyUserId,omitempty"`
+	// RunsOn is Places(), set on every read: every place that offers a computer or the cloud goes by it.
+	RunsOn *ProjectPlaces `json:"runsOn,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting
 	// person's own. It stays because servers of the previous version still read the column.
 	ShareCreatorGitToken bool `json:"shareCreatorGitToken,omitempty"`

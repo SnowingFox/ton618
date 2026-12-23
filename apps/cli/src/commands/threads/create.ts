@@ -8,6 +8,7 @@ import {
   resolveCaptainRef,
   resolveProjectId,
   resolveTargetId,
+  targetPlace,
   type TonCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
@@ -47,11 +48,6 @@ export const runThreadsCreateCommand = async (
     captainId = await resolveCaptainRef(client, undefined, runtime, options);
   }
 
-  const projectRaw = optRef(options.project);
-  const projectId = projectRaw
-    ? await resolveProjectId(client, projectRaw)
-    : undefined;
-
   const targetRaw = optRef(options.target);
   const targetId = targetRaw
     ? await resolveTargetId(client, targetRaw)
@@ -60,6 +56,12 @@ export const runThreadsCreateCommand = async (
   const machineRaw = optRef(options.machine);
   const machineId = machineRaw
     ? await resolveMachineId(client, machineRaw)
+    : undefined;
+
+  const projectRaw = optRef(options.project);
+  const place = machineId ? { machineId } : targetId ? targetPlace(targetId) : undefined;
+  const projectId = projectRaw
+    ? await resolveProjectId(client, projectRaw, place)
     : undefined;
 
   const issueRaw = optRef(options.issue);

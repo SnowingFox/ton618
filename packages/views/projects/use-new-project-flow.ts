@@ -1,7 +1,10 @@
 import * as React from "react";
 import {
+  useBootstrap,
+  useCloudConfig,
   useCreateProject,
   useMachinesConfig,
+  useProjectFolderCheck,
   useProjectFolderActions,
   useTargets,
   useUpdateProject,
@@ -22,6 +25,7 @@ import {
   type NewProjectSource,
   type NewProjectStep,
 } from "./new-project-model";
+import { folderAccessView } from "./project-access-model";
 import {
   MAX_PROJECT_FOLDERS,
   projectNameForPicks,
@@ -73,6 +77,10 @@ function initialStack(
   return [{ kind: "source" }];
 }
 
+/** The folders of a draft, the primary first. */
+const pathsOf = (d: NewProjectDraft): string[] =>
+  (d.folders?.length ? d.folders : [d.path ?? ""]).map((p) => p.trim()).filter(Boolean);
+
 export function useNewProjectFlow({
   defaultTargetId,
   addLocationFor,
@@ -116,6 +124,21 @@ export function useNewProjectFlow({
   const [pending, setPending] = React.useState(false);
   const step = stack[stack.length - 1]!;
 
+  // Said before a folder is added: who will see it, where it runs, and why (TON-369).
+  const checksFolder = step.kind === "create" && draft.source === "folder" && Boolean(draft.targetId && draft.path);
+  const pickedFolders = pathsOf(draft);
+  const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
+  const workspaceName = useBootstrap().data?.workspace?.name;
+  const sandboxes = useCloudConfig({ enabled: checksFolder });
+  const access = checksFolder
+    ? folderAccessView({
+        check: folderCheck.data,
+        failed: folderCheck.isError,
+        workspaceName,
+        cloudEnabled: sandboxes.data?.enabled ?? (sandboxes.isError ? false : undefined),
+      })
+    : undefined;
+
   const go = (next: NewProjectStep) => {
     setError(null);
     setDirection("forward");
@@ -144,9 +167,8 @@ export function useNewProjectFlow({
       meta?.cloudReady === false
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
         : `Created ${project.name}`,
-      // Created, but the cloud can't clone it: say why (TON-368).
-      project.gitCheck && !project.gitCheck.ok
-        ? { description: `Not in the cloud yet: ${project.gitCheck.message}`, duration: 10_000 }
+      project.onlyUserId
+        ? { description: project.repoUrl ? "Only you see it" : "Only you see it, and it runs only on its device" }
         : undefined,
     );
     onClose();
@@ -160,22 +182,23 @@ export function useNewProjectFlow({
 
   const create = async (d: NewProjectDraft = draft) => {
     const name = d.name.trim();
-    if (!name || pending) return;
+    if (!name || pending || access?.canCreate === false) return;
     setPending(true);
     setError(null);
     try {
       const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
       let created: Project;
       if (d.source === "folder") {
-        const folders = (d.folders ?? [])
-          .map((f) => f.trim())
-          .filter(Boolean);
+        const folders = pathsOf(d);
         created = await createProject.mutateAsync({
           name,
-          cwd: d.path!.trim(),
+          cwd: folders[0]!,
           targetId: d.targetId!,
           defaultBranch: d.branch?.trim() || undefined,
           ...(folders.length > 1 ? { folders } : {}),
+          // What the person read. The server asks again when that isn't true any more.
+          ...(access ? { onlyYou: access.onlyYou } : {}),
+          ...(access?.notChecked ? { notChecked: true } : {}),
         });
       } else if (d.source === "empty") {
         created = await createProject.mutateAsync({
@@ -437,6 +460,19 @@ export function useNewProjectFlow({
     go({ kind: "create" });
   };
 
+  /** The project without the folder that would make it the person's alone. */
+  const leaveOut = (folder: string) => {
+    const rest = pathsOf(draft).filter((p) => p !== folder);
+    if (rest.length === 0) return;
+    setError(null);
+    setDraft((d) => ({
+      ...withName(d, projectNameForPicks(rest)),
+      path: rest[0],
+      folders: rest.length > 1 ? rest : undefined,
+      branch: rest[0] === pathsOf(d)[0] ? d.branch : undefined,
+    }));
+  };
+
   const pickBranch = (branch: string) => {
     patch({ branch });
     setDirection("back");
@@ -475,6 +511,8 @@ export function useNewProjectFlow({
     step,
     direction,
     draft,
+    access,
+    folderCheck,
     error,
     pending,
     existingFolders,
@@ -489,6 +527,7 @@ export function useNewProjectFlow({
     pickMachine,
     pickRepo,
     pickFolders,
+    leaveOut,
     pickBranch,
     changeLocation,
   };

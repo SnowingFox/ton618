@@ -6,7 +6,7 @@ import { withApiHints } from '../cli/api-errors';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { optList, optString } from '../cli/args';
 import { SilentError } from '../errors';
-import { resolveTargetId, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
+import { resolveProjectId, resolveTargetId, targetPlace, type GlobalCliOptions, type TonCommandRuntime } from '../runtime';
 import { formatRelativeTime, formatStatus, renderTable, shortId, truncate } from '../ui/format';
 
 export type WorkstreamsCommandOptions = GlobalCliOptions & {
@@ -223,6 +223,9 @@ export const runWorkstreamsCommand = async (
       }
       const refs = optList(options.member);
       const memberUserIds = refs.length > 0 ? resolveMemberRefs(refs, await membersOfWorkspace()) : [];
+      const project = optString(options.project);
+      const place = runOn === 'cloud' ? 'cloud' : targetId ? targetPlace(targetId) : undefined;
+      const projectId = project ? await resolveProjectId(client, project, place) : undefined;
       const agentModel = optString(options.agentModel);
       const detail = await withApiHints(hints(), () =>
         client.createWorkstream({
@@ -230,7 +233,7 @@ export const runWorkstreamsCommand = async (
           ...(goal ? { goal } : {}),
           template: 'custom',
           memberUserIds,
-          projectId: optString(options.project),
+          projectId,
           ...(runOn ? { runOn } : {}),
           ...(targetId ? { targetId } : {}),
           harness: optString(options.harness) as never,
