@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -26,23 +27,23 @@ type reconcileScope int
 
 const (
 	reconcileScopeAll reconcileScope = iota
-	reconcileScopeInclude
+	reconcileScopeTurns
 	reconcileScopeExclude
 )
 
 // ReconcileOrphanedActiveState cleans up turns, threads, and blocks left in active states
 // after an unclean server shutdown/restart when no live harness processes exist in memory.
 func (d *DB) ReconcileOrphanedActiveState(ctx context.Context) (ReconcileStats, error) {
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil)
 }
 
-// ReconcileOrphanedActiveStateForThreads reconciles orphaned active state for the specified
-// thread IDs, or across all threads when threadIDs is empty (used at server boot).
-func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadIDs []string) (ReconcileStats, error) {
-	if len(threadIDs) == 0 {
-		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
+// ReconcileOrphanedTurns ends turns whose server is gone: exactly these (thread id -> turn id, "" for the
+// thread's last one). A newer turn in such a thread, and the thread's state with it, is left alone.
+func (d *DB) ReconcileOrphanedTurns(ctx context.Context, turns map[string]string) (ReconcileStats, error) {
+	if len(turns) == 0 {
+		return ReconcileStats{}, nil
 	}
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeInclude, threadIDs)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeTurns, nil, turns)
 }
 
 // ReconcileOrphanedActiveStateExcluding reconciles orphaned active state for all threads
@@ -50,24 +51,24 @@ func (d *DB) ReconcileOrphanedActiveStateForThreads(ctx context.Context, threadI
 // in sibling server processes remain active untouched).
 func (d *DB) ReconcileOrphanedActiveStateExcluding(ctx context.Context, excludeThreadIDs []string) (ReconcileStats, error) {
 	if len(excludeThreadIDs) == 0 {
-		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil)
+		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil)
 	}
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeExclude, excludeThreadIDs)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeExclude, excludeThreadIDs, nil)
 }
 
-func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileScope, threadIDs []string) (ReconcileStats, error) {
+func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileScope, ids []string, owned map[string]string) (ReconcileStats, error) {
 	var stats ReconcileStats
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
-	scoped := scope != reconcileScopeAll && len(threadIDs) > 0
-	filterClause := func(col string, paramIndex int) string {
+	scoped := scope != reconcileScopeAll
+	filterClause := func(col, turnCol string, paramIndex int) string {
 		if !scoped {
 			return ""
 		}
 		if scope == reconcileScopeExclude {
 			return fmt.Sprintf(" AND NOT (%s = ANY($%d))", col, paramIndex)
 		}
-		return fmt.Sprintf(" AND %s = ANY($%d)", col, paramIndex)
+		return fmt.Sprintf(" AND %s = ANY($%d)", turnCol, paramIndex)
 	}
 
 	tx, err := d.pool.Begin(ctx)
@@ -75,6 +76,24 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		return stats, fmt.Errorf("begin reconcile tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// Threads before turns, the order in which a new turn and a planned stop lock them.
+	if scope == reconcileScopeTurns {
+		var threads, turns []string
+		for thread, turn := range owned {
+			threads, turns = append(threads, thread), append(turns, turn)
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT COALESCE(NULLIF(o.turn_id, ''), t.last_turn_id) FROM threads t
+			JOIN unnest($1::text[], $2::text[]) AS o(thread_id, turn_id) ON o.thread_id = t.id
+			WHERE o.turn_id <> '' OR t.last_turn_id <> ''
+			ORDER BY t.id FOR NO KEY UPDATE OF t`, threads, turns)
+		if err == nil {
+			ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		if err != nil {
+			return stats, fmt.Errorf("lock the threads of orphaned turns: %w", err)
+		}
+	}
 
 	// Identify threads blocked on pending approvals/questions before resetting them so we can record an error note.
 	type awaitingThread struct {
@@ -89,9 +108,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	awaitSQL := `
 		SELECT id, status, last_turn_id, last_seq
 		FROM threads
-		WHERE status IN ('awaiting_approval', 'awaiting_question')` + filterClause("id", 1)
+		WHERE status IN ('awaiting_approval', 'awaiting_question')` + filterClause("id", "last_turn_id", 1)
 	if scoped {
-		rows, qErr = tx.Query(ctx, awaitSQL, threadIDs)
+		rows, qErr = tx.Query(ctx, awaitSQL, ids)
 	} else {
 		rows, qErr = tx.Query(ctx, awaitSQL)
 	}
@@ -115,10 +134,10 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 			error_message = COALESCE(NULLIF(error_message, ''), 'Interrupted by a server update. Send a message or Retry to continue.'),
 			completed_at = COALESCE(completed_at, $1),
 			blocks_through_seq = COALESCE(blocks_through_seq, 0)
-		WHERE status IN ('running', 'queued')` + filterClause("thread_id", 2) + ` RETURNING id`
+		WHERE status IN ('running', 'queued')` + filterClause("thread_id", "id", 2) + ` RETURNING id`
 	turnArgs := []any{now}
 	if scoped {
-		turnArgs = append(turnArgs, threadIDs)
+		turnArgs = append(turnArgs, ids)
 	}
 	rows, err = tx.Query(ctx, turnsSQL, turnArgs...)
 	if err != nil {
@@ -129,14 +148,17 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
 	stats.TurnsCancelled = int64(len(cancelledTurns))
+	if err := markCut(ctx, tx, cancelledTurns, false); err != nil {
+		return stats, err
+	}
 
 	threadsSQL := `
 		UPDATE threads
 		SET status = 'idle',
 			updated_at = $1
-		WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')` + filterClause("id", 2)
+		WHERE status IN ('running', 'awaiting_approval', 'awaiting_question', 'awaiting_plan')` + filterClause("id", "last_turn_id", 2)
 	if scoped {
-		ct, err = tx.Exec(ctx, threadsSQL, now, threadIDs)
+		ct, err = tx.Exec(ctx, threadsSQL, now, ids)
 	} else {
 		ct, err = tx.Exec(ctx, threadsSQL, now)
 	}
@@ -199,9 +221,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 			),
 			updated_at = $1
 		WHERE kind = 'task'
-			AND COALESCE(payload->'task'->>'status', payload->>'status', '') IN ('running', 'waiting')` + filterClause("thread_id", 3)
+			AND COALESCE(payload->'task'->>'status', payload->>'status', '') IN ('running', 'waiting')` + filterClause("thread_id", "turn_id", 3)
 	if scoped {
-		ct, err = tx.Exec(ctx, taskSQL, now, nowStr, threadIDs)
+		ct, err = tx.Exec(ctx, taskSQL, now, nowStr, ids)
 	} else {
 		ct, err = tx.Exec(ctx, taskSQL, now, nowStr)
 	}
@@ -221,9 +243,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 			),
 			updated_at = $1
 		WHERE kind = 'tool_call'
-			AND payload->>'status' = 'running'` + filterClause("thread_id", 3)
+			AND payload->>'status' = 'running'` + filterClause("thread_id", "turn_id", 3)
 	if scoped {
-		ct, err = tx.Exec(ctx, toolSQL, now, nowStr, threadIDs)
+		ct, err = tx.Exec(ctx, toolSQL, now, nowStr, ids)
 	} else {
 		ct, err = tx.Exec(ctx, toolSQL, now, nowStr)
 	}
@@ -236,9 +258,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		UPDATE thread_blocks
 		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"expired"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
 			updated_at = $1
-		WHERE kind = 'approval' AND payload->>'status' = 'pending'` + filterClause("thread_id", 3)
+		WHERE kind = 'approval' AND payload->>'status' = 'pending'` + filterClause("thread_id", "turn_id", 3)
 	if scoped {
-		_, err = tx.Exec(ctx, approvalSQL, now, nowStr, threadIDs)
+		_, err = tx.Exec(ctx, approvalSQL, now, nowStr, ids)
 	} else {
 		_, err = tx.Exec(ctx, approvalSQL, now, nowStr)
 	}
@@ -250,9 +272,9 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		UPDATE thread_blocks
 		SET payload = jsonb_set(jsonb_set(payload, '{status}', '"skipped"'::jsonb, true), '{updatedAt}', to_jsonb($2::text), true),
 			updated_at = $1
-		WHERE kind = 'question' AND payload->>'status' = 'pending'` + filterClause("thread_id", 3)
+		WHERE kind = 'question' AND payload->>'status' = 'pending'` + filterClause("thread_id", "turn_id", 3)
 	if scoped {
-		_, err = tx.Exec(ctx, questionSQL, now, nowStr, threadIDs)
+		_, err = tx.Exec(ctx, questionSQL, now, nowStr, ids)
 	} else {
 		_, err = tx.Exec(ctx, questionSQL, now, nowStr)
 	}
@@ -267,7 +289,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	// thread reads complete them on the fly.
 	for _, id := range cancelledTurns {
 		if err := d.StoreUnstoredEvents(ctx, id); err != nil {
-			log.Printf("complete the blocks of interrupted turn %s: %v", id, err)
+			log.Printf("complete the blocks of interrupted turn %s: %s", id, errkind.Of(err))
 		}
 	}
 	return stats, nil

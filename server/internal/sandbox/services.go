@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -517,7 +518,9 @@ func rfcPtr(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// logf logs a line. Of an error it gets the kind, not the text.
 func (s *Service) logf(format string, args ...any) {
+	args = errkind.Args(args)
 	if s.log != nil {
 		s.log.Printf(format, args...)
 		return

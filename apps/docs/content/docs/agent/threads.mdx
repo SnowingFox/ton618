@@ -31,7 +31,11 @@ Sending while the agent works never cancels the turn. The message is a **steer**
 | **Cmd/Ctrl+Enter** | Always sends. |
 | **Shift+Enter** | New line. |
 
+If the running turn can't take a message, the message is never refused: it is listed under **Up next** and starts its own turn, in order, as soon as the running one ends.
+
 A steer waits above the composer until the harness picks it up. Until then you can **Edit queued message**, **Send now** or **Remove queued message**.
+
+When the server crashes, or stops without knowing that the agent has ended, something of that run may still work in the folder. Messages from people and other agents that waited behind it then don't start by themselves. The thread says **Check what the last run did, then send**: **Send** starts them, and **Remove** takes yours away. Anyone who can write in the thread can send them, agents can't. A message you send now starts at once, and its agent is told to look at what still runs. Timers and automations go on as well, and in a captain's or workstream's thread everything does.
 
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
 

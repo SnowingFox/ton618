@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // PGSinkOptions tunes the async writer. Zero values take the defaults.
@@ -311,7 +313,7 @@ func (s *asyncSink) write(b *batch) error {
 		s.failed.Add(lost)
 		s.written.Add(int64(b.n) - lost)
 		if s.errLimit.allow() {
-			s.opts.Logger.Printf("telemetry write failed (%d of %d rows lost): %v", lost, b.n, err)
+			s.opts.Logger.Printf("telemetry write failed (%d of %d rows lost): %s", lost, b.n, errkind.Of(err))
 		}
 		return err
 	}

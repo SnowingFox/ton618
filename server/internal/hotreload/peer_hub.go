@@ -47,6 +47,7 @@ type peerConn struct {
 	streamCl                  *http.Client
 	cancel                    context.CancelFunc
 	threads                   map[string]string // threadID -> turnID
+	gone                      bool              // its turns are being recorded as cut
 }
 
 // PeerHub discovers draining older ton618-server generations in dir, streams their live
@@ -58,7 +59,7 @@ type PeerHub struct {
 	broadcaster   turn.Broadcaster
 	onTurnDone    func(threadID string)
 	onCrewWake    func(botID, message string, source *protocol.MessageSource)
-	onPeerDropped func(orphanedThreadIDs []string)
+	onPeerDropped func(turns map[string]string) error
 
 	mu         sync.RWMutex
 	peers      map[string]*peerConn // sockPath -> peerConn
@@ -73,11 +74,13 @@ type PeerHub struct {
 
 // PeerHubConfig configures a PeerHub.
 type PeerHubConfig struct {
-	Dir           string
-	Broadcaster   turn.Broadcaster
-	OnTurnDone    func(threadID string)
-	OnCrewWake    func(botID, message string, source *protocol.MessageSource)
-	OnPeerDropped func(orphanedThreadIDs []string)
+	Dir         string
+	Broadcaster turn.Broadcaster
+	OnTurnDone  func(threadID string)
+	OnCrewWake  func(botID, message string, source *protocol.MessageSource)
+	// OnPeerDropped records that these turns of a lost peer are cut (thread id -> turn id, "" when only the
+	// thread is known). Until it returns nil, nobody can start a turn in their threads.
+	OnPeerDropped func(turns map[string]string) error
 }
 
 // NewPeerHub constructs a PeerHub.
@@ -167,12 +170,7 @@ func (h *PeerHub) attachSocket(ctx context.Context, sockPath string) {
 }
 
 func (h *PeerHub) streamLoop(ctx context.Context, pc *peerConn) {
-	defer func() {
-		orphans := h.detachPeer(pc)
-		if len(orphans) > 0 && h.onPeerDropped != nil {
-			h.onPeerDropped(orphans)
-		}
-	}()
+	defer h.releaseTurns(ctx, pc)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://peer/events", nil)
 	if err != nil {
@@ -260,24 +258,39 @@ func (h *PeerHub) handleFrame(pc *peerConn, frame peerStreamFrame) {
 	}
 }
 
-func (h *PeerHub) detachPeer(pc *peerConn) []string {
+// releaseTurns runs when a peer is lost. Its turns stay its own until they are recorded as cut.
+func (h *PeerHub) releaseTurns(ctx context.Context, pc *peerConn) {
+	h.mu.Lock()
+	pc.gone = true
+	turns := map[string]string{}
+	for tid, turnID := range pc.threads {
+		if h.threads[tid] == pc {
+			turns[tid] = strings.TrimPrefix(turnID, "launching")
+		}
+	}
+	h.mu.Unlock()
+
+	for wait := time.Second; len(turns) > 0 && h.onPeerDropped != nil; wait = min(2*wait, 30*time.Second) {
+		if h.onPeerDropped(turns) == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-
-	if cur, ok := h.peers[pc.sockPath]; ok && cur == pc {
+	if h.peers[pc.sockPath] == pc {
 		delete(h.peers, pc.sockPath)
 	}
-	var orphans []string
-	for tid := range pc.threads {
+	for tid := range turns {
 		if h.threads[tid] == pc {
 			delete(h.threads, tid)
-			if !h.closed {
-				orphans = append(orphans, tid)
-			}
 		}
 	}
 	pc.threads = nil
-	return orphans
 }
 
 // Close detaches all draining peer stream goroutines without disturbing the peers themselves.
@@ -340,8 +353,11 @@ func (h *PeerHub) ActiveTurnID(threadID string) string {
 
 func (h *PeerHub) peerFor(threadID string) *peerConn {
 	h.mu.RLock()
+	defer h.mu.RUnlock()
 	pc := h.threads[threadID]
-	h.mu.RUnlock()
+	if pc != nil && pc.gone {
+		return nil
+	}
 	return pc
 }
 
@@ -601,6 +617,8 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 			return turn.ErrNoActiveTurn
 		case "input_unknown":
 			return harness.ErrInputUnknown
+		case "input_refused":
+			return harness.ErrInputRefused
 		case "steer_not_found":
 			return harness.ErrSteerNotFound
 		case "steer_already_delivered":

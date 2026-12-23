@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -42,12 +43,12 @@ func (m *Manager) clearChatTypingForMessage(ctx context.Context, p ChatProvider,
 		if h, ok := m.takeTyping(conv.ID, targetMsgID); ok {
 			if tp, ok := p.(ChatTypingProvider); ok {
 				if err := tp.ClearTyping(ctx, c, h); err != nil {
-					m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
+					m.log.Printf("connector %s: clear typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 				}
 			}
 			if conv.Meta.TypingMessageID == h.MessageID && conv.Meta.TypingReactionID == h.ReactionID {
 				if err := m.deps.Store.ClearConversationTyping(ctx, conv.ID, h.MessageID, h.ReactionID); err != nil {
-					m.log.Printf("connector %s: forget typing reaction: %v", conv.ConnectorID, err)
+					m.log.Printf("connector %s: forget typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 				}
 			}
 			return
@@ -67,12 +68,12 @@ func (m *Manager) clearChatTyping(ctx context.Context, p ChatProvider, c protoco
 	_, _ = m.takeTyping(conv.ID, conv.Meta.TypingMessageID)
 	if tp, ok := p.(ChatTypingProvider); ok {
 		if err := tp.ClearTyping(ctx, c, ChatTypingHandle{MessageID: conv.Meta.TypingMessageID, ReactionID: conv.Meta.TypingReactionID}); err != nil {
-			m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
+			m.log.Printf("connector %s: clear typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 		}
 	}
 	// Clear only the typing fields, and only while they still name this reaction.
 	if err := m.deps.Store.ClearConversationTyping(ctx, conv.ID, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
-		m.log.Printf("connector %s: forget typing reaction: %v", conv.ConnectorID, err)
+		m.log.Printf("connector %s: forget typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 	}
 }
 
@@ -117,7 +118,7 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 			c, err = m.deps.Store.GetConnector(ctx, conv.ConnectorID)
 		}
 		if err != nil {
-			m.log.Printf("conversation %s: a message was dropped, but its chat can't be told: %v", convID, err)
+			m.log.Printf("conversation %s: a message was dropped, but its chat can't be told: %s", convID, errkind.Of(err))
 			continue
 		}
 		if !c.Enabled {
@@ -135,7 +136,7 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 		}
 		bound, berr := m.isBoundConversationForThread(ctx, c, conv, th.ID)
 		if berr != nil {
-			m.log.Printf("connector %s: a message was dropped, but its chat can't be told: %v", c.ID, berr)
+			m.log.Printf("connector %s: a message was dropped, but its chat can't be told: %s", c.ID, errkind.Of(berr))
 		}
 		if notifyFailure && bound {
 			if reason != "" {
@@ -143,7 +144,7 @@ func (m *Manager) NotifyMessagesDropped(th protocol.Thread, sources []*protocol.
 				m.setStatus(c.ID, protocol.ConnectorStatusRunning, "A message from "+firstNonEmpty(author, "the group")+" could not start a turn: "+reason)
 			}
 			if _, rerr := m.sendReply(ctx, c, conv, ReplyInput{Text: chatTurnFailedText, ReplyToMessageID: targetMsgID}, "connector", nil); rerr != nil {
-				m.log.Printf("connector %s: tell chat its message was dropped: %v", c.ID, rerr)
+				m.log.Printf("connector %s: tell chat its message was dropped: %s", c.ID, errkind.Of(rerr))
 			}
 			continue
 		}

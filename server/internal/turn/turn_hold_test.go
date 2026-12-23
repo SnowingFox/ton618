@@ -23,6 +23,7 @@ type holdEnv struct {
 	ws      string
 	started chan string   // turn ids
 	finish  chan struct{} // ends one turn
+	wrap    func(harness.Runner) harness.Runner
 }
 
 func newHoldEnv(t *testing.T) *holdEnv {
@@ -48,7 +49,7 @@ func (e *holdEnv) server() *turn.Coordinator { return e.serverOn(e.store) }
 func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
 	e.t.Helper()
 	reg := harness.NewRegistry(nil)
-	reg.Register(&steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
+	var runner harness.Runner = &steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
 		ft := &steerableFakeTurn{steers: map[string]string{}, consumed: map[string]bool{}, cb: cb, turnID: req.TurnID, done: make(chan struct{})}
 		e.started <- req.TurnID
 		go func() {
@@ -60,7 +61,11 @@ func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
 			close(ft.done)
 		}()
 		return ft
-	}})
+	}}
+	if e.wrap != nil {
+		runner = e.wrap(runner)
+	}
+	reg.Register(runner)
 	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
 	e.t.Cleanup(func() { e.stop(c) })
 	return c

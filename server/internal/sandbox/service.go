@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -328,7 +329,7 @@ func (s *Service) emit(r db.CloudSandboxRow) {
 
 // logSandbox logs one line about a sandbox, always with its request id.
 func (s *Service) logSandbox(r db.CloudSandboxRow, format string, args ...any) {
-	s.logf("cloud: sandbox=%s request_id=%s service=%s: %s", r.ID, r.RequestID, r.ServiceID, fmt.Sprintf(format, args...))
+	s.logf("cloud: sandbox=%s request_id=%s service=%s: %s", r.ID, r.RequestID, r.ServiceID, fmt.Sprintf(format, errkind.Args(args)...))
 }
 
 // transition is TransitionCloudSandbox with the change broadcast.

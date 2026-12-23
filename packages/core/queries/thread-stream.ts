@@ -24,6 +24,7 @@ import {
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
 import {
+  threadReadGuard,
   useThreadStreamStore,
   type ThreadStreamState,
 } from "../stores/thread-stream-store";
@@ -41,6 +42,9 @@ import {
 import {
   createFrameBatcher,
 } from "./frame-batcher";
+import {
+  isThreadRefusal,
+} from "./thread-access-loss";
 import {
   helloDisagreesWithDetail,
 } from "./thread-live-status";
@@ -145,11 +149,15 @@ export function useThreadStream(
   const snapshotOnly = useThreadStreamStore((state) =>
     threadId ? Boolean(state.threads[threadId]?.hydratedFromSnapshot) : false,
   );
-  const readyToStream = Boolean(threadId) && !threadQuery.isPending && !snapshotOnly;
+  const readyToStream =
+    Boolean(threadId) && !threadQuery.isPending && !snapshotOnly && !isThreadRefusal(threadQuery.error);
+  // A thread that was forgotten and given back starts over on a new socket.
+  const forgotten = useThreadStreamStore((state) => (threadId ? state.forgotten[threadId] : undefined));
 
   useEffect(() => {
     if (!threadId || !readyToStream) return;
 
+    const stillTheirs = threadReadGuard(threadId);
     const initialSeq =
       useThreadStreamStore.getState().threads[threadId]?.lastAppliedSeq ?? 0;
 
@@ -170,10 +178,12 @@ export function useThreadStream(
       seq: number;
       ts: string;
       event: Extract<WSServerMessage, { type: "event" }>["event"];
-    }>((batch) => useThreadStreamStore.getState().applyEventsBatch(threadId, batch));
+    }>((batch) => {
+      if (stillTheirs()) useThreadStreamStore.getState().applyEventsBatch(threadId, batch);
+    });
 
     const unsubStatus = client.onStatusChange((status) => {
-      useThreadStreamStore.getState().setWsStatus(threadId, status);
+      if (stillTheirs()) useThreadStreamStore.getState().setWsStatus(threadId, status);
     });
     const unsubMsg = client.onMessage((msg) => {
       if (msg.type === "event") {
@@ -181,6 +191,10 @@ export function useThreadStream(
         if (FLUSH_NOW_EVENTS.has(msg.event.type)) batcher.flush();
       } else {
         useThreadStreamStore.getState().applyServerMessage(threadId, msg);
+        if (msg.type === "error" && msg.code === "forbidden") {
+          // The server cut this socket off the thread: ask whether it is still theirs to see.
+          void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
+        }
         if (msg.type === "hello") {
           // The server says, on every (re)subscribe, which turn is live on the thread right
           // now. Keep the detail's live flag in step with it: a client that missed
@@ -278,7 +292,7 @@ export function useThreadStream(
         clientRef.current = null;
       }
     };
-  }, [platform.wsBaseUrl, platform.getAuthToken, queryClient, readyToStream, threadId]);
+  }, [platform.wsBaseUrl, platform.getAuthToken, queryClient, readyToStream, threadId, forgotten]);
 
   const send = useCallback((message: WSClientMessage): boolean => {
     return clientRef.current?.send(message) ?? false;

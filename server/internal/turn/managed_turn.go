@@ -30,6 +30,9 @@ type managedTurn struct {
 	// subagents are recorded as interrupted/resumable instead of stopped, and the turn ends as
 	// cancelled with code server_restarted ("Interrupted by a server update", TON-145).
 	shutdown atomic.Bool
+	// agents are the processes of this turn's agent. When the server ends the turn, it writes down whether
+	// the agent has ended.
+	agents harness.AgentProcesses
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
 	runNode string
@@ -368,14 +371,15 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	durMS := time.Since(l.m.startedAt).Milliseconds()
 	var update *db.CrewUpdate
 	var answers []db.ChatAnswer
+	cut := false
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus, tell string) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: l.thread.ID, turnID: l.turnRecord.ID, turnIndex: l.turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: msg, answers: answers, cut: cut, agentStopped: cut && l.m.agents.Ended(agentExitWait)})
 	}
 	if code == "" {
 		cCode, cMsg, reason, tell := "", "", "cancelled", crewStatusCancelled
 		if l.m.shutdown.Load() {
-			cCode, cMsg, reason, tell = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode, ""
+			cCode, cMsg, reason, tell, cut = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode, "", true
 		}
 		end(protocol.TurnStatusCancelled, cCode, cMsg, protocol.ThreadStatusIdle, tell)
 		_, _ = l.norm.Emit(ctx, protocol.StreamEvent{
@@ -385,7 +389,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	} else {
 		tell := "failed"
 		if l.m.shutdown.Load() {
-			tell = ""
+			tell, cut = "", true
 		} else {
 			answers = db.ChatAnswersFor(l.thread, l.turnRecord.ID, db.ChatAnswerNotStarted, "", launchErr.Error(), l.turnRecord.Source)
 		}
@@ -419,6 +423,6 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		c.notifyMessagesDropped(l.thread, droppedSources, false, "")
 	}
 	if !l.m.shutdown.Load() {
-		c.afterWorkstreamTurn(l.thread)
+		go c.DrainThreadQueue(context.Background(), l.thread.ID)
 	}
 }

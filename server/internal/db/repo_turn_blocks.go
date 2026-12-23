@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
 )
@@ -314,7 +315,7 @@ func (d *DB) keepCutShortTurns(ctx context.Context, turns []protocol.TurnRecord)
 			}
 			return storeUnstoredEvents(ctx, tx, turn.ID, cutShort)
 		}); err != nil {
-			log.Printf("store the blocks of interrupted turn %s: %v (the next read tries again)", turn.ID, err)
+			log.Printf("store the blocks of interrupted turn %s: %s (the next read tries again)", turn.ID, errkind.Of(err))
 		}
 	}
 }

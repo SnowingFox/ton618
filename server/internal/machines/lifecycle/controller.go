@@ -20,6 +20,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/kv"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -159,7 +160,7 @@ type Controller struct {
 	latestMetrics func(string) *telemetry.MetricSample
 	policy        machines.Policy
 	cfg           config.Config
-	log           *log.Logger
+	log           errkind.Logger
 	now           func() time.Time
 
 	poll           time.Duration // node / state polling interval
@@ -186,7 +187,7 @@ func NewController(d Deps) *Controller {
 	c := &Controller{
 		store: d.Store, reg: d.Registry, nodes: d.Nodes, tokens: d.Tokens, billing: d.Billing,
 		tel: d.Telemetry, cps: d.Checkpoints, env: d.Env, kv: d.KV, broadcast: d.Broadcast,
-		latestMetrics: d.LatestMetrics, policy: d.Policy, cfg: d.Config, log: d.Logger, now: d.Now,
+		latestMetrics: d.LatestMetrics, policy: d.Policy, cfg: d.Config, log: errkind.Logger{To: d.Logger}, now: d.Now,
 		poll: 250 * time.Millisecond, meterEvery: time.Minute, reconnectGrace: reconnectGrace,
 		flights: map[string]*flight{}, disconnected: map[string]time.Time{}, sleepFailed: map[string]time.Time{},
 		retried: map[string]int64{}, keepAliveAt: map[string]time.Time{}, metered: map[string]time.Time{},
@@ -221,8 +222,8 @@ func NewController(d Deps) *Controller {
 	if c.policy.IdleSleepAfter <= 0 {
 		c.policy = machines.PolicyFromConfig(d.Config.Machines)
 	}
-	if c.log == nil {
-		c.log = log.Default()
+	if c.log.To == nil {
+		c.log.To = log.Default()
 	}
 	if c.now == nil {
 		c.now = func() time.Time { return time.Now().UTC() }

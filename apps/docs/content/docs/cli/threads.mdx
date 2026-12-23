@@ -29,8 +29,8 @@ Aliases: `thread`, `th`.
 | `ton threads git <id\|me>` | Branch, effective cwd, worktree, and dirty/ahead/behind of a thread |
 | `ton threads create [options]` | Create a thread (optionally as your crew and/or with initial message) |
 | `ton threads send <id> <message>` | Send a new user turn to an idle thread |
-| `ton threads steer <id> <text>` | Steer an actively running turn mid-flight |
-| `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle. |
+| `ton threads steer <id> <text>` | Steer an actively running turn mid-flight; if it takes no messages, this one runs next |
+| `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle, else waits for the running turn to end. |
 | `ton threads for-owner` | Captains only: mark your running turn as one your owner should read, because they must know or decide something (a correction, an incident, a risk). Your last message then shows in the chat, whoever opened the turn. Not for progress. |
 | `ton threads react <emoji> [options]` | React with an emoji (👍 ❤️ 🎉 👀 ✅ 😂) to a turn message (defaults to $TON618_THREAD_ID, latest/current turn, messageKey=user) |
 | `ton threads cancel <id>` | Cancel the active turn on a thread |

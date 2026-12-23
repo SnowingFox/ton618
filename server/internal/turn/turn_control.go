@@ -22,18 +22,17 @@ const turnSettleWait = 3 * time.Second
 type SendResult struct {
 	Turn  *protocol.TurnRecord
 	Steer *protocol.SteerReceipt
-	// Queued: turns are held (TON-386); the message is stored and starts its turn afterwards.
+	// Queued: the message waits in the thread's queue and becomes a turn later (see SendOrSteer).
 	Queued *protocol.QueuedMessage
 }
 
-// SendOrSteer starts a turn, or, when a live turn on the thread can still accept input (e.g. a
+// steerOrStart starts a turn, or, when a live turn on the thread can still accept input (e.g. a
 // Claude Code session waiting on background subagents after an intermediate `result`), delivers
-// the message to it as a steer instead of failing with ErrTurnAlreadyActive. Steering never
-// changes the thread's plan mode or other settings. A turn that is still launching (worktree,
-// process start) is waited for briefly so the message steers it once it is live.
-// ErrTurnAlreadyActive is returned only when the active turn cannot take input (its input
-// stream has closed and it does not finish in time).
-func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
+// the message to it as a steer. Steering never changes the thread's plan mode or other settings. A
+// turn that is still launching (worktree, process start) is waited for briefly so the message
+// steers it once it is live. The error is a threadBusy one when the active turn does not take the
+// message and does not end in time.
+func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	// A steer reaches the live harness on the device just like a new turn (TON-120).
 	if strings.TrimSpace(input.UserID) != "" && c.senderDeviceCheckFn() != nil {
 		thread, err := c.store.GetThread(ctx, threadID)
@@ -79,6 +78,9 @@ func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input St
 				return SendResult{}, ErrTurnAlreadyActive
 			}
 		} else if c.IsTurnActive(threadID) {
+			if c.canQueue() && c.neverTakesInput(threadID) {
+				return SendResult{}, ErrTurnAlreadyActive // nothing to wait for: its end starts the queue
+			}
 			// The active turn cannot accept steering input (its input stream has closed while
 			// finishing): wait briefly for it to release the thread slot before starting a new
 			// turn so follow-ups right at turn completion never hit spurious 409 (TON-283).

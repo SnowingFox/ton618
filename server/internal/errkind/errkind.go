@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"reflect"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -87,20 +87,53 @@ func Text(text string) string {
 // Panic returns what the log may say about a recovered panic, next to its stack.
 func Panic(value any) string {
 	if err, ok := value.(runtime.Error); ok {
-		return err.Error() // Go's own words, such as an index that is out of range
+		t := reflect.TypeOf(value)
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		if t.PkgPath() == "runtime" {
+			return err.Error() // Go's own words, such as an index that is out of range
+		}
 	}
 	return fmt.Sprintf("%T", value)
 }
 
-// Code returns an error code that another program gave, or its size when it is no plain code.
+// Code returns an error code of an agent program if the server knows it, else its size: the program makes it up.
 func Code(code string) string {
-	if plainCode.MatchString(code) {
+	if code == "" {
+		return "none"
+	}
+	if slices.Contains(agentCodes, code) {
 		return code
 	}
-	return fmt.Sprintf("%d bytes", len(code))
+	return fmt.Sprintf("unknown, %d bytes", len(code))
 }
 
-var plainCode = regexp.MustCompile(`^[A-Za-z0-9_.-]{0,48}$`)
+// agentCodes are the codes that internal/harness gives, and those of the agent programs that it passes on.
+var agentCodes = []string{
+	"authentication_error", "authentication_failed", "billing_error", "bypass_permissions_disabled", "claude_error", "codex_disconnected",
+	"codex_error", "codex_exec_error", "codex_exec_failed", "codex_turn_failed", "content_policy_violation", "context_length_exceeded",
+	"error_during_execution", "error_max_budget_usd", "error_max_structured_output_retries", "error_max_turns", "gateway_auth_error",
+	"llm_error", "opencode_acp_error", "opencode_error", "opencode_run_error", "out_of_credits", "process_exit_error",
+	"process_exited_unexpectedly", "prompt_too_long", "provider_billing_error", "provider_error", "rate_limited", "server_restarted",
+	"stream_read_error", "success", "turn_failed", "unauthorized", "wait_error",
+}
+
+// Args returns the arguments of a log call with every error replaced by what Of says about it.
+func Args(args []any) []any {
+	out := slices.Clone(args)
+	for i, arg := range out {
+		if err, ok := arg.(error); ok {
+			out[i] = Of(err)
+		}
+	}
+	return out
+}
+
+// Logger prints errors by their kind only.
+type Logger struct{ To *log.Logger }
+
+func (l Logger) Printf(format string, args ...any) { l.To.Printf(format, Args(args)...) }
 
 // typeName is the first error type in the chain that says something, such as *target.GitError.
 func typeName(err error) string {

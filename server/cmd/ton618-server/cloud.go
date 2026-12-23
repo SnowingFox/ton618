@@ -17,6 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -153,7 +154,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	ctx, cancel := context.WithTimeout(context.Background(), 15e9)
 	defer cancel()
 	if err := svc.LoadServices(ctx); err != nil {
-		logger.Printf("cloud: load services: %v", err)
+		logger.Printf("cloud: load services: %s", errkind.Of(err))
 	}
 	if !svc.Enabled() {
 		if sc.Provider != "" {
@@ -224,7 +225,7 @@ func startCloudEventRetention(ctx context.Context, store *db.DB, logger *log.Log
 					n, perr := store.PruneCloudSandboxEventDataBatch(lctx, cutoff, db.DefaultCloudEventPruneBatch)
 					total += n
 					if perr != nil {
-						logger.Printf("cloud: prune sandbox event data: %v", perr)
+						logger.Printf("cloud: prune sandbox event data: %s", errkind.Of(perr))
 						break
 					}
 					if n < db.DefaultCloudEventPruneBatch {
@@ -236,7 +237,7 @@ func startCloudEventRetention(ctx context.Context, store *db.DB, logger *log.Log
 				}
 			})
 			if err != nil && ctx.Err() == nil {
-				logger.Printf("cloud: event retention lock: %v", err)
+				logger.Printf("cloud: event retention lock: %s", errkind.Of(err))
 			}
 		}
 		initial := time.NewTimer(2 * time.Minute)

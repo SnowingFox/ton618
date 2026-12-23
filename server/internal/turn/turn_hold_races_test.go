@@ -43,23 +43,30 @@ func TestTwoServersOneThread(t *testing.T) {
 	if err := a.WaitThreadIdle(ctx, th.ID); err != nil {
 		t.Fatal(err)
 	}
-	b.SweepQueues(ctx)
+	b.SweepQueues(ctx) // a goes on by itself when its turn ends: only one of them starts the next
 	if second := e.waitStarted(); second == first {
 		t.Fatal("the same turn started again")
 	}
+	e.noneStarted()
 
-	// b dies with its turn: the row stays "running".
+	// The server of that turn dies: the row stays "running". The hold keeps it from going on here.
+	e.hold(a)
 	if _, err := e.store.Pool().Exec(ctx, `UPDATE turns SET status = 'completed' WHERE thread_id = $1`, th.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.finish <- struct{}{}
-	if err := b.WaitThreadIdle(ctx, th.ID); err != nil {
-		t.Fatal(err)
+	for _, c := range []*turn.Coordinator{a, b} {
+		if err := c.WaitAllIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := e.store.Pool().Exec(ctx, `UPDATE turns SET status = 'running' WHERE thread_id = $1 AND user_message = '/compact'`, th.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.store.UpdateThreadStatus(ctx, th.ID, protocol.ThreadStatusRunning); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ResumeTurns(ctx, "u-op"); err != nil {
 		t.Fatal(err)
 	}
 	a.SweepQueues(ctx)

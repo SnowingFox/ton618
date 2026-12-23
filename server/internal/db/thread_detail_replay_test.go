@@ -444,7 +444,7 @@ func TestThreadDetailOfATurnAnOlderServerRuns(t *testing.T) {
 	if got := f.shown(f.read(th, 1)); got != "ok|Three crew started." {
 		t.Errorf("limitTurns=1: the page shows %q", got)
 	}
-	if _, err := f.store.ReconcileOrphanedActiveStateForThreads(f.ctx, []string{th.ID}); err != nil {
+	if _, err := f.store.ReconcileOrphanedTurns(f.ctx, map[string]string{th.ID: ""}); err != nil {
 		t.Fatal(err)
 	}
 	f.wantShown("after it died", th, "before|ok|Three crew started.")

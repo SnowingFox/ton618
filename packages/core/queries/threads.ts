@@ -51,6 +51,7 @@ import {
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
 import {
+  threadReadGuard,
   useThreadStreamStore,
 } from "../stores/thread-stream-store";
 import {
@@ -269,6 +270,7 @@ export function useLoadEarlierTurns(
 
     inFlightIdsRef.current.add(threadId);
     setLoadingEarlier(true);
+    const stillTheirs = threadReadGuard(threadId);
     try {
       const fetchedAt = Date.now();
       const page = await api.getThreadHistory(threadId, {
@@ -276,6 +278,7 @@ export function useLoadEarlierTurns(
         limit: historyPageLimit(beforeTurnIndex, pageSize, options?.untilTurnIndex),
         compactAttachments: true,
       });
+      if (!stillTheirs()) return false;
       seedThreadHistoryReactions(queryClient, threadId, page, fetchedAt);
       useThreadStreamStore.getState().prependHistory(threadId, page);
       return page.turns.length > 0;

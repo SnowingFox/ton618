@@ -14,8 +14,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// A thread's queue holds messages that become turns later: another member's message while a turn
-// runs in a workstream (TON-228), and everything sent while an operator holds new turns (TON-386).
+// A thread's queue holds messages that become turns later: what a running turn doesn't take
+// (TON-228, TON-381), and everything sent while an operator holds new turns (TON-386).
 
 // WorkstreamQueueStore is the optional Store extension (satisfied by *db.DB) behind the queue.
 type WorkstreamQueueStore interface {
@@ -29,19 +29,32 @@ type WorkstreamQueueStore interface {
 	ThreadsWithQueuedMessages(ctx context.Context) ([]string, error)
 }
 
-// drainLocks serializes queue drains and workstream SendOrQueue per thread.
-var drainLocks sync.Map // threadID -> *sync.Mutex
+// queueLocks lets one sender or drain at a time decide where a thread's next message goes, in the
+// order in which they came.
+var queueLocks sync.Map // threadID -> chan struct{} with room for the one that holds it
 
-func threadDrainLock(threadID string) *sync.Mutex {
-	muAny, _ := drainLocks.LoadOrStore(threadID, &sync.Mutex{})
-	return muAny.(*sync.Mutex)
+// lockThreadQueue waits for the thread's lock for as long as ctx allows.
+func lockThreadQueue(ctx context.Context, threadID string) (unlock func(), err error) {
+	v, _ := queueLocks.LoadOrStore(threadID, make(chan struct{}, 1))
+	lock := v.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
-func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput) (QueueResult, error) {
+// enqueue stores a message that waits for the thread.
+func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, input StartTurnInput) (SendResult, error) {
+	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
+		return SendResult{}, ErrMessageRequired
+	}
 	held, err := c.mustWait(ctx, thread.ID)
 	if err != nil {
-		return QueueResult{}, err
+		return SendResult{}, err
 	}
+	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	msg := protocol.QueuedMessage{
 		ThreadID:     thread.ID,
 		SenderUserID: strings.TrimSpace(input.UserID),
@@ -52,19 +65,23 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
 		Held:         held,
 	}
-	if held { // behind another member's turn it runs with the thread's settings
+	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
+	} else { // behind another member's turn it runs with the workstream's settings
+		msg.Options = &protocol.QueuedTurnOptions{AutoWake: input.AutoWake}
 	}
 	q, err := qs.EnqueueThreadMessage(ctx, msg, thread.WorkspaceID)
 	if err != nil {
-		return QueueResult{}, err
+		return SendResult{}, err
 	}
 	c.broadcastQueue(ctx, thread)
-	// The running turn may have ended between the check and the insert: drain now.
-	if !c.IsTurnActive(thread.ID) {
+	// The running turn may have ended between the check and the insert: drain now. What a hold left
+	// behind starts a few threads at a time, through the sweeper.
+	if !held && !c.IsTurnActive(thread.ID) {
 		go c.DrainThreadQueue(context.WithoutCancel(ctx), thread.ID)
 	}
-	return QueueResult{Queued: &q}, nil
+	q.Held = held && c.TurnsHeld(ctx) // else it only waits for the messages before it
+	return SendResult{Queued: &q}, nil
 }
 
 // drainOutcome is what DrainThreadQueue did.
@@ -89,21 +106,25 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 	if !ok {
 		return drainIdle
 	}
-	mu := threadDrainLock(threadID)
-	mu.Lock()
-	defer mu.Unlock()
+	if c.IsTurnActive(threadID) {
+		return drainIdle // without waiting for a sender who waits for that turn
+	}
+	unlock, err := lockThreadQueue(ctx, threadID)
+	if err != nil {
+		return drainIdle
+	}
+	defer unlock()
 	if c.peerOwnsTurn(threadID) || c.crewWakeForwardSet() {
 		return drainIdle // active turn on peer, or draining (hot-reload) generation leaves the queue to the active one
 	}
 	if c.IsTurnActive(threadID) || c.TurnsHeld(ctx) {
 		return drainIdle
 	}
-	pending, err := qs.ListThreadQueuedMessages(ctx, threadID)
-	if err != nil || len(pending) == 0 {
+	if waiting, err := waitingMessages(ctx, qs, threadID); err != nil || len(waiting) == 0 {
 		return drainIdle
 	}
-	// Reserve c.active[threadID] BEFORE reading the run from DB so neither a newcomer SendOrQueue nor
-	// any direct StartTurn/SendOrSteer caller can jump ahead of the drained run (TON-306).
+	// Reserve c.active[threadID] BEFORE reading the run from DB so no direct StartTurn caller can jump
+	// ahead of the drained run (TON-306).
 	slot := &managedTurn{
 		threadID:  threadID,
 		cancelCtx: func() {},
@@ -176,13 +197,14 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 	return drainIdle
 }
 
-// settleUnsent takes a run that doesn't start out of the way of the rest. A person's message from
-// a hold stays visible with the reason, so they can copy it; everything else is dropped.
+// settleUnsent takes a run that doesn't start out of the way of the rest. A person's message stays
+// visible with the reason, so they can copy it (in a workstream only one from a hold); everything
+// else is dropped.
 func (c *Coordinator) settleUnsent(ctx context.Context, qs WorkstreamQueueStore, thread protocol.Thread, run []protocol.QueuedMessage, why error) bool {
 	head, ids := run[0], queuedIDs(run)
 	queuedRetries.Delete(ids[0])
 	var err error
-	if head.Held && (head.Source == nil || head.Source.Kind == protocol.MessageSourceConnector) {
+	if (head.Held || !protocol.IsWorkstream(thread)) && (head.Source == nil || head.Source.Kind == protocol.MessageSourceConnector) {
 		err = qs.SetQueuedStartError(ctx, thread.ID, ids, why.Error())
 	} else {
 		err = qs.DropQueuedMessages(ctx, thread.ID, ids, why.Error())

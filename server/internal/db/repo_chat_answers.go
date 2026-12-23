@@ -41,6 +41,7 @@ type ChatAnswer struct {
 	Tries    int      `json:"-"`
 	Error    string   `json:"-"`
 	Replied  bool     `json:"-"` // what the turn ended with stays unsaid: the agent replied itself
+	Old      bool     `json:"-"` // stored more than a day ago: nobody in a chat wants it any more
 }
 
 // ChatAnswerStatus is how the turn ended.
@@ -160,11 +161,12 @@ func (d *DB) RetryChatReply(ctx context.Context, conversationID, id string, clai
 }
 
 const chatAnswerColumns = `a.id, a.turn_id, t.thread_id, a.conversation_id, a.own, a.content, a.messages, a.sent, a.claim, a.tries, a.error,
-	NOT a.own AND EXISTS (SELECT 1 FROM chat_answers o WHERE o.own AND o.turn_id = a.turn_id AND o.conversation_id = a.conversation_id)`
+	NOT a.own AND EXISTS (SELECT 1 FROM chat_answers o WHERE o.own AND o.turn_id = a.turn_id AND o.conversation_id = a.conversation_id),
+	a.created_at < clock_timestamp() - INTERVAL '24 hours'`
 
 func scanChatAnswer(row pgx.CollectableRow) (a ChatAnswer, err error) {
 	var content []byte
-	if err := row.Scan(&a.ID, &a.TurnID, &a.ThreadID, &a.ConversationID, &a.Own, &content, &a.Messages, &a.Sent, &a.Claim, &a.Tries, &a.Error, &a.Replied); err != nil {
+	if err := row.Scan(&a.ID, &a.TurnID, &a.ThreadID, &a.ConversationID, &a.Own, &content, &a.Messages, &a.Sent, &a.Claim, &a.Tries, &a.Error, &a.Replied, &a.Old); err != nil {
 		return a, err
 	}
 	return a, json.Unmarshal(content, &a)
@@ -228,9 +230,14 @@ func (d *DB) ChatMessagesSent(ctx context.Context, id string, n int) error {
 	return nil
 }
 
-// SettleChatAnswer ends a delivery: it is complete, or, with failure, the thread says that it is not.
+// ChatAnswerBlockID is the line in the thread that says that a delivery is not complete.
+func ChatAnswerBlockID(id string) string { return "chat-answer-" + id }
+
+// SettleChatAnswer ends a delivery: it is complete, or, with failure, the thread says that it is not. Once
+// it is complete, that line goes.
 func (d *DB) SettleChatAnswer(ctx context.Context, a ChatAnswer, failure string) error {
-	if _, err := d.pool.Exec(ctx, `UPDATE chat_answers SET settled_at = clock_timestamp(), error = $3 WHERE id = $1 AND claim = $2`, a.ID, a.Claim, failure); err != nil {
+	if _, err := d.pool.Exec(ctx, `WITH line AS (DELETE FROM thread_blocks WHERE $3 = '' AND id = $4)
+		UPDATE chat_answers SET settled_at = clock_timestamp(), error = $3 WHERE id = $1 AND claim = $2`, a.ID, a.Claim, failure, ChatAnswerBlockID(a.ID)); err != nil {
 		return fmt.Errorf("settle chat answer: %w", err)
 	}
 	return nil
@@ -245,9 +252,12 @@ func (d *DB) ReleaseChatAnswer(ctx context.Context, a ChatAnswer, wait time.Dura
 	return nil
 }
 
-// PruneChatAnswers removes deliveries that ended longer than maxAge ago, never one that is still open.
+// PruneChatAnswers removes deliveries that ended longer than maxAge ago, never one that is still open, nor
+// a reply that keeps the text of its turn out of the chat: the turn runs, or its text is still open.
 func (d *DB) PruneChatAnswers(ctx context.Context, maxAge time.Duration) error {
-	_, err := d.pool.Exec(ctx, `DELETE FROM chat_answers WHERE settled_at < clock_timestamp() - make_interval(secs => $1)`, maxAge.Seconds())
+	_, err := d.pool.Exec(ctx, `DELETE FROM chat_answers a USING turns t WHERE t.id = a.turn_id AND t.status NOT IN ('queued', 'running')
+		AND a.settled_at < clock_timestamp() - make_interval(secs => $1)
+		AND NOT EXISTS (SELECT 1 FROM chat_answers o WHERE o.turn_id = a.turn_id AND o.settled_at IS NULL)`, maxAge.Seconds())
 	return err
 }
 

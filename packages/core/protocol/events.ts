@@ -539,6 +539,7 @@ export type WorkspaceEvent =
       type: "projects.updated";
       ts?: string;
     }
+  | { /** Somebody was invited to the workspace, or joined it. */ type: "workspace.members_changed"; ts?: string }
   | {
       /** A cloud machine changed state / leases / instance (full detail when available). */
       type: "machine.updated";

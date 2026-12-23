@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -188,7 +189,7 @@ func (m *Manager) larkGroupContext(ctx context.Context, api LarkAPI, c protocol.
 	defer cancel()
 	hist, err := api.RecentMessages(cctx, msg.ChatID, larkGroupContextLimit+1)
 	if err != nil {
-		m.log.Printf("connector %s: group context for %s unavailable (needs im:message.group_msg): %v", c.ID, msg.ChatID, err)
+		m.log.Printf("connector %s: group context for %s unavailable (needs im:message.group_msg): %s", c.ID, msg.ChatID, errkind.Of(err))
 		return ""
 	}
 	if len(hist) == 0 {

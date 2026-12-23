@@ -29,7 +29,7 @@ func (s *Server) Router() http.Handler {
 	// INF-5: HSTS, nosniff, Referrer-Policy, no framing; report-only CSP on HTML. Outside the
 	// recoverer, so a panic's 500 carries them too.
 	r.Use(securityHeaders(strings.HasPrefix(strings.ToLower(s.cfg.PublicURL), "https://")))
-	r.Use(middleware.Recoverer)
+	r.Use(recoverPanic)
 	r.Use(skipCORSForPreview(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins)))
 
 	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame
@@ -245,6 +245,7 @@ func (s *Server) Router() http.Handler {
 		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
 		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
 		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
+		api.Post("/threads/{id}/queue/send-after-cut", s.handleSendAfterCut)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)
@@ -319,6 +320,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}/crew-replies/{callId}", s.handleGetCrewReply)
 		api.Post("/threads/{id}/for-owner", s.handleMarkTurnForOwner)
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
+		api.Post("/threads/{id}/turns/{turnId}/ad-claim", s.handleClaimAnswerAd)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)

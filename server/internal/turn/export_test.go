@@ -15,6 +15,13 @@ func SetCheckoutRetryBackoffForTest(d time.Duration) func() {
 	return func() { checkoutRetryBackoff = old }
 }
 
+// SetAgentExitWait changes how long the end of a cut turn waits for its agent, and returns the restore func.
+func SetAgentExitWait(d time.Duration) func() {
+	old := agentExitWait
+	agentExitWait = d
+	return func() { agentExitWait = old }
+}
+
 // SetReconnectNoticeDelay changes when c's chats say "Reconnecting".
 func (c *Coordinator) SetReconnectNoticeDelay(d time.Duration) {
 	c.cfgMu.Lock()

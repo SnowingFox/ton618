@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -57,13 +58,16 @@ type remoteStream struct {
 	once sync.Once
 	done chan struct{}
 	err  error // set before done closes
+	exit bool  // the device saw the process exit by itself; set before done closes
 
 	mu        sync.Mutex
 	cancelled bool
 	holdTimer *time.Timer
 }
 
-func (s *remoteStream) finish(err error) {
+func (s *remoteStream) finish(err error) { s.end(false, err) }
+
+func (s *remoteStream) end(exit bool, err error) {
 	s.once.Do(func() {
 		s.keeper.remove(s)
 		s.mu.Lock()
@@ -71,7 +75,7 @@ func (s *remoteStream) finish(err error) {
 			s.holdTimer.Stop()
 		}
 		s.mu.Unlock()
-		s.err = err
+		s.exit, s.err = exit, err
 		s.link.finish()
 		s.stdout.closeWithError(nil)
 		s.stderr.closeWithError(nil)
@@ -82,7 +86,7 @@ func (s *remoteStream) finish(err error) {
 // fail ends the stream because its device is lost, and says so first: whoever runs a turn on it
 // learns the reason before the process output ends.
 func (s *remoteStream) fail(err error) {
-	log.Printf("device %s: running process %s ended: %v", s.identity.NodeID, s.id, err)
+	log.Printf("device %s: running process %s ended: %s", s.identity.NodeID, s.id, errkind.Of(err))
 	if !s.oneShot { // a command reports its own error
 		s.keeper.notifyLost(s.identity.NodeID, err)
 	}
@@ -461,15 +465,7 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 		st.finish(nil)
 		return true
 	case FrameExecStreamExit:
-		var exit StreamExitPayload
-		_ = json.Unmarshal(f.Payload, &exit)
-		var exitErr error
-		if exit.Error != "" {
-			exitErr = errors.New(exit.Error)
-		} else if exit.ExitCode != 0 {
-			exitErr = fmt.Errorf("remote command exited with code %d", exit.ExitCode)
-		}
-		st.finish(exitErr)
+		st.end(readExit(f.Payload))
 		return true
 	}
 	st.confirmIfRoom()

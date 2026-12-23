@@ -215,11 +215,13 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	if input.PromptPrefix != "" {
 		prompt = input.PromptPrefix + prompt
 	}
-	prompt = assembled.botPromptPrefix + prompt
+	cutNote := c.noteAfterCut(ctx, thread.ID, input.Message)
+	prompt = assembled.botPromptPrefix + cutNote + prompt
 
 	turnReq.Prompt = carry.prefix + prompt
 	turnReq.Attachments = harnessAttachments
 	turnReq.ResumeFallback = carry.fallback
+	turnReq.Agents = &l.m.agents // from here on: what prepared the session was not the agent
 	l.m.carried.Store(carry.carried)
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
@@ -234,6 +236,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
 	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()
 	l.m.active = active

@@ -117,7 +117,7 @@ func (s *Service) PlanSnapshots(ctx context.Context, projectID, workspaceID stri
 	}
 	mainRow, err := s.db.EnsureProjectCloudSnapshot(ctx, newSnapshotID(), workspaceID, projectID, repo.Repo, def, true)
 	if err != nil {
-		s.logf("cloud: ensure snapshot %s@%s: %v", repo.Repo, def, err)
+		s.logf("cloud: ensure the snapshot of project %s: %v", projectID, err)
 		return out
 	}
 	defHash := ""

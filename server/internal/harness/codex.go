@@ -98,7 +98,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	env := codexEnv(req)
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
 	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
-	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
+	proc, err := req.startAgent(context.Background(), execTarget, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,

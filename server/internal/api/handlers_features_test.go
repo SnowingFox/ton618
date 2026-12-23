@@ -176,9 +176,17 @@ func TestContextUsageAttachmentsRewindAndTitleSourceAPI(t *testing.T) {
 		t.Fatalf("CreateThread orphan: %v", err)
 	}
 	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), orphanThr.ID) })
+	orphanTurn, err := store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: orphanThr.ID, UserMessage: "ask", Status: protocol.TurnStatusRunning}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateThreadStatus(ctx, orphanThr.ID, protocol.ThreadStatusAwaitingQuestion); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = store.UpsertBlock(ctx, protocol.ChatBlock{
 		ID:       "task-orphan-" + orphanThr.ID,
 		ThreadID: orphanThr.ID,
+		TurnID:   orphanTurn.ID,
 		Kind:     protocol.BlockKindTask,
 		Status:   string(protocol.BackgroundTaskRunning),
 		Task: &protocol.BackgroundTask{
@@ -190,9 +198,9 @@ func TestContextUsageAttachmentsRewindAndTitleSourceAPI(t *testing.T) {
 		},
 	})
 
-	stats, err := store.ReconcileOrphanedActiveStateForThreads(ctx, []string{orphanThr.ID})
+	stats, err := store.ReconcileOrphanedTurns(ctx, map[string]string{orphanThr.ID: orphanTurn.ID})
 	if err != nil {
-		t.Fatalf("ReconcileOrphanedActiveStateForThreads failed: %v", err)
+		t.Fatalf("ReconcileOrphanedTurns failed: %v", err)
 	}
 	if stats.ThreadsReset < 1 || stats.TasksStopped < 1 {
 		t.Fatalf("expected orphaned thread and task reconciled, got %+v", stats)

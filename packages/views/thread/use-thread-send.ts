@@ -344,6 +344,10 @@ export function useThreadSend({
                 }),
                 {
                   onSuccess: (receipt) => {
+                    if (isQueuedSendResponse(receipt)) {
+                      useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
+                      return;
+                    }
                     if (att && receipt?.steerId) {
                       useThreadStreamStore
                         .getState()
