@@ -1,7 +1,7 @@
 import * as React from "react";
-import { ChevronLeft, ChevronRight, Target } from "lucide-react";
+import { ChevronLeft, Target } from "lucide-react";
 import { isOpenOutcome, useOutcome, useOutcomes, type Outcome } from "@ton618/core";
-import { Pressable, Button, Skeleton, cn } from "@ton618/ui";
+import { Pressable, Button } from "@ton618/ui";
 import { OutcomeCard, OutcomeCardSkeleton } from "../outcomes/outcome-card";
 import { OutcomeDetailSkeleton, OutcomeDetailView } from "../outcomes/outcome-detail";
 import { useOutcomeActionHandler } from "../outcomes/outcome-actions";
@@ -10,16 +10,13 @@ import { useOutcomeRange } from "../outcomes/use-outcome-range";
 import {
   formatMetricValue,
   formatUsd,
-  formatWeekChange,
-  isTowardTarget,
-  outcomeNeedsYou,
   outcomeStatusMeta,
   sortOutcomes,
-  formatBudgetSpent,
 } from "../outcomes/outcome-model";
 import { StatusDot } from "../outcomes/outcome-card";
 import type { IssueTabRef } from "./workspace-panel-store";
-import { SECTION_BAR_INTERACTIVE } from "./section-bar";
+import { OutcomesOverviewList } from "./overview-outcomes";
+export { OutcomesOverviewList } from "./overview-outcomes";
 
 export function useCaptainOutcomes(captainId: string, enabled = true, includeClosed = true) {
   const activeQuery = useOutcomes(
@@ -197,21 +194,7 @@ function OutcomeRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void 
   );
 }
 
-/**
- * Overview summary: one quiet row per open outcome (metric, value, weekly change, plan/budget)
- * that opens the Outcomes tab. Hidden when there is no open outcome.
- */
-/** "4/5 plan · 1 needs you": done (or skipped) items over all items; null without a plan. */
-export function planProgress(tasks: readonly Outcome["tasks"][number][]): { done: number; total: number; needsYou: number } | null {
-  if (tasks.length === 0) return null;
-  let done = 0;
-  let needsYou = 0;
-  for (const t of tasks) {
-    if (t.status === "done" || t.status === "cancelled") done++;
-    if (t.status === "needs_you") needsYou++;
-  }
-  return { done, total: tasks.length, needsYou };
-}
+export { planProgress } from "./overview-outcome-model";
 
 export function OutcomesSummaryRow({
   captainId,
@@ -221,92 +204,8 @@ export function OutcomesSummaryRow({
   onOpen: (ref?: string) => void;
 }): React.JSX.Element | null {
   const { query, open } = useCaptainOutcomes(captainId, true, false);
-  if (query.error || (!query.isLoading && open.length === 0)) return null;
+  if (query.error && !query.data) return null;
   return <OutcomesOverviewList outcomes={open} isLoading={query.isLoading} onOpen={onOpen} />;
-}
-
-export function OutcomesOverviewList({
-  outcomes,
-  isLoading = false,
-  onOpen,
-}: {
-  outcomes: readonly Outcome[];
-  isLoading?: boolean;
-  onOpen: (ref?: string) => void;
-}): React.JSX.Element | null {
-  if (!isLoading && outcomes.length === 0) return null;
-  return (
-    <section data-slot="outcomes-overview" className="flex flex-col gap-0.5">
-      <Pressable
-        type="button"
-        onClick={() => onOpen()}
-        className={cn("group/sect flex h-8 w-full shrink-0 cursor-pointer items-center gap-2 rounded-lg pr-1 pl-2.5 text-left text-label font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
-      >
-        <Target className="size-3.5 shrink-0 text-muted-foreground-2" />
-        {outcomes.length > 1 ? "Outcomes" : "Outcome"}
-        {outcomes.length > 1 && (
-          <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
-            {outcomes.length}
-          </span>
-        )}
-        <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground-2" />
-      </Pressable>
-      {isLoading ? (
-        <div className="flex h-[52px] items-center gap-3 px-2.5" aria-hidden="true">
-          <Skeleton className="h-4 w-40 rounded-[3px]" />
-          <Skeleton className="ml-auto h-4 w-16 rounded-[3px]" />
-        </div>
-      ) : (
-        outcomes.map((o) => {
-          const change = formatWeekChange(o.weekChange, o.unit);
-          const toward = o.weekChange != null && isTowardTarget(o.weekChange, o.direction);
-          const needsYou = outcomeNeedsYou(o);
-          const plan = planProgress(o.tasks);
-          return (
-            <Pressable
-              key={o.id}
-              type="button"
-              onClick={() => onOpen(o.code || o.id)}
-              data-outcome={o.code}
-              className="flex min-h-[52px] w-full min-w-0 cursor-pointer flex-col justify-center gap-0.5 rounded-md px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50"
-            >
-              <span className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 truncate text-label text-foreground">{o.metric}</span>
-                <span className="ml-auto shrink-0 text-label font-medium text-foreground tabular-nums">
-                  {formatMetricValue(o.current, o.unit)}
-                </span>
-                {o.target != null && (
-                  <span className="shrink-0 text-caption text-muted-foreground-3 tabular-nums">
-                    → {formatMetricValue(o.target, o.unit)}
-                  </span>
-                )}
-              </span>
-              <span className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground-2 tabular-nums">
-                <span className={cn("inline-flex items-center gap-1.5", needsYou && "font-medium text-foreground")}>
-                  <StatusDot tone={outcomeStatusMeta(o.status).tone} needsYou={needsYou} />
-                  {outcomeStatusMeta(o.status).label}
-                </span>
-                {change && (
-                  <span className={cn(toward ? "text-[var(--chart-6)]" : "")}>
-                    {change.arrow} {change.text}
-                  </span>
-                )}
-                {plan && (
-                  <span data-slot="outcome-plan-progress" className="ml-auto shrink-0">
-                    {plan.done}/{plan.total} plan
-                    {plan.needsYou > 0 && <span className="text-foreground"> · {plan.needsYou} needs you</span>}
-                  </span>
-                )}
-                {!plan && o.budget.approved && (
-                  <span className="ml-auto shrink-0">{formatBudgetSpent(o.budget).text}</span>
-                )}
-              </span>
-            </Pressable>
-          );
-        })
-      )}
-    </section>
-  );
 }
 
 export interface OutcomeDecision {

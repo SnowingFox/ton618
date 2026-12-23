@@ -26,7 +26,7 @@ describe("Overview section headers keep the grey pill fill", () => {
   });
 
   test("Outcomes uses the shared fill directly or via the shared section", () => {
-    expect(read("workspace-panel/outcomes-tab.tsx")).toMatch(/, SECTION_BAR_INTERACTIVE\)|<(?:OverviewSection|SectionHeader)\b/);
+    expect(read("workspace-panel/overview-outcomes.tsx").match(/<OverviewSection\b/g)).toHaveLength(2);
   });
 
   test.each([
