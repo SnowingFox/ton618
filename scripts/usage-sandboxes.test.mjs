@@ -31,8 +31,8 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440, workspaces } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
   const posts = [], asked = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
   await context.routeWebSocket(/.*/, () => undefined);
@@ -82,6 +82,21 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
+  test("the memory chart ends where the range ends, and its last step is as wide as the others", async () => {
+    // 30 days in steps of 7.2 hours. Seen at 02:26 on Dec 24 the last step began on Dec 23, seen at 23:30 the range ends at midnight.
+    const step = 7.2 * 3_600_000;
+    for (const [to, first] of [[Date.parse("2026-12-23T19:00:00Z"), "Nov 24"], [Date.parse("2026-12-24T16:00:00Z"), "Nov 25"]]) {
+      const memory = Array.from({ length: 100 }, (_, i) => ({ at: new Date(to - (100 - i) * step).toISOString(), usedMb: i === 99 ? 4096 : 0 }));
+      const t = await open("/settings/usage", { timezoneId: "Asia/Shanghai", answers: { "/api/usage/sandboxes": { ...USAGE, from: memory[0].at, to: new Date(to).toISOString(), peakMemoryMb: 4096, memory } } });
+      const chart = t.section.getByLabel("Memory over time, peak 4 GB");
+      await chart.waitFor();
+      expect(await chart.locator("path").last().getAttribute("d")).toMatch(/H396V0H400$/);
+      const card = chart.locator("xpath=../..");
+      expect((await card.innerText()).split("\n").filter(Boolean)).toEqual([first, "Dec 24"]);
+      await t.close();
+    }
+  }, 30_000);
+
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
     const t = await open("/settings/usage#sandboxes");
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
@@ -116,6 +131,19 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.page.keyboard.press("Escape");
     await t.page.waitForFunction(() => !location.search.includes("sandbox="));
     await t.close();
+  }, 30_000);
+
+  test("the details say which folder the disk number counts, where the provider counts only that one", async () => {
+    for (const [provider, mb, width, text] of [["agent37", 2, 1440, "2.0 MB in /workspace"], ["agent37", 1023, 320, "1023 MB in /workspace"], ["e2b", 2, 320, "2.0 MB used"]]) {
+      const live = sandbox("sbx_1", { provider, state: "running", display: "running", endedAt: undefined, endReason: undefined });
+      const metric = { at: at(0), cpuCount: 2, cpuUsedPct: 1, memUsed: 9e7, memTotal: 4 * 1024 ** 3, diskUsed: mb * 1024 ** 2, diskTotal: 20 * 1024 ** 3 };
+      const t = await open("/settings/usage?sandbox=sbx_1#sandboxes", { width, answers: { "/api/cloud/sandboxes/sbx_1": { sandbox: live, events: [], canManage: false, provider: { ...CONFIG.provider, metrics: true } }, "/api/cloud/sandboxes/sbx_1/metrics": [metric] } });
+      const used = t.page.locator('[data-slot="cloud-resources"]').getByText(text, { exact: true });
+      await used.waitFor();
+      await t.page.waitForTimeout(400); // the drawer slides in
+      expect(await used.evaluate((el) => el.getBoundingClientRect().right - el.closest(".overflow-hidden").getBoundingClientRect().right)).toBeLessThanOrEqual(0);
+      await t.close();
+    }
   }, 30_000);
 
   test("an admin's history asks for their own sandboxes, in every filter", async () => {

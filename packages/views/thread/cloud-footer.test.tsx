@@ -219,6 +219,17 @@ describe("Cloud footer and popover", () => {
     expect(html).not.toContain('role="meter"');
   });
 
+  test("the disk line names the folder where the provider counts only that one (TON-425)", () => {
+    for (const [provider, label] of [["agent37", "Disk · /workspace"], ["e2b", "Disk"]] as const) {
+      clearCloudMetricsBuffer();
+      const qc = createDefaultQueryClient();
+      qc.setQueryData(queryKeys.auth.whoami(), OWNER);
+      qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_disk", { busy: true, provider }));
+      qc.setQueryData(queryKeys.cloud.metrics("sbx_disk", "15m"), [sample(-5_000, 19)]);
+      expect(renderOpen(qc)).toContain(`>${label}<`);
+    }
+  });
+
   test("omits metrics for non-owner viewers, when provider disables them, during sandbox switch, or when empty", () => {
     const qc = createDefaultQueryClient();
     const live = sandbox("sbx_nom", { busy: false });

@@ -276,7 +276,7 @@ export function CloudFooterSummary({
         )}
       </div>
       {showMetrics && live && (
-        <CloudMetricsPanel key={live.id} sandboxId={live.id} hardware={hardware} enabled={open} />
+        <CloudMetricsPanel key={live.id} sandboxId={live.id} provider={live.provider} hardware={hardware} enabled={open} />
       )}
       <div className="flex flex-col p-1.5">
         {config?.enabled && live && whoami.data?.userId === live.ownerUserId && (
