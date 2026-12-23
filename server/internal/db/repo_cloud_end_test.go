@@ -290,8 +290,15 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 	begin(1, false, true)
 	finish(db.CloudSaveResult{Use: 1, Why: "no network"})
 	begin(1, false, true)
-	if got := finish(db.CloudSaveResult{Use: 1, Why: "another reason"}); got.SaveTries != 3 || got.SaveFailure != 1 || !got.SaveFailedAt.Equal(*first.SaveFailedAt) {
-		t.Fatalf("after three: %d tries, failure %d since %v, want the first one", got.SaveTries, got.SaveFailure, got.SaveFailedAt)
+	if got := disk(); got.SaveFailure != 1 {
+		t.Fatalf("the same reason again: failure %d", got.SaveFailure)
+	}
+	if ok, err := store.CloudPersonWarned(ctx, disk().Disk()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	// What the person saw did not say this, so it is another failure and their look doesn't count for it.
+	if got := finish(db.CloudSaveResult{Use: 1, Why: "no network; report.md"}); got.SaveTries != 3 || got.SaveFailure != 2 || got.WarnedAt != nil || !got.SaveFailedAt.Equal(*first.SaveFailedAt) {
+		t.Fatalf("after three: %d tries, failure %d since %v, warned %v", got.SaveTries, got.SaveFailure, got.SaveFailedAt, got.WarnedAt)
 	}
 	begin(1, false, false)
 	begin(1, true, true) // the last one has no result, so it may begin again
@@ -305,7 +312,7 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 	if err != nil || used.SaveTries != 0 || used.WarnedAt != nil || !used.KeepUntil.Equal(used.LastUsedAt.Add(7*24*time.Hour)) {
 		t.Fatalf("a new use: %d tries, warned %v, date %v, %v", used.SaveTries, used.WarnedAt, used.KeepUntil, err)
 	}
-	if got := finish(db.CloudSaveResult{Use: 1, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailure != 1 || got.StateReason == "" {
+	if got := finish(db.CloudSaveResult{Use: 1, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailure != 3 || got.StateReason == "" {
 		t.Fatalf("a save of the use before settled the failure: %+v", got)
 	}
 	begin(2, false, true)
@@ -317,7 +324,7 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 	leftOut := func(why string) db.CloudSandboxRow {
 		return finish(db.CloudSaveResult{Use: 2, Outcome: db.CloudSaveRefused, LeftOut: true, Why: why})
 	}
-	if leftOut("Not saved: .env"); disk().SaveFailure != 2 || disk().StateReason != protocol.CloudStateLeftOut {
+	if leftOut("Not saved: .env"); disk().SaveFailure != 4 || disk().StateReason != protocol.CloudStateLeftOut {
 		t.Fatalf("files left out: %+v", disk())
 	}
 	if ok, err := store.CloudPersonWarned(ctx, disk().Disk()); err != nil || ok {
@@ -330,10 +337,10 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 	if ok, err := store.CloudPersonWarned(ctx, old); err != nil || !ok {
 		t.Fatalf("the warning near the date did not count: %v", err)
 	}
-	if got := leftOut("Not saved: .env"); got.SaveFailure != 2 || got.WarnedAt == nil {
+	if got := leftOut("Not saved: .env"); got.SaveFailure != 4 || got.WarnedAt == nil {
 		t.Fatalf("the same again: failure %d, warned %v", got.SaveFailure, got.WarnedAt)
 	}
-	if got := leftOut("Not saved: .env, id_rsa"); got.SaveFailure != 3 || got.WarnedAt != nil {
+	if got := leftOut("Not saved: .env, id_rsa"); got.SaveFailure != 5 || got.WarnedAt != nil {
 		t.Fatalf("another file: failure %d, warned %v", got.SaveFailure, got.WarnedAt)
 	}
 	if ok, err := store.CloudPersonWarned(ctx, old); err != nil || ok || disk().WarnedAt != nil {

@@ -94,9 +94,6 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if err != nil {
 		return sandbox.SavedWork{}, err
 	}
-	if strings.TrimSpace(thread.ParentThreadID) != "" {
-		return sandbox.SavedWork{}, sandbox.ErrProtectedBranch
-	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
 		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, fmt.Errorf("the sandbox's agent is not connected")
@@ -104,6 +101,10 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	tgt, err := rt.Target(protocol.ExecutionTarget{ID: db.CloudTargetID(thread.WorkspaceID), NodeID: st.NodeID, Kind: protocol.TargetKindLocal})
 	if err != nil {
 		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, err
+	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" {
+		// Side threads push nothing (TON-217). What is only here is named all the same.
+		return driveCopyBy(ctx, tgt, func(string) error { return nil }).also(sandbox.SavedWork{}, sandbox.ErrProtectedBranch)
 	}
 	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).

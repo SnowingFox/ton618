@@ -315,3 +315,20 @@ func TestNotePushMarksTheSandbox(t *testing.T) {
 		t.Fatalf("reason %q, error %q after a push that worked", got.StateReason, got.Error)
 	}
 }
+
+// The push at the end of a turn has looked at Git only. Whatever it says, the save before an end still has to run (TON-362).
+func TestNotePushIsNeverFinal(t *testing.T) {
+	ctx := context.Background()
+	for name, err := range map[string]error{"a secret file": sandbox.SecretsInCommits([]string{".env"}), "the default branch": sandbox.ErrProtectedBranch,
+		"nothing to push to": sandbox.ErrNothingToPushTo, "no network": errors.New("no network"), "it worked": nil} {
+		e, sv, _, r := newFailingSaves(t, sandbox.ErrProtectedBranch)
+		e.svc.NotePush(ctx, r.ID, r.UseCount, "ton/x", nil, false, err)
+		if got := e.get(r.ID); got.SaveOutcome != db.CloudSaveNoResult || (got.Error == "") != (err == nil) {
+			t.Errorf("%s: outcome %q, warning %q", name, got.SaveOutcome, got.Error)
+		}
+		e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndMoved)
+		if got := e.get(r.ID); sv.count() != 1 || got.SaveOutcome != db.CloudSaveRefused {
+			t.Errorf("%s: %d full saves, outcome %q", name, sv.count(), got.SaveOutcome)
+		}
+	}
+}

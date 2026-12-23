@@ -49,12 +49,15 @@ func driveCopyOf(ctx context.Context, tgt target.ExecutionTarget, dir string, co
 	return driveCopy{failed: sandbox.NotCopied(errors.New(why))}
 }
 
-// onlyTooLarge reports whether every file that a copy failed for is too large for Drive: no other try takes it.
+// onlyTooLarge reports whether a copy failed for nothing but the size of files: no other try takes them.
 func onlyTooLarge(err error) bool {
-	if all, ok := err.(interface{ Unwrap() []error }); ok {
-		return !slices.ContainsFunc(all.Unwrap(), func(e error) bool { return !onlyTooLarge(e) })
+	switch e := err.(type) {
+	case interface{ Unwrap() []error }:
+		return !slices.ContainsFunc(e.Unwrap(), func(e error) bool { return !onlyTooLarge(e) })
+	case interface{ Unwrap() error }:
+		return onlyTooLarge(e.Unwrap())
 	}
-	return errors.Is(err, drive.ErrTooLarge)
+	return err == drive.ErrTooLarge
 }
 
 // hasDriveFiles needs only a shell: without a Drive folder a sandbox needs no Python to be saved.

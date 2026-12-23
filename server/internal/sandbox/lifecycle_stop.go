@@ -201,11 +201,12 @@ func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, r
 	return s.endAt(ctx, id, anyVersion, db.CloudPermitPerson, seen.Disk, actor, reason)
 }
 
-// savesFirst reports whether the work of a running sandbox is saved before a person ends it. Not when a save of it has
-// shown that something stays behind: then they know that, and ending it is their choice.
+// savesFirst reports whether the work of a running sandbox is saved before a person ends it. Not when a full save of it
+// has shown that something stays behind: then they know that, and ending it is their choice. A failed push at the end of
+// a turn is no such save.
 func savesFirst(r db.CloudSandboxRow) bool {
 	return r.State == protocol.CloudSandboxRunning && !r.Spare && r.SaveOutcome != db.CloudSaveRefused && r.SaveOutcome != db.CloudSaveUnproven &&
-		(r.SaveFailure == 0 || r.StateReason == protocol.CloudStateLeftOut)
+		(r.SaveFailure == 0 || r.SaveTries == 0 || r.StateReason == protocol.CloudStateLeftOut)
 }
 
 // DisksInUseError: the person has not decided about these disks, or about work that came later.

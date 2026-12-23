@@ -17,7 +17,7 @@
 -- a proof, 'unproven', 'refused' = because of the work itself), and until when no other try may begin.
 --
 -- save_failed_at is since when work is not saved, as far as we know, and save_failures numbers these failures: a new one
--- begins when nothing was wrong before, or when a save is refused for another reason. warned_at is when the person was
+-- begins when nothing was wrong before, or when the reason (error) is another one. warned_at is when the person was
 -- first warned about this failure and this use. What they saw of another one doesn't count.
 --
 -- spare: no thread uses this row any more, but it still holds a place at the provider: its deletion is permitted
@@ -57,7 +57,7 @@ BEGIN
     IF OLD.provider_ref <> '' AND (NEW.provider_ref, NEW.service_id) IS DISTINCT FROM (OLD.provider_ref, OLD.service_id) THEN
         RAISE EXCEPTION 'sandbox % is one disk for good', NEW.id USING ERRCODE = 'PT412';
     END IF;
-    IF NEW.save_failed_at IS NOT NULL AND (OLD.save_failed_at IS NULL OR (NEW.save_outcome = 'refused' AND NEW.error <> OLD.error)) THEN
+    IF NEW.save_failed_at IS NOT NULL AND (OLD.save_failed_at IS NULL OR NEW.error <> OLD.error) THEN
         NEW.save_failures := OLD.save_failures + 1;
     END IF;
     IF NEW.save_failed_at IS NULL OR NEW.save_failures <> OLD.save_failures OR NEW.use_count <> OLD.use_count THEN

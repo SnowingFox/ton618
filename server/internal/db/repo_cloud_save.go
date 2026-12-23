@@ -51,7 +51,8 @@ type CloudSaveResult struct {
 	Wait     time.Duration // before the next try
 }
 
-// FinishCloudSave records r. A failure counts whatever happened since. Everything else counts only while nobody has used the
+// FinishCloudSave records r. It is the only place that writes how a save ended, and only a full save, which looked at
+// everything, may bring a result other than "no result" (sandbox.saveOnce). A failure counts whatever happened since. Everything else counts only while nobody has used the
 // sandbox since: an old result says nothing about new work. Once the end is permitted, no result changes anything.
 func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) (CloudSandboxRow, error) {
 	reason := "" // of a failure

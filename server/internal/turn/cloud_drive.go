@@ -206,12 +206,17 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 // saveCloudDriveBeforeKill pushes any unsaved files in `/workspace/.drive` to Captain Drive before
 // a policy kill/reclaim, even when the thread has no git checkout, and says what is still only there.
 func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) driveCopy {
+	return driveCopyBy(ctx, tgt, func(dir string) error { return c.pushCloudDrive(ctx, tgt, dir, thread) })
+}
+
+// driveCopyBy finds the sandbox's Drive folder, lets push copy it, and says what is still only there.
+func driveCopyBy(ctx context.Context, tgt target.ExecutionTarget, push func(dir string) error) driveCopy {
 	root := sandboxWorkspaceRoot(ctx, tgt)
 	if root == "" {
 		return driveCopy{failed: sandbox.NotCopied(errors.New("the sandbox's workspace is unknown"))}
 	}
 	dir := path.Join(root, drive.SandboxDriveDirName)
-	return driveCopyOf(ctx, tgt, dir, c.pushCloudDrive(ctx, tgt, dir, thread))
+	return driveCopyOf(ctx, tgt, dir, push(dir))
 }
 
 // pushCloudDrive copies the Drive folder dir to the captain's Drive, when the thread has one that may get its files.

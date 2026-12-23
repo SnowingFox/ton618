@@ -66,14 +66,15 @@ func (s *Service) HasUnsavedWork(ctx context.Context, id string) bool {
 	return err == nil && !r.State.Terminal() && r.SaveFailure > 0 && r.StateReason != protocol.CloudStateLeftOut
 }
 
-// NotePush records the outcome of ton618's push, or copy to the server, at the end of the turn that was use. A failure
-// and its reason stay until it is settled.
+// NotePush records ton618's push, or copy to the server, at the end of the turn that was use. It only warns: a failure
+// and its reason stay until they are settled, but whatever the reason, a full save still has to look at everything
+// before the sandbox may end (TON-362).
 func (s *Service) NotePush(ctx context.Context, id string, use int64, branch string, files []string, complete bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // the push may have used up its own time
 	defer cancel()
 	res := db.CloudSaveResult{Use: use, Outcome: db.CloudSavePushed, Complete: complete}
 	if err != nil {
-		res = db.CloudSaveResult{Use: use, Outcome: saveOutcome(err), Why: notSavedText(err)}
+		res = db.CloudSaveResult{Use: use, Outcome: db.CloudSaveNoResult, Why: notSavedText(err)}
 	}
 	r, ferr := s.db.FinishCloudSave(ctx, id, res)
 	if ferr != nil {

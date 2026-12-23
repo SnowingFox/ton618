@@ -86,6 +86,8 @@ func TestOnlyTooLarge(t *testing.T) {
 		"another reason too":        {errors.Join(big, other), false},
 		"another reason, then this": {errors.Join(other, big), false},
 		"another reason":            {errors.Join(other), false},
+		"one file, both reasons":    {errors.Join(fmt.Errorf("a.mp4: %w", errors.Join(drive.ErrTooLarge, errors.New("read interrupted")))), false}, // TH-2784
+		"one file, only its size":   {errors.Join(fmt.Errorf("a.mp4: %w", errors.Join(drive.ErrTooLarge))), true},
 	} {
 		if got := onlyTooLarge(tc.err); got != tc.want {
 			t.Errorf("%s: %v", name, got)
