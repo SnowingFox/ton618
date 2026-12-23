@@ -5,6 +5,7 @@ import {
   cloudEndReasonLabel,
   cloudRunMs,
   cloudServiceLabel,
+  cloudRecordState,
   cloudStateMeta,
   cloudTimeline,
   cloudTurns,
@@ -56,6 +57,18 @@ describe("cloudStateMeta", () => {
     }
     expect(cloudStateMeta(null, "ready").label).toBe("Running");
     expect(cloudStateMeta(null, "failed").label).toBe("Sleeping");
+  });
+});
+
+describe("cloudRecordState", () => {
+  test("history and details say what became of the sandbox, not that the thread sleeps", () => {
+    const said = (patch: Partial<CloudSandbox>) => cloudRecordState(sandbox(patch));
+    expect(said({ display: "ended", state: "killed" })).toBe("Ended");
+    expect(said({ display: "paused", state: "paused" })).toBe("Paused");
+    expect(said({ display: "failed", state: "failed" })).toBe("Couldn't start");
+    expect(said({ display: "starting" })).toBe("Waking");
+    expect(said({ busy: true })).toBe("Running");
+    expect(said({})).toBe("Idle");
   });
 });
 

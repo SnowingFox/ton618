@@ -19,7 +19,7 @@ import {
 } from "@ton618/ui";
 import { SettingsDrawerFrame } from "../common/settings-drawer";
 import { useNow } from "../machines/use-live-ui";
-import { cloudRunMs, cloudSizeLabel, cloudStateMeta, formatCloudRunTime, formatCloudStarted, isCloudSandboxTicking } from "./cloud-model";
+import { cloudRecordState, cloudRunMs, cloudSizeLabel, cloudStateMeta, formatCloudRunTime, formatCloudStarted, isCloudSandboxTicking } from "./cloud-model";
 import { CloudSandboxDetailSkeleton, CloudSandboxDetailView } from "./cloud-sandbox-detail";
 import { CloudStateMark } from "./cloud-state";
 
@@ -119,12 +119,7 @@ function SandboxList({ onOpen }: { onOpen: (id: string) => void }): React.JSX.El
 function HistoryRow({ sandbox: sb, size, now, onOpen }: { sandbox: CloudSandbox; size: string; now: number; onOpen: () => void }): React.JSX.Element {
   const meta = cloudStateMeta(sb);
   // Why it ended is in the details.
-  const [state, since] =
-    sb.display === "ended"
-      ? ["Ended", sb.endedAt]
-      : sb.display === "paused"
-        ? ["Paused", sb.pausedAt]
-        : [sb.display === "failed" ? "Couldn't start" : meta.label, sb.lastRunningAt];
+  const since = sb.display === "ended" ? sb.endedAt : sb.display === "paused" ? sb.pausedAt : sb.lastRunningAt;
   const ran = cloudRunMs(sb, now);
   return (
     <Pressable
@@ -140,7 +135,7 @@ function HistoryRow({ sandbox: sb, size, now, onOpen }: { sandbox: CloudSandbox;
         <span className="shrink-0 text-muted-foreground-1 tabular-nums">{ran >= 1000 ? formatCloudRunTime(ran) : "—"}</span>
       </span>
       <span className="flex min-w-0 items-center gap-2 pl-5 text-micro text-muted-foreground-3 tabular-nums">
-        <span className="min-w-0 flex-1 truncate">{state} · {formatCloudStarted(since ?? sb.startedAt ?? sb.requestedAt, now)}</span>
+        <span className="min-w-0 flex-1 truncate">{cloudRecordState(sb)} · {formatCloudStarted(since ?? sb.startedAt ?? sb.requestedAt, now)}</span>
         <span className="shrink-0">{size}</span>
       </span>
     </Pressable>

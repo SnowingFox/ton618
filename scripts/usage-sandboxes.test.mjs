@@ -23,7 +23,7 @@ const USAGE = {
   threads: [...Array.from({ length: 6 }, (_, i) => ({ threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], seconds: 600, unitSeconds: 1200, sandboxes: 1, micros: 10_000, lastSandboxId: `sbx_${i}` })), { seconds: 300, unitSeconds: 600, sandboxes: 2, micros: 0 }],
   sizes: [{ vcpu: 2, memoryMb: 4096, seconds: 3900, sandboxes: 5 }],
 };
-const sandbox = (id, patch = {}) => ({ id, kind: "thread", threadId: "th-1", thread: { id: "th-1", code: "TH-1", title: TITLES[1] }, provider: "agent37", requestId: `req_${id}`, size: "small", state: "killed", display: "ended", requestedAt: at(90), startedAt: at(90), endedAt: at(30), runSeconds: 600, costMicros: 0, runs: 1, ...patch });
+const sandbox = (id, patch = {}) => ({ id, kind: "thread", threadId: "th-1", thread: { id: "th-1", code: "TH-1", title: TITLES[1] }, provider: "agent37", requestId: `req_${id}`, size: "small", state: "killed", display: "ended", requestedAt: at(90), startedAt: at(90), endedAt: at(30), endReason: "request", runSeconds: 600, costMicros: 0, runs: 1, ...patch });
 const SUMMARY = {
   from: at(2880), to: at(0), bucket: "day", source: "all", timeZone: "UTC", planId: "free", planName: "Free", period: { start: at(2880), end: at(-2880), daysLeft: 2 },
   allowances: [], totals: { billedMicros: 0, modelBilledMicros: 0, machineBilledMicros: 0, estApiMicros: 0, tokens: 0, cacheReadShare: 0, unpricedTokens: 0, unpricedModels: [] }, buckets: [], splits: { model: [], member: [], private: [] },
@@ -97,8 +97,14 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     const t = await open("/settings/usage");
     await t.section.getByRole("button", { name: "History" }).click();
     const drawer = t.page.getByRole("dialog");
-    await drawer.locator('[data-slot="sandbox-history-row"]').first().click();
+    const first = drawer.locator('[data-slot="sandbox-history-row"]').first();
+    await first.waitFor();
+    expect(await first.innerText()).toContain("Ended · ");
+    await first.click();
     await drawer.locator('[data-slot="cloud-sandbox-detail"]').waitFor();
+    // The same word as in the list, once, with the reason beside it.
+    expect(await drawer.locator('[data-slot="cloud-properties"]').innerText()).toMatch(/^Ended\s+by you\s/);
+    expect(await drawer.getByText("Sleeping").count()).toBe(0);
     expect(t.where()).toBe("/settings/usage?sandbox=sbx_1#sandboxes");
     await drawer.getByRole("button", { name: "Back to history" }).click();
     await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();

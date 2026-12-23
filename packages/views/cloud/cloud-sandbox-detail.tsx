@@ -44,6 +44,7 @@ import { ThreadEntityChip } from "../entities/entity-chips";
 import { AppLink } from "../navigation";
 import {
   cloudEndReasonLabel,
+  cloudRecordState,
   cloudRunMs,
   cloudServiceLabel,
   cloudStateMeta,
@@ -244,6 +245,7 @@ function CloudPropertyChips({
   idleAction?: "pause" | "kill";
 }): React.JSX.Element {
   const meta = cloudStateMeta(sb);
+  const endReason = sb.display === "ended" && cloudEndReasonLabel(sb.endReason).replace(/^Ended /, "");
   const ticking = isCloudSandboxTicking(sb);
   const runMs = cloudRunMs(sb, now);
   const started = sb.startedAt ?? sb.requestedAt;
@@ -263,7 +265,8 @@ function CloudPropertyChips({
         <span className="inline-flex size-3.5 items-center justify-center">
           <CloudStateMark meta={meta} />
         </span>
-        {meta.label}
+        <span className={cn(endReason && "text-muted-foreground-2")}>{cloudRecordState(sb)}</span>
+        {endReason && <span className="truncate">{endReason}</span>}
       </PropertyChip>
       <PropertyChip>
         <span className="text-muted-foreground-2">Started</span>
@@ -284,12 +287,6 @@ function CloudPropertyChips({
         </PropertyChip>
       )}
       <KeptChips sandbox={sb} now={now} />
-      {sb.display === "ended" && sb.endReason && (
-        <PropertyChip>
-          <span className="text-muted-foreground-2">Ended</span>
-          <span className="truncate">{cloudEndReasonLabel(sb.endReason).replace(/^Ended /, "")}</span>
-        </PropertyChip>
-      )}
       {sb.size && <PropertyChip>{formatCloudSize(sb, sizes, {})}</PropertyChip>}
       {sb.costMicros > 0 && (
         <PropertyChip>

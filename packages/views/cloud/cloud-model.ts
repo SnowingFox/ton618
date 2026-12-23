@@ -43,6 +43,14 @@ export function cloudStateMeta(
   return CLOUD_STATES.sleeping;
 }
 
+/** The state of one sandbox's record, in the history and its details. A thread sleeps, a sandbox ends. */
+export function cloudRecordState(sandbox: Pick<CloudSandbox, "display" | "busy" | "unavailable">): string {
+  if (sandbox.display === "ended") return "Ended";
+  if (sandbox.display === "paused") return "Paused";
+  if (sandbox.display === "failed") return "Couldn't start";
+  return cloudStateMeta(sandbox).label;
+}
+
 /** A sandbox still holds (or is about to hold) provider resources. */
 export function isCloudSandboxLive(sandbox: Pick<CloudSandbox, "state">): boolean {
   return sandbox.state !== "killed" && sandbox.state !== "failed";
