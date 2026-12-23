@@ -60,19 +60,19 @@ Opening a captain switches the workspace panel to captain mode:
 | **Memory** | [Decisions and preferences](/docs/cli/memory) that carry over between turns |
 | **Integrations** | Its Lark conversations and connections |
 
-Use **+** to open a side thread, Files, Pull requests, Automations or Setup. Additional options depend on the thread and runtime, including Changes, Subagents, [Shell and Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Sandbox Preview](/docs/workspace/machines#sandbox-preview).
+Use **+** to open a side thread, Files, Pull requests, Automations or Setup, and to bring back a tab you closed. Additional options depend on the thread and runtime, including Changes, Subagents, [Shell and Desktop](/docs/workspace/machines#ubuntu-cloud-template-and-tabs) and [Sandbox Preview](/docs/workspace/machines#sandbox-preview).
 
-<Screenshot src="panel-plus.webp" alt="The captain panel's tab strip, Overview, Flows, Outcomes, Issues and the Integrations plug icon, with the + menu open: New side thread, Automations, Pull requests, Files and Setup" />
+<Screenshot src="panel-plus.webp" alt="The + menu of the captain panel: New side thread, the tabs that are open, Files, Pull requests, Automations, Setup and Shell" />
 
 ## Captain settings
 
 **⋯ → Captain settings** opens the settings for a captain. The header shows its face, name and who can see it (*Everyone at …* or *Only you*).
 
-<Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain's face and name, a Profile card with Name and Description, Organize with Pin, and Remove with Turn back into a thread, Archive and Delete" />
+<Screenshot src="captain-settings.webp" alt="Captain settings on the General pane: the captain\'s face and name, the Profile card with Name and Description, Pin and Save uploads to Drive" />
 
 | Pane | What it holds |
 | --- | --- |
-| **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Remove**: Turn back into a thread, Archive and Delete |
+| **General** | **Profile**: name, picture and description (shown under its name everywhere). **Organize**: Pin. **Drive**: save pasted images and files automatically. **Remove**: Turn back into a thread, Archive and Delete |
 | **Instructions** | `SOUL.md`, `CREW.md`, `NOTES.md` and `MEMORY.md`, editable in place |
 | **Sharing** | Who can see it and who can edit it: general access (Private, or the workspace can view) and editors |
 | **Integrations** | Its Lark bot: how people message it, and its conversations |
@@ -92,13 +92,14 @@ Use **+** to open a side thread, Files, Pull requests, Automations or Setup. Add
 | **Branch prefix** | Prefix for crew branches |
 | **Open PRs as draft** | Crew open draft pull requests |
 | **Auto-wake on crew finish** | Wake the captain when a crew thread finishes (on by default) |
+| **Save uploads to Drive** | Save the images and files you paste under `owner/` in its [Drive](/docs/workspace/drive) (on by default) |
 | **Environment variables** | Non-secret defaults passed to every crew run |
 
 The same settings are in the **Setup** tab of the panel.
 
 ## The ⋯ menu
 
-<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Copy link, and Archive with the A shortcut" narrow />
+<Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Share, Copy link, and Archive with the A shortcut" narrow />
 
 | Item | What it does |
 | --- | --- |
@@ -106,6 +107,7 @@ The same settings are in the **Setup** tab of the panel.
 | **Captain settings** | The settings above |
 | **Pin** / **Unpin** | Keep it at the top of the sidebar |
 | **Mark as unread** `U` | Show it bold until you open it again |
+| **Share** | Who can see and edit it; the current setting stands beside it |
 | **Copy link** | Copy a link to the captain |
 | **Archive** `A` | Hide it and its crew from the sidebar; restore any time |
 

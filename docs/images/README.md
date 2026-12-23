@@ -9,7 +9,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light and dark variants are paired for the FL-20 shots; the existing set is light, except `diff-dark`.
 - **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, a Workstream, issues, outcomes, automations and Drive files. GitHub is a stand-in on the same computer. There are no real names, accounts, hosts or keys.
-- **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`.
+- **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
 
 ## The set
 
