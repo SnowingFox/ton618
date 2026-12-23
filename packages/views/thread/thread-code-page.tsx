@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { useThreadByCode } from "@ton618/core";
+import { queryKeys, useThreadByCode } from "@ton618/core";
 import { Skeleton } from "@ton618/ui";
 import { chatRouteKindFromPathname, threadRoutePath } from "../navigation";
 import { TopBar } from "../shell/topbar";
@@ -23,7 +23,7 @@ export function ThreadCodePage({ code }: { code: string }): React.JSX.Element {
       <TopBar bordered={false}>{!error && <Skeleton className="h-3.5 w-40 rounded-[3px]" />}</TopBar>
       <div data-slot="conversation-column" className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {error ? (
-          <ThreadLoadFailed message={error.message} />
+          <ThreadLoadFailed queryKey={queryKeys.threadAddress(code)} error={error} />
         ) : (
           <>
             {chatRouteKindFromPathname(pathname) ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />}

@@ -5,7 +5,6 @@ import {
   BypassPermissionNotice,
   isBypassPermissionError,
 } from "./bypass-permission-notice";
-import { CloudStartFailedLine, isCloudStartFailure } from "./cloud-transcript-lines";
 import {
   LlmErrorNotice,
   formatGenericErrorTitle,
@@ -166,18 +165,6 @@ export function TurnFailedFallback({
         code={turn.errorCode}
         message={turn.errorMessage}
         model={turn.modelKey}
-      />
-    );
-  }
-  if (
-    isCloudStartFailure(turn.errorCode) &&
-    (isCloud || Boolean(turn.sandboxRequestId) || Boolean(turn.sandboxStatus))
-  ) {
-    return (
-      <CloudStartFailedLine
-        code={turn.errorCode}
-        message={turn.errorMessage}
-        requestId={turn.sandboxRequestId ?? turn.sandboxStatus?.requestId}
       />
     );
   }

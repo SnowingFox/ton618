@@ -967,7 +967,7 @@ export const fixtureCheckoutSnapshotUnavailable: ThreadCheckoutStatus = {
   ],
 };
 
-/** A turn whose sandbox never started (shows "Couldn't start a cloud sandbox · … · Request ID"). */
+/** A turn whose sandbox never started (cloud-turn-notice.tsx). */
 export const fixtureTurnSandboxFailed: Pick<TurnRecord, "status" | "errorCode" | "errorMessage" | "sandboxRequestId"> = {
   status: "failed",
   errorCode: "sandbox_start_failed",
