@@ -332,7 +332,7 @@ export function FilesTab({
   const [search, setSearch] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [changedOnly, setChangedOnly] = React.useState(false);
-  const [preview, setPreview] = React.useState<{ source: "repo" | "drive"; path: string } | null>(null);
+  const [preview, setPreview] = React.useState<{ source: "repo" | "drive"; owner: string; path: string } | null>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const captainId = driveCaptainId(thread) ?? (isBot ? threadId : undefined);
   const targetId = thread?.targetId;
@@ -365,11 +365,18 @@ export function FilesTab({
   const pending = search.trim() !== query;
   const hasRepo = Boolean(targetId && (!repo.noFolder || !captainId || folder.byServer));
   const driveDenied = [403, 404].includes((drive.error as { status?: number } | null)?.status ?? 0);
+  const repoKey = JSON.stringify([targetId, folder.cwd]);
+  const validPreview = preview?.source === "drive"
+    ? captainId === preview.owner && !driveDenied
+    : preview?.source === "repo" && preview.owner === repoKey && hasRepo;
+  React.useEffect(() => {
+    if (preview && !validPreview) setPreview(null);
+  }, [preview, validPreview]);
   const root = folder.cwd?.split(/[\\/]/).filter(Boolean).pop();
   const iconClass = "size-3.5 shrink-0 text-muted-foreground-1";
   return (
     <div data-slot="workspace-files-tab" className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)}>
-      <div className={cn("min-h-0 flex-1 flex-col", preview || botPath ? "hidden" : "flex")}>
+      <div className={cn("min-h-0 flex-1 flex-col", validPreview || botPath ? "hidden" : "flex")}>
         <div className="mx-2 flex h-9 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 pl-1.5">
           <Search className={iconClass} />
           <Input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)}
@@ -383,7 +390,7 @@ export function FilesTab({
           {captainId && !driveDenied && <ContextFileTree title={`${isBot ? thread?.title || "Captain" : "Captain"} · Drive`}
             icon={<HardDrive className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
             loading={drive.isLoading || pending} notice={drive.error && <LoadError retry={() => void drive.refetch()} />}
-            onOpen={(path) => setPreview({ source: "drive", path })} />}
+            onOpen={(path) => setPreview({ source: "drive", owner: captainId, path })} />}
           {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 className={iconClass} />}
             query={query} entries={files} git={status} capped={(repo.filesQuery.data?.length ?? 0) >= LIST_LIMIT}
             loading={repo.isLoading || pending}
@@ -394,7 +401,7 @@ export function FilesTab({
               <Button size="icon-xs" variant="ghost" aria-label="Changed files only" title="Changed files only" aria-pressed={changedOnly}
                 className="aria-pressed:bg-row-active" onClick={() => setChangedOnly(!changedOnly)}><ListFilter /></Button>
             )}
-            onOpen={(path) => onOpenWorkspaceFile ? onOpenWorkspaceFile(path) : setPreview({ source: "repo", path })} />}
+            onOpen={(path) => onOpenWorkspaceFile ? onOpenWorkspaceFile(path) : setPreview({ source: "repo", owner: repoKey, path })} />}
           {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen className={iconClass} />} entries={homeFiles}
             query={query} loading={home.isLoading || pending} onOpen={onFocusBotFile}
             notice={home.error && <LoadError retry={() => void home.refetch()} />} />}
@@ -403,9 +410,9 @@ export function FilesTab({
       </div>
       {botPath ? (
         <div className="min-h-0 overflow-y-auto p-3"><BotFileDetail botId={threadId} path={botPath} onBack={() => onFocusBotFile(null)} /></div>
-      ) : preview?.source === "drive" && captainId && !driveDenied ? (
+      ) : validPreview && preview?.source === "drive" && captainId ? (
         <CaptainDriveTab captainId={captainId} initialPath={preview.path} canEdit={isBot && Boolean(canEdit)} onBackToFiles={goBack} />
-      ) : preview?.source === "repo" && (
+      ) : validPreview && preview?.source === "repo" && (
         <FileViewerColumn targetId={targetId} folder={folder} filePath={preview.path} treeRailOpen={false} onToggleTreeRail={goBack} />
       )}
     </div>

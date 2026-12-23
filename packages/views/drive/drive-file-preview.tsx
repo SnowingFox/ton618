@@ -41,6 +41,7 @@ import {
   threadImageUrl,
   toast,
 } from "@ton618/ui";
+import { FileName } from "../common/file-name";
 import { formatRelativeTime } from "../common/format";
 import { DriveFileBreadcrumbs, DriveOutline, useDriveHeadings } from "./drive-document-navigation";
 import { DriveCategoryIcon } from "./drive-browser-views";
@@ -94,8 +95,8 @@ export function DriveFilePreviewPane({
     setLightboxOpen(false);
   }, [path, initialVersion]);
 
-  const entry = statQuery.data?.entry;
-  const versions = statQuery.data?.versions ?? [];
+  const entry = statQuery.error ? undefined : statQuery.data?.entry;
+  const versions = entry ? statQuery.data?.versions ?? [] : [];
   const activeVersionRecord = React.useMemo(
     () =>
       previewVersion !== null
@@ -201,7 +202,7 @@ export function DriveFilePreviewPane({
       <div className="flex h-9 shrink-0 items-center gap-1 px-2">
         <div className="mr-auto inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md bg-secondary px-2 text-caption" title={path}>
           <FileTypeIcon name={entry?.name || path} className="size-3.5 shrink-0" />
-          <span className="truncate">{entry?.name ?? path.split("/").pop()}</span>
+          <FileName name={entry?.name ?? path.split("/").pop() ?? path} />
         </div>
         {category === "markdown" && (
           <Button variant="ghost" size="xs" className="h-6 shrink-0 text-micro" onClick={() => setMdMode(rendered ? "raw" : "rendered")}>
@@ -228,7 +229,8 @@ export function DriveFilePreviewPane({
           aria-label="Download file"
           title="Download"
           className="size-7 shrink-0"
-          render={<a href={downloadUrl} download={entry?.name} />}
+          disabled={!entry}
+          render={<a href={entry ? downloadUrl : undefined} download={entry?.name} />}
         >
           <Download className="size-3.5" />
         </Button>

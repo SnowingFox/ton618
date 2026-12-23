@@ -358,7 +358,7 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
       [[queryKeys.captains.all, [cap, ws]]],
     );
     expect(capHtml).toContain('href="/captains/cap-1"');
-    expect(capHtml).toContain("bg-row-active");
+    expect(capHtml).toContain('aria-current="page"');
     expect(capHtml).not.toContain("/bots/");
 
     const wsHtml = renderAt(
@@ -367,7 +367,7 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
       [[queryKeys.workstreams.all, [ws]]],
     );
     expect(wsHtml).toContain('href="/workstreams/ws-1"');
-    expect(wsHtml).toContain("bg-row-active");
+    expect(wsHtml).toContain('aria-current="page"');
     expect(wsHtml).not.toContain("/bots/");
   });
 

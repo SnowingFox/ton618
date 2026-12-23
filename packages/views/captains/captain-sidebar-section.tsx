@@ -129,11 +129,12 @@ export function CaptainRow({
       <div
         className={cn(
           "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-          active ? "bg-row-active/60" : "hover:bg-row-hover",
+          active ? "bg-foreground/[0.055] dark:bg-white/[0.085]" : "hover:bg-row-hover",
         )}
       >
         <AppLink
           to={captainRoutePath(captain)}
+          aria-current={active ? "page" : undefined}
           onClick={onNavigate}
           className="flex min-w-0 flex-1 items-center h-[52px] gap-2.5 pr-2 pl-1.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40"
         >
