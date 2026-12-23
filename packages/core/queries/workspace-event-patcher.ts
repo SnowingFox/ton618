@@ -16,6 +16,7 @@ import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
+import { scheduleThreadRefresh } from "./thread-refresh";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
   applyWorkWorkspaceEvent,
@@ -60,15 +61,7 @@ export function applyWorkspaceEventToQueryClient(
         });
         break;
       }
-      queryClient.setQueriesData<Thread[]>(
-        { queryKey: ["threads", "list"] },
-        (prev) => {
-          if (!Array.isArray(prev)) return prev;
-          if (prev.some((t) => t.id === event.thread.id)) return prev;
-          return [event.thread, ...prev];
-        },
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
       break;
     }
 
@@ -90,18 +83,9 @@ export function applyWorkspaceEventToQueryClient(
             return detailWithThread(prev, { ...prev.thread, ...patch });
           },
         );
-        queryClient.setQueriesData<Thread[]>(
-          { queryKey: ["threads", "list"] },
-          (prev) => {
-            if (!Array.isArray(prev)) return prev;
-            return prev.map((item) =>
-              item.id === event.threadId ? { ...item, ...patch } : item,
-            );
-          },
-        );
       }
       // An id-only notice already restarted every thread read (resetThreadIssueAccess).
-      if (event.thread) void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      if (event.thread) scheduleThreadRefresh(queryClient, event.threadId);
       if (event.thread?.captainKind === "workstream") {
         void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all, predicate: (q) => !isPanelIssueQuery(q) });
         schedulePanelIssueRefresh(queryClient);

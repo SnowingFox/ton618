@@ -624,7 +624,7 @@ export function ThreadsListPage(): React.JSX.Element {
 
   const fetched = React.useMemo(() => {
     const list = threadsQuery.data ?? [];
-    // Realtime patches insert any new thread into every list cache until the refetch lands.
+    // The server already scopes the list to me; this is only a second check.
     return effectiveParticipant(view, filters) === "me" ? filterMyThreads(list, me) : list;
   }, [threadsQuery.data, view, filters, me]);
   const ids = React.useMemo(() => fetched.map((t) => t.id), [fetched]);

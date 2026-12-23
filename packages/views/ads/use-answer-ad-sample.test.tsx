@@ -147,7 +147,8 @@ describe("the sample under an answer", () => {
     expect(t.page.show).toBe(false);
     // The server says that still nobody else can see it: not under the answer being read.
     release();
-    await settle();
+    const asked = () => t.client.getQueryData<ThreadDetail>(queryKeys.threads.detail("t"))?.onlyViewer;
+    for (let i = 0; i < 100 && asked() === undefined; i++) await settle();
     expect(t.client.getQueryData<ThreadDetail>(queryKeys.threads.detail("t"))?.onlyViewer).toBe(true);
     expect(t.page.show).toBe(false);
     await t.answer("read-2");

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
 import type { Thread } from "../protocol/targets";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
+import { dropThreadRefreshes } from "./thread-refresh";
 
 const thread = (id: string, parentThreadId?: string): Thread =>
   ({
@@ -23,7 +24,7 @@ const thread = (id: string, parentThreadId?: string): Thread =>
 
 // TON-163: side threads live in their parent's side panel, never in thread lists.
 describe("thread.created for a side thread", () => {
-  it("stays out of thread lists and refreshes the parent's side threads", async () => {
+  it("refreshes the parent's side threads only; an ordinary thread refreshes the lists", async () => {
     const qc = new QueryClient();
     qc.setQueryData<Thread[]>(queryKeys.threads.list({}), [thread("main")]);
     qc.setQueryData<Thread[]>(queryKeys.threads.sideThreads("main"), []);
@@ -39,15 +40,15 @@ describe("thread.created for a side thread", () => {
       ["main"],
     );
     assert.equal(qc.getQueryState(queryKeys.threads.sideThreads("main"))?.isInvalidated, true);
+    assert.equal(qc.getQueryState(queryKeys.threads.list({}))?.isInvalidated, false);
 
     applyWorkspaceEventToQueryClient(qc, {
       type: "thread.created",
       threadId: "other",
       thread: thread("other"),
     } as never);
-    assert.deepEqual(
-      qc.getQueryData<Thread[]>(queryKeys.threads.list({}))?.map((t) => t.id),
-      ["other", "main"],
-    );
+    // Never written in by hand (TON-360): the list is stale, and the server says where it goes.
+    assert.equal(qc.getQueryState(queryKeys.threads.list({}))?.isInvalidated, true);
+    dropThreadRefreshes(qc);
   });
 });
