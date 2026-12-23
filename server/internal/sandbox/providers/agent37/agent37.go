@@ -327,6 +327,9 @@ func (d *Driver) List(ctx context.Context, meta sandbox.CallMeta, scope string) 
 	return out, nil
 }
 
+// diskGBDayUSD is their list price: 0.08 USD per GB for a month of 730 hours. A sleeping sandbox costs only that.
+const diskGBDayUSD = 0.08 * 24 / 730
+
 // balanceFor is how long a balance counts before it is read again.
 const balanceFor = 50 * time.Second
 
@@ -339,8 +342,9 @@ func (d *Driver) Balance(ctx context.Context, meta sandbox.CallMeta) (sandbox.Ba
 		return b, nil
 	}
 	var out struct {
-		USD     *float64 `json:"balance_usd"`
-		PastDue bool     `json:"past_due"`
+		USD      *float64 `json:"balance_usd"`
+		PastDue  bool     `json:"past_due"`
+		MemoryGB int      `json:"memory_limit_gb"`
 	}
 	_, _, err := d.send(ctx, meta, call{op: "read the account", method: http.MethodGet, url: d.api + "/billing", out: &out}, 0)
 	if err == nil && out.USD == nil {
@@ -349,7 +353,7 @@ func (d *Driver) Balance(ctx context.Context, meta sandbox.CallMeta) (sandbox.Ba
 	if err != nil {
 		return sandbox.Balance{}, err
 	}
-	b = sandbox.Balance{USD: *out.USD, PastDue: out.PastDue, At: time.Now()}
+	b = sandbox.Balance{USD: *out.USD, PastDue: out.PastDue, At: time.Now(), MemoryMB: out.MemoryGB * 1024, DiskGBDayUSD: diskGBDayUSD}
 	d.mu.Lock()
 	d.balance = b
 	d.mu.Unlock()

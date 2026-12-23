@@ -759,8 +759,9 @@ type CloudProjectSnapshots struct {
 const (
 	CloudErrSandboxStartFailed = "sandbox_start_failed"
 	CloudErrOutOfCredits       = "out_of_credits"
-	CloudErrLimitReached       = "limit_reached"
-	// CloudErrKeptLimitReached: too many sandboxes keep unsaved work. No kept one is deleted for a new one.
+	// CloudErrLimitReached: too much runs at once (CheckoutPlace). A turn waits first, and fails with it after 30 minutes.
+	CloudErrLimitReached = "limit_reached"
+	// CloudErrKeptLimitReached: too many sandboxes are kept, running or paused. No kept one is deleted for a new one.
 	CloudErrKeptLimitReached = "kept_limit_reached"
 	// CloudErrFull: the services have no place left for anybody. The person can do nothing about it.
 	CloudErrFull        = "cloud_full"
@@ -770,6 +771,15 @@ const (
 	CloudErrHarnessMissing = "harness_missing"
 	// CloudErrRunLimit: the sandbox ran for as long as it may without a pause, so its turn ended.
 	CloudErrRunLimit = "run_limit_reached"
+)
+
+// What is full when a sandbox may not run now (CheckoutPlace, TON-424).
+const (
+	CloudPlacePerson    = "person"
+	CloudPlaceWorkspace = "workspace"
+	CloudPlaceService   = "service"
+	CloudPlaceMemory    = "memory"
+	CloudPlaceCount     = "count"
 )
 
 // CloudUsage is the Cloud block of GET /api/usage/summary (TON-203): running time, sandbox

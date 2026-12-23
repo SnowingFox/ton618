@@ -118,10 +118,12 @@ func (c *Config) loadGate(get func(string) string) (errs []string) {
 	if !c.RatesSet {
 		c.RateVCPUSecondNanos, c.RateGiBSecondNanos = agent37RateVCPUSecondNanos, agent37RateGiBSecondNanos
 	}
+	// The memory of what runs is the limit there, not a number. MaxKeptService stays: kept disks cost money.
 	for key, def := range map[string]struct {
 		to *int
 		n  int
-	}{"TON618_CLOUD_MAX_RUNNING_PERSON": {&c.Person.Running, 1}, "TON618_CLOUD_MAX_KEPT_PERSON": {&c.MaxKeptPerson, 2}, "TON618_CLOUD_MAX_KEPT_SERVICE": {&c.MaxKeptService, 15}} {
+	}{"TON618_CLOUD_MAX_MEMORY_PERSON_GB": {&c.Person.MemoryMB, 200 * 1024}, "TON618_CLOUD_MAX_RUNNING": {&c.MaxRunning, 0},
+		"TON618_CLOUD_MAX_KEPT": {&c.MaxKept, 0}, "TON618_CLOUD_MAX_KEPT_PERSON": {&c.MaxKeptPerson, 0}} {
 		if get(key) == "" {
 			*def.to = def.n
 		}

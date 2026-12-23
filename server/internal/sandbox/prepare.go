@@ -237,7 +237,7 @@ func (s *Service) startTestSandbox(ctx context.Context, e *svcEntry, reqID strin
 	ev := func(typ string) db.CloudEventRow {
 		return db.CloudEventRow{Type: typ, ActorKind: protocol.CloudActorSystem}
 	}
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, db.CloudLimits{ServiceKept: s.cfg.MaxKeptService}, serviceAdmissions([]*svcEntry{e}),
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, db.CloudLimits{ServiceKept: s.cfg.MaxKeptService}, s.serviceAdmissions([]*svcEntry{e}, row.Size),
 		ev(protocol.CloudEventRequested), ev(protocol.CloudEventCreating))
 	switch {
 	case err != nil:

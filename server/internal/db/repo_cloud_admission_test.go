@@ -151,7 +151,7 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 		go func(sb db.CloudSandboxRow) {
 			defer resWG.Done()
 			<-resStart
-			out, err := store.AdmitResumeCloudSandbox(ctx, sb.ID, sb.StateVersion, ws.ID, svcA, db.CloudLimits{WorkspaceRunning: 5}, 1,
+			out, err := store.AdmitResumeCloudSandbox(ctx, sb.ID, sb.StateVersion, ws.ID, db.CloudServiceAdmission{ServiceID: svcA, MaxRunning: 1}, db.CloudLimits{WorkspaceRunning: 5},
 				db.CloudEventRow{Type: protocol.CloudEventResuming})
 			if err != nil {
 				t.Errorf("AdmitResumeCloudSandbox(%s): %v", sb.ID, err)
@@ -178,7 +178,7 @@ func TestCloudAdmissionAtomicWorkspaceAndServiceLimits(t *testing.T) {
 	}
 
 	// 4) Stale state_version on AdmitResumeCloudSandbox returns ErrCloudStateConflict.
-	if _, err := store.AdmitResumeCloudSandbox(ctx, rowA.ID, 0, ws.ID, svcA, db.CloudLimits{WorkspaceRunning: 5}, 5, db.CloudEventRow{}); !errors.Is(err, db.ErrCloudStateConflict) {
+	if _, err := store.AdmitResumeCloudSandbox(ctx, rowA.ID, 0, ws.ID, db.CloudServiceAdmission{ServiceID: svcA, MaxRunning: 5}, db.CloudLimits{WorkspaceRunning: 5}, db.CloudEventRow{}); !errors.Is(err, db.ErrCloudStateConflict) {
 		t.Fatalf("expected ErrCloudStateConflict on stale version, got %v", err)
 	}
 }

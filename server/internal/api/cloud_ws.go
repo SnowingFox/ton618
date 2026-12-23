@@ -445,7 +445,7 @@ func cloudWSKeepaliveInterval(idleAfter time.Duration) time.Duration {
 
 // startCloudWSKeepalive refreshes the sandbox's idle timer immediately on connect and periodically
 // while an interactive Shell or Desktop WebSocket stays open, preventing idle-reclaim mid-session
-// (still bounded by MaxRun).
+// (still bounded by MaxRun). Until ctx ends, the sandbox makes no room for the person's other threads.
 func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 	if s.cloud == nil || strings.TrimSpace(sandboxID) == "" {
 		return
@@ -466,7 +466,9 @@ func (s *Server) startCloudWSKeepalive(ctx context.Context, sandboxID string) {
 		_ = s.cloud.TouchInteractive(tctx, sandboxID)
 		cancel()
 	}
+	closed := s.cloud.Using(sandboxID, shellDetachGrace)
 	go func() {
+		defer closed()
 		touch()
 		t := time.NewTicker(interval)
 		defer t.Stop()

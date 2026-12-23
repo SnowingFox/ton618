@@ -161,6 +161,11 @@ func (s *Server) answer(r *http.Request, c Call) (int, string) {
 		return 200, js(map[string]any{"id": path[1], "deleted": true})
 	case len(path) == 2:
 		return 200, js(i)
+	case path[2] == "metrics":
+		if i["metrics"] == nil {
+			return 503, Refusal("try_again")
+		}
+		return 200, i["metrics"].(string)
 	case path[2] == "sleep" && i["status"] != "running" && i["status"] != "sleeping":
 		return 400, Refusal("invalid_request")
 	case path[2] == "sleep":

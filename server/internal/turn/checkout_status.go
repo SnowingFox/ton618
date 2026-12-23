@@ -322,12 +322,14 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 		cp.StartedAt = now.Format(time.RFC3339Nano)
 		r.cur = &cp
 	}
+	place := r.cur.Place
 	mut(r.cur, now)
+	placeChanged := placeOver(r.cur, place)
 	r.mergeBuildLocked(r.cur)
 	r.cur.UpdatedAt = now.Format(time.RFC3339Nano)
 	r.cur.ElapsedMS = now.Sub(r.started).Milliseconds()
 	snap := cloneCheckoutStatusSnapshot(*r.cur)
-	persist := snap.Phase != r.persistedPh || now.Sub(r.persistedAt) >= checkoutStatusPersistEvery
+	persist := placeChanged || snap.Phase != r.persistedPh || now.Sub(r.persistedAt) >= checkoutStatusPersistEvery
 	if persist {
 		r.persistedPh, r.persistedAt = snap.Phase, now
 	}

@@ -111,3 +111,10 @@ func SetGitWaitForTest(pause, limited, most time.Duration) func() {
 func GitWaitTimes() ([]time.Duration, time.Duration, time.Duration) {
 	return gitWaitPauses, gitWaitLimited, gitWaitMax
 }
+
+// SetPlaceWaitForTest shortens the wait for a place, and returns the restore func.
+func SetPlaceWaitForTest(try, most time.Duration) func() {
+	t, m, n := placeWaitTry, placeWaitMax, placeWaitNoRoom
+	placeWaitTry, placeWaitMax, placeWaitNoRoom = try, most, try
+	return func() { placeWaitTry, placeWaitMax, placeWaitNoRoom = t, m, n }
+}

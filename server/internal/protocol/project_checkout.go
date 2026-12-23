@@ -265,6 +265,20 @@ type ThreadCheckoutStatus struct {
 	// Sandbox (cloud threads, TON-203): which sandbox the steps ran in. Steps then start with
 	// sandbox_request, sandbox_start | sandbox_resume, optionally agent_restart.
 	Sandbox *CheckoutSandboxInfo `json:"sandbox,omitempty"`
+	// Place is set while a cloud turn waits because a limit of what runs at once is reached (TON-424).
+	Place *CheckoutPlace `json:"place,omitempty"`
+}
+
+// CheckoutPlace is what a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's.
+type CheckoutPlace struct {
+	Scope string `json:"scope"` // person | workspace | service
+	Unit  string `json:"unit"`  // memory (the MB fields) | count (Limit sandboxes)
+	// UsedMB is what runs now, NeedMB what this thread wants.
+	UsedMB  int    `json:"usedMb,omitempty"`
+	LimitMB int    `json:"limitMb,omitempty"`
+	NeedMB  int    `json:"needMb,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+	Until   string `json:"until"` // the turn gives up then
 }
 
 // CheckoutSandboxInfo is the persisted sandbox part of a cloud thread's Setup environment

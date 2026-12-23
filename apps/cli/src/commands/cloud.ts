@@ -180,7 +180,8 @@ export const formatCloudConfigText = (cfg: CloudConfig, colorize: boolean): stri
         .join(' · ')}`
     );
   }
-  lines.push(`  running:    ${cfg.running} of ${cfg.limits.maxRunning} per workspace`);
+  const most = cfg.limits.maxRunning > 0 ? ` of ${cfg.limits.maxRunning} per workspace` : '';
+  lines.push(`  running:    ${cfg.running}${most}`);
   if (cfg.sizes.length > 0) {
     lines.push(
       `  sizes:      ${cfg.sizes

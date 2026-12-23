@@ -239,11 +239,12 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `agent37`; `fake` (local auth mode only) |
 | `TON618_CLOUD_ONLY_USERS` | unset = everybody. User ids separated by commas, `*` for everybody, or `none` for nobody: for all others Cloud is off, for their agents too (see "Agent37"). `agent37` needs it |
 | `TON618_CLOUD_ONLY_USERS_FILE` | unset. A file with the same list, which is read again every 5 seconds, so a change needs no restart, and every change is one line in the log. While it is missing, empty or can't be read, the last list stays. `none` closes Cloud: running turns finish, and sandboxes are still saved, paused and ended |
-| `TON618_CLOUD_MAX_RUNNING_SERVICE` | `5`: how many sandboxes run at once on the Agent37 service, over all workspaces |
-| `TON618_CLOUD_MAX_RUNNING_PERSON` | no limit; `1` on Agent37. How many of a person's sandboxes run at once, over all workspaces |
+| `TON618_CLOUD_MAX_RUNNING_SERVICE` | no limit: how many sandboxes run at once on the Agent37 service, over all workspaces. Its account has a memory limit of its own, which is read with the balance (see "Agent37") |
+| `TON618_CLOUD_MAX_MEMORY_PERSON_GB` | no limit; `200` on Agent37, `0` = no limit. The memory of a person's running sandboxes, added up over all workspaces. Paused ones don't count |
+| `TON618_CLOUD_MAX_RUNNING_PERSON` | no limit. How many of a person's sandboxes run at once, over all workspaces |
 | `TON618_CLOUD_MAX_RUNNING_OWNER`, `TON618_CLOUD_MAX_KEPT_OWNER` | `3` and `5`: the same for the server's owner (`TON618_OFFICIAL_OWNER_USER_ID`), when they are more than everybody's |
-| `TON618_CLOUD_FREE_MINUTES` | `0`: free Cloud time per person and calendar month (UTC), over all workspaces, in minutes of 1 vCPU / 4 GiB. It is used before a plan's minutes and credits. 1200 are 10 hours of 2 vCPU / 4 GB. Every new turn asks billing, also on a sandbox that runs; a turn that runs already finishes. Known limit: time that is metered across the end of a month counts for the new month |
-| `TON618_CLOUD_BALANCE_LOW`, `TON618_CLOUD_BALANCE_STOP` | Agent37 only: `1.50` and `0.75` USD. Below the first only the owner gets new sandboxes, below the second nobody does. People read that Cloud is full, the log says why |
+| `TON618_CLOUD_FREE_MINUTES` | `0`: free Cloud time per person and calendar month (UTC), over all workspaces, in minutes of 1 vCPU / 4 GiB. In a workspace whose plan has machine minutes, those come first, then free time, then credits; in others free time comes first. 1200 are 10 hours of 2 vCPU / 4 GB. Every new turn asks billing, also on a sandbox that runs; a turn that runs already finishes. Known limit: time that is metered across the end of a month counts for the new month |
+| `TON618_CLOUD_BALANCE_LOW`, `TON618_CLOUD_BALANCE_STOP` | Agent37 only: `1.50` and `0.75` USD. Below the first only the owner gets new sandboxes, below the second nobody does. When 3 days of the kept disks cost more than the second, that counts instead. People read that Cloud is full, the log says why |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
 | `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
@@ -253,16 +254,26 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_PAUSED_RETENTION` | `168h`: how long a used sandbox is kept at least after its last use. The provider itself keeps it without an end |
 | `TON618_CLOUD_MAX_RUN` | `24h`: how long a sandbox runs without a pause. Then its turns end with `run_limit_reached`, push their branch, and the sandbox is saved and paused. The next message wakes it. Turns that have not ended after 5 minutes lose it |
 | `TON618_CLOUD_MAX_RUN_FREE` | unset = like everybody; `2h` on Agent37. The same for a workspace that has no plan, credits or balance left, so that only free time pays |
-| `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
-| `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
-| `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 `2`: running and paused sandboxes per person, over all workspaces |
-| `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service, on Agent37 `15`. At the limit nobody gets a new one there (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
+| `TON618_CLOUD_MAX_RUNNING` | `5` per workspace, on Agent37 no limit |
+| `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace, on Agent37 no limit. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
+| `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 no limit: running and paused sandboxes per person, over all workspaces |
+| `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service. At the limit nobody gets a new one there: somebody with sandboxes of their own reads that ending one helps (`kept_limit_reached`), everybody else that Cloud is full (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
 | `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
 | `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
 | `TON618_CLOUD_FOLDER_MAX_FILE_BYTES` | `26214400` (25 MB per file; larger files skipped and listed) |
 | `TON618_CLOUD_RATE_VCPU_SECOND_MICROS` | E2B public rate (0.014 µ$ per vCPU-second, stored as nano-USD internally) |
 | `TON618_CLOUD_RATE_GIB_SECOND_MICROS` | E2B public rate (0.0045 µ$ per GiB-second) |
+
+**When a limit of what runs at once is reached** (memory or number, of a person, a workspace or a service):
+
+1. The person's own sandbox that has been idle longest is saved and paused. One with a turn, an open shell, desktop or preview, a command that an agent left running, or a longer time that somebody asked for stays. So does everybody else's.
+2. When all of them work, the turn waits and starts by itself, in the order of arrival. The thread's checkout status says so: step `sandbox_place_wait` and `place`: `scope` (`person`, `workspace`, `service`), `unit` (`memory` with `usedMb`, `limitMb`, `needMb`, or `count` with `limit`) and `until`. For a service there are no numbers. Messages sent meanwhile are stored and become the next turn.
+3. Stop ends the wait. After 30 minutes the turn fails with `limit_reached`. A restart, a hand-over or a hold of new turns ends it like any turn that a server update cut, with Retry.
+
+Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So does a sandbox that is larger than the whole limit. A limit of kept sandboxes never waits.
+
+`GET /api/cloud/memory` is what the caller's own sandboxes use, over all their workspaces. `service` in it, the account's memory and balance, is only there for the server's operator. `cloudPeriod` in `GET /api/usage/summary` is what the workspace's sandboxes used in the billing period, by thread and by what paid for it. Reports about sandboxes name a thread only to a person who may open it and sees its time and cost on the thread itself; all others are one line without a name, also for admins. A service, an API key and an agent get only the sums (`threadsForReader`).
 
 **Server address seen from sandboxes**:
 
@@ -288,6 +299,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 - **Pause.** ton618 pauses after `TON618_CLOUD_IDLE_AFTER`, with memory. Agent37's own timer sees only what comes in, so it would stop a running turn: it is set to an hour, a held sandbox gets a sign of life every 10 minutes, and it acts only while this server is away. A paused sandbox is woken only by ton618.
 - **End.** Only `Kill` with a permit deletes. No timer is set. "Gone" needs a clear `not_found` that the list confirms. When the balance is below zero, Agent37 puts everything to sleep and deletes it 30 days later; the sandbox shows that date. It keeps a copy of a deleted sandbox for 7 days.
 - **Key.** The service remembers a mark of its key, not the key. With another key, nothing counts as gone and nothing new starts until its list shows one of our sandboxes: a key of another Agent37 workspace would find none of them.
+- **Memory.** The account lets only so much run at once (`memory_limit_gb`: 32 GB before the first top-up, 40 after it, 200 from 50 USD). ton618 reads it with the balance about once a minute, so a top-up counts without a change of a setting.
 - **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
 - **Not there yet:** terminal, desktop, port previews, snapshots, metrics and logs. Opening a thread starts nothing; a message does.
 - Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.

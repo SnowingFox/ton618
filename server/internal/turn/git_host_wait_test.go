@@ -26,6 +26,7 @@ import (
 type gitWaitEnv struct {
 	*holdEnv
 	svc  *sandbox.Service
+	drv  *fake.Driver
 	mach *machineShellTarget
 	th   protocol.Thread
 
@@ -43,7 +44,7 @@ var (
 
 const waitingLine = "Waiting for github.com to answer"
 
-func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error)) *gitWaitEnv {
+func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error), mutate ...func(*sandbox.Config)) *gitWaitEnv {
 	t.Helper()
 	remote := bareRemote(t)
 	t.Cleanup(turn.SetGitWaitForTest(30*time.Millisecond, 30*time.Millisecond, 20*time.Second))
@@ -57,6 +58,7 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error)) *gitW
 	id := fmt.Sprintf("svc_wait_%d", time.Now().UnixNano())
 	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
 	t.Cleanup(drv.Close)
+	e.drv = drv
 	if _, err := e.store.UpsertCloudService(ctx, db.CloudServiceRow{ID: id, Name: id, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,9 @@ func newGitWaitEnv(t *testing.T, answer func(int) (turn.GitAccess, error)) *gitW
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
+	for _, fn := range mutate {
+		fn(&cfg)
+	}
 	e.svc = sandbox.New(sandbox.Options{Store: e.store, Config: cfg, Scope: "wait-test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != id {
@@ -158,10 +163,12 @@ func (e *gitWaitEnv) line() string {
 }
 
 // waits returns once the turn waits for its Git host.
-func (e *gitWaitEnv) waits() {
+func (e *gitWaitEnv) waits() { e.t.Helper(); e.waitsFor(waitingLine) }
+
+func (e *gitWaitEnv) waitsFor(line string) {
 	e.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if e.line() == waitingLine {
+		if e.line() == line {
 			return
 		}
 	}
