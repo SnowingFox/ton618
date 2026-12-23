@@ -45,7 +45,6 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 	}
 	locked := func(cwd, _ string) error {
 		dir := filepath.Join(cwd, "generated")
-		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 		return errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "report.csv"), []byte("work"), 0o600), os.Chmod(dir, 0))
 	}
 	for name, tc := range map[string]struct {
@@ -76,14 +75,19 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 		"an account, a locked folder":      {agent: locked, access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveUnproven, texts: []string{"Maybe not everything is saved: not everything can be read", "generated"}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "an account, a locked folder" && os.Geteuid() == 0 {
+				t.Skip("root can read every folder")
+			}
 			ctx, remote := context.Background(), ""
 			if !tc.noRepo {
 				remote = bareRemote(t)
 			}
-			root := ""
+			root, checkout := "", ""
 			e := newCloudSideEnv(t, remote, func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+				checkout = req.Cwd
 				return &harness.TurnOutcome{SessionID: "s"}, tc.agent(req.Cwd, root)
 			})
+			t.Cleanup(func() { _ = os.Chmod(filepath.Join(checkout, "generated"), 0o700) }) // before the folders of this test are removed
 			root, e.f.mach.python = e.f.mach.home, true
 			th := e.f.store.threads["th-cloud"]
 			if tc.noRepo || tc.branch != "" {
