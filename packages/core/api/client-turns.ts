@@ -17,6 +17,7 @@ import type {
 } from "../protocol/fleet";
 import type {
   PermissionMode,
+  ThreadChat,
   TurnAttachment,
   TurnIntent,
   TurnReaction,
@@ -88,6 +89,10 @@ export interface TellThreadInput {
   /** From crew to its own captain: the whole job is finished, so the captain's owner hears about it (TON-357). */
   done?: boolean;
   attachments?: TurnAttachment[];
+  /** Files of the sender's captain's Drive, by path (TON-428). */
+  drive?: string[];
+  /** Messages to hand over in full: a ref of `getThreadChat`, or `<thread>:<ref>` (TON-428). */
+  quotes?: string[];
 }
 
 export function isSteeredTurnResponse(
@@ -174,6 +179,28 @@ export const turnClientMethods = {
   /** A captain's reply to one of its crew, resolved with the caller's crew access (TON-349). */
   getCrewReply(this: Ton618ApiTransport, captainId: string, callId: string, signal?: AbortSignal): Promise<CrewReplyView> {
     return this.request<CrewReplyView>(`/api/threads/${enc(captainId)}/crew-replies/${enc(callId)}`, { signal });
+  },
+
+  /** The bytes of an attachment stored on a thread. */
+  async fetchThreadAttachment(this: Ton618ApiTransport, threadId: string, attachmentId: string): Promise<Uint8Array> {
+    const token = this.getAuthToken?.();
+    const response = await this.fetchImpl(this.buildUrl(`/api/threads/${enc(threadId)}/attachments/${enc(attachmentId)}`), {
+      headers: { ...this.defaultHeaders, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      credentials: "include",
+    });
+    if (!response.ok) throw new Error(`Failed to read attachment (${response.status})`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+
+  /** The conversation of a thread, every message in full, without the work between (TON-428). */
+  getThreadChat(
+    this: Ton618ApiTransport,
+    threadId: string,
+    query: { turns?: number; before?: number; turn?: string; from?: string } = {},
+  ): Promise<ThreadChat> {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v) q.set(k, String(v));
+    return this.request<ThreadChat>(`/api/threads/${enc(threadId)}/chat${q.size ? `?${q}` : ""}`);
   },
 
   /**

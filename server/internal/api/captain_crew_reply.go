@@ -173,5 +173,7 @@ func (s *Server) captainBrief(r *http.Request, crew protocol.Thread, brief strin
 	if !isAgent || !agent.IsCaptain || crew.CaptainID != agent.ID || strings.TrimSpace(brief) == "" {
 		return brief, nil
 	}
-	return threadMessageHeader(agent) + "\n" + brief, threadMessageSource(agent, crew, false)
+	source := threadMessageSource(agent, crew, false)
+	source.TurnID = s.sendingTurn(r, agent)
+	return threadMessageHeader(agent) + "\n" + brief, source
 }

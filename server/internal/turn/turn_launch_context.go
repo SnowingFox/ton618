@@ -320,6 +320,9 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			}
 		}
 	}
+	if section := c.sharedContextSection(ctx, thread, input.Source); section != "" {
+		crewExtras = append(crewExtras, section)
+	}
 	if section := c.relatedThreadsSection(ctx, thread); section != "" {
 		crewExtras = append(crewExtras, section)
 	}

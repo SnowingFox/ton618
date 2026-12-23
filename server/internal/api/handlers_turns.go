@@ -209,18 +209,20 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Message     string                    `json:"message"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
 		Done        bool                      `json:"done"` // the crew's job for its captain is finished
+		messageShares
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 	source := threadMessageSource(sender, target, in.Done)
+	source.TurnID = s.sendingTurn(r, sender)
 	if in.Done && source.Report != protocol.CrewReportDone {
 		writeError(w, http.StatusBadRequest, "not_your_captain", "only crew can report a job as done, to its own captain")
 		return
 	}
 	body := strings.TrimSpace(in.Message)
-	if body == "" && len(in.Attachments) == 0 {
+	if body == "" && len(in.Attachments) == 0 && in.empty() {
 		writeError(w, http.StatusBadRequest, "validation_error", "message or attachments is required")
 		return
 	}
@@ -230,6 +232,15 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	} else {
 		in.Attachments = resolvedAtts
 	}
+	body, shared, err := s.prepareShares(r, sender, target, in.messageShares, body)
+	if err == nil {
+		err = s.bindShares(r.Context(), target.ID, shared)
+	}
+	if err != nil {
+		writeShareError(w, err)
+		return
+	}
+	in.Attachments = append(in.Attachments, shared...)
 	if err := harness.ValidateAttachments(in.Attachments); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return

@@ -42,6 +42,7 @@ type Coordinator struct {
 	captainMemoryProvider CaptainMemoryProvider
 	workstreamPeople      WorkstreamPeopleProvider
 	relatedProvider       RelatedThreadsProvider
+	sharedContext         SharedContextProvider
 	relayResolver         GatewayRelayURLResolver
 	magpieLocator         MagpieLocator // SetMagpieLocator (TON-378)
 	onTurnStarted         func(threadID, turnID string)

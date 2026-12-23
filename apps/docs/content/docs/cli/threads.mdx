@@ -23,6 +23,7 @@ Aliases: `thread`, `th`.
 | --- | --- |
 | `ton threads list [options]` | List threads with status/project/target/bot filters |
 | `ton threads show <id> [options]` | Inspect thread summary, turns, blocks, pending gates, and tasks |
+| `ton threads chat <id\|TH-n\|me> [options]` | What was said in a thread: what people and other agents wrote, and its answers, without the work between. The best way to learn what was asked for |
 | `ton threads related [id\|TH-n]` | Threads that matter to this one ($TON618_THREAD_ID): its captain, fellow crew, threads on the same/parent/child issues and the same branch, running first, with what each is doing |
 | `ton threads peek <id\|TH-n\|me>` | What a thread is doing now, in a few lines: status, turn time, last prompt and reply, last tool steps, todos, issue, branch, PR |
 | `ton threads whoami [--thread <id>]` | Who am I: id, title, status, target, project, cwd, branch, worktree, bot |
@@ -66,6 +67,13 @@ Aliases: `thread`, `th`.
 | `--title <title>` | Thread title (create, update) |
 | `-m, --message <text>` | Message text (create, send, steer, tell) |
 | `--done` | Your whole job for your captain is finished (tell) |
+| `--attach <file>` | Attach a local file or image; repeatable (create, tell) |
+| `--drive <path>` | Attach a file of your captain's Drive; repeatable (create, tell) |
+| `--quote <ref>` | Hand over a chat message in full, with its images and files; repeatable (create, tell) |
+| `--from <who>` | Only messages of person \| thread \| system \| self (chat) |
+| `--ref <ref>` | One message in full (chat) |
+| `--before <turn>` | Older messages, before this turn number (chat) |
+| `-o, --output <dir>` | Save the images and files of --ref there (chat) |
 | `--crew` | Assign created thread to the active bot (create) |
 | `--cwd <path>` | Working directory (create) |
 | `--branch <name>` | Git branch (create) |
@@ -107,6 +115,12 @@ ton threads related
 # Cheap look at what TH-12 is doing right now before you touch the same files.
 ton threads peek TH-12
 
+# What people asked for in TH-5, in their own words.
+ton threads chat TH-5 --from person
+
+# Save one message with its images and files.
+ton threads chat TH-5 --ref <ref> -o /tmp/ask
+
 # Inspect a thread by its code (or a short ID prefix like abe88bb5).
 ton threads show TH-12
 
@@ -136,6 +150,9 @@ ton threads steer abe88bb5 "Skip UI tests for now"
 
 # From inside a thread: message your captain or a crew thread as yourself (not as the owner).
 ton threads tell TH-74 "TON-57 is ready for review"
+
+# Hand over the original message and a Drive file with your own words.
+ton threads tell TH-12 "Match this" --quote <ref> --drive owner/2026-12-23/image.png
 
 # Inside a captain turn: react with 👍 on the current user message without needing a text reply.
 ton threads react 👍

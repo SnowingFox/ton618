@@ -12,6 +12,7 @@ func (s *Server) wireBotPreambleProviders() {
 	s.coordinator.SetActiveFlowsProvider(s.listActiveFlowsForBot)
 	s.coordinator.SetCaptainMemoryProvider(s.loadCaptainMemoryForPreamble)
 	s.coordinator.SetRelatedThreadsProvider(s.RelatedThreadsForTurn)
+	s.coordinator.SetSharedContextProvider(s.sharedContextForCrew)
 	s.coordinator.SetWorkstreamPeopleProvider(s.workstreamPeople)
 }
 

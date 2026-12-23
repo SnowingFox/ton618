@@ -50,6 +50,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		CaptainAvatar      *protocol.CaptainAvatar   `json:"captainAvatar"`
 		InitialMessage     string                    `json:"initialMessage"`
 		Attachments        []protocol.TurnAttachment `json:"attachments"`
+		messageShares
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
@@ -463,6 +464,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		// pushes the default branch. A cloud thread gets its own branch.
 		branch = s.cloudThreadBranch(ctx, strings.TrimSpace(in.ProjectID), branch, title)
 	}
+	brief, shared, ok := s.briefWithShares(w, r, owningBot, protocol.Thread{WorkspaceID: wsID, Visibility: visibility, CreatedByUserID: callerUserID, EditorUserIDs: editors},
+		in.messageShares, in.InitialMessage, in.Attachments)
+	if !ok {
+		return
+	}
+	in.InitialMessage = brief
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -569,8 +576,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
 		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
-		if status == 0 {
-			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
+		if status == 0 && s.bindShares(ctx, created.ID, shared) == nil {
+			boundAtts = append(s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts), shared...)
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage)
 			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
