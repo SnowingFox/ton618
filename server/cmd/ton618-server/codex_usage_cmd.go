@@ -44,6 +44,11 @@ func (r codexUsageRow) isTotal() bool {
 	return !r.corrected && r.window == 0 && r.used.Input > (r.blocks+2)*longContextTokens
 }
 
+// possibleUse: cached input is a part of the input, and reasoning a part of the output.
+func possibleUse(c protocol.UsageCounters) bool {
+	return c.NonNegative() && c.CacheRead <= c.Input && c.Reasoning <= c.Output
+}
+
 // ownCodexUsage returns what the wrongly stored rows used themselves, by index, and the total of the Codex
 // thread after the last row. stored is the total the server keeps for that thread.
 func ownCodexUsage(rows []codexUsageRow, stored protocol.UsageCounters) (own map[int]protocol.UsageCounters, total protocol.UsageCounters, ok bool) {
@@ -57,7 +62,7 @@ func ownCodexUsage(rows []codexUsageRow, stored protocol.UsageCounters) (own map
 				prev = rows[i-1].used
 			}
 			own[i] = rows[i].used.Sub(prev)
-			if !own[i].NonNegative() {
+			if !possibleUse(own[i]) {
 				return i, false
 			}
 		}
@@ -72,11 +77,11 @@ func ownCodexUsage(rows []codexUsageRow, stored protocol.UsageCounters) (own map
 	}
 	for i >= 0 && at != (protocol.UsageCounters{}) {
 		before := at.Sub(rows[i].used)
-		if !before.NonNegative() {
+		if !possibleUse(before) {
 			return nil, total, false
 		}
 		if i > 0 && rows[i-1].isTotal() {
-			if own[i] = at.Sub(rows[i-1].used); !own[i].NonNegative() {
+			if own[i] = at.Sub(rows[i-1].used); !possibleUse(own[i]) {
 				return nil, total, false
 			}
 			if i, ok = run(i-1, before); !ok {
@@ -262,9 +267,9 @@ func (f *codexThreadFix) correct(ctx context.Context, tx pgx.Tx, corrected map[s
 		f.leftAlone = "a turn is running, try again later"
 	case !known:
 		f.leftAlone = "no total is stored for its Codex thread"
-	case f.rows[len(f.rows)-1].isTotal() && (snap.SessionID == "" || snap.SessionID != session):
-		// `codex exec` stored no total, so nothing says that its last turns belong to this one.
-		f.leftAlone = "its last turns may be of another Codex thread than the stored total"
+	case snap.SessionID != session && (session != "" || f.rows[len(f.rows)-1].isTotal()):
+		// `codex exec` stored no total, so nothing says that its turns belong to this one.
+		f.leftAlone = "the stored total may be of another Codex thread than its turns"
 	case !ok:
 		f.leftAlone = "its turns do not add up to the total of the Codex thread"
 	case window == 0 || window > longContextTokens:

@@ -118,7 +118,9 @@ func TestCodexUsageCommandCorrectsRunningTotals(t *testing.T) {
 	exec(`UPDATE harness_usage_baselines SET snapshot = '{"sessionId": "s", "models": {}}' WHERE thread_id = $1`, otherKey)
 	newSession, _ := thread("aee", false)
 	exec(`UPDATE threads SET harness_session_id = 'another' WHERE id = $1`, newSession)
-	leftAlone := []string{broken, noTotal, otherKey, newSession}
+	newSessionLater, _ := thread("aea", false)
+	exec(`UPDATE threads SET harness_session_id = 'another' WHERE id = $1`, newSessionLater)
+	leftAlone := []string{broken, noTotal, otherKey, newSession, newSessionLater}
 	rowsOf := func(id string) (s string) {
 		t.Helper()
 		if err := store.Pool().QueryRow(ctx, `SELECT string_agg(u::text, '|' ORDER BY id) FROM turn_usage u WHERE thread_id = $1`, id).Scan(&s); err != nil {
@@ -178,6 +180,24 @@ func TestCodexUsageCommandCorrectsRunningTotals(t *testing.T) {
 	_, snap, err := store.GetUsageBaseline(ctx, open)
 	if err != nil || snap.Models[harness.UsageTotalKey] != add(add(usedOpen[0], usedOpen[1]), usedOpen[2]) {
 		t.Fatalf("stored total %+v, %v", snap, err)
+	}
+}
+
+func TestOwnCodexUsageRefusesImpossibleDifferences(t *testing.T) {
+	first := protocol.UsageCounters{Input: 5_000_000, CacheRead: 4_000_000, Output: 9_000, Reasoning: 700}
+	for name, c := range map[string]struct {
+		more protocol.UsageCounters
+		ok   bool
+	}{
+		"possible":                   {protocol.UsageCounters{Input: 100_000, CacheRead: 90_000, Output: 1_000, Reasoning: 200}, true},
+		"more cached than input":     {protocol.UsageCounters{Input: 100_000, CacheRead: 150_000, Output: 1_000, Reasoning: 200}, false},
+		"more reasoning than output": {protocol.UsageCounters{Input: 100_000, CacheRead: 90_000, Output: 1_000, Reasoning: 2_000}, false},
+	} {
+		total := protocol.UsageCounters{Input: first.Input + c.more.Input, CacheRead: first.CacheRead + c.more.CacheRead, Output: first.Output + c.more.Output, Reasoning: first.Reasoning + c.more.Reasoning}
+		own, _, ok := ownCodexUsage([]codexUsageRow{{used: first, window: 258_400}, {used: total}}, first)
+		if ok != c.ok || ok && own[1] != c.more {
+			t.Errorf("%s: %v, %+v", name, ok, own)
+		}
 	}
 }
 
