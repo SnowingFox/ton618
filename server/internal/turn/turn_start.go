@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -253,7 +255,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	if threadDirty {
 		settings = &thread
 	}
-	turnRecord, err := c.store.StartThreadTurn(ctx, protocol.TurnRecord{
+	next := protocol.TurnRecord{
 		ID:          uuid.NewString(),
 		ThreadID:    thread.ID,
 		UserID:      input.UserID,
@@ -269,7 +271,12 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		FastMode:    thread.FastMode,
 		PlanMode:    thread.PlanMode,
 		Status:      protocol.TurnStatusRunning,
-	}, queued, settings)
+	}
+	turnRecord, err := c.store.StartThreadTurn(ctx, next, queued, settings)
+	ctx = context.WithoutCancel(ctx) // from here on the turn may be stored, and then it runs, whoever leaves
+	if errors.Is(err, db.ErrCommitUnknown) {
+		turnRecord, err = c.startedTurn(ctx, placeholder, next, err)
+	}
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("create turn record: %w", err)
 	}
@@ -323,6 +330,34 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	})
 
 	return turnRecord, nil
+}
+
+// startedTurnStore is the optional Store extension (satisfied by *db.DB) that knows whether a turn was stored.
+type startedTurnStore interface {
+	StartedTurn(ctx context.Context, threadID, turnID string) (protocol.TurnRecord, error)
+}
+
+// startedTurn finds out whether a turn was stored although the answer to its commit was lost. A stored turn
+// counts as running and its messages have left the queue, so without this nobody would run it (TON-414). It
+// waits until the database answers. If this server stops first, the next one ends the turn as interrupted.
+func (c *Coordinator) startedTurn(ctx context.Context, m *managedTurn, next protocol.TurnRecord, lost error) (protocol.TurnRecord, error) {
+	s, ok := c.store.(startedTurnStore)
+	if !ok {
+		return protocol.TurnRecord{}, lost
+	}
+	log.Printf("turn %s (thread %s): the connection broke while it was stored: %s", next.ID, next.ThreadID, errkind.Of(lost))
+	for {
+		tryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		stored, err := s.StartedTurn(tryCtx, next.ThreadID, next.ID)
+		cancel()
+		if err == nil && stored.Status == protocol.TurnStatusRunning {
+			return stored, nil
+		}
+		if err == nil || errors.Is(err, db.ErrNotFound) || m.shutdown.Load() { // ended by another server, or undone
+			return protocol.TurnRecord{}, lost
+		}
+		time.Sleep(heldGap / 4)
+	}
 }
 
 // dropMainCheckoutWorktree clears a worktreePath that points at the repository's main

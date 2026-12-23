@@ -57,3 +57,15 @@ func storedTurnUsage(ctx context.Context, tx pgx.Tx, u protocol.TurnUsage) (id s
 	}
 	return id, cost, err
 }
+
+// ErrCommitUnknown: the answer to a commit was lost, so what it wrote may be stored.
+var ErrCommitUnknown = errors.New("it is not known whether this was stored")
+
+// StartedTurn returns the turn of a StartThreadTurn that ended with ErrCommitUnknown, or ErrNotFound when it
+// was not stored and never will be: whoever starts a turn holds the thread's row until the commit is decided.
+func (d *DB) StartedTurn(ctx context.Context, threadID, turnID string) (protocol.TurnRecord, error) {
+	if err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error { return lockThread(ctx, tx, threadID) }); err != nil {
+		return protocol.TurnRecord{}, fmt.Errorf("wait for the start of a turn: %w", err)
+	}
+	return d.GetTurn(ctx, turnID)
+}

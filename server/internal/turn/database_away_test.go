@@ -212,6 +212,10 @@ func TestAnEventWhoseAnswerWasLostIsNotStoredTwice(t *testing.T) {
 // cutDuringCommit cuts the way to the database while it commits what do writes into table. The commit goes
 // through only when the second try waits for it.
 func (e *awayEnv) cutDuringCommit(table string, do func()) {
+	cutDuringCommit(e.holdEnv, e.way, table, do)
+}
+
+func cutDuringCommit(e *holdEnv, way *testdb.Cuttable, table string, do func()) {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -242,16 +246,16 @@ func (e *awayEnv) cutDuringCommit(table string, do func()) {
 	done := make(chan struct{})
 	go func() { defer close(done); do() }()
 	waitsFor("the first try's commit", `l.locktype = 'advisory' AND l.objid = 809391`)
-	e.way.Cut()
-	<-done
+	way.Cut()
 	// The driver asks the database to cancel what a broken connection was doing. With that the first try would be
 	// undone, so its request has to find the way still cut.
 	time.Sleep(500 * time.Millisecond)
-	e.way.Back()
+	way.Back()
 	waitsFor("the second try", `l.locktype IN ('transactionid', 'tuple')`)
 	if err := gate.Rollback(ctx); err != nil {
 		e.t.Fatal(err)
 	}
+	<-done
 }
 
 // The second try can't see an event that is still being committed: it has to wait for that commit.

@@ -200,6 +200,14 @@ func (c *Coordinator) reconcileStuckThread(ctx context.Context, threadID string)
 	default:
 		return ErrNoActiveTurn
 	}
+	// Whoever starts a turn takes the thread's slot first, and the turn has no id there until it is known to be
+	// stored (TON-414). Looked at after the thread was read, so no start slips in between.
+	c.mu.RLock()
+	starting := c.active[threadID] != nil
+	c.mu.RUnlock()
+	if starting {
+		return ErrNoActiveTurn // not stuck
+	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	turnID := strings.TrimSpace(thread.LastTurnID)
