@@ -18,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/telemetry"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -145,7 +146,8 @@ func TestWorktreesOfAProjectThreadComeFromTheProject(t *testing.T) {
 	hub := node.NewNodeHub(db.DefaultWorkspaceID, nil)
 	hub.RegisterEmbedded(node.NewEmbeddedLocalNode(db.DefaultLocalNodeID, db.DefaultWorkspaceID, "", filepath.Join(base, "wt")))
 	coord := turn.NewCoordinator(store, hub, harness.NewRegistry(nil), nil, nil)
-	router := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: hub, Coordinator: coord}).Router()
+	_, platform, _ := stubGitHub(t, store, telemetry.NoopSink{}, false) // the last project is on GitHub
+	router := NewServer(Dependencies{Config: config.Load(), DB: store, NodeHub: hub, Coordinator: coord, GitHub: platform}).Router()
 	do := func(method, url string, body any, out any) int {
 		t.Helper()
 		raw, _ := json.Marshal(body)
