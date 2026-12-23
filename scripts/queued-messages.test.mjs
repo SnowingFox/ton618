@@ -26,19 +26,22 @@ const envelope = (text) => `[message from TH-11 "Tidy the sidebar"]\n${text}`;
 const waiting = (id, message, patch = {}) => ({ id, threadId: "th-a", message, senderUserId: "u-me", createdAt: ago(20), ...patch });
 const report = (id, text, patch = {}) => waiting(id, envelope(text), { source: fromCrew, ...patch });
 
-async function open({ width = 1280, height = 800, queue = [], captain = false, touch = false, live = true, settle = 300, onWithdraw, onSend } = {}) {
+async function open({ firstMessage = "Work on the release", width = 1280, height = 800, queue = [], captain = false, touch = false, live = true, settle = 300, onWithdraw, onSend } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch });
   const thread = { ...base, id: "th-a", code: "TH-1", title: captain ? "Atlas" : "Running job", harness: "codex", status: live ? "running" : "idle", isCaptain: captain };
-  const turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Work on the release", senderUserId: "u-me", harness: "codex", modelKey: "m", routeId: "r", status: live ? "running" : "cancelled", startedAt: ago(100), ...(live ? {} : { completedAt: ago(90) }) };
+  const turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: firstMessage, senderUserId: "u-me", harness: "codex", modelKey: "m", routeId: "r", status: live ? "running" : "cancelled", startedAt: ago(100), ...(live ? {} : { completedAt: ago(90) }) };
   const answer = { id: "tx", turnId: "turn-1", seq: 2, kind: "text", content: "I start with the notes.", createdAt: ago(95), updatedAt: ago(95) };
   const calls = [];
   const errors = [];
   let events;
+  let socket;
+  let held;
   await context.addInitScript(() => { window.liveWorkspace = true; });
   await context.routeWebSocket(/.*/, (ws) => {
     if (new URL(ws.url()).pathname === "/ws/events") events = ws;
+    if (new URL(ws.url()).pathname === "/ws/threads/th-a") socket = ws;
   });
-  await context.route("**/*", (route) => {
+  await context.route("**/*", async (route) => {
     const p = new URL(route.request().url()).pathname;
     const method = route.request().method();
     if (p === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
@@ -52,6 +55,7 @@ async function open({ width = 1280, height = 800, queue = [], captain = false, t
     }
     if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role: "owner", name: "Me" } });
     if (p === "/api/threads") return route.fulfill({ json: [thread, crew] });
+    if (p === "/api/threads/th-a" && held) await held.promise;
     if (p === "/api/threads/th-a") return route.fulfill({ json: { thread, turns: [turn], blocks: [answer], latestSeq: 4, liveActive: live, activeTurnId: live ? "turn-1" : undefined, totalTurns: 1, queuedMessages: queue } });
     if (p === "/api/fleet/summary") return route.fulfill({ json: { threads: [], captains: [], totalThreads: 0, workingCount: 0 } });
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found", message: "not found" } });
@@ -67,7 +71,16 @@ async function open({ width = 1280, height = 800, queue = [], captain = false, t
   return {
     page, chat, calls, errors, close: () => context.close(),
     rows: chat.locator('[data-transcript-turn^="optimistic-queued"]'),
-    setQueue: (next) => events.send(JSON.stringify({ workspaceId: "ws", type: "thread.queue", threadId: "th-a", queue: next })),
+    /** From here on the thread is read, but its answer waits until `answer()`. */
+    holdAnswers: () => {
+      held = Promise.withResolvers();
+      events.send(JSON.stringify({ workspaceId: "ws", type: "thread.updated", threadId: "th-a", thread }));
+      return () => { held.resolve(); held = undefined; };
+    },
+    /** An event as the thread's own socket brings it. */
+    send: (seq, event) => socket.send(JSON.stringify({ type: "event", seq, ts: new Date().toISOString(), event })),
+    // The server's next answer lists the same.
+    setQueue: (next) => void (queue = next) || events.send(JSON.stringify({ workspaceId: "ws", type: "thread.queue", threadId: "th-a", queue: next })),
     /** The running turn ends and the next one starts with `message`. */
     start: (message, source) => page.evaluate(([text, src]) => {
       window.tabs.event("th-a", { type: "turn_completed", turnId: "turn-1" });
@@ -284,6 +297,20 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
     }, 20_000);
   }
 
+  test("of two equal commands the one that still waits has its image, and only it", async () => {
+    const second = waiting("later", "/review", { createdAt: ago(110), attachments: [shot] });
+    const app = await open({ firstMessage: "/review", queue: [second] });
+    try {
+      await app.rows.getByRole("button", { name: "Withdraw this message" }).waitFor();
+      await app.page.waitForTimeout(300);
+      expect(await app.rows.locator('img[src*="/attachments/shot"]').count()).toBe(1);
+      expect(await app.chat.locator('[data-transcript-turn="turn-1"] img').count()).toBe(0);
+      expect(app.errors).toEqual([]);
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
   test("an image that goes with the message before it shows in that turn, once", async () => {
     const app = await open({ queue: [heads["a plain message"], waiting("q2", "", { attachments: [shot] })] });
     try {
@@ -309,6 +336,43 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
       await app.rows.getByRole("button", { name: "Copy message" }).click();
       expect(await app.page.evaluate(() => window.copied433)).toBe(body);
       expect(await app.rows.textContent()).toContain("[message from TH-11");
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
+  test("an answer that was read before the turn started doesn't take its row away", async () => {
+    const own = waiting("q1", "Resume after the update", { held: true });
+    const app = await open({ live: false, queue: [own] });
+    try {
+      const answer = app.holdAnswers();
+      await app.page.waitForTimeout(900);
+      app.send(5, { type: "turn_started", turnId: "turn-2", userMessage: own.message, startedAt: new Date().toISOString() });
+      await app.chat.locator('[data-transcript-turn="turn-2"]').waitFor();
+      app.setQueue([]);
+      answer();
+      await app.page.waitForTimeout(1500);
+      expect(await app.chat.locator('[data-transcript-turn="turn-2"]').count()).toBe(1);
+      expect(await app.chat.getByText(own.message).count()).toBe(1);
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
+  test("a refused Withdraw keeps a message that came meanwhile", async () => {
+    const [own, later] = [waiting("q1", "Also run the tests"), waiting("q2", "And the docs", { createdAt: ago(1) })];
+    const gate = Promise.withResolvers();
+    const app = await open({ queue: [own], onWithdraw: async (route) => { await gate.promise; return route.fulfill({ status: 500, json: { code: "withdraw_failed", message: "try again" } }); } });
+    try {
+      await app.rows.hover();
+      await app.rows.getByRole("button", { name: "Withdraw this message" }).click();
+      app.setQueue([own, later]);
+      await app.rows.getByText(later.message).waitFor();
+      gate.resolve();
+      await app.page.getByText("Couldn't withdraw").first().waitFor();
+      await app.page.waitForTimeout(1500);
+      expect((await app.rows.allInnerTexts()).join(" ")).toMatch(/Also run the tests[^]*And the docs/);
+      expect(await app.rows.count()).toBe(2);
     } finally {
       await app.close();
     }

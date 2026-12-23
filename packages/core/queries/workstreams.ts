@@ -116,23 +116,29 @@ export function useLeaveWorkstream() {
 export function useWithdrawQueuedMessage() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, { threadId: string; queuedId: string }, { prev?: QueuedMessage[] }>({
+  return useMutation<void, Error, { threadId: string; queuedId: string }, { withdrawn?: QueuedMessage }>({
     mutationFn: ({ threadId, queuedId }) => api.withdrawQueuedMessage(threadId, queuedId),
     onMutate: ({ threadId, queuedId }) => {
       const key = queryKeys.threads.detail(threadId);
-      const prev = queryClient.getQueryData<ThreadDetail>(key)?.queuedMessages;
+      const withdrawn = queryClient.getQueryData<ThreadDetail>(key)?.queuedMessages?.find((q) => q.id === queuedId);
       queryClient.setQueryData<ThreadDetail>(key, (d) =>
         d ? { ...d, queuedMessages: (d.queuedMessages ?? []).filter((q) => q.id !== queuedId) } : d,
       );
-      return { prev };
+      return { withdrawn };
     },
     onError: (err, { threadId }, ctx) => {
       // 404: it was sent or withdrawn meanwhile, so it doesn't come back.
-      if (ctx?.prev && (err as { status?: number }).status !== 404) {
-        queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(threadId), (d) =>
-          d ? { ...d, queuedMessages: ctx.prev } : d,
-        );
-      }
+      const back = ctx?.withdrawn;
+      if (!back || (err as { status?: number }).status === 404) return;
+      const key = queryKeys.threads.detail(threadId);
+      const detail = queryClient.getQueryData<ThreadDetail>(key);
+      const list = detail?.queuedMessages ?? [];
+      if (!detail || list.some((q) => q.id === back.id)) return;
+      // Only this one goes back: others may have come or gone since. The server confirms it.
+      const later = list.findIndex((q) => q.createdAt > back.createdAt);
+      const at = later < 0 ? list.length : later;
+      queryClient.setQueryData<ThreadDetail>(key, { ...detail, queuedMessages: [...list.slice(0, at), back, ...list.slice(at)] });
+      void queryClient.invalidateQueries({ queryKey: key, exact: true });
     },
   });
 }
