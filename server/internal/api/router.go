@@ -17,6 +17,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/gateway"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -61,7 +62,7 @@ func (s *Server) Router() http.Handler {
 
 	// Gateway Relay endpoints (`/gateway/v1/*`)
 	if s.gateway != nil {
-		r.Mount("/gateway", s.gateway)
+		r.Mount("/gateway", gateway.PublicStatus(s.gateway))
 	} else {
 		r.HandleFunc("/gateway/*", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
