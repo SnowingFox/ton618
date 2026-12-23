@@ -14,16 +14,28 @@ import (
 )
 
 // What the server's operator reads about sandboxes (/api/admin/cloud, TON-446). They run the service, so they get its ids,
-// sizes, states, costs and what went wrong there. Which thread it is they read only when they can open that thread.
+// sizes, states, costs and what went wrong there. Which thread it is they read only when they can open that thread, and
+// which project only as one of its workspace.
 
-// operatorSees says for each of the rows whether the caller sees all of it.
+// operatorSees says for each of the rows whether the caller sees all of it: as a person who can open its thread or, for a
+// build and a disk without a thread, who belongs to its workspace.
 func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func(db.CloudSandboxRow) bool, error) {
+	p := auth.FromContext(r.Context())
 	var named map[string]billing.ReportThread
+	member := map[string]bool{}
 	if threads := s.threadsForReader(r); threads != nil {
 		ids := make([]string, 0, len(rows))
 		for _, row := range rows {
 			if row.ThreadID != "" {
 				ids = append(ids, row.ThreadID)
+				continue
+			}
+			if _, asked := member[row.WorkspaceID]; !asked && row.WorkspaceID != "" {
+				yes, err := s.db.IsWorkspaceMember(r.Context(), row.WorkspaceID, s.principalUserID(p))
+				if err != nil {
+					return nil, err
+				}
+				member[row.WorkspaceID] = yes
 			}
 		}
 		var err error
@@ -31,11 +43,23 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 			return nil, err
 		}
 	}
-	p := auth.FromContext(r.Context())
 	return func(row db.CloudSandboxRow) bool {
-		_, opens := named[row.ThreadID]
-		return s.maySeeOnly(p, row.ProjectOnlyUserID) && (row.ThreadID == "" || opens)
+		_, sees := named[row.ThreadID]
+		if row.ThreadID == "" {
+			sees = member[row.WorkspaceID]
+		}
+		return sees && s.maySeeOnly(p, row.ProjectOnlyUserID)
 	}, nil
+}
+
+// withoutSnapshot takes the names of snapshots out of a text: they are made from the repository and the branch.
+func withoutSnapshot(text string, refs ...string) string {
+	for _, ref := range refs {
+		if ref != "" {
+			text = strings.ReplaceAll(text, ref, "the snapshot")
+		}
+	}
+	return text
 }
 
 // operatorView is a sandbox as an operator sees it. all is operatorSees.
@@ -51,9 +75,12 @@ func (s *Server) operatorView(p auth.Principal, row db.CloudSandboxRow, all bool
 	out.ProjectName = ""
 	out.Provider, out.ProviderRef, out.ServiceID, out.ServiceProblem, out.Region = v.Provider, v.ProviderRef, v.ServiceID, v.ServiceProblem, v.Region
 	out.RequestID, out.Template, out.StartedFrom, out.Attempts = v.RequestID, v.Template, v.StartedFrom, v.Attempts
+	if v.StartedFrom == "snapshot" {
+		out.Template = "" // the provider calls it by the snapshot's name
+	}
 	out.PauseMode, out.PauseError, out.AgentConnected = v.PauseMode, v.PauseError, v.AgentConnected
 	if v.State == protocol.CloudSandboxFailed {
-		out.Error = v.Error // why it never started. Later errors are about the work, and can name files
+		out.Error = withoutSnapshot(v.Error, row.SnapshotRef) // why it never started. Later errors are about the work, and can name files
 	}
 	return out
 }
@@ -67,12 +94,21 @@ var aboutTheService = map[string]bool{
 	protocol.CloudEventUnavailable: true, protocol.CloudEventAvailable: true,
 }
 
-// operatorEvent is an event of a sandbox whose thread the operator can't open.
-func operatorEvent(e db.CloudEventRow) protocol.CloudSandboxEvent {
+// operatorEvent is an event of row for an operator who doesn't see all of it.
+func operatorEvent(row db.CloudSandboxRow, e db.CloudEventRow) protocol.CloudSandboxEvent {
 	out := sandbox.EventView(e)
-	out.TurnID = ""
-	if !aboutTheService[e.Type] {
-		out.Data = nil
+	out.TurnID, out.Data = "", nil
+	if aboutTheService[e.Type] {
+		ref, _ := e.Data["snapshot_ref"].(string) // the row has none any more when that snapshot was missing
+		out.Data = map[string]any{}
+		for k, v := range e.Data {
+			if text, ok := v.(string); ok {
+				v = withoutSnapshot(text, row.SnapshotRef, ref)
+			}
+			if k != "snapshot_ref" {
+				out.Data[k] = v
+			}
+		}
 	}
 	return out
 }
@@ -132,14 +168,16 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
-	out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
-	view := sandbox.EventView
-	if !all(row) {
-		view = operatorEvent
+	if all(row) {
+		out.Sandbox.SetupSteps = s.cloud.PrebuildSteps(r.Context(), row)
 	}
 	if events, err := s.db.ListCloudSandboxEvents(r.Context(), row.ID, 0, 200); err == nil {
 		for _, e := range events {
-			out.Events = append(out.Events, view(e))
+			if all(row) {
+				out.Events = append(out.Events, sandbox.EventView(e))
+			} else {
+				out.Events = append(out.Events, operatorEvent(row, e))
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

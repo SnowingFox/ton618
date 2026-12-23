@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 // namesThread reports whether an answer about a sandbox tells which thread it belongs to, or what its work is called.
@@ -205,5 +206,101 @@ func TestOperatorReadsNoThreadNames(t *testing.T) {
 	rec := f.do(f.outsideTok, "", http.MethodPost, "/api/admin/cloud/sandboxes/"+privateBox+"/end", map[string]any{"use": 1, "failure": 1})
 	if rec.Code != http.StatusOK || namesThread(rec.Body.String(), private) {
 		t.Errorf("an operator ends a disk without a thread: %d, names the thread %v", rec.Code, namesThread(rec.Body.String(), private))
+	}
+}
+
+// A project's snapshot build has a project and no thread. An operator from outside its workspace reads the project's id, and
+// neither its name nor its repository's; a member of the workspace reads everything.
+func TestOperatorReadsNoProjectNames(t *testing.T) {
+	f := newSharingFixture(t)
+	svc := cloudOn(t, f)
+	repo := "example.com/acme/sample-repo"
+	p, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Atlas library", Slug: "atlas-" + randomHex(4), RepoURL: "https://" + repo + ".git", CreatedByUserID: f.creator.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.Ensure(f.ctx, sandbox.StartRequest{WorkspaceID: f.teamWS.ID, ProjectID: p.ID, Kind: protocol.CloudSandboxKindPrebuild, NoSnapshot: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Row.ThreadID != "" || st.Row.ProjectID != p.ID {
+		t.Fatal("expected a project build without a thread")
+	}
+	snap, err := f.store.EnsureCloudSnapshot(f.ctx, "snp_"+randomHex(5), f.teamWS.ID, repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.store.SetCloudSnapshotBuildSteps(f.ctx, snap.ID, []protocol.CheckoutStep{{ID: protocol.SnapshotStepClone, Label: "Clone sample-repo", Status: protocol.CheckoutStepCompleted}}, st.Row.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.AppendCloudSandboxEvent(f.ctx, db.CloudEventRow{SandboxID: st.Row.ID, Type: protocol.CloudEventSetupStarted, Data: map[string]any{"repo": repo, "branch": "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	// A thread's sandbox that started from the project's snapshot: the snapshot's name has the repository in it.
+	name := sandbox.SnapshotName(f.teamWS.ID, repo, "main")
+	th := f.thread("private", false)
+	box, err := svc.Ensure(f.ctx, sandbox.StartRequest{WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, ThreadID: th.ID, NoSnapshot: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE cloud_sandboxes SET started_from = 'snapshot', snapshot_ref = $2, template = $2 WHERE id = $1`, box.Row.ID, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.AppendCloudSandboxEvent(f.ctx, db.CloudEventRow{SandboxID: box.Row.ID, Type: protocol.CloudEventCreateAttemptFailed,
+		Data: map[string]any{"snapshot_ref": name, "error": "no template " + name, "attempt": 1}}); err != nil {
+		t.Fatal(err)
+	}
+	gone := sandbox.SnapshotName(f.teamWS.ID, repo, "gone") // it was missing, so the row doesn't have it any more
+	if err := f.store.AppendCloudSandboxEvent(f.ctx, db.CloudEventRow{SandboxID: box.Row.ID, Type: protocol.CloudEventCreateAttemptFailed,
+		Data: map[string]any{"snapshot_ref": gone, "error": "snapshot missing: " + gone}}); err != nil {
+		t.Fatal(err)
+	}
+	const slug = "sample-repo"
+	for tok, names := range map[string]bool{f.outsideTok: false, f.creatorTok: true} {
+		f.srv.cfg.OfficialGateway.OwnerUserID = map[string]string{f.outsideTok: f.outsider.ID, f.creatorTok: f.creator.ID}[tok]
+		for _, path := range []string{"?workspaceId=" + f.teamWS.ID, "/" + st.Row.ID, "/" + box.Row.ID} {
+			raw := f.do(tok, "", http.MethodGet, "/api/admin/cloud/sandboxes"+path, nil).Body.String()
+			if strings.Contains(raw, slug) != names || (path != "/"+box.Row.ID && strings.Contains(raw, p.Name) != names) {
+				t.Errorf("operator of the workspace %v, %s: names the repository %v, the project %v", names, path, strings.Contains(raw, slug), strings.Contains(raw, p.Name))
+			}
+			if path == "/"+box.Row.ID && !strings.Contains(raw, `"attempt"`) {
+				t.Errorf("operator of the workspace %v: why the start failed is missing", names)
+			}
+		}
+	}
+
+	f.srv.cfg.OfficialGateway.OwnerUserID = f.outsider.ID
+	for _, suffix := range []string{"?workspaceId=" + f.teamWS.ID, "/" + st.Row.ID} {
+		r := f.do(f.outsideTok, "", http.MethodGet, "/api/admin/cloud/sandboxes"+suffix, nil)
+		raw := r.Body.String()
+		if r.Code != http.StatusOK || !strings.Contains(raw, st.Row.ID) || !strings.Contains(raw, p.ID) {
+			t.Fatalf("missing project and sandbox identifiers, status %d", r.Code)
+		}
+		var v protocol.CloudSandbox
+		if strings.HasPrefix(suffix, "/") {
+			var info protocol.CloudSandboxDetail
+			if err := json.Unmarshal(r.Body.Bytes(), &info); err != nil {
+				t.Fatal(err)
+			}
+			v = info.Sandbox
+			for _, event := range info.Events {
+				if event.Type == protocol.CloudEventSetupStarted && len(event.Data) > 0 {
+					t.Error("project setup event still includes its data")
+				}
+			}
+			if len(v.SetupSteps) != 0 {
+				t.Error("operator sees project setup steps")
+			}
+		} else {
+			var page protocol.CloudSandboxPage
+			if err := json.Unmarshal(r.Body.Bytes(), &page); err != nil || len(page.Sandboxes) != 2 {
+				t.Fatal("expected the build and the thread's sandbox")
+			}
+			v = page.Sandboxes[1]
+		}
+		if v.ProjectName != "" {
+			t.Error("expected only the project id, got the project name as well")
+		}
 	}
 }
