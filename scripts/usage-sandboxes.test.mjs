@@ -134,11 +134,14 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 30_000);
 
   test("the details say which folder the disk number counts, where the provider counts only that one", async () => {
-    for (const [provider, text] of [["agent37", "2.0 MB used in /workspace"], ["e2b", "2.0 MB used"]]) {
+    for (const [provider, mb, width, text] of [["agent37", 2, 1440, "2.0 MB in /workspace"], ["agent37", 1023, 320, "1023 MB in /workspace"], ["e2b", 2, 320, "2.0 MB used"]]) {
       const live = sandbox("sbx_1", { provider, state: "running", display: "running", endedAt: undefined, endReason: undefined });
-      const metric = { at: at(0), cpuCount: 2, cpuUsedPct: 1, memUsed: 9e7, memTotal: 4 * 1024 ** 3, diskUsed: 2 * 1024 ** 2, diskTotal: 8 * 1024 ** 3 };
-      const t = await open("/settings/usage?sandbox=sbx_1#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_1": { sandbox: live, events: [], canManage: false, provider: { ...CONFIG.provider, metrics: true } }, "/api/cloud/sandboxes/sbx_1/metrics": [metric] } });
-      await t.page.locator('[data-slot="cloud-resources"]').getByText(text, { exact: true }).waitFor();
+      const metric = { at: at(0), cpuCount: 2, cpuUsedPct: 1, memUsed: 9e7, memTotal: 4 * 1024 ** 3, diskUsed: mb * 1024 ** 2, diskTotal: 20 * 1024 ** 3 };
+      const t = await open("/settings/usage?sandbox=sbx_1#sandboxes", { width, answers: { "/api/cloud/sandboxes/sbx_1": { sandbox: live, events: [], canManage: false, provider: { ...CONFIG.provider, metrics: true } }, "/api/cloud/sandboxes/sbx_1/metrics": [metric] } });
+      const used = t.page.locator('[data-slot="cloud-resources"]').getByText(text, { exact: true });
+      await used.waitFor();
+      await t.page.waitForTimeout(400); // the drawer slides in
+      expect(await used.evaluate((el) => el.getBoundingClientRect().right - el.closest(".overflow-hidden").getBoundingClientRect().right)).toBeLessThanOrEqual(0);
       await t.close();
     }
   }, 30_000);

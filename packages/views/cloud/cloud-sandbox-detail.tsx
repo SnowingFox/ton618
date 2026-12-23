@@ -529,7 +529,7 @@ function CloudResources({
       </div>
       <div className="flex flex-col divide-y-[0.5px] divide-border-1">
         <ResourceRow label="Disk" value={diskMb ? formatMiB(diskMb) : "—"}>
-          {latest && latest.diskUsed > 0 && <span className="tabular-nums">{[formatBytes(latest.diskUsed), "used", folder && `in ${folder}`].filter(Boolean).join(" ")}</span>}
+          {latest && latest.diskUsed > 0 && <span className="tabular-nums">{formatBytes(latest.diskUsed)} {folder ? `in ${folder}` : "used"}</span>}
         </ResourceRow>
         <ResourceRow
           label={sb.template ? "Template" : "Region"}
