@@ -586,9 +586,12 @@ hard_restart_server() {
   log "ton618-server: restart ($2)"
   # A rejected restart fails the release (its EXIT trap puts the previous pair back); the new
   # config is recorded only once the server took it.
-  systemctl restart ton618-server || { log "ERROR: ton618-server restart failed"; end_hold; return 1; }
+  systemctl restart ton618-server || { log "ERROR: ton618-server restart failed"; end_hold || true; return 1; }
   state_put ton618-server "$1"
-  if [ -n "$HELD" ]; then after_restart; fi
+  if [ -n "$HELD" ]; then
+    # The new version serves already, so its files stay; the deploy still fails, because nobody can start a turn.
+    after_restart || HOLD_STUCK=1
+  fi
 }
 
 # upgrade_gateway <binary-changed>: same for ton618-gateway (SIGUSR2 = new binary on the same
@@ -702,6 +705,10 @@ release() {
     [ "$(readlink -f "$old")" = "$(readlink -f "$ROOT/share/ton618/cli.js")" ] || rm -f "$old"
   done
   rm -rf "$src"
+  if [ -n "$HOLD_STUCK" ]; then
+    log "ERROR: $rev is live, but new turns are still held. End the hold by hand (see above)"
+    exit 1
+  fi
 }
 
 case "${1:-}" in
