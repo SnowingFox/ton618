@@ -34,7 +34,7 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 	}
 	person := s.OwnerUserID
 	if s.Kind != string(protocol.CloudSandboxKindThread) {
-		person = "" // a snapshot build is nobody's
+		person = "" // a snapshot build or a connection test is nobody's
 	}
 	if person != "" {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:cloud_admit_person'), hashtext($1))`, person); err != nil {

@@ -85,7 +85,7 @@ func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string
 // action is, the sandbox is paused and kept.
 func TestWorkIsPushedBeforeTheIdlePause(t *testing.T) {
 	for name, sv := range map[string]*saver{
-		"pushed":  {branch: "ton/x", commit: "1234567abc"},
+		"pushed":  {branch: "ton/x", commit: "1234567abc", complete: true},
 		"refused": {branch: "main", err: sandbox.ErrProtectedBranch},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -126,10 +126,11 @@ func TestSavedWorkEventNamesWhatStayedBehind(t *testing.T) {
 		err   string
 		names int
 	}{
-		"pushed the rest":     {&saver{branch: "ton/x", commit: "1234567abc", left: []string{".env"}}, protocol.CloudEventWIPPushed, "", 1},
-		"only secret files":   {&saver{branch: "ton/x", left: []string{".env", "a\nb.pem"}}, protocol.CloudEventWIPFailed, `not saved: .env, "a\nb.pem"`, 2},
-		"a folder of keys":    {&saver{branch: "ton/x", left: many}, protocol.CloudEventWIPFailed, "not saved: keys/00.pem, keys/01.pem, keys/02.pem and 57 more", 50},
-		"secrets in a commit": {&saver{branch: "ton/x", left: []string{".env"}, err: sandbox.SecretsInCommits([]string{".env"})}, protocol.CloudEventWIPFailed, "not pushed: commits on this branch contain .env", 1},
+		"pushed the rest":      {&saver{branch: "ton/x", commit: "1234567abc", left: []string{".env"}}, protocol.CloudEventWIPPushed, "", 1},
+		"nothing else changed": {&saver{branch: "ton/x", left: []string{".env"}, complete: true}, protocol.CloudEventWIPPushed, "", 1},
+		"only secret files":    {&saver{branch: "ton/x", left: []string{".env", "a\nb.pem"}}, protocol.CloudEventWIPFailed, `not saved: .env, "a\nb.pem"`, 2},
+		"a folder of keys":     {&saver{branch: "ton/x", left: many}, protocol.CloudEventWIPFailed, "not saved: keys/00.pem, keys/01.pem, keys/02.pem and 57 more", 50},
+		"secrets in a commit":  {&saver{branch: "ton/x", left: []string{".env"}, err: sandbox.SecretsInCommits([]string{".env"})}, protocol.CloudEventWIPFailed, "not pushed: commits on this branch contain .env", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "a")

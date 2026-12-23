@@ -30,13 +30,28 @@ func (s *Service) canSave(r db.CloudSandboxRow) bool {
 // saveOutcome says whether a failure is the last word. Only a reason that lies in the work itself is: the same
 // save gives the same answer again. A service that is down, a lost connection or a full disk is not.
 func saveOutcome(why error) db.CloudSaveOutcome {
-	switch {
-	case why == nil:
-		return db.CloudSaveSaved
-	case errors.Is(why, ErrInTheWork), errors.Is(why, ErrProtectedBranch), errors.Is(why, ErrNothingToPushTo):
-		return db.CloudSaveRefused
+	for _, final := range []error{ErrInTheWork, ErrProtectedBranch, ErrNothingToPushTo} {
+		if errors.Is(why, final) {
+			return db.CloudSaveRefused
+		}
 	}
 	return db.CloudSaveNoResult
+}
+
+// judgeSave is the one place that says what a save has shown. Saved needs a proof (TON-362): that nothing failed is
+// none. why is the reason a person hears when the work may be only in the sandbox.
+func judgeSave(saved SavedWork, err error) (res db.CloudSaveResult, why error) {
+	switch {
+	case err != nil:
+		return db.CloudSaveResult{Outcome: saveOutcome(err), Why: notSavedText(err)}, err
+	case !saved.Complete:
+		why = unproven{errors.New(firstNonEmpty(saved.Doubt, "nothing shows that this was everything"))}
+		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(why)}, why
+	case len(saved.NotSaved) > 0:
+		why = errors.New(FileNames(saved.NotSaved))
+		return db.CloudSaveResult{Outcome: db.CloudSaveRefused, LeftOut: true, Why: notSavedText(why)}, why
+	}
+	return db.CloudSaveResult{Outcome: db.CloudSaveSaved, Complete: true}, nil
 }
 
 // saveOnce reserves and makes one save of the work of r's last use. began is false when none may begin now.
@@ -49,13 +64,11 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 		return out, err, false
 	}
 	s.emit(out)
-	saved, why := s.workSaver().SaveWork(ctx, &Started{Row: out, Conn: s.conn(out), NodeID: NodeIDFor(out.ID)}, out.ThreadID)
+	saved, serr := s.workSaver().SaveWork(ctx, &Started{Row: out, Conn: s.conn(out), NodeID: NodeIDFor(out.ID)}, out.ThreadID)
 	ctx = context.WithoutCancel(ctx) // the outcome counts also when the time is over
-	s.recordSavedWork(ctx, out, saved, why)
-	res := db.CloudSaveResult{Use: r.UseCount, Outcome: saveOutcome(why), Complete: why == nil && saved.Complete}
-	if why != nil {
-		res.Why = notSavedText(why)
-	}
+	s.recordSavedWork(ctx, out, saved, serr)
+	res, why := judgeSave(saved, serr)
+	res.Use = r.UseCount
 	if last && res.Outcome == db.CloudSaveNoResult {
 		res.Wait = s.lastSaveGap()
 	}
@@ -71,6 +84,9 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 // act on, and why the work is not saved. db.ErrCloudStateConflict: the sandbox changed since version.
 func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version int64) (db.CloudSandboxRow, error) {
 	if !s.canSave(r) {
+		if r.UseCount > 0 && !r.Spare {
+			return r, unproven{errors.New("this server can't save it")}
+		}
 		return r, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, saveBudget)
@@ -99,7 +115,7 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 		if version != anyVersion {
 			version = r.StateVersion
 		}
-		if why == nil || saveOutcome(why) != db.CloudSaveNoResult {
+		if why == nil || r.SaveOutcome != db.CloudSaveNoResult {
 			return r, why
 		}
 		select {
@@ -141,7 +157,7 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 		return r
 	}
 	if r.State == protocol.CloudSandboxPaused {
-		st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID, lastSave: true}, r)
+		st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID}, r)
 		if err != nil {
 			return later(err)
 		}
@@ -172,14 +188,15 @@ func (s *Service) tryLockThread(ctx context.Context, threadID string) (func(), e
 	return s.lockThread(cctx, threadID)
 }
 
-// PersonWarned records that a sandbox's person has seen that work in it is not saved. Its date can move for that.
-func (s *Service) PersonWarned(ctx context.Context, id string) error {
-	if err := s.db.CloudPersonWarned(ctx, id); err != nil {
-		return err
+// PersonWarned records that a sandbox's person was warned about the unsaved work they saw. It is false when that no
+// longer holds.
+func (s *Service) PersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error) {
+	ok, err := s.db.CloudPersonWarned(ctx, seen)
+	if err != nil || !ok {
+		return false, err
 	}
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err == nil {
+	if r, err := s.db.GetCloudSandbox(ctx, seen.ID); err == nil {
 		s.emit(r)
 	}
-	return err
+	return true, nil
 }

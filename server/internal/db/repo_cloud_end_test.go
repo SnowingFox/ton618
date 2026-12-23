@@ -34,10 +34,10 @@ func TestCloudSandboxEndNeedsAPermit(t *testing.T) {
 		return r
 	}
 	end := func(r db.CloudSandboxRow, permit db.CloudEndPermit) (db.CloudSandboxRow, error) {
-		return store.PermitCloudSandboxEnd(ctx, r.ID, r.StateVersion, permit, db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, db.CloudSandboxPatch{}, nil)
+		return store.PermitCloudSandboxEnd(ctx, r.ID, r.StateVersion, permit, r.Disk(), db.CloudSandboxPatch{}, nil)
 	}
 
-	if got, err := end(running(), db.CloudPermitUnused); err != nil || got.State != protocol.CloudSandboxKilling || got.EndPermit != db.CloudPermitUnused || got.EndPermitRef != got.ProviderRef {
+	if got, err := end(running(), db.CloudPermitUnused); err != nil || got.State != protocol.CloudSandboxKilling || got.EndPermit != db.CloudPermitUnused {
 		t.Fatalf("an unused one = %+v, %v", got, err)
 	}
 
@@ -114,15 +114,16 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 		set  string
 		want bool
 	}{
-		"saved":                          {"save_outcome = 'saved'", true},
-		"saved, before the date":         {"save_outcome = 'saved', last_used_at = NOW()", false},
-		"saved, then used again":         {"save_outcome = 'saved', save_use = use_count - 1", false},
-		"no try had a result":            {"save_outcome = '', save_tries = 3, save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
-		"refused, never warned":          {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days'", false},
-		"refused, warned two days ago":   {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '2 days'", false},
-		"refused, warned four days ago":  {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", true},
-		"refused, but the date is ahead": {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '4 days', warned_at = NOW() - INTERVAL '4 days'", false},
-		"a turn still runs":              {"save_outcome = 'saved', busy_holder = 'trn'", false},
+		"saved":                         {"save_outcome = 'saved'", true},
+		"saved, before the date":        {"save_outcome = 'saved', last_used_at = NOW()", false},
+		"saved, then used again":        {"save_outcome = 'saved', save_use = use_count - 1", false},
+		"no try had a result":           {"save_outcome = '', save_tries = 3, save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
+		"refused, never warned":         {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days'", false},
+		"refused, warned two days ago":  {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '2 days'", false},
+		"refused, warned four days ago": {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", true},
+		"nobody can tell, warned":       {"save_outcome = 'unproven', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
+		"refused, but used since":       {"save_outcome = 'refused', last_used_at = NOW() - INTERVAL '4 days', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false},
+		"a turn still runs":             {"save_outcome = 'saved', busy_holder = 'trn'", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := "sbx_date_" + strings.NewReplacer(" ", "_", ",", "").Replace(name)
@@ -133,12 +134,17 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 			t.Cleanup(func() {
 				_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
 			})
-			set := tc.set
+			set, warned, _ := strings.Cut(tc.set, ", warned_at")
 			if !strings.Contains(set, "last_used_at") {
 				set += ", last_used_at = NOW() - INTERVAL '20 days'"
 			}
 			if _, err := store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET `+set+` WHERE id = $1`, id); err != nil {
 				t.Fatal(err)
+			}
+			if warned != "" { // a warning comes after the failure
+				if _, err := store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET warned_at`+warned+` WHERE id = $1`, id); err != nil {
+					t.Fatal(err)
+				}
 			}
 			got, err := store.PermitCloudSandboxEnd(ctx, id, -1, db.CloudPermitDate, db.CloudDiskUse{}, db.CloudSandboxPatch{}, nil)
 			if (err == nil) != tc.want || (err != nil && !errors.Is(err, db.ErrCloudNoPermit)) {
@@ -159,17 +165,17 @@ func TestCloudPersonPermitIsForOneDiskAndUse(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
 	})
-	for _, seen := range []db.CloudDiskUse{{}, {Ref: "p-old", Use: 1}, {Ref: "p-new", Use: 2}} {
+	for _, seen := range []db.CloudDiskUse{{}, {ID: "p-new", Use: 1}, {ID: "sbx_other", Use: 1}, {ID: id, Use: 2}} {
 		if _, err := store.PermitCloudSandboxEnd(ctx, id, -1, db.CloudPermitPerson, seen, db.CloudSandboxPatch{}, nil); !errors.Is(err, db.ErrCloudNoPermit) {
 			t.Fatalf("decided about %+v = %v, want it refused", seen, err)
 		}
 	}
-	if got, err := store.PermitCloudSandboxEnd(ctx, id, -1, db.CloudPermitPerson, db.CloudDiskUse{Ref: "p-new", Use: 1}, db.CloudSandboxPatch{}, nil); err != nil || !got.Spare {
+	if got, err := store.PermitCloudSandboxEnd(ctx, id, -1, db.CloudPermitPerson, db.CloudDiskUse{ID: id, Use: 1}, db.CloudSandboxPatch{}, nil); err != nil || !got.Spare {
 		t.Fatalf("decided about this one = %+v, %v", got, err)
 	}
 }
 
-// A permit that is left from before says nothing about later work, or about another disk.
+// A permit that is left from before says nothing about later work, or about a failure that came since.
 func TestCloudOldPermitAllowsNothingNew(t *testing.T) {
 	store := openTestDB(t)
 	ctx := context.Background()
@@ -178,15 +184,14 @@ func TestCloudOldPermitAllowsNothingNew(t *testing.T) {
 		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
 	})
 	for name, tc := range map[string]struct {
-		ref  string
-		use  int64
-		want bool
-	}{"another use": {"p", 1, false}, "another disk": {"p-old", 2, false}, "this one": {"p", 2, true}} {
+		use, failure int64
+		want         bool
+	}{"another use": {1, 3, false}, "another failure": {2, 2, false}, "this one": {2, 3, true}} {
 		if _, err := store.Pool().Exec(ctx, `DELETE FROM cloud_sandboxes WHERE id = $1`, id); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Pool().Exec(ctx, `INSERT INTO cloud_sandboxes (id, request_id, workspace_id, state, provider_ref, use_count, end_permit, end_permit_ref, end_permit_use)
-			VALUES ($1, $1, $2, 'paused', 'p', 2, 'person', $3, $4)`, id, db.DefaultWorkspaceID, tc.ref, tc.use); err != nil {
+		if _, err := store.Pool().Exec(ctx, `INSERT INTO cloud_sandboxes (id, request_id, workspace_id, state, provider_ref, use_count, save_failed_at, save_failures, end_permit, end_permit_use, end_permit_failure)
+			VALUES ($1, $1, $2, 'paused', 'p', 2, NOW(), 3, 'person', $3, $4)`, id, db.DefaultWorkspaceID, tc.use, tc.failure); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := store.TransitionCloudSandbox(ctx, id, -1, protocol.CloudSandboxKilling, db.CloudSandboxPatch{}, nil); (err == nil) != tc.want || (err != nil && !errors.Is(err, db.ErrCloudNoPermit)) {
@@ -235,7 +240,7 @@ func TestCloudDeletionWaitsForAnOpenUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inUse *db.CloudDisksInUse
-	if err := <-deleted; !errors.As(err, &inUse) || len(inUse.Disks) != 1 || inUse.Disks[0] != (db.CloudDiskUse{Ref: id, Use: 1}) {
+	if err := <-deleted; !errors.As(err, &inUse) || len(inUse.Disks) != 1 || inUse.Disks[0] != (db.CloudDiskUse{ID: id, Use: 1}) {
 		t.Fatalf("the deletion = %v, want it refused for the first use", err)
 	}
 	if r, err := store.GetCloudSandbox(ctx, id); err != nil || r.State != protocol.CloudSandboxRunning || r.EndPermit != "" {
@@ -268,36 +273,73 @@ func TestCloudSavesBelongToOneUse(t *testing.T) {
 		}
 		return got
 	}
+	disk := func() db.CloudSandboxRow {
+		t.Helper()
+		r, err := store.GetCloudSandbox(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
 	begin(1, false, true)
 	begin(1, false, false) // the first one still runs
 	first := finish(db.CloudSaveResult{Use: 1, Why: "no network"})
-	if first.SaveFailedAt == nil || first.KeepUntil == nil || !first.KeepUntil.Equal(first.SaveFailedAt.Add(7*24*time.Hour)) || first.StateReason != protocol.CloudStateNotPushed {
+	if first.SaveFailedAt == nil || first.SaveFailure != 1 || first.StateReason != protocol.CloudStateNotPushed {
 		t.Fatalf("after a failure: %+v", first)
 	}
 	begin(1, false, true)
 	finish(db.CloudSaveResult{Use: 1, Why: "no network"})
 	begin(1, false, true)
-	if got := finish(db.CloudSaveResult{Use: 1, Why: "no network"}); got.SaveTries != 3 || !got.KeepUntil.Equal(*first.KeepUntil) {
-		t.Fatalf("after three: %d tries, date %v, first %v", got.SaveTries, got.KeepUntil, first.KeepUntil)
+	if got := finish(db.CloudSaveResult{Use: 1, Why: "another reason"}); got.SaveTries != 3 || got.SaveFailure != 1 || !got.SaveFailedAt.Equal(*first.SaveFailedAt) {
+		t.Fatalf("after three: %d tries, failure %d since %v, want the first one", got.SaveTries, got.SaveFailure, got.SaveFailedAt)
 	}
 	begin(1, false, false)
 	begin(1, true, true) // the last one has no result, so it may begin again
 	finish(db.CloudSaveResult{Use: 1, Why: "the service is down"})
 	begin(1, true, true)
-
-	if err := store.CloudPersonWarned(ctx, id); err != nil {
-		t.Fatal(err)
+	if ok, err := store.CloudPersonWarned(ctx, disk().Disk()); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 
 	used, err := store.UseCloudSandbox(ctx, id, "")
-	if err != nil || used.SaveTries != 0 || !used.KeepUntil.Equal(*first.KeepUntil) {
-		t.Fatalf("a new use: %d tries, date %v, %v", used.SaveTries, used.KeepUntil, err)
+	if err != nil || used.SaveTries != 0 || used.WarnedAt != nil || !used.KeepUntil.Equal(used.LastUsedAt.Add(7*24*time.Hour)) {
+		t.Fatalf("a new use: %d tries, warned %v, date %v, %v", used.SaveTries, used.WarnedAt, used.KeepUntil, err)
 	}
-	if got := finish(db.CloudSaveResult{Use: 1, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailedAt == nil || got.WarnedAt == nil || got.StateReason == "" {
-		t.Fatalf("a save of the use before cleared the failure: %+v", got)
+	if got := finish(db.CloudSaveResult{Use: 1, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailure != 1 || got.StateReason == "" {
+		t.Fatalf("a save of the use before settled the failure: %+v", got)
 	}
 	begin(2, false, true)
-	if got := finish(db.CloudSaveResult{Use: 2, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailedAt != nil || got.WarnedAt != nil || got.StateReason != "" || got.SaveOutcome != db.CloudSaveSaved || !got.KeepUntil.Equal(got.LastUsedAt.Add(7*24*time.Hour)) {
+	if got := finish(db.CloudSaveResult{Use: 2, Outcome: db.CloudSaveSaved, Complete: true}); got.SaveFailedAt != nil || got.SaveFailure != 0 || got.StateReason != "" || got.SaveOutcome != db.CloudSaveSaved {
 		t.Fatalf("a complete save: %+v", got)
+	}
+
+	// Files that are left out: a new failure, once, however often the same is found. Another file is another failure.
+	leftOut := func(why string) db.CloudSandboxRow {
+		return finish(db.CloudSaveResult{Use: 2, Outcome: db.CloudSaveRefused, LeftOut: true, Why: why})
+	}
+	if leftOut("Not saved: .env"); disk().SaveFailure != 2 || disk().StateReason != protocol.CloudStateLeftOut {
+		t.Fatalf("files left out: %+v", disk())
+	}
+	if ok, err := store.CloudPersonWarned(ctx, disk().Disk()); err != nil || ok {
+		t.Fatalf("a quiet line four days before the date counted as a warning: %v", err)
+	}
+	if _, err := store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '5 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	old := disk().Disk()
+	if ok, err := store.CloudPersonWarned(ctx, old); err != nil || !ok {
+		t.Fatalf("the warning near the date did not count: %v", err)
+	}
+	if got := leftOut("Not saved: .env"); got.SaveFailure != 2 || got.WarnedAt == nil {
+		t.Fatalf("the same again: failure %d, warned %v", got.SaveFailure, got.WarnedAt)
+	}
+	if got := leftOut("Not saved: .env, id_rsa"); got.SaveFailure != 3 || got.WarnedAt != nil {
+		t.Fatalf("another file: failure %d, warned %v", got.SaveFailure, got.WarnedAt)
+	}
+	if ok, err := store.CloudPersonWarned(ctx, old); err != nil || ok || disk().WarnedAt != nil {
+		t.Fatalf("a late look at the old warning counted: %v", err)
+	}
+	if got := finish(db.CloudSaveResult{Use: 2, Outcome: db.CloudSaveUnproven, Why: "there is a stash"}); got.SaveFailure != 0 || got.StateReason != protocol.CloudStateUnproven || got.Error != "there is a stash" {
+		t.Fatalf("no proof: %+v", got)
 	}
 }

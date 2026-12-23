@@ -26,12 +26,10 @@ type CloudServiceAdmission struct {
 // own wait for the provider.
 const CloudWakeClaim = 4 * time.Minute
 
-// CloudWakeLastSave is the reason of a wake for the last save, the only one that is allowed after the date.
-const CloudWakeLastSave = "last_save"
-
 // CloudAdmissionOutcome reports the result of an atomic workspace + per-service admission check.
 type CloudAdmissionOutcome struct {
 	Row            CloudSandboxRow
+	Ending         string // there is no room yet: this sandbox of the thread is being deleted, wait for it. No row was made
 	RefusedCode    string // "" when admitted; protocol.CloudErrLimitReached or protocol.CloudErrUnavailable
 	WorkspaceCount int
 	ServiceID      string
@@ -104,6 +102,24 @@ func insertCloudSandboxTx(ctx context.Context, tx pgx.Tx, s CloudSandboxRow) err
 	return nil
 }
 
+// EndingThreadSandbox is the sandbox of a thread whose deletion is permitted and not confirmed yet ("" = none).
+func (d *DB) EndingThreadSandbox(ctx context.Context, threadID string) (string, error) {
+	return endingThreadSandbox(ctx, d.pool, threadID)
+}
+
+func endingThreadSandbox(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, threadID string) (id string, err error) {
+	if threadID == "" {
+		return "", nil
+	}
+	err = q.QueryRow(ctx, `SELECT id FROM cloud_sandboxes WHERE thread_id = $1 AND kind = 'thread' AND state = 'killing' ORDER BY id LIMIT 1`, threadID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
+	}
+	return id, err
+}
+
 // AdmitCreateCloudSandbox atomically checks the limits of the workspace and of each service under
 // per-workspace + sorted per-service pg_advisory_xact_lock, and inserts the row directly into
 // 'creating' with its chosen candidate service_id persisted BEFORE driver.Create runs (TON-272).
@@ -154,6 +170,12 @@ func (d *DB) AdmitCreateCloudSandbox(
 	chosen, no, err := cloudRoomTx(ctx, tx, limits, s, candidates)
 	if err != nil {
 		return CloudAdmissionOutcome{}, err
+	}
+	if no != nil && (no.code == protocol.CloudErrKeptLimitReached || no.code == protocol.CloudErrFull) {
+		// The thread's last sandbox is being deleted and still holds its place: that is no reason to refuse this one.
+		if ending, err := endingThreadSandbox(ctx, tx, s.ThreadID); err != nil || ending != "" {
+			return CloudAdmissionOutcome{Ending: ending}, err
+		}
 	}
 	if no != nil {
 		now := nonZeroTime(s.RequestedAt)
@@ -331,8 +353,8 @@ func (d *DB) AdmitResumeCloudSandbox(
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes
-		SET state = $2, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3), op_kind = $4
-		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), CloudWakeClaim.Seconds(), evResuming.Reason); err != nil {
+		SET state = $2, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
+		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), CloudWakeClaim.Seconds()); err != nil {
 		return CloudAdmissionOutcome{}, cloudGuardError(err)
 	}
 	if cur.state != string(protocol.CloudSandboxResuming) {

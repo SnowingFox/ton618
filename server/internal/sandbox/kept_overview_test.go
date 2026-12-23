@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
@@ -13,7 +14,7 @@ import (
 // The operator sees what is kept and has no thread that shows it (TON-362).
 func TestKeptOverview(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{err: errNoAgent})
 	d.Inject("left1", map[string]string{"ton618.scope": e.svc.Scope()})
 	d.Inject("other1", map[string]string{"ton618.scope": "someone-else"})
 	d.FailNext("pause", errors.New("too many paused"))
@@ -23,13 +24,13 @@ func TestKeptOverview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mine []protocol.CloudSandbox
+	var mine []db.CloudSandboxRow
 	for _, sb := range got.CantPause {
 		if sb.ID == r.ID {
 			mine = append(mine, sb)
 		}
 	}
-	if len(mine) != 1 || mine[0].PauseError != "too many paused" || mine[0].KeepUntil == "" {
+	if len(mine) != 1 || mine[0].PauseError != "too many paused" || mine[0].KeepUntil == nil {
 		t.Fatalf("can't pause: %+v", got.CantPause)
 	}
 	if len(got.Leftovers) != 1 || got.Leftovers[0].ProviderRef != "left1" {
@@ -68,12 +69,12 @@ func TestDeletedProjectKeepsItsSandboxes(t *testing.T) {
 	}
 }
 
-// A used sandbox that the provider lost: the API says so, and when its work was last pushed. One that it removed
-// at the date is not lost.
+// A used sandbox that the provider lost: the API says so, and when its work was last pushed, also after its date. One that a
+// provider with a timer of its own removed at the end of that is not lost.
 func TestLostWorkIsReported(t *testing.T) {
 	ctx := context.Background()
-	for name, tc := range map[string]struct{ pushed, atDate, lost bool }{
-		"never pushed": {lost: true}, "pushed": {pushed: true, lost: true}, "at its date": {atDate: true},
+	for name, tc := range map[string]struct{ pushed, pastDate, timer, lost bool }{
+		"never pushed": {lost: true}, "pushed": {pushed: true, lost: true}, "past its date": {pastDate: true, lost: true}, "by the provider's timer": {timer: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
@@ -83,8 +84,11 @@ func TestLostWorkIsReported(t *testing.T) {
 			if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 				t.Fatal(err)
 			}
-			if tc.atDate {
-				e.setDate(r.ID, "1 minute")
+			if tc.pastDate {
+				e.setDate(r.ID, "-1 minute")
+			}
+			if tc.timer {
+				e.sql(`UPDATE cloud_sandboxes SET provider_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
 			}
 			d.Forget(r.ProviderRef)
 			e.svc.Reconcile(ctx)

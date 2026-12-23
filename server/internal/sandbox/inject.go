@@ -104,9 +104,10 @@ type SavedWork struct {
 	Commit string // the pushed commit ("" = nothing was pushed)
 	// NotSaved names the secret files that stayed behind. Names only, never content.
 	NotSaved []string
-	// Complete: the remote has exactly this branch, and nothing that a person or an agent made exists only in
-	// the sandbox. Only then does an earlier failure stop to count.
+	// Complete: there is a proof that the remote has exactly this branch, and that nothing that a person or an agent made
+	// exists only in the sandbox, except NotSaved. Doubt says what is missing for it.
 	Complete bool
+	Doubt    string
 }
 
 type checkoutHintKey struct{}

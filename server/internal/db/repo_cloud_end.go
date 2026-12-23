@@ -21,12 +21,8 @@ const (
 	CloudPermitGone   CloudEndPermit = "gone"   // the provider no longer has it: nothing is deleted
 )
 
-var (
-	// ErrCloudNoPermit: the sandbox was used and nothing allows its deletion. It is kept.
-	ErrCloudNoPermit = errors.New("the sandbox has work that is only there")
-	// ErrCloudPastDate: nothing new starts in a sandbox after its date.
-	ErrCloudPastDate = errors.New("the sandbox is past its date")
-)
+// ErrCloudNoPermit: the sandbox was used and nothing allows its deletion. It is kept.
+var ErrCloudNoPermit = errors.New("the sandbox has work that is only there")
 
 // cloudGuardError names the refusals of the guard of migration 100.
 func cloudGuardError(err error) error {
@@ -35,8 +31,6 @@ func cloudGuardError(err error) error {
 		switch pgErr.Code {
 		case "PT409":
 			return ErrCloudNoPermit
-		case "PT410":
-			return ErrCloudPastDate
 		case "PT411":
 			return fmt.Errorf("%w: the sandbox is not running", ErrConflict)
 		}
@@ -44,14 +38,28 @@ func cloudGuardError(err error) error {
 	return err
 }
 
-// CloudDiskUse is a disk as somebody saw it. A person's decision is about exactly that.
+// CloudDiskUse is a disk as somebody saw it: the row, how often it was used by then, and the number of the failure that
+// left work unsaved (0 = none). A person's decision is about exactly that. The provider's own name for a disk is not
+// unique, so nothing here uses it.
 type CloudDiskUse struct {
-	Ref string
-	Use int64
+	ID      string
+	Use     int64
+	Failure int64
+}
+
+// Covers reports whether a decision about seen still holds for the disk as it is now. It does when what was unsaved is
+// saved by now.
+func (seen CloudDiskUse) Covers(now CloudDiskUse) bool {
+	return seen.ID == now.ID && seen.Use == now.Use && (now.Failure == 0 || now.Failure == seen.Failure)
+}
+
+// Disk is what a person sees and decides about.
+func (s CloudSandboxRow) Disk() CloudDiskUse {
+	return CloudDiskUse{ID: s.ID, Use: s.UseCount, Failure: s.SaveFailure}
 }
 
 // UseCloudSandbox counts one use, before it begins, and gives holder the lease when nobody has it ("" = no
-// lease). Both happen or neither. ErrConflict: it does not run, or a pause has begun. ErrCloudPastDate.
+// lease). Both happen or neither. ErrConflict: it does not run, or a pause or its end has begun.
 func (d *DB) UseCloudSandbox(ctx context.Context, id, holder string) (CloudSandboxRow, error) {
 	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp(),
 		last_active_at = CASE WHEN busy_holder = '' THEN clock_timestamp() ELSE last_active_at END,
@@ -75,18 +83,23 @@ func (d *DB) PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion
 	if permit == CloudPermitGone {
 		to = protocol.CloudSandboxKilled
 	}
-	return d.transitionCloudSandbox(ctx, id, expectVersion, to, patch, ev, func(ctx context.Context, tx pgx.Tx) error {
+	return d.transitionCloudSandbox(ctx, id, expectVersion, to, patch, ev, storePermit(id, permit, confirmed))
+}
+
+// storePermit is the one check of a permit. It runs in the transaction that ends the sandbox, on its locked row.
+func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(context.Context, pgx.Tx) error {
+	return func(ctx context.Context, tx pgx.Tx) error {
 		var ok bool
 		err := tx.QueryRow(ctx, `WITH was AS (SELECT spare AS nobodys FROM cloud_sandboxes WHERE id = $1)
-			UPDATE cloud_sandboxes SET end_permit = $2, end_permit_ref = provider_ref, end_permit_use = use_count, spare = TRUE
-			FROM was WHERE id = $1 RETURNING COALESCE(CASE $2
+			UPDATE cloud_sandboxes s SET end_permit = $2, end_permit_use = use_count, end_permit_failure = `+cloudSaveFailure+`, spare = TRUE
+			FROM was WHERE s.id = $1 RETURNING COALESCE(CASE $2
 				WHEN 'gone' THEN TRUE
 				WHEN 'unused' THEN use_count = 0
-				WHEN 'person' THEN use_count = 0 OR (provider_ref = $3 AND use_count = $4)
-				WHEN 'date' THEN NOT nobodys AND keep_until <= clock_timestamp() AND busy_holder = '' AND save_use = use_count
+				WHEN 'person' THEN use_count = 0 OR (s.id = $3 AND use_count = $4 AND `+cloudSaveFailure+` IN (0, $5))
+				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND busy_holder = '' AND save_use = use_count
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
-					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at IS NOT NULL))
-				END, FALSE)`, id, string(permit), confirmed.Ref, confirmed.Use).Scan(&ok)
+					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8)))
+				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)
 		if err != nil {
 			return fmt.Errorf("store end permit: %w", err)
 		}
@@ -94,5 +107,5 @@ func (d *DB) PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion
 			return ErrCloudNoPermit
 		}
 		return nil
-	})
+	}
 }

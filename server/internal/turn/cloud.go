@@ -283,7 +283,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		release func(context.Context)
 		err     error
 	)
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < 3; attempt++ {
 		st, err = svc.Ensure(ctx, sandbox.StartRequest{
 			WorkspaceID: owner.WorkspaceID, OwnerUserID: firstNonEmptyStr(owner.CreatedByUserID, l.turnRecord.UserID),
 			ThreadID: owner.ID, ProjectID: owner.ProjectID, TurnID: turnID, Kind: protocol.CloudSandboxKindThread, Size: size,
@@ -304,7 +304,7 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		if !errors.Is(err, db.ErrConflict) || ctx.Err() != nil {
 			break
 		}
-		// The sandbox paused or ended between Ensure and HoldChecked; re-ensure once.
+		// The sandbox paused or ended between Ensure and HoldChecked; ensure again.
 	}
 	res.addSpan("cloud.ensure", t0, err, map[string]any{"threadId": thread.ID, "ownerThreadId": owner.ID})
 	if err != nil {

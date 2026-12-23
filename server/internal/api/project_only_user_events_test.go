@@ -15,6 +15,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/automations"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -275,15 +276,41 @@ func TestOnlyUserProjectAndTheCloud(t *testing.T) {
 	if err := json.Unmarshal(f.as(f.eve, "GET", "/api/cloud/sandboxes/"+rows[0].ID, nil).Body.Bytes(), &seen); err != nil || !seen.CanManage || len(seen.Events) != 0 {
 		t.Errorf("an admin reads %+v, %v", seen, err)
 	}
-	allowed := []string{"id", "kind", "state", "display", "busy", "size", "providerLabel", "serviceName", "unavailable", "requestedAt", "startedAt", "pausedAt", "expiresAt", "endedAt", "endReason"}
+	allowed := []string{"id", "kind", "state", "display", "busy", "size", "providerLabel", "serviceName", "unavailable", "requestedAt", "startedAt", "pausedAt", "expiresAt", "endedAt", "endReason",
+		"used", "useCount", "failure", "savesFirst", "spare", "keepUntil"}
 	for field, value := range seen.Sandbox {
 		if value != "" && value != false && value != float64(0) && !slices.Contains(allowed, field) {
 			t.Errorf("an admin reads %s = %v", field, value)
 		}
+	}
+	// They can stop it, and nothing on the way names a file: neither the refusal of a save nor the operator's list.
+	svc.SetWorkSaver(namesAFile{})
+	if err := svc.Use(f.ctx, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	end := "/api/cloud/sandboxes/" + rows[0].ID + "/kill"
+	first := f.as(f.eve, "POST", end, protocol.CloudDiskUse{Use: 1})
+	if first.Code != http.StatusConflict || !strings.Contains(first.Body.String(), "Not everything in it is saved. The sandbox is paused") || strings.Contains(first.Body.String(), "zebra") {
+		t.Errorf("an admin ends it: %d %s", first.Code, first.Body)
+	}
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '20 days', save_outcome = '' WHERE id = $1`, rows[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := svc.KeptOverview(f.ctx); err != nil || len(kept.CantSave) != 1 {
+		t.Fatalf("the operator's list = %+v, %v", kept, err)
+	} else if v := f.srv.sandboxView(auth.Principal{Kind: auth.PrincipalUser, UserID: f.eve}, kept.CantSave[0], true); v.Error != "" || v.ThreadID != "" || v.UseCount != 1 {
+		t.Errorf("an operator reads %+v", v)
 	}
 	for _, by := range []string{"threadId=" + onCloud.ID, "projectId=" + p.ID, "q=" + onCloud.Code} {
 		if rec := f.as(f.eve, "GET", "/api/cloud/sandboxes?"+by, nil); strings.Contains(rec.Body.String(), rows[0].ID) {
 			t.Errorf("an admin finds it by %s: %s", by, rec.Body)
 		}
 	}
+}
+
+// namesAFile is a save that is refused because of a file.
+type namesAFile struct{}
+
+func (namesAFile) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SavedWork, error) {
+	return sandbox.SavedWork{}, sandbox.SecretsInCommits([]string{"zebra.pem"})
 }

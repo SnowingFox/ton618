@@ -103,5 +103,5 @@ func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
+	return sandbox.Seen{Disk: r.Disk(), NoSave: true}
 }

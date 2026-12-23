@@ -38,15 +38,9 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
 		// A create left half-way (server restart): give up on it and start fresh.
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("a previous start did not finish"))
-	case protocol.CloudSandboxKilling:
-		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("the sandbox is ending"))
 	}
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {
-		wakeReason := ""
-		if req.lastSave {
-			wakeReason = db.CloudWakeLastSave
-		}
 		if !s.hasDisk(e, wakeDiskFloor) {
 			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
 		}
@@ -56,7 +50,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 			return nil, gateErr(code, r, aerr)
 		}
 		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.cfg.MaxRunning, e.row.MaxRunning,
-			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID, Reason: wakeReason})
+			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 		if err != nil {
 			return nil, heldStart(err, r)
 		}

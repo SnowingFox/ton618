@@ -5,6 +5,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -13,55 +14,59 @@ func TestCompletePush(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change   func(r *pushRig, root string)
 		complete bool
+		left     []string // all that is missing
+		fails    bool     // the check itself
 	}{
-		"everything is pushed": {func(*pushRig, string) {}, true},
+		"everything is pushed": {func(*pushRig, string) {}, true, nil, false},
 		"ignored files that can be rebuilt": {func(r *pushRig, _ string) {
 			r.write("node_modules/dep/index.js", "x")
 			r.write("node_modules/dep/test/server.key", "x")
-		}, true},
+		}, true, nil, false},
 		"ton618's own folders": {func(_ *pushRig, root string) {
 			_ = os.MkdirAll(filepath.Join(root, ".drive"), 0o755)
 			_ = os.WriteFile(filepath.Join(root, ".drive", "a.png"), []byte("x"), 0o600)
-		}, true},
-		"an ignored secret file": {func(r *pushRig, _ string) { r.write(".env", "x") }, false},
-		"a changed file":         {func(r *pushRig, _ string) { r.write("app.txt", "v3\n") }, false},
-		"an untracked file":      {func(r *pushRig, _ string) { r.write("new/file.txt", "x") }, false},
-		"a commit":               {func(r *pushRig, _ string) { r.write("app.txt", "v3\n"); r.commit("more") }, false},
+		}, true, nil, false},
+		"an ignored secret file":            {func(r *pushRig, _ string) { r.write(".env", "x") }, false, []string{".env"}, false},
+		"a secret file that nobody ignores": {func(r *pushRig, _ string) { r.write("deploy/id_rsa", "x"); r.write(".env", "x") }, false, []string{".env", "deploy/id_rsa"}, false},
+		"a secret file and another one":     {func(r *pushRig, _ string) { r.write("deploy/id_rsa", "x"); r.write("new.txt", "x") }, false, nil, false},
+		"a changed file":                    {func(r *pushRig, _ string) { r.write("app.txt", "v3\n") }, false, nil, false},
+		"an untracked file":                 {func(r *pushRig, _ string) { r.write("new/file.txt", "x") }, false, nil, false},
+		"a commit":                          {func(r *pushRig, _ string) { r.write("app.txt", "v3\n"); r.commit("more") }, false, nil, false},
 		"a stash": {func(r *pushRig, _ string) {
 			r.write("app.txt", "v3\n")
 			r.git(r.work, "stash", "-q")
-		}, false},
+		}, false, nil, false},
 		"another branch with a commit": {func(r *pushRig, _ string) {
 			r.git(r.work, "checkout", "-q", "-b", "side")
 			r.write("side.txt", "x")
 			r.commit("side")
 			r.git(r.work, "checkout", "-q", "ton/fix")
-		}, false},
+		}, false, nil, false},
 		"a tag on a commit that is not pushed": {func(r *pushRig, _ string) {
 			r.write("app.txt", "v3\n")
 			r.commit("tagged")
 			r.git(r.work, "tag", "keep")
 			r.git(r.work, "reset", "-q", "--hard", "HEAD~1")
-		}, false},
+		}, false, nil, false},
 		"a change in another worktree": {func(r *pushRig, root string) {
 			r.git(r.work, "worktree", "add", "-q", "--detach", filepath.Join(root, "second"))
 			_ = os.WriteFile(filepath.Join(root, "second", "x.txt"), []byte("x"), 0o600)
-		}, false},
+		}, false, nil, false},
 		"the remote branch moved back": {func(r *pushRig, _ string) {
 			r.git(r.remote, "update-ref", "refs/heads/ton/fix", "refs/heads/main")
-		}, false},
-		"the remote branch is gone": {func(r *pushRig, _ string) { r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix") }, false},
+		}, false, nil, false},
+		"the remote branch is gone": {func(r *pushRig, _ string) { r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix") }, false, nil, false},
 		"the remote does not answer": {func(r *pushRig, _ string) {
 			if err := os.Rename(r.remote, r.remote+".away"); err != nil {
 				r.t.Fatal(err)
 			}
-		}, false},
+		}, false, nil, true},
 		"a file outside the repository": {func(_ *pushRig, root string) {
 			_ = os.WriteFile(filepath.Join(root, "notes.md"), []byte("x"), 0o600)
-		}, false},
+		}, false, nil, false},
 		"an unfinished merge": {func(r *pushRig, _ string) {
 			_ = os.WriteFile(filepath.Join(r.work, ".git", "MERGE_HEAD"), []byte(r.git(r.work, "rev-parse", "HEAD")+"\n"), 0o600)
-		}, false},
+		}, false, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newPushRig(t)
@@ -79,13 +84,13 @@ func TestCompletePush(t *testing.T) {
 				t.Fatal("nothing was pushed")
 			}
 			tc.change(r, root)
-			ok, why := r.push().Complete(context.Background(), root)
-			if ok != tc.complete || (why == "") != ok {
-				t.Fatalf("complete = %v (%s), want %v", ok, why, tc.complete)
+			left, doubt, err := r.push().Complete(context.Background(), root)
+			if (err != nil) != tc.fails || (err == nil && doubt == "" && len(left) == 0) != tc.complete || !slices.Equal(left, tc.left) {
+				t.Fatalf("left %q, doubt %q, %v, want complete %v, left %q", left, doubt, err, tc.complete, tc.left)
 			}
 		})
 	}
-	if ok, _ := newPushRig(t).push().Complete(context.Background(), ""); ok {
+	if _, _, err := newPushRig(t).push().Complete(context.Background(), ""); err == nil {
 		t.Fatal("complete without a known workspace")
 	}
 }
@@ -106,14 +111,14 @@ func TestCompletePushLooksIntoIgnoredFolders(t *testing.T) {
 	if res := r.save(); res.Commit == "" {
 		t.Fatal("nothing pushed")
 	}
-	if ok, why := r.push().Complete(context.Background(), root); !ok {
-		t.Fatalf("setup: %s", why)
+	if left, doubt, err := r.push().Complete(context.Background(), root); err != nil || doubt != "" || left != nil {
+		t.Fatalf("setup: %q %q %v", left, doubt, err)
 	}
 	if !cloudsync.IsSecretPath("generated/.env") {
 		t.Fatal("fixture mismatch")
 	}
 	r.write("generated/.env", "synthetic fixture\n")
-	if ok, why := r.push().Complete(context.Background(), root); ok {
-		t.Errorf("reported complete with only local generated/.env (%s)", why)
+	if left, doubt, err := r.push().Complete(context.Background(), root); err != nil || doubt != "" || !slices.Equal(left, []string{"generated/.env"}) {
+		t.Errorf("left %q, doubt %q, %v, want it to name generated/.env", left, doubt, err)
 	}
 }

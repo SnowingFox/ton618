@@ -19,18 +19,13 @@ type EndPermit struct{ ref string }
 // Ref is the provider's sandbox that may be deleted.
 func (p EndPermit) Ref() string { return p.ref }
 
-// PermitOf reads the permit out of a row, also after a crash. It is for exactly this disk and this use.
+// PermitOf reads the permit out of a row, also after a crash. It is for this use and this failure of its disk.
 func PermitOf(r db.CloudSandboxRow) (EndPermit, error) {
 	if r.State != protocol.CloudSandboxKilling || r.EndPermit == "" || r.EndPermit == db.CloudPermitGone ||
-		r.ProviderRef == "" || r.EndPermitRef != r.ProviderRef || r.EndPermitUse != r.UseCount {
+		r.ProviderRef == "" || r.EndPermitUse != r.UseCount || r.EndPermitFail != r.SaveFailure {
 		return EndPermit{}, db.ErrCloudNoPermit
 	}
 	return EndPermit{ref: r.ProviderRef}, nil
-}
-
-// diskOf is what a person sees and decides about.
-func diskOf(r db.CloudSandboxRow) db.CloudDiskUse {
-	return db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}
 }
 
 // endAt ends a sandbox at version, when the database permits it. confirmed is a person's decision.
@@ -87,8 +82,13 @@ func (s *Service) finishEnd(ctx context.Context, r db.CloudSandboxRow, actor Act
 }
 
 // markGone records that the provider no longer has a sandbox. Nothing is deleted. When it was used, the
-// event says that work may be lost.
+// event says that work may be lost, unless its end was permitted: then this is the answer that was missing.
 func (s *Service) markGone(ctx context.Context, r db.CloudSandboxRow, version int64, reason, provReq string, cause error) (db.CloudSandboxRow, error) {
+	if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err != nil || cur.State.Terminal() {
+		return cur, err
+	} else if _, perr := PermitOf(cur); perr == nil {
+		return s.markKilled(ctx, r.ID, anyVersion, cur.EndReason, Actor{Kind: protocol.CloudActorSystem}, cur.RequestID, provReq)
+	}
 	unlockOp := s.lockSandboxOp(r.ID)
 	defer unlockOp()
 	now := s.now()

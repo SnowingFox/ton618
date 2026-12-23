@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,8 +53,12 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	}
 	err = pushRefusal(res, err)
 	if svc, _ := c.cloudService(); svc != nil {
-		// Only a complete push settles an earlier failure, so look only when there is one.
-		complete := err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) && pushIsComplete(ctx, cl.exec, cwd, thread, branch, def)
+		// Only a proof settles an earlier failure, so look only when there is one.
+		complete := false
+		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
+			left, doubt, perr := pushProof(ctx, cl.exec, cwd, thread, branch, def)
+			complete = perr == nil && doubt == "" && len(left) == 0
+		}
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
 	if err != nil {
@@ -61,13 +66,9 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	}
 }
 
-// pushIsComplete: after a push that worked, nothing that somebody made is only in the sandbox.
-func pushIsComplete(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) bool {
-	ok, why := branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
-	if !ok {
-		log.Printf("cloud: thread %s: the push of %s is not everything: %s", thread.ID, branch, why)
-	}
-	return ok
+// pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
+func pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
+	return branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -116,7 +117,7 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	if cwd != "" {
 		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
-			return sandbox.SavedWork{}, cerr
+			return sandbox.SavedWork{Doubt: "it was copied to the server, and nothing checks such a copy yet"}, cerr
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)
@@ -141,10 +142,16 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 		err = sandbox.ErrProtectedBranch
 	}
 	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}
-	if err = pushRefusal(res, err); err == nil && len(saved.NotSaved) == 0 {
-		saved.Complete = pushIsComplete(ctx, tgt, cwd, thread, branch, def)
+	if err = pushRefusal(res, err); err != nil {
+		return saved, err
 	}
-	return saved, err
+	left, doubt, err := pushProof(ctx, tgt, cwd, thread, branch, def)
+	if err != nil {
+		return saved, fmt.Errorf("can't check that everything is saved: %w", err)
+	}
+	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, left...))))
+	saved.Complete, saved.Doubt = doubt == "", doubt
+	return saved, nil
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

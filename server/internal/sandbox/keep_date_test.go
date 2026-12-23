@@ -38,56 +38,39 @@ func TestAFailedWakeDoesNotMoveTheDate(t *testing.T) {
 	}
 }
 
-// After its date no shell, edit or turn gets in, also beside a turn that still runs and when the date passes during a start.
-func TestNothingNewAfterTheDate(t *testing.T) {
+// As long as the disk is there, a person goes on in it, also after its date (TH-74): that is a use, so the date starts new.
+func TestAUseAfterTheDateRenewsIt(t *testing.T) {
 	ctx := context.Background()
-	for _, name := range []string{"use", "secondTurn", "crossDuringStart"} {
+	for _, name := range []string{"shell", "turn", "second turn", "wake first"} {
 		t.Run(name, func(t *testing.T) {
-			e, _, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
-			st, err := e.ensure()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if name == "secondTurn" {
-				release, err := e.svc.HoldChecked(ctx, st, "first", "first")
-				if err != nil {
+			e, _, r := newUsedEnv(t, sandbox.IdlePause, proven)
+			if name == "wake first" {
+				if _, err := e.svc.Pause(ctx, r.ID, person, "manual"); err != nil {
 					t.Fatal(err)
 				}
-				defer release(ctx)
 			}
-			e.setDate(r.ID, "-1 minute")
-			if name == "use" {
-				if err = e.svc.Use(ctx, r.ID); err == nil {
-					t.Errorf("interactive use admitted, uses=%d", e.get(r.ID).UseCount)
+			e.setDate(r.ID, "-1 day")
+			if name == "shell" {
+				if err := e.svc.Use(ctx, r.ID); err != nil {
+					t.Fatal(err)
 				}
-				return
-			}
-			if name == "secondTurn" {
-				st, err = e.ensure()
-				if err != nil || st.Row.ID != r.ID {
-					return
+			} else {
+				for range map[string]int{"turn": 1, "second turn": 2, "wake first": 1}[name] {
+					st, err := e.ensure()
+					if err != nil || st.Row.ID != r.ID {
+						t.Fatalf("a message after the date got %+v, %v, want the old sandbox", st, err)
+					}
+					release, err := e.svc.HoldChecked(ctx, st, "turn", "turn")
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release(ctx)
 				}
 			}
-			release, err := e.svc.HoldChecked(ctx, st, "next", "next")
-			if err == nil {
-				release(ctx)
-				t.Errorf("new turn admitted on expired disk, uses=%d", e.get(r.ID).UseCount)
+			if got := e.get(r.ID); !got.KeepUntil.After(time.Now()) || got.UseCount <= r.UseCount {
+				t.Fatalf("date %v, %d uses", got.KeepUntil, got.UseCount)
 			}
 		})
-	}
-}
-
-// Nor does a person wake it.
-func TestNoWakeAfterTheDate(t *testing.T) {
-	ctx := context.Background()
-	e, _, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
-	if _, err := e.svc.Pause(ctx, r.ID, person, "manual"); err != nil {
-		t.Fatal(err)
-	}
-	e.setDate(r.ID, "-1 minute")
-	got, err := e.svc.Resume(ctx, r.ID, person)
-	if err == nil && got.State == protocol.CloudSandboxRunning {
-		t.Errorf("resumed expired disk, keep until=%v", got.KeepUntil)
 	}
 }
 
@@ -112,8 +95,8 @@ func TestOpeningAThreadDoesNotMoveTheDate(t *testing.T) {
 	}
 }
 
-// The push at the end of a turn failed, for whatever reason: the thread shows that and the date at once.
-func TestAnyFailedPushSetsTheDate(t *testing.T) {
+// The push at the end of a turn failed, for whatever reason: the thread shows that at once.
+func TestAnyFailedPushIsShown(t *testing.T) {
 	ctx := context.Background()
 	e, _, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
 	e.svc.NotePush(ctx, r.ID, r.UseCount, "topic", nil, false, errors.New("remote unavailable"))

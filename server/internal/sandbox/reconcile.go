@@ -25,7 +25,7 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 	if from == nil {
 		from = r.LastRunningAt
 	}
-	if from == nil || !at.After(*from) {
+	if from == nil || !at.After(*from) || r.Kind == string(protocol.CloudSandboxKindTest) {
 		return
 	}
 	secs := int64(at.Sub(*from) / time.Second)
@@ -125,16 +125,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
 		return // its server is at it, or the sweep settles it from the service's list
 	case protocol.CloudSandboxKilling:
-		system := Actor{Kind: protocol.CloudActorSystem}
-		_, perr := PermitOf(r)
-		switch {
-		case perr == nil || (r.ProviderRef == "" && r.EndPermit != ""):
-			_, _ = s.finishEnd(ctx, r, system, r.RequestID)
-		case r.UseCount == 0:
-			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitUnused, db.CloudDiskUse{}, system, firstNonEmpty(r.EndReason, protocol.CloudEndRequest))
-		case e != nil && e.driver != nil && s.reachable(e, now):
-			s.recoverUnpermitted(ctx, e, r)
-		}
+		s.settleEnding(ctx, r)
 		return
 	}
 	if e == nil || e.driver == nil || !s.reachable(e, now) {
@@ -178,7 +169,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	switch info.State {
 	case ProviderGone:
 		reason := protocol.CloudEndLost
-		if until := shownDate(r); r.State == protocol.CloudSandboxPaused && !until.IsZero() && until.Sub(now) <= s.lastSaveWindow() {
+		if until := r.ProviderUntil; r.State == protocol.CloudSandboxPaused && until != nil && until.Sub(now) <= s.lastSaveWindow() {
 			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date
 		}
 		_, _ = s.markGone(ctx, r, r.StateVersion, reason, "", nil)
@@ -253,18 +244,15 @@ func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Inf
 	s.endPastDate(ctx, r)
 }
 
-// endPastDate ends a used sandbox whose date has passed, when the database permits it. A spare one has no date: it
-// stays until an operator decides.
+// endPastDate ends a used sandbox whose date has passed, when the database permits it. Without a result of its last save, a
+// proof or a warning it stays. A spare one has no date: it stays until an operator decides.
 func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
-	if r.UseCount == 0 || r.Spare || r.KeepUntil == nil || s.now().Before(*r.KeepUntil) {
+	if r.UseCount == 0 || r.Spare || r.KeepUntil == nil || s.now().Before(*r.KeepUntil) ||
+		(r.SaveOutcome != db.CloudSaveSaved && (r.SaveOutcome != db.CloudSaveRefused || r.WarnedAt == nil)) {
 		return false
 	}
 	_, err := s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
-	if errors.Is(err, db.ErrCloudNoPermit) {
-		s.logSandbox(r, "past its date and kept (last save %q, person told: %v)", r.SaveOutcome, r.WarnedAt != nil)
-		return false
-	}
-	return true
+	return !errors.Is(err, db.ErrCloudNoPermit)
 }
 
 // ---------------------------------------------------------------------------

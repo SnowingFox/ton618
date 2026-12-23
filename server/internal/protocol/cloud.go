@@ -130,6 +130,7 @@ type CloudSandboxKind string
 const (
 	CloudSandboxKindThread   CloudSandboxKind = "thread"
 	CloudSandboxKindPrebuild CloudSandboxKind = "prebuild"
+	CloudSandboxKindTest     CloudSandboxKind = "test" // the operator's connection test
 )
 
 // End reasons (cloud_sandboxes.end_reason; E2B kill_reason extended, design §4.3).
@@ -193,6 +194,10 @@ const (
 	// for example because its commits contain a secret file. The sandbox has the only copy of the
 	// work, so it is paused instead of ended.
 	CloudStateNotPushed = "not_pushed"
+	// CloudStateLeftOut: everything is saved except files that ton618 never saves, like .env. The error names them.
+	CloudStateLeftOut = "left_out"
+	// CloudStateUnproven: the last save worked, but nothing proves that it was everything. The error says why.
+	CloudStateUnproven = "unproven"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
 	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
 	CloudEventCreateAttemptFailed = "create_attempt_failed"
@@ -492,8 +497,10 @@ type CloudSandbox struct {
 	// a person says so or at KeepUntil. WorkLost: the provider lost it. SavedAt: the last push or copy of its
 	// work. PauseError: why it can't be paused now.
 	Used       bool   `json:"used,omitempty"`
-	UseCount   int64  `json:"useCount,omitempty"` // with ProviderRef: what a person decides about when they end it
-	Spare      bool   `json:"spare,omitempty"`    // no thread uses it any more, but its service still has it
+	UseCount   int64  `json:"useCount,omitempty"`
+	Failure    int64  `json:"failure,omitempty"`    // the number of the failed save that nothing has settled. With ID and UseCount: CloudDiskUse
+	SavesFirst bool   `json:"savesFirst,omitempty"` // when a person ends it now, its work is saved first
+	Spare      bool   `json:"spare,omitempty"`      // no thread uses it any more, but its service still has it
 	KeepUntil  string `json:"keepUntil,omitempty"`
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
@@ -557,11 +564,12 @@ type CloudSandboxPage struct {
 	Next      string         `json:"next,omitempty"`
 }
 
-// CloudDiskUse is a disk as a person saw it: which one, and how often it was used by then. A request to delete it carries
-// that back, so it never deletes another disk or later work.
+// CloudDiskUse is a disk as a person saw it: which one, how often it was used by then, and what was not saved. A request to
+// delete it carries that back, so it never deletes another disk or later work. So does the note that they were warned.
 type CloudDiskUse struct {
-	Ref string `json:"ref"`
-	Use int64  `json:"use"`
+	ID      string `json:"id"` // the sandbox. The provider's own name for a disk is not unique
+	Use     int64  `json:"use"`
+	Failure int64  `json:"failure,omitempty"` // the number of the failed save they saw (0 = none)
 }
 
 // CloudEndSeen is what a person saw when they chose to end a sandbox (POST /api/cloud/sandboxes/{id}/kill). NoSave: they were
@@ -577,6 +585,9 @@ type CloudKept struct {
 	CantPause []CloudSandbox `json:"cantPause"`
 	// CantSave: past their date, but their last save has no result yet. They are kept until it has one.
 	CantSave []CloudSandbox `json:"cantSave"`
+	// Waiting is how many are past their date and wait for their person: they have not been warned long enough, or
+	// nothing proves that their work is saved.
+	Waiting int `json:"waiting"`
 	// Leftovers: disks that no thread uses any more and that may have work. Only an operator ends them.
 	Leftovers []CloudSandbox `json:"leftovers"`
 }

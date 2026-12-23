@@ -60,6 +60,32 @@ func TestPauseWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// The provider answers a pause with a conflict. When it is paused already, because an earlier request worked and nobody heard
+// the answer, the row says paused too (TH-2662). When it still runs, the pause was refused, and the row says why.
+func TestPauseAnsweredWithAConflict(t *testing.T) {
+	ctx := context.Background()
+	for name, paused := range map[string]bool{"it is paused already": true, "it still runs": false} {
+		t.Run(name, func(t *testing.T) {
+			e, d, r := newUsedEnv(t, sandbox.IdlePause, proven)
+			svc, hook := e.sweeper(e.store)
+			hook.pauseAnswer = func() error {
+				if paused {
+					_, _, _ = d.Pause(ctx, sandbox.CallMeta{}, r.ProviderRef)
+				}
+				return &sandbox.ProviderError{Op: "pause sandbox", Status: 409, Message: "conflict", Kind: sandbox.ErrConflict}
+			}
+			_, err := svc.Pause(ctx, r.ID, person, "user")
+			want := protocol.CloudSandboxRunning
+			if paused {
+				want = protocol.CloudSandboxPaused
+			}
+			if got := e.get(r.ID); got.State != want || (err == nil) != paused || (got.PauseError == "") != paused {
+				t.Fatalf("sandbox %s, pause error %q, %v, want %s", got.State, got.PauseError, err, want)
+			}
+		})
+	}
+}
+
 // expireOperation is the time an open operation gets before another server may look into it.
 func (e *env) expireOperation(id string) {
 	e.sql(`UPDATE cloud_sandboxes SET op_until = NOW() - INTERVAL '1 second' WHERE id = $1`, id)

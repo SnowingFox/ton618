@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -150,7 +151,7 @@ func TestCreateWithoutAnAnswerKeepsItsPlace(t *testing.T) {
 	lost := &sandbox.ProviderError{Op: "create", Message: "timed out", Kind: sandbox.ErrRetryable}
 	for name, made := range map[string]bool{"there is a disk": true, "there is none": false} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.CircuitAfter = 100 }, "a", "b")
+			e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.CircuitAfter = 100; c.StuckAfter = 30 * time.Minute }, "a", "b")
 			views, _ := e.svc.ServiceViews(ctx)
 			first := e.drivers[views[0].ID]
 			first.FailNext("create", lost)

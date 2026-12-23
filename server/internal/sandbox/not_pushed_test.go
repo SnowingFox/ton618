@@ -79,7 +79,7 @@ func TestRefusedPushKeepsTheSandbox(t *testing.T) {
 		"archived": func(e *env, _ string) error { e.svc.EndThread(ctx, e.thread.ID, protocol.CloudEndRequest); return nil },
 		"End": func(e *env, id string) error {
 			_, err := e.svc.Kill(ctx, id, seenNow(t, e.store, id), person, protocol.CloudEndRequest)
-			if !errors.Is(err, sandbox.ErrNotPushed) || !strings.Contains(err.Error(), "contain .env. The sandbox is paused and keeps the work until ") {
+			if !errors.Is(err, sandbox.ErrNotPushed) || !strings.Contains(err.Error(), "contain .env. The sandbox is paused and keeps the work at least until ") {
 				return errors.Join(errors.New("End must say why the sandbox is kept"), err)
 			}
 			return nil
@@ -111,7 +111,7 @@ func TestKeptSandboxEnds(t *testing.T) {
 			}
 		}, protocol.CloudEndRequest},
 		"thread deleted": {func(e *env, id string) {
-			gone, err := e.store.DeleteThreadTree(ctx, e.thread.ID, []db.CloudDiskUse{seenNow(t, e.store, id).Disk})
+			gone, err := e.store.DeleteThreadTree(ctx, e.thread.ID, []db.CloudDiskUse{e.get(id).Disk()})
 			if err != nil {
 				e.t.Fatal(err)
 			}
@@ -135,9 +135,9 @@ func TestKeptSandboxEnds(t *testing.T) {
 	}
 }
 
-// The date of a sandbox whose save failed stays through more use, more failures and a push that proves
-// nothing. A complete push clears it, and the sandbox is kept like any other used one.
-func TestDateStaysUntilACompletePush(t *testing.T) {
+// What is not saved stays noted through waking and more failures. A new use moves the date, also then. A push without a
+// proof settles the failure and says what is missing, and only a proof clears that.
+func TestUnsavedWorkIsNotedUntilAProof(t *testing.T) {
 	ctx := context.Background()
 	e, sv, d, r := newRefusedEnv(t)
 	e.idle(r.ID)
@@ -173,12 +173,14 @@ func TestDateStaysUntilACompletePush(t *testing.T) {
 		sv.mu.Unlock()
 		e.idle(r.ID)
 		e.svc.Reconcile(ctx)
-		if !complete {
-			sameDate("after a push that proves nothing")
+		got := e.get(r.ID)
+		want, outcome := protocol.CloudStateUnproven, db.CloudSaveUnproven
+		if complete {
+			want, outcome = "", db.CloudSaveSaved
 		}
-	}
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.StateReason != "" || got.Error != "" || !got.KeepUntil.After(date) {
-		t.Fatalf("sandbox %s, reason %q, error %q, date %v, want it kept without them", got.State, got.StateReason, got.Error, got.KeepUntil)
+		if got.State != protocol.CloudSandboxPaused || got.StateReason != want || got.SaveOutcome != outcome || (got.Error == "") != complete || got.SaveFailure != 0 || !got.KeepUntil.After(date) {
+			t.Fatalf("complete %v: sandbox %s, reason %q, error %q, outcome %q, date %v", complete, got.State, got.StateReason, got.Error, got.SaveOutcome, got.KeepUntil)
+		}
 	}
 }
 
@@ -222,7 +224,6 @@ func TestRefusedPauseEndsAtTheDate(t *testing.T) {
 				t.Fatalf("sandbox %s (%s): the person was never told that work is not saved", got.State, got.EndReason)
 			}
 			e.warned(r.ID)
-			e.setDate(r.ID, "-1 minute")
 			if killFails {
 				d.FailNext("kill", errors.New("unavailable"))
 				if got := pass(); got.State != protocol.CloudSandboxKilling {

@@ -15,6 +15,7 @@ import (
 // ThreadDeletion is what went with a thread.
 type ThreadDeletion struct {
 	DriveBlobKeys []string
+	Threads       []string          // it and every thread that went with it: their turns have to stop
 	Crew          []protocol.Thread // archived, because their captain is gone
 	Sandboxes     []CloudSandboxRow // with a stored permit: the caller deletes them at the provider
 }
@@ -27,39 +28,13 @@ func (e *CloudDisksInUse) Error() string {
 	return fmt.Sprintf("%d cloud sandboxes with work would be deleted too", len(e.Disks))
 }
 
-// sameDisks compares what would be deleted with what a person confirmed.
-func sameDisks(found, confirmed []CloudDiskUse) bool {
-	order := func(a, b CloudDiskUse) int { return strings.Compare(a.Ref, b.Ref) }
-	a, b := slices.Clone(found), slices.Clone(confirmed)
+// coversDisks reports whether a person confirmed exactly the disks that would be deleted.
+func coversDisks(confirmed, found []CloudDiskUse) bool {
+	order := func(a, b CloudDiskUse) int { return strings.Compare(a.ID, b.ID) }
+	a, b := slices.Clone(confirmed), slices.Clone(found)
 	slices.SortFunc(a, order)
 	slices.SortFunc(b, order)
-	return slices.Equal(a, b)
-}
-
-// CheckThreadDeletion says early whether DeleteThreadTree would refuse, so a refused deletion stops no turn. Only
-// DeleteThreadTree decides.
-func (d *DB) CheckThreadDeletion(ctx context.Context, id string, confirmed []CloudDiskUse) error {
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `WITH RECURSIVE doomed AS (
-			SELECT id FROM threads WHERE id = $1
-			UNION SELECT t.id FROM threads t JOIN doomed d ON t.parent_thread_id = d.id OR t.integration_bot_id = d.id)
-		SELECT provider_ref, use_count FROM cloud_sandboxes
-		WHERE thread_id IN (SELECT id FROM doomed) AND kind = 'thread' AND NOT spare AND state NOT IN ('killed','failed') AND use_count > 0`, id)
-	if err != nil {
-		return fmt.Errorf("check thread deletion: %w", err)
-	}
-	found, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (u CloudDiskUse, err error) { return u, r.Scan(&u.Ref, &u.Use) })
-	if err != nil {
-		return fmt.Errorf("check thread deletion: %w", err)
-	}
-	if len(found) > 0 && !sameDisks(found, confirmed) {
-		return &CloudDisksInUse{Disks: found}
-	}
-	return nil
+	return slices.EqualFunc(a, b, CloudDiskUse.Covers)
 }
 
 // lockThreadTree locks a thread and all threads that go with it, level by level: nobody can add one below a locked
@@ -104,7 +79,8 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	if len(tree) == 0 {
 		return out, ErrNotFound
 	}
-	ending, err := permitThreadSandboxesTx(ctx, tx, tree, confirmed)
+	out.Threads = tree
+	ending, err := d.permitThreadSandboxesTx(ctx, tx, tree, confirmed)
 	if err != nil {
 		return out, err
 	}
@@ -153,52 +129,49 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 
 // permitThreadSandboxesTx locks the sandboxes of locked threads and permits their end. One that is being created has no
 // disk yet that anybody knows: it only loses its thread, and ends as soon as its create is over.
-func permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []string, confirmed []CloudDiskUse) (ending []string, err error) {
-	rows, err := tx.Query(ctx, `SELECT id, workspace_id, request_id, service_id, state, provider_ref, use_count FROM cloud_sandboxes
+func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []string, confirmed []CloudDiskUse) (ending []string, err error) {
+	rows, err := tx.Query(ctx, `SELECT s.id, s.use_count, `+cloudSaveFailure+`, s.provider_ref = '' FROM cloud_sandboxes s
 		WHERE thread_id = ANY($1) AND kind = 'thread' AND NOT spare AND state NOT IN ('killed','failed') ORDER BY id FOR UPDATE`, threads)
 	if err != nil {
 		return nil, fmt.Errorf("lock sandboxes of deleted threads: %w", err)
 	}
 	type box struct {
-		id, ws, request, service, state, ref string
-		use                                  int64
+		CloudDiskUse
+		creating bool
 	}
 	boxes, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (b box, err error) {
-		return b, r.Scan(&b.id, &b.ws, &b.request, &b.service, &b.state, &b.ref, &b.use)
+		return b, r.Scan(&b.ID, &b.Use, &b.Failure, &b.creating)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lock sandboxes of deleted threads: %w", err)
 	}
 	var used []CloudDiskUse
 	for _, b := range boxes {
-		if b.use > 0 {
-			used = append(used, CloudDiskUse{Ref: b.ref, Use: b.use})
+		if b.Use > 0 {
+			used = append(used, b.CloudDiskUse)
 		}
 	}
-	if len(used) > 0 && !sameDisks(used, confirmed) {
+	if !coversDisks(confirmed, used) {
 		return nil, &CloudDisksInUse{Disks: used}
 	}
 	for _, b := range boxes {
-		if b.ref == "" {
-			if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET spare = TRUE, state_version = state_version + 1, updated_at = NOW() WHERE id = $1`, b.id); err != nil {
-				return nil, fmt.Errorf("release a sandbox of a deleted thread: %w", cloudGuardError(err))
+		if b.creating {
+			spare := true
+			if err := d.transitionCloudSandboxTx(ctx, tx, b.ID, -1, "", CloudSandboxPatch{Spare: &spare}, nil, nil); err != nil {
+				return nil, fmt.Errorf("release a sandbox of a deleted thread: %w", err)
 			}
 			continue
 		}
-		permit := CloudPermitUnused
-		if b.use > 0 {
+		permit, reason, nobody := CloudPermitUnused, protocol.CloudEndThreadDeleted, ""
+		if b.Use > 0 {
 			permit = CloudPermitPerson
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET state = 'killing', end_permit = $2, end_permit_ref = provider_ref, end_permit_use = use_count,
-				end_reason = $3, spare = TRUE, busy_holder = '', state_version = state_version + 1, updated_at = NOW() WHERE id = $1`,
-			b.id, string(permit), protocol.CloudEndThreadDeleted); err != nil {
-			return nil, fmt.Errorf("permit the end of a sandbox of a deleted thread: %w", cloudGuardError(err))
+		if err := d.transitionCloudSandboxTx(ctx, tx, b.ID, -1, protocol.CloudSandboxKilling, CloudSandboxPatch{EndReason: &reason, BusyHolder: &nobody},
+			&CloudEventRow{Type: protocol.CloudEventKilling, Reason: reason, ActorKind: protocol.CloudActorUser, Data: map[string]any{"permit": string(permit)}},
+			storePermit(b.ID, permit, b.CloudDiskUse)); err != nil {
+			return nil, fmt.Errorf("permit the end of a sandbox of a deleted thread: %w", err)
 		}
-		if err := insertCloudEvent(ctx, tx, CloudEventRow{SandboxID: b.id, WorkspaceID: b.ws, Type: protocol.CloudEventKilling, FromState: b.state, ToState: string(protocol.CloudSandboxKilling),
-			Reason: protocol.CloudEndThreadDeleted, ActorKind: protocol.CloudActorUser, RequestID: b.request, ServiceID: b.service, Data: map[string]any{"permit": string(permit)}}); err != nil {
-			return nil, err
-		}
-		ending = append(ending, b.id)
+		ending = append(ending, b.ID)
 	}
 	return ending, nil
 }

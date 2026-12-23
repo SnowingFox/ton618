@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -129,14 +130,14 @@ func TestDeletingAThreadAsksAboutItsSandbox(t *testing.T) {
 		if _, err := k.store.GetThread(k.ctx, th.ID); err != nil || k.row(r.ID).State != protocol.CloudSandboxRunning {
 			t.Fatalf("captain %v: something was deleted: %v, sandbox %s", captain, err, k.row(r.ID).State)
 		}
-		if !strings.Contains(body, fmt.Sprintf(`"disks":[{"ref":%q,"use":1}]`, r.ProviderRef)) {
+		if !strings.Contains(body, fmt.Sprintf(`"disks":[{"id":%q,"use":1}]`, r.ID)) {
 			t.Fatalf("captain %v: the answer must name the disk and its use: %s", captain, body)
 		}
 		// Only exactly these disks and uses count as the person's decision.
-		for _, other := range []string{"?deleteSandbox=true", "?disks=" + r.ProviderRef + ":2", "?disks=other:1", "?disks=" + r.ProviderRef + ":1,other:1"} {
+		for _, other := range []string{"?deleteSandbox=true", "?disks=" + r.ID + ":2:0", "?disks=" + r.ID + ":1", "?disks=" + r.ProviderRef + ":1:0", "?disks=" + r.ID + ":1:0,other:1:0"} {
 			k.as(k.creatorTok, http.MethodDelete, path+other, http.StatusConflict)
 		}
-		k.as(k.creatorTok, http.MethodDelete, path+"?disks="+r.ProviderRef+":1", http.StatusNoContent)
+		k.as(k.creatorTok, http.MethodDelete, path+"?disks="+r.ID+":1:0", http.StatusNoContent)
 		k.wait(r.ID, protocol.CloudSandboxKilled)
 	}
 	unused := k.thread("workspace", false)
@@ -176,13 +177,13 @@ func TestEndExplainsAKeptSandbox(t *testing.T) {
 	th := k.thread("workspace", false)
 	r := k.sandboxFor(th, true)
 	end := "/api/cloud/sandboxes/" + r.ID + "/kill"
-	seen := protocol.CloudEndSeen{CloudDiskUse: protocol.CloudDiskUse{Ref: r.ProviderRef, Use: 1}}
+	seen := protocol.CloudEndSeen{CloudDiskUse: protocol.CloudDiskUse{Use: 1}}
 	// Without the disk and use they saw, nobody ends work.
 	if body := k.as(k.creatorTok, http.MethodPost, end, http.StatusConflict); !strings.Contains(body, `"sandbox_has_work"`) || k.row(r.ID).State != protocol.CloudSandboxRunning {
 		t.Fatal(body)
 	}
 	body := k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusConflict)
-	if !strings.Contains(body, "Not saved: no network. The sandbox is paused and keeps the work until ") {
+	if !strings.Contains(body, "Not saved: no network. The sandbox is paused and keeps the work at least until ") {
 		t.Fatal(body)
 	}
 	// Everybody who reads the thread sees the date. The reason can name files, so only the owner sees it.
@@ -197,7 +198,7 @@ func TestEndExplainsAKeptSandbox(t *testing.T) {
 	if body := k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusConflict); !strings.Contains(body, `"sandbox_has_work"`) || k.row(r.ID).State != protocol.CloudSandboxPaused {
 		t.Fatal(body)
 	}
-	seen.NoSave = true
+	seen.NoSave, seen.Failure = true, k.row(r.ID).SaveFailure
 	k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusOK)
 	k.wait(r.ID, protocol.CloudSandboxKilled)
 }
@@ -208,22 +209,22 @@ func TestSeeingTheWarningCountsForTheOwnerOnly(t *testing.T) {
 	k.svc.SetWorkSaver(failingSaver{})
 	r := k.sandboxFor(k.thread("workspace", false), true)
 	path := "/api/cloud/sandboxes/" + r.ID + "/warned"
-	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	seen := func() protocol.CloudDiskUse { return protocol.CloudDiskUse(k.row(r.ID).Disk()) }
+	k.send(k.creatorTok, http.MethodPost, path, seen(), http.StatusConflict) // nothing is wrong yet
+	k.send(k.creatorTok, http.MethodPost, "/api/cloud/sandboxes/"+r.ID+"/kill", protocol.CloudDiskUse{Use: 1}, http.StatusConflict)
+	k.send(k.viewerTok, http.MethodPost, path, seen(), http.StatusForbidden)
+	other := seen()
+	other.Failure++
+	k.send(k.creatorTok, http.MethodPost, path, other, http.StatusConflict)
 	if k.row(r.ID).WarnedAt != nil {
-		t.Fatal("nothing is wrong with the work yet, so nobody was warned")
+		t.Fatal("only the owner's look at this failure is a warning")
 	}
-	k.send(k.creatorTok, http.MethodPost, "/api/cloud/sandboxes/"+r.ID+"/kill",
-		protocol.CloudDiskUse{Ref: r.ProviderRef, Use: 1}, http.StatusConflict)
-	k.as(k.viewerTok, http.MethodPost, path, http.StatusForbidden)
-	if k.row(r.ID).WarnedAt != nil {
-		t.Fatal("somebody else's look is no warning")
-	}
-	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	k.send(k.creatorTok, http.MethodPost, path, seen(), http.StatusNoContent)
 	first := k.row(r.ID).WarnedAt
 	if first == nil {
 		t.Fatal("the owner saw it")
 	}
-	k.as(k.creatorTok, http.MethodPost, path, http.StatusNoContent)
+	k.send(k.creatorTok, http.MethodPost, path, seen(), http.StatusNoContent)
 	if again := k.row(r.ID).WarnedAt; again == nil || !again.Equal(*first) {
 		t.Fatalf("a later look moved the first one: %v, %v", first, again)
 	}
@@ -261,6 +262,8 @@ func TestAUseDuringTheDeletionStopsIt(t *testing.T) {
 			k := newKeptWork(t)
 			th := k.thread("workspace", path == "/api/bots/")
 			r := k.sandboxFor(th, false)
+			peer := &turnsPeer{stubCloudPeer: &stubCloudPeer{}, stopped: map[string]int{}}
+			k.srv.coordinator.SetPeerProxy(peer)
 			ctx, cancel := context.WithTimeout(k.ctx, 12*time.Second)
 			defer cancel()
 			tx, err := k.store.Pool().Begin(ctx)
@@ -295,12 +298,61 @@ func TestAUseDuringTheDeletionStopsIt(t *testing.T) {
 			if code == http.StatusNoContent {
 				k.wait(r.ID, protocol.CloudSandboxKilled)
 			}
+			if len(peer.stopped) != 0 {
+				t.Errorf("the refused deletion stopped the turns of %v", peer.stopped)
+			}
 			got := k.row(r.ID)
 			if code != http.StatusConflict || got.State == protocol.CloudSandboxKilled {
 				t.Errorf("unconfirmed delete returned %d, uses=%d permit=%s state=%s provider=%q", code, got.UseCount, got.EndPermit, got.State, k.drv.State(got.ProviderRef))
 			}
 		})
 	}
+}
+
+// turnsPeer is a draining server on which every thread has a running turn.
+type turnsPeer struct {
+	*stubCloudPeer
+	mu      sync.Mutex
+	stopped map[string]int
+}
+
+func (p *turnsPeer) ActiveTurnID(string) string { return "turn-live" }
+func (p *turnsPeer) CancelTurn(_ context.Context, threadID string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stopped[threadID]++
+	return nil
+}
+
+// A refused deletion stops nobody's turn. One that works stops the turns of everything that went with it: the captain, its
+// side and integration threads, and its crew.
+func TestDeletionStopsTurnsOnlyWhenItWorks(t *testing.T) {
+	k := newKeptWork(t)
+	captain := k.thread("workspace", true)
+	want := []string{captain.ID}
+	for _, th := range []protocol.Thread{{Title: "side", ParentThreadID: captain.ID}, {Title: "chat", IntegrationBotID: captain.ID}, {Title: "crew", CaptainID: captain.ID}} {
+		th.WorkspaceID, th.TargetID, th.CreatedByUserID, th.Harness, th.Status = k.teamWS.ID, captain.TargetID, k.creator.ID, captain.Harness, captain.Status
+		out, err := k.store.CreateThread(k.ctx, th)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, out.ID)
+	}
+	r := k.sandboxFor(captain, true)
+	peer := &turnsPeer{stubCloudPeer: &stubCloudPeer{}, stopped: map[string]int{}}
+	k.srv.coordinator.SetPeerProxy(peer)
+	path := "/api/bots/" + captain.ID
+	k.as(k.creatorTok, http.MethodDelete, path, http.StatusConflict)
+	if len(peer.stopped) != 0 {
+		t.Fatalf("a refused deletion stopped %v", peer.stopped)
+	}
+	k.as(k.creatorTok, http.MethodDelete, path+"?disks="+r.ID+":1:0", http.StatusNoContent)
+	for _, id := range want {
+		if peer.stopped[id] != 1 {
+			t.Errorf("thread %s stopped %d times, want once: %v", id, peer.stopped[id], peer.stopped)
+		}
+	}
+	k.wait(r.ID, protocol.CloudSandboxKilled)
 }
 
 // seenNow is a sandbox as a person sees it at this moment.
@@ -310,5 +362,5 @@ func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
+	return sandbox.Seen{Disk: r.Disk(), NoSave: true}
 }

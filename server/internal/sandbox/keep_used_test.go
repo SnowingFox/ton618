@@ -12,6 +12,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
+// proven is a save with a proof that nothing is left.
+var proven = fixedSaver{saved: sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef", Complete: true}}
+
 // fixedSaver is a save with a given outcome.
 type fixedSaver struct {
 	saved sandbox.SavedWork
@@ -51,9 +54,9 @@ func (e *env) wantDisk(d *fake.Driver, r db.CloudSandboxRow) {
 func TestUsedSandboxKeepsItsDisk(t *testing.T) {
 	ctx := context.Background()
 	saves := map[string]fixedSaver{
-		"pushed": {saved: sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef"}},
-		"clean":  {saved: sandbox.SavedWork{Branch: "ton/x"}},
-		"failed": {err: errors.New("the sandbox's agent is not connected")},
+		"pushed":   {saved: sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef", Complete: true}},
+		"unproven": {saved: sandbox.SavedWork{Branch: "ton/x"}},
+		"failed":   {err: errors.New("the sandbox's agent is not connected")},
 	}
 	ends := map[string]func(e *env, r db.CloudSandboxRow){
 		"idle": func(e *env, r db.CloudSandboxRow) { e.idle(r.ID) },
@@ -191,12 +194,12 @@ func TestCreateWhoseAnswerIsLostKeepsTheDisk(t *testing.T) {
 	}
 }
 
-// seenNow is a sandbox as a person sees it at this moment.
+// seenNow is a sandbox as a person sees it at this moment, who doesn't count on a save.
 func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
 	t.Helper()
 	r, err := store.GetCloudSandbox(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sandbox.Seen{Disk: db.CloudDiskUse{Ref: r.ProviderRef, Use: r.UseCount}, NoSave: r.State != protocol.CloudSandboxRunning || r.SaveFailedAt != nil}
+	return sandbox.Seen{Disk: r.Disk(), NoSave: true}
 }

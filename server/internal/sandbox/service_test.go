@@ -152,7 +152,7 @@ func newEnv(t *testing.T, mutate func(*sandbox.Config), services ...string) *env
 	if err := e.svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
-	e.svc.SetWorkSaver(fixedSaver{saved: sandbox.SavedWork{Branch: "ton/x"}})
+	e.svc.SetWorkSaver(proven)
 	// Only this test's services: disable any others (another test's leftovers).
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, Title: "cloud " + suffix, Harness: protocol.HarnessClaudeCode})
 	if err != nil {

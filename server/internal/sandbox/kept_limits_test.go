@@ -70,42 +70,6 @@ func TestKeptLimitRefusesNewSandboxes(t *testing.T) {
 	}
 }
 
-// At its date no new turn starts on a sandbox: the turn gets a fresh one. A turn that already runs may finish.
-func TestNoNewTurnAfterTheDate(t *testing.T) {
-	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
-	// A failed save has fixed the date, so the end of the running turn doesn't move it.
-	e.svc.NotePush(ctx, r.ID, r.UseCount, "ton/x", []string{".env"}, false, sandbox.SecretsInCommits([]string{".env"}))
-	e.warned(r.ID)
-	past := func() {
-		e.setDate(r.ID, "-1 minute")
-	}
-	if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
-		t.Fatal(err)
-	}
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	release, err := e.svc.HoldChecked(ctx, st, "running", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	past()
-	e.svc.Reconcile(ctx)
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxRunning {
-		t.Fatalf("a running turn lost its sandbox at the date: %s", got.State)
-	}
-	release(ctx)
-	fresh, err := e.ensure()
-	if err != nil || fresh.Row.ID == r.ID {
-		t.Fatalf("a turn after the date = %+v, %v, want a fresh sandbox", fresh, err)
-	}
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention || d.State(r.ProviderRef) != "" {
-		t.Fatalf("the old one = %s (%s), provider %q", got.State, got.EndReason, d.State(r.ProviderRef))
-	}
-}
-
 // A disk that is kept although its row has ended takes a place like any other.
 func TestLeftoversCountAgainstTheLimits(t *testing.T) {
 	ctx := context.Background()

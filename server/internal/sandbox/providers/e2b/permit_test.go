@@ -8,7 +8,7 @@ import (
 
 // permitOn is the permit to delete a sandbox, as a row carries it.
 func permitOn(ref string) sandbox.EndPermit {
-	p, err := sandbox.PermitOf(db.CloudSandboxRow{State: protocol.CloudSandboxKilling, ProviderRef: ref, EndPermit: db.CloudPermitUnused, EndPermitRef: ref})
+	p, err := sandbox.PermitOf(db.CloudSandboxRow{State: protocol.CloudSandboxKilling, ProviderRef: ref, EndPermit: db.CloudPermitUnused})
 	if err != nil {
 		panic(err)
 	}

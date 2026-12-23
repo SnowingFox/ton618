@@ -356,7 +356,15 @@ func TestCloudSyncFolderUploadBaselineRebuildAndConflictApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Kill(ctx, live.ID, seenNow(t, e.pg, live.ID), sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
+	// Nothing proves that the copy on the server is everything, so the first End says so and keeps the sandbox.
+	end := func() (db.CloudSandboxRow, error) {
+		return e.svc.Kill(ctx, live.ID, seenNow(t, e.pg, live.ID), sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest)
+	}
+	var kept *sandbox.KeptError
+	if r, err := end(); !errors.As(err, &kept) || r.State != protocol.CloudSandboxPaused || r.SaveOutcome != db.CloudSaveUnproven {
+		t.Fatalf("the first End = %s, %q, %v, want it kept", r.State, r.SaveOutcome, err)
+	}
+	if _, err := end(); err != nil {
 		t.Fatal(err)
 	}
 	// Fresh sandbox filesystem (new home dir).

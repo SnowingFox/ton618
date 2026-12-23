@@ -47,10 +47,19 @@ func (s *Service) finishPause(ctx context.Context, e *svcEntry, r db.CloudSandbo
 		return s.markPausedBy(ctx, r, Info{PauseMode: pr.Mode}, actor, reason, reqID, res.ProviderRequestID)
 	}
 	s.recordCallFailure(ctx, e, perr)
-	if unclear(perr) {
-		if info, err := s.providerInfo(ctx, e, r); err == nil && (info.State == ProviderPaused || info.State == ProviderStopped) {
+	// A conflict can mean that it is paused already: an earlier request worked, and its answer was lost.
+	open, conflict := unclear(perr), errors.Is(perr, ErrConflict)
+	if open || conflict {
+		switch info, err := s.providerInfo(ctx, e, r); {
+		case err == nil && (info.State == ProviderPaused || info.State == ProviderStopped):
 			return s.markPausedBy(ctx, r, info, actor, reason, reqID, res.ProviderRequestID)
+		case err == nil && info.State == ProviderGone:
+			return s.markGone(ctx, r, r.StateVersion, protocol.CloudEndLost, "", perr)
+		case err != nil || info.State == ProviderPausing:
+			open = true
 		}
+	}
+	if open {
 		out, err := s.transition(ctx, r, "", db.CloudSandboxPatch{ClaimFor: durp(0), PauseError: strp(perr.Error())}, nil)
 		if err != nil {
 			s.logSandbox(r, "leave the pause open: %v", err)
@@ -130,8 +139,11 @@ func (s *Service) waitForOperation(ctx context.Context, req StartRequest, e *svc
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	if r.State.Terminal() || r.State == protocol.CloudSandboxKilling {
+	switch {
+	case r.State.Terminal():
 		return r, db.ErrCloudStateConflict // look again
+	case r.State == protocol.CloudSandboxKilling:
+		return r, endingError{r.ID}
 	}
 	return r, nil
 }

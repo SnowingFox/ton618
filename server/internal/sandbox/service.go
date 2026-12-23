@@ -39,7 +39,8 @@ type Store interface {
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
 	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration) error
-	CloudPersonWarned(ctx context.Context, id string) error
+	CloudPersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error)
+	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
 	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error
@@ -288,7 +289,7 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		LastRunningAt: rfcPtr(r.LastRunningAt), LastActiveAt: rfcPtr(r.LastActiveAt), ExpiresAt: rfcPtr(r.ExpiresAt),
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
-		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount,
+		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: savesFirst(r),
 		SavedAt: rfcPtr(r.SavedAt), PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
 	}
 	if d := shownDate(r); !d.IsZero() && !r.Spare {

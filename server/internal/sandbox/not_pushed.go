@@ -25,7 +25,13 @@ var ErrNothingToPushTo = errors.New("the thread has no checkout in its sandbox")
 
 const notSavedPrefix, notPushedPrefix = "Not saved: ", "Not pushed"
 
+// unproven is why nobody can tell whether a save got everything.
+type unproven struct{ error }
+
 func notSavedText(why error) string {
+	if errors.As(why, &unproven{}) {
+		return "Maybe not everything is saved: " + why.Error()
+	}
 	if rest, ok := strings.CutPrefix(why.Error(), ErrNotPushed.Error()); ok {
 		return notPushedPrefix + rest
 	}
@@ -49,14 +55,15 @@ type KeptError struct {
 func (e *KeptError) Error() string { return notSavedText(e.Why) + ". " + e.How }
 func (e *KeptError) Unwrap() error { return e.Why }
 
-// HasUnsavedWork reports whether an earlier save or push of the sandbox failed and nothing has settled it.
+// HasUnsavedWork reports whether an earlier save or push of the sandbox failed and nothing has settled it. Files that
+// ton618 never saves are no such failure.
 func (s *Service) HasUnsavedWork(ctx context.Context, id string) bool {
 	r, err := s.db.GetCloudSandbox(ctx, id)
-	return err == nil && !r.State.Terminal() && r.SaveFailedAt != nil
+	return err == nil && !r.State.Terminal() && r.SaveFailure > 0 && r.StateReason != protocol.CloudStateLeftOut
 }
 
-// NotePush records the outcome of ton618's push, or copy to the server, at the end of the turn that was use. Any
-// failure sets the date and the reason. Both stay until a push is complete.
+// NotePush records the outcome of ton618's push, or copy to the server, at the end of the turn that was use. A failure
+// and its reason stay until it is settled.
 func (s *Service) NotePush(ctx context.Context, id string, use int64, branch string, files []string, complete bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // the push may have used up its own time
 	defer cancel()
@@ -87,7 +94,7 @@ func (s *Service) keepUsed(ctx context.Context, r db.CloudSandboxRow, version in
 		return out, nil
 	case perr == nil:
 		s.logSandbox(out, "used: paused instead of ended (%s, save: %v)", reason, why)
-		return out, &KeptError{Why: why, How: "The sandbox is paused and keeps the work until " + shownDate(out).UTC().Format("Jan 2, 15:04 UTC") + ". End it again to delete it"}
+		return out, &KeptError{Why: why, How: "The sandbox is paused and keeps the work at least until " + shownDate(out).UTC().Format("Jan 2, 15:04 UTC") + ". End it again to delete it"}
 	case errors.Is(perr, db.ErrCloudStateConflict) || errors.Is(perr, db.ErrConflict) || out.State != protocol.CloudSandboxRunning:
 		return out, perr // used, paused or ended meanwhile, or nobody knows yet
 	}

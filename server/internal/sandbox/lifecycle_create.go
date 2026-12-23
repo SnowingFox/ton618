@@ -97,6 +97,13 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		}
 	}
 	if len(usable) == 0 {
+		if len(failed) == 0 {
+			if ending, err := s.db.EndingThreadSandbox(ctx, req.ThreadID); err != nil {
+				return nil, err
+			} else if ending != "" {
+				return nil, endingError{ending}
+			}
+		}
 		switch {
 		case len(failed) > 0:
 			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.Join(failed, "; "))
@@ -123,6 +130,9 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 			}
 		}
 		return nil, heldStart(err, db.CloudSandboxRow{})
+	}
+	if outcome.Ending != "" {
+		return nil, endingError{outcome.Ending}
 	}
 	row = outcome.Row
 	s.emit(row)

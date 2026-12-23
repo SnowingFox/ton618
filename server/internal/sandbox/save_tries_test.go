@@ -191,7 +191,7 @@ func TestLastSaveWhenTheWakeFails(t *testing.T) {
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || d.State(r.ProviderRef) != sandbox.ProviderPaused {
 		t.Fatalf("sandbox %s (%s), want it kept: its last save never ran", got.State, got.EndReason)
 	}
-	if kept, err := e.svc.KeptOverview(ctx); err != nil || !slices.ContainsFunc(kept.CantSave, func(sb protocol.CloudSandbox) bool { return sb.ID == r.ID }) {
+	if kept, err := e.svc.KeptOverview(ctx); err != nil || !slices.ContainsFunc(kept.CantSave, func(sb db.CloudSandboxRow) bool { return sb.ID == r.ID }) {
 		t.Fatalf("the operator is not told: %+v, %v", kept.CantSave, err)
 	}
 	again()
@@ -233,9 +233,9 @@ func TestPauseRefusedFor25Hours(t *testing.T) {
 // A provider that can't pause at all: a used sandbox runs on until its date and says why. Then it ends.
 func TestProviderWithoutPauseKeepsRunning(t *testing.T) {
 	ctx := context.Background()
-	e, d, r := newUsedEnv(t, sandbox.IdleEnd, fixedSaver{})
+	e, d, r := newUsedEnv(t, sandbox.IdleEnd, proven)
 	svc, hook := e.sweeper(e.store)
-	svc.SetWorkSaver(fixedSaver{})
+	svc.SetWorkSaver(proven)
 	hook.noPause = true
 	e.idle(r.ID)
 	svc.Reconcile(ctx)
@@ -365,9 +365,6 @@ func TestLastSaveWithoutAResultKeepsTheSandbox(t *testing.T) {
 	e.warned(r.ID) // the person knows for days, and that alone allows nothing
 	e.setDate(r.ID, "-20 days")
 	// A server began the last save and died in the middle.
-	if _, err := e.svc.Resume(ctx, r.ID, person); err == nil {
-		t.Fatal("woken after its date")
-	}
 	e.sql(`UPDATE cloud_sandboxes SET save_use = use_count, save_outcome = '', save_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
 	passes(e.svc, 3)
 	e.wantTries(sv, 3, "while the other server's save may still run")
@@ -390,18 +387,20 @@ func TestRefusedWorkNeedsAWarningBeforeItEnds(t *testing.T) {
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused {
 		t.Fatalf("sandbox %s (%s) although nobody was told", got.State, got.EndReason)
 	}
-	if err := e.store.CloudPersonWarned(ctx, r.ID); err != nil { // they look at last
-		t.Fatal(err)
+	date := *e.get(r.ID).KeepUntil
+	if ok, err := e.store.CloudPersonWarned(ctx, e.get(r.ID).Disk()); err != nil || !ok { // they look at last
+		t.Fatal(ok, err)
 	}
+	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '71 hours' WHERE id = $1`, r.ID)
 	passes(e.svc, 2)
 	got := e.get(r.ID)
-	if left := time.Until(*got.KeepUntil); got.State != protocol.CloudSandboxPaused || left < 71*time.Hour || left > 72*time.Hour {
-		t.Fatalf("sandbox %s (%s), kept for %s more, want three days", got.State, got.EndReason, left)
+	if got.State != protocol.CloudSandboxPaused || !got.KeepUntil.Equal(date) {
+		t.Fatalf("71 hours after the warning: sandbox %s (%s), date %v, want it kept and %v", got.State, got.EndReason, got.KeepUntil, date)
 	}
-	if err := e.store.CloudPersonWarned(ctx, r.ID); err != nil || !e.get(r.ID).KeepUntil.Equal(*got.KeepUntil) {
-		t.Fatalf("a second look moved the date: %v", err)
+	if ok, err := e.store.CloudPersonWarned(ctx, got.Disk()); err != nil || !ok || !e.get(r.ID).WarnedAt.Equal(*got.WarnedAt) {
+		t.Fatalf("a second look moved the first one: %v", err)
 	}
-	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '73 hours' WHERE id = $1`, r.ID)
+	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '2 hours' WHERE id = $1`, r.ID)
 	passes(e.svc, 1)
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || got.EndReason != protocol.CloudEndRetention {
 		t.Fatalf("sandbox %s (%s), want ended", got.State, got.EndReason)

@@ -54,7 +54,7 @@ func TestOldSandboxesGetADateAndAGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{
-		"active": "2026-12-27T10:00:00Z", "paused": "2026-12-27T10:00:00Z", "refused": "2026-12-27T10:00:00Z", "new": "2026-12-27T10:00:00Z", "ended": "",
+		"active": "2026-12-27T10:00:00Z", "paused": "2026-12-27T10:00:00Z", "refused": "2026-12-26T10:00:00Z", "new": "2026-12-27T10:00:00Z", "ended": "",
 	} {
 		r, err := store.GetCloudSandbox(ctx, id)
 		got := ""

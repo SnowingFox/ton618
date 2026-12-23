@@ -498,12 +498,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
-			var seen protocol.CloudEndSeen
-			if err := decodeJSON(r, &seen); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-				return
-			}
-			out, err = s.endSandboxOnRequest(ctx, row.ID, seen, actor)
+			out, err = s.endSandboxOnRequest(r, row.ID, actor)
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`
@@ -519,7 +514,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			out, err = s.cloud.Extend(ctx, row.ID, in.Minutes, actor)
 		}
 		if err != nil {
-			writeCloudActionError(w, err)
+			writeCloudActionError(w, err, full)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full))

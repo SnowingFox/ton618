@@ -164,8 +164,8 @@ func (s *Service) providerUntil(r db.CloudSandboxRow, info Info) *time.Time {
 	return &at
 }
 
-// Seen is what a person saw when they chose to end a sandbox: exactly this disk and use, and NoSave when they were told
-// that the work in it is not saved first.
+// Seen is what a person saw when they chose to end a sandbox: this disk, its use and what was not saved, and NoSave when
+// they were told that the work in it is not saved first.
 type Seen struct {
 	Disk   db.CloudDiskUse
 	NoSave bool
@@ -182,15 +182,14 @@ func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, r
 		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
 	}
 	person := actor.Kind == protocol.CloudActorUser
-	saveFirst := r.State == protocol.CloudSandboxRunning && r.SaveFailedAt == nil && !r.Spare
 	switch {
 	case r.UseCount == 0:
 		return s.endAt(ctx, id, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, actor, reason)
 	case !person:
 		return s.keepUsed(ctx, r, anyVersion, actor, reason, nil)
-	case seen.Disk != diskOf(r), !saveFirst && !seen.NoSave: // or the save they counted on has failed since
-		return r, &DisksInUseError{Disks: []db.CloudDiskUse{diskOf(r)}}
-	case saveFirst:
+	case !seen.Disk.Covers(r.Disk()), !savesFirst(r) && !seen.NoSave && r.SaveOutcome != db.CloudSaveSaved: // the save they counted on can't run any more
+		return r, &DisksInUseError{Disks: []db.CloudDiskUse{r.Disk()}}
+	case savesFirst(r):
 		out, why := s.saveWork(ctx, r, anyVersion)
 		if errors.Is(why, db.ErrConflict) || errors.Is(why, db.ErrCloudStateConflict) {
 			return out, why
@@ -200,6 +199,13 @@ func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, r
 		}
 	}
 	return s.endAt(ctx, id, anyVersion, db.CloudPermitPerson, seen.Disk, actor, reason)
+}
+
+// savesFirst reports whether the work of a running sandbox is saved before a person ends it. Not when a save of it has
+// shown that something stays behind: then they know that, and ending it is their choice.
+func savesFirst(r db.CloudSandboxRow) bool {
+	return r.State == protocol.CloudSandboxRunning && !r.Spare && r.SaveOutcome != db.CloudSaveRefused && r.SaveOutcome != db.CloudSaveUnproven &&
+		(r.SaveFailure == 0 || r.StateReason == protocol.CloudStateLeftOut)
 }
 
 // DisksInUseError: the person has not decided about these disks, or about work that came later.

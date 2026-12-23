@@ -3,13 +3,19 @@ package sandbox
 import (
 	"context"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// Kept is what an operator should look at (protocol.CloudKept).
+type Kept struct {
+	CantPause, CantSave, Leftovers []db.CloudSandboxRow
+	Waiting                        int
+}
+
 // KeptOverview lists what an operator should look at: sandboxes that can't be paused, those whose last save can't run,
 // and disks that no thread uses any more (sweepOrphans).
-func (s *Service) KeptOverview(ctx context.Context) (protocol.CloudKept, error) {
-	out := protocol.CloudKept{CantPause: []protocol.CloudSandbox{}, CantSave: []protocol.CloudSandbox{}, Leftovers: []protocol.CloudSandbox{}}
+func (s *Service) KeptOverview(ctx context.Context) (out Kept, err error) {
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
 		return out, err
@@ -19,17 +25,20 @@ func (s *Service) KeptOverview(ctx context.Context) (protocol.CloudKept, error) 
 		switch {
 		case r.Spare && (r.ProviderRef == "" || r.UseCount == 0 || r.State == protocol.CloudSandboxKilling): // it ends or is settled by itself
 		case r.Spare:
-			out.Leftovers = append(out.Leftovers, s.View(r))
+			out.Leftovers = append(out.Leftovers, r)
 		case r.State == protocol.CloudSandboxRunning && r.PauseError != "":
-			out.CantPause = append(out.CantPause, s.View(r))
-		case r.UseCount > 0 && r.KeepUntil != nil && !now.Before(*r.KeepUntil):
-			out.CantSave = append(out.CantSave, s.View(r))
+			out.CantPause = append(out.CantPause, r)
+		case r.UseCount == 0 || r.KeepUntil == nil || now.Before(*r.KeepUntil):
+		case r.SaveOutcome == db.CloudSaveNoResult:
+			out.CantSave = append(out.CantSave, r)
+		case r.SaveOutcome != db.CloudSaveSaved:
+			out.Waiting++
 		}
 	}
 	return out, nil
 }
 
-// NeedsOperator is how many sandboxes an operator should look at. It is in the server's health answer, so a monitor
+// NeedsOperator is how many sandboxes an operator should look at. Those that wait for their person are not among them. It is in the server's health answer, so a monitor
 // can raise an alert.
 func (s *Service) NeedsOperator(ctx context.Context) int {
 	kept, err := s.KeptOverview(ctx)

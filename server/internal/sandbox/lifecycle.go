@@ -3,7 +3,6 @@ package sandbox
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -32,8 +31,6 @@ type StartRequest struct {
 	// SkipAgentBootstrap skips starting/waiting for the ton618-daemon over /ws/nodes (used by
 	// interactive wakes when the server has no inbound URL sandboxes can dial, e.g. local dev).
 	SkipAgentBootstrap bool
-	// lastSave: the wake is for the last save, which may come after the date.
-	lastSave bool
 }
 
 // Started is a ready sandbox: connected, daemon registered.
@@ -144,11 +141,8 @@ func (s *Service) lockSandboxOp(id string) func() {
 	}
 }
 
-// Ensure returns a ready sandbox for the owner thread: its live one (resumed if paused) or a
-// new one. Concurrent calls for the same thread ID (e.g. main + side thread cold-starting
-// simultaneously) are serialized so they share one newly created sandbox and never race to
-// create two.
-func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error) {
+// ensure makes one try. An endingError says that it has to wait first (Ensure).
+func (s *Service) ensure(ctx context.Context, req StartRequest) (*Started, error) {
 	if !s.Enabled() {
 		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrCloudOff}
 	}
@@ -165,15 +159,8 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 		}
 		defer unlock()
 
-		for attempt := 0; attempt < 2; attempt++ {
+		for attempt := 0; attempt < 3; attempt++ {
 			live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID)
-			if err == nil && live.KeepUntil != nil && !s.now().Before(*live.KeepUntil) && !s.Busy(live.ID) && live.BusyHolder == "" && !underway(live) {
-				// Its date has passed: no new turn starts on it. It ends, and this one gets a fresh one.
-				if eerr := s.endAtDate(ctx, live); eerr != nil {
-					return nil, eerr
-				}
-				break
-			}
 			if err == nil {
 				started, rerr := s.resume(ctx, req, live)
 				if rerr == nil {
@@ -182,9 +169,12 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
+				if errors.As(rerr, &endingError{}) {
+					return nil, rerr
+				}
 				// Concurrent state transition (e.g. idle sandbox paused/killed right as we read it):
-				// re-read GetLiveThreadSandbox once so we cleanly resume or create fresh.
-				if errors.Is(rerr, db.ErrCloudStateConflict) && attempt == 0 {
+				// re-read GetLiveThreadSandbox so we cleanly resume or create fresh.
+				if errors.Is(rerr, db.ErrCloudStateConflict) && attempt < 2 {
 					continue
 				}
 				var ge *GateError
@@ -213,24 +203,6 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 		}
 	}
 	return s.create(ctx, req)
-}
-
-// endAtDate ends a sandbox whose date has passed, after its last save. Without a result of that save, or when the
-// person was never told that work is not saved, it stays, and the error says what can be done.
-func (s *Service) endAtDate(ctx context.Context, r db.CloudSandboxRow) error {
-	if s.lastSaveDue(r) {
-		r = s.lastSave(ctx, r)
-	}
-	_, err := s.endAt(ctx, r.ID, anyVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)
-	if !errors.Is(err, db.ErrCloudNoPermit) {
-		return err
-	}
-	why := "Its last save has no result yet"
-	if r.Error != "" {
-		why = r.Error
-	}
-	return &GateError{Code: protocol.CloudErrSandboxStartFailed, RequestID: r.RequestID, SandboxID: r.ID, transient: true,
-		Err: fmt.Errorf("%w, and work in it may be only there. %s. Try again later, or end the sandbox to go on without that work", db.ErrCloudPastDate, why)}
 }
 
 // Exec runs a command in a sandbox (prebuild setup, checkout helpers).
