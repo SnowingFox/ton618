@@ -133,7 +133,7 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 			if name == "a turn still runs" {
-				if err := store.RenewCloudHolds(ctx, []db.CloudHold{{SandboxID: id, Server: "server", Number: 1, Holder: "trn"}}); err != nil {
+				if _, err := store.TakeCloudHold(ctx, db.CloudHold{SandboxID: id, Server: "server", Number: 1, Holder: "trn"}, false); err != nil {
 					t.Fatal(err)
 				}
 			}

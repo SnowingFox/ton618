@@ -21,7 +21,6 @@ type sandboxLease struct {
 	id          string
 	holders     map[uint64]string // unique lease token → holder label (turn id)
 	sideHolders map[uint64]bool   // subset of holders belonging to read-only side threads
-	rows        sync.Mutex        // one change of this lease's rows in cloud_sandbox_holds at a time
 	ctx         context.Context
 	cancel      context.CancelFunc
 	tickMu      sync.Mutex
@@ -189,8 +188,6 @@ func (l *sandboxLease) renew() {
 }
 
 func (l *sandboxLease) renewOnce() {
-	l.rows.Lock() // a hold that is given back meanwhile must not come back
-	defer l.rows.Unlock()
 	var holds []db.CloudHold
 	l.s.mu.Lock()
 	if l.s.leases[l.id] == l {
@@ -217,8 +214,6 @@ func (s *Service) dropHold(ctx context.Context, h db.CloudHold) {
 
 // giveBack ends one hold of this lease, which is no longer in l.holders, whatever became of the turn's context.
 func (l *sandboxLease) giveBack(ctx context.Context, h db.CloudHold, idle db.CloudSandboxPatch) {
-	l.rows.Lock()
-	defer l.rows.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	row, _, err := l.s.db.GiveBackCloudHold(ctx, h, idle)
