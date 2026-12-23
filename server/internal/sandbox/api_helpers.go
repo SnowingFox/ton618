@@ -300,6 +300,9 @@ func (s *Service) SaveService(ctx context.Context, id string, in protocol.CloudS
 		}
 		row.Sizes = normalized
 	}
+	if err := s.oneEntryPerAccount(ctx, row); err != nil {
+		return protocol.CloudService{}, err
+	}
 	saved, err := s.db.UpsertCloudService(ctx, row, keepKey)
 	if err != nil {
 		return protocol.CloudService{}, err

@@ -24,7 +24,8 @@ type CloudDisk struct {
 
 // KeepCloudDisk gives a disk its one row, so that it counts, is listed and can only end with a permit (TON-362).
 // The row is spare: no thread uses it. That is the row it was made for, when that one names this disk or none, else
-// a new one. A disk that somebody may have used counts as used. ErrConflict: a live row has it.
+// a new one. A disk that somebody may have used counts as used. ErrConflict: a live row has it, also when that row
+// belongs to another service entry for the same provider account (TON-421).
 func (d *DB) KeepCloudDisk(ctx context.Context, disk CloudDisk) (CloudSandboxRow, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -34,6 +35,14 @@ func (d *DB) KeepCloudDisk(ctx context.Context, disk CloudDisk) (CloudSandboxRow
 	state := protocol.CloudSandboxPaused
 	if disk.Running {
 		state = protocol.CloudSandboxRunning
+	}
+	var theirs bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_sandboxes WHERE id = $1 AND service_id NOT IN ($2, '')
+		AND provider_ref IN ($3, '') AND state NOT IN ('killed', 'failed'))`, disk.SandboxID, disk.ServiceID, disk.Ref).Scan(&theirs); err != nil {
+		return CloudSandboxRow{}, err
+	}
+	if theirs { // it lives in this disk, or still waits for it
+		return CloudSandboxRow{}, fmt.Errorf("%w: sandbox %s of another service has this disk", ErrConflict, disk.SandboxID)
 	}
 	var id, ref, cur string
 	var spare bool
