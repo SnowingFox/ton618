@@ -370,7 +370,24 @@ func (d *DB) ListActiveTasksForWorkspace(ctx context.Context, workspaceID string
 	return out, rows.Err()
 }
 
-// ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet.
+// routineCaptainTurns are the turns of captains in workspace $1 that hold only routine talk with crew: every
+// message in them is marked routine and has no file, the captain didn't mark the turn for its owner, and it
+// didn't fail or ask for a decision. The captain's chat leaves out what the captain wrote in them
+// (packages/views/thread/crew-update-visibility.ts, which looks closer: a turn with other messages can hide a
+// part of it, and a picture shows in any turn).
+const routineCaptainTurns = `
+	SELECT r.id FROM turns r JOIN threads c ON c.id = r.thread_id
+	WHERE c.workspace_id = $1 AND c.is_captain AND c.archived = FALSE
+		AND r.source->>'report' = 'routine' AND r.attachments IN ('[]', 'null') AND r.status NOT IN ('failed', 'cancelled')
+		AND NOT EXISTS (SELECT 1 FROM thread_blocks b WHERE b.turn_id = r.id AND (b.kind IN ('plan', 'question', 'approval')
+			OR (b.kind = 'steer' AND (b.payload->'source'->>'report' IS DISTINCT FROM 'routine' OR b.payload ? 'attachments'))
+			OR (b.kind = 'tool_call' AND b.payload->>'toolName' = '` + protocol.ForOwnerToolName + `')))`
+
+// silentReplyPattern is a text the chat never shows: blank, or [no-reply] (chat-silent-turn-model.ts).
+const silentReplyPattern = "^\\s*(`?\\[\\s*no[-_\\s]?reply\\s*\\]`?)?\\s*$"
+
+// ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet. A
+// captain's leaves out its routine talk with crew and its silent replies (TON-398).
 func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (map[string]string, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
@@ -389,8 +406,9 @@ func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (
 		WHERE t.workspace_id = $1
 			AND t.archived = FALSE
 			AND tb.kind IN ('text', 'plan', 'error')
+			AND NOT (t.is_captain AND tb.kind = 'text' AND (tb.payload->>'content' ~* $2 OR tb.turn_id IN (`+routineCaptainTurns+`)))
 		ORDER BY tb.thread_id, tb.seq DESC, tb.updated_at DESC
-	`, workspaceID)
+	`, workspaceID, silentReplyPattern)
 	if err != nil {
 		return nil, fmt.Errorf("list latest thread previews: %w", err)
 	}
