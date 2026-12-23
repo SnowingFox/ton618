@@ -420,6 +420,6 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 		c.notifyMessagesDropped(l.thread, droppedSources, false, "")
 	}
 	if !l.m.shutdown.Load() {
-		c.afterWorkstreamTurn(l.thread)
+		go c.DrainThreadQueue(context.Background(), l.thread.ID)
 	}
 }

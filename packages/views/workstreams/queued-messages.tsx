@@ -56,7 +56,8 @@ export function QueuedMessages({
         const origin = messageOrigin(head.source);
         const canWithdraw = person.isYou || canModerate;
         // A plain thread has no member list: another editor's name isn't known here.
-        const name = person.isYou ? "You" : members.length === 0 ? "Another editor" : person.name;
+        const agent = head.source?.kind === "thread" ? head.source.threadCode || head.source.title : "";
+        const name = agent ? agent : person.isYou ? "You" : members.length === 0 ? "Another editor" : person.name;
         return (
           <div
             key={head.id}
@@ -76,7 +77,7 @@ export function QueuedMessages({
               </div>
               {head.startError && (
                 <p data-slot="queued-start-error" className="text-micro break-words text-destructive">
-                  Couldn't start after the update: {head.startError}. Copy the text and send it again.
+                  Couldn't start: {head.startError}. Copy the text and send it again.
                 </p>
               )}
               {group.map((q) => (

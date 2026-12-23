@@ -76,9 +76,9 @@ func (c *Coordinator) finishTurn(
 			}
 			onComp(thread, tr, completedStatus, completedText, m.allSteerSources())
 		}
-		// Members who wrote while this turn ran are next (TON-228).
+		// What was written while this turn ran is next (TON-228, TON-381).
 		if !m.shutdown.Load() {
-			c.afterWorkstreamTurn(thread)
+			go c.DrainThreadQueue(context.Background(), thread.ID)
 		}
 	}()
 

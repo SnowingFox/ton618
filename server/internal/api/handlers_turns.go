@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -114,20 +115,16 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		Intent:         protocol.NormalizeTurnIntent(in.Intent),
 		ReplyTo:        replyTo,
 	}
-	var res turn.SendResult
-	var err error
+	// What the running turn doesn't take waits on the server (202 queued) and becomes a turn when that
+	// one ends. Behind another member's turn in a workstream it keeps the thread's settings (TON-228).
+	send := s.coordinator.SendOrSteer
 	if protocol.IsWorkstream(thread) {
-		// Every member's message makes a workstream answer (TON-228): while another member's
-		// turn runs it waits on the server (202 queued) and is sent when that turn ends. A
-		// queued message keeps the thread's settings: per-send overrides apply to own turns only, and to
-		// messages that wait because new turns are held (TON-386).
-		var qr turn.QueueResult
-		qr, err = s.coordinator.SendOrQueue(s.withSteerSenderOf(r.Context(), r), threadID, input)
-		res = qr.SendResult
-		res.Queued = qr.Queued
-	} else {
-		res, err = s.coordinator.SendOrSteer(s.withSteerSenderOf(r.Context(), r), threadID, input)
+		send = func(ctx context.Context, threadID string, input turn.StartTurnInput) (turn.SendResult, error) {
+			qr, err := s.coordinator.SendOrQueue(ctx, threadID, input)
+			return qr.SendResult, err
+		}
 	}
+	res, err := send(s.withSteerSenderOf(r.Context(), r), threadID, input)
 	if err != nil {
 		writeSendTurnError(w, err)
 		return
@@ -267,18 +264,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Source:      source,
 	})
 	if err != nil {
-		switch {
-		case errors.Is(err, db.ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "thread not found")
-		case errors.Is(err, turn.ErrSenderNotDeviceOwner):
-			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
-		case errors.Is(err, turn.ErrParentThreadUnavailable):
-			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
-		case errors.Is(err, turn.ErrTurnAlreadyActive):
-			writeTurnBusy(w, err)
-		default:
-			writeError(w, http.StatusInternalServerError, "start_turn_failed", err.Error())
-		}
+		writeSendTurnError(w, err)
 		return
 	}
 	s.recordCaptainCrewReply(r, target, "tell", &res)
@@ -448,26 +434,30 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Attachments = s.saveOwnerAttachmentsToDrive(r.Context(), r, thread, in.Attachments)
-	steerCtx := turn.WithSteerReplyTo(turn.WithSteerIntent(r.Context(), protocol.NormalizeTurnIntent(in.Intent)), replyTo)
-	steerCtx = s.withSteerSenderOf(steerCtx, r)
-	receipt, err := s.coordinator.SteerTurnWithAttachments(steerCtx, threadID, in.Text, in.Attachments)
-	if err != nil {
-		if errors.Is(err, turn.ErrTurnOwnerOnly) {
-			writeTurnBusy(w, err)
-			return
-		}
-		if errors.Is(err, turn.ErrNoActiveTurn) {
-			writeError(w, http.StatusConflict, "no_active_turn", err.Error())
-			return
-		}
-		if errors.Is(err, harness.ErrInputUnknown) {
-			writeError(w, http.StatusInternalServerError, "steer_unknown", err.Error())
-			return
-		}
+	_, callerUserID := s.machineWorkspace(r)
+	res, err := s.coordinator.SteerOrQueue(s.withSteerSenderOf(r.Context(), r), threadID, turn.StartTurnInput{
+		Message:     in.Text,
+		Attachments: in.Attachments,
+		UserID:      callerUserID,
+		Intent:      protocol.NormalizeTurnIntent(in.Intent),
+		ReplyTo:     replyTo,
+	})
+	switch {
+	case err == nil && res.Queued != nil: // the running turn doesn't take it: it runs next
+		writeQueued(w, res.Queued)
+	case err == nil:
+		writeJSON(w, http.StatusOK, res.Steer)
+	case errors.Is(err, turn.ErrTurnOwnerOnly):
+		writeTurnBusy(w, err)
+	case errors.Is(err, turn.ErrNoActiveTurn):
+		writeError(w, http.StatusConflict, "no_active_turn", err.Error())
+	case errors.Is(err, db.ErrQueueFull), errors.Is(err, turn.ErrSenderNotDeviceOwner):
+		writeSendTurnError(w, err)
+	case errors.Is(err, harness.ErrInputUnknown):
+		writeError(w, http.StatusInternalServerError, "steer_unknown", err.Error())
+	default:
 		writeError(w, http.StatusInternalServerError, "steer_failed", err.Error())
-		return
 	}
-	writeJSON(w, http.StatusOK, receipt)
 }
 
 // handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).

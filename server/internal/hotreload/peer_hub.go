@@ -601,6 +601,8 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 			return turn.ErrNoActiveTurn
 		case "input_unknown":
 			return harness.ErrInputUnknown
+		case "input_refused":
+			return harness.ErrInputRefused
 		case "steer_not_found":
 			return harness.ErrSteerNotFound
 		case "steer_already_delivered":
