@@ -67,8 +67,9 @@ func briefNote(shared SharedContext) string {
 		reads = append(reads, fmt.Sprintf("`ton threads chat %s --ref %s`", ref, m.Ref))
 	}
 	return "\n\n[ton618: this brief is your captain's summary of what a person asked for. Before you start, read the request itself: " + strings.Join(reads, ", ") +
-		". Go through it, and through any reference in it, part by part. End your last message with a line that starts with \"Not in the brief:\" and names every part of the request or its reference " +
-		"that this brief leaves out, or says \"nothing\". Your captain decides about those parts; don't build them unasked.]"
+		". Then, still before you start, list every visible part of the request and of any reference in it (page, HTML, picture), from top to bottom, and mark each one: in the brief, or not. " +
+		"A reference is part of the request, also where the brief only takes its style. Do what the brief says. End your last message with the line \"Not in the brief:\" and every part you marked so, " +
+		"by name; \"nothing\" only when your list has none. Your captain decides about those parts; don't build them unasked.]"
 }
 
 // FormatSharedContext tells a crew who its captain is, what people asked for, and how to read more.
