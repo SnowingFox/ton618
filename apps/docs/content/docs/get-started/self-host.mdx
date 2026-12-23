@@ -142,6 +142,8 @@ Attachments, checkpoints and [Captain Drive](/docs/workspace/drive) use the same
 
 To install an update without cutting off a turn, hold new turns first: `ton admin hold --minutes 30`, or **Admin → Updates**. Running turns finish. New messages, crew updates, automations and timers are saved in the database and run afterwards, in order, also when the server restarts in between. Install the update once `ton admin status` says that you can, then run `ton admin resume`. A hold ends by itself at its time, at most 60 minutes. `ton admin hold` again changes nothing while one is on; add `--change-end` to move its end. Only the server operator can do this.
 
+<Screenshot src="admin-updates.webp" alt="Admin, Updates: new turns are held until a set time, with the turns that still run and the messages that wait" />
+
 A deploy script without a sign-in can do the same in the database, as the role that owns it:
 
 ```sql
