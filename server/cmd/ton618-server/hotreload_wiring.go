@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -88,7 +89,7 @@ func newReloadPeerHub(
 			defer cancel()
 			stats, err := store.ReconcileOrphanedTurns(ctx, turns)
 			if err != nil {
-				logger.Printf("warning: the turns of a lost draining peer are not recorded as cut yet: %v", err)
+				logger.Printf("warning: the turns of a lost draining peer are not recorded as cut yet: %s", errkind.Of(err))
 				return err
 			}
 			logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)

@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -35,7 +36,7 @@ func (c *Coordinator) noteAfterCut(ctx context.Context, threadID, message string
 	}
 	warn, err := cs.WarnAfterCut(ctx, threadID)
 	if err != nil {
-		log.Printf("thread %s: was its last run cut? %v", threadID, err)
+		log.Printf("thread %s: was its last run cut? %s", threadID, errkind.Of(err))
 	} else if !warn {
 		return ""
 	}
@@ -46,7 +47,7 @@ func (c *Coordinator) noteAfterCut(ctx context.Context, threadID, message string
 func (c *Coordinator) agentWasTold(ctx context.Context, threadID, note string) {
 	if cs, ok := c.store.(cutTurnStore); ok && note != "" {
 		if err := cs.WarnedAfterCut(ctx, threadID); err != nil {
-			log.Printf("thread %s: the next agent is told about the cut run again: %v", threadID, err)
+			log.Printf("thread %s: the next agent is told about the cut run again: %s", threadID, errkind.Of(err))
 		}
 	}
 }
