@@ -224,6 +224,34 @@ func lastLine(s string) string {
 // ErrNoServerURL: sandboxes on a remote endpoint have no address to reach this server at.
 var ErrNoServerURL = errors.New("TON618_CLOUD_SERVER_URL (or TON618_PUBLIC_URL) is not set: sandboxes can't reach this server")
 
+// startTestSandbox starts a sandbox for a connection test, in which nobody works. It takes its place at the service like any
+// other, and its row ends it.
+func (s *Service) startTestSandbox(ctx context.Context, e *svcEntry, reqID string) (*Started, error) {
+	switch {
+	case !s.keepsWork(ctx, e):
+		return nil, ErrServiceDeletes
+	case !s.hasDisk(e, createDiskFloor):
+		return nil, ErrCloudFull
+	}
+	row := db.CloudSandboxRow{ID: NewSandboxID(), RequestID: reqID, Kind: string(protocol.CloudSandboxKindTest), Size: s.cfg.DefaultSize, StartedFrom: "template", RequestedAt: s.now()}
+	ev := func(typ string) db.CloudEventRow {
+		return db.CloudEventRow{Type: typ, ActorKind: protocol.CloudActorSystem}
+	}
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, db.CloudLimits{ServiceKept: s.cfg.MaxKeptService}, serviceAdmissions([]*svcEntry{e}),
+		ev(protocol.CloudEventRequested), ev(protocol.CloudEventCreating))
+	switch {
+	case err != nil:
+		return nil, heldStart(err, row)
+	case outcome.RefusedCode != "":
+		return nil, errors.New(outcome.Row.Error)
+	}
+	st, err := s.callCreate(ctx, StartRequest{Kind: protocol.CloudSandboxKindTest}, e, outcome.Row, nil, 1)
+	if err != nil {
+		err = fmt.Errorf("start a test sandbox: %w", err)
+	}
+	return st, err
+}
+
 // testServerReachable starts a short-lived sandbox on the service and checks, from inside it,
 // that TON618_CLOUD_SERVER_URL answers /api/health and /ws/nodes upgrades (the admin "Test
 // connection"; it costs a few seconds of sandbox time).
@@ -238,26 +266,16 @@ func (s *Service) testServerReachable(ctx context.Context, e *svcEntry, reqID st
 		return step
 	}
 	t0 := s.now()
-	done, err := s.beginStart(ctx, db.CloudSandboxRow{RequestID: reqID})
+	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	st, err := s.startTestSandbox(cctx, e, reqID)
+	if st != nil {
+		defer s.discard(st.Row, protocol.CloudEndRequest, "the connection test is over")
+	}
 	if err != nil {
 		step.Error = err.Error()
 		return step
 	}
-	defer done()
-	size, _ := s.sizeFor(e, s.cfg.DefaultSize)
-	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	conn, _, _, err := e.driver.Create(cctx, CallMeta{RequestID: reqID}, CreateSpec{Key: "test-" + reqID, Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
-		Hostname: s.sandboxHostname(), Size: size, Timeout: 2 * time.Minute, OnTimeout: OnTimeoutKill, Metadata: map[string]string{"ton618.scope": s.scope, "ton618.kind": "test", "ton618.request": reqID}})
-	if err != nil {
-		step.Error = "start a test sandbox: " + err.Error()
-		return step
-	}
-	defer func() {
-		kctx, kcancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer kcancel()
-		_, _ = e.driver.Kill(kctx, CallMeta{RequestID: reqID}, conn.Ref)
-	}()
 	base := s.serverBase
 	script := `set -u
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/dev/null || wget -q -S -O /dev/null -T 15 "$1/api/health" 2>&1 | awk '/HTTP\//{c=$2} END{print c}')
@@ -265,7 +283,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "$1/api/health" 2>/d
 ws=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dG9uNjE4dGVzdA==' "$1/ws/nodes" 2>/dev/null || echo 000)
 case "$ws" in 101|400|401|403) ;; *) echo "/ws/nodes from a sandbox: $ws" >&2; exit 1 ;; esac
 echo ok`
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: reqID}, conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", script, "ton618-test", base}, Cwd: "/", Timeout: time.Minute})
+	res, err := e.driver.Exec(cctx, CallMeta{RequestID: reqID}, st.Conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", script, "ton618-test", base}, Cwd: "/", Timeout: time.Minute})
 	step.MS = s.now().Sub(t0).Milliseconds()
 	switch {
 	case err != nil:

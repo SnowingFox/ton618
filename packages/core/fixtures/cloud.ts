@@ -39,6 +39,7 @@ export const fixtureE2BCapabilities: CloudProviderInfo = {
   available: true,
   isolation: "microvm",
   pause: true,
+  keepsPaused: true,
   memoryPause: true,
   snapshots: true,
   memorySnapshot: true,

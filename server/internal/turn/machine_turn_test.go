@@ -22,6 +22,8 @@ import (
 type machineShellTarget struct {
 	stubTarget
 	home string
+	// python lets ton618's own scripts for the Drive folder run.
+	python bool
 
 	mu    sync.Mutex
 	execs []target.ExecRequest
@@ -44,7 +46,7 @@ func (m *machineShellTarget) ExecOnce(ctx context.Context, req target.ExecReques
 	switch {
 	case req.Shell:
 		cmd = exec.CommandContext(ctx, "sh", "-c", req.Command)
-	case req.Command == "git":
+	case req.Command == "git" || m.python && req.Command == "python3":
 		cmd = exec.CommandContext(ctx, req.Command, req.Args...)
 	default:
 		// Never run host tools (claude, ton618-daemon) from a test.

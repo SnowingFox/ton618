@@ -53,6 +53,8 @@ type Options struct {
 	// FSOnly: pause and snapshots keep no memory (pauseMode "filesystem"), like a
 	// container-backed endpoint.
 	FSOnly bool
+	// DeletesPaused: /health does not confirm that paused sandboxes are kept.
+	DeletesPaused bool
 	// NoPause / NoSnapshots: answer 404 on those routes (a partial implementation).
 	NoPause     bool
 	NoSnapshots bool
@@ -368,7 +370,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/health" {
-		w.WriteHeader(http.StatusNoContent)
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "keepsPaused": !s.opts.DeletesPaused})
 		return
 	}
 	if s.opts.APIKey != "" && r.Header.Get("X-API-KEY") != s.opts.APIKey {

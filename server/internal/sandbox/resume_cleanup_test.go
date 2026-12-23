@@ -78,7 +78,7 @@ func TestPausedResumeTransitionFailureCleansUpProviderConnAndSlot(t *testing.T) 
 		cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 		cfg.Provider = "e2b"
 		cfg.MaxRunning = 1
-		cfg.IdleAction = sandbox.OnTimeoutPause
+		cfg.IdleAction = sandbox.IdlePause
 		cfg.PausedRetention = time.Hour
 
 		failStore := &failOnceTransitionStore{
@@ -201,7 +201,7 @@ func TestPausedResumeTransitionFailureCleansUpProviderConnAndSlot(t *testing.T) 
 		cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 		cfg.Provider = "e2b"
 		cfg.MaxRunning = 1
-		cfg.IdleAction = sandbox.OnTimeoutPause
+		cfg.IdleAction = sandbox.IdlePause
 
 		nd := &trackingNodes{up: map[string]bool{"*": true}}
 		tok := &trackingTokens{}
@@ -235,21 +235,20 @@ func TestPausedResumeTransitionFailureCleansUpProviderConnAndSlot(t *testing.T) 
 			t.Fatalf("expected ErrCloudStateConflict when row concurrently killed during Connect, got %v", err)
 		}
 
-		// Provider sandbox woken by Connect must be killed (not left running as a zombie!).
-		info, ierr := base.Info(ctx, sandbox.CallMeta{}, st.Row.ProviderRef)
-		if ierr != nil {
-			t.Fatal(ierr)
+		// Nothing is deleted on the way. The sweep finds the woken sandbox, and as nobody ever used it, it ends with a permit.
+		if info, ierr := base.Info(ctx, sandbox.CallMeta{}, st.Row.ProviderRef); ierr != nil || info.State != sandbox.ProviderRunning {
+			t.Fatalf("the woken sandbox right after = %s, %v", info.State, ierr)
 		}
-		if info.State != sandbox.ProviderGone {
-			t.Fatalf("concurrently killed sandbox woken by Connect must be ProviderGone, got %s", info.State)
+		passes(svc, 4)
+		if info, ierr := base.Info(ctx, sandbox.CallMeta{}, st.Row.ProviderRef); ierr != nil || info.State != sandbox.ProviderGone {
+			t.Fatalf("the woken sandbox must not go on running, it is %s, %v", info.State, ierr)
 		}
-		// Original killed DB row and EndReason must be preserved.
 		row, err := pg.GetCloudSandbox(ctx, st.Row.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if row.State != protocol.CloudSandboxKilled || row.EndReason != protocol.CloudEndRequest {
-			t.Fatalf("row = state:%s reason:%s, want killed/request", row.State, row.EndReason)
+		if row.State != protocol.CloudSandboxKilled || row.EndPermit != db.CloudPermitUnused {
+			t.Fatalf("row = state:%s permit:%s, want it ended as unused", row.State, row.EndPermit)
 		}
 	})
 
@@ -302,7 +301,7 @@ func TestPausedResumeTransitionFailureCleansUpProviderConnAndSlot(t *testing.T) 
 		cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 		cfg.Provider = "e2b"
 		cfg.MaxRunning = 1
-		cfg.IdleAction = sandbox.OnTimeoutPause
+		cfg.IdleAction = sandbox.IdlePause
 		cfg.PausedRetention = time.Hour
 
 		nd := &trackingNodes{up: map[string]bool{"*": true}}
@@ -400,7 +399,7 @@ func TestPausedResumeBootstrapFailureRetiresSandboxAndFreesSlot(t *testing.T) {
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
 	cfg.MaxRunning = 1
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	cfg.AgentWait = 150 * time.Millisecond
 
 	nd := &trackingNodes{up: map[string]bool{"*": true}}

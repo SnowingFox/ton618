@@ -30,6 +30,7 @@ import type {
 } from "../protocol/issues";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { queryKeys } from "./keys";
+import type { DeleteTarget } from "./threads";
 
 type QueryOptionOverrides<
   TData,
@@ -541,9 +542,9 @@ export function useSaveBotFile() {
 export function useDeleteBot() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, string>({
-    mutationFn: (botId) => api.deleteBot(botId),
-    onSuccess: (_data, botId) => {
+  return useMutation<void, Error, DeleteTarget>({
+    mutationFn: ({ id, disks }) => api.deleteBot(id, { disks }),
+    onSuccess: (_data, { id: botId }) => {
       useThreadStreamStore.getState().clearThread(botId);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(botId) });
       queryClient.removeQueries({ queryKey: ["bots", botId] });

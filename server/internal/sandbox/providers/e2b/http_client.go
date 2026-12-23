@@ -34,6 +34,9 @@ func providerRequestID(h http.Header, sent string) string {
 type apiError struct {
 	Code    any    `json:"code"`
 	Message string `json:"message"`
+	// ErrorCode and Reason: our own service says that it has no room (reason disk, memory, cpu or count).
+	ErrorCode string `json:"error_code"`
+	Reason    string `json:"reason"`
 }
 
 func (d *Driver) do(ctx context.Context, meta sandbox.CallMeta, op, method, path string, query url.Values, body any, idem string, out any) (sandbox.CallResult, int, error) {
@@ -102,10 +105,12 @@ func (d *Driver) do(ctx context.Context, meta sandbox.CallMeta, op, method, path
 		pe.Kind = sandbox.ErrUnsupported
 	case resp.StatusCode == http.StatusConflict:
 		pe.Kind = sandbox.ErrConflict
+	case ae.ErrorCode == "sandbox_capacity_unavailable":
+		pe.Kind, pe.Reason = sandbox.ErrNoRoom, ae.Reason
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		pe.Kind = sandbox.ErrRetryable
 	}
-	if sr := resp.Header.Get("Should-Retry"); sr == "true" {
+	if sr := resp.Header.Get("Should-Retry"); sr == "true" && pe.Kind != sandbox.ErrNoRoom {
 		pe.Kind = sandbox.ErrRetryable
 	}
 	return res, resp.StatusCode, pe
@@ -167,6 +172,8 @@ type wireDetail struct {
 	Metadata           map[string]string `json:"metadata,omitempty"`
 	State              string            `json:"state"`
 	PauseMode          string            `json:"pauseMode,omitempty"`
+	PausedAt           *time.Time        `json:"pausedAt"`
+	ExpiresAt          *time.Time        `json:"expiresAt"`
 }
 
 func (w wireDetail) info() sandbox.Info {
@@ -181,7 +188,14 @@ func (w wireDetail) info() sandbox.Info {
 	if w.Alias != "" {
 		tpl = w.Alias
 	}
+	at := func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return *t
+	}
 	return sandbox.Info{
+		PausedAt: at(w.PausedAt), DeletesAt: at(w.ExpiresAt),
 		Ref: w.SandboxID, State: st, StartedAt: w.StartedAt, EndAt: w.EndAt, VCPU: w.CPUCount, MemoryMB: w.MemoryMB,
 		DiskMB: w.DiskSizeMB, Template: tpl, AgentVersion: w.EnvdVersion, PauseMode: w.PauseMode, Metadata: w.Metadata,
 	}
@@ -220,7 +234,20 @@ func (d *Driver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.Check
 		return err == nil
 	}
 	ok := step("health", func() error {
-		_, _, err := d.do(ctx, meta, "GET /health", http.MethodGet, "/health", nil, nil, "", nil)
+		var h struct {
+			KeepsPaused bool `json:"keepsPaused"`
+			Capacity    struct {
+				DiskFreePct *float64 `json:"diskFreePct"`
+			} `json:"capacity"`
+		}
+		_, _, err := d.do(ctx, meta, "GET /health", http.MethodGet, "/health", nil, nil, "", &h)
+		var other *sandbox.ProviderError
+		if err == nil || (errors.As(err, &other) && other.Status == http.StatusNotFound) {
+			d.mu.Lock()
+			d.keepsPaused = h.KeepsPaused
+			d.mu.Unlock()
+			res.DiskFree = h.Capacity.DiskFreePct
+		}
 		var pe *sandbox.ProviderError
 		if errors.As(err, &pe) && pe.Status == http.StatusNotFound {
 			return nil // some compatible servers have no /health; the list call below decides

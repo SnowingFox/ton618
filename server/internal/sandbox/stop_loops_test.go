@@ -121,7 +121,9 @@ func TestStopLoopsKeepsActiveTurnLeaseHeartbeatsAliveUntilStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID) })
+	t.Cleanup(func() {
+		_, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsRow.ID)
+	})
 	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "drain-turn", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +146,7 @@ func TestStopLoopsKeepsActiveTurnLeaseHeartbeatsAliveUntilStop(t *testing.T) {
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutKill
+	cfg.IdleAction = sandbox.IdleEnd
 	cfg.TurnLeaseTTL = 350 * time.Millisecond
 	cfg.TurnLeaseHeartbeat = 70 * time.Millisecond
 	cfg.HealthEvery = 50 * time.Millisecond

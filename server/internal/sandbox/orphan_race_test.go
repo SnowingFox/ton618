@@ -20,7 +20,15 @@ import (
 // it answered, before the provider lists its sandboxes, or after it answered a pause.
 type passHookDriver struct {
 	*fake.Driver
-	onInfo, afterInfo, onList, afterPause func()
+	onInfo, afterInfo, onList, onConnect, afterPause func()
+	// onKill replaces a deletion while it is set: it decides what happens and what the answer is.
+	onKill func(del func()) error
+	// pauseAnswer replaces the next pause: it decides what happens and what the answer is.
+	pauseAnswer func() error
+	noPause     bool // a provider without pause
+	deletes     bool // a provider that does not confirm that it keeps paused sandboxes
+	diskFree    *float64
+	isolated    bool // a connection test starts a sandbox there
 }
 
 func once(fn *func()) {
@@ -37,12 +45,45 @@ func (d *passHookDriver) Info(ctx context.Context, meta sandbox.CallMeta, ref st
 	return info, err
 }
 
+func (d *passHookDriver) Capabilities() sandbox.Capabilities {
+	c := d.Driver.Capabilities()
+	c.Pause = c.Pause && !d.noPause
+	c.KeepsPaused = c.KeepsPaused && !d.deletes
+	if d.isolated {
+		c.Isolation = sandbox.IsolationMicroVM
+	}
+	return c
+}
+
+func (d *passHookDriver) Check(ctx context.Context, meta sandbox.CallMeta) sandbox.CheckResult {
+	res := d.Driver.Check(ctx, meta)
+	res.DiskFree = d.diskFree
+	return res
+}
+
+func (d *passHookDriver) Kill(ctx context.Context, meta sandbox.CallMeta, permit sandbox.EndPermit) (sandbox.CallResult, error) {
+	if d.onKill != nil {
+		return sandbox.CallResult{}, d.onKill(func() { _, _ = d.Driver.Kill(ctx, meta, permit) })
+	}
+	return d.Driver.Kill(ctx, meta, permit)
+}
+
+func (d *passHookDriver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	once(&d.onConnect)
+	return d.Driver.Connect(ctx, meta, ref, timeout)
+}
+
 func (d *passHookDriver) List(ctx context.Context, meta sandbox.CallMeta, scope string) ([]sandbox.Info, error) {
 	once(&d.onList)
 	return d.Driver.List(ctx, meta, scope)
 }
 
 func (d *passHookDriver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.PauseResult, sandbox.CallResult, error) {
+	if answer := d.pauseAnswer; answer != nil {
+		d.pauseAnswer = nil
+		err := answer()
+		return sandbox.PauseResult{Mode: "full"}, sandbox.CallResult{}, err
+	}
 	pr, res, err := d.Driver.Pause(ctx, meta, ref)
 	once(&d.afterPause)
 	return pr, res, err
@@ -56,7 +97,7 @@ func (e *env) sweeper(store sandbox.Store) (*sandbox.Service, *passHookDriver) {
 	cfg := e.cfg
 	cfg.StuckAfter = time.Hour
 	svc := sandbox.New(sandbox.Options{Store: store, Config: cfg, Scope: e.svc.Scope(), Billing: e.bill, Tokens: tokens{},
-		Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes",
+		Nodes: &nodes{up: map[string]bool{"*": true}}, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "http://test",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			d, ok := e.drivers[row.ID]
 			if !ok {
@@ -156,7 +197,7 @@ func TestStuckCreateThatFinishedDuringThePassIsKept(t *testing.T) {
 // Its paused retention is over in the pass's rows, but a turn resumed it meanwhile.
 func TestRetentionKillSparesSandboxResumedDuringThePass(t *testing.T) {
 	ctx := context.Background()
-	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.OnTimeoutPause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.IdleAction = sandbox.IdlePause }, "a")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatal(err)
@@ -289,20 +330,20 @@ func TestOrphanSweepKillsOnTheSecondPassInARow(t *testing.T) {
 	hook.FailNext("list", errors.New("503"))
 	pass("provider didn't answer", true)
 	pass("first sighting again", true)
-	pass("second in a row", false)
+	pass("second in a row: it gets a row", true)
+	pass("nobody used it, so it ends", false)
 }
 
-// A create that timed out on one provider call but went through leaves a second sandbox behind: it
-// goes, and the one the row lives in stays.
-func TestOrphanSweepRemovesLeftoverOfALiveRow(t *testing.T) {
-	ctx := context.Background()
+// A second sandbox of a live row: nobody knows whether something ran in it, so it is paused and gets a row of its own.
+// The one the row lives in stays as it is.
+func TestSecondSandboxOfALiveRowIsKept(t *testing.T) {
 	e := newEnv(t, longLived, "a")
 	st := e.work()
 	sweep, hook := e.sweeper(e.store)
 	hook.Inject("leftover", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.sandbox": st.Row.ID})
-	reconcileTwice(ctx, sweep)
-	if got := hook.State("leftover"); got != "" {
-		t.Fatalf("the leftover is still %q", got)
+	passes(sweep, 3)
+	if got := hook.State("leftover"); got != sandbox.ProviderPaused {
+		t.Fatalf("the leftover is %q, want it paused and kept", got)
 	}
 	e.assertWorking(sweep, hook, st.Row.ID)
 }
@@ -311,14 +352,46 @@ func TestOrphanSweepRemovesLeftoverOfALiveRow(t *testing.T) {
 func TestOrphanSweepSparesCreateInFlight(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, longLived, "a")
-	st, err := e.ensure()
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.sql(`UPDATE cloud_sandboxes SET state = 'creating', provider_ref = '', requested_at = NOW() - INTERVAL '20 minutes' WHERE id = $1`, st.Row.ID)
 	sweep, hook := e.sweeper(e.store)
+	views, _ := e.svc.ServiceViews(ctx)
+	const id = "sbx_in_flight"
+	t.Cleanup(func() { e.sql(`DELETE FROM cloud_sandboxes WHERE id = $1`, id) })
+	e.sql(`INSERT INTO cloud_sandboxes (id, request_id, workspace_id, thread_id, kind, service_id, state, use_count, requested_at) VALUES ($1, $1, $2, $3, 'thread', $4, 'creating', 0, NOW() - INTERVAL '20 minutes')`,
+		id, e.ws, e.thread.ID, views[0].ID)
+	hook.Inject("in-flight", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.sandbox": id})
 	reconcileTwice(ctx, sweep)
-	if got := hook.State(st.Row.ProviderRef); got != sandbox.ProviderRunning {
+	if got := hook.State("in-flight"); got != sandbox.ProviderRunning {
 		t.Fatalf("provider sandbox %q, want it kept for the create in flight", got)
+	}
+}
+
+// setDate moves the date of a used sandbox, the way time would: through its last use, or its first failed save.
+func (e *env) setDate(id, in string) {
+	e.sql(`UPDATE cloud_sandboxes SET last_used_at = NOW() + $2::interval - keep_for WHERE id = $1`, id, in)
+}
+
+// warned is a person who was warned four days ago about what is not saved now.
+func (e *env) warned(id string) {
+	if ok, err := e.store.CloudPersonWarned(context.Background(), e.get(id).Disk()); err != nil || !ok {
+		e.t.Fatalf("the warning did not count: %v", err)
+	}
+	e.sql(`UPDATE cloud_sandboxes SET warned_at = warned_at - INTERVAL '4 days' WHERE id = $1`, id)
+}
+
+// passes runs that many reconcile passes.
+func passes(svc *sandbox.Service, n int) {
+	for range n {
+		svc.Reconcile(context.Background())
+	}
+}
+
+// A disk without a row, of a kind that this version does not know, may be somebody's (TH-2784).
+func TestADiskOfAnUnknownKindIsKept(t *testing.T) {
+	e := newEnv(t, longLived, "a")
+	sweep, hook := e.sweeper(e.store)
+	hook.Inject("unknown-kind", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.sandbox": "no-local-row", "ton618.kind": "unrecognized"})
+	passes(sweep, 4)
+	if got := hook.State("unknown-kind"); got != sandbox.ProviderPaused {
+		t.Fatalf("unrecognized disk is %q, want paused and kept for an operator", got)
 	}
 }

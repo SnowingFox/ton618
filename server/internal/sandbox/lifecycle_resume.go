@@ -30,15 +30,20 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		_ = s.markAgent(ctx, started, false)
 		return started, nil
 	}
+	var err error
+	if r, err = s.waitForOperation(ctx, req, e, r); err != nil {
+		return nil, err
+	}
 	switch r.State {
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
 		// A create left half-way (server restart): give up on it and start fresh.
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("a previous start did not finish"))
-	case protocol.CloudSandboxKilling:
-		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("the sandbox is ending"))
 	}
-	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxPausing || r.State == protocol.CloudSandboxResuming
+	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {
+		if !s.hasDisk(e, wakeDiskFloor) {
+			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
+		}
 		if code, aerr := s.admitBilling(ctx, r.WorkspaceID); aerr != nil {
 			req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
 			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
@@ -92,23 +97,28 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
 		if errors.Is(err, ErrNotFound) {
-			end := s.now()
-			reason := protocol.CloudEndLost
-			r, _ = s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
-				&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, ProviderRequestID: res.ProviderRequestID,
-					Data: map[string]any{"error": err.Error()}})
-			s.teardownNode(context.WithoutCancel(ctx), r.ID)
+			if out, gerr := s.markGone(ctx, r, anyVersion, protocol.CloudEndLost, res.ProviderRequestID, err); gerr == nil {
+				r = out
+			}
 			return nil, gateErr(protocol.CloudErrUnavailable, r, err)
 		}
 		if wasPaused {
 			rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			r, _ = s.transition(rbCtx, r, protocol.CloudSandboxPaused, db.CloudSandboxPatch{}, nil)
+			if unclear(err) { // it may still wake up: the next wake or the next pass finds out
+				r, _ = s.transition(rbCtx, r, "", db.CloudSandboxPatch{ClaimFor: durp(0)}, nil)
+			} else {
+				r, _ = s.transition(rbCtx, r, protocol.CloudSandboxPaused, db.CloudSandboxPatch{Op: &r.OpSeq}, nil)
+			}
 			rbCancel()
 		}
 		// A transient failure (timeout, 5xx) leaves the sandbox as it was: the turn fails with
 		// the request id and the next message tries again. Only a gone sandbox or an
 		// unreachable service retires it.
-		return nil, &GateError{Code: protocol.CloudErrSandboxStartFailed, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
+		code := protocol.CloudErrSandboxStartFailed
+		if errors.Is(err, ErrNoRoom) {
+			code, err = protocol.CloudErrFull, fmt.Errorf("%w (%w)", ErrCloudFull, err)
+		}
+		return nil, &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
 	}
 	now = s.now()
 	expires := now.Add(s.cfg.TurnLeaseTTL)
@@ -124,6 +134,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	if wasPaused {
 		patch.ExpiresAt = timepp(&expires)
 		patch.BumpExecution = true
+		patch.Op = &r.OpSeq
 		patch.LastRunningAt = &now
 		mode := "restore"
 		if r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause {
@@ -171,7 +182,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	if err != nil {
 		if wasPaused {
-			s.cleanupFailedPausedResume(r, e, conn.Ref, err.Error(), false)
+			s.cleanupFailedPausedResume(r, e, err.Error(), false)
 		}
 		return nil, err
 	}
@@ -179,7 +190,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		if wasPaused {
-			s.cleanupFailedPausedResume(r, e, conn.Ref, berr.Error(), ctx.Err() == nil && !notPushed(r))
+			s.cleanupFailedPausedResume(r, e, berr.Error(), ctx.Err() == nil && r.UseCount == 0)
 		}
 		return nil, berr
 	}

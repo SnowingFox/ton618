@@ -527,27 +527,6 @@ func (s *Server) hasActiveTurnOrSideTurn(ctx context.Context, th protocol.Thread
 	return false
 }
 
-func (s *Server) cancelSideTurns(ctx context.Context, workspaceID, parentID string) {
-	if s.coordinator == nil || s.db == nil || strings.TrimSpace(parentID) == "" {
-		return
-	}
-	sides, err := s.db.ListThreads(ctx, db.ThreadFilter{
-		WorkspaceID:     workspaceID,
-		AllVisibility:   true,
-		ParentThreadID:  parentID,
-		IncludeArchived: true,
-		Limit:           maxSideThreadsPerParent,
-	})
-	if err != nil {
-		return
-	}
-	for _, side := range sides {
-		if s.coordinator.IsTurnActive(side.ID) {
-			_ = s.coordinator.CancelTurn(ctx, side.ID)
-		}
-	}
-}
-
 // threadRefWritable reports whether the caller may change thread threadID (canWriteThread).
 func (s *Server) threadRefWritable(r *http.Request, threadID string) bool {
 	th, err := s.db.GetThread(r.Context(), strings.TrimSpace(threadID))

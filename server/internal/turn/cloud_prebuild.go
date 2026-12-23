@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,8 +31,12 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if cl.folderMode || cl.gitImported {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if _, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd); err != nil {
+		_, err := c.CaptureCloudChanges(ctx, cl.started.NodeID, thread, cwd)
+		if err != nil {
 			log.Printf("cloud: thread %s: capture changes at end of turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
+		}
+		if svc, _ := c.cloudService(); svc != nil {
+			svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, "", nil, false, err)
 		}
 		return
 	}
@@ -49,11 +54,22 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	}
 	err = pushRefusal(res, err)
 	if svc, _ := c.cloudService(); svc != nil {
-		svc.NotePush(ctx, cl.started.Row.ID, branch, res.Refused, err)
+		// Only a proof settles an earlier failure, so look only when there is one.
+		complete := false
+		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
+			left, doubt, perr := pushProof(ctx, cl.exec, cwd, thread, branch, def)
+			complete = perr == nil && doubt == "" && len(left) == 0 && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
+		}
+		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
 	if err != nil {
 		log.Printf("cloud: thread %s: push at the end of the turn: %s (request_id=%s)", thread.ID, errkind.Of(err), cl.started.Row.RequestID)
 	}
+}
+
+// pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
+func pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
+	return branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.
@@ -78,9 +94,6 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if err != nil {
 		return sandbox.SavedWork{}, err
 	}
-	if strings.TrimSpace(thread.ParentThreadID) != "" {
-		return sandbox.SavedWork{}, sandbox.ErrProtectedBranch
-	}
 	rt, ok := c.resolveNode(st.NodeID)
 	if !ok {
 		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, fmt.Errorf("the sandbox's agent is not connected")
@@ -89,10 +102,20 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if err != nil {
 		return sandbox.SavedWork{Branch: strings.TrimSpace(thread.Branch)}, err
 	}
+	if strings.TrimSpace(thread.ParentThreadID) != "" {
+		// Side threads push nothing (TON-217). What is only here is named all the same.
+		return driveCopyBy(ctx, tgt, func(string) error { return nil }).also(sandbox.SavedWork{}, sandbox.ErrProtectedBranch)
+	}
 	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
-	c.saveCloudDriveBeforeKill(ctx, tgt, thread)
+	// What it didn't copy counts like any other work that is only here (TON-362).
+	copied := c.saveCloudDriveBeforeKill(ctx, tgt, thread)
+	return copied.also(w.saveCheckout(ctx, st, thread, tgt))
+}
 
+// saveCheckout is SaveWork for everything but the files for Drive.
+func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, thread protocol.Thread, tgt target.ExecutionTarget) (sandbox.SavedWork, error) {
+	c := w.c
 	cwd := strings.TrimSpace(sandbox.CheckoutHint(ctx))
 	if cwd == "" {
 		cwd = strings.TrimSpace(thread.WorktreePath)
@@ -102,21 +125,23 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	if cwd != "" {
 		if handled, cerr := c.CaptureCloudChanges(ctx, st.NodeID, thread, cwd); handled {
-			return sandbox.SavedWork{}, cerr
+			return sandbox.SavedWork{Doubt: "it was copied to the server, and nothing checks such a copy yet"}, cerr
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)
 	def := "main"
 	if thread.ProjectID != "" {
-		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
-			def = strings.TrimSpace(p.DefaultBranch)
+		p, err := c.store.GetProject(ctx, thread.ProjectID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) { // a guess could push to the default branch
+			return sandbox.SavedWork{Branch: branch}, fmt.Errorf("can't look up the project's default branch: %w", err)
 		}
+		def = firstNonEmptyStr(p.DefaultBranch, def)
 	}
 	if branch == "" || branch == def {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
 	}
 	if cwd == "" {
-		return sandbox.SavedWork{Branch: branch}, errors.New("the thread has no checkout in its sandbox")
+		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
 	}
 	push := branchPush(tgt, cwd, thread.ID, branch, def)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
@@ -126,7 +151,17 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = sandbox.ErrProtectedBranch
 	}
-	return sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}, pushRefusal(res, err)
+	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}
+	if err = pushRefusal(res, err); err != nil {
+		return saved, err
+	}
+	left, doubt, err := pushProof(ctx, tgt, cwd, thread, branch, def)
+	if err != nil {
+		return saved, fmt.Errorf("can't check that everything is saved: %w", err)
+	}
+	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, left...))))
+	saved.Complete, saved.Doubt = doubt == "", doubt
+	return saved, nil
 }
 
 // --- prebuilds (sandbox.SetupRunner) ---

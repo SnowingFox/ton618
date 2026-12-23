@@ -127,23 +127,30 @@ try:
             os.close(mfd)
 
     files = []
+    skipped = []
     def walk(cur_fd, prefix):
         for name in sorted(os.listdir(cur_fd)):
             if name == manifest_name or name == ".DS_Store" or name.startswith(".ton618-tmp-"):
                 continue
+            rel = f"{prefix}/{name}" if prefix else name
             if any(c in name for c in ("\x00", "\n", "\r", "/", "\\")):
+                skipped.append(rel)
                 continue
             try:
                 st = os.lstat(name, dir_fd=cur_fd)
+            except FileNotFoundError:
+                continue
             except OSError:
+                skipped.append(rel)
                 continue
             if stat.S_ISLNK(st.st_mode):
+                skipped.append(rel)
                 continue
-            rel = f"{prefix}/{name}" if prefix else name
             if stat.S_ISDIR(st.st_mode):
                 try:
                     sub_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
                 except OSError:
+                    skipped.append(rel)
                     continue
                 try:
                     walk(sub_fd, rel)
@@ -153,6 +160,7 @@ try:
                 try:
                     ffd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=cur_fd)
                 except OSError:
+                    skipped.append(rel)
                     continue
                 try:
                     if not stat.S_ISREG(os.fstat(ffd).st_mode):
@@ -170,7 +178,7 @@ try:
                     os.close(ffd)
 
     walk(root_fd, "")
-    sys.stdout.write(json.dumps({"exists": True, "manifestExists": mst is not None, "manifestRaw": manifest_raw, "files": files}))
+    sys.stdout.write(json.dumps({"exists": True, "manifestExists": mst is not None, "manifestRaw": manifest_raw, "files": files, "skipped": skipped}))
 finally:
     os.close(root_fd)
 `
@@ -438,6 +446,7 @@ func scanSandboxDriveWithCreate(ctx context.Context, execTarget target.Execution
 		ManifestExists bool               `json:"manifestExists"`
 		ManifestRaw    string             `json:"manifestRaw"`
 		Files          []sandboxLocalFile `json:"files"`
+		Skipped        []string           `json:"skipped"`
 	}
 	if err := json.Unmarshal([]byte(strings.TrimSpace(res.Stdout)), &payload); err != nil {
 		return sandboxScan{}, false, fmt.Errorf("decode sandbox drive scan: %w", err)
@@ -452,6 +461,7 @@ func scanSandboxDriveWithCreate(ctx context.Context, execTarget target.Execution
 		Manifest:        manifest,
 		ManifestExists:  payload.ManifestExists,
 		ManifestCorrupt: corrupt,
+		Skipped:         payload.Skipped,
 	}
 	for _, f := range payload.Files {
 		sha := strings.ToLower(strings.TrimSpace(f.SHA256))
@@ -459,6 +469,9 @@ func scanSandboxDriveWithCreate(ctx context.Context, execTarget target.Execution
 			continue
 		}
 		rel, err := NormalizePath(f.Path, false)
+		if err != nil || rel != f.Path { // Drive has no such name
+			out.Skipped = append(out.Skipped, f.Path)
+		}
 		if err != nil || shouldIgnoreSandboxPath(rel) {
 			continue
 		}
@@ -761,7 +774,7 @@ func (s *Service) SyncSandboxPush(ctx context.Context, execTarget target.Executi
 		remote, hasRemote := remoteByPath[rel]
 		if hasRemote && remote.Kind == protocol.DriveEntryKindFolder {
 			if scan.Manifest.Files[rel] != local.SHA256 {
-				pushErrs = append(pushErrs, fmt.Errorf("%s: path conflicts with remote folder", rel))
+				pushErrs = append(pushErrs, fmt.Errorf("%s: %w", rel, ErrFolderInTheWay))
 			}
 			continue
 		}

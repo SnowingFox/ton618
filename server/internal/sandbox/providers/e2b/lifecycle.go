@@ -21,7 +21,7 @@ type newSandboxReq struct {
 	AutoPause              bool              `json:"autoPause"`
 	AutoPauseMemory        *bool             `json:"autoPauseMemory,omitempty"`
 	AutoResume             *autoResume       `json:"autoResume,omitempty"`
-	PausedRetentionSeconds int64             `json:"pausedRetentionSeconds,omitempty"`
+	PausedRetentionSeconds int64             `json:"pausedRetentionSeconds"` // 0 = no end
 	Metadata               map[string]string `json:"metadata,omitempty"`
 	EnvVars                map[string]string `json:"envVars,omitempty"`
 	Network                *network          `json:"network,omitempty"`
@@ -66,18 +66,9 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 		body.CPUCount = spec.Size.VCPU
 		body.MemoryMB = spec.Size.MemoryMB
 	}
-	if spec.OnTimeout == sandbox.OnTimeoutPause && caps.Pause {
-		body.AutoPause = true
-		mem := caps.MemoryPause
-		body.AutoPauseMemory = &mem
-		body.AutoResume = &autoResume{Enabled: false}
-		if spec.PausedRetention > 0 {
-			body.PausedRetentionSeconds = int64(spec.PausedRetention / time.Second)
-			if body.PausedRetentionSeconds < 3600 {
-				body.PausedRetentionSeconds = 3600 // E2B minimum; ton618 enforces shorter itself
-			}
-		}
-	}
+	// Always: without it the provider would delete the sandbox at its timeout.
+	mem := caps.MemoryPause
+	body.AutoPause, body.AutoPauseMemory, body.AutoResume = true, &mem, &autoResume{Enabled: false}
 	f := false
 	body.Network = &network{AllowPublicTraffic: &f}
 	var out wireSandbox
@@ -185,8 +176,8 @@ func (d *Driver) Pause(ctx context.Context, meta sandbox.CallMeta, ref string) (
 }
 
 // Kill implements sandbox.Driver (404 = already gone).
-func (d *Driver) Kill(ctx context.Context, meta sandbox.CallMeta, ref string) (sandbox.CallResult, error) {
-	res, _, err := d.do(ctx, meta, "kill sandbox", http.MethodDelete, "/sandboxes/"+url.PathEscape(ref), nil, nil, "", nil)
+func (d *Driver) Kill(ctx context.Context, meta sandbox.CallMeta, permit sandbox.EndPermit) (sandbox.CallResult, error) {
+	res, _, err := d.do(ctx, meta, "kill sandbox", http.MethodDelete, "/sandboxes/"+url.PathEscape(permit.Ref()), nil, nil, "", nil)
 	if errors.Is(err, sandbox.ErrNotFound) {
 		return res, nil
 	}

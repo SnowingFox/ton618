@@ -29,7 +29,7 @@ func TestE2BCreateSendsRequestIDAndIdempotencyKey(t *testing.T) {
 	ctx := context.Background()
 	meta := sandbox.CallMeta{RequestID: "req_abc"}
 	spec := sandbox.CreateSpec{Key: "sbx_1", Template: "ton618-agent", Size: sandbox.Size{ID: "large", VCPU: 4, MemoryMB: 8192},
-		Timeout: 15 * time.Minute, OnTimeout: sandbox.OnTimeoutPause, PausedRetention: 7 * 24 * time.Hour,
+		Timeout:  15 * time.Minute,
 		Metadata: map[string]string{"ton618.scope": "s1"}}
 	conn, info, res, err := d.Create(ctx, meta, spec)
 	if err != nil {
@@ -79,7 +79,7 @@ func TestE2BLifecycleVerbs(t *testing.T) {
 	ctx := context.Background()
 	meta := sandbox.CallMeta{RequestID: "req_x"}
 	conn, _, _, err := d.Create(ctx, meta, sandbox.CreateSpec{Key: "k1", Size: sandbox.Size{VCPU: 2, MemoryMB: 2048}, Timeout: time.Minute,
-		OnTimeout: sandbox.OnTimeoutPause, Metadata: map[string]string{"ton618.scope": "scope-a"}})
+		Metadata: map[string]string{"ton618.scope": "scope-a"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -125,10 +125,10 @@ func TestE2BLifecycleVerbs(t *testing.T) {
 	if !sawHeader {
 		t.Fatal("envd call without E2b-Sandbox-Id header")
 	}
-	if _, err := d.Kill(ctx, meta, conn.Ref); err != nil {
+	if _, err := d.Kill(ctx, meta, permitOn(conn.Ref)); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
-	if _, err := d.Kill(ctx, meta, conn.Ref); err != nil {
+	if _, err := d.Kill(ctx, meta, permitOn(conn.Ref)); err != nil {
 		t.Fatalf("Kill twice must be nil (404 = gone): %v", err)
 	}
 	if info, err := d.Info(ctx, meta, conn.Ref); err != nil || info.State != sandbox.ProviderGone {
@@ -141,7 +141,7 @@ func TestE2BTimeoutPausesOnItsOwn(t *testing.T) {
 	defer srv.Close()
 	d := newDriver(t, srv, "auto")
 	ctx := context.Background()
-	conn, _, _, err := d.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "k", Timeout: time.Second, OnTimeout: sandbox.OnTimeoutPause})
+	conn, _, _, err := d.Create(ctx, sandbox.CallMeta{}, sandbox.CreateSpec{Key: "k", Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

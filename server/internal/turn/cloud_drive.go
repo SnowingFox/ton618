@@ -2,14 +2,17 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path"
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -67,40 +70,58 @@ func sandboxDriveDir(cl *cloudLaunch) string {
 	return path.Join(base, drive.SandboxDriveDirName)
 }
 
+// turnEndDriveDir is the folder that a save looks in too. A Git checkout doesn't note its workspace root.
+func turnEndDriveDir(ctx context.Context, cl *cloudLaunch) string {
+	if strings.TrimSpace(cl.root) == "" {
+		if root := sandboxWorkspaceRoot(ctx, cl.exec); root != "" {
+			return path.Join(root, drive.SandboxDriveDirName)
+		}
+	}
+	return sandboxDriveDir(cl)
+}
+
 // driveCaptainForSync resolves the captain whose Drive may safely sync into thread's cloud sandbox.
 // Returns ("", false) when the thread has no captain or when syncing a private captain's Drive into
 // a more widely shared crew or side thread would expose the captain's Drive to unauthorized readers.
 func (c *Coordinator) driveCaptainForSync(ctx context.Context, thread protocol.Thread) (string, bool) {
+	id, err := c.driveCaptain(ctx, thread)
+	return id, err == nil && id != ""
+}
+
+// driveCaptain is driveCaptainForSync for a caller that has to know the difference between no captain ("") and a
+// lookup that failed.
+func (c *Coordinator) driveCaptain(ctx context.Context, thread protocol.Thread) (string, error) {
+	lookup := func(id string) (protocol.Thread, error) { // the zero thread: there is none
+		if c.store == nil {
+			return protocol.Thread{}, nil
+		}
+		t, err := c.store.GetThread(ctx, id)
+		if errors.Is(err, db.ErrNotFound) {
+			return protocol.Thread{}, nil
+		}
+		return t, err
+	}
 	effective := thread
 	if parentID := strings.TrimSpace(thread.ParentThreadID); parentID != "" {
-		if c.store == nil {
-			return "", false
-		}
-		parent, err := c.store.GetThread(ctx, parentID)
-		if err != nil || parent.WorkspaceID != thread.WorkspaceID {
-			return "", false
+		parent, err := lookup(parentID)
+		if err != nil || parent.ID == "" || parent.WorkspaceID != thread.WorkspaceID {
+			return "", err
 		}
 		effective = parent
 	}
 	captainID := driveCaptainIDForThread(effective)
-	if captainID == "" {
-		return "", false
+	if captainID == "" || effective.IsCaptain && captainID == effective.ID {
+		return captainID, nil
 	}
-	if effective.IsCaptain && captainID == effective.ID {
-		return captainID, true
-	}
-	if c.store == nil {
-		return "", false
-	}
-	captain, err := c.store.GetThread(ctx, captainID)
+	captain, err := lookup(captainID)
 	if err != nil || !captain.IsCaptain || captain.WorkspaceID != effective.WorkspaceID {
-		return "", false
+		return "", err
 	}
 	if !drive.CanShareCaptainDrive(effective, captain) {
 		log.Printf("cloud: thread %s: skipping Drive sync for private captain %s (thread is shared more widely than captain)", thread.ID, captainID)
-		return "", false
+		return "", nil
 	}
-	return captainID, true
+	return captainID, nil
 }
 
 func (c *Coordinator) hasDisallowedCaptainBinding(ctx context.Context, thread protocol.Thread) bool {
@@ -149,7 +170,8 @@ func (c *Coordinator) pullCloudDrive(ctx context.Context, cl *cloudLaunch, threa
 	return nil
 }
 
-// syncCloudDriveTurnEnd runs two-way sync between `/workspace/.drive` and Captain Drive at turn end.
+// syncCloudDriveTurnEnd runs two-way sync between `/workspace/.drive` and Captain Drive at turn end. What it doesn't
+// copy, the save before an end finds (driveCopyOf).
 func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thread) {
 	syncer := c.driveSyncer()
 	if syncer == nil || cl == nil || cl.exec == nil {
@@ -165,7 +187,7 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 	}
 	captainID, ok := c.driveCaptainForSync(ctx, thread)
 	if !ok {
-		dir := sandboxDriveDir(cl)
+		dir := turnEndDriveDir(ctx, cl)
 		if cleared, err := syncer.ClearDisallowedSandboxDrive(ctx, cl.exec, dir, c.hasDisallowedCaptainBinding(ctx, thread)); err != nil {
 			log.Printf("cloud: thread %s: turn-end clear disallowed drive: %s", thread.ID, errkind.Of(err))
 		} else if cleared {
@@ -173,7 +195,7 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 		}
 		return
 	}
-	dir := sandboxDriveDir(cl)
+	dir := turnEndDriveDir(ctx, cl)
 	if pushed, pulled, err := syncer.SyncSandboxBidirectional(ctx, cl.exec, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
 		log.Printf("cloud: thread %s: turn-end drive sync %s: %s", thread.ID, captainID, errkind.Of(err))
 	} else if pushed > 0 || pulled > 0 {
@@ -182,26 +204,42 @@ func (c *Coordinator) syncCloudDriveTurnEnd(cl *cloudLaunch, thread protocol.Thr
 }
 
 // saveCloudDriveBeforeKill pushes any unsaved files in `/workspace/.drive` to Captain Drive before
-// a policy kill/reclaim, even when the thread has no git checkout.
-func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) {
-	syncer := c.driveSyncer()
-	if syncer == nil || tgt == nil {
-		return
-	}
-	captainID, ok := c.driveCaptainForSync(ctx, thread)
-	if !ok {
-		return
-	}
+// a policy kill/reclaim, even when the thread has no git checkout, and says what is still only there.
+func (c *Coordinator) saveCloudDriveBeforeKill(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread) driveCopy {
+	return driveCopyBy(ctx, tgt, func(dir string) error { return c.pushCloudDrive(ctx, tgt, dir, thread) })
+}
+
+// driveCopyBy finds the sandbox's Drive folder, lets push copy it, and says what is still only there.
+func driveCopyBy(ctx context.Context, tgt target.ExecutionTarget, push func(dir string) error) driveCopy {
 	root := sandboxWorkspaceRoot(ctx, tgt)
 	if root == "" {
-		root = protocol.MachineWorkspaceRoot
+		return driveCopy{failed: sandbox.NotCopied(errors.New("the sandbox's workspace is unknown"))}
 	}
 	dir := path.Join(root, drive.SandboxDriveDirName)
+	return driveCopyOf(ctx, tgt, dir, push(dir))
+}
+
+// pushCloudDrive copies the Drive folder dir to the captain's Drive, when the thread has one that may get its files.
+func (c *Coordinator) pushCloudDrive(ctx context.Context, tgt target.ExecutionTarget, dir string, thread protocol.Thread) error {
+	syncer := c.driveSyncer()
+	if syncer == nil {
+		return nil
+	}
+	captainID, err := c.driveCaptain(ctx, thread)
+	if err != nil {
+		log.Printf("cloud: thread %s: pre-reclaim drive sync: find the captain: %s", thread.ID, errkind.Of(err))
+		return err
+	}
+	if captainID == "" {
+		return nil
+	}
 	syncCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	if pushed, err := syncer.SyncSandboxPush(syncCtx, tgt, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread)); err != nil {
+	pushed, err := syncer.SyncSandboxPush(syncCtx, tgt, dir, thread.WorkspaceID, captainID, thread.ID, driveAuthorLabel(thread))
+	if err != nil {
 		log.Printf("cloud: thread %s: pre-reclaim drive sync %s: %s", thread.ID, captainID, errkind.Of(err))
 	} else if pushed > 0 {
 		log.Printf("cloud: thread %s: saved %d Drive artifact(s) to captain %s before sandbox kill", thread.ID, pushed, captainID)
 	}
+	return err
 }

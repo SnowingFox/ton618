@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -142,11 +141,8 @@ func (s *Service) lockSandboxOp(id string) func() {
 	}
 }
 
-// Ensure returns a ready sandbox for the owner thread: its live one (resumed if paused) or a
-// new one. Concurrent calls for the same thread ID (e.g. main + side thread cold-starting
-// simultaneously) are serialized so they share one newly created sandbox and never race to
-// create two.
-func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error) {
+// ensure makes one try. An endingError says that it has to wait first (Ensure).
+func (s *Service) ensure(ctx context.Context, req StartRequest) (*Started, error) {
 	if !s.Enabled() {
 		return nil, &GateError{Code: protocol.CloudErrUnavailable, Err: ErrCloudOff}
 	}
@@ -163,7 +159,7 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 		}
 		defer unlock()
 
-		for attempt := 0; attempt < 2; attempt++ {
+		for attempt := 0; attempt < 3; attempt++ {
 			live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID)
 			if err == nil {
 				started, rerr := s.resume(ctx, req, live)
@@ -173,9 +169,12 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
+				if errors.As(rerr, &endingError{}) {
+					return nil, rerr
+				}
 				// Concurrent state transition (e.g. idle sandbox paused/killed right as we read it):
-				// re-read GetLiveThreadSandbox once so we cleanly resume or create fresh.
-				if errors.Is(rerr, db.ErrCloudStateConflict) && attempt == 0 {
+				// re-read GetLiveThreadSandbox so we cleanly resume or create fresh.
+				if errors.Is(rerr, db.ErrCloudStateConflict) && attempt < 2 {
 					continue
 				}
 				var ge *GateError
@@ -187,14 +186,14 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 				if s.Busy(live.ID) || errors.Is(rerr, db.ErrCloudStateConflict) {
 					return nil, rerr
 				}
-				// It has the only copy of the thread's work: wait for its service.
-				if cur, cerr := s.db.GetCloudSandbox(ctx, live.ID); cerr == nil && notPushed(cur) {
+				// It may have the only copy of the thread's work: wait for its service. A person can end it.
+				if cur, cerr := s.db.GetCloudSandbox(ctx, live.ID); cerr != nil || (cur.UseCount > 0 && !cur.State.Terminal()) {
 					return nil, rerr
 				}
 				// Its service is down or the sandbox is gone: end it (moved) and start fresh elsewhere.
 				s.logSandbox(live, "unusable (%v); starting a fresh sandbox", rerr)
 				req.progress(protocol.SandboxStageUnavailable, "Sandbox unavailable · starting a fresh one", &live)
-				s.retire(ctx, live, protocol.CloudEndMoved, rerr.Error())
+				s.discard(live, protocol.CloudEndMoved, rerr.Error())
 				break
 			} else if !errors.Is(err, db.ErrNotFound) {
 				return nil, err
@@ -204,28 +203,6 @@ func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error
 		}
 	}
 	return s.create(ctx, req)
-}
-
-// retire marks a sandbox ended without waiting for its service (it may be down); the
-// reconciler kills it at the provider once the service is back (orphan GC by scope).
-func (s *Service) retire(ctx context.Context, r db.CloudSandboxRow, reason, detail string) {
-	unlockOp := s.lockSandboxOp(r.ID)
-	s.releaseLease(r.ID)
-	end := s.now()
-	_, err := s.forceTransition(ctx, r.ID, protocol.CloudSandboxKilled,
-		db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp(""), ExpiresAt: nilTime(), AgentConnectedAt: nilTime(), Error: strp(detail)},
-		&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorSystem, Data: map[string]any{"detail": detail}})
-	if err != nil {
-		s.logSandbox(r, "retire: %v", err)
-	}
-	unlockOp()
-	s.teardownNode(ctx, r.ID)
-	// Best effort: kill at the provider now when it is reachable.
-	if e := s.entry(r.ServiceID); e != nil && e.driver != nil && r.ProviderRef != "" && s.reachable(e, s.now()) {
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		_, _ = e.driver.Kill(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
-	}
 }
 
 // Exec runs a command in a sandbox (prebuild setup, checkout helpers).

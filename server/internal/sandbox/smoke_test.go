@@ -43,7 +43,7 @@ func TestCloudSmoke(t *testing.T) {
 	cfg.Template = tpl
 	// The sandboxes can't reach a server on this computer: the agent comes from the release.
 	cfg.AgentURL = firstSet(os.Getenv("TON618_CLOUD_AGENT_URL"), "https://github.com/SnowingFox/ton618/releases/latest/download/ton618-daemon-linux-{arch}")
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	cfg.IdleAfter = 20 * time.Second
 	cfg.TurnLeaseTTL = 2 * time.Minute
 	cfg.TurnLeaseHeartbeat = 30 * time.Second
@@ -76,7 +76,7 @@ func TestCloudSmoke(t *testing.T) {
 	t.Cleanup(func() {
 		c := context.Background()
 		for _, id := range created {
-			_, _ = svc.Kill(c, id, sandbox.Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndRequest)
+			_, _ = svc.Kill(c, id, seenNow(t, store, id), sandbox.Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndRequest)
 		}
 		_, _ = store.Pool().Exec(c, `DELETE FROM cloud_sandboxes WHERE workspace_id = $1`, ws.ID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM workspaces WHERE id = $1`, ws.ID)
@@ -149,7 +149,7 @@ func TestCloudSmoke(t *testing.T) {
 	}
 
 	// 7. orphans: kill the second through the service; nothing in this scope stays alive.
-	if _, err := svc.Kill(ctx, st3.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
+	if _, err := svc.Kill(ctx, st3.Row.ID, seenNow(t, store, st3.Row.ID), sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("kill: %v", err)
 	}
 	left, err := svc.SmokeListScope(ctx)

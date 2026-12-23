@@ -130,6 +130,7 @@ type CloudSandboxKind string
 const (
 	CloudSandboxKindThread   CloudSandboxKind = "thread"
 	CloudSandboxKindPrebuild CloudSandboxKind = "prebuild"
+	CloudSandboxKindTest     CloudSandboxKind = "test" // the operator's connection test
 )
 
 // End reasons (cloud_sandboxes.end_reason; E2B kill_reason extended, design §4.3).
@@ -193,6 +194,10 @@ const (
 	// for example because its commits contain a secret file. The sandbox has the only copy of the
 	// work, so it is paused instead of ended.
 	CloudStateNotPushed = "not_pushed"
+	// CloudStateLeftOut: everything is saved except files that ton618 never saves, like .env. The error names them.
+	CloudStateLeftOut = "left_out"
+	// CloudStateUnproven: the last save worked, but nothing proves that it was everything. The error says why.
+	CloudStateUnproven = "unproven"
 	// CloudEventCreateAttemptFailed: one service refused or failed a create; the next one is
 	// tried (data: service_id, service_name, provider, error, retryable, provider_request_id).
 	CloudEventCreateAttemptFailed = "create_attempt_failed"
@@ -242,6 +247,7 @@ type CloudProviderInfo struct {
 	// Capability flags the UI reads (pause, snapshots, metrics, logs, pty, desktop, ports).
 	Pause          bool   `json:"pause"`
 	MemoryPause    bool   `json:"memoryPause"`
+	KeepsPaused    bool   `json:"keepsPaused"` // no timer of its own deletes a paused sandbox; else it gets none (TON-362)
 	Snapshots      bool   `json:"snapshots"`
 	MemorySnapshot bool   `json:"memorySnapshot"`
 	Metrics        bool   `json:"metrics"`
@@ -487,6 +493,20 @@ type CloudSandbox struct {
 	CostMicros int64  `json:"costMicros"`
 	Runs       int    `json:"runs"` // execution count (create + every resume)
 	Error      string `json:"error,omitempty"`
+	// Used: a turn, a shell, a desktop or an edit in the browser ran in it (TON-362). It is deleted only when
+	// a person says so or at KeepUntil. WorkLost: the provider lost it. SavedAt: the last push or copy of its
+	// work. PauseError: why it can't be paused now.
+	Used       bool   `json:"used,omitempty"`
+	UseCount   int64  `json:"useCount,omitempty"`
+	Failure    int64  `json:"failure,omitempty"`    // the number of the failed save that nothing has settled. With ID and UseCount: CloudDiskUse
+	SavesFirst bool   `json:"savesFirst,omitempty"` // when a person ends it now, its work is saved first
+	Spare      bool   `json:"spare,omitempty"`      // no thread uses it any more, but its service still has it
+	KeepUntil  string `json:"keepUntil,omitempty"`
+	WorkLost   bool   `json:"workLost,omitempty"`
+	SavedAt    string `json:"savedAt,omitempty"`
+	PauseError string `json:"pauseError,omitempty"`
+	// Warned: its person has seen that work in it is not saved.
+	Warned bool `json:"warned,omitempty"`
 	// SetupSteps: a prebuild sandbox's build steps (TON-209), the same rows as the project's
 	// Cloud snapshots list. Owner/admin view only.
 	SetupSteps []CheckoutStep `json:"setupSteps,omitempty"`
@@ -542,6 +562,34 @@ type CloudSandboxDetail struct {
 type CloudSandboxPage struct {
 	Sandboxes []CloudSandbox `json:"sandboxes"`
 	Next      string         `json:"next,omitempty"`
+}
+
+// CloudDiskUse is a disk as a person saw it: which one, how often it was used by then, and what was not saved. A request to
+// delete it carries that back, so it never deletes another disk or later work. So does the note that they were warned.
+type CloudDiskUse struct {
+	ID      string `json:"id"` // the sandbox. The provider's own name for a disk is not unique
+	Use     int64  `json:"use"`
+	Failure int64  `json:"failure,omitempty"` // the number of the failed save they saw (0 = none)
+}
+
+// CloudEndSeen is what a person saw when they chose to end a sandbox (POST /api/cloud/sandboxes/{id}/kill). NoSave: they were
+// told that its work is not saved first, because it does not run or because a save has failed.
+type CloudEndSeen struct {
+	CloudDiskUse
+	NoSave bool `json:"noSave,omitempty"`
+}
+
+// CloudKept is what a server operator should know about kept sandboxes (GET /api/admin/cloud/kept).
+type CloudKept struct {
+	// CantPause: running sandboxes whose last pause the provider refused.
+	CantPause []CloudSandbox `json:"cantPause"`
+	// CantSave: past their date, but their last save has no result yet. They are kept until it has one.
+	CantSave []CloudSandbox `json:"cantSave"`
+	// Waiting is how many are past their date and wait for their person: they have not been warned long enough, or
+	// nothing proves that their work is saved.
+	Waiting int `json:"waiting"`
+	// Leftovers: disks that no thread uses any more and that may have work. Only an operator ends them.
+	Leftovers []CloudSandbox `json:"leftovers"`
 }
 
 // CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type, plus deployment
@@ -712,7 +760,11 @@ const (
 	CloudErrSandboxStartFailed = "sandbox_start_failed"
 	CloudErrOutOfCredits       = "out_of_credits"
 	CloudErrLimitReached       = "limit_reached"
-	CloudErrUnavailable        = "cloud_unavailable"
+	// CloudErrKeptLimitReached: too many sandboxes keep unsaved work. No kept one is deleted for a new one.
+	CloudErrKeptLimitReached = "kept_limit_reached"
+	// CloudErrFull: the services have no place left for anybody. The person can do nothing about it.
+	CloudErrFull        = "cloud_full"
+	CloudErrUnavailable = "cloud_unavailable"
 	// CloudErrHarnessMissing: the thread's harness CLI isn't in the sandbox and couldn't be
 	// installed ("OpenCode isn't available in this cloud sandbox · Switch harness").
 	CloudErrHarnessMissing = "harness_missing"

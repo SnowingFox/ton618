@@ -416,34 +416,8 @@ func decodeAttachmentImageDataURL(dataURL, fallbackMIME string) (string, []byte,
 func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	existing, ok := s.loadDeletableThread(w, r, id)
-	if !ok {
+	if !ok || !s.deleteThreadAndSandboxes(w, r, existing, "thread not found") {
 		return
-	}
-	if s.coordinator != nil && s.coordinator.IsTurnActive(id) {
-		_ = s.coordinator.CancelTurn(r.Context(), id)
-	}
-	if strings.TrimSpace(existing.ParentThreadID) == "" {
-		s.cancelSideTurns(r.Context(), existing.WorkspaceID, id)
-	}
-	// A deleted captain's crew would otherwise lose their captain and fall into the owner's
-	// thread list; archive them first, as DELETE /bots/{id} does.
-	if existing.IsCaptain {
-		if err := s.archiveBotCrew(r.Context(), existing.WorkspaceID, existing.ID); err != nil {
-			handleDBError(w, err, "archive crew failed")
-			return
-		}
-	}
-	driveBlobKeys, err := s.db.DeleteThreadReturningDriveBlobs(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "thread not found")
-		return
-	}
-	s.cleanupOrphanDriveBlobs(r.Context(), driveBlobKeys)
-	// Its cloud sandbox ends with it (the row stays as history). Deleting a side thread never
-	// ends its parent's shared sandbox (TON-217). Triggered after DB deletion succeeds so a failed
-	// DELETE never destroys the live sandbox.
-	if strings.TrimSpace(existing.ParentThreadID) == "" {
-		s.endCloudSandbox(r.Context(), id, protocol.CloudEndThreadDeleted)
 	}
 	go s.recheckCloudWSThread(id)
 	if s.realtimeHub != nil {

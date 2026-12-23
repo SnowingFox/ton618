@@ -104,7 +104,7 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	svc := sandbox.New(sandbox.Options{
 		Store:  f.store,
 		Config: cfg,
@@ -554,7 +554,7 @@ func setupShellTestEnv(t *testing.T, e2bURL string) (*sharingFixture, *httptest.
 
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAction = sandbox.OnTimeoutPause
+	cfg.IdleAction = sandbox.IdlePause
 	svc := sandbox.New(sandbox.Options{
 		Store:  f.store,
 		Config: cfg,
@@ -600,6 +600,14 @@ func TestCloudShellReattachExitedPIDStartsFreshPTY(t *testing.T) {
 	e2bSrv := e2btest.New(e2btest.Options{APIKey: "test-e2b-key"})
 	t.Cleanup(e2bSrv.Close)
 	f, ts, sb := setupShellTestEnv(t, e2bSrv.URL)
+	uses := func() int64 {
+		row, err := f.store.GetCloudSandbox(context.Background(), sb.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.UseCount
+	}
+	before := uses()
 
 	// Start a shell and exit it so its PID is gone.
 	conn1, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
@@ -615,6 +623,9 @@ func TestCloudShellReattachExitedPIDStartsFreshPTY(t *testing.T) {
 	}
 	if pid1 == 0 {
 		t.Fatalf("expected non-zero pid1, got %+v", ctrls1)
+	}
+	if got := uses(); got != before+1 {
+		t.Fatalf("a shell in a running sandbox: %d uses, want %d", got, before+1)
 	}
 	if err := conn1.WriteMessage(websocket.BinaryMessage, []byte("exit 0\n")); err != nil {
 		t.Fatal(err)

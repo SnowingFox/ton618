@@ -480,7 +480,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		row = woke
-	} else if row.State != protocol.CloudSandboxRunning {
+	} else if row.State != protocol.CloudSandboxRunning || (canEdit && s.cloud.Use(ctx, row.ID) != nil) {
 		_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "sandbox_not_ready", Message: "sandbox is " + string(row.State)})
 		writeClose(websocket.CloseNormalClosure, "not ready")
 		return

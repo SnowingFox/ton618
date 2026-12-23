@@ -66,21 +66,31 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 	unlockOp := s.lockSandboxOp(st.Row.ID)
 	defer unlockOp()
 
-	cur, gerr := s.db.GetCloudSandbox(ctx, st.Row.ID)
-	if gerr != nil {
-		return nil, gerr
-	}
-	if cur.State != protocol.CloudSandboxRunning {
-		return nil, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
-	}
-
 	s.mu.Lock()
 	s.leaseSeq++
 	tok := s.leaseSeq
+	s.mu.Unlock()
 	label := strings.TrimSpace(holder)
 	if label == "" {
 		label = fmt.Sprintf("holder-%d", tok)
 	}
+	// The use and the lease in one step, or neither: the database refuses them during a pause and after the date.
+	cur, gerr := s.db.GetCloudSandbox(ctx, st.Row.ID)
+	if gerr == nil && cur.State != protocol.CloudSandboxRunning {
+		gerr = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
+	}
+	if gerr == nil {
+		cur, gerr = s.countUse(ctx, cur, label)
+		if gerr == nil && cur.State != protocol.CloudSandboxRunning { // ended or paused by force since
+			gerr = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
+		}
+	}
+	if gerr != nil {
+		return nil, gerr
+	}
+	st.Row = cur
+
+	s.mu.Lock()
 	l := s.leases[st.Row.ID]
 	first := false
 	if l == nil {
@@ -102,12 +112,11 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 	if sideThread {
 		l.sideHolders[tok] = true
 	}
-	activeHolder := l.primary
 	s.mu.Unlock()
 
 	if first {
 		now := s.now()
-		patch := db.CloudSandboxPatch{BusyHolder: strp(activeHolder), LastActiveAt: &now}
+		patch := db.CloudSandboxPatch{}
 		// Refresh the provider lease TTL on 0 -> 1 so a fast-path attach whose previous holder
 		// released (setting IdleAfter) before Hold ran never runs on a short idle deadline.
 		if e := s.entry(cur.ServiceID); e != nil && e.driver != nil && cur.ProviderRef != "" && s.reachable(e, now) {
@@ -122,13 +131,12 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 				}
 				s.mu.Unlock()
 				l.stopHeartbeat()
+				if cur.BusyHolder == label {
+					_, _ = s.forceTransition(context.WithoutCancel(ctx), cur.ID, "", db.CloudSandboxPatch{BusyHolder: strp("")}, nil)
+				}
 				if errors.Is(serr, ErrNotFound) {
-					end := s.now()
-					reason := protocol.CloudEndLost
-					_, _ = s.forceTransition(context.WithoutCancel(ctx), cur.ID, protocol.CloudSandboxKilled,
-						db.CloudSandboxPatch{EndedAt: &end, EndReason: &reason, BusyHolder: strp("")},
-						&db.CloudEventRow{Type: protocol.CloudEventKilled, Reason: reason, ActorKind: protocol.CloudActorProvider, Data: map[string]any{"error": serr.Error()}})
-					s.teardownNode(context.WithoutCancel(ctx), cur.ID)
+					unlockOp() // markGone takes it
+					_, _ = s.markGone(context.WithoutCancel(ctx), cur, anyVersion, protocol.CloudEndLost, "", serr)
 					return nil, fmt.Errorf("%w: sandbox %s is no longer at the provider", db.ErrConflict, cur.ID)
 				}
 				s.logSandbox(cur, "hold set timeout: %v", serr)
@@ -292,6 +300,9 @@ func (s *Service) release(ctx context.Context, l *sandboxLease, tok uint64, turn
 	}
 	now := s.now()
 	patch := db.CloudSandboxPatch{BusyHolder: strp(""), LastActiveAt: &now}
+	if r.UseCount > 0 {
+		patch.LastUsedAt = &now
+	}
 	if r.State == protocol.CloudSandboxRunning {
 		// The idle timer starts now. ton618 acts at IdleAfter (the reconciler saves uncommitted
 		// work as a WIP commit, then kills or pauses); the provider's own timeout is set a

@@ -79,6 +79,8 @@ type Driver struct {
 	caps sandbox.Capabilities
 	// detectedFSOnly: a pause/resume showed the endpoint keeps no memory.
 	detectedFSOnly bool
+	// keepsPaused: /health says that no timer deletes a paused sandbox.
+	keepsPaused bool
 	// detected template metadata from GET /templates/aliases/{template}.
 	detectedPTY         *bool
 	detectedDesktop     *bool
@@ -160,20 +162,19 @@ func New(cfg Config) (*Driver, error) {
 		desktopPort = sandbox.DefaultDesktopPort
 	}
 	d.caps = sandbox.Capabilities{
-		Pause:           true,
-		MemoryPause:     true,
-		TimeoutAction:   true,
-		PausedRetention: true,
-		Isolation:       sandbox.IsolationMicroVM,
-		Snapshots:       true,
-		MemorySnapshot:  true,
-		Metrics:         true,
-		Logs:            true,
-		PTY:             true,
-		Desktop:         desktopMode == "true",
-		Ports:           true,
-		DesktopPort:     desktopPort,
-		Template:        strings.TrimSpace(cfg.Template),
+		Pause:          true,
+		MemoryPause:    true,
+		TimeoutAction:  true,
+		Isolation:      sandbox.IsolationMicroVM,
+		Snapshots:      true,
+		MemorySnapshot: true,
+		Metrics:        true,
+		Logs:           true,
+		PTY:            true,
+		Desktop:        desktopMode == "true",
+		Ports:          true,
+		DesktopPort:    desktopPort,
+		Template:       strings.TrimSpace(cfg.Template),
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.MemorySnapshots)) {
 	case "false":
@@ -242,8 +243,9 @@ func (d *Driver) capabilitiesForLocked(template string, probe templateProbe) san
 	if d.detectedFSOnly {
 		c.MemoryPause, c.MemorySnapshot = false, false
 	}
+	c.KeepsPaused = d.keepsPaused
 	if d.unsupported["pause"] {
-		c.Pause, c.MemoryPause, c.TimeoutAction = false, false, false
+		c.Pause, c.MemoryPause, c.TimeoutAction, c.KeepsPaused = false, false, false, false
 	}
 	if d.unsupported["snapshots"] {
 		c.Snapshots, c.MemorySnapshot = false, false

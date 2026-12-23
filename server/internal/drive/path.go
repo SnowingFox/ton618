@@ -31,6 +31,8 @@ var (
 	ErrTooLarge = errors.New("file exceeds the 100 MiB Drive limit")
 	// ErrQuotaExceeded is returned when an upload would exceed the workspace's Drive quota.
 	ErrQuotaExceeded = errors.New("workspace Drive storage quota exceeded")
+	// ErrFolderInTheWay is returned for a sandbox file whose path is a folder in Drive.
+	ErrFolderInTheWay = errors.New("path conflicts with remote folder")
 	// ErrStorageUnavailable is returned when no storage provider or database is wired.
 	ErrStorageUnavailable = errors.New("drive storage is not configured")
 )

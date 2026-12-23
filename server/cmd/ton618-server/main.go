@@ -372,11 +372,18 @@ func main() {
 		BrowserHost: browserHost,
 		ReloadFn:    reloadCtrl.trigger,
 		HealthMetaFn: func() map[string]any {
-			return map[string]any{
+			meta := map[string]any{
 				"activeTurns":   coordinator.ActiveCount(),
 				"drainingPeers": peerHub.PeerCount(),
 				"drainingTurns": peerHub.DrainingTurnCount(),
 			}
+			if cloudSvc != nil {
+				// More than 0: a monitor should tell the operator (Admin, Cloud providers, TON-362).
+				hctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				meta["cloudNeedsOperator"] = cloudSvc.NeedsOperator(hctx)
+			}
+			return meta
 		},
 	})
 	apiServerRef.Store(apiServer)

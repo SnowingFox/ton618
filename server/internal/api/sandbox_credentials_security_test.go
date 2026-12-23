@@ -94,6 +94,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	if err := svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
+	svc.SetWorkSaver(provenSaver{}) // Kill ends a used sandbox at once only when its work is saved
 	f.srv.SetCloud(svc)
 
 	// Projects: GitHub primary, unrelated GitHub repo, folder-only (no repo), and GitLab repo.
@@ -463,7 +464,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	}
 
 	// Kill() must disconnect the open /ws/nodes socket and revoke the token so it cannot reconnect.
-	if _, err := svc.Kill(ctx, st.Row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID}, protocol.CloudEndRequest); err != nil {
+	if _, err := svc.Kill(ctx, st.Row.ID, seenNow(t, f.store, st.Row.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill live sandbox: %v", err)
 	}
 	select {

@@ -39,6 +39,8 @@ type svcEntry struct {
 	row    db.CloudServiceRow
 	driver Driver
 	err    error // driver construction error (misconfigured)
+	// diskFree is how much of the provider's disk was free at the last check, in percent (nil = it doesn't say).
+	diskFree *float64
 }
 
 func (e *svcEntry) label() string { return ProviderLabel(e.row.Provider) + " · " + e.row.Name }
@@ -254,6 +256,9 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 			res := e.driver.Check(cctx, CallMeta{RequestID: NewRequestID()})
 			cancel()
 			upd.LatencyMS = res.LatencyMS
+			s.mu.Lock()
+			e.diskFree = res.DiskFree
+			s.mu.Unlock()
 			var nextCaps *protocol.CloudProviderInfo
 			if res.Caps != nil {
 				ci := capsInfo(e.row, *res.Caps, res.OK, res.Error)
@@ -316,7 +321,7 @@ func (s *Service) HealthCheckAll(ctx context.Context) {
 }
 
 // recordCallFailure counts a failed pinned/create call against a service's circuit (a down
-// service is noticed before the next health check).
+// service is noticed before the next health check). A provider without room (ErrNoRoom) is not down.
 func (s *Service) recordCallFailure(ctx context.Context, e *svcEntry, err error) {
 	if e == nil || !(errors.Is(err, ErrRetryable) || errors.Is(err, ErrAuth)) {
 		return
@@ -396,7 +401,7 @@ func capsInfo(row db.CloudServiceRow, c Capabilities, available bool, problem st
 	}
 	return protocol.CloudProviderInfo{
 		ID: row.Provider, Label: ProviderLabel(row.Provider), Available: available, Problem: problem,
-		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots,
+		Isolation: string(c.Isolation), Pause: c.Pause, MemoryPause: c.MemoryPause, Snapshots: c.Snapshots, KeepsPaused: c.KeepsPaused,
 		MemorySnapshot: c.MemorySnapshot, Metrics: c.Metrics, Logs: c.Logs,
 		PTY: c.PTY, Desktop: c.Desktop, Ports: c.Ports, DesktopPort: desktopPort,
 		Template: c.Template, OS: c.OS,

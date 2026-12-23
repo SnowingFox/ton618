@@ -52,7 +52,7 @@ func newCloudSideEnv(t *testing.T, repoURL string, runFn func(context.Context, h
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAfter = 250 * time.Millisecond
+	cfg.IdleAfter, cfg.SaveRetryGap = 250*time.Millisecond, time.Millisecond
 	cfg.TurnLeaseTTL = 2 * time.Second
 	cfg.TurnLeaseHeartbeat = 60 * time.Millisecond
 	svc := sandbox.New(sandbox.Options{
@@ -89,6 +89,7 @@ func newCloudSideEnv(t *testing.T, repoURL string, runFn func(context.Context, h
 		Title: "Side Chat", Harness: protocol.HarnessClaudeCode, ModelKey: "deepseek-flash", RouteID: "byok-test",
 		ParentThreadID: "th-cloud", PermissionMode: "bypassPermissions", Status: protocol.ThreadStatusIdle,
 	}
+	cloudThreadRow(t, pg, wsID, "th-cloud")
 	proj := f.store.projects["p-skills"]
 	proj.WorkspaceID, proj.TargetID = wsID, ""
 	f.store.projects["p-skills"] = proj
@@ -417,8 +418,11 @@ func TestCloudSideThreadStartsIdleOrEndedMainSandboxKeyedToMain(t *testing.T) {
 		t.Fatalf("side turn ran git push (%d times)", pushes)
 	}
 
-	// 2. Kill main's sandbox (ended): next side turn starts a fresh sandbox STILL keyed to th-cloud.
-	if _, err := e.svc.Kill(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndIdle); err != nil {
+	// 2. A person ends main's sandbox: next side turn starts a fresh sandbox STILL keyed to th-cloud.
+	if _, err := e.svc.Pause(ctx, sb1.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, "user"); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if _, err := e.svc.Kill(ctx, sb1.ID, seenNow(t, e.pg, sb1.ID), sandbox.Actor{Kind: protocol.CloudActorUser, ID: "u1"}, protocol.CloudEndRequest); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
 	rec2, err := e.coord.StartTurn(ctx, "th-side", turn.StartTurnInput{Message: "inspect after end"})
@@ -552,12 +556,14 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 
 	// Pre-kill WIP save defense-in-depth: even if a legacy sandbox row were keyed to a side thread,
 	// cloudWorkSaver refuses with ErrProtectedBranch and never runs a WIP commit/push.
+	cloudThreadRow(t, e.pg, e.wsID, "th-side")
 	legacySideSt, err := e.svc.Ensure(ctx, sandbox.StartRequest{
 		WorkspaceID: e.wsID, OwnerUserID: "u1", ThreadID: "th-side", Kind: protocol.CloudSandboxKindThread,
 	})
 	if err != nil {
 		t.Fatalf("seed legacy side sandbox: %v", err)
 	}
+	e.svc.Hold(ctx, legacySideSt, "legacy", "")(ctx)
 	wipBefore := e.f.mach.count(func(r target.ExecRequest) bool {
 		return strings.Contains(strings.Join(r.Args, " "), "WIP:")
 	})

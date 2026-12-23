@@ -1,37 +1,165 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { CloudSandbox } from "@ton618/core";
-import { SandboxIdleLine } from "./cloud-transcript-lines";
+import { CoreProvider, createDefaultQueryClient, type CloudSandbox, type PlatformAdapter } from "@ton618/core";
+import { endSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
+import { CloudStartFailedLine, SandboxIdleLine } from "./cloud-transcript-lines";
+import { idleSandboxOf, unsavedWork } from "./sandbox-not-pushed-line";
 
-const text = (sandbox: Partial<CloudSandbox>) =>
-  renderToStaticMarkup(<SandboxIdleLine sandbox={sandbox as CloudSandbox} />)
+const PLATFORM = { isDesktop: false, os: "web", apiBaseUrl: "http://127.0.0.1:1", wsBaseUrl: "ws://127.0.0.1:1", openExternal: () => undefined } as PlatformAdapter;
+const plain = (node: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreProvider platform={PLATFORM} queryClient={createDefaultQueryClient()} autoConnectWorkspaceEvents={false}>
+      {node}
+    </CoreProvider>,
+  )
     .replace(/<[^>]+>/g, " ")
     .replace(/&#x27;/g, "'")
     .replace(/\s+/g, " ")
     .trim();
+const text = (sandbox: Partial<CloudSandbox>) => plain(<SandboxIdleLine sandbox={sandbox as CloudSandbox} />);
 
+const DATE = new Date(2096, 11, 29, 14, 2).toISOString();
 const KEPT: Partial<CloudSandbox> = {
   state: "paused",
   display: "paused",
+  used: true,
   stateReason: "not_pushed",
   error: "Not pushed: commits on this branch contain .env, deploy/id_rsa",
-  expiresAt: new Date(2026, 11, 29, 14, 2).toISOString(),
+  keepUntil: DATE,
 };
 
-describe("a sandbox whose branch ton618 refused to push (TON-377)", () => {
+describe("a sandbox with the only copy of the work (TON-377, TON-362)", () => {
   test("names the files and says until when the work is kept", () => {
     expect(text(KEPT)).toBe(
-      "Work in the sandbox isn't pushed Commits on this branch contain .env, deploy/id_rsa. The sandbox is paused and keeps the work until Dec 29, 14:02. The next message in Cloud wakes it.",
+      "Work in the sandbox isn't pushed Commits on this branch contain .env, deploy/id_rsa. The sandbox is paused and keeps the work at least until Dec 29, 14:02. The next message in Cloud goes on in it and keeps it longer.",
     );
   });
-  test("still says it while the sandbox runs, without a date", () => {
+  test("shows the same date while the sandbox runs", () => {
     const line = text({ ...KEPT, state: "running", display: "running" });
     expect(line).toContain(".env, deploy/id_rsa");
-    expect(line).not.toContain("until");
+    expect(line).toContain("The sandbox keeps the work at least until Dec 29, 14:02.");
+    expect(line).toContain("Take the file out of the commits");
   });
-  test("an ended or a normally paused sandbox reads as before", () => {
-    expect(text({ ...KEPT, state: "killed", display: "ended" })).toStartWith("Sandbox ended");
+  test("a save that failed for another reason says that, without advice about files", () => {
+    const failed = { ...KEPT, error: "Not saved: the sandbox's agent is not connected" };
+    expect(text(failed)).toStartWith("Work in the sandbox isn't saved The sandbox's agent is not connected. ");
+    expect(text({ ...failed, state: "running", display: "running" })).not.toContain("Take the file out");
+  });
+  test("a viewer who may not see the reason still sees the date", () => {
+    expect(text({ ...KEPT, error: undefined })).toBe(
+      "Work in the sandbox isn't pushed The sandbox is paused and keeps the work at least until Dec 29, 14:02. The next message in Cloud goes on in it and keeps it longer.",
+    );
+  });
+});
+
+describe("files that ton618 never saves (TH-74's rule)", () => {
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  const LEFT: Partial<CloudSandbox> = { ...KEPT, stateReason: "left_out", error: "Not saved: .env" };
+  test("long before the date one quiet line names them", () => {
+    expect(text(LEFT)).toBe("Not saved: .env · it stays in this sandbox at least until Dec 29, 14:02");
+    expect(unsavedWork({ ...LEFT, keepUntil: inDays(3.1) } as CloudSandbox)).toBe("quiet");
+    expect(text({ ...LEFT, state: "running", display: "running" })).toBe(""); // not again during every turn
+  });
+  test("near the date, and after it, that is a warning", () => {
+    for (const days of [2.9, -4]) expect(unsavedWork({ ...LEFT, keepUntil: inDays(days) } as CloudSandbox)).toBe("warn");
+    const line = text({ ...LEFT, keepUntil: inDays(2) });
+    expect(line).toStartWith("Files are only in this sandbox .env can't be saved. The sandbox is paused and keeps them at least until ");
+    expect(line).toEndWith("The next message in Cloud goes on in it and keeps it longer.");
+  });
+  test("a sandbox that has ended warns about nothing", () => {
+    expect(unsavedWork({ ...LEFT, state: "killed", keepUntil: inDays(1) } as CloudSandbox)).toBeNull();
+  });
+});
+
+describe("after its date", () => {
+  const passed = new Date(2026, 0, 1).toISOString();
+  test("a message still goes on in it, and nothing asks to delete it", () => {
+    const warning = text({ ...KEPT, keepUntil: passed });
+    expect(warning).toContain("It is still there, but can be deleted soon. The next message in Cloud goes on in it and keeps it longer.");
+    expect(text({ state: "paused", display: "paused", used: true, keepUntil: passed })).toBe("Sandbox paused · resumes on next message");
+    expect(warning).not.toContain("End it");
+  });
+  test("one whose save has no proof stays until its person ends it", () => {
+    expect(text({ state: "paused", display: "paused", used: true, stateReason: "unproven", keepUntil: passed })).toBe(
+      "Sandbox paused · resumes on next message · it stays until you end it, because maybe not everything in it is saved",
+    );
+  });
+  test("an ended one reads as before", () => {
+    expect(text({ state: "killed", display: "ended", used: true, keepUntil: passed })).toStartWith("Sandbox ended");
+  });
+});
+
+describe("the idle line", () => {
+  test("a paused sandbox shows its date", () => {
+    expect(text({ state: "paused", display: "paused", used: true, keepUntil: DATE })).toBe(
+      "Sandbox paused · resumes on next message · kept at least until Dec 29, 14:02",
+    );
     expect(text({ state: "paused", display: "paused" })).toBe("Sandbox paused · resumes on next message");
+  });
+  test("a used sandbox whose service is down is waited for, an unused one is replaced", () => {
+    const down: Partial<CloudSandbox> = { state: "paused", display: "unavailable", unavailable: true };
+    expect(text({ ...down, used: true, keepUntil: DATE })).toBe(
+      "Sandbox unavailable · its service doesn't answer, the work in it is kept at least until Dec 29, 14:02",
+    );
+    expect(text(down)).toBe("Sandbox unavailable · next message starts a fresh one");
+  });
+  test("one that can't be paused says until when it runs on", () => {
+    const running: Partial<CloudSandbox> = { state: "running", display: "running", used: true };
+    expect(text({ ...running, keepUntil: DATE, pauseError: "too many paused" })).toBe(
+      "Sandbox can't be paused now · it runs on and is kept at least until Dec 29, 14:02",
+    );
+    expect(text(running)).toBe("");
+  });
+  test("an ended sandbox reads as before", () => {
+    expect(text({ ...KEPT, state: "killed", display: "ended" })).toStartWith("Sandbox ended");
+  });
+  test("a lost sandbox says what is gone", () => {
+    const lost: Partial<CloudSandbox> = { state: "killed", display: "ended", used: true, workLost: true, endReason: "lost" };
+    expect(text({ ...lost, savedAt: DATE })).toBe(
+      "The sandbox was lost Its work was last saved on Dec 29, 14:02. Everything that wasn't saved then is gone. The next message runs in a fresh one.",
+    );
+    expect(text(lost)).toContain("Its work was never saved and is gone.");
+  });
+  test("a lost sandbox stays in view until something runs in the next one", () => {
+    const sb = (id: string, over: Partial<CloudSandbox>) => ({ id, state: "running", ...over }) as CloudSandbox;
+    const lost = sb("lost", { state: "killed", used: true, workLost: true });
+    const refused = sb("refused", { state: "failed" });
+    const fresh = sb("fresh", {});
+    expect(idleSandboxOf(null, [lost])?.id).toBe("lost");
+    expect(idleSandboxOf(null, [refused, lost])?.id).toBe("lost");
+    expect(idleSandboxOf(fresh, [fresh, lost])?.id).toBe("lost");
+    expect(idleSandboxOf({ ...fresh, used: true }, [fresh, lost])?.id).toBe("fresh");
+    const ended = sb("ended", { state: "killed", used: true });
+    expect(idleSandboxOf(fresh, [fresh, ended, lost])?.id).toBe("fresh");
+    expect(idleSandboxOf(null, [ended, lost])?.id).toBe("ended");
+    expect(idleSandboxOf(null, [])).toBeNull();
+  });
+});
+
+test("a full cloud says so", () => {
+  expect(plain(<CloudStartFailedLine code="cloud_full" message="Cloud has no room for this sandbox right now. Try again later" onRetry={() => {}} />)).toContain("no room for this sandbox");
+});
+
+test("too many kept sandboxes: the server's sentence is shown whole", () => {
+  const message = "100 sandboxes keep unsaved work. End one to start a new one";
+  expect(plain(<CloudStartFailedLine code="kept_limit_reached" message={message} onRetry={() => {}} />)).toContain(message);
+});
+
+describe("the End confirmation", () => {
+  const running = { id: "sbx_1", state: "running", used: true, useCount: 4, savesFirst: true } as CloudSandbox;
+  test("one whose work can be saved is saved first", () => {
+    expect(endSandboxWarning(running)).toContain("Its work is saved first. If something can't be saved, the sandbox is paused instead");
+    expect(endSandboxWarning({ ...running, busy: true })).toStartWith("The running turn stops.");
+  });
+  test("any other goes with its work", () => {
+    expect(endSandboxWarning({ ...running, savesFirst: undefined })).toStartWith("It is deleted with all work in it that isn't pushed.");
+  });
+  test("the decision carries the disk, the use, the failure and what the person was told", () => {
+    expect(endSeen(running)).toEqual({ id: "sbx_1", use: 4, failure: 0, noSave: false });
+    expect(endSeen({ ...running, savesFirst: undefined, failure: 2 })).toEqual({ id: "sbx_1", use: 4, failure: 2, noSave: true });
+  });
+  test("one that nobody used has nothing to lose", () => {
+    expect(endSandboxWarning({ id: "sbx_1" })).toStartWith("Nothing ran in it yet.");
   });
 });

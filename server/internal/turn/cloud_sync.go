@@ -640,10 +640,11 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		return false, nil
 	}
 	row, err := ss.GetCloudThreadSync(ctx, thread.ID)
-	if err != nil {
-		return false, nil
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		// Not known is not "no": without this the save would look like one of a thread without a branch.
+		return true, fmt.Errorf("look up the thread's folder copy: %w", err)
 	}
-	if row.Mode != "folder" && !row.GitImported {
+	if err != nil || (row.Mode != "folder" && !row.GitImported) {
 		return false, nil
 	}
 	sbSync, err := c.resolveSandboxSyncNode(ctx, thread, sandboxNodeID)

@@ -67,6 +67,9 @@ import {
   shortSandboxId,
   type TimelineRow,
 } from "./cloud-model";
+import { CloudProblemLine } from "./cloud-problem-line";
+import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
+import { KeptChips } from "./kept-chips";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
@@ -286,9 +289,11 @@ function CloudPropertyChips({
   const expiry =
     sb.expiresAt && isCloudSandboxLive(sb)
       ? sb.display === "paused"
-        ? { label: "Deleted", at: sb.expiresAt }
-        : sb.display === "running"
-          ? { label: idleAction === "pause" ? "Pauses" : "Ends", at: sb.expiresAt }
+        ? sb.used && Date.parse(sb.expiresAt) <= now
+          ? null // KeptChips says it
+          : { label: "May end", at: sb.expiresAt }
+        : sb.display === "running" && !sb.pauseError
+          ? { label: idleAction === "pause" || sb.used ? "Pauses" : "Ends", at: sb.expiresAt }
           : null
       : null;
   return (
@@ -317,6 +322,7 @@ function CloudPropertyChips({
           </span>
         </PropertyChip>
       )}
+      <KeptChips sandbox={sb} now={now} />
       {sb.display === "ended" && sb.endReason && (
         <PropertyChip>
           <span className="text-muted-foreground-2">Ended</span>
@@ -333,23 +339,6 @@ function CloudPropertyChips({
   );
 }
 
-/** One restrained line for a failed start or an unreachable service. */
-function CloudProblemLine({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.Element {
-  const unavailable = Boolean(sb.unavailable) && sb.display !== "failed";
-  const text = unavailable
-    ? `${sb.serviceName ? `${sb.serviceName} is unreachable` : "Its service is unreachable"}${sb.serviceProblem ? `: ${sb.serviceProblem}` : ""}. The next message starts a fresh sandbox.`
-    : sb.error || cloudEndReasonLabel(sb.endReason) || "Couldn't start";
-  return (
-    <div data-slot="cloud-problem" className="flex items-start gap-2 text-caption leading-[18px]">
-      <span
-        aria-hidden
-        className={cn("mt-[6px] size-1.5 shrink-0 rounded-full", unavailable ? "bg-warning-fg/60" : "bg-destructive/60")}
-      />
-      <span className="min-w-0 text-muted-foreground-1">{text}</span>
-    </div>
-  );
-}
-
 function CloudSandboxActions({
   sandbox: sb,
   provider,
@@ -362,6 +351,8 @@ function CloudSandboxActions({
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
+  // What the person saw when they were asked. Their answer is about that, not about what the sandbox is by then.
+  const [asked, setAsked] = React.useState(sb);
   if (!isCloudSandboxLive(sb) || sb.state === "killing") return null;
   const running = sb.state === "running";
   const paused = sb.state === "paused";
@@ -416,7 +407,10 @@ function CloudSandboxActions({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44 flat-overlay">
             <DropdownMenuItem
-              onClick={() => setConfirmOpen(true)}
+              onClick={() => {
+                setAsked(sb);
+                setConfirmOpen(true);
+              }}
               className="text-destructive data-[highlighted]:text-destructive"
             >
               <Square className="size-3.5" />
@@ -440,10 +434,7 @@ function CloudSandboxActions({
         <PopoverContent align="end" className="w-72">
           <div className="flex flex-col gap-1">
             <span className="text-label font-medium text-foreground">End this sandbox?</span>
-            <span className="text-caption text-muted-foreground-2">
-              Its disk is deleted. Pushed work is safe; the next message starts a fresh sandbox
-              {sb.busy ? " and the running turn stops" : ""}.
-            </span>
+            <EndSandboxWarning sandbox={asked} className="text-caption" />
           </div>
           <div className="flex justify-end gap-1.5">
             <Button variant="ghost" size="sm" onClick={() => setConfirmOpen(false)}>
@@ -456,13 +447,11 @@ function CloudSandboxActions({
               disabled={kill.isPending}
               onClick={() =>
                 kill.mutate(
-                  { id: sb.id },
+                  { id: asked.id, seen: endSeen(asked) },
                   {
-                    onSuccess: () => {
-                      setConfirmOpen(false);
-                      toast.success("Ending sandbox");
-                    },
+                    onSuccess: () => toast.success("Ending sandbox"),
                     onError: onErr,
+                    onSettled: () => setConfirmOpen(false), // after a refusal they look again before they decide
                   },
                 )
               }

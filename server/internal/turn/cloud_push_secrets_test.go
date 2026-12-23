@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -30,7 +31,7 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 	}{
 		"uncommitted": {
 			agent:  func(cwd string) { write(cwd, ".env", secretText); write(cwd, "work.txt", "work") },
-			pushed: "work.txt", event: protocol.CloudEventWIPPushed, state: protocol.CloudSandboxKilled,
+			pushed: "work.txt", event: protocol.CloudEventWIPPushed, state: protocol.CloudSandboxPaused,
 		},
 		"committed, then deleted": {
 			agent: func(cwd string) {
@@ -63,7 +64,7 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 			}
 			e.svc.EndThread(ctx, "th-cloud", protocol.CloudEndMoved)
 
-			// A refused push has the only copy of later.txt in the sandbox.
+			// .env is only in the sandbox, and after a refused push later.txt too.
 			if r, err := e.pg.GetCloudSandbox(ctx, live.ID); err != nil || r.State != tc.state {
 				t.Errorf("sandbox %s (%s), %v, want %s", r.State, r.EndReason, err, tc.state)
 			}
@@ -93,4 +94,14 @@ func TestCloudPushesNeverPublishSecretFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+// seenNow is a sandbox as a person sees it at this moment.
+func seenNow(t *testing.T, store *db.DB, id string) sandbox.Seen {
+	t.Helper()
+	r, err := store.GetCloudSandbox(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sandbox.Seen{Disk: r.Disk(), NoSave: true}
 }

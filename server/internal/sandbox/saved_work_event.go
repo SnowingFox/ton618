@@ -26,10 +26,12 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 		ev.Type = protocol.CloudEventWIPFailed
 		ev.Data["error"] = err.Error()
 		s.logSandbox(r, "save work before kill: %v", err)
-	case saved.Commit != "":
+	case saved.Commit != "" || (saved.Complete && len(saved.NotSaved) > 0): // everything but NotSaved is on the remote
 		ev.Type = protocol.CloudEventWIPPushed
-		ev.Data["commit"] = saved.Commit
-		s.logSandbox(r, "saved work as %s on %s (%d secret files not saved)", shortSHA(saved.Commit), saved.Branch, len(saved.NotSaved))
+		if saved.Commit != "" {
+			ev.Data["commit"] = saved.Commit
+		}
+		s.logSandbox(r, "saved work as %s (%d secret files not saved)", shortSHA(saved.Commit), len(saved.NotSaved))
 	case len(saved.NotSaved) > 0:
 		ev.Type = protocol.CloudEventWIPFailed
 		ev.Data["error"] = "not saved: " + FileNames(saved.NotSaved)
@@ -42,7 +44,7 @@ func (s *Service) recordSavedWork(ctx context.Context, r db.CloudSandboxRow, sav
 
 // SecretsInCommits is why a branch was not pushed: its unpublished commits contain secret files.
 func SecretsInCommits(files []string) error {
-	return fmt.Errorf("%w: commits on this branch contain %s", ErrNotPushed, FileNames(files))
+	return RefusedForTheWork(fmt.Errorf("%w: commits on this branch contain %s", ErrNotPushed, FileNames(files)))
 }
 
 // FileNames lists a few file names on one line: ".env, config/id_rsa and 3 more". A name with
@@ -62,3 +64,15 @@ func FileNames(files []string) string {
 	}
 	return list
 }
+
+// marked adds a mark to an error without changing its text.
+type marked struct{ error, mark error }
+
+func (e marked) Error() string   { return e.error.Error() }
+func (e marked) Unwrap() []error { return []error{e.error, e.mark} }
+
+// RefusedForTheWork marks a refusal whose reason lies in the work itself.
+func RefusedForTheWork(err error) error { return marked{err, ErrInTheWork} }
+
+// NotCopied marks a save that left files for Drive only in the sandbox, which another try can copy.
+func NotCopied(err error) error { return marked{err, ErrNotCopied} }

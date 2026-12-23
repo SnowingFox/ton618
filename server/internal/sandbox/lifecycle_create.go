@@ -48,58 +48,80 @@ func (s *Service) lookupSnapshot(ctx context.Context, req StartRequest) *db.Clou
 	return nil
 }
 
-// create admits atomically under workspace/service advisory locks, persists the chosen candidate
-// service_id before driver.Create, and tries services in order until one creates and bootstraps
-// the sandbox (TON-272).
+// create starts a sandbox at the first service that takes it.
 func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error) {
+	return s.createAt(ctx, req, map[string]bool{}, nil)
+}
+
+// createAt makes one try at one service, with a row of its own: the place is reserved before the provider hears of it
+// (TON-272, TON-362). When the service clearly refuses, the row ends and the next service gets a try. Without a
+// clear answer there may be a disk: the row keeps its place, without the thread, until the sweep has settled it.
+func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []string) (*Started, error) {
 	sizeID := req.Size
 	if sizeID == "" {
 		sizeID = s.cfg.DefaultSize
 	}
 	snap := s.lookupSnapshot(ctx, req)
-	startedFrom := "template"
-	snapRef := ""
+	startedFrom, snapRef, prefer := "template", "", ""
 	if snap != nil {
-		startedFrom, snapRef = "snapshot", snap.SnapshotRef
+		startedFrom, snapRef, prefer = "snapshot", snap.SnapshotRef, snap.ServiceID
 	}
 	row := db.CloudSandboxRow{
 		ID: NewSandboxID(), RequestID: NewRequestID(), WorkspaceID: req.WorkspaceID, OwnerUserID: req.OwnerUserID,
 		Kind: string(req.Kind), ThreadID: req.ThreadID, ProjectID: req.ProjectID, FirstTurnID: req.TurnID, Size: sizeID,
-		StartedFrom: startedFrom, SnapshotRef: snapRef, RequestedAt: s.now(),
+		StartedFrom: startedFrom, SnapshotRef: snapRef, RequestedAt: s.now(), KeepFor: s.cfg.PausedRetention,
 	}
 	actor := protocol.CloudActorTurn
 	if req.Kind == protocol.CloudSandboxKindPrebuild {
 		actor = protocol.CloudActorSystem
 	}
-
-	// Credit admission before inserting any row (a refused start is stored directly as 'failed').
+	refuse := func(code, reason, evType string, err error) (*Started, error) {
+		row = s.recordRefusedCreate(ctx, row, reason, err.Error(), evType, actor, req)
+		s.logSandbox(row, "no sandbox: %v", err)
+		return nil, gateErr(code, row, err)
+	}
 	if code, aerr := s.admitBilling(ctx, req.WorkspaceID); aerr != nil {
-		row = s.recordRefusedCreate(ctx, row, code, aerr.Error(), protocol.CloudEventAdmissionRefused, actor, req)
-		s.logSandbox(row, "admission refused: %v", aerr)
-		return nil, gateErr(code, row, aerr)
+		return refuse(code, code, protocol.CloudEventAdmissionRefused, aerr)
+	}
+	var usable []*svcEntry
+	var deletes, full bool
+	for _, e := range s.orderedHealthyServices(prefer, tried) {
+		switch {
+		case !s.keepsWork(ctx, e):
+			deletes = true
+			s.logf("cloud: service %s gets no sandbox: %v", e.row.ID, ErrServiceDeletes)
+		case !s.hasDisk(e, createDiskFloor):
+			full = true
+		default:
+			usable = append(usable, e)
+		}
+	}
+	if len(usable) == 0 {
+		if len(failed) == 0 {
+			if ending, err := s.db.EndingThreadSandbox(ctx, req.ThreadID); err != nil {
+				return nil, err
+			} else if ending != "" {
+				return nil, endingError{ending}
+			}
+		}
+		switch {
+		case len(failed) > 0:
+			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.Join(failed, "; "))
+			return refuse(protocol.CloudErrSandboxStartFailed, protocol.CloudEndCreateFailed, protocol.CloudEventCreateFailed, err)
+		case full:
+			return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
+		case deletes:
+			return refuse(protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, protocol.CloudEventCreateFailed, ErrServiceDeletes)
+		}
+		return refuse(protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, protocol.CloudEventCreateFailed, ErrNoService)
 	}
 
-	// Candidate services: the snapshot's first (affinity), then by priority.
-	prefer := ""
-	if snap != nil {
-		prefer = snap.ServiceID
-	}
-	healthy := s.orderedHealthyServices(prefer, nil)
-	if len(healthy) == 0 {
-		row = s.recordRefusedCreate(ctx, row, protocol.CloudEndProviderUnavailable, ErrNoService.Error(), protocol.CloudEventCreateFailed, actor, req)
-		return nil, gateErr(protocol.CloudErrUnavailable, row, ErrNoService)
-	}
-
-	reqEv := db.CloudEventRow{
-		Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
-		ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
-		Data: map[string]any{"size": sizeID, "started_from": startedFrom},
-	}
-	creatingEv := db.CloudEventRow{
-		Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
-		Data: map[string]any{"started_from": startedFrom, "snapshot_ref": snapRef},
-	}
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.cfg.MaxRunning, serviceAdmissions(healthy), reqEv, creatingEv)
+	limits := db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, PersonKept: s.cfg.MaxKeptPerson, ServiceKept: s.cfg.MaxKeptService}
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, serviceAdmissions(usable),
+		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
+			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
+		db.CloudEventRow{Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
+			Data: map[string]any{"started_from": startedFrom, "snapshot_ref": snapRef, "attempt": len(tried) + 1}})
 	if err != nil {
 		if errors.Is(err, db.ErrCloudThreadBusy) {
 			// A concurrent start made one; use it.
@@ -109,159 +131,164 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 		}
 		return nil, heldStart(err, db.CloudSandboxRow{})
 	}
+	if outcome.Ending != "" {
+		return nil, endingError{outcome.Ending}
+	}
 	row = outcome.Row
 	s.emit(row)
 	if outcome.RefusedCode != "" {
-		if outcome.RefusedCode == protocol.CloudErrLimitReached {
-			aerr := fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning)
-			s.logSandbox(row, "admission refused: %v", aerr)
-			req.progress(protocol.SandboxStageFailed, aerr.Error(), &row)
-			return nil, gateErr(protocol.CloudErrLimitReached, row, aerr)
+		aerr := map[string]error{
+			protocol.CloudErrLimitReached:     fmt.Errorf("%w: %d of %d are running", ErrLimitReached, outcome.WorkspaceCount, s.cfg.MaxRunning),
+			protocol.CloudErrKeptLimitReached: fmt.Errorf("%w: %s", ErrKeptLimit, row.Error),
+			protocol.CloudErrFull:             ErrCloudFull,
+		}[outcome.RefusedCode]
+		if aerr == nil {
+			aerr = ErrNoService
 		}
-		req.progress(protocol.SandboxStageFailed, ErrNoService.Error(), &row)
-		return nil, gateErr(protocol.CloudErrUnavailable, row, ErrNoService)
+		s.logSandbox(row, "admission refused: %v", aerr)
+		req.progress(protocol.SandboxStageFailed, row.Error, &row)
+		return nil, gateErr(outcome.RefusedCode, row, aerr)
 	}
 	req.progress(protocol.SandboxStageRequesting, "Requesting sandbox", &row)
 	req.progress(protocol.SandboxStageStarting, "Starting sandbox", &row)
 
-	var lastErr error
-	var errs []string
-	attempt := 0
-	snapshotUnavailable := false
-	tried := map[string]bool{}
 	e := s.entry(row.ServiceID)
-	for e != nil {
-		tried[e.row.ID] = true
-		attempt++
-		size, ok := s.sizeFor(e, sizeID)
-		if !ok {
-			size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
+	tried[row.ServiceID] = true
+	started, cerr := s.callCreate(ctx, req, e, row, snap, len(tried))
+	if cerr != nil {
+		if started != nil || ctx.Err() != nil { // there is a sandbox, or nobody waits any more
+			return nil, cerr
 		}
-		spec := CreateSpec{
-			Key: row.ID + fmt.Sprintf("-%d", attempt), Template: firstNonEmpty(size.Template, s.serviceTemplate(e)),
-			Hostname: s.sandboxHostname(), Size: size,
-			Timeout: s.cfg.TurnLeaseTTL, OnTimeout: s.timeoutAction(e), PausedRetention: s.cfg.PausedRetention,
-			Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,
-				"ton618.thread": row.ThreadID, "ton618.request": row.RequestID},
+		var pe *ProviderError
+		if errors.As(cerr, &pe) && pe.Kind == nil && !unclear(cerr) {
+			return nil, gateErr(protocol.CloudErrSandboxStartFailed, row, fmt.Errorf("%w: %w", ErrStartFailed, cerr)) // our own mistake: the same everywhere
 		}
-		usedSnapshot := snap != nil && snap.ServiceID == e.row.ID
-		if usedSnapshot {
-			spec.FromSnapshot = snap.SnapshotRef
-		}
-		cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-		conn, info, res, cerr := e.driver.Create(cctx, CallMeta{RequestID: row.RequestID}, spec)
-		cancel()
-		if cerr != nil && usedSnapshot && errors.Is(cerr, ErrNotFound) {
-			// The service evicted the snapshot: mark it missing, retry this service from the template.
-			snapshotUnavailable = true
-			_ = s.db.MarkCloudSnapshotMissing(ctx, snap.ID, "the service no longer has this snapshot")
-			s.snapshotChanged(ctx, snap.ID, false)
-			if snap.IsDefaultBranch {
-				s.QueuePrebuild(ctx, req.ProjectID, snap.ID, protocol.CloudTriggerBroken)
-			}
-			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: row.ID, Type: protocol.CloudEventCreateAttemptFailed, ActorKind: protocol.CloudActorProvider,
-				ServiceID: e.row.ID, ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(cerr), res.ProviderRequestID),
-				Data: map[string]any{"error": "snapshot missing: " + cerr.Error(), "retryable": true, "attempt": attempt, "snapshot_ref": snap.SnapshotRef}})
-			spec.FromSnapshot = ""
-			snap, startedFrom, usedSnapshot = nil, "template", false
-			attempt++
-			spec.Key = row.ID + fmt.Sprintf("-%d", attempt)
-			cctx, cancel = context.WithTimeout(ctx, 3*time.Minute)
-			conn, info, res, cerr = e.driver.Create(cctx, CallMeta{RequestID: row.RequestID}, spec)
-			cancel()
-		}
-		if cerr != nil {
-			lastErr = cerr
-			retryable := errors.Is(cerr, ErrRetryable) || errors.Is(cerr, ErrAuth) || errors.Is(cerr, ErrUnsupported)
-			errs = append(errs, e.row.Name+": "+cerr.Error())
-			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: row.ID, Type: protocol.CloudEventCreateAttemptFailed, ActorKind: protocol.CloudActorProvider,
-				ServiceID: e.row.ID, ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(cerr), res.ProviderRequestID),
-				Data: map[string]any{"error": cerr.Error(), "retryable": retryable, "attempt": attempt}})
-			s.logSandbox(row, "create on %s failed (attempt %d, retryable=%v): %v", e.row.ID, attempt, retryable, cerr)
-			s.recordCallFailure(ctx, e, cerr)
-			if !retryable {
-				break
-			}
-			rem := s.orderedHealthyServices(prefer, tried)
-			if len(rem) == 0 {
-				break
-			}
-			nextRow, claimed, claimErr := s.db.ClaimNextCloudService(ctx, row.ID, row.StateVersion, serviceAdmissions(rem))
-			if claimErr != nil || !claimed {
-				break
-			}
-			row = nextRow
-			e = s.entry(row.ServiceID)
-			continue
-		}
-		// Created.
-		now := s.now()
-		expires := now.Add(s.cfg.TurnLeaseTTL)
-		patch := db.CloudSandboxPatch{ServiceID: strp(e.row.ID), Provider: strp(e.row.Provider), ProviderRef: strp(conn.Ref),
-			ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
-			StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),
-			VCPU: intp(firstPositive(info.VCPU, size.VCPU)), MemoryMB: intp(firstPositive(info.MemoryMB, size.MemoryMB)), DiskMB: intp(firstPositive(info.DiskMB, size.DiskMB)),
-			StartedAt: &now, LastRunningAt: &now, ExpiresAt: timepp(&expires), BumpExecution: true, Attempts: intp(attempt), Unavailable: boolp(false)}
-		data := map[string]any{"attempt": attempt, "started_from": startedFrom, "template": spec.Template, "vcpu": size.VCPU, "memory_mb": size.MemoryMB}
-		if spec.FromSnapshot != "" {
-			data["snapshot_ref"] = spec.FromSnapshot
-		}
-		if snapshotUnavailable {
-			data["snapshot_unavailable"] = true
-		}
-		row, err = s.transition(ctx, row, protocol.CloudSandboxRunning, patch, &db.CloudEventRow{Type: protocol.CloudEventCreated, ActorKind: protocol.CloudActorProvider,
-			ServiceID: e.row.ID, ProviderRequestID: res.ProviderRequestID, Data: data})
-		if err != nil {
-			// Our row moved under us (killed concurrently) or ctx cancelled: don't leak the provider sandbox
-			// or leave the row stuck in 'creating' holding a MaxRunning slot.
-			kctx, kcancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_, _ = e.driver.Kill(kctx, CallMeta{RequestID: row.RequestID}, conn.Ref)
-			if ctx.Err() != nil {
-				end := s.now()
-				reason := protocol.CloudEndCreateFailed
-				_, _ = s.transition(kctx, row, protocol.CloudSandboxFailed,
-					db.CloudSandboxPatch{ServiceID: strp(""), EndedAt: &end, EndReason: &reason, Error: strp(ctx.Err().Error()), Attempts: intp(attempt)},
-					&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, Data: map[string]any{"error": ctx.Err().Error(), "attempts": attempt}})
-			}
-			kcancel()
-			return nil, err
-		}
-		_ = s.db.SetCloudSandboxMetered(ctx, row.ID, now)
-		s.setConn(row.ID, conn)
-		if usedSnapshot && snap != nil {
-			_ = s.db.TouchCloudSnapshot(ctx, snap.ID, now)
-			s.snapshotChanged(ctx, snap.ID, false)
-		}
-		s.logSandbox(row, "created on %s (%s) from %s", e.row.ID, conn.Ref, startedFrom)
-		started := &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotUnavailable}
-		if berr := s.bootstrap(ctx, req, started); berr != nil {
-			// Immediately kill and retire the freshly created sandbox so it never leaks billing,
-			// holds a MaxRunning slot, or pins the next turn to a broken service (TON-272).
-			s.retireFailedBootstrap(row, e, conn.Ref, berr.Error())
-			return nil, berr
-		}
-		return started, nil
+		return s.createAt(ctx, req, tried, append(failed, e.row.Name+": "+cerr.Error()))
 	}
-	// Every candidate failed.
-	end := s.now()
-	reason := protocol.CloudEndCreateFailed
-	msg := "Every service refused the sandbox"
-	if len(errs) == 1 {
-		msg = "Couldn't start the sandbox"
+	if started.Row.Spare {
+		s.discard(started.Row, protocol.CloudEndThreadDeleted, "its thread was deleted while it started")
+		return nil, fmt.Errorf("%w: the thread was deleted", db.ErrNotFound)
 	}
-	if len(errs) > 0 {
-		msg += ": " + strings.Join(errs, "; ")
+	if berr := s.bootstrap(ctx, req, started); berr != nil {
+		s.discard(started.Row, protocol.CloudEndCreateFailed, berr.Error())
+		return nil, berr
 	}
-	failCtx, failCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	row, _ = s.transition(failCtx, row, protocol.CloudSandboxFailed, db.CloudSandboxPatch{ServiceID: strp(""), EndedAt: &end, EndReason: &reason, Error: strp(msg), Attempts: intp(attempt)},
-		&db.CloudEventRow{Type: protocol.CloudEventCreateFailed, Reason: reason, Data: map[string]any{"error": msg, "attempts": attempt}})
-	failCancel()
-	req.progress(protocol.SandboxStageFailed, msg, &row)
-	if lastErr == nil {
-		lastErr = ErrStartFailed
-	}
-	return nil, gateErr(protocol.CloudErrSandboxStartFailed, row, fmt.Errorf("%w: %s", ErrStartFailed, msg))
+	return started, nil
 }
+
+// callCreate asks the service for the sandbox of row and stores what came of it. It goes on when the caller is gone:
+// whatever the provider made has to be in the row. It never deletes. started is set also with an error, when there is
+// a sandbox and the database could not be told.
+func (s *Service) callCreate(ctx context.Context, req StartRequest, e *svcEntry, row db.CloudSandboxRow, snap *db.CloudSnapshotRow, attempt int) (started *Started, err error) {
+	size, ok := s.sizeFor(e, row.Size)
+	if !ok {
+		size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
+	}
+	spec := CreateSpec{
+		Key: row.ID + "-1", Template: firstNonEmpty(size.Template, s.serviceTemplate(e)), Hostname: s.sandboxHostname(), Size: size, Timeout: s.cfg.TurnLeaseTTL,
+		Metadata: map[string]string{"ton618.scope": s.scope, "ton618.sandbox": row.ID, "ton618.workspace": row.WorkspaceID,
+			"ton618.thread": row.ThreadID, "ton618.request": row.RequestID, "ton618.kind": row.Kind},
+	}
+	usedSnapshot := snap != nil && snap.ServiceID == e.row.ID
+	if usedSnapshot {
+		spec.FromSnapshot = snap.SnapshotRef
+	}
+	bg := context.WithoutCancel(ctx)
+	call := func() (Conn, Info, CallResult, error) {
+		cctx, cancel := context.WithTimeout(bg, 3*time.Minute)
+		defer cancel()
+		// Nobody waits any more: a few seconds for the answer, else the sweep finds out.
+		defer context.AfterFunc(ctx, func() { time.AfterFunc(createGrace, cancel) })()
+		return e.driver.Create(cctx, CallMeta{RequestID: row.RequestID}, spec)
+	}
+	store := func(to protocol.CloudSandboxState, patch db.CloudSandboxPatch, ev db.CloudEventRow) (db.CloudSandboxRow, error) {
+		sctx, cancel := context.WithTimeout(bg, 15*time.Second)
+		defer cancel()
+		out, err := s.transition(sctx, row, to, patch, &ev)
+		if errors.Is(err, db.ErrCloudStateConflict) { // its thread was deleted meanwhile
+			if cur, gerr := s.db.GetCloudSandbox(sctx, row.ID); gerr == nil && cur.State == protocol.CloudSandboxCreating {
+				return s.transition(sctx, cur, to, patch, &ev)
+			}
+		}
+		return out, err
+	}
+	attemptFailed := func(cerr error, data map[string]any) db.CloudEventRow {
+		data["error"], data["attempt"] = cerr.Error(), attempt
+		return db.CloudEventRow{Type: protocol.CloudEventCreateAttemptFailed, ActorKind: protocol.CloudActorProvider, ServiceID: e.row.ID,
+			ProviderRequestID: ProviderRequestIDOf(cerr), Data: data}
+	}
+	conn, info, res, cerr := call()
+	snapshotGone := false
+	if cerr != nil && usedSnapshot && errors.Is(cerr, ErrNotFound) {
+		// The service evicted the snapshot: mark it missing and start from the template.
+		snapshotGone = true
+		_ = s.db.MarkCloudSnapshotMissing(bg, snap.ID, "the service no longer has this snapshot")
+		s.snapshotChanged(bg, snap.ID, false)
+		if snap.IsDefaultBranch {
+			s.QueuePrebuild(bg, req.ProjectID, snap.ID, protocol.CloudTriggerBroken)
+		}
+		ev := attemptFailed(fmt.Errorf("snapshot missing: %w", cerr), map[string]any{"retryable": true, "snapshot_ref": snap.SnapshotRef})
+		ev.SandboxID = row.ID
+		_ = s.db.AppendCloudSandboxEvent(bg, ev)
+		spec.FromSnapshot, spec.Key = "", row.ID+"-2"
+		snap, usedSnapshot = nil, false
+		conn, info, res, cerr = call()
+	}
+	if cerr != nil {
+		s.recordCallFailure(bg, e, cerr)
+		maybe := unclear(cerr)
+		s.logSandbox(row, "create on %s failed (attempt %d, there may be a sandbox: %v): %v", e.row.ID, attempt, maybe, cerr)
+		ev := attemptFailed(cerr, map[string]any{"unclear": maybe})
+		if maybe {
+			_, err = store("", db.CloudSandboxPatch{Spare: boolp(true), Error: strp(cerr.Error()), Attempts: &attempt}, ev)
+		} else {
+			end := s.now()
+			_, err = store(protocol.CloudSandboxFailed, db.CloudSandboxPatch{EndedAt: &end, EndReason: strp(protocol.CloudEndCreateFailed), Error: strp(cerr.Error()), Attempts: &attempt}, ev)
+		}
+		if err != nil {
+			s.logSandbox(row, "record the failed create: %v", err) // it stays 'creating', the sweep settles it
+		}
+		return nil, cerr
+	}
+	now := s.now()
+	expires := now.Add(s.cfg.TurnLeaseTTL)
+	startedFrom := "template"
+	if usedSnapshot {
+		startedFrom = "snapshot"
+	}
+	data := map[string]any{"attempt": attempt, "started_from": startedFrom, "template": spec.Template, "vcpu": size.VCPU, "memory_mb": size.MemoryMB}
+	if spec.FromSnapshot != "" {
+		data["snapshot_ref"] = spec.FromSnapshot
+	}
+	if snapshotGone {
+		data["snapshot_unavailable"] = true
+	}
+	started = &Started{Row: row, Conn: conn, NodeID: NodeIDFor(row.ID), Snapshot: snap, SnapshotUnavailable: snapshotGone}
+	out, err := store(protocol.CloudSandboxRunning, db.CloudSandboxPatch{Provider: strp(e.row.Provider), ProviderRef: strp(conn.Ref),
+		ProviderDomain: strp(conn.Domain), AccessToken: strp(conn.AccessToken), Template: strp(firstNonEmpty(info.Template, spec.Template)),
+		StartedFrom: strp(startedFrom), SnapshotRef: strp(spec.FromSnapshot), AgentVersion: strp(info.AgentVersion),
+		VCPU: intp(firstPositive(info.VCPU, size.VCPU)), MemoryMB: intp(firstPositive(info.MemoryMB, size.MemoryMB)), DiskMB: intp(firstPositive(info.DiskMB, size.DiskMB)),
+		StartedAt: &now, LastRunningAt: &now, ExpiresAt: timepp(&expires), BumpExecution: true, Attempts: &attempt, Unavailable: boolp(false)},
+		db.CloudEventRow{Type: protocol.CloudEventCreated, ActorKind: protocol.CloudActorProvider, ServiceID: e.row.ID, ProviderRequestID: res.ProviderRequestID, Data: data})
+	if err != nil {
+		// Either the row says it although we didn't hear that, and then somebody may use it already. Or it doesn't,
+		// and the sweep finds the disk. Neither is a reason to delete.
+		s.logSandbox(row, "sandbox %s was created, but that could not be stored: %v", conn.Ref, err)
+		return started, err
+	}
+	started.Row = out
+	_ = s.db.SetCloudSandboxMetered(bg, row.ID, now)
+	s.setConn(row.ID, conn)
+	if usedSnapshot {
+		_ = s.db.TouchCloudSnapshot(bg, snap.ID, now)
+		s.snapshotChanged(bg, snap.ID, false)
+	}
+	s.logSandbox(out, "created on %s (%s) from %s", e.row.ID, conn.Ref, startedFrom)
+	return started, nil
+}
+
+// createGrace is how long a create still gets for its answer after its caller has gone.
+const createGrace = 10 * time.Second
 
 func firstPositive(v ...int) int {
 	for _, n := range v {
@@ -290,12 +317,4 @@ func (s *Service) serviceTemplate(e *svcEntry) string {
 		return c.Template
 	}
 	return s.cfg.Template
-}
-
-// timeoutAction is what the provider does at the TTL for a service.
-func (s *Service) timeoutAction(e *svcEntry) TimeoutAction {
-	if s.cfg.IdleAction == OnTimeoutKill || e.driver == nil || !e.driver.Capabilities().Pause {
-		return OnTimeoutKill
-	}
-	return OnTimeoutPause
 }

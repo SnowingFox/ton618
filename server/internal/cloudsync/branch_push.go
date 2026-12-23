@@ -210,6 +210,32 @@ func changeNames(changes []fileChange) []string {
 // decodeChanges reads what emit printed. A cut or damaged list is an error, never a shorter list.
 func decodeChanges(encoded string) ([]fileChange, error) {
 	unreadable := fmt.Errorf("%w: unreadable list of files", ErrUnchecked)
+	fields, err := decodeNames(encoded)
+	if err != nil {
+		return nil, err
+	}
+	var out []fileChange
+	for i := 0; i < len(fields); {
+		status := fields[i]
+		names := 1
+		switch {
+		case strings.ContainsAny(status, "0123456789"): // R087: the old name and the new one
+			names = 2
+		case len(status) > 1: // a merge: the name at every parent and the new one
+			names = len(status) + 1
+		}
+		if status == "" || strings.Trim(status, "ACDMRTUX0123456789") != "" || i+names >= len(fields) {
+			return nil, unreadable
+		}
+		out = append(out, fileChange{status: status, from: fields[i+1 : i+names : i+names], name: fields[i+names]})
+		i += names + 1
+	}
+	return out, nil
+}
+
+// decodeNames reads a NUL-separated list that emit printed.
+func decodeNames(encoded string) ([]string, error) {
+	unreadable := fmt.Errorf("%w: unreadable list of files", ErrUnchecked)
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		return nil, unreadable
@@ -228,24 +254,7 @@ func decodeChanges(encoded string) ([]fileChange, error) {
 	if list[len(list)-1] != 0 {
 		return nil, unreadable
 	}
-	fields := strings.Split(string(list[:len(list)-1]), "\x00")
-	var out []fileChange
-	for i := 0; i < len(fields); {
-		status := fields[i]
-		names := 1
-		switch {
-		case strings.ContainsAny(status, "0123456789"): // R087: the old name and the new one
-			names = 2
-		case len(status) > 1: // a merge: the name at every parent and the new one
-			names = len(status) + 1
-		}
-		if status == "" || strings.Trim(status, "ACDMRTUX0123456789") != "" || i+names >= len(fields) {
-			return nil, unreadable
-		}
-		out = append(out, fileChange{status: status, from: fields[i+1 : i+names : i+names], name: fields[i+names]})
-		i += names + 1
-	}
-	return out, nil
+	return strings.Split(string(list[:len(list)-1]), "\x00"), nil
 }
 
 func shQuote(v string) string { return "'" + strings.ReplaceAll(v, "'", `'"'"'`) + "'" }

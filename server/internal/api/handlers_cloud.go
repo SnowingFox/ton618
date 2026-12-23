@@ -38,6 +38,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Post("/cloud/sandboxes/{id}/pause", s.handleCloudSandboxAction("pause"))
 	api.Post("/cloud/sandboxes/{id}/resume", s.handleCloudSandboxAction("resume"))
 	api.Post("/cloud/sandboxes/{id}/kill", s.handleCloudSandboxAction("kill"))
+	api.Post("/cloud/sandboxes/{id}/warned", s.handleCloudWarned)
 	api.Post("/cloud/sandboxes/{id}/timeout", s.handleCloudSandboxAction("timeout"))
 	api.Post("/cloud/sandboxes/{id}/desktop/start", s.handleStartCloudDesktop)
 	api.Post("/cloud/sandboxes/{id}/desktop/resize", s.handleResizeCloudDesktop)
@@ -63,6 +64,8 @@ func (s *Server) mountCloudAdminRoutes(r chi.Router) {
 	r.Post("/cloud/services/{id}/test", s.handleAdminCloudTestService)
 	r.Get("/cloud/sandboxes", s.handleAdminCloudSandboxes)
 	r.Get("/cloud/sandboxes/{id}", s.handleAdminCloudSandbox)
+	r.Get("/cloud/kept", s.handleAdminCloudKept)
+	r.Post("/cloud/sandboxes/{id}/end", s.handleAdminCloudEnd)
 }
 
 // --- access ---
@@ -495,7 +498,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 		case "resume":
 			out, err = s.cloud.Resume(ctx, row.ID, actor)
 		case "kill":
-			out, err = s.endSandboxOnRequest(ctx, row.ID, actor)
+			out, err = s.endSandboxOnRequest(r, row.ID, actor)
 		case "timeout":
 			var in struct {
 				Minutes int `json:"minutes"`
@@ -511,12 +514,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			out, err = s.cloud.Extend(ctx, row.ID, in.Minutes, actor)
 		}
 		if err != nil {
-			status := http.StatusConflict
-			var ge *sandbox.GateError
-			if errors.As(err, &ge) && ge.Code == protocol.CloudErrUnavailable {
-				status = http.StatusServiceUnavailable
-			}
-			writeError(w, status, "cloud_action_failed", err.Error())
+			writeCloudActionError(w, err, full)
 			return
 		}
 		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full))

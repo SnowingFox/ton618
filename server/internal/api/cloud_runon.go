@@ -98,7 +98,35 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 	if err != nil {
 		return cfg, nil, err
 	}
+	if err := s.countCloudEdit(ctx, row.ID); err != nil {
+		return cfg, nil, err
+	}
 	return cfg, et, nil
+}
+
+// cloudEditKey marks the context of a request that may change files in a sandbox.
+type cloudEditKey struct{}
+
+// withCloudEdit marks everything but a read (TON-362: an edit in the browser is a use of the sandbox).
+func withCloudEdit(ctx context.Context, r *http.Request) context.Context {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return ctx
+	}
+	return context.WithValue(ctx, cloudEditKey{}, true)
+}
+
+// countCloudEdit counts a use of the sandbox before the request changes something there.
+func (s *Server) countCloudEdit(ctx context.Context, sandboxID string) error {
+	if ctx.Value(cloudEditKey{}) == nil {
+		return nil
+	}
+	if err := s.cloud.Use(ctx, sandboxID); err != nil {
+		if errors.Is(err, db.ErrConflict) {
+			return errSandboxNotRunning
+		}
+		return err
+	}
+	return nil
 }
 
 // execTargetForThread is execTargetFor for a thread: a cloud thread (or its side thread) resolves
@@ -133,7 +161,7 @@ type cloudThreadKey struct{}
 // checking the caller may use that thread's sandbox: read access for reads, write access for
 // anything else; a turn token only its own thread. Otherwise no thread = "not running".
 func (s *Server) withCloudThread(r *http.Request) context.Context {
-	ctx := r.Context()
+	ctx := withCloudEdit(r.Context(), r)
 	if s.db == nil {
 		return ctx
 	}
@@ -326,7 +354,8 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 		rt, ok := s.resolveTargetNode(tgtCfg)
 		return rt, tgtCfg, ok
 	}
-	threadID := cloudThreadOf(s.withCloudThread(r))
+	ctx := s.withCloudThread(r)
+	threadID := cloudThreadOf(ctx)
 	if s.cloud == nil || threadID == "" {
 		return nil, tgtCfg, false
 	}
@@ -337,6 +366,9 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 	nodeID := sandbox.NodeIDFor(row.ID)
 	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
 	if err != nil {
+		return nil, tgtCfg, false
+	}
+	if s.countCloudEdit(ctx, row.ID) != nil {
 		return nil, tgtCfg, false
 	}
 	cfg := tgtCfg

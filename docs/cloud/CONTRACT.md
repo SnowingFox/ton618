@@ -12,7 +12,7 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
   - A service is skipped when it is disabled, unhealthy (circuit open), or at `maxRunning`.
   - A retryable failure (5xx, timeout, capacity) moves on to the next service. Each failed try is a `create_attempt_failed` event.
   - Affinity: the service that holds the project snapshot is preferred when it is healthy. Any other service starts the sandbox from the template.
-- **Pinned**: every later call for a sandbox (connect/resume, timeout, pause, kill, exec, snapshot) goes to the service it lives on. If that service is down, the sandbox is `unavailable` (display `"unavailable"`, never failed), and the thread's next turn starts a fresh sandbox elsewhere.
+- **Pinned**: every later call for a sandbox (connect/resume, timeout, pause, kill, exec, snapshot) goes to the service it lives on. If that service is down, the sandbox is `unavailable` (display `"unavailable"`, never failed), and a thread whose sandbox was used waits for it (a person can end the sandbox). One whose sandbox nobody used starts a fresh one elsewhere.
 - **Request id**:
   - Every sandbox gets a ton618 request id at create time: `req_` followed by 24 lowercase base32 characters, unique, stored on the row.
   - Every provider call for that sandbox sends it as `X-Request-Id`, alongside `Idempotency-Key` on create.
@@ -38,14 +38,40 @@ Read this before touching cloud code. Types live in `server/internal/protocol/cl
 
 ## The sandbox is stateless
 
-Nothing may live only in a sandbox. The default (like E2B) is to **kill** the sandbox at its timeout: 5 minutes after the last turn, with a heartbeat keeping it alive while a turn runs. `TON618_CLOUD_IDLE_ACTION=pause` keeps it instead, and the paused retention then applies.
+Nothing should live only in a sandbox. When something does, it is not deleted without a reason that is stored first (TON-362).
+
+**When a sandbox ends**
+
+- Idle means 5 minutes after the last turn. A heartbeat keeps the sandbox alive while a turn runs. A sandbox that **nobody used** (`used: false`: no turn, shell, desktop or edit in the browser) then ends or is paused, as `TON618_CLOUD_IDLE_ACTION` says. A **used** one is always paused, also at the longest run and when its thread is archived or moved or its project is deleted.
+- **A use** counts before it begins, in one transaction that also checks that the sandbox runs and that no pause, wake or end of it is open. It starts the date new, also after the date: as long as the disk is there, a person goes on in it. A wake is no use: opening a thread moves no date.
+- **A row is one disk for good.** Its id (`sbx_…`) is made before the provider is called and is our name for the disk, unique over all services. A failover has a row per try. Once a row has a `providerRef`, the database refuses to change it or its service. The provider's own name is not unique, so no decision uses it.
+- **Permit.** A used sandbox is deleted only with a permit for this use (`useCount`) and this failed save (`failure`), stored on its row in the transaction that writes `killing`: a person ended it or deleted its thread, its date is over and its last save has a result that allows it, or the provider says that it is gone. One function checks every permit. The driver's `Kill` takes the permit as its argument, and after a crash only a stored permit is tried again. A database trigger refuses `killing`, `killed` and `failed` without one, so an older server can't do it either.
+- **A person decides about what they saw.** Ending a used sandbox, or deleting its thread or captain, is refused with 409 `sandbox_has_work` and `details.disks: [{id, use, failure}]`. The same request with these is the decision (`?disks=id:use:failure,…` for a deletion, the body of `kill`). The transaction that deletes compares all of them again, so work that came in between is never part of it. `noSave` in `kill` says that the person was told that the work is not saved first (`savesFirst: false`). A refused deletion changes nothing: turns stop only after it has worked.
+- **Date** (`keepUntil`): the last use plus the paused retention. Nothing else moves it, a failed save neither. It says how long the disk is kept at least, not when it ends.
+- **Only a full save has a result.** It looks at Git and at the Drive folder in the same try. The push at the end of a turn only warns: it never decides that a sandbox may end, and the full save still runs before the date counts and before a person's End of a running sandbox.
+- **Saves before an end** are tried 3 times for the work of one use, and once more shortly before the date. Every try is reserved in the database for all servers. A save has one of these results, and only `judgeSave` says which:
+  - *Saved*: there is a proof that the remote has exactly this branch and that nothing that a person or an agent made is only in the sandbox (`cloudsync.BranchPush.Complete`), and every file in its Drive folder is in the captain's Drive. The sandbox ends at its date.
+  - *Refused*, because of the work itself: a push that is refused or a file in `.drive` that nobody can copy, like a link, a file over 100 MiB or one in a thread without a captain (`not_pushed`), or files that ton618 never saves are all that is missing (`left_out`, named in `error`). It ends at its date only when its person was warned at least 72 hours before (`warned`).
+  - *Unproven* (`unproven`): the save worked, but nothing shows that it was everything. A stash is an example, and so is every copy of a project without Git. It never ends by itself. Its person can end it.
+  - *No result*: it failed or could not run, or a file for Drive could not be copied now. Then the branch is pushed all the same, and `error` names the file. The sandbox stays, the operator sees it after the date, and the save runs when it can.
+- **Warnings.** A failed save has a number (`failure`) until it is settled. The same reason again keeps the number, another text gets the next one, so a look at a warning counts only for what it named. The app reports with `POST …/warned {use, failure}` that the sandbox's owner had this warning on the screen, and it counts for exactly that use and failure. Files that are never saved, like `.env`, are a quiet line until 72 hours before the date, and only then a warning.
+- **A message during the clean-up.** The database decides which came first. When it was the use, the clean-up has no permit any more. When it was the permit, nobody uses that disk again, and until its service confirms that it is gone it holds its place. The message waits for that and then gets a fresh sandbox, also when it was the person's last place.
+- **Providers never delete by a timer.** New sandboxes pause at their timeout, and paused ones have no end. A service that can pause and does not confirm this (`capabilities.keepsPaused`, from `keepsPaused` in `GET /health`) gets no new sandbox. A disk from before that has an earlier end at its provider shows that end as its date.
+- **Places.** Every create has a row before the provider is called, and a failover has one per try. So has the sandbox of a connection test (`kind: "test"`). An answer that never came keeps its place until the service's list settles it. A disk that no thread uses any more is `spare`: its deletion is not confirmed yet, or nobody knows whose it is. It counts against the service. Only snapshot builds and connection tests count as unused then. Any other one, also of a kind that this version doesn't know, ends only when an operator says so. Rows outlive their thread, project and workspace.
+- **No room** (`error_code: sandbox_capacity_unavailable`, or a full disk in `/health`) is no outage: the service stays healthy, and a thread waits for its own sandbox. New sandboxes need 30% of the service's disk free, wakes 5%.
+- When the provider refuses a pause, the sandbox runs on, counts as running, and has `pauseError`. ton618 tries again every time it is idle.
+- When the provider loses a used sandbox, it has `workLost: true`, and `savedAt` says when its work was last pushed or copied.
+- `pausing` and `resuming` belong to one server at a time. While its claim is open, a turn or shell waits. When it runs out, another server asks the provider and finishes the operation.
+- `GET /api/health` has `cloudNeedsOperator`: how many sandboxes `GET /api/admin/cloud/kept` lists. Those in `waiting` are not among them. A monitor can raise an alert on it.
+
+**What is saved**
 
 - At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
-- Before a timeout kill, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
+- Before a policy end or a person's End, any uncommitted changes are committed as `WIP: …` on the **thread's own branch** and pushed. The default branch and other people's branches are never touched. This writes a `wip_pushed` event (data: `branch`, `commit`), or `wip_failed` (data: `branch`, `error`).
 - **ton618's own pushes never publish a secret file.** The two pushes above (end of turn, and before a kill) use the deny list of cloud folder uploads (`cloudsync.IsSecretPath`: `.env`, keys, credential files).
-  - The WIP commit leaves such files out, and the event names them in `not_saved` (at most 50 names, never content) with the full number in `not_saved_count`. When nothing else changed, the event is `wip_failed`.
+  - The WIP commit leaves such files out, and the event names them in `not_saved` (at most 50 names, never content) with the full number in `not_saved_count`. That is no failure: when nothing else changed, the event is `wip_pushed` without a `commit`.
   - When a commit the remote doesn't have yet contains one, the branch is not pushed, even if a later commit deletes the file: `wip_failed` names the files. When ton618 can't tell which commits a push would publish, it doesn't push.
-  - After such a refusal the sandbox has the only copy of the work, so everything that would end it (idle, longest run, End, archive, move) pauses it instead, for the paused retention. The sandbox has `stateReason: "not_pushed"` and `error` says why, until a push works. A person can End the paused sandbox to delete it; deleting the thread deletes it too.
+  - After such a refusal, or a save that failed for another reason, the sandbox has `stateReason: "not_pushed"` and `error` says why, until a push is complete. A person's End then pauses it and says so, also when files were left out or nothing proves that all is saved. Ending it again deletes it, because they know that now.
   - What an agent or a person pushes is not affected.
 - The next sandbox gets everything back through injection.
 
@@ -86,7 +112,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 | `creating` | starting | provider create in flight (maybe trying several services) |
 | `running` | running (or "Working" when `busy`) | live |
 | `pausing` | paused | pause in flight |
-| `paused` | paused | provider holds files (+ memory when `pauseMode: "full"`); deleted after the paused retention |
+| `paused` | paused | provider holds files (+ memory when `pauseMode: "full"`); a used one is kept at least until `keepUntil` and ends only as described above |
 | `resuming` | starting | connect/resume in flight |
 | `killing` | ended | kill in flight |
 | `killed` | ended | terminal; `endReason` says why |
@@ -117,7 +143,8 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
 | `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |
 | `POST /cloud/sandboxes/{id}/resume` | owner / admin | **no** | `CloudSandbox` |
-| `POST /cloud/sandboxes/{id}/kill` | owner / admin | **no** | `CloudSandbox` |
+| `POST /cloud/sandboxes/{id}/kill {use, failure?, noSave?}` | owner / admin | **no** | `CloudSandbox`, or 409 `sandbox_has_work` when that is not what it is any more |
+| `POST /cloud/sandboxes/{id}/warned {use, failure}` | its owner only | **no** | 204: they had this warning on the screen. 409 `sandbox_changed` when it is not true any more, or was only the quiet line |
 | `POST /cloud/sandboxes/{id}/timeout {minutes}` (1..240) | owner / admin | **no** | `CloudSandbox` |
 | `GET /threads/{id}/sandbox` | thread readers | own thread | `CloudSandbox` or 204 |
 | `GET /threads/{id}/cloud-usage` | thread readers | own thread | `CloudThreadUsage` (sandbox count, runs, time, cost, newest sandbox live or ended; costs only for full viewers) |
@@ -137,6 +164,8 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /admin/cloud/services/{id}/test` | operator | **never** | `CloudServiceTestResult` |
 | `GET /admin/cloud/sandboxes?q=&workspaceId=&serviceId=&…` | operator | **never** | `CloudSandboxPage` (cross-workspace) |
 | `GET /admin/cloud/sandboxes/{id}` | operator | **never** | `CloudSandboxDetail` |
+| `GET /admin/cloud/kept` | operator | **never** | `CloudKept` (`cantPause`, `cantSave`: past their date without a result of the last save, `leftovers`: no thread uses them, `waiting`: how many are past their date and wait for their person) |
+| `POST /admin/cloud/sandboxes/{id}/end {use, failure?}` | operator | **never** | `CloudSandbox`. Only for `leftovers` |
 
 Search fields for `q`: request id, sandbox id, provider sandbox id, thread code or id, workspace id or name.
 
@@ -211,12 +240,15 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
 | `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
-| `TON618_CLOUD_IDLE_ACTION` | `kill` (E2B's default: disposable) or `pause` |
+| `TON618_CLOUD_IDLE_ACTION` | `kill` or `pause`: what happens to an idle sandbox that nobody used. A used one is always paused |
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
-| `TON618_CLOUD_PAUSED_RETENTION` | `168h` (only with `IDLE_ACTION=pause`) |
+| `TON618_CLOUD_PAUSED_RETENTION` | `168h`: how long a used sandbox is kept at least after its last use. The provider itself keeps it without an end |
 | `TON618_CLOUD_MAX_RUN` | `24h` |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
+| `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
+| `TON618_CLOUD_MAX_KEPT_PERSON` | `20` running and paused sandboxes per person, over all workspaces |
+| `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service. At the limit nobody gets a new one there (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
 | `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
 | `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
@@ -255,7 +287,7 @@ Outbound from the sandbox, besides the server: the git host of the project's rep
 | `DELETE /sandboxes/{id}` | yes |
 | `POST /sandboxes/{id}/timeout` | yes |
 | `POST /v2/sandboxes/{id}/connect` | yes |
-| `POST /sandboxes/{id}/pause` | no (without it, idle means kill) |
+| `POST /sandboxes/{id}/pause` | no (without it, a used sandbox runs on until its date) |
 | `POST /sandboxes/{id}/snapshots`, `GET /snapshots`, `DELETE /templates/{id}` | no (without them, no project snapshot) |
 | `GET /sandboxes/{id}/metrics`, `GET /v2/sandboxes/{id}/logs` | no |
 | envd on port 49983: Connect-RPC `process.Process/Start` and `SendSignal`, `X-Access-Token` | yes |

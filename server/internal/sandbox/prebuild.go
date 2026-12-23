@@ -469,7 +469,7 @@ func (s *Service) runBuild(ctx context.Context, snapshotID string) string {
 		if release != nil {
 			release(kctx)
 		}
-		_, _ = s.Kill(kctx, st.Row.ID, Actor{Kind: protocol.CloudActorSystem}, protocol.CloudEndPrebuildDone)
+		s.discard(st.Row, protocol.CloudEndPrebuildDone, "the build is over")
 	}
 	if herr != nil {
 		killBuild()

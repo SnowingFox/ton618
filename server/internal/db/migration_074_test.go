@@ -94,7 +94,8 @@ func TestMigration074UploadedAttachmentsBlobKeyIndexAndThreadDeleteCleanup(t *te
 	attInt := mkAtt(integration.ID, "attachments/"+ws.ID+"/int-"+suffix)
 	attSurv := mkAtt(survivor.ID, "attachments/"+ws.ID+"/surv-"+suffix)
 
-	keys, err := d.DeleteThreadReturningDriveBlobs(ctx, captain.ID)
+	gone, err := d.DeleteThreadTree(ctx, captain.ID, nil)
+	keys := gone.DriveBlobKeys
 	if err != nil {
 		t.Fatalf("DeleteThreadReturningDriveBlobs: %v", err)
 	}

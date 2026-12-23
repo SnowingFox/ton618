@@ -306,7 +306,8 @@ export function ProjectSettingsTab({
             <DialogTitle>Delete {project.name}?</DialogTitle>
             <DialogDescription>
               Removes this project registration from Ton618. Local files, git
-              history, and existing thread records are never deleted.
+              history, and existing thread records are never deleted. Its
+              threads' cloud sandboxes are paused and kept for some days.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

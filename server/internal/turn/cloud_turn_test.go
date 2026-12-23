@@ -83,6 +83,19 @@ func cloudFixture(t *testing.T) (*db.DB, string) {
 	return store, ws.ID
 }
 
+// cloudThreadRow puts a thread into the database. The turn tests keep theirs in memory, but a sandbox starts only for
+// one that exists: a deletion locks its row.
+func cloudThreadRow(t *testing.T, pg *db.DB, wsID, id string) {
+	t.Helper()
+	if err := pg.SeedLocalDefaults(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.Pool().Exec(context.Background(), `INSERT INTO threads (id, workspace_id, target_id, title, harness, status) VALUES ($1, $2, $3, 't', 'claude-code', 'idle')
+		ON CONFLICT (id) DO UPDATE SET workspace_id = $2`, id, wsID, db.DefaultLocalTargetID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // cloudTurnEnv is a coordinator wired to a fake-provider sandbox service and a cloud thread
 // "th-cloud" on project "p-skills" (repoURL "" = a folder-only project).
 type cloudTurnEnv struct {
@@ -152,10 +165,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 	}
 	f.store.projects["p-skills"] = proj
 
-	// The sandbox's "remote" thread row must exist for the live-sandbox uniqueness index.
-	if _, err := pg.Pool().Exec(ctx, `INSERT INTO threads (id, workspace_id, target_id, title, harness, status) VALUES ($1, $2, 'local-target', 't', 'claude-code', 'idle') ON CONFLICT DO NOTHING`, "th-cloud", wsID); err != nil {
-		t.Logf("thread row (optional): %v", err)
-	}
+	cloudThreadRow(t, pg, wsID, "th-cloud")
 	reg := harness.NewRegistry(nil)
 	reqs := &[]harness.TurnRequest{}
 	onRun := new(func(harness.TurnRequest))
@@ -216,7 +226,7 @@ func TestCloudTurnStartsSandboxInjectsAndPushes(t *testing.T) {
 	}
 	req := reqs[0]
 	// It ran in the thread's worktree of a fresh clone, with the cloud wording.
-	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "disposable cloud sandbox") {
+	if !strings.Contains(req.Cwd, "ton") || !strings.Contains(req.SystemInstructions, "temporary cloud sandbox") {
 		t.Fatalf("cwd %q / instructions missing cloud note", req.Cwd)
 	}
 	if got := req.ExtraEnv["TON618_API_URL"]; got != "https://cloud-test.example" {

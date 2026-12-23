@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -10,18 +12,105 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
-// endSandboxOnRequest ends a sandbox for the person who asked. When ton618 refused to push its branch, the
-// sandbox is paused instead, and the error tells them why and until when.
-func (s *Server) endSandboxOnRequest(ctx context.Context, id string, actor sandbox.Actor) (db.CloudSandboxRow, error) {
-	out, err := s.cloud.Kill(ctx, id, actor, protocol.CloudEndRequest)
-	switch {
-	case err == nil:
+// endSandboxOnRequest ends a sandbox for the person who asked. The body is what they decided about. When its
+// work can't be saved, the sandbox is paused instead, and the error (sandbox.KeptError) tells them why and until when.
+func (s *Server) endSandboxOnRequest(r *http.Request, id string, actor sandbox.Actor) (db.CloudSandboxRow, error) {
+	var seen protocol.CloudEndSeen // a body that can't be read decides about nothing
+	_ = decodeJSON(r, &seen)
+	out, err := s.cloud.Kill(r.Context(), id, sandbox.Seen{Disk: seenDisk(id, seen.CloudDiskUse), NoSave: seen.NoSave}, actor, protocol.CloudEndRequest)
+	var kept *sandbox.KeptError
+	if err == nil {
 		s.flushSandboxShellSessions(id, "sandbox_ended")
-	case errors.Is(err, sandbox.ErrNotPushed):
-		if out.State == protocol.CloudSandboxPaused {
-			s.flushSandboxShellSessions(id, "paused")
-		}
-		return out, errors.New("Not pushed" + strings.TrimPrefix(err.Error(), sandbox.ErrNotPushed.Error()))
+	} else if errors.As(err, &kept) && out.State == protocol.CloudSandboxPaused {
+		s.flushSandboxShellSessions(id, "paused")
 	}
 	return out, err
+}
+
+// seenDisk is what somebody saw of the sandbox that the address names.
+func seenDisk(id string, seen protocol.CloudDiskUse) db.CloudDiskUse {
+	seen.ID = id
+	return db.CloudDiskUse(seen)
+}
+
+// writeDisksInUse answers a request that would delete work the person has not decided about: 409 with the exact
+// sandboxes, their use counts and what is not saved. The same request with these in it is their decision (TON-362).
+func writeDisksInUse(w http.ResponseWriter, message string, disks []db.CloudDiskUse) {
+	list := make([]protocol.CloudDiskUse, 0, len(disks))
+	for _, d := range disks {
+		list = append(list, protocol.CloudDiskUse(d))
+	}
+	writeJSON(w, http.StatusConflict, map[string]any{"code": "sandbox_has_work", "error": message, "message": message, "details": map[string]any{"disks": list}})
+}
+
+// writeCloudActionError answers a pause, wake, extension or end that did not work. full: the caller may see what is in the
+// sandbox. The reason of a failed save can name files.
+func writeCloudActionError(w http.ResponseWriter, err error, full bool) {
+	var used *sandbox.DisksInUseError
+	if errors.As(err, &used) {
+		writeDisksInUse(w, "The sandbox has changed since you looked. Look at it again before you end it", used.Disks)
+		return
+	}
+	status := http.StatusConflict
+	var ge *sandbox.GateError
+	if errors.As(err, &ge) && (ge.Code == protocol.CloudErrUnavailable || ge.Code == protocol.CloudErrFull) {
+		status = http.StatusServiceUnavailable
+	}
+	text := err.Error()
+	var kept *sandbox.KeptError
+	if errors.As(err, &kept) && !full {
+		text = "Not everything in it is saved. " + kept.How
+	}
+	writeError(w, status, "cloud_action_failed", text)
+}
+
+// confirmedDisks reads ?disks=<sandbox id>:<use>:<failure>,… of a deletion.
+func confirmedDisks(r *http.Request) []db.CloudDiskUse {
+	var out []db.CloudDiskUse
+	for _, part := range strings.Split(r.URL.Query().Get("disks"), ",") {
+		var d db.CloudDiskUse
+		f := strings.Split(strings.TrimSpace(part), ":")
+		if len(f) != 3 {
+			continue
+		}
+		use, uerr := strconv.ParseInt(f[1], 10, 64)
+		failure, ferr := strconv.ParseInt(f[2], 10, 64)
+		if d = (db.CloudDiskUse{ID: f[0], Use: use, Failure: failure}); uerr == nil && ferr == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// deleteThreadAndSandboxes deletes a thread or a captain with everything that goes with it, and then stops what still runs
+// there. A refused deletion changes nothing. It has answered the request when it returns false.
+func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
+	gone, err := s.db.DeleteThreadTree(r.Context(), th.ID, confirmedDisks(r))
+	var used *db.CloudDisksInUse
+	if errors.As(err, &used) {
+		writeDisksInUse(w, "Its cloud sandbox would be deleted too, with all work that isn't pushed. Nothing was deleted", used.Disks)
+		return false
+	} else if err != nil {
+		handleDBError(w, err, missing)
+		return false
+	}
+	ctx := context.WithoutCancel(r.Context()) // it is deleted, whether or not somebody waits for the answer
+	for _, id := range gone.Threads {
+		s.stopTurn(ctx, id)
+	}
+	for _, c := range gone.Crew { // a captain's crew would otherwise fall into the owner's thread list
+		s.stopTurn(ctx, c.ID)
+		s.broadcastThreadUpdated(c)
+	}
+	s.cleanupOrphanDriveBlobs(ctx, gone.DriveBlobKeys)
+	if s.cloud != nil && len(gone.Sandboxes) > 0 {
+		go s.cloud.EndDeletedThreads(ctx, gone.Sandboxes)
+	}
+	return true
+}
+
+func (s *Server) stopTurn(ctx context.Context, threadID string) {
+	if s.coordinator != nil && s.coordinator.IsTurnActive(threadID) {
+		_ = s.coordinator.CancelTurn(ctx, threadID)
+	}
 }

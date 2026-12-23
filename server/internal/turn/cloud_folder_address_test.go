@@ -60,7 +60,17 @@ func folderAddressEndSandbox(t *testing.T, e *cloudSyncEnv, threadID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.Kill(context.Background(), live.ID, sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest); err != nil {
+	end := func() error {
+		_, err := e.svc.Kill(context.Background(), live.ID, seenNow(t, e.pg, live.ID), sandbox.Actor{Kind: protocol.CloudActorUser}, protocol.CloudEndRequest)
+		return err
+	}
+	var kept *sandbox.KeptError
+	if err := end(); errors.As(err, &kept) {
+		err = end() // the work can't be saved, and the person ends it anyway
+		if err != nil {
+			t.Fatal(err)
+		}
+	} else if err != nil {
 		t.Fatal(err)
 	}
 	home, err := filepath.EvalSymlinks(t.TempDir())

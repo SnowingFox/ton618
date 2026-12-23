@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts';
-import { isQueuedSendResponse, isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
+import { disksInUse, isQueuedSendResponse, isSteeredTurnResponse, type UpdateThreadInput } from '@ton618/core/api';
 import { canPrompt, isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
@@ -247,6 +247,42 @@ export const runThreadsUpdateCommand = async (
   return 0;
 };
 
+/**
+ * Deletes a thread. While its cloud sandboxes have work, the server refuses and says which disks they are. The decision,
+ * from the prompt or from --delete-sandbox, goes back for exactly these, so work that comes later is never part of it.
+ */
+const deleteWithSandboxes = async (
+  client: ReturnType<TonCommandRuntime['createClient']>,
+  threadId: string,
+  options: ThreadsControlOptions,
+  runtime: TonCommandRuntime
+): Promise<void> => {
+  let disks: ReturnType<typeof disksInUse> = null;
+  for (let tries = 0; ; tries += 1) {
+    try {
+      await client.deleteThread(threadId, disks ? { disks } : undefined);
+      return;
+    } catch (error) {
+      const used = disksInUse(error);
+      if (!used) throw error;
+      const many = used.length > 1;
+      const loss = many
+        ? `${used.length} cloud sandboxes are deleted too, with all work in them that is not pushed.`
+        : 'Its cloud sandbox is deleted too, with all work in it that is not pushed.';
+      if (tries > 2) throw new SilentError(`${loss} It is in use right now, and nothing was deleted. Try again when it is idle.`);
+      disks = used;
+      if (options.deleteSandbox && tries === 0) continue;
+      const again = tries > 0 ? 'Something ran in it since. ' : '';
+      if (!canPrompt(options, runtime)) {
+        throw new SilentError(
+          `${again}${loss} Nothing was deleted yet. ${again ? 'Run the command again to delete it as it is now.' : `Add --delete-sandbox to delete ${many ? 'them all' : 'both'}.`}`
+        );
+      }
+      if (!(await runtime.confirm(`${again}${loss} Delete ${many ? 'all' : 'both'}?`))) throw new SilentError('Cancelled.');
+    }
+  }
+};
+
 export const runThreadsDeleteCommand = async (
   rawId: string | undefined,
   options: ThreadsControlOptions,
@@ -274,7 +310,7 @@ export const runThreadsDeleteCommand = async (
     }
   }
 
-  await client.deleteThread(threadId);
+  await deleteWithSandboxes(client, threadId, options, runtime);
 
   if (isJsonMode(options)) {
     writeJson(runtime, { ok: true, threadId, action: 'delete' });

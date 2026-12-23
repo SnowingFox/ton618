@@ -4,7 +4,6 @@ import {
   useBootstrap,
   useComposerStore,
   useCreateTargetWorktree,
-  useDeleteThread,
   useFleetSummary,
   usePlatform,
   useProjects,
@@ -28,6 +27,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { SidebarCaptainsSection } from "../captains/captain-sidebar-section";
+import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { sanitizeBranchName } from "../git/branch-picker-model";
 import { DeleteWorktreeDialog } from "../git/delete-worktree-dialog";
@@ -102,7 +102,7 @@ export function MainSidebar({
 
   const updateThread = useUpdateThread();
   const updateProject = useUpdateProject();
-  const deleteThread = useDeleteThread();
+  const deleteThread = useDeleteAskingAboutSandbox("thread");
   const {
     collapsed: collapsedProjects,
     toggle: toggleProjectCollapsed,
@@ -203,14 +203,8 @@ export function MainSidebar({
 
   const handleDelete = (thread: Thread) => {
     const isCurrent = nav.pathname === `/threads/${thread.id}`;
-    deleteThread.mutate(thread.id, {
-      onSuccess: () => {
-        toast.success("Thread deleted");
-        if (isCurrent) {
-          nav.push("/new");
-        }
-      },
-      onError: (err) => toast.error(err.message),
+    deleteThread.remove(thread.id, () => {
+      if (isCurrent) nav.push("/new");
     });
   };
 

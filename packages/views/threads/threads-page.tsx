@@ -27,7 +27,6 @@ import {
   threadAccess,
   useAuthMe,
   useCaptains,
-  useDeleteThread,
   useModels,
   useProjects,
   useTargets,
@@ -70,6 +69,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { CaptainAvatar } from "../captains/captain-avatar";
+import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { formatRelativeTime } from "../common/format";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import { ThreadGlyph } from "../entities/thread-glyph";
@@ -601,7 +601,7 @@ export function ThreadsListPage(): React.JSX.Element {
   const modelsQuery = useModels();
   const membersQuery = useWorkspaceMembers(me?.workspaceId || me?.activeWorkspaceId);
   const updateThread = useUpdateThread();
-  const deleteThread = useDeleteThread();
+  const deleteThread = useDeleteAskingAboutSandbox("thread");
 
   const go = React.useCallback(
     (nextView: ThreadsView, nextFilters: ThreadsFilters) => nav.replace(threadsPageHref(nextView, nextFilters)),
@@ -721,11 +721,7 @@ export function ThreadsListPage(): React.JSX.Element {
         onError: (err) => toast.error(err.message),
       },
     );
-  const handleDelete = (thread: Thread) =>
-    deleteThread.mutate(thread.id, {
-      onSuccess: () => toast.success("Thread deleted"),
-      onError: (err) => toast.error(err.message),
-    });
+  const handleDelete = (thread: Thread) => deleteThread.remove(thread.id);
 
   const rowCtx: RowContext = {
     projectsById,
