@@ -16,23 +16,26 @@ beforeAll(async () => {
   [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/cloud-shell-tab.fixture.tsx"), buildAppCss()]);
   // The tab loads xterm's own stylesheet with a dynamic import, which the fixture build leaves out.
   css += readFileSync(createRequire(path.resolve(import.meta.dir, "../packages/views/package.json")).resolve("@xterm/xterm/css/xterm.css"), "utf8");
-  browser = await chromium.launch();
+  // The desktop server of the test is on this computer, and the page is not.
+  browser = await chromium.launch({ args: ["--disable-features=LocalNetworkAccessChecks"] });
 }, 30_000);
 afterAll(async () => {
   await browser?.close();
 });
 
 /** answers: what each connection gets, one after the other. wake: what the wake request gets. */
-async function open({ answers, wake, width = 720, reader = false, query }) {
+async function open({ answers, wake, width = 720, reader = false, query, desktop }) {
   const context = await browser.newContext({ viewport: { width, height: 520 } });
   const page = await context.newPage();
   page.setDefaultTimeout(4000);
   page.on("close", () => void context.close().catch(() => undefined));
   const seen = { sockets: 0, wakes: [], posts: [] };
-  await context.routeWebSocket(/.*/, (ws) => {
+  if (desktop) await page.addInitScript((url) => { window.desktopServer = url; }, `ws://127.0.0.1:${desktop.port}`);
+  // noVNC takes no socket that Playwright has replaced, so with a desktop none is.
+  if (!desktop) await context.routeWebSocket(/.*/, (ws) => {
     for (const frame of answers[seen.sockets++] ?? []) ws.send(frame instanceof Buffer ? frame : JSON.stringify(frame));
   });
-  await context.route("**/*", (route) => {
+  await context.route("https://fixture.invalid/**", (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname === "/") return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>` });
     if (pathname === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
@@ -42,11 +45,33 @@ async function open({ answers, wake, width = 720, reader = false, query }) {
       seen.wakes.push(route.request().postDataJSON());
       return route.fulfill(wake);
     }
+    if (pathname.endsWith("/desktop/start")) return route.fulfill({ json: { ready: true, width: 64, height: 64, viewOnly: false } });
     if (pathname.endsWith("/sandbox")) return route.fulfill({ json: { id: "sbx_1", state: "paused" } });
     return route.fulfill({ json: {} });
   });
   await page.goto(`https://fixture.invalid/${query ?? (reader ? "?reader" : "")}`);
   return { page, seen };
+}
+
+/** A desktop as far as noVNC needs one: the greeting of RFB 3.8 without a password, and a screen of 64 x 64. */
+function desktopServer() {
+  const screen = [0, 64, 0, 64, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0, 0, 0, 0, 4, ...Buffer.from("test")];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (request, self) => (self.upgrade(request, { data: { answers: [[1, 1], [0, 0, 0, 0], screen] }, headers: { "Sec-WebSocket-Protocol": "binary" } }) ? undefined : new Response("", { status: 400 })),
+    websocket: {
+      open(ws) {
+        server.opened = (server.opened ?? 0) + 1;
+        ws.sendBinary(Buffer.from("RFB 003.008\n"));
+      },
+      message(ws) {
+        const next = ws.data.answers.shift();
+        if (next) ws.sendBinary(Buffer.from(next));
+      },
+    },
+  });
+  return server;
 }
 
 async function shots(page, name) {
@@ -113,6 +138,24 @@ describe.skipIf(!hasChromium())("the terminal of a Cloud sandbox (TON-431)", () 
       await shots(desktop.page, "desktop-reader");
     } finally {
       await desktop.page.close();
+    }
+  }, 15_000);
+
+  test("somebody who gets the right to edit back can use the open desktop again", async () => {
+    const desktop = desktopServer();
+    const { page } = await open({ answers: [], query: "?desktop", desktop });
+    const badge = page.locator('[data-slot="desktop-status-badge"]');
+    try {
+      await badge.getByText("Live", { exact: true }).waitFor();
+      await page.evaluate(() => window.setCanEdit(false));
+      await page.getByText("Only people who can edit this thread can use its desktop.").waitFor();
+      await page.evaluate(() => window.setCanEdit(true));
+      await badge.waitFor();
+      await badge.getByText("Live", { exact: true }).waitFor();
+      expect(desktop.opened).toBe(2);
+    } finally {
+      await page.close();
+      desktop.stop(true);
     }
   }, 15_000);
 
