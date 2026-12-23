@@ -13,6 +13,9 @@ import (
 // Resume resumes a paused sandbox on request (user action; turns resume through Ensure).
 func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.ID, r.OwnerUserID)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -62,9 +65,10 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		now := s.now()
 		d := time.Duration(minutes) * time.Minute
 		var maxLeft time.Duration
-		hasMaxRun := s.cfg.MaxRun > 0 && r.LastRunningAt != nil
+		longest := s.longestRun(ctx, r).Max
+		hasMaxRun := longest > 0 && r.LastRunningAt != nil
 		if hasMaxRun {
-			maxLeft = s.cfg.MaxRun - now.Sub(*r.LastRunningAt)
+			maxLeft = longest - now.Sub(*r.LastRunningAt)
 			if maxLeft <= 0 {
 				return r, fmt.Errorf("%w: sandbox reached its maximum continuous run time", db.ErrConflict)
 			}
@@ -87,7 +91,7 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		}
 		exp := s.now().Add(d)
 		if hasMaxRun {
-			if maxDeadline := r.LastRunningAt.Add(s.cfg.MaxRun); exp.After(maxDeadline) {
+			if maxDeadline := r.LastRunningAt.Add(longest); exp.After(maxDeadline) {
 				exp = maxDeadline
 			}
 		}
@@ -207,6 +211,9 @@ func (s *Service) TouchInteractive(ctx context.Context, id string) error {
 // and starts its idle clock. Serializes via lockThread with Ensure/Resume for thread sandboxes (TON-272).
 func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.ID, r.OwnerUserID)
+	}
 	if err != nil {
 		return r, err
 	}
@@ -253,6 +260,9 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 // and sets its idle clock. A wake is not a use: the app also asks for one when somebody only opens the thread.
 // The shell, the desktop or the turn that follows counts itself.
 func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Actor) (db.CloudSandboxRow, error) {
+	if err := s.refuse(actor.ID); err != nil {
+		return db.CloudSandboxRow{}, err
+	}
 	if req.Kind == "" {
 		req.Kind = protocol.CloudSandboxKindThread
 	}

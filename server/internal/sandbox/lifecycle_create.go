@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,7 +57,7 @@ func (s *Service) create(ctx context.Context, req StartRequest) (*Started, error
 // createAt makes one try at one service, with a row of its own: the place is reserved before the provider hears of it
 // (TON-272, TON-362). When the service clearly refuses, the row ends and the next service gets a try. Without a
 // clear answer there may be a disk: the row keeps its place, without the thread, until the sweep has settled it.
-func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []string) (*Started, error) {
+func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[string]bool, failed []error) (*Started, error) {
 	sizeID := req.Size
 	if sizeID == "" {
 		sizeID = s.cfg.DefaultSize
@@ -80,7 +81,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		s.logSandbox(row, "no sandbox: %v", err)
 		return nil, gateErr(code, row, err)
 	}
-	if code, aerr := s.admitBilling(ctx, req.WorkspaceID); aerr != nil {
+	if code, aerr := s.admitBilling(ctx, req.WorkspaceID, req.OwnerUserID); aerr != nil {
 		return refuse(code, code, protocol.CloudEventAdmissionRefused, aerr)
 	}
 	var usable []*svcEntry
@@ -90,7 +91,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		case !s.keepsWork(ctx, e):
 			deletes = true
 			s.logf("cloud: service %s gets no sandbox: %v", e.row.ID, ErrServiceDeletes)
-		case !s.hasDisk(e, createDiskFloor):
+		case !s.hasDisk(e, createDiskFloor), !s.balanceFor(ctx, e, req.OwnerUserID):
 			full = true
 		default:
 			usable = append(usable, e)
@@ -106,7 +107,10 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		}
 		switch {
 		case len(failed) > 0:
-			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.Join(failed, "; "))
+			if !slices.ContainsFunc(failed, func(err error) bool { return !errors.Is(err, ErrNoRoom) }) {
+				return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
+			}
+			err := fmt.Errorf("%w: %s", ErrStartFailed, strings.ReplaceAll(errors.Join(failed...).Error(), "\n", "; "))
 			return refuse(protocol.CloudErrSandboxStartFailed, protocol.CloudEndCreateFailed, protocol.CloudEventCreateFailed, err)
 		case full:
 			return refuse(protocol.CloudErrFull, protocol.CloudEndLimitReached, protocol.CloudEventAdmissionRefused, ErrCloudFull)
@@ -116,8 +120,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		return refuse(protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, protocol.CloudEventCreateFailed, ErrNoService)
 	}
 
-	limits := db.CloudLimits{WorkspaceRunning: s.cfg.MaxRunning, WorkspaceKept: s.cfg.MaxKept, PersonKept: s.cfg.MaxKeptPerson, ServiceKept: s.cfg.MaxKeptService}
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, serviceAdmissions(usable),
+	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, s.limitsFor(req.OwnerUserID), serviceAdmissions(usable),
 		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
 			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
 		db.CloudEventRow{Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,
@@ -163,7 +166,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 		if errors.As(cerr, &pe) && pe.Kind == nil && !unclear(cerr) {
 			return nil, gateErr(protocol.CloudErrSandboxStartFailed, row, fmt.Errorf("%w: %w", ErrStartFailed, cerr)) // our own mistake: the same everywhere
 		}
-		return s.createAt(ctx, req, tried, append(failed, e.row.Name+": "+cerr.Error()))
+		return s.createAt(ctx, req, tried, append(failed, fmt.Errorf("%s: %w", e.row.Name, cerr)))
 	}
 	if started.Row.Spare {
 		s.discard(started.Row, protocol.CloudEndThreadDeleted, "its thread was deleted while it started")

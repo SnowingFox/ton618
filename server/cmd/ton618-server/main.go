@@ -310,7 +310,7 @@ func main() {
 	// TON-203: Cloud = sandboxes (off unless a provider is configured).
 	cloudSvc = newCloudService(cfg, store, authSvc, nodeHub, billingLedger, logger, serverBaseURL)
 	if cloudSvc != nil {
-		billingLedger.SetCloudEnabled(cloudSvc.Enabled)
+		billingLedger.SetCloudEnabled(func(userID string) bool { return cloudSvc.Enabled() && cloudSvc.Allows(userID) })
 	}
 	realtimeHub.SetActions(coordinator)
 

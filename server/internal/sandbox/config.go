@@ -64,6 +64,15 @@ type Config struct {
 
 	// Env-seeded e2b service (E2B_* variables). Empty APIKey = no env service.
 	EnvE2B EnvE2B
+
+	// OnlyUsers limits Cloud to these people (gate.go). EnvAgent37 is the service seeded from TON618_AGENT37_*.
+	OnlyUsers     OnlyUsers
+	OnlyUsersFile string
+	EnvAgent37    EnvAgent37
+	// Person bounds what one person may have (person_limits.go).
+	Person PersonLimits
+	// MaxRunningService is how many sandboxes run at once on the env-seeded Agent37 service.
+	MaxRunningService int
 }
 
 // EnvE2B is the "default" service seeded from the official E2B SDK variables.
@@ -192,11 +201,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		c.IdleAction = IdleEnd
 	}
 	switch c.Provider {
-	case "", string(ProviderE2B), string(ProviderFake):
+	case "", string(ProviderE2B), string(ProviderFake), string(ProviderAgent37):
 	case "off", "none", "false", "0":
 		c.Provider = "off"
 	default:
-		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, fake or off", c.Provider))
+		errs = append(errs, fmt.Sprintf("TON618_CLOUD_PROVIDER=%q: want e2b, agent37, fake or off", c.Provider))
 	}
 	if c.Provider == "" && c.EnvE2B.APIKey != "" {
 		c.Provider = string(ProviderE2B)
@@ -218,6 +227,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			}
 		}
 	}
+	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 5)
+	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", 0),
+		OwnerRunning: integer("TON618_CLOUD_MAX_RUNNING_OWNER", 3), OwnerKept: integer("TON618_CLOUD_MAX_KEPT_OWNER", 5),
+		FreeMinutes: integer("TON618_CLOUD_FREE_MINUTES", 0), FreeMaxRun: dur("TON618_CLOUD_MAX_RUN_FREE", 0, time.Second)}
+	errs = append(errs, c.loadGate(get)...)
 	if len(c.Sizes) == 0 {
 		c.Sizes = DefaultSizes()
 	}

@@ -94,6 +94,7 @@ func (c *Coordinator) SetCloud(svc *sandbox.Service, repoInfo CloudRepoInfoFunc)
 	c.cfgMu.Unlock()
 	if svc != nil {
 		svc.SetWorkSaver(cloudWorkSaver{c: c})
+		svc.SetTurnEnder(cloudTurnEnder{c: c})
 		svc.SetSetupRunner(cloudSetupRunner{c: c})
 	}
 }
@@ -102,6 +103,24 @@ func (c *Coordinator) cloudService() (*sandbox.Service, CloudRepoInfoFunc) {
 	c.cfgMu.RLock()
 	defer c.cfgMu.RUnlock()
 	return c.cloud, c.cloudRepoInfo
+}
+
+// cloudOff reports whether Cloud is off here, or for one of these people. "" is a thread or turn from before people were
+// recorded; the other one decides then.
+func cloudOff(svc *sandbox.Service, people ...string) bool {
+	if svc == nil || !svc.Enabled() {
+		return true
+	}
+	known := false
+	for _, id := range people {
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		if known = true; !svc.Allows(id) {
+			return true
+		}
+	}
+	return !known && !svc.Allows("")
 }
 
 // isCloudTarget reports whether a target is the workspace cloud target.
@@ -192,7 +211,7 @@ func cloudGateMessage(err error) string {
 	}
 	switch cloudGateCode(err) {
 	case protocol.CloudErrOutOfCredits:
-		return "Out of credits for cloud sandboxes"
+		return strings.TrimPrefix(msg, sandbox.ErrOutOfCredits.Error()+": ")
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
 	case protocol.CloudErrLimitReached:
@@ -211,7 +230,7 @@ func cloudGateMessage(err error) string {
 // (failLaunch) and returns ok=false.
 func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner protocol.Thread, isSide bool, tgtCfg protocol.ExecutionTarget, res *turnResources) (*cloudLaunch, bool) {
 	svc, repoInfoFn := c.cloudService()
-	if svc == nil || !svc.Enabled() {
+	if cloudOff(svc, owner.CreatedByUserID, TurnActingUser(thread, l.input.UserID)) {
 		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New("Cloud is not enabled on this server"))
 		return nil, false
 	}

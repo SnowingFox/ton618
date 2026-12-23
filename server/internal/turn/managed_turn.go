@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -37,6 +39,8 @@ type managedTurn struct {
 	stopped atomic.Bool
 	// gitWait is since when a Cloud turn asks its Git host, in Unix nanoseconds (0 = it doesn't).
 	gitWait atomic.Int64
+	// runLimit is set when its cloud sandbox has run for as long as it may (cloud_run_limit.go).
+	runLimit atomic.Pointer[sandbox.RunLimit]
 	// runNode is the node (paired device, machine) the turn's processes run on, "" for the
 	// embedded node: a draining server generation keeps that node's socket (TON-145).
 	runNode string
@@ -363,6 +367,9 @@ func (c *Coordinator) releaseSlot(m *managedTurn) {
 func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	ctx := context.Background()
 	l.m.cancelCtx()
+	if over, ok := l.m.overRunLimit(); ok && code == "" {
+		code, launchErr = over.Code, errors.New(over.Message)
+	}
 	// Messages queued during setup were never run: the composer takes them back, and chat
 	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
 	pendingDropped := l.m.drainPending()

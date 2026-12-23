@@ -92,6 +92,18 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(copy.alternative?.kind).toBe("local");
   });
 
+  test("free Cloud time lets a free account start, and says when it begins again", () => {
+    const free = (left: number) => ({ ...hosted, cloudFree: { minutes: 1200, left, resetsAt: "2027-01-01T00:00:00Z" } });
+    expect(creditsNeeds(free(1), cloud)).toEqual([]);
+    expect(creditsNeeds(free(1), official)).toEqual(["official"]);
+    const needs = creditsNeeds(free(0), cloud);
+    expect(needs).toEqual(["cloud"]);
+    const copy = creditsNoticeCopy(free(0), needs)!;
+    expect(copy.title).toBe("Your free Cloud time is used up");
+    expect(copy.body).toContain("Jan 1");
+    expect(copy.alternative?.kind).toBe("local");
+  });
+
   test("Usage explains what is paused and what isn't", () => {
     const n = usageCreditsNotice(hosted)!;
     expect(n.body).toContain("Official models and Cloud");

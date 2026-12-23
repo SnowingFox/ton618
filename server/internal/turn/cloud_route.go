@@ -17,7 +17,7 @@ const ErrorCodeCloudSubscription = "cloud_subscription"
 
 func cloudSubscriptionError() *RouteError {
 	return &RouteError{Code: ErrorCodeCloudSubscription,
-		Message: "Subscription sign-ins aren't supported in cloud sandboxes. Run on a device to use your subscription, or pick a Magpie or API key model for Cloud."}
+		Message: "Claude and Codex sign-ins work only on a computer of yours, not in Cloud. For Cloud, pick a model that runs on an API key: you can add one in Settings > Models. Or connect a computer in Devices and run the thread there."}
 }
 
 // Check the requested id as well as discovery: a disconnected subscription can resolve
@@ -37,8 +37,8 @@ func cloudRouteError(h protocol.HarnessID, routeID string, route RouteInfo, viaG
 			return nil
 		}
 	}
-	return &RouteError{Code: ErrorCodeCloudNoRoute, Message: "Pick a model for this thread: cloud sandboxes run only on a model route of yours (" +
-		harnessLabel(h) + " has no sign-in or built-in model there)."}
+	return &RouteError{Code: ErrorCodeCloudNoRoute, Message: "Pick a model for this thread: " + harnessLabel(h) +
+		" has none of its own in Cloud. Add an API key in Settings > Models, or connect a computer in Devices and run the thread there."}
 }
 
 // cloudOpenCodeProvider is the opencode provider id the gateway route uses in a sandbox.

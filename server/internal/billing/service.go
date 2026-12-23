@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -213,6 +214,8 @@ type Ledger struct {
 	notifier         *throttle
 	// cloud reports whether Cloud is on (SetCloudEnabled): the usage summary's Cloud block.
 	cloud cloudGate
+	// freeCloud: unit minutes a month that every person has for nothing (SetCloudFree).
+	freeCloud atomic.Int64
 }
 
 var _ Service = (*Ledger)(nil)

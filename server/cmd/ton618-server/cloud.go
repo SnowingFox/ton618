@@ -21,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/agent37"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
@@ -47,7 +48,7 @@ func (n cloudNodes) Disconnect(nodeID string) {
 }
 
 // cloudDriverFactories builds drivers for service rows.
-func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.ProviderID]sandbox.DriverFactory {
+func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbox.ProviderID]sandbox.DriverFactory {
 	return map[sandbox.ProviderID]sandbox.DriverFactory{
 		sandbox.ProviderE2B: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			var c protocol.CloudServiceE2BConfig
@@ -70,6 +71,11 @@ func cloudDriverFactories(cfg sandbox.Config, fakeRoot string) map[sandbox.Provi
 				return nil, err
 			}
 			return d, nil
+		},
+		sandbox.ProviderAgent37: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+			a := cfg.EnvAgent37
+			return agent37.New(agent37.Config{APIKey: a.APIKey, APIURL: a.APIURL, ExecURL: a.ExecURL, Template: a.Template,
+				UserAgent: "ton618/" + api.ServerVersion, Logf: log.Printf, Scope: scope, KeyChanged: sandbox.Agent37KeyChanged(row, a.APIKey)})
 		},
 		sandbox.ProviderFake: func(db.CloudServiceRow) (sandbox.Driver, error) {
 			desktopOn := isEnvTruthy(os.Getenv("TON618_FAKE_SANDBOX_DESKTOP"))
@@ -135,7 +141,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	svc := sandbox.New(sandbox.Options{
 		Store:     store,
 		Config:    sc,
-		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes")),
+		Factories: cloudDriverFactories(sc, filepath.Join(home, ".ton618", "fake-sandboxes"), scope),
 		Billing:   billing.NewCloudBilling(ledger),
 		Tokens:    authSvc,
 		Nodes:     cloudNodes{hub: hub},
@@ -151,6 +157,9 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		NoPrepare:     noPrepare,
 		AgentBinary:   hostedAgentBinary(cfg),
 	})
+	if ledger != nil {
+		ledger.SetCloudFree(int64(sc.Person.FreeMinutes))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15e9)
 	defer cancel()
 	if err := svc.LoadServices(ctx); err != nil {
@@ -158,7 +167,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	}
 	if !svc.Enabled() {
 		if sc.Provider != "" {
-			logger.Printf("cloud: provider %q configured but no usable service (check E2B_API_KEY)", sc.Provider)
+			logger.Printf("cloud: provider %q configured but no usable service (check its API key)", sc.Provider)
 		}
 		// Operators may still add services from the admin page: keep the service (it reports off).
 	}
@@ -173,14 +182,13 @@ func fileExists(p string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// hostedAgentBinary reads the linux agent this server hosts (TON618_DOWNLOADS_DIR/daemon, the
-// same files /api/daemon/release offers), checked against its checksums file.
+// hostedAgentBinary reads the linux agent this server has for sandboxes (TON618_CLOUD_AGENT_DIR, else
+// TON618_DOWNLOADS_DIR/daemon, the files /api/daemon/release offers), checked against its checksums file.
 func hostedAgentBinary(cfg config.Config) func(arch string) ([]byte, error) {
-	dir := strings.TrimSpace(cfg.DownloadsDir)
-	if dir == "" {
+	ddir := cfg.SandboxAgentDir()
+	if ddir == "" {
 		return nil
 	}
-	ddir := filepath.Join(dir, "daemon")
 	return func(arch string) ([]byte, error) {
 		rel, ok := selfupdate.FromDir(ddir, "", "linux", arch)
 		if !ok || rel.AssetName == "" {

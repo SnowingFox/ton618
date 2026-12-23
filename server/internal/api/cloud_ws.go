@@ -235,7 +235,7 @@ func (s *Server) authorizeCloudSandboxWS(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusForbidden, "forbidden", "agents can't open interactive sandbox sessions")
 		return db.CloudSandboxRow{}, c, false, false
 	}
-	if s.cloud == nil || s.db == nil {
+	if s.cloudFor(r.Context()) == nil || s.db == nil {
 		writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 		return db.CloudSandboxRow{}, c, false, false
 	}
@@ -518,8 +518,12 @@ func (s *Server) handleWakeThreadSandbox(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "not_cloud_thread", "this thread does not run in the cloud")
 		return
 	}
-	if !s.cloudEnabled() {
+	if !s.cloudOn(r.Context()) {
 		writeError(w, http.StatusServiceUnavailable, protocol.CloudErrUnavailable, "Cloud is not enabled on this server")
+		return
+	}
+	if !s.cloud.CanOpen() { // opening a thread asks for this too: it must not start a sandbox that nobody can look into
+		writeError(w, http.StatusConflict, "nothing_to_open", "send a message to start this thread's cloud sandbox")
 		return
 	}
 	if s.refusePlace(r.Context(), w, owner.ProjectID, newSandbox) {

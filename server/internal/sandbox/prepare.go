@@ -230,7 +230,7 @@ func (s *Service) startTestSandbox(ctx context.Context, e *svcEntry, reqID strin
 	switch {
 	case !s.keepsWork(ctx, e):
 		return nil, ErrServiceDeletes
-	case !s.hasDisk(e, createDiskFloor):
+	case !s.hasDisk(e, createDiskFloor), !s.balanceFor(ctx, e, s.cfg.Person.Owner):
 		return nil, ErrCloudFull
 	}
 	row := db.CloudSandboxRow{ID: NewSandboxID(), RequestID: reqID, Kind: string(protocol.CloudSandboxKindTest), Size: s.cfg.DefaultSize, StartedFrom: "template", RequestedAt: s.now()}

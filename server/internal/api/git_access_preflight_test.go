@@ -135,3 +135,18 @@ func TestWorkOfSomeoneWhoLeftSaysSo(t *testing.T) {
 		}
 	}
 }
+
+// A push asks for more than a clone: a public repository can be cloned without an account, and the answer says who has to
+// connect (TON-419). No answer stays an error, never "no access".
+func TestAccessForAPushNeedsAnAccount(t *testing.T) {
+	f := newGitPeople(t)
+	ask := func(write bool) (turn.GitAccess, error) {
+		return f.srv.turnGitAccess(f.ctx, turn.GitAccessInput{WorkspaceID: f.ws, PersonID: f.dan, Target: inTheCloud, Project: protocol.Project{RepoURL: gitHubPublic}, Write: write})
+	}
+	if a, err := ask(false); err != nil || !a.Usable {
+		t.Errorf("a clone: %+v, %v", a, err)
+	}
+	if a, err := ask(true); err != nil || a.Usable || a.Token != "" || !strings.Contains(a.Message, "To push") {
+		t.Errorf("a push: %+v, %v", a, err)
+	}
+}

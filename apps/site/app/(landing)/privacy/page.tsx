@@ -7,8 +7,8 @@ import { SiteHeader } from "@/components/site/site-header"
 import { ISSUES_URL } from "@/lib/site"
 
 export const metadata: Metadata = {
-  title: "Privacy: ads · 隐私说明：广告",
-  description: "What TON 618 sends when it shows an ad under an answer, to whom, and how to avoid ads.",
+  title: "Privacy: ads and Cloud · 隐私说明：广告和 Cloud",
+  description: "What TON 618 sends when it shows an ad or runs a thread in Cloud, to whom, and how to avoid it.",
 }
 
 type Block = { heading: string; body: string[] }
@@ -95,6 +95,20 @@ const ZH: Block[] = [
   },
 ]
 
+const CLOUD = {
+  en: "If you run a thread in Cloud on ton618.ai-skills.sh, your code, your messages to the agent and the files it makes are on machines of Agent37 (agent37.com) in the United States. When a sandbox is deleted, Agent37 keeps a backup copy for 7 days. If you don’t use Cloud, nothing goes to Agent37.",
+  zh: "如果你在 ton618.ai-skills.sh 上用 Cloud 运行对话，你的代码、你发给 AI 的消息和它生成的文件会在 Agent37（agent37.com）位于美国的机器上。沙盒删除后，Agent37 还会保留一份备份 7 天。不使用 Cloud，就不会有任何内容发给 Agent37。",
+}
+
+function Cloud({ lang, title, body }: { lang: "en" | "zh-CN"; title: string; body: string }) {
+  return (
+    <section lang={lang} className="max-w-[68ch]">
+      <h2 className="text-[28px] leading-tight font-[550] tracking-[-0.03em]">{title}</h2>
+      <p className="mt-4 text-[15px] leading-7 text-pretty text-muted-foreground">{body}</p>
+    </section>
+  )
+}
+
 function Article({ lang, title, since, blocks, topics, contact }: { lang: "en" | "zh-CN"; title: string; since: string; blocks: Block[]; topics: string; contact: React.ReactNode }) {
   return (
     <article lang={lang} className="max-w-[68ch]">
@@ -131,32 +145,45 @@ export default function PrivacyPage() {
       <SiteHeader />
       <main id="main">
         <Container className="pt-20 sm:pt-28">
-          <h1 id="ads" className="scroll-mt-24 text-[40px] leading-[1.05] font-[550] tracking-[-0.045em] sm:text-[52px]">
-            Privacy: ads
+          <h1 className="text-[40px] leading-[1.05] font-[550] tracking-[-0.045em] sm:text-[52px]">
+            Privacy: ads and Cloud
           </h1>
           <p className="mt-4 text-[15px] text-muted-foreground">
-            This page is about ads only.{" "}
+            This page is about{" "}
+            <a href="#ads" className={link}>
+              ads
+            </a>{" "}
+            and{" "}
+            <a href="#cloud" className={link}>
+              Cloud
+            </a>{" "}
+            only.{" "}
             <a href="#zh" className={link} lang="zh-CN">
               中文
             </a>
           </p>
           <div className="mt-14 flex flex-col gap-20">
-            <Article
-              lang="en"
-              title="What happens when you see an ad"
-              since="Since 23 December 2026"
-              blocks={EN}
-              topics="Every topic there is"
-              contact={
-                <>
-                  Questions?{" "}
-                  <a href={ISSUES_URL} className={link}>
-                    Open an issue
-                  </a>
-                  . Issues are public, so leave out anything private.
-                </>
-              }
-            />
+            <div id="ads" className="scroll-mt-24">
+              <Article
+                lang="en"
+                title="What happens when you see an ad"
+                since="Since 23 December 2026"
+                blocks={EN}
+                topics="Every topic there is"
+                contact={
+                  <>
+                    Questions?{" "}
+                    <a href={ISSUES_URL} className={link}>
+                      Open an issue
+                    </a>
+                    . Issues are public, so leave out anything private.
+                  </>
+                }
+              />
+            </div>
+            <div id="cloud" className="scroll-mt-24">
+              <Cloud lang="en" title="What happens when you use Cloud" body={CLOUD.en} />
+            </div>
             <div id="zh" className="scroll-mt-24">
               <Article
                 lang="zh-CN"
@@ -175,6 +202,7 @@ export default function PrivacyPage() {
                 }
               />
             </div>
+            <Cloud lang="zh-CN" title="隐私说明：Cloud" body={CLOUD.zh} />
           </div>
         </Container>
       </main>

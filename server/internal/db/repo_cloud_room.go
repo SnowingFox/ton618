@@ -15,7 +15,8 @@ import (
 type CloudLimits struct {
 	WorkspaceRunning int
 	WorkspaceKept    int
-	PersonKept       int // over all workspaces
+	PersonRunning    int // over all workspaces, like PersonKept
+	PersonKept       int
 	ServiceKept      int
 }
 
@@ -37,51 +38,56 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 		person = "" // a snapshot build or a connection test is nobody's
 	}
 	if person != "" {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('ton618:cloud_admit_person'), hashtext($1))`, person); err != nil {
+		if err := lockCloudPersonTx(ctx, tx, person); err != nil {
 			return nil, nil, err
 		}
 	}
 	if err := lockCloudServicesTx(ctx, tx, candidates); err != nil {
 		return nil, nil, err
 	}
-	var running, kept, own int
+	var running, kept, own, ownRunning int
 	if err := tx.QueryRow(ctx, `SELECT
 			COUNT(*) FILTER (WHERE workspace_id = $1 AND state NOT IN ('paused','killing')),
 			COUNT(*) FILTER (WHERE workspace_id = $1),
-			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread')
+			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread'),
+			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread' AND state NOT IN ('paused','killing'))
 		FROM cloud_sandboxes WHERE state NOT IN ('killed','failed') AND (workspace_id = $1 OR owner_user_id = $2)`,
-		s.WorkspaceID, person).Scan(&running, &kept, &own); err != nil {
+		s.WorkspaceID, person).Scan(&running, &kept, &own, &ownRunning); err != nil {
 		return nil, nil, fmt.Errorf("count cloud places: %w", err)
 	}
 	full := func(message string, n int) (*CloudServiceAdmission, *cloudRefusal, error) {
 		return nil, &cloudRefusal{protocol.CloudErrKeptLimitReached, protocol.CloudEndLimitReached, message, n}, nil
 	}
 	switch {
+	case limits.PersonRunning > 0 && person == "" && s.Kind == string(protocol.CloudSandboxKindThread): // else it would have no limit
+		return nil, &cloudRefusal{protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, "nobody is known whose sandbox this would be", 0}, nil
 	case limits.WorkspaceRunning > 0 && running >= limits.WorkspaceRunning:
 		return nil, &cloudRefusal{protocol.CloudErrLimitReached, protocol.CloudEndLimitReached,
 			fmt.Sprintf("too many running cloud sandboxes: %d of %d are running", running, limits.WorkspaceRunning), running}, nil
 	case limits.PersonKept > 0 && person != "" && own >= limits.PersonKept:
 		return full(fmt.Sprintf("You have %d sandboxes. End one to start a new one", own), own)
+	case limits.PersonRunning > 0 && person != "" && ownRunning >= limits.PersonRunning:
+		return full(personRunningText(limits.PersonRunning), ownRunning)
 	case limits.WorkspaceKept > 0 && kept >= limits.WorkspaceKept:
 		return full(fmt.Sprintf("This workspace has %d sandboxes. End one to start a new one", kept), kept)
 	}
-	busy := false
 	for i := range candidates {
 		var live, all int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FILTER (WHERE state NOT IN ('paused','killing')), COUNT(*) FROM cloud_sandboxes
 			WHERE service_id = $1 AND state NOT IN ('killed','failed')`, candidates[i].ServiceID).Scan(&live, &all); err != nil {
 			return nil, nil, fmt.Errorf("count cloud places at a service: %w", err)
 		}
-		if limits.ServiceKept > 0 && all >= limits.ServiceKept {
-			busy = true
-			continue
-		}
-		if candidates[i].MaxRunning <= 0 || live < candidates[i].MaxRunning {
+		if (limits.ServiceKept <= 0 || all < limits.ServiceKept) && (candidates[i].MaxRunning <= 0 || live < candidates[i].MaxRunning) {
 			return &candidates[i], nil, nil
 		}
 	}
-	if busy {
-		return nil, &cloudRefusal{protocol.CloudErrFull, protocol.CloudEndLimitReached, "Cloud is full right now", 0}, nil
+	return nil, &cloudRefusal{protocol.CloudErrFull, protocol.CloudEndLimitReached, "Cloud is full right now", 0}, nil
+}
+
+// personRunningText is what a person reads at their limit. The app shows their sandboxes next to it.
+func personRunningText(limit int) string {
+	if limit == 1 {
+		return "Only one of your sandboxes can run at a time. Pause the other one first"
 	}
-	return nil, &cloudRefusal{protocol.CloudErrUnavailable, protocol.CloudEndProviderUnavailable, "no cloud service can start a sandbox right now", 0}, nil
+	return fmt.Sprintf("Only %d of your sandboxes can run at a time. Pause one first", limit)
 }

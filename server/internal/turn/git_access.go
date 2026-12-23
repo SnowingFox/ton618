@@ -20,6 +20,8 @@ type GitAccessInput struct {
 	// Credential: a clone or fetch follows. On the person's own computer their connected account
 	// is only looked up then.
 	Credential bool
+	// Write asks for the right to push too. A public repository without an account is not usable then.
+	Write bool
 	// After is an earlier answer for the same work, whose token the Git host didn't accept (zero =
 	// none): the same account gets a new one.
 	After GitAccess

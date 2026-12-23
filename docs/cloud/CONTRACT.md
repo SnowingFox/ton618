@@ -49,10 +49,10 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - **A person decides about what they saw.** Ending a used sandbox, or deleting its thread or captain, is refused with 409 `sandbox_has_work` and `details.disks: [{id, use, failure}]`. The same request with these is the decision (`?disks=id:use:failure,…` for a deletion, the body of `kill`). The transaction that deletes compares all of them again, so work that came in between is never part of it. `noSave` in `kill` says that the person was told that the work is not saved first (`savesFirst: false`). A refused deletion changes nothing: turns stop only after it has worked.
 - **Date** (`keepUntil`): the last use plus the paused retention. Nothing else moves it, a failed save neither. It says how long the disk is kept at least, not when it ends.
 - **Only a full save has a result.** It looks at Git and at the Drive folder in the same try. The push at the end of a turn only warns: it never decides that a sandbox may end, and the full save still runs before the date counts and before a person's End of a running sandbox.
-- **Saves before an end** are tried 3 times for the work of one use, and once more shortly before the date. Every try is reserved in the database for all servers. A save has one of these results, and only `judgeSave` says which:
-  - *Saved*: there is a proof that the remote has exactly this branch and that nothing that a person or an agent made is only in the sandbox (`cloudsync.BranchPush.Complete`), and every file in its Drive folder is in the captain's Drive. The sandbox ends at its date.
-  - *Refused*, because of the work itself: a push that is refused or a file in `.drive` that nobody can copy, like a link, a file over 100 MiB or one in a thread without a captain (`not_pushed`), or files that ton618 never saves are all that is missing (`left_out`, named in `error`). It ends at its date only when its person was warned at least 72 hours before (`warned`).
-  - *Unproven* (`unproven`): the save worked, but nothing shows that it was everything. A stash is an example, and so is every copy of a project without Git. It never ends by itself. Its person can end it.
+- **Saves before an end** are tried 3 times for the work of one use, and once more shortly before the date. Without a result that last save begins again after 15 minutes, 1 hour, 4 hours and then once a day. It may wake the sandbox 10 times without a use in between; then the sandbox stays paused and needs an operator. A refusal is tried once more before the end, because the person may have repaired the reason since. Every try is reserved in the database for all servers. A save has one of these results, and only `judgeSave` says which:
+  - *Saved*: there is a proof that the remote has every commit and that nothing that a person or an agent made is only in the sandbox (`cloudsync.BranchPush.Complete`), and every file in its Drive folder is in the captain's Drive. A scan that could not read everything proves nothing. The sandbox ends at its date.
+  - *Refused*: no other try changes it until a person does something. That is a push that is refused because of the work or because the thread's person has no access to the repository (no account, not enough rights, 401, 403, 404), a thread without a repository, a disk that was full on 3 different days, or a file in `.drive` that nobody can copy, like a link, a file over 100 MiB or one in a thread without a captain (`not_pushed`), or some files are all that is missing (`left_out`, named in `error`): secret files, which ton618 never saves, and files that the checkout hides from Git (marked `skip-worktree` or `assume-unchanged`, or ignored only by `.git/info/exclude` or a personal ignore file). It ends at its date only when its person was warned at least 72 hours before (`warned`).
+  - *Unproven* (`unproven`): the save worked, but nothing shows that it was everything. Examples are a stash, another repository inside the project, a folder that can't be read, and every copy of a project without Git. It never ends by itself. Its person can end it.
   - *No result*: it failed or could not run, or a file for Drive could not be copied now. Then the branch is pushed all the same, and `error` names the file. The sandbox stays, the operator sees it after the date, and the save runs when it can.
 - **Warnings.** A failed save has a number (`failure`) until it is settled. The same reason again keeps the number, another text gets the next one, so a look at a warning counts only for what it named. The app reports with `POST …/warned {use, failure}` that the sandbox's owner had this warning on the screen, and it counts for exactly that use and failure. Files that are never saved, like `.env`, are a quiet line until 72 hours before the date, and only then a warning.
 - **A message during the clean-up.** The database decides which came first. When it was the use, the clean-up has no permit any more. When it was the permit, nobody uses that disk again, and until its service confirms that it is gone it holds its place. The message waits for that and then gets a fresh sandbox, also when it was the person's last place.
@@ -60,7 +60,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - **Places.** Every create has a row before the provider is called, and a failover has one per try. So has the sandbox of a connection test (`kind: "test"`). An answer that never came keeps its place until the service's list settles it. A disk that no thread uses any more is `spare`: its deletion is not confirmed yet, or nobody knows whose it is. It counts against the service. Only snapshot builds and connection tests count as unused then. Any other one, also of a kind that this version doesn't know, ends only when an operator says so. Rows outlive their thread, project and workspace.
 - **No room** (`error_code: sandbox_capacity_unavailable`, or a full disk in `/health`) is no outage: the service stays healthy, and a thread waits for its own sandbox. New sandboxes need 30% of the service's disk free, wakes 5%.
 - When the provider refuses a pause, the sandbox runs on, counts as running, and has `pauseError`. ton618 tries again every time it is idle.
-- When the provider loses a used sandbox, it has `workLost: true`, and `savedAt` says when its work was last pushed or copied.
+- When the provider loses a used sandbox, or removes it by its own timer before everything was saved, it has `workLost: true`, and `savedAt` says when its work was last pushed or copied.
 - `pausing` and `resuming` belong to one server at a time. While its claim is open, a turn or shell waits. When it runs out, another server asks the provider and finishes the operation.
 - `GET /api/health` has `cloudNeedsOperator`: how many sandboxes `GET /api/admin/cloud/kept` lists. Those in `waiting` are not among them. A monitor can raise an alert on it.
 
@@ -236,7 +236,14 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 | Env | Default |
 |---|---|
-| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
+| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `agent37`; `fake` (local auth mode only) |
+| `TON618_CLOUD_ONLY_USERS` | unset = everybody. User ids separated by commas, `*` for everybody, or `none` for nobody: for all others Cloud is off, for their agents too (see "Agent37"). `agent37` needs it |
+| `TON618_CLOUD_ONLY_USERS_FILE` | unset. A file with the same list, which is read again every 5 seconds, so a change needs no restart, and every change is one line in the log. While it is missing, empty or can't be read, the last list stays. `none` closes Cloud: running turns finish, and sandboxes are still saved, paused and ended |
+| `TON618_CLOUD_MAX_RUNNING_SERVICE` | `5`: how many sandboxes run at once on the Agent37 service, over all workspaces |
+| `TON618_CLOUD_MAX_RUNNING_PERSON` | no limit; `1` on Agent37. How many of a person's sandboxes run at once, over all workspaces |
+| `TON618_CLOUD_MAX_RUNNING_OWNER`, `TON618_CLOUD_MAX_KEPT_OWNER` | `3` and `5`: the same for the server's owner (`TON618_OFFICIAL_OWNER_USER_ID`), when they are more than everybody's |
+| `TON618_CLOUD_FREE_MINUTES` | `0`: free Cloud time per person and calendar month (UTC), over all workspaces, in minutes of 1 vCPU / 4 GiB. It is used before a plan's minutes and credits. 1200 are 10 hours of 2 vCPU / 4 GB. Every new turn asks billing, also on a sandbox that runs; a turn that runs already finishes. Known limit: time that is metered across the end of a month counts for the new month |
+| `TON618_CLOUD_BALANCE_LOW`, `TON618_CLOUD_BALANCE_STOP` | Agent37 only: `1.50` and `0.75` USD. Below the first only the owner gets new sandboxes, below the second nobody does. People read that Cloud is full, the log says why |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
 | `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
@@ -244,11 +251,12 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
 | `TON618_CLOUD_PAUSED_RETENTION` | `168h`: how long a used sandbox is kept at least after its last use. The provider itself keeps it without an end |
-| `TON618_CLOUD_MAX_RUN` | `24h` |
+| `TON618_CLOUD_MAX_RUN` | `24h`: how long a sandbox runs without a pause. Then its turns end with `run_limit_reached`, push their branch, and the sandbox is saved and paused. The next message wakes it. Turns that have not ended after 5 minutes lose it |
+| `TON618_CLOUD_MAX_RUN_FREE` | unset = like everybody; `2h` on Agent37. The same for a workspace that has no plan, credits or balance left, so that only free time pays |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace |
 | `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
-| `TON618_CLOUD_MAX_KEPT_PERSON` | `20` running and paused sandboxes per person, over all workspaces |
-| `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service. At the limit nobody gets a new one there (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
+| `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 `2`: running and paused sandboxes per person, over all workspaces |
+| `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service, on Agent37 `15`. At the limit nobody gets a new one there (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
 | `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |
 | `TON618_CLOUD_FOLDER_MAX_BYTES` | `262144000` (250 MB uncompressed total cap after ignores) |
@@ -260,8 +268,29 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 | Env | Default | Meaning |
 |---|---|---|
+| `TON618_CLOUD_AGENT_DIR` | `TON618_DOWNLOADS_DIR/daemon` | A folder with the linux agent for sandboxes only: `ton618-daemon-linux-amd64`, `ton618-daemon-checksums.txt`, `ton618-daemon-version.txt`. People's computers are never offered it: `/api/daemon/release` doesn't look there |
 | `TON618_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`TON618_DOWNLOADS_DIR/daemon`) and the template has none |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
+
+### Agent37
+
+[Agent37](https://www.agent37.com/docs/agents-api/) has an API of its own (`providers/agent37`). One service comes from the environment, named `default`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TON618_CLOUD_PROVIDER` | | `agent37` |
+| `TON618_AGENT37_API_KEY` | none (required) | It stays in the environment: not in the database, an error, a log line or a sandbox |
+| `TON618_AGENT37_TEMPLATE` | `agent37-base` | Any template with bash, git, curl, Node.js and a user with id 1000 |
+| `TON618_AGENT37_API_URL`, `TON618_AGENT37_EXEC_URL` | Agent37's | For a stand-in in tests |
+
+- **Who.** It spends a prepaid balance, so without `TON618_CLOUD_ONLY_USERS` Cloud stays off. The list is checked in the sandbox service for every start, wake and snapshot build, for the thread's creator and for the person whose turn it is. Routes, events and the usage page show everybody else what they show when Cloud is off. What the server does by itself goes on: saving, pausing and ending sandboxes that are there.
+- **Sizes.** Without `TON618_CLOUD_SIZES`: `small`, 2 vCPU / 4 GB / 8 GB disk. It has 2/4 (up to 12 GB disk), 4/8 (20), 4/16 (40) and 4/32 (80). Any other size turns Cloud off, with a line in the log.
+- **Pause.** ton618 pauses after `TON618_CLOUD_IDLE_AFTER`, with memory. Agent37's own timer sees only what comes in, so it would stop a running turn: it is set to an hour, a held sandbox gets a sign of life every 10 minutes, and it acts only while this server is away. A paused sandbox is woken only by ton618.
+- **End.** Only `Kill` with a permit deletes. No timer is set. "Gone" needs a clear `not_found` that the list confirms. When the balance is below zero, Agent37 puts everything to sleep and deletes it 30 days later; the sandbox shows that date. It keeps a copy of a deleted sandbox for 7 days.
+- **Key.** The service remembers a mark of its key, not the key. With another key, nothing counts as gone and nothing new starts until its list shows one of our sandboxes: a key of another Agent37 workspace would find none of them.
+- **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
+- **Not there yet:** terminal, desktop, port previews, snapshots, metrics and logs. Opening a thread starts nothing; a message does.
+- Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 
 ## Network: what a sandbox must reach
 

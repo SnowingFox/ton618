@@ -201,6 +201,22 @@ export function pickCompatibleModel(
 }
 
 /** Resolve the active catalog entry among `models` (no fallback to other models). */
+/**
+ * The model to begin with in Cloud, when the current one is a Claude or Codex sign-in: those run only on a person's own
+ * computer. Undefined when the current one is fine, or when there is no model for Cloud.
+ */
+export function cloudModelInstead(
+  models: readonly ModelCatalogEntry[],
+  harness: HarnessId,
+  current: CurrentModelRef,
+  favorites: readonly FavoriteModelSlot[] = [],
+): ModelCatalogEntry | undefined {
+  const entry = findModelEntry(models, current.modelKey, current.routeId);
+  if (entry && entry.routeKind !== "subscription") return undefined;
+  const usable = models.filter((m) => m.routeKind !== "subscription" && isModelRunnable(m) && isModelSelectable(m, harness));
+  return pickCompatibleModel(usable, harness, current, favorites);
+}
+
 export function findModelEntry(
   models: readonly ModelCatalogEntry[],
   modelKey: string | null | undefined,

@@ -180,7 +180,7 @@ func TestLastSaveWhenTheWakeFails(t *testing.T) {
 		e.svc.Reconcile(ctx)
 	}
 	e.wantTries(sv, 3, "after a wake that failed")
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveTries != 3 {
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveTries != 4 { // the wake counts, once
 		t.Fatalf("sandbox %s, %d tries", got.State, got.SaveTries)
 	}
 	e.setDate(r.ID, "-1 day")

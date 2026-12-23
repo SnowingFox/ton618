@@ -26,6 +26,11 @@ const wakeWait = time.Minute
 // simultaneously) are serialized so they share one newly created sandbox and never race to
 // create two.
 func (s *Service) Ensure(ctx context.Context, req StartRequest) (*Started, error) {
+	if req.Kind != protocol.CloudSandboxKindPrebuild { // QueuePrebuild and runBuild ask for a build
+		if err := s.refuse(req.OwnerUserID); err != nil {
+			return nil, err
+		}
+	}
 	wctx := ctx
 	if req.TurnID == "" {
 		c, cancel := context.WithTimeout(ctx, wakeWait)

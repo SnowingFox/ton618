@@ -38,7 +38,7 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 		s.logSandbox(r, "meter: %v", err)
 		return
 	}
-	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
+	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, OwnerUserID: r.OwnerUserID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
 		Seconds: secs, VCPU: r.VCPU, MemoryMB: r.MemoryMB, Micros: micros, From: *from, To: to,
 		IdempotencyKey: fmt.Sprintf("sandbox:%s:%d", r.ID, to.Unix())}); err != nil {
 		s.logSandbox(r, "bill: %v", err)
@@ -169,8 +169,8 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	switch info.State {
 	case ProviderGone:
 		reason := protocol.CloudEndLost
-		if until := r.ProviderUntil; r.State == protocol.CloudSandboxPaused && until != nil && until.Sub(now) <= s.lastSaveWindow() {
-			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date
+		if until := r.ProviderUntil; r.State == protocol.CloudSandboxPaused && until != nil && until.Sub(now) <= s.lastSaveWindow() && r.SaveOutcome == db.CloudSaveSaved {
+			reason = protocol.CloudEndRetention // a provider with a timer of its own removed it at its date, and all was saved
 		}
 		_, _ = s.markGone(ctx, r, r.StateVersion, reason, "", nil)
 		return
@@ -185,7 +185,10 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		return
 	}
 	busy := r.BusyHolder != "" || s.Busy(r.ID)
-	tooLong := s.cfg.MaxRun > 0 && r.LastRunningAt != nil && now.Sub(*r.LastRunningAt) >= s.cfg.MaxRun
+	_, over, tooLong := s.ranTooLong(ctx, r, now)
+	if tooLong && busy && over < endTurnsGrace && s.canPause(r) {
+		return // the servers that run its turns end them now (endLongTurns)
+	}
 	// The provider's own timeout trails ExpiresAt by idleGrace, so ton618 acts first, with time to save.
 	idle := !busy && r.ExpiresAt != nil && now.After(*r.ExpiresAt)
 	if !tooLong && !idle {

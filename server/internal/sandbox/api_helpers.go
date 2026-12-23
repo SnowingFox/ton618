@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,7 +170,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 	out := protocol.CloudConfig{Enabled: s.Enabled(), DefaultSize: cfg.DefaultSize, DeploymentDefaultSize: cfg.DefaultSize, Sizes: []protocol.CloudSize{},
 		Limits: protocol.CloudLimits{MaxRunning: cfg.MaxRunning, IdleAction: string(cfg.IdleAction),
 			IdleAfterSeconds: int64(cfg.IdleAfter / time.Second), PausedRetentionSeconds: int64(cfg.PausedRetention / time.Second),
-			MaxRunSeconds: int64(cfg.MaxRun / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
+			MaxRunSeconds: int64(s.longestRun(ctx, db.CloudSandboxRow{WorkspaceID: workspaceID, Kind: string(protocol.CloudSandboxKindThread)}).Max / time.Second), SnapshotExpireAfterSeconds: int64(cfg.SnapshotExpireAfter / time.Second)}}
 	out.RatesSet = cfg.RatesSet
 	for _, sz := range cfg.Sizes {
 		v := protocol.CloudSize{ID: sz.ID, Label: firstNonEmpty(sz.Label, sz.ID), VCPU: sz.VCPU, MemoryMB: sz.MemoryMB, DiskMB: sz.DiskMB, Template: sz.Template}
@@ -430,4 +431,18 @@ func (s *Service) SetWorkspaceDefaultSize(ctx context.Context, workspaceID, size
 		}
 	}
 	return s.db.SetWorkspaceCloudDefaultSize(ctx, workspaceID, size)
+}
+
+// CanOpen reports whether a wake that is no message has a purpose. On Agent37, where every start costs from a prepaid
+// balance, it has one only when there is a shell or a desktop to open.
+func (s *Service) CanOpen() bool {
+	return s.cfg.Provider != string(ProviderAgent37) || slices.ContainsFunc(s.entries(), func(e *svcEntry) bool {
+		return e != nil && e.row.Enabled && e.driver != nil && (e.driver.Capabilities().PTY || e.driver.Capabilities().Desktop)
+	})
+}
+
+// CanPorts reports whether the service can show what listens on a port of a sandbox.
+func (s *Service) CanPorts(serviceID string) bool {
+	e := s.entry(serviceID)
+	return e != nil && e.driver != nil && e.driver.Capabilities().Ports
 }

@@ -73,8 +73,9 @@ func TestDeletedProjectKeepsItsSandboxes(t *testing.T) {
 // provider with a timer of its own removed at the end of that is not lost.
 func TestLostWorkIsReported(t *testing.T) {
 	ctx := context.Background()
-	for name, tc := range map[string]struct{ pushed, pastDate, timer, lost bool }{
-		"never pushed": {lost: true}, "pushed": {pushed: true, lost: true}, "past its date": {pastDate: true, lost: true}, "by the provider's timer": {timer: true},
+	for name, tc := range map[string]struct{ pushed, pastDate, timer, saved, lost bool }{
+		"never pushed": {lost: true}, "pushed": {pushed: true, lost: true}, "past its date": {pastDate: true, lost: true},
+		"by the provider's timer": {timer: true, lost: true}, "by the provider's timer, all saved": {timer: true, saved: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, d, r := newUsedEnv(t, sandbox.IdlePause, fixedSaver{})
@@ -89,6 +90,9 @@ func TestLostWorkIsReported(t *testing.T) {
 			}
 			if tc.timer {
 				e.sql(`UPDATE cloud_sandboxes SET provider_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
+			}
+			if tc.saved {
+				e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count WHERE id = $1`, r.ID)
 			}
 			d.Forget(r.ProviderRef)
 			e.svc.Reconcile(ctx)

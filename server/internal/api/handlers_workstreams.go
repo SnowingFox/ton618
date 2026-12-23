@@ -136,7 +136,7 @@ func (s *Server) workstreamDetail(r *http.Request, th protocol.Thread) protocol.
 		WorkstreamCard:   s.workstreamCard(ctx, th, s.callerUserID(r)),
 		Goal:             workstreamGoal(th),
 		CanManageMembers: s.canManageThreadSharing(auth.FromContext(ctx), th),
-		CloudAvailable:   s.cloudEnabled(),
+		CloudAvailable:   s.cloudOn(ctx),
 	}
 	if s.workstreamChat != nil {
 		d.Chat = s.workstreamChat(ctx, th)
@@ -192,7 +192,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Cloud is the default runtime when no device/machine target is specified; explicit targets work when Cloud is off.
-	if workstreamWantsCloud(in.RunOn, in.TargetID, in.MachineID) && !s.cloudEnabled() {
+	if workstreamWantsCloud(in.RunOn, in.TargetID, in.MachineID) && !s.cloudOn(r.Context()) {
 		writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, workstreamCloudUnavailableMessage)
 		return
 	}
