@@ -60,7 +60,7 @@ describe("credits on a local / self-hosted server", () => {
       for (const ctx of [subscription, official, cloud]) {
         expect(creditsNeeds(account, ctx)).toEqual([]);
       }
-      expect(usageCreditsNotice(account)).toBeUndefined();
+      expect(usageCreditsNotice(account, true)).toBeUndefined();
     });
   }
 });
@@ -105,27 +105,34 @@ describe("credits on hosted ton618 with zero credits", () => {
   });
 
   test("Usage explains what is paused and what isn't", () => {
-    const n = usageCreditsNotice(hosted)!;
+    const n = usageCreditsNotice(hosted, true)!;
     expect(n.body).toContain("Official models and Cloud");
     expect(n.body).toContain("aren't affected");
   });
 
   test("Usage never says that Cloud pauses while free Cloud time is left", () => {
     const free = (left: number, over: Partial<BillingAccount> = {}) => ({ ...hosted, cloudFree: { minutes: 1200, left, resetsAt: "2027-01-01T00:00:00Z" }, ...over });
-    const left = usageCreditsNotice(free(1163))!;
+    const left = usageCreditsNotice(free(1163), true)!;
     expect(left.title).toBe("Official models need credits");
     expect(left.body).toBe("They pause until you add credits or your plan renews. Your free Cloud time, subscriptions, API keys and devices aren't affected.");
-    expect(usageCreditsNotice(free(0))!.body).toContain("Official models and Cloud pause");
+    expect(usageCreditsNotice(free(0), true)!.body).toContain("Official models and Cloud pause");
     // Without Official models, credits pay only for Cloud.
-    expect(usageCreditsNotice(free(1163, { officialRoutes: false }))).toBeUndefined();
-    expect(usageCreditsNotice(free(0, { officialRoutes: false }))!.body).toStartWith("Cloud pauses until");
+    expect(usageCreditsNotice(free(1163, { officialRoutes: false }), true)).toBeUndefined();
+    expect(usageCreditsNotice(free(0, { officialRoutes: false }), true)!.body).toStartWith("Cloud pauses until");
+  });
+
+  test("Usage names Cloud only to people who have it", () => {
+    const off = usageCreditsNotice(hosted, false)!;
+    expect(off.title).toBe("Official models need credits");
+    expect(off.body).toBe("They pause until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.");
+    expect(usageCreditsNotice({ ...hosted, officialRoutes: false }, false)).toBeUndefined();
   });
 
   test("overdraft workspaces are never out of credits", () => {
     const overdraft = zeroCredits({ billingEnforced: true, outOfCreditsPolicy: "allow_overdraft" });
     expect(creditsNeeds(overdraft, official)).toEqual([]);
     expect(creditsNeeds(overdraft, cloud)).toEqual([]);
-    expect(usageCreditsNotice(overdraft)).toBeUndefined();
+    expect(usageCreditsNotice(overdraft, true)).toBeUndefined();
   });
 
   test("a paid workspace with credits left says nothing", () => {

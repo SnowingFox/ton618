@@ -119,15 +119,17 @@ export function creditsNoticeCopy(
 /** The Usage page line: only on hosted servers, only when something is actually blocked. */
 export function usageCreditsNotice(
   account: BillingAccount | undefined,
+  /** Cloud is offered to this person. */
+  cloudOn: boolean,
 ): { title: string; body: string } | undefined {
   if (!creditsExhausted(account)) return undefined;
   const official = account?.officialRoutes !== false;
-  if (!cloudNeedsFunding(account)) {
-    // Free Cloud time is left, so credits stop only Official models.
+  if (!cloudOn || !cloudNeedsFunding(account)) {
+    // No Cloud here, or free Cloud time is left: credits stop only Official models.
     return official
       ? {
           title: "Official models need credits",
-          body: "They pause until you add credits or your plan renews. Your free Cloud time, subscriptions, API keys and devices aren't affected.",
+          body: `They pause until you add credits or your plan renews. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
         }
       : undefined;
   }
