@@ -1,4 +1,5 @@
 import type { ThreadDetail } from "../protocol/targets";
+import { isThreadCode } from "../protocol/thread-code";
 import type { PlatformSnapshotCache, ThreadSnapshotRecord } from "./types";
 
 /**
@@ -132,7 +133,9 @@ export function createSnapshotCache(
     delete(threadId) {
       return run(async () => {
         const metas = await backend.listMeta();
-        const keys = metas.filter((m) => m.threadId === threadId).map((m) => m.key);
+        // Older versions also saved a thread under its short code. Nothing reads those any more, and
+        // nothing says which thread they show, so they go with the first one that is dropped (TON-360).
+        const keys = metas.filter((m) => m.threadId === threadId || isThreadCode(m.threadId)).map((m) => m.key);
         if (keys.length > 0) await backend.remove(keys);
       });
     },

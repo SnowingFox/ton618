@@ -113,6 +113,8 @@ export const queryKeys = {
     detail: (idOrCode: string) => ["outcomes", "detail", idOrCode] as const,
     request: (idOrCode: string, requestId: string) => ["outcomes", "request", idOrCode, requestId] as const,
   },
+  /** Apart from `threads`: the code is no thread id, and only the id is kept under it. */
+  threadAddress: (code: string) => ["threadAddress", code] as const,
   threads: {
     all: ["threads"] as const,
     list: (params?: ListThreadsParams) =>

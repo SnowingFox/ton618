@@ -36,6 +36,7 @@ import { ThreadWorkspaceTabBar } from "./thread-workspace-tab-bar";
 import { TranscriptList } from "./transcript-list";
 import { ChatTranscriptSkeleton } from "./chat-transcript-skeleton";
 import { conversationView, type ChatRouteKind } from "./thread-layout-shape";
+import { ThreadLoadFailed } from "./thread-load-failed";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { useFocusTurn } from "./use-focus-turn";
 import { useThreadDerived } from "./use-thread-derived";
@@ -330,14 +331,7 @@ function ThreadPageContent({
                       // a captain's placeholder is already shaped like its chat (TON-345).
                       conversation === "chat-skeleton" ? <ChatTranscriptSkeleton /> : <TranscriptSkeleton />
                     ) : error && !d.transcriptStream ? (
-                      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-                        <p className="text-label font-medium text-destructive">
-                          Failed to load thread
-                        </p>
-                        <p className="text-caption text-muted-foreground-2">
-                          {error.message}
-                        </p>
-                      </div>
+                      <ThreadLoadFailed message={error.message} />
                     ) : (
                       <ChatRoomContext.Provider value={d.chatRoom}>
                         <TranscriptList
