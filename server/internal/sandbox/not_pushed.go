@@ -148,6 +148,11 @@ func shownDate(r db.CloudSandboxRow) time.Time {
 // rest is what this server does by itself with a running sandbox that nobody uses now: it saves and pauses a used
 // one, and ends or pauses one that nobody ever used. It acts at the version that was read.
 func (s *Service) rest(ctx context.Context, r db.CloudSandboxRow, reason string) {
+	s.restUnless(ctx, r, reason, func() bool { return false })
+}
+
+// restUnless is rest that leaves a used sandbox running when inUse says so after the save.
+func (s *Service) restUnless(ctx context.Context, r db.CloudSandboxRow, reason string, inUse func() bool) {
 	policy := Actor{Kind: protocol.CloudActorPolicy}
 	if r.UseCount == 0 {
 		if s.cfg.IdleAction == IdlePause && !r.Spare && r.Kind == string(protocol.CloudSandboxKindThread) {
@@ -160,6 +165,9 @@ func (s *Service) rest(ctx context.Context, r db.CloudSandboxRow, reason string)
 	out, why := s.saveWork(ctx, r, r.StateVersion)
 	if errors.Is(why, db.ErrCloudStateConflict) || errors.Is(why, db.ErrConflict) {
 		return // somebody uses it, or another server is at it
+	}
+	if inUse() {
+		return
 	}
 	_, _ = s.keepUsed(ctx, out, out.StateVersion, policy, reason, why)
 }

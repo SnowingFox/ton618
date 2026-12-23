@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useApi, useWhoAmI, type CloudSandbox } from "@ton618/core";
-import { SetupErrorLine } from "./setup-environment-block";
+import { Notice } from "@ton618/ui";
 
 /** How long before its date files that a save left out become a warning. The server only counts a look from then on. */
 const WARN_BEFORE_MS = 72 * 3_600_000;
@@ -89,10 +89,8 @@ export function SandboxNotPushedLine({
   useReportSeen(sandbox, line);
   return (
     <div ref={line} data-slot="sandbox-not-pushed" className={className}>
-      <SetupErrorLine
-        title={leftOut ? "Files are only in this sandbox" : refused || !why ? "Work in the sandbox isn't pushed" : "Work in the sandbox isn't saved"}
-      />
-      <p className="pl-3 text-[13px] leading-[18px] break-words text-muted-foreground-2">
+      <Notice>
+        {leftOut ? "Files are only in this sandbox" : refused || !why ? "Work in the sandbox isn't pushed" : "Work in the sandbox isn't saved"}.{" "}
         {why && `${why.charAt(0).toUpperCase()}${why.slice(1)}${leftOut ? " can't be saved" : ""}. `}
         {isPastDate(sandbox.keepUntil)
           ? "It is still there, but can be deleted soon. "
@@ -100,7 +98,7 @@ export function SandboxNotPushedLine({
         {paused || leftOut
           ? "The next message in Cloud goes on in it and keeps it longer."
           : refused && "Take the file out of the commits, or push the branch yourself if the file may be public."}
-      </p>
+      </Notice>
     </div>
   );
 }
@@ -110,13 +108,13 @@ export function SandboxWorkLostLine({ savedAt, className }: { savedAt?: string; 
   const saved = keptUntil(savedAt);
   return (
     <div data-slot="sandbox-work-lost" className={className}>
-      <SetupErrorLine title="The sandbox was lost" />
-      <p className="pl-3 text-[13px] leading-[18px] break-words text-muted-foreground-2">
+      <Notice>
+        The sandbox was lost.{" "}
         {saved
           ? `Its work was last saved on ${saved}. Everything that wasn't saved then is gone. `
           : "Its work was never saved and is gone. "}
         The next message runs in a fresh one.
-      </p>
+      </Notice>
     </div>
   );
 }

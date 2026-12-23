@@ -4,6 +4,7 @@ package githttp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,7 +24,7 @@ var (
 	leastTry     = 2 * time.Second
 )
 
-var errNoConnection = errors.New("the connection didn't open")
+var errNoConnection = fmt.Errorf("the connection didn't open: %w", context.DeadlineExceeded)
 
 // Answer is what a host said. Git is set for a 200 that really came from Git, not from a sign-in page.
 // Limited is set when the host was asked too often: that says nothing about access, also as a 403.

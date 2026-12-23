@@ -128,6 +128,10 @@ func cloneCheckoutStatusSnapshot(src protocol.ThreadCheckoutStatus) protocol.Thr
 		sb := *src.Sandbox
 		snap.Sandbox = &sb
 	}
+	if src.Place != nil {
+		p := *src.Place
+		snap.Place = &p
+	}
 	if src.Percent != nil {
 		v := *src.Percent
 		snap.Percent = &v

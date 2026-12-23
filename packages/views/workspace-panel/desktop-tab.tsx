@@ -36,6 +36,8 @@ import {
   cn,
   copyText,
   toast,
+  Notice,
+  NoticeAction,
 } from "@ton618/ui";
 import type RFB from "@novnc/novnc";
 import {
@@ -598,29 +600,24 @@ export function DesktopTab({
           data-slot={phase === "error" ? "desktop-error" : "desktop-disconnected"}
           className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel px-6 text-center"
         >
-          <div className="flex max-w-[300px] flex-col gap-1">
-            <p className="text-[13px] font-medium text-foreground">
-              {phase === "error" ? (errorView?.title ?? "Couldn't connect to desktop") : disconnectNote}
-            </p>
-            {phase === "error" && errorView?.detail && (
-              <p className="text-caption text-muted-foreground-2">{errorView.detail}</p>
-            )}
-          </div>
           {(() => {
             const machineStopped =
               disconnectNote === "Machine sleeping" ||
               disconnectNote === "Machine ended" ||
               disconnectNote === "Machine unavailable";
-            const canRetryAction =
-              phase === "disconnected"
-                ? canEdit || !machineStopped
-                : errorView?.canRetry !== false;
-            if (!canRetryAction) return null;
+            const failed = phase === "error";
+            const canRetryAction = failed ? errorView?.canRetry !== false : canEdit || !machineStopped;
+            const title = failed ? (errorView?.title ?? "Couldn't connect to desktop") : disconnectNote;
             return (
-              <Button variant="outline" size="sm" onClick={handleReconnect}>
-                <RefreshCw className="size-3.5" />
-                {phase === "disconnected" && machineStopped ? "Wake machine" : "Reconnect"}
-              </Button>
+              <Notice
+                form="block"
+                live
+                tone={failed ? "error" : "neutral"}
+                details={failed && errorView?.detail ? [{ label: "Message", value: errorView.detail }] : []}
+                action={canRetryAction ? <NoticeAction onClick={handleReconnect}>{!failed && machineStopped ? "Wake machine" : "Reconnect"}</NoticeAction> : undefined}
+              >
+                {title}.
+              </Notice>
             );
           })()}
         </div>

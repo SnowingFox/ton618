@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Download, ExternalLink } from "lucide-react";
-import { useApi, type DriveEntry } from "@ton618/core";
+import { useApi, useDriveRefusal, type DriveEntry } from "@ton618/core";
 import { Button, Skeleton } from "@ton618/ui";
 import { formatDriveBytes } from "./drive-model";
 
@@ -20,6 +20,7 @@ export function DrivePdfPreview({
   onOpenExternal: (url: string) => void;
 }): React.JSX.Element {
   const api = useApi();
+  const noteRefusal = useDriveRefusal(captainId);
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -43,6 +44,7 @@ export function DrivePdfPreview({
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
+        noteRefusal(err);
         setError(
           err instanceof Error ? err.message : "Couldn't load PDF preview",
         );
@@ -51,7 +53,7 @@ export function DrivePdfPreview({
       controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
-  }, [api, captainId, path, version]);
+  }, [api, captainId, path, version, noteRefusal]);
 
   return (
     <div className="flex flex-col gap-2">

@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -47,6 +48,10 @@ func newHoldEnv(t *testing.T) *holdEnv {
 func (e *holdEnv) server() *turn.Coordinator { return e.serverOn(e.store) }
 
 func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
+	return e.serverWith(store, &stubTarget{})
+}
+
+func (e *holdEnv) serverWith(store turn.Store, computer target.ExecutionTarget) *turn.Coordinator {
 	e.t.Helper()
 	reg := harness.NewRegistry(nil)
 	var runner harness.Runner = &steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
@@ -66,7 +71,7 @@ func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
 		runner = e.wrap(runner)
 	}
 	reg.Register(runner)
-	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, &captureBroadcaster{}, nil)
+	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: computer}}, reg, &captureBroadcaster{}, nil)
 	e.t.Cleanup(func() { e.stop(c) })
 	return c
 }

@@ -42,7 +42,7 @@ Steers wait in the queue above the composer until the harness reads them. On Cod
 The message in the thread says why:
 
 - `out_of_credits`: the included minutes and the balance are used up. Check `ton billing` and top up, or change the out-of-credits policy.
-- `limit_reached`: too many sandboxes run at once. End one with `ton cloud kill <id>`, or wait.
+- `limit_reached`: too much runs at once. A turn first pauses your own idle sandbox, or waits up to 30 minutes for a place. This error comes after that. Try again when one of your threads is done.
 - `cloud_unavailable`: the sandbox service doesn't answer. Send the message again later.
 
 `ton cloud show <thread>` lists every step of the sandbox with its request id. Quote that id when you ask for help.

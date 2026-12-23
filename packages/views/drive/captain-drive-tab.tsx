@@ -4,6 +4,7 @@ import {
   buildDriveFilePath,
   useCreateDriveFolder,
   useDeleteDriveEntry,
+  isCaptainRefusal,
   useDriveEntries,
   useMoveDriveEntry,
   useUploadDriveFile,
@@ -119,6 +120,16 @@ export function CaptainDriveTab({
   const createFolderMutation = useCreateDriveFolder();
   const moveMutation = useMoveDriveEntry();
   const deleteMutation = useDeleteDriveEntry();
+
+  // Lost access closes the open file and forgets the folder, before anything of them is drawn again.
+  const refused = isCaptainRefusal(listQuery.error);
+  React.useLayoutEffect(() => {
+    if (!refused) return;
+    setSelectedPath(null);
+    setSelectedVersion(null);
+    setCurrentDir("");
+    setMoveTarget(null);
+  }, [refused]);
 
   const entries = listQuery.data?.entries ?? [];
   const isMissingOwnerDir =

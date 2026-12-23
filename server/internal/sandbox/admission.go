@@ -73,16 +73,30 @@ func (s *Service) orderedHealthyServices(prefer string, exclude map[string]bool)
 	return out
 }
 
-func serviceAdmissions(entries []*svcEntry) []db.CloudServiceAdmission {
+func (s *Service) serviceAdmissions(entries []*svcEntry, sizeID string) []db.CloudServiceAdmission {
 	out := make([]db.CloudServiceAdmission, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, db.CloudServiceAdmission{
-			ServiceID:  e.row.ID,
-			Provider:   e.row.Provider,
-			MaxRunning: e.row.MaxRunning,
-		})
+		size := s.sizeAt(e, sizeID)
+		a := s.serviceAdmission(e)
+		a.VCPU, a.MemoryMB, a.DiskMB = size.VCPU, size.MemoryMB, size.DiskMB
+		out = append(out, a)
 	}
 	return out
+}
+
+func (s *Service) serviceAdmission(e *svcEntry) db.CloudServiceAdmission {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return db.CloudServiceAdmission{ServiceID: e.row.ID, Provider: e.row.Provider, MaxRunning: e.row.MaxRunning, MaxMemoryMB: e.balance.MemoryMB}
+}
+
+// sizeAt is the size a sandbox really gets at a service.
+func (s *Service) sizeAt(e *svcEntry, id string) Size {
+	size, ok := s.sizeFor(e, id)
+	if !ok {
+		size, _ = s.cfg.SizeByID(s.cfg.DefaultSize)
+	}
+	return size
 }
 
 // recordRefusedCreate inserts a directly-failed sandbox record (never 'requested') so refused

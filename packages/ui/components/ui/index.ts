@@ -91,6 +91,15 @@ export {
   optionCardClassName,
   type OptionCardProps,
 } from "./option-card"
+export {
+  Notice,
+  NoticeAction,
+  useInNotice,
+  type NoticeDetail,
+  type NoticeForm,
+  type NoticeProps,
+  type NoticeTone,
+} from "./notice"
 export { Pill, pillVariants, type PillProps } from "./pill"
 export {
   SetupState,

@@ -132,6 +132,8 @@ Expand **Starting environment** under your message to follow each step live, inc
 | Ready | The turn continues. Expand **Worked for …** to review completed steps and timing. |
 | Error | The failing step and a suggested action such as **Retry**, **Connect GitHub** or **Add repository access**. Keep the request ID for troubleshooting. |
 
+In the cloud, when the Git host doesn't answer, the turn waits for up to five minutes and shows, for example, **Waiting for github.com to answer**. **Stop** ends the wait at once. Messages you send meanwhile become the next turn.
+
 A new thread whose repository is still cloning shows the same line on its own until you send a message.
 
 The composer stays usable. A message you send meanwhile waits in the queue (*Queued, starts when acme/web is ready*) and runs as soon as the repository is ready. The last phase is kept on the thread, so a reload shows it. A private GitHub repository is cloned with a short-lived token of the person who starts the thread, for that repository only.

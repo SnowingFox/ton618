@@ -16,7 +16,7 @@ func TestQueuedSteersKeepFirstLineIndentation(t *testing.T) {
 	m.openPending()
 	c := &Coordinator{active: map[string]*managedTurn{"thr": m}}
 	queue := func(text string, replyTo *protocol.TurnReplyRef) bool {
-		_, ok := c.queueWhilePreparing(context.Background(), "thr", "", text, nil, nil, "", replyTo)
+		_, ok, _ := c.queueWhilePreparing(context.Background(), "thr", "", text, nil, nil, "", replyTo)
 		return ok
 	}
 	if queue(" \n\t ", nil) {

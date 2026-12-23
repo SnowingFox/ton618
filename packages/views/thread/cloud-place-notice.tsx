@@ -1,0 +1,44 @@
+import * as React from "react";
+import { useCancelTurn, type CheckoutPlace } from "@ton618/core";
+import { Notice, NoticeAction, toast } from "@ton618/ui";
+import { AppLink } from "../navigation";
+import { useThreadReadOnly } from "./thread-read-only";
+
+const gb = (mb: number) => String(Math.round(mb / 102.4) / 10);
+
+/** A turn that waits until Cloud has a place for it (TON-424). Nothing went wrong: it starts by itself. */
+export function CloudPlaceNotice({ place, threadId }: { place: CheckoutPlace; threadId?: string }): React.JSX.Element {
+  const cancel = useCancelTurn();
+  const readOnly = useThreadReadOnly();
+  return (
+    <Notice
+      tone="neutral"
+      live
+      data-code="cloud_place_wait"
+      action={
+        threadId && !readOnly ? (
+          <NoticeAction disabled={cancel.isPending} onClick={() => cancel.mutate(threadId, { onError: (e) => toast.error(e.message) })}>
+            Stop
+          </NoticeAction>
+        ) : undefined
+      }
+    >
+      {placeText(place)}
+    </Notice>
+  );
+}
+
+function placeText({ scope, unit, usedMb, limitMb }: CheckoutPlace): React.ReactNode {
+  if (scope === "service") return "Cloud is busy right now. This thread starts by itself when there is room.";
+  const threads = (
+    <AppLink
+      to="/devices/cloud"
+      className="rounded-sm underline decoration-border-3 decoration-[0.5px] underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current"
+    >
+      {scope === "person" ? "Your cloud threads" : "This workspace's cloud threads"}
+    </AppLink>
+  );
+  return unit === "memory" && usedMb !== undefined && limitMb
+    ? <>{threads} use {gb(usedMb)} of {gb(limitMb)} GB. This one starts when one is done.</>
+    : <>{threads} are all working. This one starts when one is done.</>;
+}

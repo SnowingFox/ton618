@@ -1,6 +1,7 @@
 import type {
   CheckoutFix,
   CheckoutPhase,
+  CheckoutPlace,
   CheckoutStep,
   CheckoutStepStatus,
   ThreadCheckoutStatus,
@@ -39,6 +40,8 @@ export interface SetupEnvironmentView {
    * "Project snapshot unavailable · setting up from scratch", "resumed sandbox").
    */
   sandboxNote?: string;
+  /** It is about a sandbox: a failure is Cloud's quiet line (TON-425). */
+  cloud?: boolean;
   /** Cloud threads: the sandbox request id (copyable on a failure). */
   requestId?: string;
   /**
@@ -58,6 +61,8 @@ export interface SetupEnvironmentView {
   title: string;
   /** The current step while running, said once ("Cloning acme/web", "Creating worktree"). */
   activeLabel?: string;
+  /** The turn waits for a place in Cloud: its one line says so instead of the steps. */
+  place?: CheckoutPlace;
   /** Active determinate percent 0-100 while running. */
   percent?: number;
   /** Compact checkout path once ready (e.g. "~/.ton618/workbench/acme/web"). */
@@ -392,6 +397,7 @@ export function setupEnvironmentView(
       }
     : undefined;
   const cloudExtras = {
+    ...(opts.isCloud ? { cloud: true } : {}),
     ...(sandboxNote ? { sandboxNote } : {}),
     ...(requestId ? { requestId } : {}),
     ...(noCodeReason ? { noCodeReason } : {}),
@@ -499,6 +505,7 @@ export function setupEnvironmentView(
     title: "Starting environment",
     ...cloudExtras,
     activeLabel: resolveActiveHeaderLabel(status, repo, steps),
+    place: status.place,
     percent,
     startedAt: status.startedAt,
     updatedAt: status.updatedAt,
@@ -627,7 +634,35 @@ export type SetupAnchor = { kind: "turn"; turnId: string } | { kind: "standalone
  * Turn error codes whose failure is the setup itself: the failed setup line belongs to that turn
  * (one line, under its message), never a second one at the end of the thread (TON-209).
  */
-const SETUP_FAILURE_CODES = new Set(["checkout_failed", "harness_missing", "sandbox_start_failed"]);
+const SETUP_FAILURE_CODES = new Set([
+  "checkout_failed", "harness_missing", "sandbox_start_failed", "out_of_credits", "limit_reached", "kept_limit_reached", "cloud_full", "cloud_unavailable",
+]);
+
+/**
+ * A cloud setup that has something to say (no code in the sandbox, a snapshot build started) shows
+ * even when the turn did no tool work (TON-209: the owner's turn hid that /workspace was empty).
+ * Otherwise it folds into the first "Worked for" group.
+ */
+export function setupSaysSomething(view: SetupEnvironmentView | null | undefined): boolean {
+  return (
+    view?.phase === "ready" &&
+    Boolean(
+      view.noCodeReason ||
+        view.snapshotBuild ||
+        view.steps.some((s) => s.id === "folder_sync" || s.id === "local_changes" || s.id === "cloud_changes_applied"),
+    )
+  );
+}
+
+/** The live turn waits for a place in Cloud. */
+export function waitsForPlace(status: ThreadCheckoutStatus | undefined): boolean {
+  return Boolean(status?.place && status.phase !== "ready" && status.phase !== "error");
+}
+
+/** This turn never started: its line says why, and nothing else has to (TON-425). */
+export function failedToStart(turn: Pick<TurnRecord, "status" | "errorCode"> | undefined): boolean {
+  return turn?.status === "failed" && SETUP_FAILURE_CODES.has(turn.errorCode ?? "");
+}
 
 /** Slack for comparing the server's setup and turn timestamps. */
 const SETUP_ANCHOR_SLACK_MS = 2_000;
@@ -665,7 +700,7 @@ export function resolveSetupAnchor(
     return latest && latestLive ? { kind: "turn", turnId: latest.id } : { kind: "standalone" };
   }
   if (view.phase === "error" && !view.continued) {
-    if (latest && (latestLive || (latest.status === "failed" && SETUP_FAILURE_CODES.has(latest.errorCode ?? "")))) {
+    if (latest && (latestLive || failedToStart(latest))) {
       return { kind: "turn", turnId: latest.id };
     }
     return { kind: "standalone" };

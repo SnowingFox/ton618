@@ -26,7 +26,7 @@ type Store interface {
 
 	CreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, ev db.CloudEventRow) (db.CloudSandboxRow, error)
 	AdmitCreateCloudSandbox(ctx context.Context, s db.CloudSandboxRow, limits db.CloudLimits, candidates []db.CloudServiceAdmission, evRequested, evCreating db.CloudEventRow) (db.CloudAdmissionOutcome, error)
-	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID, serviceID string, limits db.CloudLimits, maxServiceRunning int, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
+	AdmitResumeCloudSandbox(ctx context.Context, id string, expectVersion int64, workspaceID string, svc db.CloudServiceAdmission, limits db.CloudLimits, evResuming db.CloudEventRow) (db.CloudAdmissionOutcome, error)
 	GetTurnHold(ctx context.Context) (db.TurnHold, error)
 	BeginCloudStart(ctx context.Context, id string) error
 	EndCloudStart(ctx context.Context, id string) error
@@ -203,6 +203,8 @@ type Service struct {
 	setup          SetupRunner
 	saver          WorkSaver
 	ender          TurnEnder
+	places         placeQueue
+	uses           openUses
 
 	stop         chan struct{}
 	loopCtx      context.Context
@@ -276,6 +278,7 @@ type GateError struct {
 	RequestID string
 	SandboxID string
 	Err       error
+	Place     *db.CloudPlace // what is full, when it has room again after another sandbox pauses
 	transient bool
 }
 

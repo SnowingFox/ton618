@@ -467,6 +467,8 @@ json_field() { python3 -I -c 'import json,sys
 try: print(json.load(sys.stdin).get(sys.argv[1], ""))
 except Exception: print("")' "$1"; }
 main_pid() { systemctl show -p MainPID --value "$1"; }
+# shellcheck source=hold-turns.sh
+. "$HERE/hold-turns.sh"
 
 # wait_idle <seconds>: before a hard restart, wait for the main process's turns to finish
 # (generations that are already draining are not stopped by a restart: KillMode=process).
@@ -486,7 +488,7 @@ wait_idle() {
 # upgrade_server <rev>: hand ton618-server over to the binary just installed. `systemctl reload`
 # (SIGUSR2) starts it on the same listening socket; it becomes the unit's main process and the
 # old process keeps running its turns until they finish (cap TON618_DRAIN_TIMEOUT, 30m). A hard
-# restart only for a first start, a changed unit or env file, or a reload that did not hand over.
+# restart only for a first start, a changed unit or env file, or where Cloud is on (hold-turns.sh).
 upgrade_server() {
   local rev="$1" sum old new h
   sum="$(config_sum /etc/systemd/system/ton618-server.service "$ETC/env")"
@@ -496,6 +498,10 @@ upgrade_server() {
   fi
   if [ "$(state_get ton618-server)" != "$sum" ]; then
     hard_restart_server "$sum" "unit or env changed" || return 1
+    return 0
+  fi
+  if cloud_is_on; then
+    hard_restart_server "$sum" "Cloud is on: no hot reload" || return 1
     return 0
   fi
   old="$(main_pid ton618-server)"
@@ -572,12 +578,20 @@ restore_server_pair() {
 }
 
 hard_restart_server() {
-  wait_idle "${TON618_DEPLOY_IDLE_WAIT:-600}"
+  if systemctl is-active --quiet ton618-server && cloud_is_on; then
+    hold_and_drain || return 1
+  else
+    wait_idle "${TON618_DEPLOY_IDLE_WAIT:-600}"
+  fi
   log "ton618-server: restart ($2)"
   # A rejected restart fails the release (its EXIT trap puts the previous pair back); the new
   # config is recorded only once the server took it.
-  systemctl restart ton618-server || { log "ERROR: ton618-server restart failed"; return 1; }
+  systemctl restart ton618-server || { log "ERROR: ton618-server restart failed"; end_hold || true; return 1; }
   state_put ton618-server "$1"
+  if [ -n "$HELD" ]; then
+    # The new version serves already, so its files stay; the deploy still fails, because nobody can start a turn.
+    after_restart || HOLD_STUCK=1
+  fi
 }
 
 # upgrade_gateway <binary-changed>: same for ton618-gateway (SIGUSR2 = new binary on the same
@@ -691,6 +705,10 @@ release() {
     [ "$(readlink -f "$old")" = "$(readlink -f "$ROOT/share/ton618/cli.js")" ] || rm -f "$old"
   done
   rm -rf "$src"
+  if [ -n "$HOLD_STUCK" ]; then
+    log "ERROR: $rev is live, but new turns are still held. End the hold by hand (see above)"
+    exit 1
+  fi
 }
 
 case "${1:-}" in
