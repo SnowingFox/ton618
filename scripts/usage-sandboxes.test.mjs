@@ -73,7 +73,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.section.getByText("Show 2 more").click();
     await t.section.getByText("Your other threads").waitFor();
     await t.section.getByText("130 minutes counted").hover();
-    await t.page.getByText("1 minute = 1 vCPU for a minute. A small sandbox uses 2.").first().waitFor();
+    await t.page.getByText("1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.").first().waitFor();
     expect(await t.page.getByText("whole workspace").count()).toBe(1); // the sum of all, where it always was
     expect(await t.section.getByText("Default size").count()).toBe(0);
     expect(await t.section.locator('[data-slot="cloud-service-memory"]').count()).toBe(0);
@@ -101,27 +101,38 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     const free = { usedMinutes: 8, allowedMinutes: 1200, startsAgainAt: "2027-01-01T00:00:00Z" };
     const cloudPeriod = { from: at(2880), to: at(0), seconds: 240, unitSeconds: 480, freeUnitSeconds: 480, planUnitSeconds: 0, paidUnitSeconds: 0, threads: [], free };
     const minutes = (total) => ({ key: "machine_minutes", unit: "minutes", label: "Machine minutes", remaining: 0, total, fractionLeft: 0, resetsAt: at(-2880), runsOutFirst: false });
-    for (const [width, total] of [[1440, 0], [390, 0], [1440, 600]]) {
+    // How far a text reaches out of the nearest box that cuts it off.
+    const cut = (l) => l.evaluate((el) => {
+      const range = document.createRange(); range.selectNodeContents(el);
+      let edge = innerWidth;
+      for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).overflowX !== "visible") edge = Math.min(edge, p.getBoundingClientRect().right);
+      return range.getBoundingClientRect().right - edge;
+    });
+    for (const [width, total] of [[1440, 0], [1024, 0], [710, 0], [390, 0], [320, 0], [1440, 600]]) {
       const t = await open("/settings/usage", { width, answers: { "/api/usage/summary": { ...SUMMARY, allowances: [minutes(total)], cloudPeriod } } });
-      const tile = t.section.getByText("of 10 free hours, small", { exact: true });
+      const tile = t.section.getByText("of 10h free, small", { exact: true });
       await tile.waitFor();
-      expect(await tile.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // nothing cut off
+      expect([width, "tile", await cut(tile) <= 0.5]).toEqual([width, "tile", true]);
       await t.section.getByText("9.9h", { exact: true }).waitFor();
+      const hint = "1 minute = 1 vCPU or 4 GB for a minute, whichever is more. A small sandbox (2 vCPU, 4 GB) uses 2.";
       if (width === 1440) {
         await tile.hover();
-        await t.page.getByText("The hours a small sandbox can run. 1 minute = 1 vCPU for a minute. A small sandbox uses 2.").first().waitFor();
+        await t.page.getByText(`The hours a small sandbox can run. ${hint}`).first().waitFor();
       }
       const card = t.page.locator('[data-slot="cloud-period"]');
       if (total) await card.getByText("Free Cloud time: 9.9 of 10 hours left (small sandbox), starts again Jan 1").waitFor();
       else {
-        await t.page.getByText("9.9 hours left", { exact: true }).waitFor();
-        await t.page.getByText("of 10 · small sandbox", { exact: true }).waitFor();
+        const left = t.page.getByText("9.9 hours left", { exact: true }), of = t.page.getByText("of 10 · small sandbox", { exact: true });
+        await of.waitFor();
+        expect([width, "card", await cut(of) <= 0.5]).toEqual([width, "card", true]);
+        const bottom = async (l) => l.evaluate((el) => el.getBoundingClientRect().bottom - el.parentElement.nextElementSibling.getBoundingClientRect().top);
+        expect([width, "above the bar", Math.max(await bottom(left), await bottom(of)) <= 0]).toEqual([width, "above the bar", true]);
       }
-      await card.getByText("1 minute = 1 vCPU for a minute. A small sandbox uses 2.").waitFor();
+      await card.getByText(hint).waitFor();
       expect(await t.page.getByText(/\b(19\.9|20)\b.*hours/).count()).toBe(0);
       await t.close();
     }
-  }, 30_000);
+  }, 40_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
     const t = await open("/settings/usage#sandboxes");

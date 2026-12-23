@@ -64,7 +64,8 @@ function leftThisPeriod(period: UsageSummary | undefined, config: CloudConfig | 
   const free = period?.cloudPeriod?.free;
   if (free) {
     const time = freeCloudTime(free, config);
-    return { label, value: time.unit === "hours" ? `${time.left}h` : time.left, sub: [`of ${time.total} free ${time.unit}`, time.sizeLabel].filter(Boolean).join(", "), hint: freeHoursHint(config) };
+    if (time.unit === "minutes") return { label, value: time.left, sub: `of ${time.total} free minutes` };
+    return { label, value: `${time.left}h`, sub: `of ${time.total}h free, ${time.sizeLabel}`, hint: freeHoursHint(config) };
   }
   return { label, value: "0", sub: plan?.total ? `of ${formatAllowance(plan.total, "minutes")} minutes` : "no Cloud time in your plan" };
 }

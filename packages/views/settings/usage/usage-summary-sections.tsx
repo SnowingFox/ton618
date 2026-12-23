@@ -214,12 +214,12 @@ function AllowanceCardView({
           </span>
         )}
       </div>
-      <div className="flex h-8 items-baseline gap-1.5 tabular-nums">
+      <div className="flex min-h-8 flex-wrap items-baseline gap-x-1.5 tabular-nums">
         {loading || !card ? (
           <Skeleton className="h-7 w-36 self-center" />
         ) : (
           <>
-            <span className="text-[24px] leading-8 font-semibold tracking-[-0.02em] text-foreground">
+            <span className="text-[24px] leading-8 font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">
               {hours ? `${hours.left} ${hours.unit}` : `${formatAllowance(card.remaining, card.unit)}${time ? " minutes" : ""}`} left
             </span>
             {hasAllowance && (
