@@ -123,6 +123,44 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     }, 30_000);
   }
 
+  // Before a project is made the person reads that admins learn its name (TH-2764's L2 on #387).
+  for (const width of [1440, 390]) {
+    test(`"Admins see its name" is in sight on every step with the choice, ${width} wide`, async () => {
+      const t = await open({ width });
+      const box = t.page.locator('[data-slot="new-project-dialog"]');
+      const inSight = async (step) => {
+        await t.page.waitForTimeout(350); // the step's motion
+        const seen = await box.getByText("Admins see its name", { exact: true }).evaluate((el) => {
+          const r = el.getBoundingClientRect(), footer = el.closest('[data-slot="new-project-scope"]').parentElement.parentElement;
+          const at = (x) => el.contains(document.elementFromPoint(x, r.y + r.height / 2));
+          return { all: r.width > 0 && at(r.x + 1) && at(r.right - 1), fits: footer.scrollWidth <= footer.clientWidth };
+        });
+        expect([step, seen]).toEqual([step, { all: true, fits: true }]);
+      };
+      await t.page.getByRole("button", { name: "New project" }).click();
+      await inSight("source");
+      await box.getByRole("option", { name: /Git URL/ }).click();
+      await box.getByRole("textbox", { name: "Git URL" }).fill("https://git.example.org/acme/storefront-with-a-longer-name.git");
+      await box.getByRole("button", { name: /Create/ }).waitFor();
+      await inSight("Git URL");
+      await t.page.keyboard.press("Escape");
+      await box.getByRole("option", { name: /Folder on a machine/ }).click();
+      await box.getByRole("option", { name: /MacBook/ }).click();
+      await box.getByRole("checkbox", { name: "Select storefront" }).click();
+      await box.getByRole("textbox").press("Meta+Enter");
+      await box.getByText("Devices and the cloud").waitFor();
+      await inSight("create");
+      expect(await box.getByText("Create storefront", { exact: true }).last().evaluate((el) => {
+        const text = document.createRange();
+        text.selectNodeContents(el);
+        return text.getBoundingClientRect().width - el.getBoundingClientRect().width; // part of a pixel is enough for "…"
+      })).toBeLessThanOrEqual(0);
+      await box.getByRole("textbox", { name: "Project name" }).fill("storefront-with-a-much-longer-name");
+      await inSight("create, long name");
+      await t.close();
+    }, 30_000);
+  }
+
   test("a project that is deleted, or not theirs to see any more, leaves its own page", async () => {
     let gone = false;
     const docs = answers()["/api/projects"].find((p) => p.id === "docs");
