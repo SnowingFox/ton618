@@ -166,14 +166,19 @@ func (d *deviceTurn) text() string {
 }
 
 func (d *deviceTurn) sawEvent(typ string) bool {
+	_, ok := d.event(typ)
+	return ok
+}
+
+func (d *deviceTurn) event(typ string) (protocol.StreamEvent, bool) {
 	d.store.mu.Lock()
 	defer d.store.mu.Unlock()
 	for _, rec := range d.store.events["th"] {
 		if rec.Event.Type == typ {
-			return true
+			return rec.Event, true
 		}
 	}
-	return false
+	return protocol.StreamEvent{}, false
 }
 
 func (d *deviceTurn) finish() protocol.TurnRecord {
@@ -242,7 +247,8 @@ func TestApprovalIsAnsweredAcrossADrop(t *testing.T) {
 			} else {
 				d.drop()
 			}
-			if err := d.coord.DecideApproval(context.Background(), "th", "ap1", protocol.ApprovalDecisionApprove); err != nil {
+			asked, _ := d.event("approval_requested")
+			if err := d.coord.DecideApproval(context.Background(), "th", asked.ApprovalID, protocol.ApprovalDecisionApprove); err != nil {
 				t.Fatal(err)
 			}
 			d.wantCompleted(wordRange(0, 5))

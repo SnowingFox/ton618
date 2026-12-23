@@ -75,6 +75,8 @@ func folderAddressEndSandbox(t *testing.T, e *cloudSyncEnv, threadID string) {
 func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	lookups := &folderLookups{DB: e.pg}
+	e.coord.SetStoreForTest(lookups)
 	local := filepath.Join(t.TempDir(), "notes")
 	writeFile(t, local, "notes.md", "from the device\n")
 	proj, err := e.pg.CreateProject(ctx, protocol.Project{WorkspaceID: e.wsID, TargetID: e.devTgt.ID, Name: "notes", Cwd: local, DefaultBranch: "main"})
@@ -140,8 +142,6 @@ func TestCloudFolderCopySurvivesAGitAddress(t *testing.T) {
 
 	// While the database can't say whether there is a copied folder, nothing runs: neither in the
 	// running sandbox nor in a clone that would hide the thread's files.
-	lookups := &folderLookups{DB: e.pg}
-	e.coord.SetStoreForTest(lookups)
 	lookups.down.Store(true)
 	if req := folderAddressTurn(t, e, side.ID, nil); req.Cwd != "" {
 		t.Fatalf("the side chat ran in %s", req.Cwd)

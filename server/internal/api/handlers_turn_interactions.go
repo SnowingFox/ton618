@@ -185,7 +185,7 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 
 // handleResumeTask continues a stopped/interrupted Claude Code subagent (body: optional
 // `{message}`). 202 `{resumed, taskId, steered, steerId?, turnId}`: steered into the live turn
-// when one accepts input, else a new turn was started.
+// when one accepts input, else a new turn was started, or (`queued`) it starts when the running one ends.
 func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
@@ -221,7 +221,8 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		Steered bool   `json:"steered"`
 		SteerID string `json:"steerId,omitempty"`
 		TurnID  string `json:"turnId"`
-	}{Resumed: true, TaskID: res.TaskID}
+		Queued  bool   `json:"queued,omitempty"`
+	}{Resumed: true, TaskID: res.TaskID, Queued: res.Send.Queued != nil}
 	if res.Send.Steer != nil {
 		out.Steered = true
 		out.SteerID = res.Send.Steer.SteerID

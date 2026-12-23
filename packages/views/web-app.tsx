@@ -31,11 +31,11 @@ export function Ton618WebApp({
   devBuild = false,
   apiBaseUrl,
   wsBaseUrl,
-  answerAdSample,
+  answerAds,
 }: Ton618WebAppProps): React.JSX.Element {
   const platform = React.useMemo(
-    () => createWebPlatformAdapter({ apiBaseUrl, wsBaseUrl, answerAdSample }),
-    [apiBaseUrl, wsBaseUrl, answerAdSample],
+    () => createWebPlatformAdapter({ apiBaseUrl, wsBaseUrl, answerAds: { live: answerAds?.live ?? false, sample: answerAds?.sample ?? false } }),
+    [apiBaseUrl, wsBaseUrl, answerAds?.live, answerAds?.sample],
   );
 
   return (

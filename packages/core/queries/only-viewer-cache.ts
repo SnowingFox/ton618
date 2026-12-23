@@ -19,11 +19,11 @@ export function detailWithThread(detail: ThreadDetail, thread: Thread): ThreadDe
 }
 
 /**
- * Somebody was invited to the workspace: every thread that is not private may have a second viewer.
+ * Somebody was invited to the workspace or joined it: every thread that is not private may have a second viewer.
  * Forgets the answer at once and asks again. An answer already on its way is from before the
  * invitation, so it is dropped (invalidating does that for the threads on screen).
  */
-function forgetOpenThreads(queryClient: QueryClient): void {
+export function forgetOpenThreads(queryClient: QueryClient): void {
   queryClient.setQueriesData<ThreadDetail>({ queryKey: DETAILS }, (detail) => {
     if (!detail?.onlyViewer || detail.thread.visibility === "private") return undefined;
     const next = { ...detail };
@@ -34,7 +34,7 @@ function forgetOpenThreads(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: DETAILS });
 }
 
-/** The server sends no event for an invitation, so this browser's tabs tell each other. */
+/** This browser's tabs tell each other too: the server's event may come late or, offline, not at all. */
 let otherTabs: BroadcastChannel | null = null;
 
 /** This tab made an invitation or invite link, or tried to and never heard back. */

@@ -215,6 +215,8 @@ TON618_STORAGE_S3_SECRET_ACCESS_KEY=...
 
 Cloudflare R2 uses the same S3 fields, with `TON618_R2_ACCOUNT_ID` available to derive its endpoint. The older `TON618_BLOB_*`, `TON618_S3_*` and `TON618_R2_*` names remain compatibility fallbacks. Check or migrate the provider with `ton618-server storage health` and `ton618-server storage migrate`. See the [Storage providers guide](https://docs-ton618.ai-skills.sh/docs/workspace/storage) for all options and caching guidance.
 
+<a id="one-domain-for-the-site-the-app-and-the-api"></a>
+
 <details>
 <summary>One domain for the site, the app and the API</summary>
 

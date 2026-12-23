@@ -116,7 +116,9 @@ ton issues import-github --project my-app --state open
 ton issues import-github --project my-app --numbers 14,15
 ```
 
-ton618 reads up to 40 issues with your own [GitHub account](/docs/integrations/github#connecting-your-account-and-repositories). While you haven't connected one, it uses the `gh` login on your own computer instead. It skips issues that are already imported (by URL), copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
+ton618 reads up to 40 issues with your own [GitHub account](/docs/integrations/github#connecting-your-account-and-repositories). If that account can't read the repository and the project is on your own computer, it uses the `gh` login there. It copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
+
+An issue is matched by its URL, so importing it again makes no second copy. It replaces the title, description and labels with those from GitHub, and your own changes to them are lost. Status, priority and assignee stay.
 
 ## CLI
 

@@ -15,7 +15,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
-import { listenForInvites } from "../queries/only-viewer-cache";
+import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
 import { dropRefusedThread } from "../queries/thread-access-loss";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
@@ -175,6 +175,8 @@ export function CoreProvider({
         // meanwhile are gone, so refresh what thread glyphs and rows read (TON-138).
         // The open thread too: access to it may have been lost meanwhile (TON-360).
         void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+        // Somebody may have been invited or joined meanwhile.
+        forgetOpenThreads(queryClient);
         void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
       }

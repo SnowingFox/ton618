@@ -42,67 +42,21 @@ func (c *Coordinator) queueStore() (WorkstreamQueueStore, bool) {
 	return qs, ok
 }
 
-// SendOrQueue is SendOrSteer for a workstream: queues when another member's turn is active.
+// SendOrQueue is SendOrSteer for a workstream, which nobody may write to once it has no owner.
 func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input StartTurnInput) (QueueResult, error) {
 	thread, err := c.store.GetThread(ctx, threadID)
 	if err != nil {
 		return QueueResult{}, err
 	}
-	if !protocol.IsWorkstream(thread) {
-		res, err := c.SendOrSteer(ctx, threadID, input)
-		return QueueResult{SendResult: res, Queued: res.Queued}, err
-	}
 	if protocol.IsOwnerlessPrivateWorkstream(thread) {
 		return QueueResult{}, ErrWorkstreamNotMember
 	}
-	// TON-120: never accept or queue a non-owner's message for a personal-device workstream.
-	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
-		return QueueResult{}, err
-	}
-	qs, ok := c.queueStore()
-	if !ok {
-		res, err := c.SendOrSteer(ctx, threadID, input)
-		return QueueResult{SendResult: res, Queued: res.Queued}, err
-	}
-	sender := strings.TrimSpace(input.UserID)
-	// Record who sent it before it can be queued: an agent's CLI call carries the person's identity
-	// but must keep its thread, so the queue never runs it as that person (TON-332).
-	input.Source = sendSource(ctx, input)
-	// Serialize against DrainThreadQueue so a newcomer cannot jump ahead of a queued run being
-	// claimed and launched (TON-306).
-	mu := threadDrainLock(threadID)
-	mu.Lock()
-	defer mu.Unlock()
-	pending, err := qs.ListThreadQueuedMessages(ctx, threadID)
-	if err != nil {
-		return QueueResult{}, err
-	}
-	// Waiting senders go first unless the live turn already acts as sender (in which case only a
-	// live steer is allowed; never fall through to StartTurn ahead of the queue).
-	if len(pending) > 0 {
-		if sender != "" && c.turnActsAs(threadID, sender) {
-			res, sErr := c.steerActiveOnly(ctx, threadID, input)
-			if sErr == nil {
-				return QueueResult{SendResult: res}, nil
-			}
-			if !errors.Is(sErr, ErrNoActiveTurn) && !errors.Is(sErr, ErrTurnOwnerOnly) && !errors.Is(sErr, ErrTurnAlreadyActive) {
-				return QueueResult{}, sErr
-			}
-		}
-		return c.enqueue(ctx, qs, thread, input)
-	}
 	res, err := c.SendOrSteer(ctx, threadID, input)
-	if err == nil {
-		return QueueResult{SendResult: res, Queued: res.Queued}, nil
-	}
-	if errors.Is(err, ErrTurnOwnerOnly) || (errors.Is(err, ErrTurnAlreadyActive) && sender != "" && c.IsTurnActive(threadID)) {
-		return c.enqueue(ctx, qs, thread, input)
-	}
-	return QueueResult{}, err
+	return QueueResult{SendResult: res, Queued: res.Queued}, err
 }
 
 // steerActiveOnly attempts to steer threadID's currently running turn without ever starting a new
-// turn (used when other members are already waiting in the workstream queue).
+// turn (used when other people's messages already wait in the queue).
 func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
 		return SendResult{}, err
@@ -115,10 +69,14 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 	if receipt, ok := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); ok {
 		return SendResult{Steer: &receipt}, nil
 	}
-	if !c.canSteer(ctx, threadID) {
-		return SendResult{}, ErrNoActiveTurn
+	err := ErrNoActiveTurn
+	var receipt protocol.SteerReceipt
+	if c.canSteer(ctx, threadID) {
+		receipt, err = c.SteerTurnFrom(steerCtx, threadID, input.Message, atts, input.Source)
 	}
-	receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, atts, input.Source)
+	if errors.Is(err, ErrNoActiveTurn) && c.IsTurnActive(threadID) {
+		return SendResult{}, ErrTurnAlreadyActive // it takes no messages, or no more
+	}
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -221,14 +179,6 @@ func (c *Coordinator) crewWakeForwardSet() bool {
 	c.cfgMu.RLock()
 	defer c.cfgMu.RUnlock()
 	return c.crewWakeForward != nil
-}
-
-// afterWorkstreamTurn runs when a workstream's turn ends: the queue moves on.
-func (c *Coordinator) afterWorkstreamTurn(thread protocol.Thread) {
-	if !protocol.IsWorkstream(thread) {
-		return
-	}
-	go c.DrainThreadQueue(context.Background(), thread.ID)
 }
 
 // lastMemberSender is who a system wake (a crew update, a timer) on a workstream acts as: the

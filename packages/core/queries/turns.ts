@@ -37,6 +37,9 @@ import type {
   SteerReceipt,
 } from "../protocol/fleet";
 import type {
+  QueuedSendResponse,
+} from "../protocol/workstreams";
+import type {
   ThreadDetail,
   TurnAttachment,
   TurnIntent,
@@ -56,6 +59,9 @@ import {
 import {
   applyRewindResult,
 } from "./rewind";
+import {
+  useRememberQueuedMessage,
+} from "./workstreams";
 import {
   DEFAULT_THREAD_WINDOW_TURNS,
 } from "./threads";
@@ -161,8 +167,9 @@ export function useRetryCheckout() {
 
 export function useSteerTurn() {
   const api = useApi();
+  const rememberQueued = useRememberQueuedMessage();
   return useMutation<
-    SteerReceipt | undefined,
+    SteerReceipt | QueuedSendResponse | undefined,
     Error,
     {
       threadId: string;
@@ -181,8 +188,11 @@ export function useSteerTurn() {
     mutationFn: ({ threadId, text, attachments, intent, replyTo }) =>
       api.steerTurn(threadId, text, attachments, intent, replyTo),
     onSuccess: (receipt, { fallbackOf }) => {
+      // The running turn takes no messages: this one waits on the server and runs next.
+      const queued = isQueuedSendResponse(receipt);
+      if (queued) rememberQueued(receipt.queued);
       if (!fallbackOf) return;
-      if (receipt?.steerId) confirmLocalSteer(fallbackOf.localSteerId, receipt.steerId);
+      if (!queued && receipt?.steerId) confirmLocalSteer(fallbackOf.localSteerId, receipt.steerId);
       else releaseLocalSteer(fallbackOf.localSteerId);
     },
     onError: (_err, { fallbackOf }) => {

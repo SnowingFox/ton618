@@ -190,7 +190,8 @@ export function groupQueued(queue: readonly QueuedMessage[]): QueuedMessage[][] 
       head &&
       (head.source?.kind ?? "") === (q.source?.kind ?? "") &&
       (head.source?.via ?? "") === (q.source?.via ?? "") &&
-      (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "");
+      (head.source?.conversationId ?? "") === (q.source?.conversationId ?? "") &&
+      (head.source?.threadId ?? "") === (q.source?.threadId ?? "");
     const sameState = (head?.startError ?? "") === (q.startError ?? "");
     if (last && head && head.senderUserId === q.senderUserId && !head.intent && !q.intent && sameOrigin && sameState) {
       last.push(q);

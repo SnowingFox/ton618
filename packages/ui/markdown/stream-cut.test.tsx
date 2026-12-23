@@ -71,6 +71,9 @@ describe("what of a streaming text can be seen", () => {
       expect(words(markup)).toBe(shown);
       expect(markup).not.toMatch(/<(?:code|strong|del|a)[ >]/);
     }
+    // At the very end too, where an open mark would still wait for its text.
+    for (const [text, shown] of [[`Use \\${tick}`, `Use${tick}`], ["Type \\* ", "Type*"], ["See \\_", "See_"], ["A \\\\", "A\\"]] as const) expect(words(drawn(text))).toBe(shown);
+    for (const text of ["A \\", "A \\\\**", `A ${tick}`]) expect(words(drawn(text)).replace("\\", "")).toBe("A");
     // Two backslashes are one backslash: the mark behind them is a mark.
     expect(drawn("a \\\\**bold now")).toMatch(/\\<strong[^>]*>bold now<\/strong>/);
     expect(drawn("a \\\\**R&amp;D now")).toMatch(/\\<strong[^>]*>R&amp;D now<\/strong>/);

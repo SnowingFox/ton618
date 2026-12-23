@@ -20,7 +20,7 @@ import {
   type ThreadStreamState,
 } from "@ton618/core";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
-import { useAnswerAdSample } from "./use-answer-ad-sample";
+import { useAnswerAdSlot } from "./use-answer-ad-slot";
 
 // Based on TH-2784's review fixture for #356: the app's own hooks, a mocked server.
 useHeadlessReactRoot();
@@ -35,16 +35,22 @@ afterEach(() => {
 });
 
 /** A page on thread "t" whose newest answer is `turnId`, signed in as "me". */
-function openThread({ visibility = "workspace", on = true }: { visibility?: Thread["visibility"]; on?: boolean } = {}) {
+function openThread({ visibility = "workspace", on = true, live = false }: { visibility?: Thread["visibility"]; on?: boolean; live?: boolean } = {}) {
   const storage = createMemoryStorage();
   setCoreStorageAdapter(storage);
   const client = createDefaultQueryClient();
   const server = { onlyViewer: true, thread: { id: "t", workspaceId: "ws", createdByUserId: "me", visibility, status: "idle" } as Thread, hold: Promise.resolve(), reads: 0 };
   const reply = () => ({ thread: { ...server.thread }, onlyViewer: server.onlyViewer, turns: [], blocks: [], latestSeq: 0 }) as unknown as ThreadDetail;
-  const page = { turnId: "turn-1", show: false, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null) };
-  const holds = { send: Promise.resolve() };
+  const page = { turnId: "turn-1", show: false, slot: null as ReturnType<typeof useAnswerAdSlot>, send: () => Promise.resolve<unknown>(null), create: () => Promise.resolve<unknown>(null), invite: () => Promise.resolve<unknown>(null), link: () => Promise.resolve<unknown>(null) };
+  const holds = { send: Promise.resolve(), ad: Promise.resolve() };
+  const ads = { asked: [] as unknown[], reply: { ad: null } as object };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(input)).pathname;
+    const path = new URL(String(input), "https://example.test").pathname;
+    if (path === "/ads/answer") {
+      ads.asked.push(JSON.parse(String(init?.body)));
+      await holds.ad;
+      return Response.json(ads.reply);
+    }
     if (path === "/api/threads/t/turns") {
       const id = page.turnId;
       await holds.send;
@@ -78,11 +84,12 @@ function openThread({ visibility = "workspace", on = true }: { visibility?: Thre
     page.link = () => link.mutateAsync({ workspaceId: "ws", input: { role: "member" } });
     const stream = { threadId: "t", turnOrder: [page.turnId], turnsById: { [page.turnId]: { id: page.turnId, status: "completed" } } } as unknown as ThreadStreamState;
     // Not finished until the send below answered, like a real turn.
-    page.show = useAnswerAdSample(detail, stream, answering);
+    page.slot = useAnswerAdSlot(detail, stream, answering);
+    page.show = page.slot !== null;
     return null;
   }
   let answering = true;
-  const platform = { isDesktop: false, os: "web", apiBaseUrl: "https://example.test", wsBaseUrl: "wss://example.test", openExternal: () => undefined, answerAdSample: on } as PlatformAdapter;
+  const platform = { isDesktop: false, os: "web", apiBaseUrl: "https://example.test", wsBaseUrl: "wss://example.test", openExternal: () => undefined, answerAds: { live, sample: on } } as PlatformAdapter;
   const tree = () => (
     <CoreProvider platform={platform} queryClient={client} storage={storage} autoConnectWorkspaceEvents={false}>
       <Page />
@@ -104,7 +111,7 @@ function openThread({ visibility = "workspace", on = true }: { visibility?: Thre
   };
   const event = (thread: Partial<Thread>) =>
     applyWorkspaceEventToQueryClient(client, { type: "thread.updated", threadId: "t", thread: { ...server.thread, ...thread } } as Parameters<typeof applyWorkspaceEventToQueryClient>[1]);
-  return { page, server, holds, client, answer, event, signIn, rerender: () => root.render(tree()) };
+  return { page, ads, server, holds, client, answer, event, signIn, rerender: () => root.render(tree()) };
 }
 
 describe("the sample under an answer", () => {
@@ -184,5 +191,62 @@ describe("the sample under an answer", () => {
       expect(t.page.show).toBe(false);
       unmount();
     }
+  });
+});
+
+describe("a real ad under an answer", () => {
+  const AD = { brand: "Brand", title: "Title", text: "Text", cta: "Go", href: "https://api.trygravity.ai/track/click?p=1" };
+
+  test("nothing while asking, then the ad; the page sends two ids and is asked once", async () => {
+    const t = openThread({ live: true });
+    t.ads.reply = { ad: AD };
+    let release = () => {};
+    t.holds.ad = new Promise<void>((resolve) => (release = resolve));
+    await t.answer("live-1");
+    expect(t.page.slot).toBeNull();
+    release();
+    await settle();
+    expect(t.page.slot).toEqual(AD);
+    t.rerender();
+    await settle();
+    expect(t.ads.asked).toEqual([{ threadId: "t", turnId: "live-1" }]);
+  });
+
+  test("no ad falls back to the sample, or to nothing where the sample is off", async () => {
+    for (const on of [true, false]) {
+      const t = openThread({ live: true, on });
+      t.ads.reply = { ad: null, reason: "country" };
+      await t.answer(`fallback-${on}`);
+      expect(t.page.slot).toBe(on ? "sample" : null);
+      unmount();
+    }
+  });
+
+  test("goes at once when somebody is invited or joins from another device, and no new one is asked for", async () => {
+    const t = openThread({ live: true });
+    t.ads.reply = { ad: AD };
+    await t.answer("live-2");
+    expect(t.page.slot).toEqual(AD);
+    let release = () => {};
+    t.server.hold = new Promise<void>((resolve) => (release = resolve));
+    applyWorkspaceEventToQueryClient(t.client, { type: "workspace.members_changed" });
+    await settle();
+    expect(t.page.slot).toBeNull();
+    release();
+    await settle();
+    expect(t.page.slot).toBeNull();
+    expect(t.ads.asked).toHaveLength(1);
+  });
+
+  test("is never asked for with real ads off, or in a thread somebody else can see", async () => {
+    const off = openThread();
+    await off.answer("quiet-1");
+    expect(off.ads.asked).toEqual([]);
+    unmount();
+    const shared = openThread({ live: true });
+    shared.server.onlyViewer = false;
+    shared.client.setQueryData(queryKeys.threads.detail("t"), (d: ThreadDetail | undefined) => (d ? { ...d, onlyViewer: false } : d));
+    await shared.answer("quiet-2");
+    expect(shared.ads.asked).toEqual([]);
   });
 });
