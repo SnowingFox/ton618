@@ -7,17 +7,36 @@ import (
 	"strings"
 )
 
-// Complete is the proof that the remote has everything that a person or an agent made: every local commit is on one of
-// its branches or tags now, no worktree has a change or an unfinished git operation, there is no stash, and root has no
-// file outside the repository except ton618's own. Files that the project ignores don't count, except secret ones. It
-// holds without a push too, when nothing was made.
+// Complete is the proof that a push saved everything that a person or an agent made: the remote has this branch at
+// exactly the checkout's commit, no worktree has a change or an unfinished git operation, there is no stash and no other
+// local commit that the remote lacks, and root has no file outside the repository except ton618's own. Files that the
+// project ignores don't count, except secret ones.
 //
-// left names the secret files that are only here, when they are all that is missing. doubt says what else stands against
-// the proof, or what can't be told ("" = proven). err: the check itself did not work, so another try can.
+// left names the files that are only here, when they are all that is missing: secret ones, and those that git was told
+// not to look at. doubt says what else stands against the proof, or what can't be told ("" = proven); a scan that could
+// not read everything proves nothing. err: the check itself did not work, so another try can.
 func (p BranchPush) Complete(ctx context.Context, root string) (left []string, doubt string, err error) {
-	changed, ignored, doubt, err := p.look(ctx, root)
-	if err != nil || doubt != "" {
-		return nil, doubt, err
+	if root == "" {
+		return nil, "", errors.New("the sandbox's workspace is unknown")
+	}
+	out, err := p.run(ctx, "root="+shQuote(root)+"\n"+completeScript, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	switch {
+	case lines[0] == "" || lines[0] == "complete" && len(lines) != 4: // no answer is no proof
+		return nil, "", errors.New("the check gave no full answer")
+	case lines[0] != "complete":
+		return nil, lines[0], nil
+	}
+	changed, err := decodeNames(lines[1])
+	if err != nil {
+		return nil, "", err
+	}
+	ignored, err := decodeNames(lines[2])
+	if err != nil {
+		return nil, "", err
 	}
 	for _, entry := range changed { // "XY name"
 		if len(entry) < 4 || !IsSecretPath(entry[3:]) {
@@ -34,38 +53,17 @@ func (p BranchPush) Complete(ctx context.Context, root string) (left []string, d
 			left = append(left, name)
 		}
 	}
+	hidden, err := decodeNames(lines[3])
+	if err != nil {
+		return nil, "", err
+	}
+	for _, name := range hidden {
+		if !installed(name) {
+			left = append(left, name)
+		}
+	}
 	slices.Sort(left)
 	return slices.Compact(left), "", nil
-}
-
-// Untouched is the proof that nobody made anything since the checkout: as Complete, and there is no ignored file either,
-// except installed packages. Such a sandbox can end without a warning, so what is unclear counts as touched.
-func (p BranchPush) Untouched(ctx context.Context, root string) (bool, error) {
-	changed, ignored, doubt, err := p.look(ctx, root)
-	return err == nil && doubt == "" && len(changed) == 0 && !slices.ContainsFunc(ignored, func(name string) bool { return !installed(name) }), err
-}
-
-// look runs completeScript: the changes and the ignored files of all worktrees, or what stands against a proof.
-func (p BranchPush) look(ctx context.Context, root string) (changed, ignored []string, doubt string, err error) {
-	if root == "" {
-		return nil, nil, "", errors.New("the sandbox's workspace is unknown")
-	}
-	out, err := p.runIn(ctx, "readonly=1\n", "root="+shQuote(root)+"\n"+completeScript, nil)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	switch {
-	case lines[0] == "" || lines[0] == "complete" && len(lines) != 3: // no answer is no proof
-		return nil, nil, "", errors.New("the check gave no full answer")
-	case lines[0] != "complete":
-		return nil, nil, lines[0], nil
-	}
-	if changed, err = decodeNames(lines[1]); err != nil {
-		return nil, nil, "", err
-	}
-	ignored, err = decodeNames(lines[2])
-	return changed, ignored, "", err
 }
 
 // installed reports whether a package manager put the file there. Test keys and the like are in many packages, and
@@ -79,28 +77,49 @@ func installed(name string) bool {
 	return false
 }
 
-// completeScript prints what stands against a complete push, or "complete", the changes and the ignored files. A git
-// command that fails ends it.
-const completeScript = `no() { echo "$1"; exit 0; }
+// completeScript prints what stands against a complete push, or "complete" and three lists: the changes, the ignored
+// files, and what only this checkout hides from git (TON-419): tracked files marked skip-worktree or assume-unchanged,
+// and new files that only .git/info/exclude or a personal ignore file names. A git command that fails ends it, and so
+// does a file that vanishes while it looks.
+const completeScript = `exec 3>&1
+no() { echo "$1" >&3; exit 0; }
+# reads runs a command that reads the disk. A warning means that it didn't see everything, also when it ends well.
+reads() {
+  code=0
+  "$@" 2> "$tmp/err" || code=$?
+  if grep -q 'No such file or directory' "$tmp/err" || { [ "$code" -ne 0 ] && { [ "$1" = git ] || [ ! -s "$tmp/err" ]; }; }; then cat "$tmp/err" >&2; exit 1; fi
+  if [ -s "$tmp/err" ]; then no "not everything can be read: $(head -n 1 "$tmp/err")"; fi
+}
 if [ -z "$sha" ]; then no "nothing is committed"; fi
-git worktree list --porcelain > "$tmp/list"
+reads git worktree list --porcelain > "$tmp/list"
 sed -n 's/^worktree //p' "$tmp/list" > "$tmp/trees"
 : > "$tmp/ignored"
 : > "$tmp/status"
+: > "$tmp/hidden"
+: > "$tmp/own"
+: > "$tmp/repositories"
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then no "a worktree is missing"; fi
-  git -C "$tree" status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
+  tree=$(cd "$tree" && pwd -P)
+  printf '%s\n' "$tree/.git" >> "$tmp/own"
+  reads git -C "$tree" -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
   done
-  git -C "$tree" ls-files -z --others --ignored --exclude-standard >> "$tmp/ignored"
-  if [ -n "$(git -C "$tree" ls-files --stage | grep '^160000' || :)" ]; then no "there are submodules"; fi
+  reads git -C "$tree" ls-files -z --others --ignored --exclude-standard >> "$tmp/ignored"
+  reads git -C "$tree" ls-files -z --others --exclude-per-directory=.gitignore >> "$tmp/hidden"
+  reads git -C "$tree" -c core.quotePath=false ls-files --stage -v > "$tmp/index"
+  if grep -q '^. 160000 ' "$tmp/index"; then no "there are submodules"; fi
+  { grep '^[a-zS] ' "$tmp/index" || :; } | cut -f 2- | tr '\n' '\000' >> "$tmp/hidden"
+  reads find "$tree" -name .git -prune -print >> "$tmp/repositories"
 done < "$tmp/trees"
+other=$(grep -vxF -f "$tmp/own" "$tmp/repositories" | grep -v -e /node_modules/ -e /site-packages/ | head -n 1 || :)
+if [ -n "$other" ]; then no "there is another repository in ${other%/.git}"; fi
 if git rev-parse -q --verify refs/stash > /dev/null; then no "there is a stash"; fi
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
-git ls-remote -- "$url" HEAD 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
-fetch_moved_heads
+git ls-remote -- "$url" 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
+if [ "$(awk -v ref="refs/heads/$cur" '$2 == ref { print $1 }' "$tmp/heads")" != "$sha" ]; then no "the remote does not have this commit"; fi
 awk '$1 ~ /^[0-9a-f]+$/ { print "^" $1 }' "$tmp/heads" > "$tmp/range"
 git rev-list --ignore-missing --exclude='refs/remotes/*' --all --max-count=1 --stdin < "$tmp/range" > "$tmp/commits"
 if [ -s "$tmp/commits" ]; then no "there are commits that are not on the remote"; fi
@@ -108,9 +127,10 @@ if [ ! -d "$root" ]; then no "the workspace is missing"; fi
 root=$(cd "$root" && pwd -P)
 set -- "$root" -path "$root/.drive" -prune -o -path "$root/.ton618" -prune
 while IFS= read -r tree; do set -- "$@" -o -path "$(cd "$tree" && pwd -P)" -prune; done < "$tmp/trees"
-find "$@" -o ! -type d -print > "$tmp/others"
+reads find "$@" -o ! -type d -print > "$tmp/others"
 if [ -s "$tmp/others" ]; then no "there are files outside the repository"; fi
 echo complete
 emit "$tmp/status"
 emit "$tmp/ignored"
+emit "$tmp/hidden"
 `

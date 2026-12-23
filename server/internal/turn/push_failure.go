@@ -34,6 +34,9 @@ var (
 // onlyHere ends every warning about work that no save can take now. It covers all of it, whatever it is.
 const onlyHere = ". Until then, everything that changed is only in this sandbox"
 
+// errNoRepository is what a person reads about the files of a thread that no push can save.
+var errNoRepository = sandbox.RefusedForTheWork(errors.New("this thread has no repository, so its files exist only in this sandbox. Download them or connect one"))
+
 // pushRefusal turns a push that ton618 or the Git host refused into a sandbox.ErrNotPushed: trying
 // again gives the same answer until a person does something, so the sandbox must keep the work. The
 // text says what to do. Other failures (the network, a timeout) stay as they are.

@@ -16,8 +16,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
-// What a sandbox costs a person who can't push (TON-419): the warning they read, and the end at its date. Work never
-// goes without a warning that they saw, and a sandbox in which nobody made anything ends without one.
+// What a sandbox costs a person who can't push (TON-419): the warning they read, and the end at its date. Nothing goes
+// without a warning that they saw, also when it seems that nothing was made, and what only the checkout hides from git
+// is named like any other work.
 func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 	const (
 		connect  = "octo/app is public, so it can be cloned. To push, connect GitHub: Settings"
@@ -32,6 +33,21 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 		return errors.Join(os.MkdirAll(filepath.Join(root, ".drive"), 0o700), os.WriteFile(filepath.Join(root, ".drive", "report.md"), []byte("work"), 0o600))
 	}
 	nothing := func(string, string) error { return nil }
+	hidden := func(cwd, _ string) error { // a tracked file with a local change that git status doesn't show
+		file := filepath.Join(cwd, "settings.toml")
+		if err := os.WriteFile(file, []byte("default"), 0o600); err != nil {
+			return err
+		}
+		gitT(t, cwd, "add", "settings.toml")
+		gitT(t, cwd, "commit", "-qm", "settings")
+		gitT(t, cwd, "update-index", "--skip-worktree", "settings.toml")
+		return os.WriteFile(file, []byte("only here"), 0o600)
+	}
+	locked := func(cwd, _ string) error {
+		dir := filepath.Join(cwd, "generated")
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		return errors.Join(os.Mkdir(dir, 0o700), os.WriteFile(filepath.Join(dir, "report.csv"), []byte("work"), 0o600), os.Chmod(dir, 0))
+	}
 	for name, tc := range map[string]struct {
 		agent   func(cwd, root string) error
 		noRepo  bool
@@ -45,15 +61,19 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 		"no account, a file":               {agent: write("work.txt"), git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{"Not pushed: " + connect, onlyHere}},
 		"no account, a secret file":        {agent: write(".env"), git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{connect, onlyHere}},
 		"no account, a file for Drive":     {agent: forDrive, git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{"report.md"}},
-		"no account, nothing made":         {agent: nothing, git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveSaved},
+		"no account, nothing made":         {agent: nothing, git: helper + "connect GitHub", access: turn.GitAccess{Message: connect}, outcome: db.CloudSaveRefused, texts: []string{connect}},
 		"not enough rights":                {agent: write("work.txt"), git: "remote: Permission to octo/app.git denied to ada.", access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveRefused, texts: []string{"needs write access", onlyHere}},
 		"no such repository":               {agent: write("work.txt"), git: "remote: Repository not found.", access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveRefused, texts: []string{"doesn't exist any more", onlyHere}},
 		"the Git host doesn't answer":      {agent: write("work.txt"), git: helper + "github.com didn't answer. Try again", down: true, outcome: db.CloudSaveNoResult, texts: []string{"github.com didn't answer"}},
 		"403, and the host is limiting":    {agent: write("work.txt"), git: "The requested URL returned error: 403", down: true, outcome: db.CloudSaveNoResult, texts: []string{"github.com didn't answer"}},
 		"the default branch, a file":       {agent: write("work.txt"), branch: "main", outcome: db.CloudSaveRefused, texts: []string{"default branch"}},
-		"the default branch, nothing made": {agent: nothing, branch: "main", outcome: db.CloudSaveSaved},
+		"the default branch, nothing made": {agent: nothing, branch: "main", outcome: db.CloudSaveRefused, texts: []string{"default branch"}},
 		"no repository, a file":            {agent: write("work.txt"), noRepo: true, outcome: db.CloudSaveRefused, texts: []string{noRepo}},
-		"no repository, nothing made":      {agent: nothing, noRepo: true, outcome: db.CloudSaveSaved},
+		"no repository, nothing made":      {agent: nothing, noRepo: true, outcome: db.CloudSaveRefused, texts: []string{noRepo}},
+		"an account, a file":               {agent: write("work.txt"), access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveSaved},
+		"an account, a hidden change":      {agent: hidden, access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveRefused, texts: []string{"settings.toml"}},
+		"an account, nothing made":         {agent: nothing, access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveSaved},
+		"an account, a locked folder":      {agent: locked, access: turn.GitAccess{Usable: true}, outcome: db.CloudSaveUnproven, texts: []string{"Maybe not everything is saved: not everything can be read", "generated"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, remote := context.Background(), ""
@@ -135,8 +155,9 @@ func TestSandboxOfAPersonWhoCannotPush(t *testing.T) {
 			if tc.outcome == db.CloudSaveSaved {
 				return
 			}
-			if ok, err := e.svc.PersonWarned(ctx, r.Disk()); err != nil || !ok {
-				t.Fatalf("the warning doesn't count: %v, %v", ok, err)
+			// What nothing proves never ends by itself, so no warning about it starts a clock.
+			if ok, err := e.svc.PersonWarned(ctx, r.Disk()); err != nil || ok == (tc.outcome == db.CloudSaveUnproven) {
+				t.Fatalf("the warning counts: %v, %v", ok, err)
 			}
 			r = later("warned_at = warned_at - interval '73 hours', save_until = NOW() - interval '4 days'")
 			if gone() != (tc.outcome == db.CloudSaveRefused) {
