@@ -183,10 +183,11 @@ function RunningDetails({
         </>
       )}
       {view.percent !== undefined && (
-        <span className="inline-flex shrink-0 items-center gap-1.5">
+        <>
+          {/* Without room the bar goes first: the number says the same. */}
           <span
             data-slot="setup-progress-bar"
-            className="inline-block h-1 w-14 overflow-hidden rounded-full bg-border-1"
+            className="inline-block h-1 w-14 shrink-[9999] overflow-hidden rounded-full bg-border-1"
           >
             <span
               className="block h-full rounded-full bg-muted-foreground-2 transition-[width] duration-200"
@@ -196,7 +197,7 @@ function RunningDetails({
           <span className="inline-block min-w-[4ch] shrink-0 text-muted-foreground-3 tabular-nums">
             <NumberRoll value={view.percent} suffix="%" className="font-sans" />
           </span>
-        </span>
+        </>
       )}
       {elapsed && (
         <span
