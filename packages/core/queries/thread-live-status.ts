@@ -117,7 +117,7 @@ function subscribeLiveStatusCache(
  * activity row must show the thread's current state, not the one saved when it was written.
  *
  * Looks the thread up in every cache the workspace socket keeps fresh (`thread.updated` patches
- * the thread lists and the detail; the fleet summary polls; captain lists) and returns the status
+ * the detail and has the thread lists read again; the fleet summary polls; captain lists) and returns the status
  * from the most recently updated one. Undefined when no cache knows the thread.
  */
 export function readThreadLiveStatus(

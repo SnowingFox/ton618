@@ -58,13 +58,15 @@ import { adminPaletteEntries } from "./command-palette-admin";
 import { captainRoutePath, useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
 import { filterUserThreads } from "./sidebar-grouping";
+import { SIDEBAR_ALL_THREADS_PARAMS } from "./sidebar-params";
 
 export function CommandPalette(): React.JSX.Element {
   const nav = useNavigation();
   const open = useShellStore((s) => s.commandMenuOpen);
   const setOpen = useShellStore((s) => s.setCommandMenuOpen);
 
-  const threadsQuery = useThreads({ archived: false, limit: 20 });
+  // The sidebar's own list: the same query, so a closed palette never asks the server (TON-360).
+  const threadsQuery = useThreads(SIDEBAR_ALL_THREADS_PARAMS);
   const captainsQuery = useCaptains({ enabled: open });
   const captains = (captainsQuery.data ?? []).filter((c) => !c.archived);
   const discoverProviders = useDiscoverProviders();

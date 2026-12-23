@@ -145,8 +145,7 @@ export function MainSidebar({
     () => threadsQuery.data ?? [],
     [threadsQuery.data],
   );
-  // The server already scopes the list to me; the guard drops a teammate's thread that a
-  // realtime `thread.created` patch drops into every list cache before the refetch lands.
+  // The server already scopes the list to me; this is only a second check.
   const myThreads = React.useMemo(
     () =>
       filterMyThreads(myThreadsQuery.data ?? [], whoamiQuery.data, {

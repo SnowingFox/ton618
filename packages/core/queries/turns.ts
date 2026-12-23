@@ -68,6 +68,7 @@ import {
 import {
   seedThreadDetailReactions,
 } from "./reactions";
+import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useSendTurn() {
   const api = useApi();
@@ -98,10 +99,7 @@ export function useSendTurn() {
         settleParkedSend(localSendId);
       }
       if (!isSteeredTurnResponse(res) && !isQueuedSendResponse(res)) noteOwnTurn(res.id, senderId);
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.threads.detail(threadId),
-      });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient, threadId);
     },
     onError: (err, { localSendId }) => {
       if (!localSendId) return;
@@ -147,7 +145,7 @@ export function useEditTurn() {
           queryKey: queryKeys.threads.detail(threadId),
         });
       }
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }
@@ -261,7 +259,7 @@ export function rewindTurnMutationOptions(
       void queryClient.invalidateQueries({
         queryKey: queryKeys.threads.context(threadId),
       });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
       getOptions()?.onRewound?.(result);
     },
     onError: (error) => getOptions()?.onError?.(error),

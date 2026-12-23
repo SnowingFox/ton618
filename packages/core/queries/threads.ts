@@ -68,6 +68,7 @@ import {
   seedThreadDetailReactions,
   seedThreadHistoryReactions,
 } from "./reactions";
+import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useThreads(
   params?: ListThreadsParams,
@@ -391,7 +392,7 @@ export function useCreateThread() {
     mutationFn: (input) => api.createThread(input),
     onSuccess: (created, input, { senderId }) => {
       if (input.initialMessage) noteOwnTurn(created.lastTurnId, senderId);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }
@@ -408,7 +409,7 @@ export function useUpdateThread() {
         // The PATCH reply has no per-person fields (unread, TON-170): keep the cached ones.
         (prev) => (prev ? detailWithThread(prev, { ...updated, unread: prev.thread.unread }) : prev),
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient, updated.id);
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
@@ -447,6 +448,8 @@ export function useSetThreadUnread() {
     onError: (_err, { id }, ctx) => {
       if (ctx) patch(id, ctx.previous);
     },
+    // A list read that was already running may answer without the mark: read once more after it.
+    onSuccess: (_res, { id }) => scheduleThreadRefresh(queryClient, id),
   });
 }
 
@@ -488,7 +491,7 @@ export function useSetThreadWorktree() {
         queryKeys.threads.detail(updated.id),
         (prev) => (prev ? detailWithThread(prev, updated) : prev),
       );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient, updated.id);
       void queryClient.invalidateQueries({
         queryKey: ["targets", updated.targetId],
       });
@@ -506,7 +509,7 @@ export function useDeleteThread() {
       useThreadStreamStore.getState().clearThread(id);
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.all });
+      scheduleThreadRefresh(queryClient);
     },
   });
 }
