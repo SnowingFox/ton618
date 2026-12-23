@@ -111,7 +111,7 @@ func (d *Driver) Provider() sandbox.ProviderID { return sandbox.ProviderAgent37 
 // Capabilities implements sandbox.Driver. Terminal, desktop, ports, snapshots, metrics and logs are off: nothing here
 // serves them yet.
 func (d *Driver) Capabilities() sandbox.Capabilities {
-	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, Isolation: sandbox.IsolationGVisor, Metrics: true, Template: d.cfg.Template}
+	return sandbox.Capabilities{Pause: true, MemoryPause: true, TimeoutAction: true, KeepsPaused: true, Isolation: sandbox.IsolationGVisor, RootApart: true, Metrics: true, Template: d.cfg.Template}
 }
 
 type resources struct {

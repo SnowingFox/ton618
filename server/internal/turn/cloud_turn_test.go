@@ -34,6 +34,9 @@ func (cloudTokens) LiveNodeTokens(context.Context, string) (int, error) { return
 func (cloudTokens) IssueSandboxNodeToken(context.Context, string, string, string, int64, time.Duration) (string, error) {
 	return "ton_nt_test", nil
 }
+func (cloudTokens) AcceptSandboxNodeToken(context.Context, string, string, string, int64, time.Duration, string) error {
+	return nil
+}
 func (cloudTokens) RevokeNodeTokens(context.Context, string) error { return nil }
 
 type cloudNodesUp struct{}

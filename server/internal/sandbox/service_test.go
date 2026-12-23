@@ -41,6 +41,9 @@ func (tokens) LiveNodeTokens(context.Context, string) (int, error) { return 0, n
 func (tokens) IssueSandboxNodeToken(context.Context, string, string, string, int64, time.Duration) (string, error) {
 	return "ton_nt_test", nil
 }
+func (tokens) AcceptSandboxNodeToken(context.Context, string, string, string, int64, time.Duration, string) error {
+	return nil
+}
 func (tokens) RevokeNodeTokens(context.Context, string) error { return nil }
 
 type billing struct {

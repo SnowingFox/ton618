@@ -3,8 +3,10 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/agentkey"
 	"github.com/SnowingFox/ton618/server/internal/testdb"
 )
 
@@ -146,6 +149,44 @@ func TestSandboxTokenBelongsToOneProcess(t *testing.T) {
 		r.Header.Set("Authorization", "Bearer "+device)
 		if _, err := svc.NodeAuthenticator()(r, node.RegisterPayload{DaemonInstance: process}); err != nil {
 			t.Errorf("a computer, process %s: %v", process, err)
+		}
+	}
+}
+
+// A token that was made in the sandbox works like one from the server, and only for its own sandbox.
+func TestAcceptSandboxToken(t *testing.T) {
+	store := newMemStore()
+	svc := auth.NewService(store, nil, config.Config{AuthMode: "jwt"}, auth.Options{})
+	good := agentkey.Prefix + strings.Repeat("a", agentkey.RandomLen)
+	for name, tc := range map[string]struct{ token, node, box string }{
+		"too short":       {agentkey.Prefix + "abc", "sandbox-b1", "b1"},
+		"another kind":    {"ton_tt_" + strings.Repeat("a", agentkey.RandomLen), "sandbox-b1", "b1"},
+		"another sandbox": {good, "sandbox-b2", "b1"},
+		"a device":        {good, "device-b1", "b1"},
+		"no sandbox":      {good, "sandbox-", ""},
+	} {
+		if err := svc.AcceptSandboxNodeToken(t.Context(), "default", tc.node, tc.box, 1, time.Hour, tc.token); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if err := svc.AcceptSandboxNodeToken(t.Context(), "default", "sandbox-b1", "b1", 1, time.Hour, good); err != nil {
+		t.Fatal(err)
+	}
+	connect := func(process string) error {
+		r := httptest.NewRequest(http.MethodGet, "/ws/nodes", nil)
+		r.Header.Set("Authorization", "Bearer "+good)
+		_, err := svc.NodeAuthenticator()(r, node.RegisterPayload{NodeID: "sandbox-b1", Kind: "sandbox", DaemonInstance: process})
+		return err
+	}
+	if err := connect("agent"); err != nil {
+		t.Errorf("its agent: %v", err)
+	}
+	if err := connect("other"); !errors.Is(err, auth.ErrOtherProcess) {
+		t.Errorf("another process: %v", err)
+	}
+	for _, row := range store.nodes {
+		if row.ExpiresAt == nil || row.BindUntil == nil || strings.Contains(fmt.Sprint(row), good) {
+			t.Error("the stored token has no end, or is stored as it is")
 		}
 	}
 }

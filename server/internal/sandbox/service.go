@@ -123,6 +123,8 @@ func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error { ret
 // NodeTokens mints the scoped token a sandbox's daemon registers with.
 type NodeTokens interface {
 	IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error)
+	// AcceptSandboxNodeToken is the same for a token that was made in the sandbox (agentkey).
+	AcceptSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration, token string) error
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
 	// LiveNodeTokens counts the tokens that can register as nodeID, twice one that two processes came with while it was
 	// new: more than one, and a sandbox may have two agents.
@@ -134,6 +136,9 @@ type Nodes interface {
 	Connected(nodeID string) bool
 	Disconnect(nodeID string)
 }
+
+// AgentVersions is implemented by Nodes that know which version of the agent is connected ("" = none, or it didn't say).
+type AgentVersions interface{ AgentVersion(nodeID string) string }
 
 // Options wire a Service.
 type Options struct {
@@ -170,6 +175,11 @@ type Options struct {
 	// AgentBinary returns the linux ton618-daemon for an arch (amd64|arm64) to upload into a
 	// sandbox whose template has none (nil, or an error = the sandbox downloads it instead).
 	AgentBinary func(arch string) ([]byte, error)
+	// AgentPinned: sandboxes run exactly AgentBinary. A start replaces another one that this server or the download put
+	// there, never one that belongs to the template.
+	AgentPinned bool
+	// AgentVersion is the version of that build ("" = not known: an agent that runs is never exchanged).
+	AgentVersion func() string
 }
 
 // Service owns cloud sandboxes: records, the state machine, service choice and failover,
@@ -193,6 +203,9 @@ type Service struct {
 	serverBase       string
 	noPrepare        bool
 	agentBinary      func(arch string) ([]byte, error)
+	agentPinned      bool
+	agentVersion     func() string
+	exchanged        sync.Map // sandbox id → the version its agent is settled for, see outdatedAgent
 	gate             gateFile
 
 	mu             sync.Mutex
@@ -239,7 +252,7 @@ func New(o Options) *Service {
 	return &Service{db: o.Store, cfg: o.Config, factories: o.Factories, billing: o.Billing, tokens: o.Tokens, nodes: o.Nodes,
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
-		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary,
+		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary, agentPinned: o.AgentPinned, agentVersion: o.AgentVersion,
 		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{}, instance: uuid.NewString(),
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
 		gate: gateFile{path: o.Config.OnlyUsersFile, list: o.Config.OnlyUsers},

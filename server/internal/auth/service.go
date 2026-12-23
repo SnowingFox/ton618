@@ -624,27 +624,7 @@ func (s *Service) IssueNodeToken(ctx context.Context, workspaceID, nodeID, kind,
 	if err != nil {
 		return "", err
 	}
-	now := s.now()
-	row := db.NodeTokenRow{
-		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), NodeID: nodeID, Kind: kind,
-		MachineID: strings.TrimSpace(machineID), Generation: generation, SecretHash: HashSecret(secret),
-		Label: DisplayPrefix(secret), CreatedAt: now,
-	}
-	if ttl <= 0 && kind != "machine" {
-		ttl = NodeTokenIdleTTL
-	}
-	if ttl > 0 {
-		exp := now.Add(ttl)
-		row.ExpiresAt = &exp
-	}
-	if kind == "sandbox" {
-		until := now.Add(sandboxTokenBind)
-		row.BindUntil = &until
-	}
-	if _, err := s.store.CreateNodeToken(ctx, row); err != nil {
-		return "", err
-	}
-	return secret, nil
+	return secret, s.storeNodeToken(ctx, workspaceID, nodeID, kind, machineID, generation, ttl, secret)
 }
 
 // RevokeNodeTokens revokes every token of nodeID (a paired device removed, a machine's old

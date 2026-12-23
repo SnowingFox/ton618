@@ -87,7 +87,7 @@ Each step is a `thread.checkoutStatus.steps` entry with a stable id. **Every ste
 
 | # | Step id | Label | What happens |
 |---|---|---|---|
-| 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register |
+| 1 | `agent_bootstrap` | Bootstrap agent | Start `ton618-daemon sandbox` with a scoped `sandbox` node token and `TON618_NODE_ID=sandbox-<id>`, and wait for it to register. Where the sandbox user can't become root (`Capabilities.RootApart`, Agent37), root makes the token in the sandbox with `ton618-daemon sandbox-key`, the server stores its hash, and root starts the agent with `--key <file> --user 1000`: the agent hides its process, reads and deletes the file, and becomes the sandbox user. An agent from before `sandbox-key` gets the token in `TON618_NODE_TOKEN` |
 | 2 | `git_fetch` / `folder_sync` | Fetch \<repo\> / Upload folder | Clone (from template) or `git fetch` (from snapshot); credentials come from the `node.credential` helper (no token on disk), and a transient network failure (remote end hung up, early EOF, connection reset, timeout, 5xx) is retried once after a 2 s backoff with detail ending in "retried once" (TON-212; auth and not-found never retry; prebuild clone does the same). For non-git folder projects on explicit Continue in cloud, uploads a capped `tar.zst` in 16 MB resumable parts and unpacks under `/workspace/<folder>` with a sandbox-only git baseline (or uses a ≤7d server copy when the device is offline) (TON-213) |
 | 3 | `git_checkout` | Switch to \<branch\> | Check out the thread's branch, creating it from the default branch when it is new (detail "new from main") |
 | 3b | `local_changes` | Apply local changes | On explicit Continue in cloud for a git project, applies the device's git bundle overlay (unpushed commits + staged/unstaged/untracked ≤2 MB; never pushes temp branches to the user's remote) |
@@ -279,7 +279,7 @@ Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So do
 
 | Env | Default | Meaning |
 |---|---|---|
-| `TON618_CLOUD_AGENT_DIR` | `TON618_DOWNLOADS_DIR/daemon` | A folder with the linux agent for sandboxes only: `ton618-daemon-linux-amd64`, `ton618-daemon-checksums.txt`, `ton618-daemon-version.txt`. People's computers are never offered it: `/api/daemon/release` doesn't look there |
+| `TON618_CLOUD_AGENT_DIR` | `TON618_DOWNLOADS_DIR/daemon` | A folder with the linux agent for sandboxes only: `ton618-daemon-linux-amd64`, `ton618-daemon-checksums.txt`, `ton618-daemon-version.txt`. People's computers are never offered it: `/api/daemon/release` doesn't look there. When it is set, a sandbox whose agent is another build gets this one at its next agent start, and a sandbox that wakes with another version is given it at that wake, when no turn holds it; programs that run there go on. What failed is tried again at the next wake. An agent that the template has somewhere else than `/opt/ton618/bin` is left alone. A new build needs a new version, or sandboxes that only wake keep the earlier one |
 | `TON618_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`TON618_DOWNLOADS_DIR/daemon`) and the template has none |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
 
@@ -303,6 +303,7 @@ Waking a shell or a preview doesn't wait: it gets `limit_reached` at once. So do
 - **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
 - **Metrics.** CPU, memory and disk, about one sample a minute, from two minutes after the start. They are read only while somebody looks, at most every 30 seconds for a window of time, and that doesn't wake a paused sandbox. A paused one shows its last values.
 - **Not there yet:** terminal, desktop, port previews, snapshots and logs. Opening a thread starts nothing; a message does.
+- A sandbox is created with a `PATH` of system folders only, which can't be changed later. The agent adds the folders in the user's home for what it runs.
 - Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 
 ## Network: what a sandbox must reach

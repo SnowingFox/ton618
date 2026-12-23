@@ -10,6 +10,7 @@ import (
 // sending frames (such as node.credential) to the server (TON-257).
 func (s *Service) teardownNode(ctx context.Context, sandboxID string) {
 	s.dropConn(sandboxID)
+	s.exchanged.Delete(sandboxID)
 	nodeID := NodeIDFor(sandboxID)
 	if s.tokens != nil {
 		rctx := ctx

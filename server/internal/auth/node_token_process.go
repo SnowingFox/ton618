@@ -7,8 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/agentkey"
 )
 
 // ErrOtherProcess: a sandbox's token belongs to the first agent process that connected with it (TON-436).
@@ -45,4 +48,39 @@ func (s *Service) LiveNodeTokens(ctx context.Context, nodeID string) (int, error
 		return 0, nil
 	}
 	return s.store.CountLiveNodeTokens(ctx, strings.TrimSpace(nodeID), s.now())
+}
+
+// AcceptSandboxNodeToken stores a token that root made in the sandbox (agentkey), so that it never travels to it.
+func (s *Service) AcceptSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration, token string) error {
+	if s.store == nil {
+		return errors.New("auth: no token store")
+	}
+	if !agentkey.Valid(token) || strings.TrimSpace(sandboxID) == "" || nodeID != "sandbox-"+strings.TrimSpace(sandboxID) {
+		return fmt.Errorf("%w: not a key for this sandbox", ErrInvalidInput)
+	}
+	return s.storeNodeToken(ctx, workspaceID, nodeID, "sandbox", sandboxID, execution, ttl, token)
+}
+
+func (s *Service) storeNodeToken(ctx context.Context, workspaceID, nodeID, kind, machineID string, generation int64, ttl time.Duration, secret string) error {
+	now := s.now()
+	row := db.NodeTokenRow{
+		ID: uuid.NewString(), WorkspaceID: firstNonEmpty(workspaceID, s.workspaceID), NodeID: nodeID, Kind: kind,
+		MachineID: strings.TrimSpace(machineID), Generation: generation, SecretHash: HashSecret(secret),
+		Label: DisplayPrefix(secret), CreatedAt: now,
+	}
+	if ttl <= 0 && kind != "machine" {
+		ttl = NodeTokenIdleTTL
+	}
+	if ttl > 0 {
+		exp := now.Add(ttl)
+		row.ExpiresAt = &exp
+	}
+	if kind == "sandbox" {
+		until := now.Add(sandboxTokenBind)
+		row.BindUntil = &until
+	}
+	if _, err := s.store.CreateNodeToken(ctx, row); err != nil {
+		return err
+	}
+	return nil
 }

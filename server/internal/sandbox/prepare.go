@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -159,7 +160,9 @@ func harnessInstallScript(bin, install string) string {
 }
 if link_existing; then echo linked; exit 0; fi
 command -v npm >/dev/null 2>&1 || { echo "npm is not in this template" >&2; exit 4; }
-` + install + ` >/tmp/ton618-harness-install.log 2>&1 || { tail -n 5 /tmp/ton618-harness-install.log >&2; exit 5; }
+log=$(mktemp)
+` + install + ` >"$log" 2>&1 || { tail -n 5 "$log" >&2; rm -f "$log"; exit 5; }
+rm -f "$log"
 link_existing || command -v ` + bin + ` >/dev/null 2>&1 || { echo "` + bin + ` is not on PATH after the install" >&2; exit 6; }
 echo installed`
 }
@@ -173,23 +176,7 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	meta := CallMeta{RequestID: st.Row.RequestID}
-	// Upload the agent when the template has none and this server has the build (faster and
-	// independent of the sandbox's outbound network); else the script downloads it.
-	if fw, ok := e.driver.(FileWriter); ok && s.agentBinary != nil {
-		probe, perr := e.driver.Exec(cctx, meta, st.Conn, ExecSpec{Cmd: []string{"/bin/bash", "-c",
-			`if command -v ton618-daemon >/dev/null 2>&1 || [ -x /opt/ton618/bin/ton618-daemon ]; then echo present; else uname -m; fi`}, User: "root", Cwd: "/", Timeout: 30 * time.Second})
-		if perr == nil && probe.ExitCode == 0 && !strings.Contains(probe.Stdout, "present") {
-			arch := "amd64"
-			if m := strings.TrimSpace(probe.Stdout); m == "aarch64" || m == "arm64" {
-				arch = "arm64"
-			}
-			if bin, berr := s.agentBinary(arch); berr == nil && len(bin) > 0 {
-				if werr := fw.WriteFile(cctx, meta, st.Conn, "/opt/ton618/bin/ton618-daemon", bin, "root"); werr != nil {
-					s.logSandbox(st.Row, "upload agent: %v (the sandbox downloads it)", werr)
-				}
-			}
-		}
-	}
+	s.uploadAgent(cctx, st, e, meta)
 	res, err := e.driver.Exec(cctx, meta, st.Conn,
 		ExecSpec{Cmd: []string{"/bin/bash", "-c", prepareScript(s.agentURL(), s.sandboxHostname())}, User: "root", Cwd: "/", Timeout: 3 * time.Minute})
 	if err != nil {
@@ -203,6 +190,54 @@ func (s *Service) prepare(ctx context.Context, st *Started, e *svcEntry) error {
 		return fmt.Errorf("exit %d: %s", res.ExitCode, lastLine(msg))
 	}
 	return nil
+}
+
+// agentFileScript prints the architecture and what agent there is: its checksum where this server and the download put it,
+// "template" for one somewhere else, or "none".
+const agentFileScript = `uname -m
+if [ -x ` + agentFile + ` ]; then sha256sum < ` + agentFile + ` | cut -c1-64
+elif command -v ton618-daemon >/dev/null 2>&1; then echo template
+else echo none; fi`
+
+const agentFile = "/opt/ton618/bin/ton618-daemon"
+
+// uploadAgent puts this server's build into a sandbox that has no agent (faster than the download, and without the
+// sandbox's own network), or another one than it has to run (Options.AgentPinned). A running agent keeps its file.
+// st.agentFile is set when the file is what it has to be: this build, or one of the template.
+func (s *Service) uploadAgent(ctx context.Context, st *Started, e *svcEntry, meta CallMeta) {
+	st.agentFile = ""
+	version := ""
+	if s.agentVersion != nil {
+		version = s.agentVersion() // before the build is read: a build that is newer than this is only tried once more
+	}
+	fw, ok := e.driver.(FileWriter)
+	if !ok || s.agentBinary == nil {
+		return
+	}
+	probe, err := e.driver.Exec(ctx, meta, st.Conn, ExecSpec{Cmd: []string{"/bin/bash", "-c", agentFileScript}, User: "root", Cwd: "/", Timeout: 30 * time.Second})
+	is := strings.Fields(probe.Stdout)
+	if err != nil || probe.ExitCode != 0 || len(is) != 2 || (is[1] != "none" && is[1] != "template" && !s.agentPinned) {
+		return
+	}
+	if is[1] == "template" {
+		st.agentFile = version
+		return
+	}
+	arch := "amd64"
+	if is[0] == "aarch64" || is[0] == "arm64" {
+		arch = "arm64"
+	}
+	bin, err := s.agentBinary(arch)
+	if err != nil || len(bin) == 0 {
+		return
+	}
+	if is[1] != fmt.Sprintf("%x", sha256.Sum256(bin)) {
+		if err := fw.WriteFile(ctx, meta, st.Conn, agentFile, bin, "root"); err != nil {
+			s.logSandbox(st.Row, "upload agent: %v (it runs the one that is there, or downloads it)", err)
+			return
+		}
+	}
+	st.agentFile = version
 }
 
 // agentURL is where sandboxes download the agent from ("{arch}" placeholder).

@@ -63,6 +63,9 @@ func (t *trackingTokens) IssueSandboxNodeToken(context.Context, string, string, 
 	return "ton_nt_test", nil
 }
 
+func (t *trackingTokens) AcceptSandboxNodeToken(context.Context, string, string, string, int64, time.Duration, string) error {
+	return nil
+}
 func (t *trackingTokens) RevokeNodeTokens(_ context.Context, nodeID string) error {
 	t.mu.Lock()
 	if t.revoked == nil {
