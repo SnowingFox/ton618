@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // PreviewQuotas holds aggregate storage, count, creation-rate, proxy concurrency, and WebSocket
@@ -237,7 +238,7 @@ func (s *Server) SweepOrphanPreviewBlobs(ctx context.Context, minAge time.Durati
 
 func (s *Server) sweepOrphanPreviewBlobsScheduled(ctx context.Context) {
 	if n, err := s.SweepOrphanPreviewBlobs(ctx, 10*time.Minute); err != nil {
-		log.Printf("previews: orphan blob sweep error: %v", err)
+		log.Printf("previews: orphan blob sweep error: %s", errkind.Of(err))
 	} else if n > 0 {
 		log.Printf("previews: cleaned %d orphaned HTML blob(s)", n)
 	}

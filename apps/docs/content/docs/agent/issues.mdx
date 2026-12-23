@@ -61,6 +61,8 @@ Creating an ask sets the Issue to `needs_you`. Choose an option or enter a reply
 
 In a captain's chat, the **Needs you** button above the message box shows how many open questions on that captain's and its crew's Issues you can answer. It opens them one after another. Answer or skip the ones you want, check them in the review step, then choose **Submit** to send them together. Questions without an answer stay open. If someone else answered a question first, or it was withdrawn, that question says so and the others still go through. Answers you haven't sent stay in this browser until you send them or sign out. If the connection breaks while sending, you see the answers that were on their way and can choose **Send again** or **Change answers**.
 
+<Screenshot src="needs-you.webp" alt="The Needs you button opened above a captain's message box: the first of two questions with its options, Other, Skip and Next" />
+
 If you don't want to answer, choose **Skip**. The Issue returns to its status from before the question, the timeline records that you skipped it, and the thread that asked is told once to use its own judgement and not ask again. Skipping needs the same access as answering.
 
 Answering or skipping wakes one thread. When you submit several answers together, each thread gets a single message with all the answers for it.
@@ -91,7 +93,7 @@ Comments come from users, threads or captains. A human comment wakes up to two t
 
 Every change is recorded: created, status, priority, assignee, title, description, due date, labels, parent, sub-issues added or removed, links and comments. The issue tab shows the newest 200 events; `ton issues events` prints them with filters.
 
-<Screenshot src="issue-detail.webp" alt="An issue open next to the Workstream chat with a structured Needs owner question and four answer choices" />
+<Screenshot src="issue-detail.webp" alt="An issue open beside the Issues list, with the question that waits for an answer and its options" />
 
 ## The Issues page
 
@@ -103,8 +105,7 @@ Use **Search** to find an Issue by code, title, label or pending question. Switc
 
 Open an Issue in the workspace panel to review its links and history, comment or edit fields you have permission to change.
 
-{/* Show the header controls, scope tabs and a Workstream tracking Issue alongside crew Issues. */}
-<Screenshot src="issues.webp" alt="The Issues page: For you, grouped into Needs you, In progress and In review, with sub-issue progress and the captain on each" />
+<Screenshot src="issues.webp" alt="The Issues page: For you, grouped into Needs you, In progress and In review, with the captain on each" />
 
 ## Importing from GitHub
 
@@ -115,7 +116,7 @@ ton issues import-github --project my-app --state open
 ton issues import-github --project my-app --numbers 14,15
 ```
 
-ton618 lists up to 40 issues with the `gh` CLI, skips any already imported (by URL), copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
+ton618 reads up to 40 issues with your own [GitHub account](/docs/integrations/github#connecting-your-account-and-repositories). While you haven't connected one, it uses the `gh` login on your own computer instead. It skips issues that are already imported (by URL), copies title, body and labels, and files closed issues as `done` and open ones as `todo`.
 
 ## CLI
 

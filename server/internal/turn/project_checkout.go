@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -288,21 +289,21 @@ func (c *Coordinator) ensureProjectCheckoutResult(ctx context.Context, execTarge
 	}
 	who := firstNonEmptyStr(tgtCfg.MachineID, tgtCfg.ID)
 	if err != nil {
-		log.Printf("target %s: project %s checkout failed: %v", who, project.Name, err)
+		log.Printf("target %s: project %s checkout failed: %s", who, project.ID, errkind.Of(err))
 		return checkoutResult{retried: res.retried}, err
 	}
 	if device && store != nil && (res.path != opts.recorded || res.legacy) {
 		if perr := store.PutProjectCheckoutPath(context.WithoutCancel(ctx), project.ID, tgtCfg.ID, res.path, res.legacy); perr != nil {
-			log.Printf("target %s: record checkout of %s: %v", who, project.Name, perr)
+			log.Printf("target %s: record checkout of project %s: %s", who, project.ID, errkind.Of(perr))
 		}
 	}
 	switch {
 	case res.legacy:
-		log.Printf("target %s: project %s uses its existing checkout at %s (kept in place)", who, project.Name, res.path)
+		log.Printf("target %s: project %s uses its existing checkout (kept in place)", who, project.ID)
 	case res.cloned:
-		log.Printf("target %s: project %s cloned to %s", who, project.Name, res.path)
+		log.Printf("target %s: project %s cloned", who, project.ID)
 	default:
-		log.Printf("target %s: project %s checked out at %s", who, project.Name, res.path)
+		log.Printf("target %s: project %s checked out", who, project.ID)
 	}
 	return res, nil
 }
@@ -397,7 +398,7 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 		if pr.state == "present" && sameRepoURL(pr.origin, repoURL) {
 			opts.progress.report(protocol.CheckoutPhasePreparing, "Fetching", nil)
 			path := firstNonEmptyStr(pr.path, pr.dest)
-			retried, denied := fetchCheckout(ctx, tgt, path, repoURL, opts)
+			retried, denied := fetchCheckout(ctx, tgt, project.ID, path, repoURL, opts)
 			if denied != nil {
 				return checkoutResult{retried: retried}, denied
 			}
@@ -436,7 +437,7 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 	err = WithGitToken(ctx, repoURL, opts.access, opts.renew, func(a GitAccess) error {
 		again := false
 		var err error
-		path, again, err = cloneCheckout(ctx, tgt, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), dest, strings.TrimSpace(project.DefaultBranch), a.gitCredential(), opts.progress, opts.retry)
+		path, again, err = cloneCheckout(ctx, tgt, project.ID, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), dest, strings.TrimSpace(project.DefaultBranch), a.gitCredential(), opts.progress, opts.retry)
 		retried = retried || again
 		return err
 	})
@@ -557,7 +558,7 @@ func projectCheckoutAltName(project protocol.Project) string {
 // a failure leaves the checkout as is. With retry, a transient network failure is tried once
 // more after checkoutRetryBackoff (TON-212). Reports whether it retried. denied: the Git host
 // refused the person twice, so they may not work in a checkout that somebody else may have made.
-func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path, repoURL string, opts checkoutOptions) (retried bool, denied error) {
+func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, path, repoURL string, opts checkoutOptions) (retried bool, denied error) {
 	access, retry, progress := opts.access, opts.retry, opts.progress
 	for {
 		err := WithGitToken(ctx, repoURL, access, opts.renew, func(a GitAccess) error {
@@ -571,10 +572,10 @@ func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, path, repoUR
 			return retried, refused
 		}
 		if !retry || retried || ctx.Err() != nil || !transientGitError(err) {
-			log.Printf("git fetch in %s failed (using the checkout as is): %v", path, err)
+			log.Printf("project %s: git fetch failed (using the checkout as is): %s", projectID, errkind.Of(err))
 			return retried, nil
 		}
-		log.Printf("git fetch in %s failed, retrying once: %v", path, err)
+		log.Printf("project %s: git fetch failed, retrying once: %s", projectID, errkind.Of(err))
 		progress.report(protocol.CheckoutPhasePreparing, "Fetch failed on a network error; retrying", nil)
 		if !sleepCtx(ctx, checkoutRetryBackoff) {
 			return retried, nil
@@ -609,7 +610,7 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string, acc
 
 // cloneCheckout clones repoURL into dest. With retry, a transient network failure is tried once
 // more after checkoutRetryBackoff (TON-212); retried says it was, on failure too.
-func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, dest, branch string, cred target.GitCredential, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
+func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, repoURL, dest, branch string, cred target.GitCredential, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
 	var last time.Time
 	onProgress := func(p target.CloneProgress) {
 		// git redraws many times a second: forward at most ~4 updates/s, always the 100%.
@@ -622,7 +623,7 @@ func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, repoURL, des
 	clone := func(req target.CloneRequest) (string, error) {
 		path, err := target.CloneRepoWithProgress(ctx, tgt, req, onProgress)
 		if err != nil && retry && !retried && ctx.Err() == nil && transientGitError(err) {
-			log.Printf("git clone of %s failed, retrying once: %v", repoURL, err)
+			log.Printf("project %s: git clone failed, retrying once: %s", projectID, errkind.Of(err))
 			progress.report(protocol.CheckoutPhaseCloning, "Clone failed on a network error; retrying", nil)
 			if sleepCtx(ctx, checkoutRetryBackoff) {
 				retried = true

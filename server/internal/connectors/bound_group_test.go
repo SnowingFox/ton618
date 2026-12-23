@@ -234,7 +234,7 @@ func TestBoundLarkGroupAutoMirrorsRepliesWithoutDoublePosting(t *testing.T) {
 	if h.api.liveReactions() != 1 {
 		t.Fatalf("expected typing reaction, got %d", h.api.liveReactions())
 	}
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-1", ThreadID: wsThread.ID, Source: got1.input.Source, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}, protocol.TurnStatusCompleted, "All payments checks are green.")
 
@@ -245,26 +245,28 @@ func TestBoundLarkGroupAutoMirrorsRepliesWithoutDoublePosting(t *testing.T) {
 		t.Fatalf("typing reaction should be cleared after auto-mirror, got %d", h.api.liveReactions())
 	}
 
-	// Case 2: Captain explicitly calls ReplyWith (e.g. with a file) -> NotifyTurnCompleted does NOT double-post.
+	// Case 2: Captain explicitly calls ReplyWith (e.g. with a file) -> the end of the turn does NOT double-post.
 	stream.push(t, larkEvent("ev-2", "om_2", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 send report"}`, botMentionJSON))
 	got2 := sender.wait(t)
 	convID := got2.input.Source.ConversationID
 	if _, err := h.m.ReplyWith(context.Background(), convID, ReplyInput{
-		Text:  "Attached the CSV.",
-		Files: []ReplyFile{{Name: "report.csv", Data: []byte("a,b\n1,2\n")}},
+		Text:             "Attached the CSV.",
+		Files:            []ReplyFile{{Name: "report.csv", Data: []byte("a,b\n1,2\n")}},
+		TurnID:           "turn-2",
+		ReplyToMessageID: got2.input.Source.ExternalMessageID,
 	}); err != nil {
 		t.Fatalf("explicit ReplyWith: %v", err)
 	}
 	countAfterExplicit := h.api.replyCount()
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-2", ThreadID: wsThread.ID, Source: got2.input.Source, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}, protocol.TurnStatusCompleted, "I sent report.csv to the Lark group.")
 	if h.api.replyCount() != countAfterExplicit {
-		t.Fatalf("NotifyTurnCompleted double-posted after explicit ReplyWith (%d -> %d)", countAfterExplicit, h.api.replyCount())
+		t.Fatalf("the end of the turn double-posted after explicit ReplyWith (%d -> %d)", countAfterExplicit, h.api.replyCount())
 	}
 
 	// Case 3: In-app workstream turn (Source == nil) never posts to Lark.
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-inapp", ThreadID: wsThread.ID, Source: nil,
 	}, protocol.TurnStatusCompleted, "Internal note for app users.")
 	if h.api.replyCount() != countAfterExplicit {
@@ -275,7 +277,7 @@ func TestBoundLarkGroupAutoMirrorsRepliesWithoutDoublePosting(t *testing.T) {
 	stream.push(t, larkEvent("ev-3", "om_3", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 run job"}`, botMentionJSON))
 	got3 := sender.wait(t)
 	beforeFail := h.api.replyCount()
-	h.m.NotifyTurnLaunchFailed(wsThread, protocol.TurnRecord{
+	h.m.turnNotStarted(wsThread, protocol.TurnRecord{
 		ID: "turn-3", ThreadID: wsThread.ID, Source: got3.input.Source,
 	}, "sandbox_start_failed", errors.New("internal sandbox error"))
 	waitFor(t, "workstream launch failure notice", func() bool { return h.api.replyCount() == beforeFail+1 })
@@ -329,7 +331,7 @@ func TestBoundLarkGroupQueuedConcurrentSendersReplyToExactMessages(t *testing.T)
 	}
 
 	// Alice's turn completes first -> must reply to om_alice and leave Bob's typing reaction alive.
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-a", ThreadID: wsThread.ID, Source: gotA.input.Source,
 	}, protocol.TurnStatusCompleted, "Staging is healthy.")
 
@@ -345,7 +347,7 @@ func TestBoundLarkGroupQueuedConcurrentSendersReplyToExactMessages(t *testing.T)
 	}
 
 	// Bob's queued turn completes next -> must reply to om_bob and clear Bob's typing reaction.
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-b", ThreadID: wsThread.ID, Source: gotB.input.Source,
 	}, protocol.TurnStatusCompleted, "Prod is healthy too.")
 
@@ -405,7 +407,7 @@ func TestBoundLarkGroupSteerOwnerReplyRebindAndIssueCommand(t *testing.T) {
 		t.Fatalf("MigrateLegacyConversations detached bound group conversation: %+v", fresh)
 	}
 
-	// Finding #5: FromOwner manual message during a turn must NOT suppress NotifyTurnCompleted.
+	// Finding #5: FromOwner manual message during a turn must NOT suppress the answer at its end.
 	stream.push(t, larkEvent("ev-1", "om_1", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 check balance"}`, botMentionJSON))
 	got1 := sender.wait(t)
 	if _, err := h.m.ReplyWith(context.Background(), got1.input.Source.ConversationID, ReplyInput{
@@ -414,7 +416,7 @@ func TestBoundLarkGroupSteerOwnerReplyRebindAndIssueCommand(t *testing.T) {
 		t.Fatalf("owner reply: %v", err)
 	}
 	beforeMirror := h.api.replyCount()
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-1", ThreadID: wsThread.ID, Source: got1.input.Source,
 	}, protocol.TurnStatusCompleted, "Balance is reconciled.")
 	if h.api.replyCount() != beforeMirror+1 || !strings.Contains(h.api.lastReply(t).content, "Balance is reconciled.") {
@@ -425,7 +427,7 @@ func TestBoundLarkGroupSteerOwnerReplyRebindAndIssueCommand(t *testing.T) {
 	stream.push(t, larkEvent("ev-steer", "om_steer", "oc_bound", "group", "ou_ada", "text", `{"text":"@_user_1 also check Europe"}`, botMentionJSON))
 	gotSteer := sender.wait(t)
 	beforeSteer := h.api.replyCount()
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-web", ThreadID: wsThread.ID, Source: nil,
 	}, protocol.TurnStatusCompleted, "Europe looks clean.", gotSteer.input.Source)
 	if h.api.replyCount() != beforeSteer+1 || h.api.lastReply(t).messageID != "om_steer" {
@@ -448,10 +450,10 @@ func TestBoundLarkGroupSteerOwnerReplyRebindAndIssueCommand(t *testing.T) {
 	h.store.mu.Unlock()
 
 	beforeRebind := h.api.replyCount()
-	h.m.NotifyTurnCompleted(wsThread, protocol.TurnRecord{
+	h.m.turnEnded(wsThread, protocol.TurnRecord{
 		ID: "turn-old", ThreadID: wsThread.ID, Source: gotOld.input.Source,
 	}, protocol.TurnStatusCompleted, "Secret output for old group")
-	h.m.NotifyTurnLaunchFailed(wsThread, protocol.TurnRecord{
+	h.m.turnNotStarted(wsThread, protocol.TurnRecord{
 		ID: "turn-old", ThreadID: wsThread.ID, Source: gotOld.input.Source,
 	}, "err", errors.New("boom"))
 	if h.api.replyCount() != beforeRebind {

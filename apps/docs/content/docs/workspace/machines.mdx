@@ -10,9 +10,7 @@ Every thread runs on an **execution target**. Choose a [device](/docs/workspace/
 Cloud work now runs in **Cloud sandboxes**. Pick **Cloud** in the composer, or **Continue in cloud** on a thread. Each thread gets a disposable sandbox on an E2B-compatible endpoint, set up from your repository, and its work is pushed to the thread's branch. See [`ton cloud`](/docs/cli/cloud). The legacy managed-machine API remains operator-only (`TON618_MACHINES_ENABLED`, off by default).
 </Callout>
 
-<Screenshot src="machines.webp" alt="The Devices page: Your devices, with this computer (demo-mac) and an SSH host (build-box), and Add a device" />
-<Screenshot src="devices-fl20-light.webp" alt="The Devices page with a cloud target and its hostname and platform details" caption="Devices and Cloud targets share one target picker." />
-<Screenshot src="devices-fl20-dark.webp" alt="The Devices page in dark mode with a cloud target and its hostname and platform details" caption="The target list in dark mode." />
+<Screenshot src="machines.webp" alt="The Devices page with this computer, a shared SSH host and the Cloud row" />
 
 | Section | What it is | Lifecycle |
 | --- | --- | --- |
@@ -62,8 +60,6 @@ ton preview expose --file ./report.html --title "CI report" --visibility private
 
 A live preview needs the sandbox running. Only its owner can wake it from the preview. A static snapshot stays available while the sandbox sleeps. Visibility defaults to `link`, so anyone with the link can open it. Choose `workspace` or `private` to restrict access. Use [`ton preview ls`](/docs/cli/preview) to find a preview and `ton preview rm <id>` to revoke it.
 
-{/* Add the preview card and open preview tab here. */}
-
 ## Cloud machines
 
 The following machine controls apply to legacy installations with managed machines enabled. For new Cloud threads, use [Cloud sandboxes](/docs/cli/cloud).
@@ -107,8 +103,6 @@ A machine uses machine minutes at its size's rate while it is awake; asleep cost
 ### Sleep, wake and keep awake
 
 Machines manage themselves:
-
-<Screenshot src="machine-detail.webp" alt="A cloud machine's detail sheet: overview, resources, threads, checkpoints and the status timeline" />
 
 | Status | Meaning |
 | --- | --- |

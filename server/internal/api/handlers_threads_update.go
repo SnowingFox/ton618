@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -431,7 +432,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// Keep side threads following the parent's runtime/target cleanly (TON-217).
 		if strings.TrimSpace(updated.ParentThreadID) == "" {
 			if sides, err := s.db.SyncSideThreadRuntime(r.Context(), updated, nextMachineID); err != nil {
-				log.Printf("thread %s: sync side thread runtime: %v", updated.ID, err)
+				log.Printf("thread %s: sync side thread runtime: %s", updated.ID, errkind.Of(err))
 			} else if s.realtimeHub != nil {
 				for i := range sides {
 					cp := sides[i]

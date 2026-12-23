@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -15,7 +16,7 @@ func (s *Server) followSharingChange(ctx context.Context, before, after protocol
 	go s.recheckCloudWSThread(after.ID)
 	sides, err := s.db.SyncSideThreadSharing(ctx, after)
 	if err != nil {
-		log.Printf("thread %s: sync side thread sharing: %v", after.ID, err)
+		log.Printf("thread %s: sync side thread sharing: %s", after.ID, errkind.Of(err))
 	}
 	for _, id := range sides {
 		s.notifyLostThreadAccess(before, after, id)

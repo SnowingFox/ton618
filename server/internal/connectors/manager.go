@@ -33,6 +33,7 @@ type Store interface {
 	MarkConnectorMessage(ctx context.Context, connectorID, externalID string) (bool, error)
 	UnmarkConnectorMessage(ctx context.Context, connectorID, externalID string) error
 	PruneConnectorMessages(ctx context.Context, maxAge time.Duration) error
+	ChatAnswerStore
 	// ClearConversationTyping forgets the typing reaction of a conversation only while it is still
 	// the given one (a targeted update, so a newer message's meta is never overwritten).
 	ClearConversationTyping(ctx context.Context, conversationID, typingMessageID, typingReactionID string) error
@@ -171,11 +172,8 @@ type Manager struct {
 	// profiles caches chat display names and avatars (people and chats) for conversation titles.
 	profiles larkProfileCache
 	// scopes remembers connectors whose app lacks the scopes for names (TON-90).
-	scopes scopeFlags
-	// repliedMsg remembers (conversationID|messageID) pairs that ReplyWith already answered, so
-	// NotifyTurnCompleted never double-posts when the agent already called ReplyWith, even when
-	// multiple queued messages exist in the same workstream group.
-	repliedMsg map[string]struct{}
+	scopes  scopeFlags
+	answers answerSending
 	// typingByMsg tracks live typing handles keyed by (conversationID|messageID) so concurrent
 	// queued workstream messages each clear their own message's typing reaction on reply.
 	typingByMsg map[string]ChatTypingHandle
@@ -235,7 +233,7 @@ func NewManager(deps Deps) *Manager {
 		workspaces:  make(map[string]string),
 		providers:   make(map[protocol.ConnectorKind]ChatProvider),
 		larkAPIs:    make(map[string]cachedLarkAPI),
-		repliedMsg:  make(map[string]struct{}),
+		answers:     answerSending{wake: make(chan struct{}, 1)},
 		typingByMsg: make(map[string]ChatTypingHandle),
 	}
 	m.providers[protocol.ConnectorKindLark] = &larkProvider{m: m}
@@ -280,6 +278,7 @@ func (m *Manager) cleanName(kind protocol.ConnectorKind, name string) string {
 func (m *Manager) Start(ctx context.Context) {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
+	m.startAnswers()
 	var list []protocol.Connector
 	var err error
 	if all, ok := m.deps.Store.(AllConnectorsLister); ok {
@@ -368,6 +367,7 @@ func (m *Manager) Close(ctx context.Context) {
 	}
 	m.mu.Unlock()
 	m.cancel()
+	m.waitForAnswers(ctx)
 	for _, h := range handles {
 		select {
 		case <-h.done:
@@ -807,73 +807,6 @@ func (m *Manager) Test(ctx context.Context, id string) (protocol.ConnectorTestRe
 	default:
 		return protocol.ConnectorTestResult{Message: fmt.Sprintf("unknown connector kind %q", c.Kind)}, nil
 	}
-}
-
-// Reply sends text to an external conversation through its connector.
-func (m *Manager) Reply(ctx context.Context, conversationID, text string) (protocol.ConnectorReplyResult, error) {
-	return m.ReplyWith(ctx, conversationID, ReplyInput{Text: text})
-}
-
-// ReplyWith sends text and files (images and files; supported by chat providers) to an external conversation.
-func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in ReplyInput) (protocol.ConnectorReplyResult, error) {
-	text := strings.TrimSpace(in.Text)
-	in.Text = text
-	if text == "" && len(in.Files) == 0 {
-		return protocol.ConnectorReplyResult{}, errors.New("reply text is required")
-	}
-	conv, err := m.deps.Store.GetExternalConversation(ctx, conversationID)
-	if err != nil {
-		return protocol.ConnectorReplyResult{}, err
-	}
-	c, err := m.deps.Store.GetConnector(ctx, conv.ConnectorID)
-	if err != nil {
-		return protocol.ConnectorReplyResult{}, err
-	}
-	if !c.Enabled {
-		return protocol.ConnectorReplyResult{}, ErrConnectorDisabled
-	}
-	var res protocol.ConnectorReplyResult
-	if p, ok := m.provider(c.Kind); ok {
-		res, err = m.replyChat(ctx, p, c, conv, in)
-	} else if c.Kind == protocol.ConnectorKindGitHub {
-		if len(in.Files) > 0 {
-			return protocol.ConnectorReplyResult{}, errors.New("GitHub replies can't carry files; link to them in the text")
-		}
-		res, err = m.replyGitHub(ctx, c, conv, text)
-	} else {
-		err = fmt.Errorf("unknown connector kind %q", c.Kind)
-	}
-	if err != nil {
-		return protocol.ConnectorReplyResult{}, err
-	}
-	if !in.FromOwner {
-		m.markConversationReplied(conv.ID, firstNonEmpty(in.ReplyToMessageID, conv.Meta.ReplyToMessageID))
-	}
-	res.OK = true
-	res.ConversationID = conv.ID
-	logged := text
-	if logged == "" && len(in.Files) > 0 {
-		names := make([]string, 0, len(in.Files))
-		for _, f := range in.Files {
-			names = append(names, firstNonEmpty(f.Name, "file"))
-		}
-		logged = "[sent " + strings.Join(names, ", ") + "]"
-	}
-	kind := "bot"
-	if in.FromOwner {
-		kind = "owner"
-	}
-	m.logMessage(ctx, protocol.ConversationMessage{
-		ConversationID: conv.ID,
-		Direction:      "out",
-		SenderKind:     kind,
-		SenderID:       in.SenderID,
-		SenderName:     in.SenderName,
-		Text:           logged,
-		ExternalID:     res.ExternalMessageID,
-	})
-	m.broadcast(c.ID, "")
-	return res, nil
 }
 
 // NewLarkAPI builds a Lark API client for cfg with the manager's factory (the SDK, or a test fake).

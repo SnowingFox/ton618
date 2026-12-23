@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"log"
 	"time"
 )
@@ -45,7 +46,7 @@ func (s *Server) runWorkstreamIssueBackfill(ctx context.Context) {
 		ids, err := s.db.MissingWorkstreamTrackers(pageCtx, after)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			log.Printf("list untracked workstreams: %v", err)
+			log.Printf("list untracked workstreams: %s", errkind.Of(err))
 		}
 		delay := time.Minute * 5
 		if len(ids) > 0 {
@@ -57,7 +58,7 @@ func (s *Server) runWorkstreamIssueBackfill(ctx context.Context) {
 				writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 				issue, err := s.db.BackfillWorkstreamIssue(writeCtx, id)
 				if err != nil {
-					log.Printf("backfill workstream %s: %v", id, err)
+					log.Printf("backfill workstream %s: %s", id, errkind.Of(err))
 				} else if issue != nil {
 					s.broadcastIssueEventContext(writeCtx, "issue.created", issue.ID, issue)
 					s.markWorkstreamDirty(id) // TON-342: a quiet legacy room gets its status now
