@@ -2,6 +2,7 @@ import * as React from "react";
 import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
   useBillingAccount,
+  useCloudConfig,
   useUsageSummary,
   type CloudPeriodUsage,
   type UsageAllowanceCard,
@@ -22,7 +23,8 @@ import {
   cn,
 } from "@ton618/ui";
 import { ChartLegend, StackedColumns } from "../../admin/charts";
-import { CloudPeriodLines, freeHours, monthDay } from "./cloud-period-lines";
+import { CloudPeriodLines, monthDay } from "./cloud-period-lines";
+import { freeCloudTime } from "./free-cloud-time";
 import { AppLink } from "../../navigation";
 import { formatTokenCount } from "./usage-model";
 import {
@@ -188,6 +190,10 @@ function AllowanceCardView({
   const time = card?.key === "machine_minutes";
   // Without a plan the free hours are what there is.
   const free = time && !card.total ? cloud?.free : undefined;
+  const config = useCloudConfig({ enabled: Boolean(cloud) });
+  const hours = free && freeCloudTime(free, config.data);
+  // The size decides the number: no minutes first that then turn into hours.
+  loading ||= config.isLoading;
   const hasAllowance = Boolean(free) || (card?.total ?? 0) > 0;
   const left = free ? Math.max(0, 1 - free.usedMinutes / free.allowedMinutes) : (card?.fractionLeft ?? 0);
   const runsOutFirst = showRunsOutFirst && Boolean(card?.runsOutFirst);
@@ -214,11 +220,11 @@ function AllowanceCardView({
         ) : (
           <>
             <span className="text-[24px] leading-8 font-semibold tracking-[-0.02em] text-foreground">
-              {free ? `${freeHours(free.allowedMinutes - free.usedMinutes)} hours` : `${formatAllowance(card.remaining, card.unit)}${time ? " minutes" : ""}`} left
+              {hours ? `${hours.left} ${hours.unit}` : `${formatAllowance(card.remaining, card.unit)}${time ? " minutes" : ""}`} left
             </span>
             {hasAllowance && (
               <span className="truncate text-caption text-muted-foreground-2">
-                of {free ? freeHours(free.allowedMinutes) : formatAllowance(card.total, card.unit)}
+                of {hours ? [hours.total, hours.size].filter(Boolean).join(" · ") : formatAllowance(card.total, card.unit)}
               </span>
             )}
           </>

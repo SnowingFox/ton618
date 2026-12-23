@@ -1,11 +1,11 @@
 import * as React from "react";
 import { PanelRight } from "lucide-react";
-import type { CloudSandboxUsage, UsageSummary } from "@ton618/core";
+import { useCloudConfig, type CloudConfig, type CloudSandboxUsage, type UsageSummary } from "@ton618/core";
 import { Pressable, buildSeriesPoints } from "@ton618/ui";
 import { formatCloudCost, gbText } from "../../cloud/cloud-model";
 import { ThreadGlyph } from "../../entities/thread-glyph";
 import { AppLink } from "../../navigation";
-import { COUNTING, freeHours } from "./cloud-period-lines";
+import { countingHint, freeCloudTime, freeHoursHint } from "./free-cloud-time";
 import { formatDay, formatRunningTime } from "./usage-model";
 import { DailyCard, MixCard, ShareCard, StatTiles, UsageCard } from "./usage-parts";
 import { formatAllowance } from "./usage-summary-model";
@@ -23,6 +23,7 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
   onOpenSandbox: (id: string) => void;
 }): React.JSX.Element {
   const loading = !usage;
+  const config = useCloudConfig().data;
   if (usage && usage.seconds === 0 && usage.started === 0) {
     return (
       <UsageCard title="Running time">
@@ -34,10 +35,10 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
     <>
       <StatTiles
         stats={[
-          { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: COUNTING, loading },
+          { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: countingHint(config), loading },
           { label: "Sandboxes started", value: String(usage?.started ?? 0), sub: "new or woken up", loading },
           { label: "Peak memory", value: GB(usage?.peakMemoryMb ?? 0), sub: "at once", loading },
-          { ...leftThisPeriod(period), loading: !period },
+          { ...leftThisPeriod(period, config), loading: !period },
           { label: "Est. cost", value: formatCloudCost(usage?.micros ?? 0), sub: "at the provider's prices", loading },
         ]}
       />
@@ -54,14 +55,17 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
   );
 }
 
-function leftThisPeriod(period: UsageSummary | undefined): { label: string; value: string; sub?: string } {
+function leftThisPeriod(period: UsageSummary | undefined, config: CloudConfig | undefined): { label: string; value: string; sub?: string; hint?: string } {
   const label = "Left this period";
   const plan = period?.allowances.find((a) => a.key === "machine_minutes");
   if (plan && plan.remaining > 0) {
     return { label, value: formatAllowance(plan.remaining, "minutes"), sub: `of ${formatAllowance(plan.total, "minutes")} minutes` };
   }
   const free = period?.cloudPeriod?.free;
-  if (free) return { label, value: `${freeHours(free.allowedMinutes - free.usedMinutes)}h`, sub: `of ${freeHours(free.allowedMinutes)} free hours` };
+  if (free) {
+    const time = freeCloudTime(free, config);
+    return { label, value: time.unit === "hours" ? `${time.left}h` : time.left, sub: [`of ${time.total} free ${time.unit}`, time.sizeLabel].filter(Boolean).join(", "), hint: freeHoursHint(config) };
+  }
   return { label, value: "0", sub: plan?.total ? `of ${formatAllowance(plan.total, "minutes")} minutes` : "no Cloud time in your plan" };
 }
 

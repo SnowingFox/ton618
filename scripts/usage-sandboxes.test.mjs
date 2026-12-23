@@ -97,6 +97,32 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     }
   }, 30_000);
 
+  test("free hours are those of the default size, the same in the tile, on the card and in the texts", async () => {
+    const free = { usedMinutes: 8, allowedMinutes: 1200, startsAgainAt: "2027-01-01T00:00:00Z" };
+    const cloudPeriod = { from: at(2880), to: at(0), seconds: 240, unitSeconds: 480, freeUnitSeconds: 480, planUnitSeconds: 0, paidUnitSeconds: 0, threads: [], free };
+    const minutes = (total) => ({ key: "machine_minutes", unit: "minutes", label: "Machine minutes", remaining: 0, total, fractionLeft: 0, resetsAt: at(-2880), runsOutFirst: false });
+    for (const [width, total] of [[1440, 0], [390, 0], [1440, 600]]) {
+      const t = await open("/settings/usage", { width, answers: { "/api/usage/summary": { ...SUMMARY, allowances: [minutes(total)], cloudPeriod } } });
+      const tile = t.section.getByText("of 10 free hours, small", { exact: true });
+      await tile.waitFor();
+      expect(await tile.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // nothing cut off
+      await t.section.getByText("9.9h", { exact: true }).waitFor();
+      if (width === 1440) {
+        await tile.hover();
+        await t.page.getByText("The hours a small sandbox can run. 1 minute = 1 vCPU for a minute. A small sandbox uses 2.").first().waitFor();
+      }
+      const card = t.page.locator('[data-slot="cloud-period"]');
+      if (total) await card.getByText("Free Cloud time: 9.9 of 10 hours left (small sandbox), starts again Jan 1").waitFor();
+      else {
+        await t.page.getByText("9.9 hours left", { exact: true }).waitFor();
+        await t.page.getByText("of 10 · small sandbox", { exact: true }).waitFor();
+      }
+      await card.getByText("1 minute = 1 vCPU for a minute. A small sandbox uses 2.").waitFor();
+      expect(await t.page.getByText(/\b(19\.9|20)\b.*hours/).count()).toBe(0);
+      await t.close();
+    }
+  }, 30_000);
+
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
     const t = await open("/settings/usage#sandboxes");
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
