@@ -18,13 +18,13 @@ export function NewProjectScope({
   return (
     <ScopeChoice slot="new-project-scope" value={value} onChange={onChange} off={off} frozen={frozen}>
       {value === "personal" ? (
-        // One line: the second sentence wraps out of it where there is no room.
-        <span className="flex h-4 min-w-0 flex-wrap gap-x-1 overflow-hidden text-muted-foreground-3 max-sm:hidden">
-          <span className="truncate">Only you can open it.</span>
+        // One line. Where both don't fit, the first wraps out of sight: what admins see is always said.
+        <span className="flex h-4 min-w-min flex-wrap content-end gap-x-1 overflow-hidden text-muted-foreground-3">
+          <span className="whitespace-nowrap">Only you can open it.</span>
           <span className="whitespace-nowrap">Admins see its name</span>
         </span>
       ) : (
-        <span className="truncate text-muted-foreground-3 max-sm:hidden">Everyone in the workspace</span>
+        <span className="truncate text-muted-foreground-3">Everyone in the workspace</span>
       )}
     </ScopeChoice>
   );
