@@ -61,6 +61,41 @@ func TestCompletePush(t *testing.T) {
 				r.t.Fatal(err)
 			}
 		}, false, nil, true},
+		// What only this checkout hides from git, or what git couldn't read (TON-419). git status says nothing about these.
+		"a changed file marked skip-worktree": {func(r *pushRig, _ string) {
+			r.git(r.work, "update-index", "--skip-worktree", "app.txt")
+			r.write("app.txt", "local\n")
+		}, false, []string{"app.txt"}, false},
+		"a changed file marked assume-unchanged": {func(r *pushRig, _ string) {
+			r.git(r.work, "update-index", "--assume-unchanged", "app.txt")
+			r.write("app.txt", "local\n")
+		}, false, []string{"app.txt"}, false},
+		"a new file in .git/info/exclude": {func(r *pushRig, _ string) {
+			r.write(".git/info/exclude", "notes*.md\nnode_modules/\n")
+			r.write("notes für später.md", "x")
+			r.write("node_modules/dep/index.js", "x")
+		}, false, []string{"notes für später.md"}, false},
+		"a new file in a personal ignore file": {func(r *pushRig, _ string) {
+			r.write(".git/mine", "notes.md\n")
+			r.git(r.work, "config", "core.excludesFile", filepath.Join(r.work, ".git", "mine"))
+			r.write("notes.md", "x")
+		}, false, []string{"notes.md"}, false},
+		"a repository in a tracked folder": {func(r *pushRig, _ string) {
+			r.write("sub/a.txt", "v2\n")
+			r.save()
+			r.git(filepath.Join(r.work, "sub"), "init", "-q")
+		}, false, nil, false},
+		"a repository in an ignored folder": {func(r *pushRig, _ string) {
+			r.write("build/tool/a.txt", "x")
+			r.git(filepath.Join(r.work, "build", "tool"), "init", "-q")
+		}, false, nil, false},
+		"a repository in an installed package": {func(r *pushRig, _ string) {
+			r.write("node_modules/dep/a.txt", "x")
+			r.git(filepath.Join(r.work, "node_modules", "dep"), "init", "-q")
+		}, true, nil, false},
+		"a folder that git can't read":          {func(r *pushRig, _ string) { r.write("generated/report.csv", "x"); r.lock("generated") }, false, nil, false},
+		"a folder outside that nobody can read": {func(r *pushRig, _ string) { r.write("../other/deep/a.txt", "x"); r.lock("../other/deep") }, false, nil, false},
+		"an ignored folder that git can't read": {func(r *pushRig, _ string) { r.write("build/out.txt", "x"); r.lock("build") }, false, nil, false},
 		"a file outside the repository": {func(_ *pushRig, root string) {
 			_ = os.WriteFile(filepath.Join(root, "notes.md"), []byte("x"), 0o600)
 		}, false, nil, false},
@@ -69,6 +104,7 @@ func TestCompletePush(t *testing.T) {
 		}, false, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			r := newPushRig(t)
 			root := filepath.Join(t.TempDir(), "workspace")
 			if err := os.MkdirAll(root, 0o755); err != nil {
@@ -78,7 +114,7 @@ func TestCompletePush(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.work = filepath.Join(root, "work")
-			r.write(".gitignore", "node_modules/\n.env\n")
+			r.write(".gitignore", "node_modules/\nbuild/\n.env\n")
 			r.write("app.txt", "v2\n")
 			if res := r.save(); res.Commit == "" {
 				t.Fatal("nothing was pushed")
@@ -125,12 +161,26 @@ func TestCompletePushLooksIntoIgnoredFolders(t *testing.T) {
 
 // A check that ends well and says nothing, or only half of its answer, is no proof (TH-2784).
 func TestCompletePushNeedsAFullAnswer(t *testing.T) {
-	for _, out := range []string{"", "\n", "complete\n", "complete\n\n", "complete\nH4sIAAAA"} {
+	const empty = "H4sIAAAAAAAAAwMAAAAAAAAAAAA=\n"
+	for _, out := range []string{"", "\n", "complete\n", "complete\n\n", "complete\nH4sIAAAA", "complete\n" + empty + empty} {
 		push := cloudsync.BranchPush{Branch: "ton/fix", Default: "main", Run: func(context.Context, string, []byte) (cloudsync.ShellOutput, error) {
 			return cloudsync.ShellOutput{Stdout: out}, nil
 		}}
 		if left, doubt, err := push.Complete(context.Background(), "/workspace"); err == nil {
 			t.Errorf("the answer %q: left %q, doubt %q, no error", out, left, doubt)
 		}
+	}
+}
+
+// lock makes a folder that nobody but root can read, until the test ends.
+func (r *pushRig) lock(name string) {
+	r.t.Helper()
+	dir := filepath.Join(r.work, name)
+	if err := os.Chmod(dir, 0); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := os.ReadDir(dir); err == nil {
+		r.t.Skip("this user can read every folder")
 	}
 }

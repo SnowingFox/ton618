@@ -15,24 +15,29 @@ const (
 	CloudSaveNoResult CloudSaveOutcome = ""         // it failed, could not run, or nobody knows: it may be tried again
 	CloudSaveSaved    CloudSaveOutcome = "saved"    // there is a proof that everything is saved
 	CloudSaveUnproven CloudSaveOutcome = "unproven" // it worked, but nothing proves that this is everything
-	CloudSaveRefused  CloudSaveOutcome = "refused"  // something is not saved, because of the work itself
+	CloudSaveRefused  CloudSaveOutcome = "refused"  // something is not saved, and no other try changes that by itself
 	CloudSavePushed   CloudSaveOutcome = "pushed"   // only commits were pushed, at the end of a turn: no save of the work
 )
 
-// CloudSaveTries is how many regular saves the work of one use gets. One last save before the end comes on top.
+// CloudSaveTries is how many regular saves the work of one use gets. save_tries counts on above it with the last saves
+// before the end.
 const CloudSaveTries = 3
 
+// CloudSaveTime is how long a save keeps others out. The wait before the next last save is always longer, and only
+// another last save has to respect it.
+const CloudSaveTime = 3 * time.Minute
+
 // BeginCloudSave reserves a save of the work of use, for the time it takes. Only one runs at a time, for all
-// servers. last: the save before the end, which may begin until it has a result. ok is false when there is
-// none left, when another one runs, or when the sandbox changed since version (< 0 = any) or was used.
+// servers. last: the save before the end, which may begin until it has a result, and again when that was an old refusal.
+// ok is false when there is none left, when another one runs, or when the sandbox changed since version (< 0 = any) or was used.
 func (d *DB) BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (r CloudSandboxRow, ok bool, err error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET
-			save_tries = CASE WHEN save_use = use_count THEN save_tries ELSE 0 END + CASE WHEN $3::boolean THEN 0 ELSE 1 END,
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET
+			save_tries = GREATEST(CASE WHEN save_use = use_count THEN save_tries ELSE 0 END, CASE WHEN $3::boolean THEN $5 ELSE 0 END) + 1,
 			save_outcome = '', save_use = use_count, save_until = clock_timestamp() + make_interval(secs => $4::float8),
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND use_count = $2 AND state = 'running' AND ($6::bigint < 0 OR state_version = $6) AND (save_use <> use_count OR (
-			NOT COALESCE(save_until > clock_timestamp(), FALSE)
-			AND CASE WHEN $3::boolean THEN save_outcome = '' ELSE save_outcome <> 'refused' AND save_tries < $5 END))`,
+			NOT COALESCE(save_until > clock_timestamp() AND ($3::boolean OR save_until <= clock_timestamp() + make_interval(secs => $4::float8)), FALSE)
+			AND CASE WHEN $3::boolean THEN save_outcome = '' OR `+cloudRefusalOld+` ELSE save_outcome <> 'refused' AND (save_tries < $5 OR save_failed_at IS NULL) END))`,
 		id, use, last, takes.Seconds(), CloudSaveTries, version)
 	if err != nil {
 		return r, false, fmt.Errorf("begin cloud save: %w", err)
@@ -84,16 +89,28 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 }
 
 // DelayCloudSave postpones the last save, which could not even begin. That is no failed save: the date stays, and
-// without a result nothing ends at it.
-func (d *DB) DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET save_tries = CASE WHEN save_use = use_count THEN save_tries ELSE 0 END,
-			save_outcome = CASE WHEN save_use = use_count THEN save_outcome ELSE '' END, save_use = use_count,
+// without a result nothing ends at it. woke: the sandbox was woken for it, so it counts as one.
+func (d *DB) DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration, woke bool) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET
+			save_tries = CASE WHEN $4::boolean THEN GREATEST(CASE WHEN save_use = use_count THEN save_tries ELSE 0 END, $5) + 1
+				WHEN save_use = use_count THEN save_tries ELSE 0 END,
+			save_outcome = '', save_use = use_count,
 			save_until = clock_timestamp() + make_interval(secs => $3::float8), state_version = state_version + 1, updated_at = NOW()
-		WHERE id = $1 AND use_count = $2 AND state NOT IN ('killed', 'failed')`, id, use, wait.Seconds())
+		WHERE id = $1 AND use_count = $2 AND state NOT IN ('killing', 'killed', 'failed')`, id, use, wait.Seconds(), woke, CloudSaveTries)
 	if err != nil {
 		return fmt.Errorf("delay cloud save: %w", err)
 	}
 	return nil
+}
+
+// CloudFailedSaveDays is on how many different days a save of the last use's work failed for exactly this reason.
+func (d *DB) CloudFailedSaveDays(ctx context.Context, id, why string) (days int, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT COUNT(DISTINCT (e.at AT TIME ZONE 'UTC')::date) FROM cloud_sandbox_events e JOIN cloud_sandboxes s ON s.id = e.sandbox_id
+		WHERE e.sandbox_id = $1 AND e.type = $2 AND e.at >= s.last_used_at AND e.data->>'error' = $3`, id, protocol.CloudEventWIPFailed, why).Scan(&days)
+	if err != nil {
+		return 0, fmt.Errorf("count the days of a failed cloud save: %w", err)
+	}
+	return days, nil
 }
 
 // CloudWarnTime is how long before its date a person is warned about files that a save left out, and how long after a

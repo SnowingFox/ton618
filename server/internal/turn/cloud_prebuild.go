@@ -52,7 +52,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 	if errors.Is(err, cloudsync.ErrWrongBranch) {
 		err = fmt.Errorf("the checkout is not on %s", branch)
 	}
-	err = pushRefusal(res, err)
+	err = fullDisk(c.pushProblem(ctx, thread, res, err))
 	if svc, _ := c.cloudService(); svc != nil {
 		// Only a proof settles an earlier failure, so look only when there is one.
 		complete := false
@@ -110,7 +110,8 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
 	// What it didn't copy counts like any other work that is only here (TON-362).
 	copied := c.saveCloudDriveBeforeKill(ctx, tgt, thread)
-	return copied.also(w.saveCheckout(ctx, st, thread, tgt))
+	saved, err := w.saveCheckout(ctx, st, thread, tgt)
+	return copied.also(saved, fullDisk(err))
 }
 
 // saveCheckout is SaveWork for everything but the files for Drive.
@@ -129,13 +130,16 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 		}
 	}
 	branch := strings.TrimSpace(thread.Branch)
-	def := "main"
+	def, noRepository := "main", thread.ProjectID == "" && branch == ""
 	if thread.ProjectID != "" {
 		p, err := c.store.GetProject(ctx, thread.ProjectID)
 		if err != nil && !errors.Is(err, db.ErrNotFound) { // a guess could push to the default branch
 			return sandbox.SavedWork{Branch: branch}, fmt.Errorf("can't look up the project's default branch: %w", err)
 		}
-		def = firstNonEmptyStr(p.DefaultBranch, def)
+		def, noRepository = firstNonEmptyStr(p.DefaultBranch, def), err == nil && strings.TrimSpace(p.RepoURL) == ""
+	}
+	if noRepository {
+		return sandbox.SavedWork{}, errNoRepository
 	}
 	if branch == "" || branch == def {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
@@ -152,7 +156,7 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 		err = sandbox.ErrProtectedBranch
 	}
 	saved := sandbox.SavedWork{Branch: branch, Commit: res.Commit, NotSaved: append(res.LeftOut, res.Refused...)}
-	if err = pushRefusal(res, err); err != nil {
+	if err = c.pushProblem(ctx, thread, res, err); err != nil {
 		return saved, err
 	}
 	left, doubt, err := pushProof(ctx, tgt, cwd, thread, branch, def)
