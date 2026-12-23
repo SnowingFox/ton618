@@ -37,6 +37,9 @@ type codexAppServerTurn struct {
 	mainUsage  codexMeter
 	subUsage   map[string]*codexMeter // sub-agents, by their Codex thread
 
+	// subagents by their Codex thread. Only the connection's reader uses it.
+	subagents map[string]*codexSubagent
+
 	mu               sync.Mutex
 	finalText        strings.Builder
 	activeThinkingID string
