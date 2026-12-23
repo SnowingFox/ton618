@@ -125,24 +125,90 @@ func TestCodexRewindAndSideQuestionOfALongSession(t *testing.T) {
 	}
 }
 
-// A turn in the fallback takes no messages, so the log has to say that and why.
-func TestCodexFallbackIsLogged(t *testing.T) {
+// logOf returns what the server log says while run works.
+func logOf(run func()) string {
 	var logged bytes.Buffer
 	before := log.Writer()
 	log.SetOutput(&logged)
 	defer log.SetOutput(before)
-	codex := &longCodex{ignoresExclude: true}
-	req := harness.TurnRequest{ThreadID: "thread-1", TurnID: "turn-1", Prompt: "go on", ProviderSessionID: "s"}
-	active, err := harness.NewCodexRunner(nil).StartTurn(context.Background(), &mockExecTarget{handler: codex.serve}, req, harness.Callbacks{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out, _ := active.Wait(); out.FinalText != "from exec" {
-		t.Errorf("outcome %+v, want the fallback's reply", out)
-	}
-	for _, want := range []string{"thread-1", "turn-1", "codex exec", "thread/resume", "16 MB"} {
-		if !strings.Contains(logged.String(), want) {
-			t.Errorf("the log does not name %q: %s", want, logged.String())
+	run()
+	return logged.String()
+}
+
+func wantLogged(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range append(want, "thread-1", "turn-1") {
+		if !strings.Contains(got, w) {
+			t.Errorf("the log does not name %q: %s", w, got)
 		}
 	}
+	if strings.Contains(got, "PRIVATE") {
+		t.Errorf("the agent's own text went to the server log: %s", got)
+	}
+}
+
+// A turn in the fallback takes no messages, so the log has to say that and why.
+func TestCodexFallbackIsLogged(t *testing.T) {
+	codex := &longCodex{ignoresExclude: true}
+	req := harness.TurnRequest{ThreadID: "thread-1", TurnID: "turn-1", Prompt: "go on", ProviderSessionID: "s"}
+	got := logOf(func() {
+		active, err := harness.NewCodexRunner(nil).StartTurn(context.Background(), &mockExecTarget{handler: codex.serve}, req, harness.Callbacks{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, _ := active.Wait(); out.FinalText != "from exec" {
+			t.Errorf("outcome %+v, want the fallback's reply", out)
+		}
+	})
+	wantLogged(t, got, "codex exec", "thread/resume: a line longer than 16 MB")
+}
+
+// What an agent says can repeat a person's words. The log names the step and the kind of reason only.
+func TestFallbackLogHoldsNoAgentText(t *testing.T) {
+	// agent answers failing with an error that repeats the input, or dies after writing it to stderr.
+	agent := func(failing string, dies bool) *mockExecTarget {
+		return &mockExecTarget{handler: func(_ context.Context, req target.ExecRequest, stdin io.Reader, stdout, stderr io.Writer) error {
+			if req.Args[0] == "exec" || req.Args[0] == "run" {
+				writeJSON(stdout, map[string]any{"type": "item.completed", "item": map[string]any{"id": "item_0", "type": "agent_message", "text": "done"}})
+				return nil
+			}
+			sc := bufio.NewScanner(stdin)
+			for sc.Scan() {
+				var m struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 {
+					continue
+				}
+				out := map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "s"}, "sessionId": "s"}}
+				if m.Method == failing && dies {
+					_, _ = io.WriteString(stderr, "PRIVATE words of a person")
+					return nil
+				}
+				if m.Method == failing {
+					out = map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "bad input: PRIVATE words", "data": "PRIVATE"}}
+				}
+				writeJSON(stdout, out)
+			}
+			return nil
+		}}
+	}
+	req := harness.TurnRequest{ThreadID: "thread-1", TurnID: "turn-1", Prompt: "PRIVATE words", ProviderSessionID: "s"}
+	start := func(r harness.Runner, tgt *mockExecTarget) func() {
+		return func() {
+			if active, err := r.StartTurn(context.Background(), tgt, req, harness.Callbacks{}); err == nil {
+				_, _ = active.Wait()
+			}
+		}
+	}
+	codex, openCode := harness.NewCodexRunner(nil), harness.NewOpenCodeRunner(nil)
+	wantLogged(t, logOf(start(codex, agent("turn/start", false))), "codex exec: turn/start: refused, code -32602")
+	wantLogged(t, logOf(start(codex, agent("thread/resume", true))), "codex exec: thread/resume: closed")
+	wantLogged(t, logOf(start(openCode, agent("initialize", true))), "opencode run: initialize: closed")
+	wantLogged(t, logOf(func() {
+		_, _ = harness.AskCodexSideQuestion(context.Background(), agent("thread/fork", false), req, "PRIVATE question")
+	}), "side question", "thread/fork: refused, code -32602")
+	req.ProviderSessionID = "" // a new session
+	wantLogged(t, logOf(start(openCode, agent("session/new", false))), "opencode run: session/new: refused, code -32602")
 }

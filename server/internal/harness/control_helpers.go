@@ -124,6 +124,9 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 		if ans, err := askCodexAppServerSideQuestion(ctx, execTarget, req, sid, prompt, imgPaths); err == nil && strings.TrimSpace(ans) != "" {
 			return strings.TrimSpace(ans), nil
 		} else if ctx.Err() == nil {
+			if err == nil {
+				err = &agentCallError{method: "the answer", kind: "empty", err: errors.New("empty answer")}
+			}
 			logFallback(req, "codex exec for a side question, without the conversation", err)
 		}
 	}
@@ -222,7 +225,7 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	}
 	forkID := extractCodexThreadID(forkRaw)
 	if forkID == "" {
-		return "", errors.New("codex thread/fork returned empty threadId")
+		return "", &agentCallError{method: "thread/fork", kind: "no thread id", err: errors.New("codex thread/fork returned empty threadId")}
 	}
 
 	var buf strings.Builder
@@ -287,9 +290,9 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 		if buf.Len() > 0 {
 			return strings.TrimSpace(buf.String()), nil
 		}
-		return "", errors.New("codex side question connection closed")
+		return "", conn.callFailed("the answer", errors.New("codex side question connection closed"))
 	case <-callCtx.Done():
-		return "", callCtx.Err()
+		return "", conn.callFailed("the answer", callCtx.Err())
 	}
 }
 
