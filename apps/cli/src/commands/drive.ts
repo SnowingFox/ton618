@@ -23,6 +23,7 @@ import {
 import { formatBytes, formatRelativeTime, renderTable } from '../ui/format';
 
 export type DriveCommandOptions = GlobalCliOptions & {
+  entry?: string | number;
   bot?: string;
   recursive?: boolean;
   r?: boolean;
@@ -298,12 +299,15 @@ export const runDriveCommand = async (
     case 'get':
     case 'download': {
       const rawDrivePath = rest[0] ? String(rest[0]).trim() : '';
-      if (!rawDrivePath) {
+      const entryId = options.entry === undefined ? '' : String(options.entry).trim();
+      if (!rawDrivePath && !entryId) {
         throw new SilentError('Usage: ton drive get <drive-path> [-o <local-path|->] [--rev <n>]');
       }
-      const drivePath = assertValidDrivePath(rawDrivePath);
       const captainId = await resolveDriveCaptainId(options, runtime);
       const version = parsePositiveIntOption(options.rev, '--rev');
+      const drivePath = entryId
+        ? (await client.getSharedDriveFile(captainId, entryId, version ?? 0)).path
+        : assertValidDrivePath(rawDrivePath);
       const { bytes, contentType } = await client.fetchDriveFileBytes(captainId, drivePath, { version });
       const outArg = options.output ?? options.o ?? (rest[1] ? String(rest[1]) : undefined);
       // cac/mri parses `-o -` as boolean `true` (bare `-` after a flag); treat both `-` and `true` as stdout.
@@ -317,7 +321,8 @@ export const runDriveCommand = async (
       }
       const outPath = resolvePath(
         runtime.cwd,
-        outArg ? String(outArg) : basename(drivePath) || 'file',
+        // A folder (`-o dir/`) keeps the file's name.
+        outArg ? (String(outArg).endsWith('/') ? `${outArg}${basename(drivePath)}` : String(outArg)) : basename(drivePath) || 'file',
       );
       mkdirSync(dirname(outPath), { recursive: true });
       writeFileSync(outPath, bytes);
@@ -504,6 +509,7 @@ export const registerDriveCommand = (cli: CAC, runtime: TonCommandRuntime): void
     .option('-o, --output [path]', 'Local output path, or - for stdout (get)')
     .option('--note <text>', 'Version note (put)')
     .option('--mime <type>', 'Override MIME type (put)')
+    .option('--entry <id>', 'A file by its id, as a message hands it over, instead of its path (get)')
     .option('--rev <n>', 'Historical version number (get, link, restore)')
     .option('-f, --force', 'Overwrite destination file if it exists (mv)')
     .option('-m, --markdown', 'Print a Markdown image/link snippet instead of the bare URL (link)')

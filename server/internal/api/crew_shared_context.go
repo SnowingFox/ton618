@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -25,11 +26,13 @@ func (s *Server) sendingTurn(r *http.Request, agent protocol.Thread) string {
 
 // sharedContextForCrew finds what a crew may read of its captain (TON-428), by the rule of the captain's Drive: a crew
 // that more people can see than the captain gets nothing. People's words come from the captain's turn that sent source,
-// else from the one that started the crew. When nobody wrote in that turn (a reminder, a crew update), from the last
+// else from the one that started the crew. userID is the person the turn acts for: a brief can lead to a message, it
+// gives nobody the right to read it. When nobody wrote in that turn (a reminder, a crew update), from the last
 // turn before it in which somebody did.
-func (s *Server) sharedContextForCrew(ctx context.Context, crew protocol.Thread, source *protocol.MessageSource) (turn.SharedContext, bool) {
+func (s *Server) sharedContextForCrew(ctx context.Context, crew protocol.Thread, userID string, source *protocol.MessageSource) (turn.SharedContext, bool) {
 	captain, err := s.db.GetThread(ctx, crew.CaptainID)
-	if err != nil || !captain.IsCaptain || !canShareChat(crew, captain) {
+	if err != nil || !captain.IsCaptain || !canShareChat(crew, captain) ||
+		!s.canAccessThread(auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: crew.WorkspaceID, UserID: userID, ThreadID: crew.ID}, captain) {
 		return turn.SharedContext{}, false
 	}
 	shared := turn.SharedContext{Captain: captain}

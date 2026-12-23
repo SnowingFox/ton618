@@ -288,6 +288,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/drive/{captainId}/entries", s.handleListDriveEntries)
 		api.Get("/drive/{captainId}/stat", s.handleStatDriveEntry)
 		api.Get("/drive/{captainId}/versions", s.handleListDriveVersions)
+		api.Get("/drive/{captainId}/by-id/{entryId}", s.handleGetDriveEntryByID)
 		api.Get("/drive/{captainId}/files/*", s.handleGetDriveFile)
 		api.Head("/drive/{captainId}/files/*", s.handleGetDriveFile)
 		api.Put("/drive/{captainId}/files/*", s.handlePutDriveFile)

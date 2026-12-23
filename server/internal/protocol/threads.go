@@ -18,7 +18,8 @@ const (
 // TurnAttachment matches @ton618/core/protocol TurnAttachment.
 type TurnAttachment struct {
 	ID string `json:"id"`
-	// "file" | "image" | "mention" | "skill" | "clipboard", or an @-mentioned entity:
+	// "file" | "image" | "mention" | "skill" | "clipboard", "quote" | "drive" (only where a
+	// handed-over message or Drive file is, harness/shared_refs.go), or an @-mentioned entity:
 	// "thread" | "issue" | "pr" | "captain" | "person" | "device" | "subagent".
 	Kind string `json:"kind"`
 	Name string `json:"name"`

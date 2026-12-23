@@ -26,3 +26,15 @@ type ThreadChat struct {
 	// Before is the turn index to ask for older messages with (0 = this is the start).
 	Before int `json:"before,omitempty"`
 }
+
+// SharedDriveFile is GET /api/drive/{captainId}/by-id/{entryId}: the Drive file a message hands over.
+type SharedDriveFile struct {
+	CaptainID string `json:"captainId"`
+	EntryID   string `json:"entryId"`
+	Path      string `json:"path"`
+	Name      string `json:"name"`
+	Version   int    `json:"version"`
+	MimeType  string `json:"mimeType"`
+	SizeBytes int64  `json:"sizeBytes"`
+	URL       string `json:"url"`
+}

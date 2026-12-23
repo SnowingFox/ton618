@@ -28,7 +28,7 @@ function dropKeptText(threadId: string): void {
 /** Whether a query can show something of `threadId`. Issues and crew replies have their own reset. */
 function canShow(query: Query, threadId: string): boolean {
   const [root, kind, id] = query.queryKey;
-  if (!isWorkspaceScopedQuery(query) || root === "issues" || root === "crew-replies") return false;
+  if (!isWorkspaceScopedQuery(query) || root === "issues" || root === "crew-replies" || root === "shared-refs") return false;
   // Another thread may name this one in its text; that text is its own.
   return root !== "threads" || kind === "list" || kind === "side" || id === threadId;
 }

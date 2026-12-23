@@ -321,7 +321,7 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			}
 		}
 	}
-	sharedSection, briefNote := c.sharedContextSection(ctx, thread, input.Source)
+	sharedSection, briefNote := c.sharedContextSection(ctx, thread, TurnActingUser(thread, input.UserID), input.Source)
 	if sharedSection != "" {
 		crewExtras = append(crewExtras, sharedSection)
 	}

@@ -40,24 +40,27 @@ func TestFormatSharedContextLeadsBackToWhatPeopleAskedFor(t *testing.T) {
 func TestSharedContextIsForCrewOnly(t *testing.T) {
 	c := &Coordinator{}
 	asked := 0
-	c.SetSharedContextProvider(func(context.Context, protocol.Thread, *protocol.MessageSource) (SharedContext, bool) {
+	c.SetSharedContextProvider(func(_ context.Context, _ protocol.Thread, userID string, _ *protocol.MessageSource) (SharedContext, bool) {
 		asked++
+		if userID != "u" {
+			t.Errorf("asked for %q", userID)
+		}
 		return SharedContext{Captain: protocol.Thread{ID: "c", Code: "TH-1"}, Asked: []protocol.ChatMessage{{Ref: "t-1", Text: "x"}}}, asked < 3
 	})
 	for _, th := range []protocol.Thread{{ID: "x"}, {ID: "x", IsCaptain: true, CaptainID: "c"}} {
-		if got, note := c.sharedContextSection(t.Context(), th, nil); got+note != "" || asked != 0 {
+		if got, note := c.sharedContextSection(t.Context(), th, "u", nil); got+note != "" || asked != 0 {
 			t.Fatalf("%+v got %q", th, got+note)
 		}
 	}
 	crew := protocol.Thread{ID: "x", CaptainID: "c"}
-	if got, note := c.sharedContextSection(t.Context(), crew, nil); !strings.Contains(got, "## Shared context") || note != "" {
+	if got, note := c.sharedContextSection(t.Context(), crew, "u", nil); !strings.Contains(got, "## Shared context") || note != "" {
 		t.Fatalf("crew got %q, and without a brief the note %q", got, note)
 	}
 	brief := &protocol.MessageSource{Kind: protocol.MessageSourceThread, Relation: "captain"}
-	if _, note := c.sharedContextSection(t.Context(), crew, brief); !strings.Contains(note, "`ton threads chat TH-1 --ref t-1`") || !strings.Contains(note, "Not in the brief:") {
+	if _, note := c.sharedContextSection(t.Context(), crew, "u", brief); !strings.Contains(note, "`ton threads chat TH-1 --ref t-1`") || !strings.Contains(note, "Not in the brief:") {
 		t.Fatalf("behind the brief: %q", note)
 	}
-	if got, note := c.sharedContextSection(t.Context(), crew, brief); got+note != "" {
+	if got, note := c.sharedContextSection(t.Context(), crew, "u", brief); got+note != "" {
 		t.Fatalf("a crew that may not read its captain got %q", got+note)
 	}
 }

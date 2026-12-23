@@ -297,7 +297,7 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 		if dp := strings.TrimSpace(att.DrivePath); dp != "" && (kind == "image" || kind == "file") {
 			drivePaths = append(drivePaths, dp)
 		}
-		if kind == "image" || kind == "skill" || kind == "clipboard" {
+		if kind == "image" || kind == "skill" || kind == "clipboard" || IsSharedRef(kind) {
 			continue
 		}
 		if IsEntityMention(kind) {
@@ -313,7 +313,8 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 			refs = append(refs, name)
 		}
 	}
-	if len(refs) == 0 && len(mentions) == 0 && len(drivePaths) == 0 {
+	shared := SharedRefsText(attachments)
+	if len(refs) == 0 && len(mentions) == 0 && len(drivePaths) == 0 && shared == "" {
 		return text
 	}
 	out := MessageText(text)
@@ -323,6 +324,9 @@ func FormatPromptWithFileAttachments(text string, attachments []protocol.TurnAtt
 		} else {
 			out += "\n\n" + strings.Join(refs, "\n")
 		}
+	}
+	if shared != "" {
+		out = strings.TrimSpace(out + "\n\n" + shared)
 	}
 	if len(drivePaths) > 0 {
 		block := "Saved in Captain Drive: " + strings.Join(drivePaths, ", ")

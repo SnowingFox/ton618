@@ -3,7 +3,8 @@
  * for PRs, issues, and threads inside Markdown text.
  */
 
-export type EntityTokenKind = "pr" | "issue" | "thread"
+/** `mention`: `@captain:name`, `@thread:TH-7`, `@issue:ENG-4`, `@person:ada` as a message holds them (TON-186). */
+export type EntityTokenKind = "pr" | "issue" | "thread" | "mention"
 
 export interface ParsedEntityRef {
   kind: EntityTokenKind
@@ -95,6 +96,8 @@ const ENTITY_SCAN_RE = new RegExp(
     `(TH-(\\d+))`,
     // 7: ISSUE-123
     `(([A-Z][A-Z0-9]{1,7})-(\\d+))`,
+    // 8: @captain:name (a typed mention)
+    `(@(?:captain|thread|issue|person):[^\\s@,;()\\[\\]{}<>"'\`]+)`,
   ].join("|"),
   "g"
 )
@@ -155,6 +158,8 @@ export function parseEntityToken(raw: string): ParsedEntityRef | null {
     return { kind: "pr", raw: trimmed, id: `#${num}`, number: num }
   }
 
+  if (/^@(captain|thread|issue|person):[^\s@]+$/.test(trimmed)) return { kind: "mention", raw: trimmed, id: trimmed }
+
   const thKey = /^TH-(\d+)$/.exec(trimmed)
   if (thKey) {
     return { kind: "thread", raw: trimmed, id: trimmed }
@@ -188,7 +193,7 @@ export function buildEntityHref(ref: ParsedEntityRef): string {
 
 /** Decode a `ton-entity://<kind>/<encoded-raw>` href back into a `ParsedEntityRef`. */
 export function parseEntityHref(href: string): ParsedEntityRef | null {
-  const match = /^ton-entity:\/\/(pr|issue|thread)\/(.+)$/i.exec(href.trim())
+  const match = /^ton-entity:\/\/(pr|issue|thread|mention)\/(.+)$/i.exec(href.trim())
   if (!match) return null
   const kind = match[1]!.toLowerCase() as EntityTokenKind
   let raw: string
@@ -301,6 +306,12 @@ export function tokenizeEntities(text: string): EntityTokenSegment[] {
       }
     }
 
+    if (match[18] !== undefined && (!prevChar || !/[\w.+-]/.test(prevChar))) {
+      const raw = match[18].replace(/[.!?:。，！？；：、]+$/, "")
+      effectiveEnd = matchStart + raw.length
+      ref = { kind: "mention", raw, id: raw }
+    }
+
     if (!ref) continue
 
     if (matchStart > cursor) {
@@ -354,7 +365,7 @@ function inlineCodeEntityLink(node: MdastNode): MdastNode | null {
   const value = node.value.trim()
   if (!value || /\s/.test(value)) return null
   const ref = parseEntityToken(value)
-  if (!ref) return null
+  if (!ref || ref.kind === "mention") return null
   return {
     type: "link",
     url: buildEntityHref(ref),

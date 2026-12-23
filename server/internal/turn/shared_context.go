@@ -18,8 +18,8 @@ type SharedContext struct {
 }
 
 // SharedContextProvider returns the shared context of a crew, or ok = false when the crew may not read its captain.
-// source is the message that starts the turn.
-type SharedContextProvider func(ctx context.Context, crew protocol.Thread, source *protocol.MessageSource) (SharedContext, bool)
+// source is the message that starts the turn, userID the person it acts for.
+type SharedContextProvider func(ctx context.Context, crew protocol.Thread, userID string, source *protocol.MessageSource) (SharedContext, bool)
 
 const (
 	sharedContextTimeout = 2 * time.Second
@@ -36,7 +36,7 @@ func (c *Coordinator) SetSharedContextProvider(fn SharedContextProvider) {
 
 // sharedContextSection returns the section for the crew's instructions, and the note that goes behind its captain's
 // brief. Both are empty for anyone but crew, and on any error: it never delays or fails a turn.
-func (c *Coordinator) sharedContextSection(ctx context.Context, crew protocol.Thread, source *protocol.MessageSource) (section, note string) {
+func (c *Coordinator) sharedContextSection(ctx context.Context, crew protocol.Thread, userID string, source *protocol.MessageSource) (section, note string) {
 	if crew.IsCaptain || strings.TrimSpace(crew.CaptainID) == "" {
 		return "", ""
 	}
@@ -48,7 +48,7 @@ func (c *Coordinator) sharedContextSection(ctx context.Context, crew protocol.Th
 	}
 	ctx, cancel := context.WithTimeout(ctx, sharedContextTimeout)
 	defer cancel()
-	shared, ok := fn(ctx, crew, source)
+	shared, ok := fn(ctx, crew, userID, source)
 	if !ok {
 		return "", ""
 	}

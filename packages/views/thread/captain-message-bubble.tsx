@@ -6,7 +6,6 @@ import { formatChatTime, formatChatTimeFull } from "../workstreams/workstream-mo
 import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
 import { isFromOwnCaptain, type InboundMessage } from "./inbound-message-model";
 import { InboundMessageBubble, useCaptainSender } from "./inbound-message";
-import { mentionsAsCodes, QuotedMessageCard, splitQuotedMessages } from "./quoted-message";
 import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A captain sending into one of its threads: who it is, as the chat column draws it. */
@@ -43,8 +42,8 @@ export function CaptainMessageBubble({
     id: message.threadId ?? "",
     name: message.title || "Captain",
   };
-  const { body, quotes } = React.useMemo(() => splitQuotedMessages(message.body), [message.body]);
-  if (!body && quotes.length === 0 && !(attachments && attachments.length > 0)) return null;
+  const body = message.body.trim();
+  if (!body && !(attachments && attachments.length > 0)) return null;
   const time = formatChatTime(sentAt) || undefined;
   return (
     <div
@@ -64,13 +63,10 @@ export function CaptainMessageBubble({
         {attachments && attachments.length > 0 && (
           <AttachmentThumbnails attachments={[...attachments]} onOpenDrivePath={onOpenDrivePath} />
         )}
-        {quotes.map((quote) => (
-          <QuotedMessageCard key={quote.ref} quote={quote} />
-        ))}
         {body && (
           <ChatAnswerBubble>
             <StreamingMarkdown
-              content={mentionsAsCodes(body, attachments)}
+              content={body}
               isStreaming={false}
               mode="full"
               className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"

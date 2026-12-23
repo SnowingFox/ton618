@@ -196,11 +196,12 @@ export const turnClientMethods = {
   getThreadChat(
     this: Ton618ApiTransport,
     threadId: string,
-    query: { turns?: number; before?: number; turn?: string; from?: string } = {},
+    query: { turns?: number; before?: number; turn?: string; from?: string; ref?: string; preview?: boolean } = {},
+    signal?: AbortSignal,
   ): Promise<ThreadChat> {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (v) q.set(k, String(v));
-    return this.request<ThreadChat>(`/api/threads/${enc(threadId)}/chat${q.size ? `?${q}` : ""}`);
+    return this.request<ThreadChat>(`/api/threads/${enc(threadId)}/chat${q.size ? `?${q}` : ""}`, { signal });
   },
 
   /**

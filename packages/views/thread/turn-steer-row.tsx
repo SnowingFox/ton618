@@ -78,7 +78,11 @@ export function TurnSteerBlockRow(props: TurnSteerBlockRowProps): React.JSX.Elem
       />
     );
   }
-  return <TurnSteerMessage {...props} />;
+  return (
+    <div data-message-part={[steer.steerId, ...(steer.mergedSteerIds ?? [])].filter(Boolean).join(" ")} className="flex min-w-0 flex-col">
+      <TurnSteerMessage {...props} />
+    </div>
+  );
 }
 
 /**

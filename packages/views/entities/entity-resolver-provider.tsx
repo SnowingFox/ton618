@@ -26,6 +26,7 @@ import {
   ThreadEntityChip,
   type IssueAssigneeInfo,
 } from "./entity-chips";
+import { MentionChip } from "../composer/mention-chip";
 
 export interface ThreadEntityResolverProviderProps {
   projectId?: string;
@@ -468,6 +469,11 @@ export function ThreadEntityResolverProvider({
             onSelectIssue={stableSelectIssue}
           />
         );
+      }
+
+      if (ref.kind === "mention") {
+        const kind = /^@(\w+):/.exec(ref.raw)?.[1] ?? "";
+        return <MentionChip text={ref.raw} kind={kind} />;
       }
 
       if (ref.kind === "pr") {

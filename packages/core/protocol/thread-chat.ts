@@ -23,3 +23,15 @@ export interface ThreadChat {
   /** Ask for older messages with this turn number; absent at the start. */
   before?: number;
 }
+
+/** A Drive file that a message hands over, as its reader may see it now (TON-428). */
+export interface SharedDriveFile {
+  captainId: string;
+  entryId: string;
+  path: string;
+  name: string;
+  version: number;
+  mimeType: string;
+  sizeBytes: number;
+  url: string;
+}

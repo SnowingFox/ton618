@@ -1,99 +1,87 @@
 import * as React from "react";
-import { Quote } from "lucide-react";
-import type { TurnAttachment } from "@ton618/core";
-import { cn } from "@ton618/ui";
+import { CircleAlert, FileText, Lock, Quote } from "lucide-react";
+import { isClosedToMe, parseSharedRef, useSharedContent, type SharedContent, type SharedRef, type TurnAttachment } from "@ton618/core";
+import { Skeleton, cn } from "@ton618/ui";
 import { REPLY_FADE_MASK_STYLE, useOverflowFade } from "../composer/composer-reply-banner";
-import { mentionWireToken } from "../composer/mention-tokens";
 import { ThreadLink } from "../entities/open-thread-beside";
-import { useResolvedThreadRef } from "./inbound-message";
 
-/** A message of another chat that was handed over with this one (`ton threads tell --quote`, TON-428). */
-export interface QuotedMessage {
-  threadCode: string;
-  /** "a person", "the thread itself", … as the server wrote it. */
-  writtenBy: string;
-  ref: string;
-  text: string;
-}
+const LOOK = "mb-1.5 flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 px-2 text-[12px] leading-4 text-muted-foreground-2";
+const LINK = "transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset";
 
-const HEADER_RE = /^\[quoted from the chat of (\S+), written by (.+?)(?:, cut here and attached in full)? · ref (\S+)\]$/;
-
-/** Takes the quotes out of a message body. Text that only looks like one stays where it is. */
-export function splitQuotedMessages(raw: string): { body: string; quotes: QuotedMessage[] } {
-  if (!raw.includes("[quoted from the chat of ")) return { body: raw.trim(), quotes: [] };
-  const rest: string[] = [];
-  const quotes: QuotedMessage[] = [];
-  const lines = raw.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const head = HEADER_RE.exec(lines[i]!);
-    if (!head || !lines[i + 1]?.startsWith(">")) {
-      rest.push(lines[i]!);
-      continue;
-    }
-    const text: string[] = [];
-    while (lines[i + 1]?.startsWith(">")) text.push(lines[++i]!.replace(/^> ?/, ""));
-    quotes.push({ threadCode: head[1]!, writtenBy: head[2]!, ref: head[3]!, text: text.join("\n").trim() });
-  }
-  return { body: quotes.length ? rest.join("\n").replace(/\n{3,}/g, "\n\n").trim() : raw.trim(), quotes };
-}
-
-/**
- * An agent's message is Markdown, which draws TH-12 and TON-4 as chips but not the typed form `@captain:name`. Each
- * mention that came with the message becomes its code, or the name of a person. Code stays as it is.
- */
-export function mentionsAsCodes(body: string, attachments: readonly TurnAttachment[] = []): string {
-  const names = new Map<string, string>();
-  for (const a of attachments) {
-    if (a.kind === "thread" || a.kind === "captain" || a.kind === "issue") names.set(`@${mentionWireToken(a)}`, a.ref?.trim() || a.name);
-    else if (a.kind === "person") names.set(`@${mentionWireToken(a)}`, `@${a.name}`);
-  }
-  if (names.size === 0) return body;
-  return body
-    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
-    .map((part, i) => (i % 2 ? part : part.replace(/@[a-z]+:[^\s@,;()[\]{}<>"']+/g, (token) => {
-      const end = token.replace(/[.!?:]+$/, "");
-      return names.has(end) ? names.get(end)! + token.slice(end.length) : token;
-    })))
-    .join("");
-}
-
-/** One quiet line: where it was said and how it starts. A click goes to the message itself. */
-export function QuotedMessageCard({ quote }: { quote: QuotedMessage }): React.JSX.Element {
-  const thread = useResolvedThreadRef(undefined, quote.threadCode);
-  const preview = quote.text.replace(/\s+/g, " ").slice(0, 240);
+/** One quiet line: what it is, and how it starts. */
+function Line({ icon, label, preview = "" }: { icon: React.ReactNode; label: string; preview?: string }): React.JSX.Element {
   const textRef = React.useRef<HTMLSpanElement>(null);
-  const faded = useOverflowFade(textRef, preview);
-  const label = `Message in ${quote.threadCode}`;
-  const line = (
+  const faded = useOverflowFade(textRef, label + preview);
+  return (
     <>
-      <Quote className="size-3 shrink-0" aria-hidden="true" />
-      <span
-        ref={textRef}
-        style={faded ? REPLY_FADE_MASK_STYLE : undefined}
-        className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left"
-      >
+      {icon}
+      <span ref={textRef} style={faded ? REPLY_FADE_MASK_STYLE : undefined} className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left">
         <span className="font-medium text-muted-foreground-1">{label}</span>
-        <span className="ml-1.5">{preview}</span>
+        {preview && <span className="ml-1.5">{preview}</span>}
       </span>
     </>
   );
-  const look = "mb-1.5 flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-md border-[0.5px] border-border-1 px-2 text-[12px] leading-4 text-muted-foreground-2";
-  if (!thread) {
+}
+
+/**
+ * Something a message hands over from another chat or a Drive (`--quote`, `--drive`, TON-428). The message holds only
+ * where it is. The card reads it with the viewer's own rights, and says nothing about it to anybody without them.
+ */
+function SharedRefCard({ shared }: { shared: SharedRef }): React.JSX.Element {
+  const { data, error } = useSharedContent(shared);
+  return <SharedRefView shared={shared} data={data} error={error} />;
+}
+
+export function SharedRefView({ shared, data, error }: { shared: SharedRef; data?: SharedContent; error?: unknown }): React.JSX.Element {
+  if (!data && !error) return <Skeleton data-slot="shared-ref-loading" className="mb-1.5 h-7 w-full rounded-md" />;
+  if (error || !data) {
+    const what = shared.kind === "quote" ? "message" : "file";
+    const closed = isClosedToMe(error);
     return (
-      <div data-slot="quoted-message" className={look}>
-        {line}
+      <div data-slot={closed ? "shared-ref-closed" : "shared-ref-failed"} className={LOOK}>
+        {closed ? <Lock className="size-3 shrink-0" aria-hidden="true" /> : <CircleAlert className="size-3 shrink-0" aria-hidden="true" />}
+        <span>{closed ? `A ${what} you can't open` : `Couldn't load this ${what}`}</span>
       </div>
     );
   }
+  if (data.kind === "drive") {
+    const { file } = data;
+    return (
+      <a data-slot="shared-drive-file" href={file.url} target="_blank" rel="noreferrer" className={cn(LOOK, LINK)}>
+        <Line icon={<FileText className="size-3 shrink-0" aria-hidden="true" />} label={file.name} preview={file.path} />
+      </a>
+    );
+  }
+  const { message, threadCode, isCaptain } = data;
+  const threadId = shared.kind === "quote" ? shared.threadId : "";
+  const files = message.attachments?.filter((a) => a.kind === "image" || a.kind === "file").length ?? 0;
+  const label = `Message in ${threadCode || "another chat"}`;
+  const preview = message.text.replace(/\s+/g, " ").trim() || (files === 1 ? "1 file" : `${files} files`);
   return (
     <ThreadLink
-      thread={{ id: "threadId" in thread ? thread.threadId : thread.id, isCaptain: "isCaptain" in thread ? thread.isCaptain : undefined }}
-      turnId={quote.ref.split("/")[0]}
+      thread={{ id: threadId, isCaptain }}
+      turnId={message.ref}
       data-slot="quoted-message"
       aria-label={`${label}: ${preview}`}
-      className={cn(look, "transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset")}
+      className={cn(LOOK, LINK)}
     >
-      {line}
+      <Line icon={<Quote className="size-3 shrink-0" aria-hidden="true" />} label={label} preview={preview} />
     </ThreadLink>
+  );
+}
+
+/** The cards of a message's references, in the order they were handed over. */
+export function SharedRefCards({ attachments }: { attachments?: readonly TurnAttachment[] }): React.JSX.Element | null {
+  const refs = (attachments ?? []).flatMap((a) => {
+    const shared = parseSharedRef(a);
+    return shared ? [{ id: a.id, shared }] : [];
+  });
+  if (refs.length === 0) return null;
+  return (
+    <>
+      {refs.map(({ id, shared }) => (
+        <SharedRefCard key={id} shared={shared} />
+      ))}
+    </>
   );
 }

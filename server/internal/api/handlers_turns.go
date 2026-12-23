@@ -232,10 +232,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	} else {
 		in.Attachments = resolvedAtts
 	}
-	body, shared, err := s.prepareShares(r, sender, target, in.messageShares, body)
-	if err == nil {
-		err = s.bindShares(r.Context(), target.ID, shared)
-	}
+	shared, err := s.prepareShares(r, sender, target, in.messageShares)
 	if err != nil {
 		writeShareError(w, err)
 		return

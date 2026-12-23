@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -184,35 +183,50 @@ func TestCrewGetsWhatThePersonAskedFor(t *testing.T) {
 	kinds := map[string]int{}
 	for _, a := range got.Attachments {
 		kinds[a.Kind]++
-		if a.Kind == "image" && !strings.HasSuffix(a.DataURL, onePixel) {
-			t.Errorf("the crew's agent didn't get the picture: %.60s", a.DataURL)
-		}
 	}
-	if kinds["image"] != 1 || kinds["file"] != 2 || !strings.Contains(got.Prompt, "quoted from the chat of "+captain.Code) {
+	if kinds["quote"] != 1 || kinds["drive"] != 1 || !strings.Contains(got.Prompt, "Only style the groups.") {
 		t.Errorf("attachments %v, prompt %.300s", kinds, got.Prompt)
 	}
 	turns, err := store.ListTurns(ctx, crew.ID)
 	if err != nil || len(turns) != 1 || turns[0].Source == nil || turns[0].Source.TurnID != first.ID {
 		t.Fatalf("the brief's source: %+v, %v", turns, err)
 	}
-	for _, a := range turns[0].Attachments { // what its chat shows
-		row, err := store.GetUploadedAttachment(ctx, a.BlobID)
-		if err != nil || row.ThreadID != crew.ID {
-			t.Fatalf("%s belongs to %q, %v", a.Name, row.ThreadID, err)
+	// What the prompt tells its agent to run works with its own token: the whole message with its picture, and the file.
+	tokens["crew"] = auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: crew.WorkspaceID, ThreadID: crew.ID, TurnID: turns[0].ID}
+	for _, a := range turns[0].Attachments {
+		ref := strings.SplitN(a.Ref, ":", 2)
+		if a.Kind == "quote" {
+			var one protocol.ThreadChat
+			rec := do("crew", http.MethodGet, "/api/threads/"+ref[0]+"/chat?ref="+ref[1], nil)
+			if err := json.Unmarshal(rec.Body.Bytes(), &one); err != nil || len(one.Messages) != 1 || one.Messages[0].Text != strings.TrimSpace(html) {
+				t.Fatalf("the quoted message: %d, %d messages", rec.Code, len(one.Messages))
+			}
+			picture := do("crew", http.MethodGet, "/api/threads/"+ref[0]+"/attachments/"+one.Messages[0].Attachments[0].ID, nil)
+			if got := base64.StdEncoding.EncodeToString(picture.Body.Bytes()); picture.Code != http.StatusOK || got != onePixel {
+				t.Errorf("its picture: %d", picture.Code)
+			}
+			continue
 		}
-		rc, err := blobs.Get(ctx, row.BlobKey)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, _ := io.ReadAll(rc)
-		rc.Close()
-		if strings.HasPrefix(a.Name, "message-") && string(body) != strings.TrimSpace(html) {
-			t.Errorf("the attached message has %d of %d bytes", len(body), len(html))
+		id := strings.Split(ref[1], ":")
+		var file protocol.SharedDriveFile
+		rec := do("crew", http.MethodGet, "/api/drive/"+ref[0]+"/by-id/"+id[0]+"?v="+id[1], nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &file); err != nil || file.Path != "briefs/notes.md" {
+			t.Fatalf("the Drive file: %d %s", rec.Code, rec.Body)
 		}
 	}
 
+	// A crew that gets only a file, without a word, starts as well.
+	rec = do("captain", http.MethodPost, "/api/threads", map[string]any{"title": "file only", "captainId": captain.ID, "drive": []string{"briefs/notes.md"}})
+	var second protocol.Thread
+	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil || rec.Code != http.StatusCreated {
+		t.Fatalf("create with a file only: %d %s", rec.Code, rec.Body)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), second.ID) })
+	if got := agentOf(second.ID); len(got.Attachments) != 1 || got.Attachments[0].Kind != "drive" {
+		t.Fatalf("it got %+v", got.Attachments)
+	}
+
 	// The crew reads the captain's chat with its own token, and mistakes are told, with nothing sent.
-	tokens["crew"] = auth.Principal{Kind: auth.PrincipalTurn, WorkspaceID: crew.WorkspaceID, ThreadID: crew.ID, TurnID: turns[0].ID}
 	if rec := do("crew", http.MethodGet, "/api/threads/"+captain.Code+"/chat?turn="+first.ID, nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Search threads") {
 		t.Errorf("the crew reads its captain's chat: %d", rec.Code)
 	}
@@ -233,10 +247,10 @@ func TestCrewGetsWhatThePersonAskedFor(t *testing.T) {
 		t.Fatal(err)
 	}
 	open := thread(protocol.Thread{Title: "open crew", CaptainID: other.ID, Visibility: "workspace"})
-	if _, ok := srv.sharedContextForCrew(ctx, open, nil); ok {
+	if _, ok := srv.sharedContextForCrew(ctx, open, "", nil); ok {
 		t.Error("a workspace crew reads a private captain")
 	}
-	if got, ok := srv.sharedContextForCrew(ctx, crew, nil); !ok || len(got.Asked) != 2 || got.Asked[1].Ref != asked.Ref {
+	if got, ok := srv.sharedContextForCrew(ctx, crew, "", nil); !ok || len(got.Asked) != 2 || got.Asked[1].Ref != asked.Ref {
 		t.Errorf("a later turn of the crew, not started by its captain: %v, %d messages", ok, len(got.Asked))
 	}
 }
