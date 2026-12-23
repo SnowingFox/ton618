@@ -45,6 +45,9 @@ func (d *Driver) run(ctx context.Context, meta sandbox.CallMeta, op, ref string,
 	return out, res, err
 }
 
+// rootEnv gives root a home and a PATH of its own. Without it, root has those of the sandbox user.
+const rootEnv = "export HOME=/root NPM_CONFIG_PREFIX=/usr/local PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+
 // Exec implements sandbox.Driver. The command takes the place of the shell ("exec"), so the environment, which can hold
 // the node token, doesn't stay in the list of processes.
 func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn, spec sandbox.ExecSpec) (sandbox.ExecResult, error) {
@@ -61,8 +64,10 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	}
 	user, script := "", ""
 	if spec.User == "root" {
-		// Their root has the home of the sandbox user. What it installs there would belong to root.
-		user, script = "root", "export HOME=/root NPM_CONFIG_PREFIX=/usr/local\n"
+		user, script = "root", rootEnv
+		if spec.UserEnv {
+			script = ""
+		}
 	}
 	script += exports(spec.Env)
 	if spec.Cwd != "" {
@@ -75,7 +80,11 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	cmd := strings.Join(words, " ")
 	switch {
 	case spec.Background:
-		script += "exec " + cmd + " >/tmp/ton618-bg.log 2>&1 </dev/null"
+		log := "/tmp/ton618-bg.log"
+		if user == "root" {
+			log = "/var/log/ton618-bg.log"
+		}
+		script += "exec " + cmd + " >" + log + " 2>&1 </dev/null"
 	case spec.Timeout > 0: // when we stop waiting, the command would go on
 		script += fmt.Sprintf("exec timeout -k 5 %d %s", int(spec.Timeout/time.Second)+1, cmd)
 	default:

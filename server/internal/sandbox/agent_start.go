@@ -43,7 +43,7 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 	}
 	begun := time.Now()
 	for told := false; ; {
-		two := s.mayHaveTwoAgents(ctx, st)
+		two := s.mayHaveTwoAgents(ctx, st) || s.outdatedAgent(st)
 		connected := s.nodes.Connected(st.NodeID)
 		cur, err := s.db.GetCloudSandbox(ctx, st.Row.ID)
 		if err != nil {
@@ -60,7 +60,7 @@ func (s *Service) bootstrap(ctx context.Context, req StartRequest, st *Started) 
 				return s.replaceAgent(ctx, req, st, claim)
 			case !errors.Is(err, db.ErrConflict):
 				return err
-			case connected && !starting: // two agents and a running turn: it is put right after that turn
+			case connected && !starting: // two agents or an old one, and a running turn: it is put right later
 				return s.markAgent(ctx, st, false)
 			case time.Since(begun) >= patience+s.cfg.AgentWait+agentSettles: // the start under way takes that long
 				why := errAgentAway
@@ -109,8 +109,11 @@ func (s *Service) replaceAgent(ctx context.Context, req StartRequest, st *Starte
 	}()
 	ctx, cancel := context.WithTimeout(ctx, s.agentClaim()-15*time.Second) // never longer than the claim
 	defer cancel()
-	if s.nodes.Connected(st.NodeID) && !s.mayHaveTwoAgents(ctx, st) {
+	if s.nodes.Connected(st.NodeID) && !s.mayHaveTwoAgents(ctx, st) && !s.outdatedAgent(st) {
 		return s.markAgent(ctx, st, false) // it came back, or another server has just started one
+	}
+	if s.agentVersion != nil {
+		s.exchanged.Store(st.Row.ID, s.agentVersion())
 	}
 	return s.startAgent(ctx, req, st, st.Resumed || st.Reused)
 }
@@ -137,18 +140,19 @@ func (s *Service) startAgent(ctx context.Context, req StartRequest, st *Started,
 		"TON618_WORKSPACE_ID":  st.Row.WorkspaceID,
 		"TON618_NO_SELFUPDATE": "1", // sandbox daemons never self-update; the template pins them
 	}
+	spec := ExecSpec{Cmd: s.daemonCmd, Env: env, Background: true, Cwd: "/workspace"}
 	if s.tokens != nil {
-		if err := s.endEarlierAgent(ctx, st, e, earlier); err != nil {
+		err := s.endEarlierAgent(ctx, st, e, earlier)
+		if err == nil {
+			spec, err = s.withToken(ctx, st, e, spec)
+		}
+		if err != nil {
+			failed(err.Error())
 			return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, err)
 		}
-		tok, err := s.tokens.IssueSandboxNodeToken(ctx, st.Row.WorkspaceID, st.NodeID, st.Row.ID, int64(st.Row.ExecutionSeq), s.cfg.PausedRetention+s.cfg.MaxRun)
-		if err != nil {
-			return gateErr(protocol.CloudErrSandboxStartFailed, st.Row, fmt.Errorf("issue node token: %w", err))
-		}
-		env["TON618_NODE_TOKEN"] = tok
 	}
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, ExecSpec{Cmd: s.daemonCmd, Env: env, Background: true, Cwd: "/workspace"})
+	res, err := e.driver.Exec(cctx, CallMeta{RequestID: st.Row.RequestID}, st.Conn, spec)
 	cancel()
 	if err != nil || res.ExitCode != 0 {
 		msg := "exec failed"

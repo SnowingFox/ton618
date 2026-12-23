@@ -41,6 +41,18 @@ func (n cloudNodes) Connected(nodeID string) bool {
 	return ok
 }
 
+// AgentVersion implements sandbox.AgentVersions.
+func (n cloudNodes) AgentVersion(nodeID string) string {
+	if n.hub == nil {
+		return ""
+	}
+	rt, ok := n.hub.GetNode(nodeID)
+	if !ok {
+		return ""
+	}
+	return rt.Info().Version
+}
+
 func (n cloudNodes) Disconnect(nodeID string) {
 	if n.hub != nil {
 		n.hub.Disconnect(nodeID)
@@ -156,6 +168,11 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 		DaemonCommand: daemonCmd,
 		NoPrepare:     noPrepare,
 		AgentBinary:   hostedAgentBinary(cfg),
+		AgentPinned:   cfg.CloudAgentDir != "",
+		AgentVersion: func() string {
+			rel, _ := selfupdate.FromDir(cfg.CloudAgentDir, "", "linux", "amd64")
+			return rel.Version
+		},
 	})
 	if ledger != nil {
 		ledger.SetCloudFree(int64(sc.Person.FreeMinutes))

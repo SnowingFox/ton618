@@ -88,6 +88,7 @@ type Capabilities struct {
 	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
 	MaxRun         time.Duration // 0 = unlimited
 	Isolation      Isolation
+	RootApart      bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
 	Snapshots      bool
 	MemorySnapshot bool
 	Metrics        bool
@@ -178,6 +179,7 @@ type ExecSpec struct {
 	Env        map[string]string // may hold secrets (node token); never logged
 	Cwd        string
 	User       string
+	UserEnv    bool // with User root: the environment of the sandbox user, for a program that becomes that user. Cmd needs a full path
 	Background bool
 	Timeout    time.Duration
 }

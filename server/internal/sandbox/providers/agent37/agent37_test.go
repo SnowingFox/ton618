@@ -265,6 +265,18 @@ func TestExec(t *testing.T) {
 	if last["user"] != "root" || !strings.Contains(last["command"].(string), "NPM_CONFIG_PREFIX=/usr/local") || calls[0].Body["user"] != nil {
 		t.Fatalf("root: %v", last)
 	}
+	if !strings.Contains(last["command"].(string), "PATH=/usr/local/sbin:") || strings.Contains(last["command"].(string), "/home/") {
+		t.Errorf("root has no PATH of its own: %v", last["command"])
+	}
+	// A program of root that becomes the sandbox user: their environment, and a log of root's own.
+	if _, err := d.Exec(ctx, meta, c, sandbox.ExecSpec{Cmd: []string{"/bin/sleep", "9"}, User: "root", UserEnv: true, Background: true}); err == nil {
+		calls = s.Calls("POST", "/exec")
+		if cmd := calls[len(calls)-1].Body["command"].(string); strings.Contains(cmd, "HOME=") || strings.Contains(cmd, "/tmp/") || !strings.Contains(cmd, "/var/log/") {
+			t.Errorf("a background program of root: %s", cmd)
+		}
+	} else if !strings.Contains(err.Error(), "/var/log") {
+		t.Fatal(err)
+	}
 }
 
 func TestWriteFile(t *testing.T) {

@@ -86,7 +86,9 @@ func sandboxSelfUpdates() bool { return false }
 func runSandboxMode(args []string) int {
 	fs := flag.NewFlagSet("ton618-daemon sandbox", flag.ContinueOnError)
 	showVersion := fs.Bool("version", false, "Print the version and exit")
-	socketPath := fs.String("socket", node.DaemonSocketPath(), "Unix socket for local helpers (credential)")
+	socketPath := fs.String("socket", "", "Unix socket for local helpers (credential); default: in the home folder")
+	var key sandboxKeyFlags
+	key.register(fs)
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -97,7 +99,23 @@ func runSandboxMode(args []string) int {
 		fmt.Println(versionString())
 		return 0
 	}
-	env, err := loadSandboxEnv(os.Getenv)
+	token, err := key.take()
+	if err != nil {
+		return fatalf("sandbox mode: %v", err)
+	}
+	logger := newLogger()
+	if err := hideProcess(); err != nil { // also with a token from the environment
+		logger.Printf("hide this process: %v", err)
+	}
+	if *socketPath == "" {
+		*socketPath = node.DaemonSocketPath() // of the user it is now
+	}
+	env, err := loadSandboxEnv(func(k string) string {
+		if k == "TON618_NODE_TOKEN" && token != "" {
+			return token
+		}
+		return os.Getenv(k)
+	})
 	if err != nil {
 		return fatalf("sandbox mode: %v", err)
 	}
@@ -106,7 +124,6 @@ func runSandboxMode(args []string) int {
 	_ = os.Unsetenv("TON618_NODE_TOKEN")
 	// Belt and braces for TON-198: nothing in this process may start the self-updater.
 	_ = os.Setenv(autoUpdateEnv, "0")
-	logger := newLogger()
 	root := env.Root
 	var client *node.DaemonClient
 	client = node.NewDaemonClient(node.DaemonConfig{
