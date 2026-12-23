@@ -192,7 +192,7 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	if a.BalanceMicros >= 5_000_000 || a.BalanceMicros < 0 {
 		t.Fatalf("balance after billed call: %d", a.BalanceMicros)
 	}
-	entries, _ := e.ledger.ListLedger(ctx, e.ws, 50, 0)
+	entries, _ := e.ledger.ListLedger(ctx, e.ws, nil, 50, 0)
 	var billed *billing.LedgerEntry
 	for i := range entries {
 		if entries[i].EntryType == billing.EntryModelUsage {
@@ -223,7 +223,7 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	if after.BalanceMicros != before.BalanceMicros || after.ModelMicrosUsed != before.ModelMicrosUsed {
 		t.Fatalf("owner subscription was billed: %d -> %d", before.BalanceMicros, after.BalanceMicros)
 	}
-	entries, _ = e.ledger.ListLedger(ctx, e.ws, 50, 0)
+	entries, _ = e.ledger.ListLedger(ctx, e.ws, nil, 50, 0)
 	if entries[0].Source != billing.SourceExternal || entries[0].AmountMicros != 0 || entries[0].UserID != "owner" {
 		t.Fatalf("estimate entry: %+v", entries[0])
 	}
