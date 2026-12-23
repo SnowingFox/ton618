@@ -1,6 +1,6 @@
 import * as React from "react";
-import { Ellipsis, Info, Pause, Square, SquareArrowOutUpRight } from "lucide-react";
-import { useCloudConfig, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, type CloudMemorySandbox } from "@ton618/core";
+import { ArrowLeftRight, Ellipsis, Info, Pause, Square, SquareArrowOutUpRight } from "lucide-react";
+import { useCloudConfig, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
 import {
   Button,
   DropdownMenu,
@@ -21,6 +21,7 @@ import { CloudSizePicker } from "../../cloud/cloud-size-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
 import { AppLink, useNavigation } from "../../navigation";
+import { useSettingsWorkspace } from "../settings-workspace";
 import { UsageCard } from "./usage-parts";
 
 const isPaused = (sb: CloudMemorySandbox) => sb.state === "paused";
@@ -120,7 +121,15 @@ function SandboxRows({ title, rows, onOpenSandbox }: {
   );
 }
 
+/** The other workspace a sandbox is in: the server shows and ends it only from there. */
+function useElsewhere(sb: CloudMemorySandbox): Pick<Workspace, "id" | "name"> | null {
+  const { id, workspaces } = useSettingsWorkspace();
+  if (!sb.workspaceId || !id || sb.workspaceId === id) return null;
+  return { id: sb.workspaceId, name: workspaces.find((w) => w.id === sb.workspaceId)?.name ?? "another workspace" };
+}
+
 function SandboxRow({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; onOpenSandbox: (id: string) => void }): React.JSX.Element {
+  const elsewhere = useElsewhere(sb);
   const paused = isPaused(sb);
   const [state, meta] = paused
     ? ["Paused", CLOUD_STATES.sleeping] as const
@@ -133,7 +142,9 @@ function SandboxRow({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbo
     <div data-slot="sandbox-memory-row" className="flex flex-col gap-0.5">
       <div className="flex min-w-0 items-center gap-2 text-caption">
         <span className="inline-flex size-3 shrink-0 items-center justify-center"><CloudStateMark meta={meta} size={9} /></span>
-        {sb.threadId ? (
+        {sb.threadId && elsewhere ? (
+          <span className="min-w-0 truncate text-foreground">{sb.threadTitle || sb.threadCode}</span>
+        ) : sb.threadId ? (
           <AppLink to={`/threads/${encodeURIComponent(sb.threadId)}`} title={sb.threadCode} className="min-w-0 truncate text-foreground underline-offset-[3px] hover:underline">
             {sb.threadTitle || sb.threadCode}
           </AppLink>
@@ -141,12 +152,34 @@ function SandboxRow({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbo
           <span className="min-w-0 truncate text-muted-foreground-1">A thread you can't open</span>
         )}
         <span className={cn("ml-auto shrink-0 tabular-nums", paused ? "text-muted-foreground-3" : "text-foreground")}>{gbText(sb.memoryMb)} GB</span>
-        <RowMenu sandbox={sb} onOpenSandbox={onOpenSandbox} />
+        {elsewhere ? <SwitchMenu sandbox={sb} to={elsewhere} /> : <RowMenu sandbox={sb} onOpenSandbox={onOpenSandbox} />}
       </div>
       <span className="pl-5 text-micro text-muted-foreground-3 tabular-nums">
-        {[state + (sb.since ? ` since ${when(sb.since)}` : ""), paused && sb.keepUntil && `kept until ${day(sb.keepUntil)}`].filter(Boolean).join(" · ")}
+        {[state + (sb.since ? ` since ${when(sb.since)}` : ""), paused && sb.keepUntil && `kept until ${day(sb.keepUntil)}`, elsewhere && `in ${elsewhere.name}`].filter(Boolean).join(" · ")}
       </span>
     </div>
+  );
+}
+
+function MenuTrigger({ sandbox: sb }: { sandbox: CloudMemorySandbox }): React.JSX.Element {
+  return (
+    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`Actions for ${sb.threadTitle ?? "this sandbox"}`} className="-my-1 -mr-1 text-muted-foreground-2" />}>
+      <Ellipsis />
+    </DropdownMenuTrigger>
+  );
+}
+
+function SwitchMenu({ sandbox, to }: { sandbox: CloudMemorySandbox; to: Pick<Workspace, "id" | "name"> }): React.JSX.Element {
+  const go = useSwitchWorkspace();
+  return (
+    <DropdownMenu>
+      <MenuTrigger sandbox={sandbox} />
+      <DropdownMenuContent align="end" className="w-52 flat-overlay">
+        <DropdownMenuItem disabled={go.isPending} onClick={() => go.mutate(to.id, { onError: (e) => toast.error(e.message) })}>
+          <ArrowLeftRight /> <span className="truncate">Switch to {to.name}</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -159,9 +192,7 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
   const onError = (e: Error) => toast.error(e.message);
   return (
     <DropdownMenu onOpenChange={(open) => { if (!open) setAsked(null); }}>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`Actions for ${sb.threadTitle ?? "this sandbox"}`} className="-my-1 -mr-1 text-muted-foreground-2" />}>
-        <Ellipsis />
-      </DropdownMenuTrigger>
+      <MenuTrigger sandbox={sb} />
       <DropdownMenuContent align="end" className="w-52 flat-overlay">
         {sb.threadId && (
           <DropdownMenuItem onClick={() => nav.push(`/threads/${encodeURIComponent(sb.threadId!)}`)}>

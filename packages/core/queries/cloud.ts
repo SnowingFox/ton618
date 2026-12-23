@@ -108,9 +108,10 @@ export function useCloudSandboxes(
 }
 
 /** Infinite scroll over the history list (cursor pages, newest first). */
-export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams, "cursor">) {
+export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams, "cursor">, options?: { enabled?: boolean }) {
   const api = useApi();
   return useInfiniteQuery<CloudSandboxPage, Error, InfiniteData<CloudSandboxPage, string | undefined>, QueryKey, string | undefined>({
+    ...options,
     queryKey: [...queryKeys.cloud.list(params), "infinite"],
     initialPageParam: undefined,
     queryFn: ({ pageParam, signal }) => api.listCloudSandboxes({ ...params, cursor: pageParam }, signal),
@@ -292,6 +293,8 @@ function useSandboxAction(
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
       if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
+    // Its event says so too, when one comes.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() }),
     onSuccess: (sb) => {
       if (sb.threadId && sleepEffect === "mark") {
         markCloudThreadManuallySlept(sb.threadId);

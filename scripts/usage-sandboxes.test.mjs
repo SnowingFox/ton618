@@ -31,7 +31,7 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440 } = {}) {
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
   const posts = [], asked = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
@@ -44,11 +44,12 @@ async function open(path, { role = "member", answers = {}, width = 1440 } = {}) 
     if (p === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>` });
     if (request.method() !== "GET") {
-      posts.push([p, request.postDataJSON()]);
-      return route.fulfill({ json: {} });
+      posts.push([p, request.postDataJSON(), request.headers()["x-workspace-id"]]);
+      return route.fulfill({ json: p === "/api/workspaces/switch" ? workspaces.find((w) => w.id === request.postDataJSON().workspaceId) : {} });
     }
     asked.push(p + url.search);
-    if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me" } });
+    if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
+    if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
     if (api[p]) return route.fulfill({ json: api[p] });
     if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
@@ -89,7 +90,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(t.posts.filter(([p]) => p.includes("/kill"))).toEqual([]);
     await t.page.getByRole("menuitem", { name: "Confirm: end" }).click();
     await t.page.waitForFunction(() => !document.querySelector('[role="menu"]'));
-    expect(t.posts.filter(([p]) => p.includes("/kill"))).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 3, failure: 0, noSave: false }]]);
+    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 3, failure: 0, noSave: false }]]);
     await t.close();
   }, 30_000);
 
@@ -114,6 +115,50 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(t.asked.at(-1)).toContain("state=killing%2Cended%2Cfailed");
     await t.page.keyboard.press("Escape");
     await t.page.waitForFunction(() => !location.search.includes("sandbox="));
+    await t.close();
+  }, 30_000);
+
+  test("an admin's history asks for their own sandboxes, in every filter", async () => {
+    const t = await open("/settings/usage?sandbox=history#sandboxes", { role: "admin" });
+    const drawer = t.page.getByRole("dialog");
+    await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    await drawer.getByRole("button", { name: "Filter by state" }).click();
+    await t.page.getByRole("menuitemradio", { name: "Paused" }).click();
+    await t.page.waitForTimeout(300);
+    const lists = t.asked.filter((p) => p.startsWith("/api/cloud/sandboxes?"));
+    expect(lists.length).toBeGreaterThan(1);
+    expect(lists.filter((p) => !p.includes("ownerId=u-me"))).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("a sandbox in another workspace offers only the way there", async () => {
+    const t = await open("/settings/usage", { workspaces: [{ id: "ws-a", name: "Acme" }, { id: "ws-b", name: "Home" }], answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [row(1, { workspaceId: "ws-a" }), row(2, { workspaceId: "ws-b" })] } } });
+    const line = (text) => t.section.locator('[data-slot="sandbox-memory-row"]').filter({ hasText: text });
+    await line("in Home").waitFor();
+    expect(await line("in Home").innerText()).toContain("Prices");
+    expect(await line("in Home").getByRole("link").count()).toBe(0);
+    expect(await line("Checkout").getByRole("link").count()).toBe(1);
+    await t.section.getByRole("button", { name: "Actions for Prices" }).click();
+    await t.page.getByRole("menuitem", { name: "Switch to Home" }).waitFor();
+    expect(await t.page.getByRole("menuitem").count()).toBe(1);
+    await t.page.getByRole("menuitem", { name: "Switch to Home" }).click();
+    await line("in Acme").waitFor();
+    expect(t.where()).toBe("/settings/usage");
+    await t.section.getByRole("button", { name: "Actions for Prices" }).click();
+    await t.page.getByRole("menuitem", { name: "Pause" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.posts.map(([p, , ws]) => [p, ws])).toEqual([["/api/workspaces/switch", "ws-a"], ["/api/cloud/sandboxes/sbx_2/pause", "ws-b"]]);
+    await t.close();
+  }, 30_000);
+
+  test("the list is read again after Pause, also when no event comes", async () => {
+    const t = await open("/settings/usage");
+    const reads = () => t.asked.filter((p) => p === "/api/cloud/memory").length;
+    await t.section.getByRole("button", { name: "Actions for Checkout" }).click();
+    const before = reads();
+    await t.page.getByRole("menuitem", { name: "Pause" }).click();
+    await t.page.waitForTimeout(400);
+    expect(reads()).toBe(before + 1);
     await t.close();
   }, 30_000);
 

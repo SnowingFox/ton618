@@ -66,6 +66,11 @@ describe("one event is one line (TON-425)", () => {
     expect(count(both, 'data-slot="notice"')).toBe(2);
     expect(count(both, ">Retry<")).toBe(1);
     expect(both.indexOf("stayed busy")).toBeLessThan(both.indexOf("Go on"));
+    const other = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "limit_reached", "Your other cloud threads use all 200 GB")]} setupView={view} />);
+    expect(count(other, 'data-slot="notice"')).toBe(2); // the same code, another event
+    expect(count(other, ">Retry<")).toBe(1);
+    const again = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "limit_reached", "Cloud stayed busy for 30 minutes, so this one didn't start. Try again later")]} setupView={view} />);
+    expect(count(again, 'data-slot="notice"')).toBe(1);
     const mixed = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "user_gateway_error", "Your gateway (OpenRouter): 502")]} setupView={view} />);
     expect(count(mixed, 'data-slot="notice"')).toBe(1);
     expect(mixed).toContain('data-slot="llm-error-notice"');

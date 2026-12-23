@@ -38,12 +38,14 @@ export function cloudNotices({ turn, setupView, setupFailedLive, segments, onRet
     !setupFailedLive && isCloudProblem(code, cloudTurn) ? (
       <CloudTurnNotice turn={turn} code={code} harnessLocked={setupView?.isSideThread} message={message ?? turn.errorMessage} onRetry={final ? onRetry : undefined} retrying={retrying} />
     ) : undefined;
+  const said = (e: Pick<ErrorBlock, "code" | "message">) =>
+    `${e.code} ${cloudProblem({ code: e.code ?? "", message: e.message ?? turn.errorMessage, modelKey: turn.modelKey }).text}`;
   return {
     turn: line(last?.code, last?.message, true),
     block: (block) => {
       const at = errors.findIndex((e) => e === block);
       const notice = line(block.code, block.message, block === last);
-      return notice && errors.slice(at + 1).some((e) => e.code === block.code) ? null : notice;
+      return notice && errors.slice(at + 1).some((e) => said(e) === said(block)) ? null : notice;
     },
   };
 }

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
-import { useCloudConfig, useCloudSandbox, useInfiniteCloudSandboxes, type CloudSandbox, type CloudSandboxStateFilter } from "@ton618/core";
+import { useAuthMe, useCloudConfig, useCloudSandbox, useInfiniteCloudSandboxes, type CloudSandbox, type CloudSandboxStateFilter } from "@ton618/core";
 import {
   Button,
   DropdownMenu,
@@ -68,7 +68,9 @@ const FILTERS: readonly { id: string; label: string; states?: CloudSandboxStateF
 function SandboxList({ onOpen }: { onOpen: (id: string) => void }): React.JSX.Element {
   const [filterId, setFilterId] = React.useState("all");
   const filter = FILTERS.find((f) => f.id === filterId)!;
-  const query = useInfiniteCloudSandboxes({ state: filter.states, limit: 50 });
+  // Without an owner the server gives an admin everybody's.
+  const me = useAuthMe().data?.userId;
+  const query = useInfiniteCloudSandboxes({ state: filter.states, ownerId: me, limit: 50 }, { enabled: Boolean(me) });
   const sizes = useCloudConfig().data?.sizes;
   const sandboxes = (query.data?.pages ?? []).flatMap((p) => p.sandboxes);
   const now = useNow(1000, sandboxes.some(isCloudSandboxTicking));
@@ -90,7 +92,7 @@ function SandboxList({ onOpen }: { onOpen: (id: string) => void }): React.JSX.El
         <SideSheetClose />
       </SideSheetHeader>
       <SideSheetBody data-slot="sandbox-history" className="flex flex-col px-2 py-2">
-        {query.isLoading ? (
+        {query.isPending ? (
           Array.from({ length: 6 }, (_, i) => (
             <div key={i} aria-hidden className="flex h-13 flex-col justify-center gap-1.5 px-2">
               <Skeleton className="h-3.5 w-48" />
