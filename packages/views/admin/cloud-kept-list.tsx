@@ -45,7 +45,7 @@ export function CloudKeptSection(): React.JSX.Element {
                 key={sb.id}
                 sandbox={sb}
                 what={`${sb.thread?.code || "Sandbox"} is past its date`}
-                detail={sb.error || "Its last save has no result yet"}
+                detail={sb.error || (sb.failure ? "Its work couldn't be saved" : "Its last save has no result yet")}
                 when={sb.keepUntil && `Date was ${formatUntil(sb.keepUntil, now)}`}
               />
             ))}

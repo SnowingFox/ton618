@@ -368,7 +368,7 @@ func (d *DB) AdmitResumeCloudSandbox(
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes
-		SET state = $2, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
+		SET state = $2, `+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
 		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), CloudWakeClaim.Seconds()); err != nil {
 		return CloudAdmissionOutcome{}, cloudGuardError(err)
 	}

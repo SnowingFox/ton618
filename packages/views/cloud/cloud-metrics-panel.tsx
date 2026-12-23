@@ -383,7 +383,8 @@ export function CloudMetricsPanel({
   const times = samples.map((s) => s.at);
   const memYMax = memTotal > 0 ? memTotal : Math.max(...memValues, 1);
   const diskPct = diskTotal > 0 ? Math.max(0, Math.min(100, (latest.diskUsed / diskTotal) * 100)) : 0;
-  const showDisk = diskTotal > 0 || latest.diskUsed > 0;
+  // 0 is a disk nobody has measured yet: the image alone fills some of it.
+  const showDisk = latest.diskUsed > 0;
 
   return (
     <div

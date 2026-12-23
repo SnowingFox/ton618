@@ -83,6 +83,7 @@ type CloudSandboxRow struct {
 	WarnedAt      *time.Time       // the person was told that work is not saved
 	SaveWaits     bool             // a save runs, or the next one may not begin yet
 	SaveRuns      bool             // a save runs now
+	SaveUntil     *time.Time       // when the save that runs gives up its place, else when the last one ended or the next may begin
 	RefusalOld    bool             // the save was refused, and whoever was warned had 72 hours since: it has to be tried again before the end
 	PauseError    string           // why the provider refused the last pause
 	SavedAt       *time.Time       // the last push, or copy to the server, that worked
@@ -123,7 +124,7 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.use_count, s.end_permit, s.end_permit_use, s.end_permit_failure, ` + cloudDate + `,
 	s.last_used_at, s.provider_until, s.save_failed_at, ` + cloudSaveFailure + `,
 	CASE WHEN s.save_use = s.use_count THEN s.save_tries ELSE 0 END, CASE WHEN s.save_use = s.use_count THEN s.save_outcome ELSE '' END,
-	s.warned_at, COALESCE(s.save_until > clock_timestamp(), FALSE), COALESCE(s.save_until > clock_timestamp() AND s.save_until <= clock_timestamp() + INTERVAL '3 minutes', FALSE), ` + cloudRefusalOld + `, s.pause_error, s.saved_at, s.spare, s.op_seq, COALESCE(s.op_until > clock_timestamp(), FALSE), s.created_at, s.updated_at,
+	s.warned_at, s.save_until, COALESCE(s.save_until > clock_timestamp(), FALSE), COALESCE(s.save_until > clock_timestamp() AND s.save_until <= clock_timestamp() + INTERVAL '3 minutes', FALSE), ` + cloudRefusalOld + `, s.pause_error, s.saved_at, s.spare, s.op_seq, COALESCE(s.op_until > clock_timestamp(), FALSE), s.created_at, s.updated_at,
 	COALESCE(t.code, ''), COALESCE(t.title, ''), COALESCE(p.name, ''), COALESCE(u.name, ''), COALESCE(cs.name, ''),
 	COALESCE(w.name, ''), COALESCE(p.only_user_id, '')`
 
@@ -149,7 +150,7 @@ func (d *DB) scanCloudSandbox(row pgx.Row) (CloudSandboxRow, error) {
 		&s.NodeID, &s.AgentConnectedAt, &s.RequestedAt, &s.StartedAt, &s.LastRunningAt, &s.LastActiveAt, &s.ExpiresAt,
 		&s.PausedAt, &s.EndedAt, &s.EndReason, &s.RunSeconds, &s.MeteredAt, &s.CostMicros, &meta, &s.Error,
 		&s.UseCount, &s.EndPermit, &s.EndPermitUse, &s.EndPermitFail, &s.KeepUntil, &s.LastUsedAt, &s.ProviderUntil, &s.SaveFailedAt, &s.SaveFailure,
-		&s.SaveTries, &s.SaveOutcome, &s.WarnedAt, &s.SaveWaits, &s.SaveRuns, &s.RefusalOld, &s.PauseError, &s.SavedAt, &s.Spare, &s.OpSeq, &s.OpOpen, &s.CreatedAt, &s.UpdatedAt,
+		&s.SaveTries, &s.SaveOutcome, &s.WarnedAt, &s.SaveUntil, &s.SaveWaits, &s.SaveRuns, &s.RefusalOld, &s.PauseError, &s.SavedAt, &s.Spare, &s.OpSeq, &s.OpOpen, &s.CreatedAt, &s.UpdatedAt,
 		&s.ThreadCode, &s.ThreadTitle, &s.ProjectName, &s.OwnerName, &s.ServiceName, &s.WorkspaceNm, &s.ProjectOnlyUserID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return s, ErrNotFound
@@ -238,6 +239,7 @@ type CloudSandboxPatch struct {
 	BumpExecution    bool
 	Attempts         *int
 	EndHolds         bool // nobody holds it any more: it pauses or ends
+	LookAgain        bool // its work may have changed since the last save (cloudLookAgain)
 	Unavailable      *bool
 	NodeID           *string
 	AgentConnectedAt **time.Time
@@ -315,6 +317,9 @@ func (d *DB) transitionCloudSandboxTx(ctx context.Context, tx pgx.Tx, id string,
 	add := func(col string, v any) {
 		args = append(args, v)
 		sets = append(sets, fmt.Sprintf("%s = $%d", col, len(args)))
+	}
+	if patch.LookAgain {
+		sets = append(sets, cloudLookAgain)
 	}
 	newState := cur.state
 	if to != "" {

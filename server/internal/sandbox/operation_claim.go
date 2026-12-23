@@ -47,6 +47,13 @@ func (s *Service) finishPause(ctx context.Context, e *svcEntry, r db.CloudSandbo
 		return s.markPausedBy(ctx, r, Info{PauseMode: pr.Mode}, actor, reason, reqID, res.ProviderRequestID)
 	}
 	s.recordCallFailure(ctx, e, perr)
+	// It ran on after the save before this pause, or nobody knows for how long it did. Without this step the claim runs
+	// out, and settleOperation takes it.
+	cur, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true}, nil)
+	if err != nil || cur.OpSeq != r.OpSeq {
+		return r, errors.Join(perr, err)
+	}
+	r = cur
 	// A conflict can mean that it is paused already: an earlier request worked, and its answer was lost.
 	open, conflict := unclear(perr), errors.Is(perr, ErrConflict)
 	if open || conflict {
@@ -67,7 +74,7 @@ func (s *Service) finishPause(ctx context.Context, e *svcEntry, r db.CloudSandbo
 		}
 		return out, fmt.Errorf("the pause has no clear answer yet: %w", perr)
 	}
-	r, err := s.backToRunning(ctx, r, perr.Error(), &db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
+	r, err = s.backToRunning(ctx, r, perr.Error(), &db.CloudEventRow{Type: protocol.CloudEventPauseRefused, ActorKind: protocol.CloudActorProvider, RequestID: reqID,
 		ProviderRequestID: firstNonEmpty(ProviderRequestIDOf(perr), res.ProviderRequestID), Data: map[string]any{"error": perr.Error()}})
 	if errors.Is(err, db.ErrCloudStateConflict) {
 		return r, fmt.Errorf("%w (%w)", perr, err)
@@ -84,7 +91,8 @@ func (s *Service) providerInfo(ctx context.Context, e *svcEntry, r db.CloudSandb
 // settleOperation takes over a pause or a wake whose server is gone or got no clear answer. What the provider
 // still runs is paused: nobody uses it.
 func (s *Service) settleOperation(ctx context.Context, e *svcEntry, r db.CloudSandboxRow) error {
-	r, err := s.transition(ctx, r, "", db.CloudSandboxPatch{ClaimFor: durp(pauseClaim)}, nil)
+	// Nobody knows for how long it ran after the save before its pause.
+	r, err := s.transition(ctx, r, "", db.CloudSandboxPatch{LookAgain: true, ClaimFor: durp(pauseClaim)}, nil)
 	if err != nil {
 		return err // another server took it
 	}

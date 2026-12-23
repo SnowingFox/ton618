@@ -48,6 +48,8 @@ type Store interface {
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
 	DelayCloudSave(ctx context.Context, id string, use int64, wait time.Duration, woke bool) error
 	CloudFailedSaveDays(ctx context.Context, id, why string) (int, error)
+	LookAtCloudWorkAgain(ctx context.Context, id string) error
+	LookAgainAfterOlderServers(ctx context.Context) (int64, error)
 	CloudPersonWarned(ctx context.Context, seen db.CloudDiskUse) (bool, error)
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
 	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)
@@ -218,6 +220,7 @@ type Service struct {
 	building       map[string]bool        // snapshot ids being built in this process
 	orphansSeen    map[string]bool        // service id + provider ref: orphaned in the last reconcile pass
 	wokenToSave    map[string]time.Time   // sandboxes woken for a last save, and when
+	oldSavesSeen   bool                   // LookAgainAfterOlderServers has run
 	deletingSnaps  bool                   // background released-snapshot delete worker is active
 	deleteDirty    bool                   // another release arrived while the delete worker ran
 	lastEventPrune time.Time              // last periodic cloud_sandbox_events data retention pass
