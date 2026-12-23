@@ -17,13 +17,13 @@ import type {
 } from "../protocol/fleet";
 import type {
   PermissionMode,
-  ThreadChat,
   TurnAttachment,
   TurnIntent,
   TurnReaction,
   TurnRecord,
   TurnReplyRef,
 } from "../protocol/targets";
+import type { ThreadChat } from "../protocol/thread-chat";
 import {
   type Ton618ApiTransport,
   type StripThis,
