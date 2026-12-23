@@ -267,7 +267,10 @@ func (c *Coordinator) finishTurn(
 			cut = true
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
-		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
+		classified, ours := m.overRunLimit() // written for the person
+		if !ours {
+			classified = c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)
+		}
 		end(protocol.TurnStatusFailed, classified.Code, classified.Message, protocol.ThreadStatusError)
 		_, _ = m.normalizer.Emit(ctx, protocol.StreamEvent{
 			Type:        "turn_failed",

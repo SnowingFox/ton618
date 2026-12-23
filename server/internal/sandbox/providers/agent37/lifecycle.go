@@ -76,8 +76,10 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 // waitRunning asks until ref runs. Their status can be a few seconds behind. Without a clear end the answer stays open,
 // and the service looks again later.
 func (d *Driver) waitRunning(ctx context.Context, meta sandbox.CallMeta, op, ref string) (instance, error) {
+	onItsWay := false // what it said last
 	for try := 0; ; try++ {
 		i, err := d.get(ctx, meta, ref)
+		cut := err != nil && ctx.Err() != nil // our time ended during the question
 		if err != nil && !errors.Is(err, sandbox.ErrRetryable) {
 			if yes, gerr := d.gone(ctx, meta, ref, err); yes {
 				return i, &sandbox.ProviderError{Op: op, Message: "it no longer exists", Kind: sandbox.ErrNotFound}
@@ -94,12 +96,13 @@ func (d *Driver) waitRunning(ctx context.Context, meta sandbox.CallMeta, op, ref
 		}
 		select {
 		case <-ctx.Done():
-			if err == nil { // it says that it is on its way, from their cold storage for example: no fault of the service
+			if err == nil || (cut && onItsWay) { // it says that it is on its way, from their cold storage for example: no fault of the service
 				return i, &sandbox.ProviderError{Op: op, Status: http.StatusGatewayTimeout, Message: "it is still starting", Kind: sandbox.ErrConflict}
 			}
 			return i, &sandbox.ProviderError{Op: op, Message: "timed out", Kind: sandbox.ErrRetryable}
 		case <-time.After(d.retryGap):
 		}
+		onItsWay = err == nil
 	}
 }
 
