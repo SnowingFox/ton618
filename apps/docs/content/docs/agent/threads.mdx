@@ -6,7 +6,7 @@ icon: MessagesSquare
 
 A **thread** is a conversation with one coding agent. It has a harness (Claude Code, Codex or OpenCode), a model and route, an effort level, a target and working directory, and optionally its own git branch and worktree. Each message you send starts a **turn**: the harness runs, and its text, thinking, tool calls and file changes stream into the transcript live.
 
-<Screenshot src="thread.webp" alt="A crew thread: the agent's summary, a 2 files changed card, and the composer with the model and the worktree branch" />
+<Screenshot src="thread.webp" alt="A crew thread: the agent's summary, a card with the changed file, and the composer with the model and the worktree branch" />
 
 Threads keep their session across turns, so the agent remembers the conversation. They survive server restarts, and a thread on a [cloud machine](/docs/workspace/machines) wakes the machine when you send it a message.
 
@@ -31,13 +31,19 @@ Sending while the agent works never cancels the turn. The message is a **steer**
 | **Cmd/Ctrl+Enter** | Always sends. |
 | **Shift+Enter** | New line. |
 
+If the running turn can't take a message, the message is never refused: it is listed under **Up next** and starts its own turn, in order, as soon as the running one ends.
+
 A steer waits above the composer until the harness picks it up. Until then you can **Edit queued message**, **Send now** or **Remove queued message**.
+
+When the server crashes, or stops without knowing that the agent has ended, something of that run may still work in the folder. Messages from people and other agents that waited behind it then don't start by themselves. The thread says **Check what the last run did, then send**: **Send** starts them, and **Remove** takes yours away. Anyone who can write in the thread can send them, agents can't. A message you send now starts at once, and its agent is told to look at what still runs. Timers and automations go on as well, and in a captain's or workstream's thread everything does.
 
 **Stop turn** (the stop button, shown while the agent works and the composer is empty) interrupts the main agent. Background subagents and shells keep running, the same as pressing Esc in Claude Code; stop them from the [activity panel](/docs/agent/background-tasks).
 
 Attach files and images by dropping them on the composer; type `@` to mention files and `/` for [commands and skills](/docs/agent/slash-commands).
 
 A long paste (5 lines or more, or 500 characters or more) becomes a **Clipboard** card instead of filling the input. Click the card to preview it, put it back as text or remove it. The whole text is sent at the place where you pasted it; what you type right there goes in front of it. A paste over selected text stays text. To paste straight into the input, press **Cmd/Ctrl+Shift+V** (**Cmd+Option+Shift+V** in the Mac app).
+
+<Screenshot src="paste-card.webp" alt="The composer with a question and a Clipboard card that holds a long pasted log" />
 
 ```bash
 ton threads steer abe88bb5 "Skip the UI tests for now"
@@ -84,6 +90,8 @@ On a thread, captain or Workstream page, click a link to another thread: it open
 - **It is the whole thread.** Read it, send and steer, stop it, and answer its questions, approvals and plans. The line at the top names the thread, and everything you do in the tab goes to that thread only.
 - **Several at once.** Each thread has one tab, and clicking an open one brings it to the front. The tab shows whether the thread is working or needs you. Point at it to close it. Your newest thread tabs are still there after a reload.
 - **On its own page.** Select **Open full page** at the top of the tab, or Cmd-click or Ctrl-click a link to open it in a browser tab. On a phone, links always open the full page.
+
+<Screenshot src="thread-tab.webp" alt="A crew thread open as a tab beside the captain's chat, with its own message box" />
 
 ## Watch the context window
 

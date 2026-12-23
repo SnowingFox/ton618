@@ -13,6 +13,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -158,7 +159,7 @@ func (s *Server) flushAndRetireThreadDriveMirror(ctx context.Context, before pro
 	flushCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := s.drive.RetireSandboxDrive(flushCtx, execTarget, driveDir, before.WorkspaceID, flushCap, before.ID, driveThreadAuthorLabel(before)); err != nil {
-		log.Printf("drive: retire sandbox mirror for thread %s (prev=%s next=%s): %v", before.ID, prevCap, nextCap, err)
+		log.Printf("drive: retire sandbox mirror for thread %s (prev=%s next=%s): %s", before.ID, prevCap, nextCap, errkind.Of(err))
 		return err
 	}
 	return nil
@@ -226,14 +227,14 @@ func (s *Server) retireOneDisallowedCrewDriveMirror(ctx context.Context, beforeC
 	tgtCfg, err := s.db.GetTarget(retireCtx, crew.TargetID)
 	if err != nil {
 		if !errors.Is(err, db.ErrNotFound) {
-			log.Printf("drive: visibility tighten lookup target for crew %s: %v", crew.ID, err)
+			log.Printf("drive: visibility tighten lookup target for crew %s: %s", crew.ID, errkind.Of(err))
 		}
 		return
 	}
 	_, execTarget, err := s.cloudExecTarget(retireCtx, tgtCfg, crew.ID)
 	if err != nil {
 		if !errors.Is(err, errSandboxNotRunning) {
-			log.Printf("drive: visibility tighten exec target for crew %s: %v", crew.ID, err)
+			log.Printf("drive: visibility tighten exec target for crew %s: %s", crew.ID, errkind.Of(err))
 		}
 		return
 	}
@@ -245,11 +246,11 @@ func (s *Server) retireOneDisallowedCrewDriveMirror(ctx context.Context, beforeC
 		if err := s.drive.RetireSandboxDrive(retireCtx, execTarget, driveDir, crew.WorkspaceID, afterCap.ID, crew.ID, driveThreadAuthorLabel(crew)); err == nil {
 			return
 		} else {
-			log.Printf("drive: visibility tighten flush+retire crew %s (captain %s) failed, quarantining unsaved files and purging mirror: %v", crew.ID, afterCap.ID, err)
+			log.Printf("drive: visibility tighten flush+retire crew %s (captain %s) failed, quarantining unsaved files and purging mirror: %s", crew.ID, afterCap.ID, errkind.Of(err))
 		}
 	}
 	if _, err := s.drive.ClearDisallowedSandboxDrive(retireCtx, execTarget, driveDir, true); err != nil {
-		log.Printf("drive: visibility tighten quarantine+purge crew %s (captain %s): %v", crew.ID, afterCap.ID, err)
+		log.Printf("drive: visibility tighten quarantine+purge crew %s (captain %s): %s", crew.ID, afterCap.ID, errkind.Of(err))
 	}
 }
 
@@ -267,7 +268,7 @@ func (s *Server) listCaptainBoundThreads(ctx context.Context, workspaceID, capta
 			f.Offset = offset
 			batch, err := s.db.ListThreads(ctx, f)
 			if err != nil {
-				log.Printf("drive: list threads bound to captain %s: %v", captainID, err)
+				log.Printf("drive: list threads bound to captain %s: %s", captainID, errkind.Of(err))
 				return
 			}
 			for _, th := range batch {

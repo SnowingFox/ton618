@@ -46,6 +46,7 @@ func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.Execution
 	}
 
 	// Fallback transport: `codex exec --json`
+	logFallback(req, "codex exec", err)
 	return r.startExecFallbackTurn(ctx, execTarget, req, cb)
 }
 
@@ -97,7 +98,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	env := codexEnv(req)
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
 	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
-	proc, err := execTarget.ExecStream(context.Background(), target.ExecRequest{
+	proc, err := req.startAgent(context.Background(), execTarget, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
@@ -156,11 +157,19 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		resumeParams := map[string]any{
 			"threadId": sessionID,
 			"cwd":      req.Cwd,
+			// The history would come back as one line, and past MaxScannerBufferBytes nothing can
+			// read it: the turn then ran in the fallback, which takes no messages (TON-381).
+			"excludeTurns": true,
 		}
 		if req.SystemInstructions != "" {
 			resumeParams["developerInstructions"] = req.SystemInstructions
 		}
 		threadRaw, threadErr = conn.Call(threadCtx, "thread/resume", resumeParams)
+		if threadErr != nil && !conn.Alive() {
+			cancelThread()
+			_ = conn.Close()
+			return nil, fmt.Errorf("codex thread/resume: %w", threadErr)
+		}
 		if threadErr != nil {
 			// Fall back to starting a fresh thread if resume failed; it gets the prior
 			// conversation ton618 rendered, so nothing is lost (TON-141).

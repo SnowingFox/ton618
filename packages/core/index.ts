@@ -1,9 +1,11 @@
 export * from "./ads/answer-ad-place";
+export type { AnswerAd } from "./ads/answer-ad";
 export { forgetOwnTurn, isOwnTurn } from "./ads/own-turns";
 export * from "./api";
 export * from "./platform";
 export * from "./protocol";
 export * from "./queries";
+export * from "./queries/answer-ad";
 export * from "./queries/issue-asks";
 export * from "./queries/memory";
 export * from "./queries/memory-keys";

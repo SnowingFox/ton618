@@ -59,10 +59,10 @@ export interface SteeredTurnResponse extends SteerReceipt {
 export type SendTurnResult = TurnRecord | SteeredTurnResponse | QueuedSendResponse;
 
 /**
- * A send to a workstream while another member's turn runs (TON-228): the message waits on the
- * server, visible to every member, and is sent when that turn ends.
+ * The running turn doesn't take the message (TON-228, TON-381): it waits on the server, visible to
+ * everyone in the thread, and is sent when that turn ends.
  */
-export function isQueuedSendResponse(res: SendTurnResult | undefined): res is QueuedSendResponse {
+export function isQueuedSendResponse(res: SendTurnResult | SteerReceipt | undefined): res is QueuedSendResponse {
   return Boolean(res && (res as QueuedSendResponse).queued && typeof (res as QueuedSendResponse).queued.id === "string");
 }
 
@@ -222,7 +222,10 @@ export const turnClientMethods = {
     );
   },
 
-  /** Queue a steer message; resolves with a receipt (older servers return nothing). */
+  /**
+   * Steer the running turn; resolves with a receipt (older servers return nothing), or with the
+   * queued message when that turn takes none.
+   */
   steerTurn(
     this: Ton618ApiTransport,
     threadId: string,
@@ -230,8 +233,8 @@ export const turnClientMethods = {
     attachments?: TurnAttachment[],
     intent?: TurnIntent,
     replyTo?: TurnReplyRef,
-  ): Promise<SteerReceipt | undefined> {
-    return this.request<SteerReceipt | undefined>(
+  ): Promise<SteerReceipt | QueuedSendResponse | undefined> {
+    return this.request<SteerReceipt | QueuedSendResponse | undefined>(
       `/api/threads/${enc(threadId)}/steer`,
       {
         method: "POST",

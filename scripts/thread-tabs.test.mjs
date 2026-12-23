@@ -355,6 +355,37 @@ describe.skipIf(!hasChromium())("another thread beside the page's (TON-219)", ()
     await missing.waitFor();
   }), TIMEOUT);
 
+  // TON-396: the browser holds the newest turns, the wanted one is older, and the server takes its time.
+  test("a jump past the cached part of a thread waits for the server instead of calling the turn missing", () => run({ path: "/captains/outcomes/OUT-1" }, async ({ page, all }) => {
+    const [turn] = detail(all.cap).turns;
+    const [block] = detail(all.cap).blocks;
+    const newest = [2, 3, 4].map((n) => ({ ...turn, id: `turn-${n}`, turnIndex: n }));
+    const long = "A long answer. ".repeat(200); // fills the screen, so the page doesn't load older turns by itself
+    let delay = 0;
+    let answered = false;
+    await page.route(/\/api\/threads\/cap(\?|$)/, async (route) => {
+      await new Promise((done) => setTimeout(done, delay));
+      answered = delay > 0;
+      await route.fulfill({ json: {
+        ...detail(all.cap), latestSeq: 9, totalTurns: 4, hasMoreTurns: true, oldestTurnIndex: 2, turns: newest,
+        blocks: newest.map((t) => ({ ...block, id: `text-${t.id}`, turnId: t.id, seq: t.turnIndex * 2, content: long })),
+      } }).catch(() => undefined);
+    });
+    await page.route(/\/api\/threads\/cap\/history(\?|$)/, (route) => route.fulfill({ json: { turns: [{ ...turn, turnIndex: 1 }], blocks: [{ ...block, seq: 1 }], hasMoreTurns: false, totalTurns: 4, oldestTurnIndex: 1 } }));
+    await page.goto("https://fixture.invalid/captains/cap");
+    await page.locator('[data-turn-id="turn-4"]').waitFor();
+    await page.waitForTimeout(1700); // the copy is written after a pause
+    await page.goto("https://fixture.invalid/captains/outcomes/OUT-1");
+    delay = 6000;
+    await page.locator('[data-slot="outcome-activity-turn"]').click();
+    await page.locator('[data-turn-id="turn-4"]').waitFor();
+    expect(answered).toBe(false); // what is on screen is the copy, without the wanted turn
+    expect(await page.locator('[data-turn-id="turn-cap"]').count()).toBe(0);
+    await page.locator('[data-turn-id="turn-cap"][data-focus-ring]').waitFor({ timeout: 10_000 });
+    expect(answered).toBe(true);
+    expect(await page.getByText("The original message is no longer in this thread").count()).toBe(0);
+  }), 30_000);
+
   test("a refused answer, approval or plan is reported after its tab was left, and the answer keeps its text", () => run({}, async ({ page, chat, chip, pane, tab, all }) => {
     const waiting = (block) => {
       const d = detail(all["th-b"]);

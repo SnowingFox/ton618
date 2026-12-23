@@ -89,7 +89,7 @@ func (t *openCodeACPTurn) SteerWithOptions(ctx context.Context, input SteerInput
 		return SteerReceipt{}, err
 	}
 	if t.cancelled.Load() {
-		return SteerReceipt{}, errors.New("turn cancelled")
+		return SteerReceipt{}, fmt.Errorf("%w: opencode turn cancelled", ErrTurnClosing)
 	}
 	if !t.conn.Alive() {
 		return SteerReceipt{}, fmt.Errorf("%w: opencode acp connection closed", ErrTurnClosing)

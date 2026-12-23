@@ -162,6 +162,7 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
   recentThreadIds: [],
   activeThreadId: null,
   besideThreads: {},
+  forgotten: {},
 
   setActiveThread: (threadId) =>
     set((store) => {
@@ -350,6 +351,10 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   replaceOptimisticTurn: (threadId, tempId, realTurn) =>
     set((store) => {
+      if (isThreadLost(threadId)) {
+        dropLocalSend(tempId);
+        return store;
+      }
       const prev =
         store.threads[threadId] ?? createEmptyThreadStreamState(threadId);
       // The reply names the pair; the send keeps its row only if that row is still the one shown.
@@ -469,6 +474,11 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
       return { threads: { ...store.threads, [threadId]: withoutTurns(prev, removed) } };
     }),
 
+  forgetThread: (threadId) => {
+    useThreadStreamStore.getState().clearThread(threadId);
+    set(({ forgotten }) => ({ forgotten: { ...forgotten, [threadId]: (forgotten[threadId] ?? 0) + 1 } }));
+  },
+
   clearThread: (threadId) =>
     set((store) => {
       if (!(threadId in store.threads)) return store;
@@ -482,3 +492,19 @@ export const useThreadStreamStore = create<ThreadStreamStore>((set) => ({
 
   reset: () => set({ threads: {}, recentThreadIds: [], activeThreadId: null, besideThreads: {} }),
 }));
+
+/**
+ * The person lost this thread, and no answer from the server has given it back since. What somebody
+ * else wrote in it must not be put anywhere again, also not by an answer that arrives late.
+ */
+export function isThreadLost(threadId: string): boolean {
+  const { forgotten, threads } = useThreadStreamStore.getState();
+  return (forgotten[threadId] ?? 0) > 0 && !threads[threadId]?.hydratedThread;
+}
+
+/** Taken before a read: false once the thread was forgotten meanwhile, so the answer is dropped. */
+export function threadReadGuard(threadId: string): () => boolean {
+  const count = () => useThreadStreamStore.getState().forgotten[threadId] ?? 0;
+  const before = count();
+  return () => count() === before;
+}

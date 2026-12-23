@@ -356,6 +356,7 @@ func (l *LocalTarget) ExecStream(ctx context.Context, req ExecRequest) (*StreamP
 		c := l.buildCmdWithEnv(req, env, resolvedPath)
 		p, err := startStreamingCmd(ctx, c)
 		if err == nil {
+			p.Exited = p.exitedItself
 			proc = p
 			return true
 		}

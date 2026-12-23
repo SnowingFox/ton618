@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -233,7 +234,7 @@ func (c *Coordinator) prepareBotTurn(
 			defer cancelOc()
 			list, err := outcomesFn(ocCtx, thread.ID)
 			if err != nil {
-				log.Printf("bot preamble: load outcomes for %s: %v", thread.ID, err)
+				log.Printf("bot preamble: load outcomes for %s: %s", thread.ID, errkind.Of(err))
 				return
 			}
 			outcomes = list
@@ -247,7 +248,7 @@ func (c *Coordinator) prepareBotTurn(
 			defer cancelIss()
 			list, err := issuesFn(issCtx, thread.WorkspaceID, thread.ProjectID, thread.ID)
 			if err != nil {
-				log.Printf("bot preamble: load open issues for %s: %v", thread.ID, err)
+				log.Printf("bot preamble: load open issues for %s: %s", thread.ID, errkind.Of(err))
 				return
 			}
 			openIssues = list
@@ -261,7 +262,7 @@ func (c *Coordinator) prepareBotTurn(
 			defer cancelFl()
 			list, total, err := flowsFn(flCtx, thread.WorkspaceID, thread.ID)
 			if err != nil {
-				log.Printf("bot preamble: load active flows for %s: %v", thread.ID, err)
+				log.Printf("bot preamble: load active flows for %s: %s", thread.ID, errkind.Of(err))
 				return
 			}
 			activeFlows = list

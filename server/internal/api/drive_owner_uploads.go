@@ -8,6 +8,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -53,7 +54,7 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 		if blobID := strings.TrimSpace(att.BlobID); blobID != "" {
 			row, err := s.db.GetUploadedAttachment(ctx, blobID)
 			if err != nil {
-				log.Printf("drive: auto-save lookup attachment %s for captain %s: %v", blobID, thread.ID, err)
+				log.Printf("drive: auto-save lookup attachment %s for captain %s: %s", blobID, thread.ID, errkind.Of(err))
 				continue
 			}
 			if row.WorkspaceID != thread.WorkspaceID ||
@@ -78,7 +79,7 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 				Note:        "Saved from chat upload",
 			})
 			if err != nil {
-				log.Printf("drive: auto-save attachment %s for captain %s: %v", blobID, thread.ID, err)
+				log.Printf("drive: auto-save attachment %s for captain %s: %s", blobID, thread.ID, errkind.Of(err))
 				continue
 			}
 			out[i].DrivePath = entry.Path
@@ -105,7 +106,7 @@ func (s *Server) saveOwnerAttachmentsToDrive(
 				Note:        "Saved from chat upload",
 			})
 			if err != nil {
-				log.Printf("drive: auto-save inline image %s for captain %s: %v", att.ID, thread.ID, err)
+				log.Printf("drive: auto-save inline image %s for captain %s: %s", att.ID, thread.ID, errkind.Of(err))
 				continue
 			}
 			out[i].DrivePath = entry.Path

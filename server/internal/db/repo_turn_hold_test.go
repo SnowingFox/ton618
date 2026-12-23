@@ -471,7 +471,7 @@ func TestQueueWaitsForTheRunningTurn(t *testing.T) {
 	if list, _ := store.ListThreadQueuedMessages(ctx, th.ID); len(list) != 1 {
 		t.Fatalf("queue = %+v", list)
 	}
-	if _, err := store.ReconcileOrphanedActiveStateForThreads(ctx, []string{th.ID}); err != nil {
+	if _, err := store.ReconcileOrphanedTurns(ctx, map[string]string{th.ID: ""}); err != nil {
 		t.Fatal(err)
 	}
 	if err := start("two", two); err != nil {

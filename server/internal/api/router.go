@@ -245,6 +245,7 @@ func (s *Server) Router() http.Handler {
 		api.Put("/workstreams/{id}/chat-binding", s.handlePutWorkstreamChatBinding)
 		api.Delete("/workstreams/{id}/chat-binding", s.handleDeleteWorkstreamChatBinding)
 		api.Delete("/threads/{id}/queue/{queuedId}", s.handleWithdrawQueued)
+		api.Post("/threads/{id}/queue/send-after-cut", s.handleSendAfterCut)
 		api.Get("/captains", s.handleListCaptains)
 		api.Post("/captains", s.handleCreateCaptain)
 		api.Patch("/captains/{id}", s.handleUpdateCaptain)
@@ -319,6 +320,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/threads/{id}/crew-replies/{callId}", s.handleGetCrewReply)
 		api.Post("/threads/{id}/for-owner", s.handleMarkTurnForOwner)
 		api.Put("/threads/{id}/turns/{turnId}/reactions", s.handleSetTurnReaction)
+		api.Post("/threads/{id}/turns/{turnId}/ad-claim", s.handleClaimAnswerAd)
 		api.Post("/threads/{id}/turns/{turnId}/edit", s.handleEditTurn)
 		api.Post("/threads/{id}/turns/{turnId}/rewind", s.handleRewindTurn)
 		api.Post("/threads/{id}/cancel", s.handleCancelTurn)
@@ -500,7 +502,7 @@ func dbErrorResponse(err error, notFoundMsg string) (status int, code, msg strin
 	case errors.Is(err, db.ErrConflict):
 		return http.StatusConflict, "conflict", "this changed at the same time somewhere else; reload and try again"
 	}
-	logInternalError(nil, "internal_error", err)
+	logInternalError("internal_error", err)
 	return http.StatusInternalServerError, "internal_error", "something went wrong on our side; try again"
 }
 

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -454,7 +455,7 @@ func (c *Coordinator) syncCLI(ctx context.Context, execTarget target.ExecutionTa
 		log.Printf("machine %s: synced ton CLI %s", where, shortSHA(b.sha))
 	}
 	if err != nil {
-		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %s", where, sanitizeSetupDetail(err.Error()))
+		log.Printf("machine %s: ton CLI sync failed (keeping the image CLI): %s", where, errkind.Of(err))
 	}
 	return cliSyncReport{path: cliPath, uploaded: uploaded, sha: b.sha, err: err}
 }

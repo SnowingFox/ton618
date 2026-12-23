@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -66,9 +67,9 @@ func (c *Coordinator) finishTurn(
 		if onFin != nil {
 			onFin(thread.ID)
 		}
-		// Members who wrote while this turn ran are next (TON-228).
+		// What was written while this turn ran is next (TON-228, TON-381).
 		if !m.shutdown.Load() {
-			c.afterWorkstreamTurn(thread)
+			go c.DrainThreadQueue(context.Background(), thread.ID)
 		}
 	}()
 
@@ -123,7 +124,7 @@ func (c *Coordinator) finishTurn(
 					}
 				}
 			} else {
-				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %v", turnRecord.ID, thread.ID, retryErr)
+				log.Printf("turn %s (thread %s): fresh-session retry failed to start: %s", turnRecord.ID, thread.ID, errkind.Of(retryErr))
 			}
 		}
 	}
@@ -193,7 +194,7 @@ func (c *Coordinator) finishTurn(
 
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	tell, summary := "", ""
+	tell, summary, cut := "", "", false
 	var answers []db.ChatAnswer
 	answer := func(status db.ChatAnswerStatus, text string) {
 		sources := append([]*protocol.MessageSource{turnRecord.Source}, m.allSteerSources()...)
@@ -201,7 +202,7 @@ func (c *Coordinator) finishTurn(
 	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait)})
 	}
 
 	switch {
@@ -231,6 +232,7 @@ func (c *Coordinator) finishTurn(
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
 			// message continues the same native session.
+			cut = true
 			m.normalizer.InterruptOpenTasks(ctx)
 			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {
@@ -253,6 +255,8 @@ func (c *Coordinator) finishTurn(
 		if !m.shutdown.Load() {
 			tell, summary = "failed", outcome.ErrorMessage
 			answer(db.ChatAnswerFailed, "")
+		} else {
+			cut = true
 		}
 		m.normalizer.InterruptOpenTasks(ctx)
 		classified := c.classifyErrorForTurn(ctx, thread, turnRecord.ID, turnReq, m, outcome.ErrorCode, outcome.ErrorMessage)

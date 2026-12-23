@@ -15,6 +15,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -640,7 +641,7 @@ func (s *Server) maybeWakeOnIssueComment(p auth.Principal, wsID, senderUserID st
 				continue
 			}
 			if err := s.coordinator.NotifyIssueComment(wakeCtx, targetID, iss, comment, senderUserID); err != nil {
-				log.Printf("issues: wake %s for comment on %s: %v", targetID, iss.Code, err)
+				log.Printf("issues: wake %s for comment on %s: %s", targetID, iss.Code, errkind.Of(err))
 			}
 		}
 	}()

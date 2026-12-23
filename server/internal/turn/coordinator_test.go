@@ -1453,7 +1453,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	coord := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, routeResolver)
 	coord.SetGatewayRelay(func(_ context.Context, kind protocol.TargetKind) string {
 		if kind == protocol.TargetKindSSH {
-			return "http://10.0.0.5:8618/gateway"
+			return "http://127.0.0.1:1/gateway"
 		}
 		return ""
 	})
@@ -1499,7 +1499,7 @@ func TestCoordinatorCaptainSupervisionInjectionAndRemoteRelayRouting(t *testing.
 	if strings.Contains(captured.SystemInstructions, "## Ton618 Workspace CLI") {
 		t.Fatalf("captain thread should receive Captain Coordinator Brief, not non-captain Workspace CLI brief")
 	}
-	if captured.RouteMeta.BaseURL != "http://10.0.0.5:8618/gateway" {
+	if captured.RouteMeta.BaseURL != "http://127.0.0.1:1/gateway" {
 		t.Fatalf("expected remote SSH Magpie turn to use gateway relay URL, got %q", captured.RouteMeta.BaseURL)
 	}
 	// Crew thread (non-captain) in a worktree: same env, captain id points at its captain,

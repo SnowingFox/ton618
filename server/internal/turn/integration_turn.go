@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -80,7 +81,7 @@ func (c *Coordinator) prepareIntegrationTurn(
 			defer cancelIss()
 			list, err := issuesFn(issCtx, persona.WorkspaceID, persona.ProjectID, persona.ID)
 			if err != nil {
-				log.Printf("integration preamble: load open issues for %s: %v", thread.ID, err)
+				log.Printf("integration preamble: load open issues for %s: %s", thread.ID, errkind.Of(err))
 				return
 			}
 			openIssues = list
@@ -94,7 +95,7 @@ func (c *Coordinator) prepareIntegrationTurn(
 			defer cancelFl()
 			list, _, err := flowsFn(flCtx, persona.WorkspaceID, persona.ID)
 			if err != nil {
-				log.Printf("integration preamble: load active flows for %s: %v", thread.ID, err)
+				log.Printf("integration preamble: load active flows for %s: %s", thread.ID, errkind.Of(err))
 				return
 			}
 			// Scope to flows created in this external conversation and never expose outcome plan

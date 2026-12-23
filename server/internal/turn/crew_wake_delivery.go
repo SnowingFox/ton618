@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -135,7 +136,7 @@ func (c *Coordinator) sendLeftCrewUpdates(ctx context.Context) {
 	}
 	left, err := ts.TakeLeftCrewUpdates(ctx, leftCrewUpdateAge, leftCrewUpdateEnd)
 	if err != nil {
-		log.Printf("turns: %v", err)
+		log.Printf("turns: %s", errkind.Of(err))
 	}
 	for _, u := range left {
 		c.sendCrewUpdate(ctx, u)
@@ -150,7 +151,7 @@ func (c *Coordinator) settleCrewUpdates(ids []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := ts.SettleCrewUpdates(ctx, ids); err != nil {
-		log.Printf("turns: %v", err)
+		log.Printf("turns: %s", errkind.Of(err))
 	}
 }
 
@@ -193,7 +194,7 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 	case queuedRunUnsendable(err):
 		c.settleCrewUpdates(storedUpdateIDs(source))
 	case err != nil:
-		log.Printf("thread %s: crew update not delivered yet: %v", botID, err)
+		log.Printf("thread %s: crew update not delivered yet: %s", botID, errkind.Of(err))
 	case res.Steer != nil:
 		c.settleCrewUpdates(storedUpdateIDs(source)) // the running turn has them
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -92,7 +93,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 	defer cancel()
 	flows, err := s.db.ListActiveFlowsForIdleSweep(cctx, 500)
 	if err != nil {
-		log.Printf("flows: idle sweep: %v", err)
+		log.Printf("flows: idle sweep: %s", errkind.Of(err))
 		return 0
 	}
 	byCaptain := map[string][]protocol.Flow{}
@@ -144,7 +145,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			if closeNudgeDue(f, now, readyAfter) {
 				ok, err := s.db.ClaimFlowCloseNudge(cctx, f.ID, human, now, readyAfter, after)
 				if err != nil {
-					log.Printf("flows: close claim %s: %v", f.Code, err)
+					log.Printf("flows: close claim %s: %s", f.Code, errkind.Of(err))
 				} else if ok {
 					nudges = append(nudges, idleNudge{flow: f, close: true})
 					closeClaims[f.ID] = true
@@ -155,7 +156,7 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 			}
 			claimed, err := s.db.ClaimFlowIdleNudges(cctx, f.ID, claims, human, now, after)
 			if err != nil {
-				log.Printf("flows: idle claim %s: %v", f.Code, err)
+				log.Printf("flows: idle claim %s: %s", f.Code, errkind.Of(err))
 				continue
 			}
 			ok := make(map[string]bool, len(claimed))
@@ -174,17 +175,17 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		}
 		msg, src := formatFlowIdleWake(nudges, now)
 		if err := waker.AutoWakeCaptain(cctx, captainID, msg, src); err != nil {
-			log.Printf("flows: idle wake %s: %v", captainID, err)
+			log.Printf("flows: idle wake %s: %s", captainID, errkind.Of(err))
 			continue
 		}
 		for flowID, keys := range claimedKeys {
 			if err := s.db.MarkFlowIdleNudgesDelivered(cctx, flowID, keys, claimedAt.Add(-time.Second)); err != nil {
-				log.Printf("flows: idle delivered %s: %v", flowID, err)
+				log.Printf("flows: idle delivered %s: %s", flowID, errkind.Of(err))
 			}
 		}
 		for flowID := range closeClaims {
 			if err := s.db.MarkFlowCloseNudgeDelivered(cctx, flowID, claimedAt.Add(-time.Second)); err != nil {
-				log.Printf("flows: close delivered %s: %v", flowID, err)
+				log.Printf("flows: close delivered %s: %s", flowID, errkind.Of(err))
 			}
 		}
 		sent++

@@ -56,7 +56,7 @@ func (r *OpenCodeRunner) startRunFallbackTurn(ctx context.Context, execTarget ta
 	er.Stdin = nil
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := execTarget.ExecStream(turnCtx, er)
+	proc, err := req.startAgent(turnCtx, execTarget, er)
 	if err != nil {
 		cancelCtx()
 		cleanupImgs()
@@ -111,7 +111,7 @@ type openCodeRunTurn struct {
 }
 
 func (t *openCodeRunTurn) Steer(_ context.Context, _ string) error {
-	return errors.New("steer is not supported in opencode run fallback mode")
+	return fmt.Errorf("%w: opencode run takes no messages while it works", ErrInputRefused)
 }
 
 func (t *openCodeRunTurn) Cancel(_ context.Context) error {

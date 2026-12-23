@@ -19,7 +19,7 @@ func TestSubscriptionTurnNeverGatedOnCredits(t *testing.T) {
 		route turn.RouteInfo
 	}{
 		{"claude subscription", turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "claude"}}},
-		{"own key", turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "prov-1", BaseURL: "https://api.anthropic.com", Provider: "anthropic"}}},
+		{"own key", turn.RouteInfo{RouteKind: protocol.RouteKindBYOK, Meta: harness.RouteMeta{RouteID: "prov-1", BaseURL: "http://127.0.0.1:1", Provider: "anthropic"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// 1. A normal turn runs: no credits check anywhere on the turn path.

@@ -16,6 +16,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
+// errLineTooLong: past this size nothing can read what the agent sent.
+var errLineTooLong = fmt.Errorf("a line longer than %d MB", MaxScannerBufferBytes>>20)
+
 type rpcError struct {
 	Code    int             `json:"code"`
 	Message string          `json:"message"`
@@ -113,8 +116,9 @@ func (c *jsonRPCConn) readLoop() {
 		if c.proc.Stdout != nil {
 			_ = c.proc.Stdout.Close()
 		}
-		c.failAllPending()
+		// In this order: a call that starts in between sees the end instead of waiting for its answer.
 		close(c.doneCh)
+		c.failAllPending()
 	}()
 
 	scanner := bufio.NewScanner(c.proc.Stdout)
@@ -168,6 +172,9 @@ func (c *jsonRPCConn) readLoop() {
 		}
 	}
 	c.readErr = scanner.Err()
+	if errors.Is(c.readErr, bufio.ErrTooLong) {
+		c.readErr = errLineTooLong
+	}
 }
 
 func (c *jsonRPCConn) failAllPending() {
@@ -216,6 +223,14 @@ func (c *jsonRPCConn) writeLineAs(w *inputWrite, v any) error {
 // Call sends a JSON-RPC 2.0 request and waits for its matching response. When ctx ends first, the
 // error is ctx's own if the request was never sent, else ErrInputUnknown.
 func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	result, err := c.call(ctx, method, params)
+	if err != nil {
+		return nil, c.callFailed(method, err)
+	}
+	return result, nil
+}
+
+func (c *jsonRPCConn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	idNum := c.nextID.Add(1)
 	idRaw := json.RawMessage(strconv.FormatInt(idNum, 10))
 	key := "n:" + strconv.FormatInt(idNum, 10)
@@ -225,7 +240,7 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 	select {
 	case <-c.doneCh:
 		c.pendingMu.Unlock()
-		return nil, errors.New("jsonrpc connection closed")
+		return nil, c.closedErr(method)
 	default:
 		c.pending[key] = ch
 	}
@@ -253,10 +268,7 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 	select {
 	case resp := <-ch:
 		if resp.Closed {
-			if stderr := c.Stderr(); stderr != "" {
-				return nil, fmt.Errorf("jsonrpc connection closed during %s: %s", method, stderr)
-			}
-			return nil, fmt.Errorf("jsonrpc connection closed during %s", method)
+			return nil, c.closedErr(method)
 		}
 		if resp.Err != nil {
 			return nil, resp.Err
@@ -268,6 +280,17 @@ func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json
 		c.pendingMu.Unlock()
 		return nil, ErrInputUnknown
 	}
+}
+
+// closedErr says why the connection ended. Only for use after it did.
+func (c *jsonRPCConn) closedErr(method string) error {
+	if c.readErr != nil {
+		return fmt.Errorf("jsonrpc connection closed during %s: %w", method, c.readErr)
+	}
+	if stderr := c.Stderr(); stderr != "" {
+		return fmt.Errorf("jsonrpc connection closed during %s: %s", method, stderr)
+	}
+	return fmt.Errorf("jsonrpc connection closed during %s", method)
 }
 
 // Notify sends a JSON-RPC 2.0 notification (no response expected).

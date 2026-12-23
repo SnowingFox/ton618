@@ -1,4 +1,4 @@
-import { lastBlock, parseMarkdown, type MdastNode, type MdastPoint } from "./stream-parts"
+import { isEscaped, lastBlock, parseMarkdown, type MdastNode, type MdastPoint } from "./stream-parts"
 
 /**
  * Draws text whose end has not come yet as it will look then (TON-389): bold and struck text, inline
@@ -16,13 +16,6 @@ function opens(mark: string, before: string | undefined, after: string | undefin
   if (isSpace(after)) return false
   if (mark === "__" && before !== undefined && /\w/.test(before)) return false
   return !PUNCTUATION_RE.test(after!) || isSpace(before) || PUNCTUATION_RE.test(before!)
-}
-
-/** An odd number of backslashes before it: the character is only itself. */
-function isEscaped(source: string, at: number): boolean {
-  let from = at
-  while (source[from - 1] === "\\") from -= 1
-  return (at - from) % 2 === 1
 }
 
 /** Where the text after a mark starts in the source, or -1 when the mark is not one there (an escape). */

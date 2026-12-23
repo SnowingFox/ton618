@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -22,6 +23,8 @@ type turnEnd struct {
 	thread           protocol.ThreadStatus
 	tell, summary    string          // the crew update's status ("" = none, or it is stored) and text
 	answers          []db.ChatAnswer // for the chats that wrote to the turn
+	cut              bool            // this server ended it because it stops
+	agentStopped     bool            // cut, and its agent has ended
 }
 
 const turnEndTries = 3
@@ -45,7 +48,7 @@ func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.C
 			return update
 		}
 		if try == turnEndTries {
-			log.Printf("turn %s (thread %s): its end is not saved yet: %v", e.turnID, e.threadID, err)
+			log.Printf("turn %s (thread %s): its end is not saved yet: %s", e.turnID, e.threadID, errkind.Of(err))
 			c.mu.Lock()
 			c.unwritten[e.turnID] = e
 			c.mu.Unlock()
@@ -71,6 +74,15 @@ func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.
 		c.cfgMu.RUnlock()
 		if onAnswers != nil {
 			onAnswers()
+		}
+		return update, nil
+	}
+	if cs, ok := c.store.(cutTurnStore); ok && e.cut {
+		if err := cs.EndCutTurn(ctx, e.turnID, e.status, e.code, e.message, &e.durationMS, e.agentStopped); err != nil && !errors.Is(err, db.ErrNotFound) {
+			return update, err
+		}
+		if !e.agentStopped {
+			c.NotifyQueueChanged(ctx, e.threadID)
 		}
 		return update, nil
 	}
