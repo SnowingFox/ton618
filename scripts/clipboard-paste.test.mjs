@@ -162,6 +162,8 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await t.page.evaluate(() => window.pasteFixture.mention());
     await t.box.press("ControlOrMeta+End");
     await t.paste(t.box, `Use /paper for this\n${P}`);
+    await t.reload();
+    expect(await t.page.locator('[data-mention-kind="captain"]').count()).toBe(1);
     await t.page.evaluate(() => window.pasteFixture.quote());
     await t.box.focus();
     await t.page.keyboard.press("Escape");

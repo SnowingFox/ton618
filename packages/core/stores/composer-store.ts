@@ -149,11 +149,21 @@ function isSameFavorite(a: FavoriteModelSlot, b: FavoriteModelSlot): boolean {
 }
 
 type Drafts = Pick<ComposerState, "draftsByThread" | "pastedByThread">;
-/** What is saved: everything but the attachments, quotes and what belongs to one visit. */
+/** Only the fields needed to resolve written @mentions survive. Uploads and quotes stay in memory. */
 type SavedComposer = Omit<
   ComposerState,
   "attachmentsByThread" | "replyToByThread" | "attachments" | "planMode" | "selectedBranch"
->;
+> & { mentionsByThread?: Record<string, TurnAttachment[]> };
+
+function draftMentions(state: ComposerState): Record<string, TurnAttachment[]> {
+  const kept: Record<string, TurnAttachment[]> = {};
+  for (const [key, items] of Object.entries(state.attachmentsByThread)) {
+    if (!state.draftsByThread[key]?.includes("@")) continue;
+    const mentions = items.filter((a) => a.token && a.kind !== "file" && a.kind !== "image" && a.kind !== "skill" && a.kind !== "clipboard");
+    if (mentions.length) kept[key] = mentions.map(({ id, kind, name, token, ref, path }) => ({ id, kind, name, token, ref, path }));
+  }
+  return kept;
+}
 
 export function draftAt(state: Drafts, threadId: string): Draft {
   return {
@@ -400,18 +410,26 @@ export const useComposerStore = create<ComposerStore>()(
       },
       storage: createDraftStorage<SavedComposer>(),
       merge: (persisted, current) => {
-        const saved = { draftsByThread: {}, pastedByThread: {}, ...(persisted as Partial<ComposerState> | undefined) };
+        const { mentionsByThread, ...saved } = { draftsByThread: {}, pastedByThread: {}, ...(persisted as Partial<SavedComposer> | undefined) };
+        const attachmentsByThread = { ...current.attachmentsByThread };
+        for (const [key, mentions] of Object.entries(mentionsByThread ?? {})) {
+          if (!saved.draftsByThread[key] || !Array.isArray(mentions)) continue;
+          const live = attachmentsByThread[key] ?? [];
+          attachmentsByThread[key] = [...mentions.filter((a) => !live.some((b) => a.id === b.id)), ...live];
+        }
         // Typed while the server could not say yet who this is (it was away): behind the saved draft, as typed.
         const drafts = Object.keys(current.draftsByThread).reduce<Drafts>((out, key) => {
           const before = draftAt(saved, key);
           const typed = draftAt(current, key);
           return withDraft(out, key, before.text === typed.text ? typed : joinMessages([before, typed]));
         }, saved);
-        return { ...current, ...saved, draftsByThread: drafts.draftsByThread, pastedByThread: drafts.pastedByThread };
+        return { ...current, ...saved, draftsByThread: drafts.draftsByThread, pastedByThread: drafts.pastedByThread,
+          attachmentsByThread, attachments: attachmentsByThread[NEW_THREAD_DRAFT_KEY] ?? current.attachments };
       },
       partialize: (state) => ({
         draftsByThread: state.draftsByThread,
         pastedByThread: state.pastedByThread,
+        mentionsByThread: draftMentions(state),
         harness: state.harness,
         modelKey: state.modelKey,
         routeId: state.routeId,

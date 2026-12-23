@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { createJSONStorage, type PersistStorage, type StorageValue } from "zustand/middleware";
+import type { TurnAttachment } from "../protocol/targets";
 import { personStorage } from "../platform/person-storage";
 import { MAX_STORED_DRAFT_CHARS, NO_PASTED, storable, type PastedPart } from "./pasted-parts";
 
 interface Drafts {
   draftsByThread: Record<string, string>;
   pastedByThread: Record<string, readonly PastedPart[]>;
+  mentionsByThread?: Record<string, TurnAttachment[]>;
 }
 
 interface DraftSaving {
@@ -37,13 +39,13 @@ function note(refused: readonly string[], parts: readonly PastedPart[]): void {
   });
 }
 
-function pick({ draftsByThread, pastedByThread }: Drafts, keep: (key: string) => boolean): Drafts {
+function pick({ draftsByThread, pastedByThread, mentionsByThread }: Drafts, keep: (key: string) => boolean): Drafts {
   const only = <T>(map: Record<string, T>) => Object.fromEntries(Object.entries(map).filter(([key]) => keep(key)));
-  return { draftsByThread: only(draftsByThread), pastedByThread: only(pastedByThread) };
+  return { draftsByThread: only(draftsByThread), pastedByThread: only(pastedByThread), mentionsByThread: only(mentionsByThread ?? {}) };
 }
 
 /** The drafts with as much pasted text as may be stored. What is `stored` already stays. */
-function fitted({ draftsByThread, pastedByThread }: Drafts, stored: ReadonlySet<string>): Drafts {
+function fitted({ draftsByThread, pastedByThread, mentionsByThread }: Drafts, stored: ReadonlySet<string>): Drafts {
   const keys = Object.keys(draftsByThread);
   const drafts = storable(
     keys.map((key) => ({ text: draftsByThread[key]!, pasted: pastedByThread[key] ?? NO_PASTED })),
@@ -51,6 +53,7 @@ function fitted({ draftsByThread, pastedByThread }: Drafts, stored: ReadonlySet<
     stored,
   );
   return {
+    mentionsByThread,
     draftsByThread: Object.fromEntries(keys.map((key, i) => [key, drafts[i]!.text])),
     pastedByThread: Object.fromEntries(keys.flatMap((key, i) => (drafts[i]!.pasted.length > 0 ? [[key, drafts[i]!.pasted]] : []))),
   };
@@ -68,7 +71,8 @@ function save<S extends Drafts>(name: string, value: StorageValue<S>): void {
   before = now;
   const { refused, stored } = useDraftSaving.getState();
   const isChanged = (key: string) =>
-    now.draftsByThread[key] !== last.draftsByThread[key] || now.pastedByThread[key] !== last.pastedByThread[key];
+    now.draftsByThread[key] !== last.draftsByThread[key] || now.pastedByThread[key] !== last.pastedByThread[key] ||
+    JSON.stringify(now.mentionsByThread?.[key]) !== JSON.stringify(last.mentionsByThread?.[key]);
 
   /** `own`: the drafts that are written as this tab has them. */
   const write = (settings: S, drafts: Drafts, own: (key: string) => boolean): string | null => {
@@ -91,6 +95,7 @@ function save<S extends Drafts>(name: string, value: StorageValue<S>): void {
     {
       draftsByThread: { ...others.draftsByThread, ...changed.draftsByThread },
       pastedByThread: { ...others.pastedByThread, ...changed.pastedByThread },
+      mentionsByThread: { ...others.mentionsByThread, ...changed.mentionsByThread },
     },
     kept,
   );

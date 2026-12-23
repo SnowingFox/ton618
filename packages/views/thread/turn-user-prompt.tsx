@@ -443,7 +443,7 @@ export function TurnUserPrompt({
                 type="button"
                 disabled={
                   (!editDraft.trim() &&
-                    editAttachments.every((a) => a.kind === "skill")) ||
+                    editAttachments.every((a) => a.kind === "skill" || a.kind === "clipboard")) ||
                   editTurn.isPending
                 }
                 onClick={submitEditedUser}
