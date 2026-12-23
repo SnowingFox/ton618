@@ -21,6 +21,7 @@ import type {
   ThreadDetail,
 } from "../protocol/targets";
 import {
+  shouldAskAgain,
   shouldHydrateFromServer,
 } from "../stores/thread-snapshot";
 import {
@@ -129,8 +130,10 @@ export function useThreadStream(
     if (shouldHydrateFromServer(current, threadQuery.data)) {
       useThreadStreamStore.getState().hydrate(threadId, threadQuery.data);
       scheduleThreadSnapshot(threadId);
+    } else if (shouldAskAgain(current, threadQuery.data)) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.threads.detail(threadId), exact: true });
     }
-  }, [threadId, threadQuery.data]);
+  }, [threadId, threadQuery.data, queryClient]);
 
   // The server could not load the thread: never leave disk state standing in for it
   // (the page shows the error), and forget it for good when the thread is gone.

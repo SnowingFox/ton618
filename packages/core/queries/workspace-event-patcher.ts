@@ -16,6 +16,7 @@ import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
+import { noteThreadQueue } from "./thread-queue-during-read";
 import { scheduleThreadRefresh } from "./thread-refresh";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
 import {
@@ -100,6 +101,7 @@ export function applyWorkspaceEventToQueryClient(
     case "thread.queue": {
       // A workstream's queued member messages (TON-228): the whole list, patched in place.
       const queuedMessages = event.queue ?? [];
+      noteThreadQueue(queryClient, event.threadId, queuedMessages);
       queryClient.setQueryData<ThreadDetail>(
         queryKeys.threads.detail(event.threadId),
         (prev) => (prev ? { ...prev, queuedMessages } : prev),

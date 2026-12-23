@@ -68,6 +68,7 @@ import {
 import {
   seedThreadDetailReactions,
 } from "./reactions";
+import { readWithNewestQueue } from "./thread-queue-during-read";
 import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useSendTurn() {
@@ -128,10 +129,12 @@ export function useEditTurn() {
       discardThreadSnapshot(threadId);
       try {
         const fetchedAt = Date.now();
-        const fresh = await api.getThread(threadId, undefined, {
-          limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
-          compactAttachments: true,
-        });
+        const fresh = await readWithNewestQueue(queryClient, threadId, () =>
+          api.getThread(threadId, undefined, {
+            limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
+            compactAttachments: true,
+          }),
+        );
         seedThreadDetailReactions(queryClient, threadId, fresh, fetchedAt);
         queryClient.setQueryData<ThreadDetail>(
           queryKeys.threads.detail(threadId),

@@ -42,6 +42,8 @@ export interface WaitingEntry {
 export interface TakenRun {
   /** The row the turn keeps. None when its message fades out instead. */
   key?: string;
+  /** The messages it is made of, as far as the page can tell. */
+  messages: readonly QueuedMessage[];
   /** The rows of the other messages in the turn, which are gone now. */
   joined: readonly string[];
   attachments?: TurnAttachment[];
@@ -172,10 +174,22 @@ function filesBehind(run: readonly WaitingEntry[], entries: readonly WaitingEntr
   return end < 0 ? next : next.slice(0, end);
 }
 
-/** `files` were part of the turn that took the messages before them. */
-function withFiles(run: TakenRun, files: readonly WaitingEntry[]): TakenRun {
-  const attachments = [...(run.attachments ?? []), ...files.flatMap((e) => waitingTurn(e.queued).attachments ?? [])];
-  return { ...run, joined: [...run.joined, ...files.map((e) => waitingTurnId(e.queued.id))], attachments: attachments.length > 0 ? attachments : undefined };
+function takenRun(key: string | undefined, messages: readonly QueuedMessage[]): TakenRun {
+  const attachments = messages.flatMap((q) => waitingTurn(q).attachments ?? []);
+  return { key, messages, joined: messages.slice(1).map((q) => waitingTurnId(q.id)), attachments: attachments.length > 0 ? attachments : undefined };
+}
+
+/** The server still has these messages waiting: a turn that seemed to be made of them gives them back, with their files. */
+function giveBack(taken: ReadonlyMap<string, TakenRun>, ids: ReadonlySet<string>): ReadonlyMap<string, TakenRun> {
+  if (![...taken.values()].some((run) => run.messages.some((q) => ids.has(q.id)))) return taken;
+  return new Map([...taken].map(([turnId, run]) => [turnId, run.messages.some((q) => ids.has(q.id)) ? takenRun(run.key, run.messages.filter((q) => !ids.has(q.id))) : run]));
+}
+
+/** Puts `entry` where the queue has it. */
+function inOrder(entries: readonly WaitingEntry[], entry: WaitingEntry, place: ReadonlyMap<string, number>): WaitingEntry[] {
+  const own = place.get(entry.queued.id)!;
+  const at = entries.findIndex((e) => (place.get(e.queued.id) ?? -1) > own);
+  return at < 0 ? [...entries, entry] : [...entries.slice(0, at), entry, ...entries.slice(at)];
 }
 
 export interface WaitingInput {
@@ -207,15 +221,21 @@ export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled 
   const isSending = (q: QueuedMessage) => !q.source && sending.some((t) => t.userMessage === q.message && sameSender(t, q));
   const added = listed.filter((q) => !known.has(q.id) && !isSending(q));
   const origin: RowOrigin = prev.live && settled && added.length === 1 ? "arrived" : "history";
+  let taken = prev.taken;
   if (added.length > 0) {
     const back = new Set(added.map((q) => q.id));
-    entries = [
-      ...entries.filter((e) => !back.has(e.queued.id)),
-      ...added.map((queued) => ({ queued, key: queuedSendIdFor(queued.id) ?? waitingTurnId(queued.id), origin, after: turns.findLast((t) => !isOptimisticTurnId(t.id))?.id })),
-    ];
+    const place = new Map(listed.map((q, i) => [q.id, i]));
+    const rows = new Set([...taken.values()].map((run) => run.key));
+    taken = giveBack(taken, back);
+    entries = entries.filter((e) => !back.has(e.queued.id));
+    for (const queued of added) {
+      const key = queuedSendIdFor(queued.id) ?? waitingTurnId(queued.id);
+      // A turn that took its row by mistake keeps that row.
+      const entry = { queued, key: rows.has(key) ? `${key}-again` : key, origin, after: turns.findLast((t) => !isOptimisticTurnId(t.id))?.id };
+      entries = inOrder(entries, entry, place);
+    }
   }
 
-  let taken = prev.taken;
   let done = prev.done;
   const start = (started: readonly WaitingEntry[]) => {
     done = new Map([...done, ...started.map((e) => [e.queued.id, "started"] as const)]);
@@ -230,7 +250,7 @@ export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled 
     if (ids.some((id) => said.has(id)) && !gone) continue;
     const run = taken.get(turnId);
     if (run && entry.missing === change && !ids.some((id) => said.has(id))) {
-      taken = new Map(taken).set(turnId, withFiles(run, [entry]));
+      taken = new Map(taken).set(turnId, takenRun(run.key, [...run.messages, entry.queued]));
       start([entry]);
       entries = entries.filter((e) => e !== entry);
     } else {
@@ -254,12 +274,11 @@ export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled 
     if (inChat && went.length === 0 && run.every(({ queued: q }) => leavesOnceStarted(q.source, q.message, q.attachments))) {
       entries = entries.map((e) => (run.includes(e) ? { ...e, leaving: true, startedTurn: turn.id } : e));
       // Remembered, or a second message with the same words would go with it.
-      taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, { joined: [] });
+      taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, takenRun(undefined, run.map((e) => e.queued)));
       continue;
     }
     start(went);
-    const all = withFiles({ key: head.key, joined: [] }, [...run, ...went]);
-    taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, { ...all, joined: all.joined.slice(1) });
+    taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, takenRun(head.key, [...run, ...went].map((e) => e.queued)));
     entries = entries.filter((e) => !run.includes(e) && !went.includes(e));
   }
 

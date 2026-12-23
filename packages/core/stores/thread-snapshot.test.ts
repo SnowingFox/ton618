@@ -14,6 +14,7 @@ import {
 } from "../queries/thread-snapshots";
 import {
   buildThreadSnapshot,
+  shouldAskAgain,
   shouldHydrateFromServer,
   threadSnapshotScope,
 } from "./thread-snapshot";
@@ -157,6 +158,22 @@ describe("hydrating from a snapshot", () => {
     // From here on the normal seq gate applies
     assert.equal(shouldHydrateFromServer(state, server), false);
     assert.equal(shouldHydrateFromServer(state, { ...server, latestSeq: 51 }), true);
+  });
+
+  it("an answer read before a turn started never takes that turn away; the server is asked again", () => {
+    const store = useThreadStreamStore.getState();
+    const before = detailWith([1]);
+    store.hydrate(TID, before);
+    store.applyEvent(TID, before.latestSeq + 1, "2026-12-01T00:05:00Z", { type: "turn_started", turnId: "turn_2", userMessage: "next" });
+    const state = streamState()!;
+    assert.equal(shouldHydrateFromServer(state, before), false);
+    assert.equal(shouldAskAgain(state, before), true);
+    // One that says the same about the running turn needs no other read.
+    assert.equal(shouldAskAgain(state, { ...before, liveActive: true, activeTurnId: "turn_2" }), false);
+    // An answer as new as the stream still settles a turn whose end was missed.
+    const ended = { ...before, latestSeq: state.lastAppliedSeq };
+    assert.equal(shouldHydrateFromServer(state, ended), true);
+    assert.equal(shouldAskAgain(state, ended), false);
   });
 
   it("server data replacing a snapshot keeps optimistic turns and drops snapshot history", () => {

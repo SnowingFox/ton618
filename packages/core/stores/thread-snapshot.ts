@@ -115,6 +115,20 @@ export function buildThreadSnapshot(
 }
 
 /**
+ * The detail was read before events that the stream already shows. Its turns, and whether one runs, are out
+ * of date: hydrating it would take away a turn that started meanwhile.
+ */
+function isOlderAnswer(current: ThreadStreamState, detail: ThreadDetail): boolean {
+  return detail.latestSeq < current.lastAppliedSeq;
+}
+
+/** An older answer that says something else about a running turn: only a new read can tell. */
+export function shouldAskAgain(current: ThreadStreamState | undefined, detail: ThreadDetail): boolean {
+  if (!current || current.hydratedFromSnapshot || !isOlderAnswer(current, detail)) return false;
+  return detail.liveActive !== undefined && detail.liveActive !== Boolean(current.activeTurnId);
+}
+
+/**
  * Should a server detail be hydrated over the current stream state? A refetch only
  * re-hydrates on a newer seq or a live-status change (seqs only grow, a rewind
  * included). State painted from a disk snapshot is always replaced once the server
@@ -127,6 +141,7 @@ export function shouldHydrateFromServer(
   if (!current) return true;
   if (current.hydratedFromSnapshot) return true;
   if (detail.latestSeq > current.lastAppliedSeq) return true;
+  if (isOlderAnswer(current, detail)) return false;
   return detail.liveActive !== undefined && detail.liveActive !== Boolean(current.activeTurnId);
 }
 

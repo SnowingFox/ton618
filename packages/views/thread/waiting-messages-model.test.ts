@@ -91,6 +91,27 @@ describe("a message whose turn starts", () => {
     expect(waiting(state)).toEqual(["a"]);
   });
 
+  test("the same command twice, and the page opens after the first has started: the second gets its image and row back", () => {
+    const image = { id: "i", kind: "image", name: "a.png", blobId: "b" } as const;
+    const second = q("b", { message: "/review", attachments: [image] });
+    const running = turn("new", "/review");
+    const wrong = run([{ queue: [second], turns: [OLD, running] }]);
+    expect(wrong.taken.get("new")?.attachments).toHaveLength(1);
+    for (const [from, queue] of [[keepWaiting(wrong, "b"), [second]], [wrong, [{ ...second, startError: "offline" }]]] as const) {
+      const right = nextWaiting(from, { queue, turns: [OLD, running], inChat: false, settled: true });
+      expect(right.taken.get("new")?.attachments).toBeUndefined();
+      expect(waiting(right)).toEqual(["b"]);
+      // The turn is drawn in the row it took; the message needs one of its own.
+      expect(right.entries[0]!.key).not.toBe(right.taken.get("new")!.key);
+    }
+  });
+
+  test("a message that comes back stands where the queue has it", () => {
+    const three = [q("a"), q("b"), q("c")];
+    const without = leaveWaiting(run([{ queue: three }]), ["a"], true);
+    expect(waiting(nextWaiting(keepWaiting(goneWaiting(without, "a"), "a"), { queue: three, turns: [OLD], inChat: false, settled: true }))).toEqual(["a", "b", "c"]);
+  });
+
   test("the queue goes on listing it: disputed, until the server has said that it waits", () => {
     const listed = [q("a")];
     const state = run([{ queue: listed }, { turns: started }]);
