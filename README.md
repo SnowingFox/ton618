@@ -67,7 +67,7 @@ See which steps can run in parallel, what each step depends on and which Issue a
 Track progress against a baseline and target, and see how much budget remains. Review proof when a one-time goal is met or keep monitoring an ongoing goal. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/automations.webp" alt="The Automations page with scheduled automations grouped into Active and Off" />
+<img src="docs/images/automations.webp" alt="The Automations page with outcome checks and scheduled automations, and templates below" />
 <h3>Automations and wake-ups</h3>
 Prompts that run on a schedule (cron in your timezone) or on demand, with run history and skipped runs shown. Agents set their own reminders with <code>ton wake in 2h</code> and end the turn instead of waiting. <a href="https://docs-ton618.ai-skills.sh/docs/agent/automations">Automations →</a>
 </td>
@@ -79,7 +79,7 @@ Prompts that run on a schedule (cron in your timezone) or on demand, with run hi
 Crew open PRs from their thread and link them to issues. Dependent work runs in parallel as stacked branches, and ton618 restacks the whole chain when the bottom moves. <a href="https://docs-ton618.ai-skills.sh/docs/agent/pull-requests">Pull requests →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/thread.webp" alt="A crew thread: tool calls, a file changes card, the agent's summary, and the composer with model and worktree branch" />
+<img src="docs/images/thread.webp" alt="A crew thread: the agent's summary, a card with the changed file, and the composer with the model and the worktree branch" />
 <h3>Real harnesses, streamed live</h3>
 ton618 drives the real <code>claude</code>, <code>codex</code> and <code>opencode</code> CLIs over their native protocols, so their tools, skills, MCP servers and subscriptions keep working. Steer a running turn, rewind any message, review the diff. <a href="https://docs-ton618.ai-skills.sh/docs/agent/threads">Threads →</a>
 </td>
@@ -103,14 +103,14 @@ Every thread grouped by what it needs: working, waiting, idle, and the ones that
 Add a computer with the desktop app, pair a headless one with <code>ton618-daemon pair</code>, or add an SSH host with its key. Cloud threads run in disposable sandboxes. Each person connects their own GitHub or GitLab account, and agents push as them. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/devices">Devices →</a>
 </td>
 <td width="50%" valign="top">
-<img src="docs/images/drive-fl20-light.webp" alt="The Workstream Drive tab with shared plans, a file list and quota" />
+<img src="docs/images/drive-fl20-light.webp" alt="The Drive tab of a Workstream beside its chat, with four files" />
 <h3>Captain Drive</h3>
 Versioned, content-addressed files survive Cloud sandbox reclaim. Owner pastes are saved automatically, and the <code>ton drive</code> CLI handles uploads, history and restore while <code>/workspace/.drive</code> syncs in Cloud. <a href="https://docs-ton618.ai-skills.sh/docs/workspace/drive">Captain Drive →</a>
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/images/outcomes-fl20-light.webp" alt="One proposed outcome approval card with budget tiers, a Cloud machine, models and proof" />
+<img src="docs/images/outcomes-fl20-light.webp" alt="An Outcome approval card in a captain's chat with the goal, three budgets and a custom one, the machine, the models and the proof" />
 <h3>Approve an Outcome</h3>
 Review the proposed target, budget tiers, runtime, models and proof on one card before the crew starts work. <a href="https://docs-ton618.ai-skills.sh/docs/agent/outcomes">Outcomes →</a>
 </td>

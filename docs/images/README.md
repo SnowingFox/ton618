@@ -8,7 +8,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 
 - **Size:** desktop shots are 1440×900 at 2×, cropped to the subject and saved at most 1920 px wide; phone shots are 390×844 at 3× (saved 780 px wide). WebP, quality 82, under 300 KB each.
 - **Theme:** light and dark variants are paired for the FL-20 shots; the existing set is light, except `diff-dark`.
-- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, a Workstream, issues, outcomes, automations and Drive files. GitHub is a stand-in on the same computer. There are no real names, accounts, hosts or keys.
+- **Data:** an isolated demo stack with its own `ton618-server`, database and `HOME`, filled through the API and the `ton` CLI: the invented company Acme with a five-person team, captains with crew, Workstreams, issues, outcomes, automations and Drive files. GitHub is a stand-in on the same computer. Dates, the SSH host, the GitLab account details, the authors in the Workstream and the older automation runs were written into the demo database. There are no real names, accounts, hosts or keys.
 - **Build:** the web app from this branch. `browser` comes from the Electron desktop app, with the agent driving the tab through `ton browser`. The page in it is a layer of its own there, so the window and the page are captured one after the other and put together at the page's place.
 
 ## The set
@@ -26,7 +26,7 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `drive-fl20-dark.webp` | The Drive tab in dark mode | Docs Captain Drive |
 | `storage-fl20-light.webp` | Admin Overview with local object storage and metrics | README, docs Storage |
 | `storage-fl20-dark.webp` | Storage health in dark mode | Docs Storage |
-| `outcomes-fl20-light.webp` | One proposed outcome approval card with tiers, machine, models and proof | README, docs Outcomes |
+| `outcomes-fl20-light.webp` | An outcome approval card with budgets, machine, models and proof | README, docs Outcomes |
 | `outcomes-fl20-dark.webp` | The one-card outcome proposal in dark mode | Docs Outcomes |
 | `captains.webp` | `/captains`: one card per captain with its latest line, open outcome and crew | README |
 | `captain-settings.webp` | Captain settings › General: Profile, Organize, Remove | Docs Captains |
@@ -47,13 +47,13 @@ This folder is the one shared set of product screenshots. The root `README.md` a
 | `issue-detail.webp` | An issue with a question and its options, beside the Issues list | Docs Issues |
 | `diff-dark.webp` | The Changes view in dark mode | Docs Threads |
 | `plan.webp` | Plan mode: the plan tray with Request changes, View plan and Build | Docs Plan mode |
-| `subagents.webp` | Two finished Explore subagent cards with tokens and time | Docs Subagents |
+| `subagents.webp` | Two finished Explore subagent cards with their time | Docs Subagents |
 | `activity.webp` | The activity panel with two background shells that run | Docs Background tasks |
 | `approval.webp` | The approval tray for a Bash command | Docs Approvals |
 | `question.webp` | The question tray: a two-question form | Docs Approvals |
 | `rewind.webp` | The Rewind popover on a message | Docs Rewind |
 | `model-picker.webp` | The model picker: models by route, effort, and the model details card | Docs Models |
-| `models.webp` | Settings › Models & Connections | Docs Models |
+| `models.webp` | Settings › Models & Connections: the connected accounts | Docs Models |
 | `projects.webp` | Projects list | Docs Projects |
 | `project-env.webp` | A project's Dev environment tab with its variables | Docs Environments |
 | `github.webp` | Settings › Account › Integrations › GitHub: account, connections, repositories | Docs GitHub |
