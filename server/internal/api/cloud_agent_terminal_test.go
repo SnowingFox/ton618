@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
@@ -192,12 +193,23 @@ func (f *terminalFixture) open(token, query string) (*websocket.Conn, shellContr
 	return c, ctrls[len(ctrls)-1]
 }
 
+// viewOnlyKey is a key of the thread's own creator that may only view.
+func (f *sharingFixture) viewOnlyKey() string {
+	f.t.Helper()
+	k, err := f.authn.CreateAPIKey(f.ctx, auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.teamWS.ID, UserID: f.creator.ID, Role: "owner",
+		Scopes: []auth.Scope{auth.ScopeRead, auth.ScopeThreads, auth.ScopeAdmin}}, auth.CreateAPIKeyInput{Name: "view only", Scopes: []auth.Scope{auth.ScopeRead}})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return k.Secret
+}
+
 // refuses checks that nobody without the right to write gets a shell: a reader, an admin who isn't an editor, a key that may
 // only view.
 func (f *terminalFixture) refuses(when string) {
 	f.t.Helper()
 	before := f.row()
-	for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok} {
+	for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok, "a view-only key": f.viewOnlyKey()} {
 		for _, query := range []string{"", "?pid=100", "?tag=x"} {
 			c := f.dial(token, query)
 			out, ctrls := readShellUntil(f.t, c, "", 5*time.Second)

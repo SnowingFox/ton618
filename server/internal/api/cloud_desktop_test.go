@@ -157,9 +157,9 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 	refuseReaders := func(when string) {
 		t.Helper()
 		conns := vnc.Stats().Connections
-		for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok} {
+		for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok, "a view-only key": f.viewOnlyKey()} {
 			for path, body := range map[string]any{"start": map[string]any{}, "resize": map[string]any{"width": 390, "height": 800}} {
-				if rec := f.do(token, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/"+path, body); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"read_only"`) {
+				if rec := f.do(token, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/"+path, body); rec.Code != http.StatusForbidden || (who != "a view-only key" && !strings.Contains(rec.Body.String(), `"read_only"`)) {
 					t.Fatalf("%s, %s, %s: %d %s", when, who, path, rec.Code, rec.Body)
 				}
 			}
