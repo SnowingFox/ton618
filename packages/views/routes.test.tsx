@@ -305,6 +305,17 @@ describe("Canonical redirect resolution (TON-319)", () => {
     ).toBeNull();
   });
 
+  test("an address that is not the thread's id goes to the id, whatever the route (TON-360)", () => {
+    for (const [routeKind, thread, to] of [
+      ["thread", regular, "/threads/th-1"],
+      ["captain", captain, "/captains/cap-1"],
+      ["workstream", workstream, "/workstreams/ws-1"],
+    ] as const) {
+      expect(resolveThreadRouteRedirect({ routeKind, threadId: "TH-12", thread, search: "?a=1", hash: "#end" })).toBe(`${to}?a=1#end`);
+      expect(resolveThreadRouteRedirect({ routeKind, threadId: thread.id, thread })).toBeNull();
+    }
+  });
+
   test("/threads/:id redirects captains and workstreams to their canonical URLs preserving query and hash", () => {
     expect(
       resolveThreadRouteRedirect({
@@ -489,6 +500,22 @@ describe("Rendered links & Ton618Routes (TON-319)", () => {
 
     const automationsHtml = renderAt("/captains/automations", <Ton618Routes />);
     expect(automationsHtml).not.toContain('data-slot="thread-page"');
+  });
+
+  test("a thread's short code waits for the id: no chat, no field to type in (TON-360)", () => {
+    for (const [path, skeleton] of [
+      ["/threads/TH-12", "turn-skeleton"],
+      ["/captains/th-12", "chat-turn-skeleton"],
+      ["/workstreams/Th-12", "chat-turn-skeleton"],
+      ["/bots/TH-12?draft=hello", "chat-turn-skeleton"],
+    ] as const) {
+      const html = renderAt(path, <Ton618Routes />);
+      expect(html).toContain('data-slot="thread-code-page"');
+      expect(html).toContain(`data-slot="${skeleton}"`);
+      expect(html).not.toContain('data-slot="thread-page"');
+      expect(html).not.toContain("<textarea");
+    }
+    expect(renderAt("/threads/th-abc", <Ton618Routes />)).toContain('data-slot="thread-page"');
   });
 
   test("Ton618Routes activates bot mode immediately while loading on both /captains/:id and /workstreams/:id (zero layout shift)", () => {

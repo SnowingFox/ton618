@@ -10,6 +10,7 @@ import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { useWorkspaceStore } from "../stores/workspace-store";
 import { resetCloudManualSleepState } from "./cloud-manual-sleep";
 import { queryKeys } from "./keys";
+import { dropThreadRefreshes } from "./thread-refresh";
 import { clearThreadSnapshots } from "./thread-snapshots";
 
 export type ClientStateResetScope = "auth" | "workspace";
@@ -136,6 +137,7 @@ export interface AuthResetOptions {
  */
 export function resetClientStateForAuthChange(options: AuthResetOptions): void {
   options.workspaceWs?.close();
+  dropThreadRefreshes(options.queryClient);
   const hasNextSession = Boolean(
     options.nextSession?.csrfToken ||
       options.nextSession?.workspaceId ||
@@ -211,6 +213,7 @@ export function resetClientStateForWorkspaceSwitch(
     options.workspaceWs!.reconnect();
   }
 
+  dropThreadRefreshes(options.queryClient);
   void options.queryClient.cancelQueries({ predicate: isWorkspaceScopedQuery });
   options.queryClient.removeQueries({
     predicate: isWorkspaceScopedQuery,
@@ -280,6 +283,7 @@ export function syncAuthIdentityToClientState(
     if (me.csrfToken) freshStore.setCsrfToken(me.csrfToken);
     if (nextWorkspaceId) freshStore.setActiveWorkspaceId(nextWorkspaceId);
 
+    dropThreadRefreshes(queryClient);
     const predicate = (q: Query) => !isPreservedOnIdentitySwap(q);
     void queryClient.cancelQueries({ predicate });
     queryClient.removeQueries({ predicate, type: "inactive" });

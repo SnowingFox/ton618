@@ -103,6 +103,14 @@ describe("snapshot cache", () => {
     assert.equal(await cache.get("s1", "t2"), null);
   });
 
+  it("dropping a thread also drops what older versions saved under a short code (TON-360)", async () => {
+    const backend = createMemorySnapshotBackend();
+    const cache = createSnapshotCache(backend);
+    for (const id of ["t1", "TH-12", "th-7", "t2"]) await cache.put("s", id, detail(id), 1);
+    await cache.delete("t1");
+    assert.deepEqual((await backend.listMeta()).map((m) => m.threadId), ["t2"]);
+  });
+
   it("a corrupt payload reads as a miss and is removed", async () => {
     const backend = createMemorySnapshotBackend();
     const cache = createSnapshotCache(backend);
