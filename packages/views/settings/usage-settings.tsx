@@ -1,11 +1,12 @@
 import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
-  useUsageSummary,
+  useCloudConfig,
   useModels,
   useProbeQuotas,
   useQuotas,
   useUsage,
+  useUsageSummary,
   type HarnessId,
 } from "@ton618/core";
 import {
@@ -25,56 +26,24 @@ import { QuotaWindows } from "./quota-windows";
 import { SettingsPageHeader, StatusDot } from "./settings-page-header";
 import { UsageCreditsNotice } from "../billing/credits-notice";
 import { BudgetCard } from "./usage/budget-card";
-import { DateRangePicker } from "./usage/date-range-picker";
+import { SandboxesSection } from "./usage/sandboxes-section";
 import {
-  RANGE_PRESETS,
   buildUsageQuery,
   describeRange,
-  localDayBounds,
   type UsageRangeState,
 } from "./usage/usage-model";
 import {
   BreakdownCard,
   DailyActivityCard,
-  CloudUsageCard,
   TokenMixCard,
   UsageStatGrid,
 } from "./usage/usage-sections";
 import { UsageSummarySections } from "./usage/usage-summary-sections";
+import { UsageRangeControl, rangeBounds } from "./usage/usage-range-control";
 import { localTimeZone } from "./usage/usage-summary-model";
-import { cloudDailyPoints } from "../cloud/cloud-model";
-import { AppLink } from "../navigation";
 import { UsageTurnsTable } from "./usage/usage-turns-table";
 
 const TURN_LIMIT_STEPS = [200, 500] as const;
-
-const DAY_MS = 86_400_000;
-
-function billingBoundsForRange(state: UsageRangeState): { from: string; to: string } {
-  if (state.range === "custom" && state.from && state.to) {
-    const custom = localDayBounds(state.from, state.to);
-    if (custom) return custom;
-  }
-  const now = new Date();
-  now.setMinutes(0, 0, 0);
-  const to = new Date(now.getTime() + 3_600_000);
-  if (state.range === "all") {
-    return {
-      from: "2020-01-01T00:00:00.000Z",
-      to: to.toISOString(),
-    };
-  }
-  const days =
-    state.range === "24h"
-      ? 1
-      : state.range === "7d"
-        ? 7
-        : state.range === "90d"
-          ? 90
-          : 30;
-  const from = new Date(to.getTime() - days * DAY_MS);
-  return { from: from.toISOString(), to: to.toISOString() };
-}
 
 export function UsageSettings(): React.JSX.Element {
   const [range, setRange] = React.useState<UsageRangeState>({ range: "30d" });
@@ -89,25 +58,10 @@ export function UsageSettings(): React.JSX.Element {
   const usageQuery = useUsage(query);
   const data = usageQuery.data;
 
-  const billingBounds = React.useMemo(
-    () => billingBoundsForRange(range),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [range.range, range.from, range.to],
-  );
-  // Cloud sandbox time over the same range comes with the usage summary (TON-204).
-  // The summary allows at most 400 days ("All" starts in 2020): clamp to the last 399.
-  const cloudBounds = React.useMemo(() => {
-    const minFrom = Date.parse(billingBounds.to) - 399 * DAY_MS;
-    return Date.parse(billingBounds.from) < minFrom
-      ? { ...billingBounds, from: new Date(minFrom).toISOString() }
-      : billingBounds;
-  }, [billingBounds]);
-  const cloudSummaryQuery = useUsageSummary({ ...cloudBounds, bucket: "day", tz: localTimeZone() });
-  const cloudUsage = cloudSummaryQuery.data?.cloud;
-  const cloudDaily = React.useMemo(
-    () => cloudDailyPoints(cloudSummaryQuery.data?.buckets ?? [], cloudSummaryQuery.data?.cloud),
-    [cloudSummaryQuery.data],
-  );
+  // The workspace's sandbox time comes with the usage summary (TON-204).
+  const cloudOn = useCloudConfig().data?.enabled === true;
+  const cloudBounds = React.useMemo(() => rangeBounds(range), [range]);
+  const workspaceCloud = useUsageSummary({ ...cloudBounds, bucket: "day", tz: localTimeZone() }, { enabled: cloudOn });
 
   const modelsQuery = useModels({ staleTime: 5 * 60_000 });
   const modelNames = React.useMemo(() => {
@@ -150,22 +104,7 @@ export function UsageSettings(): React.JSX.Element {
       {/* Turns and sessions: per-harness analytics over turn usage */}
       <h2 className="-mb-3 px-0.5 text-label font-medium text-foreground">Turns and sessions</h2>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 max-w-full items-center gap-1.5">
-          <ViewTabs
-            label="Range"
-            items={RANGE_PRESETS}
-            value={range.range === "custom" ? ("custom" as const) : range.range}
-            onValueChange={(id) => {
-              if (id !== "custom") setRange({ range: id });
-            }}
-          />
-          <DateRangePicker
-            active={range.range === "custom"}
-            from={range.from}
-            to={range.to}
-            onApply={({ from, to }) => setRange({ range: "custom", from, to })}
-          />
-        </div>
+        <UsageRangeControl label="Range" range={range} onRange={setRange} />
 
         <ViewTabs
           label="Harness"
@@ -202,9 +141,11 @@ export function UsageSettings(): React.JSX.Element {
         <UsageStatGrid
           totals={data?.totals}
           loading={usageQuery.isLoading}
-          cloud={cloudUsage}
-          cloudLoading={cloudSummaryQuery.isLoading}
-          cloudError={cloudSummaryQuery.isError}
+          cloud={
+            cloudOn
+              ? { usage: workspaceCloud.data?.cloud, loading: workspaceCloud.isLoading, failed: workspaceCloud.isError }
+              : null
+          }
         />
 
         <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
@@ -214,30 +155,17 @@ export function UsageSettings(): React.JSX.Element {
 
         <DailyActivityCard
           daily={data?.daily ?? []}
-          cloudDaily={cloudDaily}
           rangeState={range}
           rangeLabel={rangeLabel}
         />
 
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
           <BreakdownCard title="By harness" kind="harness" rows={data?.byHarness ?? []} />
           <BreakdownCard
             title="By model"
             kind="model"
             rows={data?.byModel ?? []}
             labelFor={modelLabel}
-          />
-          <CloudUsageCard
-            cloud={cloudUsage}
-            loading={cloudSummaryQuery.isLoading}
-            error={cloudSummaryQuery.isError ? cloudSummaryQuery.error?.message || "Couldn't load Cloud usage" : undefined}
-            historyLink={
-              cloudUsage ? (
-                <AppLink to="/devices/cloud" className="transition-colors hover:text-foreground">
-                  Cloud history
-                </AppLink>
-              ) : undefined
-            }
           />
         </div>
 
@@ -249,6 +177,8 @@ export function UsageSettings(): React.JSX.Element {
           modelName={modelName}
         />
       </div>
+
+      <SandboxesSection pageLoading={usageQuery.isLoading} />
 
       <LiveQuotasSection />
     </div>

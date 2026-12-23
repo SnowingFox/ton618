@@ -58,6 +58,25 @@ describe("one event is one line (TON-425)", () => {
     expect(out).toContain("And the title");
   });
 
+  test("different errors across a steer each keep their place; only the last has Retry", () => {
+    const steer = { id: "s1", steerId: "s1", turnId: t.id, seq: 5, kind: "steer", text: "Go on", createdAt: t.completedAt, updatedAt: t.completedAt } as unknown as ChatBlock;
+    const at = (seq: number, code: string, message: string) => ({ ...errorBlock(t, `e${seq}`), seq, code, message }) as ChatBlock;
+    const limit = at(3, "limit_reached", "Cloud stayed busy for 30 minutes, so this one didn't start. Try again later");
+    const both = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "run_limit_reached", "It ran for 24 hours, so the agent stopped")]} setupView={view} />);
+    expect(count(both, 'data-slot="notice"')).toBe(2);
+    expect(count(both, ">Retry<")).toBe(1);
+    expect(both.indexOf("stayed busy")).toBeLessThan(both.indexOf("Go on"));
+    const other = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "limit_reached", "Your other cloud threads use all 200 GB")]} setupView={view} />);
+    expect(count(other, 'data-slot="notice"')).toBe(2); // the same code, another event
+    expect(count(other, ">Retry<")).toBe(1);
+    const again = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "limit_reached", "Cloud stayed busy for 30 minutes, so this one didn't start. Try again later")]} setupView={view} />);
+    expect(count(again, 'data-slot="notice"')).toBe(1);
+    const mixed = html(<TurnView threadId="th" isCloud turn={t} blocks={[limit, steer, at(9, "user_gateway_error", "Your gateway (OpenRouter): 502")]} setupView={view} />);
+    expect(count(mixed, 'data-slot="notice"')).toBe(1);
+    expect(mixed).toContain('data-slot="llm-error-notice"');
+    expect(mixed).toContain('data-slot="turn-retry"');
+  });
+
   test("a harness that Cloud doesn't have: the fix, or Retry where the harness is locked", () => {
     const h = turn({ errorCode: "harness_missing", errorMessage: "OpenCode isn't available in this cloud sandbox" });
     for (const [isSideThread, action] of [[false, "Switch harness"], [true, "Retry"]] as const) {

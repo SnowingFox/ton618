@@ -40,7 +40,7 @@ import {
   type TurnSegment,
 } from "./transcript-model";
 import { TranscriptStepList } from "./transcript-steps";
-import { isCloudProblem } from "./cloud-problem";
+import type { CloudNotices } from "./cloud-turn-notice";
 import { TurnErrorBlock } from "./turn-error-notice";
 import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
 import { buildAggregateSummary } from "./work-aggregate-summary";
@@ -73,8 +73,8 @@ export interface TurnSegmentStreamProps {
   cancelledNote?: string;
   hasTurnLevelFailure: boolean;
   failedFallback?: React.ReactNode;
-  /** Set when Cloud stopped the turn: the one line in place of its Cloud error blocks. */
-  cloudNotice?: React.ReactNode;
+  /** The line in place of an error block about Cloud. */
+  cloudNotice: CloudNotices["block"];
   canRetry: boolean;
   turnFooter?: React.ReactNode;
   textSettledLong: boolean;
@@ -153,7 +153,6 @@ export function TurnSegmentStream({
   onFileClick,
   onOpenDrivePath,
 }: TurnSegmentStreamProps): React.JSX.Element {
-  const lastErrorSegment = segments.filter((seg) => seg.errorBlocks.length > 0).at(-1);
   return (
     <>
       {segments.map((seg, segIdx) => {
@@ -514,22 +513,26 @@ export function TurnSegmentStream({
             })}
 
             {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
-            {seg.errorBlocks.filter((block) => !cloudNotice || !isCloudProblem(block.code, true)).map((block) => (
-              <Arrival key={block.id}>
-              <TurnErrorBlock
-                code={block.code}
-                message={block.message}
-                modelKey={turn.modelKey}
-                targetId={targetId}
-                cwd={cwd}
-                isCloud={isCloud}
-                setupFailedLive={setupFailedLive}
-                setupView={setupView}
-                setupThread={setupThread}
-              />
-              </Arrival>
-            ))}
-            {cloudNotice && seg === lastErrorSegment && <Arrival>{cloudNotice}</Arrival>}
+            {seg.errorBlocks.map((block) => {
+              const notice = cloudNotice(block);
+              return notice === null ? null : (
+                <Arrival key={block.id}>
+                  {notice ?? (
+                    <TurnErrorBlock
+                      code={block.code}
+                      message={block.message}
+                      modelKey={turn.modelKey}
+                      targetId={targetId}
+                      cwd={cwd}
+                      isCloud={isCloud}
+                      setupFailedLive={setupFailedLive}
+                      setupView={setupView}
+                      setupThread={setupThread}
+                    />
+                  )}
+                </Arrival>
+              );
+            })}
           </>
         );
 

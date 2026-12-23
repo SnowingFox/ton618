@@ -12,7 +12,7 @@ import {
 } from "@ton618/ui";
 import { cloudSizeLabel, formatCloudSizeSpec } from "./cloud-model";
 
-/** Devices › Cloud. The API supplies the workspace permission and effective default. */
+/** Settings › Usage › Sandboxes. The API supplies the workspace permission and effective default. */
 export function CloudSizePicker({ config }: { config: CloudConfig }): React.JSX.Element {
   const setSize = useSetCloudDefaultSize();
   const selected = config.defaultSize;

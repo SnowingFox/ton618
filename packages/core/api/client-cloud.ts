@@ -7,6 +7,9 @@ import type {
   CloudConfig,
   CloudDesktopSession,
   CloudFolderCopyInfo,
+  CloudMemory,
+  CloudSandboxUsage,
+  CloudSandboxUsageQuery,
   CloudThreadUsage,
   ThreadCloudChanges,
   CloudMetricsRange,
@@ -45,6 +48,14 @@ export const cloudClientMethods = {
   /** Every sandbox the thread used and its newest one, live or ended (TON-209). */
   getThreadCloudUsage(this: Ton618ApiTransport, threadId: string, signal?: AbortSignal): Promise<CloudThreadUsage> {
     return this.request<CloudThreadUsage>(`/api/threads/${enc(threadId)}/cloud-usage`, { signal });
+  },
+
+  getCloudMemory(this: Ton618ApiTransport, signal?: AbortSignal): Promise<CloudMemory> {
+    return this.request<CloudMemory>("/api/cloud/memory", { signal });
+  },
+
+  getSandboxUsage(this: Ton618ApiTransport, query: CloudSandboxUsageQuery, signal?: AbortSignal): Promise<CloudSandboxUsage> {
+    return this.request<CloudSandboxUsage>("/api/usage/sandboxes", { query: { ...query }, signal });
   },
 
   async listCloudSandboxes(this: Ton618ApiTransport, params?: ListCloudSandboxesParams, signal?: AbortSignal): Promise<CloudSandboxPage> {

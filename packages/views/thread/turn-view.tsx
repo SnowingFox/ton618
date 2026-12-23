@@ -62,7 +62,7 @@ import {
   InlineHighlightedText,
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
-import { cloudTurnNotice } from "./cloud-turn-notice";
+import { cloudNotices } from "./cloud-turn-notice";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
@@ -535,8 +535,8 @@ export const TurnView = React.memo(function TurnView({
       retrying && !reconnecting ? <TurnRetryLine retrying={retrying} /> : <ReconnectingLine />
     ) : null;
   // What Cloud stopped or never started is one line with the turn's Retry in it (TON-425).
-  const cloudNoticeNode = cloudTurnNotice({ turn, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
-  const failedFallbackNode = hasTurnLevelFailure ? cloudNoticeNode ?? (
+  const cloud = cloudNotices({ turn, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
+  const failedFallbackNode = hasTurnLevelFailure ? cloud.turn ?? (
     <TurnFailedFallback
       turn={turn}
       targetId={targetId}
@@ -552,7 +552,7 @@ export const TurnView = React.memo(function TurnView({
       room={room}
       turnStatus={turn.status}
       isSettled={isSettled}
-      canRetry={canRetry && !cloudNoticeNode}
+      canRetry={canRetry && !cloud.turn}
       retryingPending={editTurn.isPending}
       onRetry={retryTurn}
       interruptedByServer={interruptedByServer}
@@ -591,7 +591,7 @@ export const TurnView = React.memo(function TurnView({
       cancelledNote={cancelledNote}
       hasTurnLevelFailure={hasTurnLevelFailure}
       failedFallback={failedFallbackNode}
-      cloudNotice={cloudNoticeNode}
+      cloudNotice={cloud.block}
       canRetry={canRetry}
       turnFooter={turnFooterNode}
       textSettledLong={textSettledLong}

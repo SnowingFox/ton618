@@ -552,7 +552,6 @@ export function HomePage(): React.JSX.Element {
                     selectCloudAuto();
                     setTargetMenuOpen(false);
                   }}
-                  onOpenHistory={() => nav.push("/devices/cloud")}
                 />
 
                 {targets.length === 0 && !targetsQuery.isLoading ? (

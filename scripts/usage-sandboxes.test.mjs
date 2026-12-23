@@ -1,0 +1,193 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
+
+// Settings › Usage › Sandboxes on the app's real routes, with invented data (TON-425).
+let browser, script, css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/thread-tabs.fixture.tsx"), buildAppCss()]);
+  browser = await chromium.launch();
+}, 60_000);
+afterAll(() => browser?.close());
+
+const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+const day = (n) => at(n * 1440).slice(0, 10);
+const TITLES = ["Readme", "Checkout", "Prices", "Search", "Payments", "Emails", "Uploads"];
+const row = (i, patch = {}) => ({ id: `sbx_${i}`, threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], memoryMb: 4096, state: "running", working: i === 0, since: at(5), used: true, useCount: 3, failure: 0, savesFirst: true, ...patch });
+const paused = row(6, { state: "paused", working: false, keepUntil: "2096-12-30T10:00:00Z" });
+const MEMORY = { usedMb: 24576, allowedMb: 204800, sandboxes: [...Array.from({ length: 6 }, (_, i) => row(i)), paused] };
+const USAGE = {
+  from: at(2880), to: at(0), seconds: 3900, unitSeconds: 7800, freeUnitSeconds: 7800, planUnitSeconds: 0, paidUnitSeconds: 0, started: 5, peakMemoryMb: 12288, micros: 88_000,
+  days: [{ date: day(1), seconds: 1200, sandboxes: 1 }, { date: day(0), seconds: 2700, sandboxes: 4 }],
+  threads: [...Array.from({ length: 6 }, (_, i) => ({ threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], seconds: 600, unitSeconds: 1200, sandboxes: 1, micros: 10_000, lastSandboxId: `sbx_${i}` })), { seconds: 300, unitSeconds: 600, sandboxes: 2, micros: 0 }],
+  sizes: [{ vcpu: 2, memoryMb: 4096, seconds: 3900, sandboxes: 5 }],
+};
+const sandbox = (id, patch = {}) => ({ id, kind: "thread", threadId: "th-1", thread: { id: "th-1", code: "TH-1", title: TITLES[1] }, provider: "agent37", requestId: `req_${id}`, size: "small", state: "killed", display: "ended", requestedAt: at(90), startedAt: at(90), endedAt: at(30), endReason: "request", runSeconds: 600, costMicros: 0, runs: 1, ...patch });
+const SUMMARY = {
+  from: at(2880), to: at(0), bucket: "day", source: "all", timeZone: "UTC", planId: "free", planName: "Free", period: { start: at(2880), end: at(-2880), daysLeft: 2 },
+  allowances: [], totals: { billedMicros: 0, modelBilledMicros: 0, machineBilledMicros: 0, estApiMicros: 0, tokens: 0, cacheReadShare: 0, unpricedTokens: 0, unpricedModels: [] }, buckets: [], splits: { model: [], member: [], private: [] },
+  cloud: { seconds: 36_000, sandboxes: 12, micros: 0, secondsSeries: [], microsSeries: [], includedSeconds: 0, includedRemaining: 0 },
+};
+const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
+
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+  const posts = [], asked = [], errors = [];
+  const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
+  await context.routeWebSocket(/.*/, () => undefined);
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const p = url.pathname;
+    if (p === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
+    if (p === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>` });
+    if (request.method() !== "GET") {
+      posts.push([p, request.postDataJSON(), request.headers()["x-workspace-id"]]);
+      return route.fulfill({ json: p === "/api/workspaces/switch" ? workspaces.find((w) => w.id === request.postDataJSON().workspaceId) : {} });
+    }
+    asked.push(p + url.search);
+    if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
+    if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
+    if (api[p]) return route.fulfill({ json: api[p] });
+    if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
+    return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`https://fixture.invalid${path}`);
+  return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+}
+
+describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
+  test("a member sees their own sandboxes and what they used, without the operator's or an admin's part", async () => {
+    const t = await open("/settings/usage#sandboxes");
+    await t.section.getByText("of 200 GB in use").waitFor();
+    expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(6); // 5 running and the paused one
+    await t.section.getByRole("region", { name: "Running" }).getByText("Show 1 more").click();
+    expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(7);
+    await t.section.getByText("kept until Dec 30").waitFor();
+    for (const text of ["1h 5m", "130 minutes counted", "2 active days"]) await t.section.getByText(text).first().waitFor();
+    await t.section.getByText("Show 2 more").click();
+    await t.section.getByText("Your other threads").waitFor();
+    await t.section.getByText("130 minutes counted").hover();
+    await t.page.getByText("1 minute = 1 vCPU for a minute. A small sandbox uses 2.").first().waitFor();
+    expect(await t.page.getByText("whole workspace").count()).toBe(1); // the sum of all, where it always was
+    expect(await t.section.getByText("Default size").count()).toBe(0);
+    expect(await t.section.locator('[data-slot="cloud-service-memory"]').count()).toBe(0);
+    expect(await t.section.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(400); // the address opens the page there
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("End asks first and sends what the person saw; a working one can't be paused", async () => {
+    const t = await open("/settings/usage#sandboxes");
+    await t.section.getByRole("button", { name: "Actions for Readme" }).click();
+    expect(await t.page.getByRole("menuitem", { name: /Pause/ }).getAttribute("aria-disabled")).toBe("true");
+    await t.page.getByRole("menuitem", { name: "End" }).click();
+    expect(t.posts.filter(([p]) => p.includes("/kill"))).toEqual([]);
+    await t.page.getByRole("menuitem", { name: "Confirm: end" }).click();
+    await t.page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 3, failure: 0, noSave: false }]]);
+    await t.close();
+  }, 30_000);
+
+  test("the history opens in a drawer, a sandbox in the same one, and the way back is the list", async () => {
+    const t = await open("/settings/usage");
+    await t.section.getByRole("button", { name: "History" }).click();
+    const drawer = t.page.getByRole("dialog");
+    const first = drawer.locator('[data-slot="sandbox-history-row"]').first();
+    await first.waitFor();
+    expect(await first.innerText()).toContain("Ended · ");
+    await first.click();
+    await drawer.locator('[data-slot="cloud-sandbox-detail"]').waitFor();
+    // The same word as in the list, once, with the reason beside it.
+    expect(await drawer.locator('[data-slot="cloud-properties"]').innerText()).toMatch(/^Ended\s+by you\s/);
+    expect(await drawer.getByText("Sleeping").count()).toBe(0);
+    expect(t.where()).toBe("/settings/usage?sandbox=sbx_1#sandboxes");
+    await drawer.getByRole("button", { name: "Back to history" }).click();
+    await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    await drawer.getByRole("button", { name: "Filter by state" }).click();
+    await t.page.getByRole("menuitemradio", { name: "Ended" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.asked.at(-1)).toContain("state=killing%2Cended%2Cfailed");
+    await t.page.keyboard.press("Escape");
+    await t.page.waitForFunction(() => !location.search.includes("sandbox="));
+    await t.close();
+  }, 30_000);
+
+  test("an admin's history asks for their own sandboxes, in every filter", async () => {
+    const t = await open("/settings/usage?sandbox=history#sandboxes", { role: "admin" });
+    const drawer = t.page.getByRole("dialog");
+    await drawer.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    await drawer.getByRole("button", { name: "Filter by state" }).click();
+    await t.page.getByRole("menuitemradio", { name: "Paused" }).click();
+    await t.page.waitForTimeout(300);
+    const lists = t.asked.filter((p) => p.startsWith("/api/cloud/sandboxes?"));
+    expect(lists.length).toBeGreaterThan(1);
+    expect(lists.filter((p) => !p.includes("ownerId=u-me"))).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("a sandbox in another workspace offers only the way there", async () => {
+    const t = await open("/settings/usage", { workspaces: [{ id: "ws-a", name: "Acme" }, { id: "ws-b", name: "Home" }], answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [row(1, { workspaceId: "ws-a" }), row(2, { workspaceId: "ws-b" })] } } });
+    const line = (text) => t.section.locator('[data-slot="sandbox-memory-row"]').filter({ hasText: text });
+    await line("in Home").waitFor();
+    expect(await line("in Home").innerText()).toContain("Prices");
+    expect(await line("in Home").getByRole("link").count()).toBe(0);
+    expect(await line("Checkout").getByRole("link").count()).toBe(1);
+    await t.section.getByRole("button", { name: "Actions for Prices" }).click();
+    await t.page.getByRole("menuitem", { name: "Switch to Home" }).waitFor();
+    expect(await t.page.getByRole("menuitem").count()).toBe(1);
+    await t.page.getByRole("menuitem", { name: "Switch to Home" }).click();
+    await line("in Acme").waitFor();
+    expect(t.where()).toBe("/settings/usage");
+    await t.section.getByRole("button", { name: "Actions for Prices" }).click();
+    await t.page.getByRole("menuitem", { name: "Pause" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.posts.map(([p, , ws]) => [p, ws])).toEqual([["/api/workspaces/switch", "ws-a"], ["/api/cloud/sandboxes/sbx_2/pause", "ws-b"]]);
+    await t.close();
+  }, 30_000);
+
+  test("the list is read again after Pause, also when no event comes", async () => {
+    const t = await open("/settings/usage");
+    const reads = () => t.asked.filter((p) => p === "/api/cloud/memory").length;
+    await t.section.getByRole("button", { name: "Actions for Checkout" }).click();
+    const before = reads();
+    await t.page.getByRole("menuitem", { name: "Pause" }).click();
+    await t.page.waitForTimeout(400);
+    expect(reads()).toBe(before + 1);
+    await t.close();
+  }, 30_000);
+
+  test("old addresses of the Cloud page lead here, and Devices has one row that does", async () => {
+    const t = await open("/devices/cloud/sbx_1");
+    await t.page.getByRole("dialog").locator('[data-slot="cloud-sandbox-detail"]').waitFor();
+    expect(t.where()).toBe("/settings/usage?sandbox=sbx_1#sandboxes");
+    await t.page.goto("https://fixture.invalid/devices/cloud");
+    await t.section.getByText("of 200 GB in use").waitFor();
+    expect(t.where()).toBe("/settings/usage#sandboxes");
+    await t.page.goto("https://fixture.invalid/devices");
+    const cloudRow = t.page.locator('[data-slot="devices-cloud-row"]');
+    expect((await cloudRow.innerText()).split("\n")).toEqual(["Sandbox", "Available"]);
+    await cloudRow.click();
+    await t.section.waitFor();
+    await t.close();
+  }, 30_000);
+
+  test("the operator's line, an admin's default size; without Cloud there is no section, without the new route only no usage", async () => {
+    const service = { name: "Agent37", usedMb: 16384, allowedMb: 32768, balanceMicros: 4_990_000 };
+    const admin = await open("/settings/usage", { role: "owner", answers: { "/api/cloud": { ...CONFIG, canSetDefaultSize: true }, "/api/cloud/memory": { ...MEMORY, service }, "/api/usage/sandboxes": undefined } });
+    await admin.section.getByText("Agent37 · 16 of 32 GB in use · 4.99 USD left").waitFor();
+    await admin.section.getByText("Default size").waitFor();
+    expect(await admin.section.getByText("Where the time came from").count()).toBe(0);
+    await admin.close();
+    const off = await open("/settings/usage", { answers: { "/api/cloud": { ...CONFIG, enabled: false } } });
+    await off.page.getByText("Subscription limits").waitFor();
+    expect(await off.section.count()).toBe(0);
+    expect(off.asked.filter((p) => p.startsWith("/api/cloud/memory") || p.startsWith("/api/usage/sandboxes"))).toEqual([]);
+    await off.close();
+  }, 30_000);
+});

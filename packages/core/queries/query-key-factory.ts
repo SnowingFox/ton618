@@ -189,6 +189,8 @@ export const queryKeys = {
     metrics: (id: string, range = "1h") => ["cloud", "metrics", id, range] as const,
     logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
     thread: (threadId: string) => ["cloud", "thread", threadId] as const,
+    memory: () => ["cloud", "memory"] as const,
+    sandboxUsage: (query: { from?: string; to?: string; tz?: string }) => ["cloud", "sandbox-usage", query] as const,
     threadUsage: (threadId: string) => ["cloud", "thread-usage", threadId] as const,
     threadChanges: (threadId: string) => ["cloud", "thread-changes", threadId] as const,
     snapshots: (projectId: string) => ["cloud", "snapshots", projectId] as const,

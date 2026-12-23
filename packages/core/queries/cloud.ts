@@ -17,6 +17,9 @@ import type {
   CloudDiskUse,
   CloudEndSeen,
   CloudKept,
+  CloudMemory,
+  CloudSandboxUsage,
+  CloudSandboxUsageQuery,
   CloudMetricsRange,
   CloudProjectSnapshots,
   CloudSnapshot,
@@ -70,6 +73,27 @@ export function useCloudConfig(options?: QueryOptionOverrides<CloudConfig, Retur
   });
 }
 
+/** What holds the caller's Cloud memory. Refetched on cloud_sandbox.updated. */
+export function useCloudMemory(options?: QueryOptionOverrides<CloudMemory, ReturnType<typeof queryKeys.cloud.memory>>) {
+  const api = useApi();
+  return useQuery({
+    ...options,
+    queryKey: queryKeys.cloud.memory(),
+    queryFn: ({ signal }) => api.getCloudMemory(signal),
+  });
+}
+
+/** What the person's own sandboxes used in this workspace in a range. The last range stays while the next one loads. */
+export function useSandboxUsage(query: CloudSandboxUsageQuery) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.cloud.sandboxUsage(query),
+    queryFn: ({ signal }) => api.getSandboxUsage(query, signal),
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+  });
+}
+
 /** One page of the caller's sandbox history (members: their own; admins: the workspace). */
 export function useCloudSandboxes(
   params?: ListCloudSandboxesParams,
@@ -84,9 +108,10 @@ export function useCloudSandboxes(
 }
 
 /** Infinite scroll over the history list (cursor pages, newest first). */
-export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams, "cursor">) {
+export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams, "cursor">, options?: { enabled?: boolean }) {
   const api = useApi();
   return useInfiniteQuery<CloudSandboxPage, Error, InfiniteData<CloudSandboxPage, string | undefined>, QueryKey, string | undefined>({
+    ...options,
     queryKey: [...queryKeys.cloud.list(params), "infinite"],
     initialPageParam: undefined,
     queryFn: ({ pageParam, signal }) => api.listCloudSandboxes({ ...params, cursor: pageParam }, signal),
@@ -268,6 +293,8 @@ function useSandboxAction(
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
       if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
+    // Its event says so too, when one comes.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() }),
     onSuccess: (sb) => {
       if (sb.threadId && sleepEffect === "mark") {
         markCloudThreadManuallySlept(sb.threadId);

@@ -52,12 +52,14 @@ import { Pressable,
   cn,
   toast,
 } from "@ton618/ui";
-import { cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, type CloudStateMeta } from "../cloud/cloud-model";
+import { CLOUD_STATES, SANDBOX_HISTORY, cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, sandboxesPath, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
+import { CloudMemoryLink } from "../cloud/cloud-memory-link";
 import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
+import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
 /** The footer and its popover share one status. Details live in Cloud history. */
@@ -81,7 +83,7 @@ export function CloudTargetFooter({
   const sandboxQuery = useThreadSandbox(sandboxOwnerId);
   const configQuery = useCloudConfig();
   const sandbox = sandboxQuery.data ?? null;
-  const state = cloudStateMeta(sandbox, sandboxStatus?.stage);
+  const state = isStreaming && waitsForPlace(thread.checkoutStatus) ? CLOUD_STATES.waiting : cloudStateMeta(sandbox, sandboxStatus?.stage);
   // Only need the last record for the history link after the live sandbox has gone away.
   const usageQuery = useThreadCloudUsage(sandboxOwnerId, { enabled: open && !sandbox });
   const { refetch: refetchSandbox } = sandboxQuery;
@@ -277,6 +279,9 @@ export function CloudFooterSummary({
         <CloudMetricsPanel key={live.id} sandboxId={live.id} hardware={hardware} enabled={open} />
       )}
       <div className="flex flex-col p-1.5">
+        {config?.enabled && live && whoami.data?.userId === live.ownerUserId && (
+          <CloudMemoryLink enabled={open} onOpen={() => { onClose(); nav.push(sandboxesPath()); }} />
+        )}
         {!readOnly && !thread.parentThreadId && (
           <Pressable
             type="button"
@@ -294,7 +299,7 @@ export function CloudFooterSummary({
           data-slot="footer-cloud-history"
           onClick={() => {
             onClose();
-            nav.push(historyId ? `/devices/cloud/${encodeURIComponent(historyId)}` : "/devices/cloud");
+            nav.push(sandboxesPath(historyId ?? SANDBOX_HISTORY));
           }}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-caption text-muted-foreground-1 outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:text-foreground"
         >

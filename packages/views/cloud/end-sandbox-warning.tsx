@@ -21,7 +21,7 @@ export function EndSandboxWarning({
   sandbox,
   className,
 }: {
-  sandbox: CloudSandbox | null | undefined;
+  sandbox: Seen | null | undefined;
   className?: string;
 }): React.JSX.Element | null {
   return sandbox ? <span className={cn("text-muted-foreground-2", className)}>{endSandboxWarning(sandbox)}</span> : null;
