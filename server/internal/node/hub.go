@@ -145,23 +145,17 @@ func (h *NodeHub) SetDisconnectHandler(fn func(nodeID string)) {
 }
 
 // BeginDrain runs when this server generation hands over to a new one (TON-145). Every daemon
-// is told to open a fresh session (node.drain), which reaches the new generation. Nodes in
-// keep (they run this generation's draining turns) stay connected here until those finish;
-// the daemon serves both sessions meanwhile. Every other socket is closed after a short grace
-// so daemons that predate node.drain reconnect to the new generation as well.
+// is told to open a fresh session (node.drain), which reaches the new generation. The old
+// connections stay until ReleaseIdleDevices.
 //
 // Node status changes are no longer reported from here (onNodeChange is dropped): the new
 // generation owns the nodes table, and this process must not mark a device offline when its
 // old socket closes after the daemon already registered with the new one.
-func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
+func (h *NodeHub) BeginDrain() {
 	h.mu.Lock()
 	h.onNodeChange = nil
-	remotes := make(map[string]*RemoteDaemonNode, len(h.nodes))
 	var ptyClosers []interface{ ClosePTYs() }
-	for id, rt := range h.nodes {
-		if r, ok := rt.(*RemoteDaemonNode); ok {
-			remotes[id] = r
-		}
+	for _, rt := range h.nodes {
 		if c, ok := rt.(interface{ ClosePTYs() }); ok {
 			ptyClosers = append(ptyClosers, c)
 		}
@@ -170,20 +164,36 @@ func (h *NodeHub) BeginDrain(keep map[string]bool, grace time.Duration) {
 	for _, c := range ptyClosers {
 		c.ClosePTYs()
 	}
-	for _, r := range remotes {
+	for _, r := range h.remotes() {
 		_ = r.writeFrame(Frame{Type: FrameNodeDrain})
 	}
-	if grace <= 0 {
-		grace = 5 * time.Second
-	}
-	go func() {
-		time.Sleep(grace)
-		for id, r := range remotes {
-			if !keep[id] {
+}
+
+// ReleaseIdleDevices closes, after grace, the old connection of every device that has nothing left to do
+// here, so daemons that predate node.drain reconnect to the new generation as well. Call it once this
+// process has answered its last request: a request can still start a turn on an idle device (TON-405).
+// Devices in active, read when the grace is over, and devices with a running process stay connected here
+// too; the daemon serves both sessions meanwhile.
+func (h *NodeHub) ReleaseIdleDevices(active func() map[string]bool, grace time.Duration) {
+	time.AfterFunc(grace, func() {
+		keep := active()
+		for _, r := range h.remotes() {
+			if !keep[r.identity.NodeID] && len(h.keeper.of(r.identity.NodeID)) == 0 {
 				_ = r.end("handed over to the new server process", errRemoteDisconnected)
 			}
 		}
-	}()
+	})
+}
+
+func (h *NodeHub) remotes() (out []*RemoteDaemonNode) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, rt := range h.nodes {
+		if r, ok := rt.(*RemoteDaemonNode); ok {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // CloseEmbeddedPTYs terminates all live interactive PTY sessions on embedded local nodes

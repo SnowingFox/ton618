@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
@@ -83,6 +84,7 @@ type Coordinator struct {
 	// finishing: turns that left active and still store or report how they ended.
 	finishing   map[*managedTurn]struct{}
 	unwritten   map[string]turnEnd // turn id: its end is not in the database yet
+	goesOn      atomic.Bool        // see SetContinueAfterRestart
 	retryEndsMu sync.Mutex         // one retryTurnEnds at a time
 	holdSeen    db.TurnHold        // the hold at the last sweep
 	retiring    map[string]int     // threadID -> active Drive retirement / captain-transition exclusion (YM-253-1)

@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/githttp"
 )
 
 // RepoAccessState says whether a person can use a repository, and if not, what to do about it.
@@ -132,12 +134,16 @@ func (p *Platform) publicRepo(ctx context.Context, ownerRepo string) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	err = p.call(ctx, http.MethodGet, fmt.Sprintf("%s/%s/%s.git/info/refs?service=git-upload-pack", p.web,
-		url.PathEscape(owner), url.PathEscape(strings.TrimSuffix(name, ".git"))), "", nil, nil)
+	a, err := githttp.Ask(ctx, p.http, fmt.Sprintf("%s/%s/%s.git/info/refs?service=git-upload-pack", p.web,
+		url.PathEscape(owner), url.PathEscape(strings.TrimSuffix(name, ".git"))), "", "")
+	if err != nil || a.Status == http.StatusOK {
+		return a.Git, err
+	}
+	err = &APIError{Status: a.Status, Path: "/" + ownerRepo, Limited: a.Limited}
 	if IsStatus(err, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound) {
 		return false, nil
 	}
-	return err == nil, err
+	return false, err
 }
 
 // userInstallation is an installation as a user token lists it.

@@ -106,7 +106,9 @@ export function ProjectDetailPage(): React.JSX.Element {
     { enabled: Boolean(projectId), staleTime: 30_000 },
   );
 
-  const project = projectQuery.data;
+  // Deleted, or not this person's to see any more: the last answer isn't shown on.
+  const gone = (projectQuery.error as { status?: number } | null)?.status === 404;
+  const project = gone ? undefined : projectQuery.data;
   const target = React.useMemo(
     () => (targetsQuery.data ?? []).find((t) => t.id === project?.targetId),
     [targetsQuery.data, project?.targetId],

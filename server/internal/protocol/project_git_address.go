@@ -33,7 +33,7 @@ type ProjectFolderCheck struct {
 	// Folder is that folder, as it was sent, when there are several: one without a usable address
 	// makes the whole project the person's alone.
 	Folder string `json:"folder,omitempty"`
-	// OnlyYou: the project would be the person's alone and stay on its device.
+	// OnlyYou: it can't be a workspace project. A personal one stays on its device while Check isn't OK.
 	OnlyYou bool `json:"onlyYou"`
 	// Refused is why the folder can't be added at all.
 	Refused string `json:"refused,omitempty"`

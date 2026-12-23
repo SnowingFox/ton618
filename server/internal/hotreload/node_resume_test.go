@@ -122,7 +122,8 @@ func (h *handover) reload() {
 	h.mu.Lock()
 	h.cur = h.new
 	h.mu.Unlock()
-	h.old.BeginDrain(map[string]bool{"device-h": true}, 50*time.Millisecond)
+	h.old.BeginDrain()
+	h.old.ReleaseIdleDevices(func() map[string]bool { return map[string]bool{"device-h": true} }, 50*time.Millisecond)
 	h.until("the device on the new process", onHub(h.new))
 }
 

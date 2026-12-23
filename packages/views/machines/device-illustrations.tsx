@@ -7,7 +7,7 @@
 import * as React from "react";
 import { cn } from "@ton618/ui";
 
-export type DeviceIllustrationKind = "desktop" | "cli" | "ssh" | "empty";
+export type DeviceIllustrationKind = "desktop" | "cli" | "ssh" | "empty" | "projects";
 
 const STROKE = {
   fill: "none",
@@ -84,8 +84,26 @@ function EmptyDevices(): React.JSX.Element {
   );
 }
 
+/** An open folder with a branch in it for the empty Projects page. */
+function EmptyProjects(): React.JSX.Element {
+  return (
+    <>
+      <g className="text-muted-foreground-3">
+        <path {...STROKE} d="M58 12v6m-3-3h6M11 20v4m-2-2h4" />
+        <path {...STROKE} d="M21 12.5V9.500a2 2 0 0 1 2-2h25a2 2 0 0 1 2 2v7" />
+      </g>
+      <path {...STROKE} d="M16.500 39.500v-25a2 2 0 0 1 2-2h9l3.500 4h22a2 2 0 0 1 2 2v21a2 2 0 0 1-2 2h-34.500a2 2 0 0 1-2-2z" className="fill-panel" />
+      <circle {...STROKE} cx="31" cy="23.500" r="2" />
+      <circle {...STROKE} cx="31" cy="34" r="2" />
+      <circle {...STROKE} cx="41" cy="26" r="2" />
+      <path {...STROKE} d="M31 25.500v6.500M41 28c0 3-4 3.500-8 4.500" />
+    </>
+  );
+}
+
 const DRAWINGS: Record<DeviceIllustrationKind, () => React.JSX.Element> = {
   empty: EmptyDevices,
+  projects: EmptyProjects,
   desktop: Laptop,
   cli: Terminal,
   ssh: ServerRack,
@@ -93,6 +111,7 @@ const DRAWINGS: Record<DeviceIllustrationKind, () => React.JSX.Element> = {
 
 const LABELS: Record<DeviceIllustrationKind, string> = {
   empty: "A laptop and a cloud",
+  projects: "A folder with a branch",
   desktop: "A laptop",
   cli: "A terminal window",
   ssh: "A server",

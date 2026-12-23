@@ -31,6 +31,10 @@ import (
 const runServerMainEnv = "TON618_TEST_RUN_SERVER_MAIN"
 
 func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "claude" { // restart_continue_test.go
+		playClaude()
+		return
+	}
 	if os.Getenv(runServerMainEnv) == "1" {
 		main()
 		return

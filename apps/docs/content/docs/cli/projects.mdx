@@ -22,7 +22,7 @@ Aliases: `project`, `proj`.
 | Usage | Description |
 | --- | --- |
 | `ton projects list` | List workspace projects |
-| `ton projects create --name <name> --cwd <path> [options]` | Register a new project |
+| `ton projects create --name <name> --cwd <path> [--personal \| --workspace] [options]` | Register a new project: for you alone (default) or for the workspace |
 | `ton projects create --name <name> --folder <a> --folder <b> [options]` | One project with several folders (first = primary, max 10) |
 | `ton projects update <id> [options]` | Update project defaults or instructions |
 | `ton projects update <id> --repo-url <url\|none>` | Set, change or remove the Git address (checked before it is saved) |
@@ -41,6 +41,8 @@ Aliases: `project`, `proj`.
 | `--cwd <path>` | Project directory on target |
 | `--folder <path>` | A project folder, repeatable (up to 10): on create the first is the primary (working directory); also for folders add |
 | `--repo-url <url>` | Git address the cloud clones; on update "none" removes it |
+| `--personal` | Only you can open the new project (default). Workspace admins see its name, source, device and last use |
+| `--workspace` | Everyone in the workspace sees the new project |
 | `--clone` | Clone repository if missing |
 | `--branch <name>` | Default branch |
 | `--harness <id>` | Default harness |
@@ -55,8 +57,11 @@ Aliases: `project`, `proj`.
 # List all workspace projects with target and default harness.
 ton projects list
 
-# Register a local repository as a project.
+# Register a local repository as a personal project.
 ton projects create --name ton618 --cwd /path/to/repo
+
+# A project that everyone in the workspace sees.
+ton projects create --name api --repo-url https://github.com/acme/api.git --workspace
 
 # One project with two folders; threads start in web.
 ton projects create --name stack --folder ~/dev/web --folder ~/dev/api

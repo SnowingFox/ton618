@@ -58,6 +58,7 @@ export const queryKeys = {
   projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,
   projects: {
     all: ["projects"] as const,
+    members: ["projects", "members"] as const,
     detail: (id: string) => ["projects", "detail", id] as const,
     overview: (id: string, commitLimit = 20, summaryOnly = false) =>
       ["projects", "overview", id, commitLimit, summaryOnly] as const,

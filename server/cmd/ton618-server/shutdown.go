@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -35,14 +34,11 @@ func asCloudLifecycle(svc *sandbox.Service) cloudLifecycle {
 	return svc
 }
 
-// shutdownHTTPServers gracefully stops the main HTTP server and optional machine listener.
-func shutdownHTTPServers(ctx context.Context, httpServer, machineServer *http.Server, logger *log.Logger, label string) {
-	if err := httpServer.Shutdown(ctx); err != nil {
-		logger.Printf("http server %s shutdown error: %v", label, err)
-	}
-	if machineServer != nil {
-		if err := machineServer.Shutdown(ctx); err != nil {
-			logger.Printf("machine listener %s shutdown error: %v", label, err)
+// shutdownHTTPServers gracefully stops the main HTTP server and, if there is one, the machine listener.
+func shutdownHTTPServers(ctx context.Context, servers []*handoverServer, logger *log.Logger, label string) {
+	for _, s := range servers {
+		if err := s.Shutdown(ctx); err != nil {
+			logger.Printf("http server %s %s shutdown error: %v", s.Addr, label, err)
 		}
 	}
 }
@@ -85,6 +81,16 @@ func drainTurnsThenStopCloud(
 	if cloud != nil {
 		cloud.Stop()
 	}
+}
+
+// continuesAfterRestart: threads whose turns a restart cut go on by themselves, unless
+// TON618_CONTINUE_AFTER_RESTART says no.
+func continuesAfterRestart(getenv func(string) string) bool {
+	switch strings.ToLower(strings.TrimSpace(getenv("TON618_CONTINUE_AFTER_RESTART"))) {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
 }
 
 // drainStart hands a finished reload to the main loop: the drain server this process now

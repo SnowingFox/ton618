@@ -682,7 +682,7 @@ export function HomePage(): React.JSX.Element {
                   </TooltipTrigger>
                   <TooltipContent side="top">
                     {onlyYou
-                      ? "Only you see this project, so its threads are private"
+                      ? "Only you can open this project, so its threads are private"
                       : threadVisibility === "private"
                       ? "Private thread — only visible to you"
                       : "Team thread — visible to workspace members"}

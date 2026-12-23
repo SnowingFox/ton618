@@ -90,6 +90,7 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 	s.withProjectFolders(ctx, projects, usable)
 	for i := range projects {
 		p := &projects[i]
+		p.Shareable = p.OnlyUserID != "" && (strings.TrimSpace(p.RepoURL) != "" || s.shareableAsItIs(ctx, *p))
 		id := strings.TrimSpace(p.TargetID)
 		if _, ok := usable[id]; ok || id == "" || isCloudTargetID(id) {
 			continue

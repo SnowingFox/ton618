@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { Ton618ApiClient, Ton618ApiError, parseRetryAfterSeconds } from "./client";
+import { SERVER_TOO_OLD, Ton618ApiClient, Ton618ApiError, parseRetryAfterSeconds } from "./client";
 import { shouldRetryQuery } from "./retry";
 
 const answering = (response: () => Response) =>
@@ -88,5 +88,38 @@ describe("shouldRetryQuery (TON-38)", () => {
     const aborted = new Error("aborted");
     aborted.name = "AbortError";
     assert.equal(shouldRetryQuery(0, aborted), false);
+  });
+});
+
+describe("a server from before personal projects (TON-408)", () => {
+  const create = async (scope: "personal" | "workspace", answer: () => Response) => {
+    const asked: string[] = [];
+    const client = new Ton618ApiClient({
+      baseUrl: "http://127.0.0.1:8618",
+      fetch: (async (url: string) => {
+        asked.push(new URL(url).pathname);
+        return answer();
+      }) as unknown as typeof fetch,
+    });
+    const error = await failure(client.createProject({ name: "p", targetId: "cloud", cwd: "", scope }));
+    return { asked, code: error.code, message: error.message };
+  };
+  const personal = "This server is older and can't make personal projects yet. Update it first.";
+
+  it("is asked once, on the route it doesn't know, and never on the old one", async () => {
+    for (const answer of [
+      () => new Response(null, { status: 405 }),
+      () => new Response("404 page not found", { status: 404 }),
+      () => new Response(JSON.stringify({ code: "not_found", error: "endpoint not found" }), { status: 404 }),
+    ]) {
+      assert.deepEqual(await create("personal", answer), { asked: ["/api/projects/scoped"], code: SERVER_TOO_OLD, message: personal });
+    }
+    const workspace = await create("workspace", () => new Response(null, { status: 405 }));
+    assert.equal(workspace.message, "This server is older and doesn't know personal and workspace projects yet. Update it first.");
+  });
+
+  it("isn't blamed for another refusal", async () => {
+    const gone = await create("personal", () => new Response(JSON.stringify({ code: "not_found", error: "target not found" }), { status: 404 }));
+    assert.deepEqual([gone.code, gone.message], ["not_found", "target not found"]);
   });
 });

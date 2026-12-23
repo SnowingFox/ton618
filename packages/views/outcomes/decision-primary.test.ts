@@ -55,6 +55,8 @@ describe("decision primary (TON-181)", () => {
       "admin/updates-page.tsx",
       // Share a project only you see: a dialog with one submit, and there is no way back (TON-369).
       "projects/project-access-row.tsx",
+      // A project's drawer: "Open project" is its one next step (TON-408).
+      "projects/project-drawer.tsx",
     ]);
     const primaryPattern =
       /variant=["']primary["']|variant=\{["']primary["']\}|variant:\s*["']primary["']|data-variant=["']primary["']|decisionPrimary\b/;

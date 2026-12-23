@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -416,6 +417,8 @@ func (g *GitHub) gitRefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/x-"+r.URL.Query().Get("service")+"-advertisement")
+	line := "# service=" + r.URL.Query().Get("service") + "\n"
+	_, _ = fmt.Fprintf(w, "%04x%s0000000eversion 2\n0000", len(line)+4, line)
 }
 
 func (g *GitHub) repo(w http.ResponseWriter, r *http.Request) {

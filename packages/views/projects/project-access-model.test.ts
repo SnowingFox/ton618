@@ -3,8 +3,10 @@ import type { ExecutionTarget, Project, ProjectFolderCheck } from "@ton618/core"
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { folderAccessView, newThreadVisibility, pickedProject, startPlace } from "./project-access-model";
 
-const view = (check?: ProjectFolderCheck, more: { failed?: boolean; cloudEnabled?: boolean | undefined } = {}) =>
-  folderAccessView({ check, workspaceName: "Acme", cloudEnabled: true, ...more });
+type Input = Parameters<typeof folderAccessView>[0];
+const view = (check?: ProjectFolderCheck, more: Partial<Input> = {}) =>
+  folderAccessView({ scope: "personal", check, cloudEnabled: true, ...more });
+const ok: ProjectFolderCheck = { onlyYou: false, check: { ok: true, status: "ok", message: "" } };
 const refused = (status: ProjectFolderCheck["check"]["status"], message: string, rest: Partial<ProjectFolderCheck> = {}): ProjectFolderCheck => ({
   detected: "https://github.com/acme/story.git",
   onlyYou: true,
@@ -12,38 +14,46 @@ const refused = (status: ProjectFolderCheck["check"]["status"], message: string,
   ...rest,
 });
 
-describe("folderAccessView (TON-369)", () => {
+describe("folderAccessView (TON-369, TON-408)", () => {
   test("waits for the check before anything is created", () => {
-    expect(view()).toEqual({ canRecheck: false, onlyYou: false, canCreate: false });
+    expect(view()).toEqual({ canRecheck: false, canCreate: false });
   });
 
-  test("a repository the account reaches is everybody's", () => {
-    const ok: ProjectFolderCheck = { onlyYou: false, check: { ok: true, status: "ok", message: "" } };
-    expect(view(ok)).toMatchObject({ access: "Everyone at Acme", runsOn: "Devices and the cloud", canCreate: true, canRecheck: false });
-    expect(view(ok).reason).toBeUndefined();
+  test("a repository the account reaches runs everywhere, for both scopes", () => {
+    for (const scope of ["personal", "workspace"] as const) {
+      expect(view(ok, { scope })).toEqual({ runsOn: "Devices and the cloud", canCreate: true, canRecheck: false });
+    }
     expect(view(ok, { cloudEnabled: false }).runsOn).toBe("Devices");
     expect(view(ok, { cloudEnabled: undefined }).runsOn).toBeUndefined(); // not claimed before it is known
   });
 
-  test("no access: only you, only this device, the reason and one action", () => {
+  test("no access: only this device, the reason, one action, and no workspace project", () => {
     const check = refused("no_access", "Connect GitHub to use acme/story: Settings → Account → Integrations → GitHub");
     check.check.fix = "connect_github";
     expect(view(check)).toEqual({
-      access: "Only you",
       runsOn: "Only this device",
       reason: "Connect GitHub to use acme/story.",
       fix: "connect_github",
       canRecheck: true,
-      onlyYou: true,
       canCreate: true,
+      workspaceOff: "This folder can only be a personal project for now",
     });
+    // Somebody who picked Workspace reads why the switch went back.
+    expect(view(check, { scope: "workspace" }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
+    expect(view(check, { fellBack: true }).reason).toBe("Connect GitHub to use acme/story. It can only be personal for now.");
+  });
+
+  test("on a computer the workspace shares, such a folder may be a workspace project", () => {
+    const check = refused("no_remote", "The folder has no Git remote", { onlyYou: false });
+    expect(view(check, { scope: "workspace" })).toMatchObject({ runsOn: "This shared device", reason: "The folder has no Git remote.", canCreate: true });
+    expect(view(check, { scope: "workspace" }).workspaceOff).toBeUndefined();
+    expect(view(check).runsOn).toBe("Only this device");
   });
 
   test("a silent host doesn't sound like missing access", () => {
     const silent = view(refused("no_answer", "github.com didn't answer. Try again"));
-    expect(silent.reason).toBe("Couldn't reach github.com, so only you can see it for now.");
-    expect(silent.onlyYou && silent.canCreate && silent.canRecheck).toBe(true);
-    expect(silent.reason).not.toMatch(/access|connect/i);
+    expect(silent.reason).toBe("Couldn't reach github.com.");
+    expect(silent.canCreate && silent.canRecheck).toBe(true);
   });
 
   test("a workspace without private threads refuses it, with the reason", () => {
@@ -52,17 +62,18 @@ describe("folderAccessView (TON-369)", () => {
     expect(no.reason).toBe("This workspace doesn't allow private threads.");
   });
 
-  test("a failed check is never shared: it says only you, and that it wasn't checked", () => {
-    expect(view(undefined, { failed: true })).toMatchObject({
-      access: "Only you", runsOn: "Only this device", onlyYou: true, notChecked: true, canCreate: true, canRecheck: true,
-      reason: "The folder's Git remote couldn't be checked, so only you can see it for now.",
+  test("a failed check is never shared", () => {
+    expect(view(undefined, { failed: true, scope: "workspace" })).toMatchObject({
+      runsOn: "Only this device", notChecked: true, canCreate: true, canRecheck: true, workspaceOff: expect.any(String),
+      reason: "The folder's Git remote couldn't be checked, so it can only be personal for now.",
     });
+    expect(view(undefined, { failed: true, fellBack: true }).reason).toContain("it can only be personal");
   });
 
   test("one of several folders is the reason, and can be left out", () => {
     const check = refused("no_remote", "notes: The folder has no Git remote", { folder: "/w/notes" });
-    expect(view(check)).toMatchObject({ onlyYou: true, leaveOut: "/w/notes", reason: "notes: The folder has no Git remote." });
-    expect(view(refused("no_answer", "story: x", { folder: "/w/story" })).reason).toBe("story: Couldn't reach github.com, so only you can see it for now.");
+    expect(view(check)).toMatchObject({ leaveOut: "/w/notes", reason: "notes: The folder has no Git remote." });
+    expect(view(refused("no_answer", "story: x", { folder: "/w/story" })).reason).toBe("story: Couldn't reach github.com.");
   });
 });
 

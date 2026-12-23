@@ -195,6 +195,7 @@ func (c *Coordinator) finishTurn(
 	durMS := time.Since(m.startedAt).Milliseconds()
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	tell, summary, cut := "", "", false
+	var goOn db.GoOn
 	var answers []db.ChatAnswer
 	answer := func(status db.ChatAnswerStatus, text string) {
 		sources := append([]*protocol.MessageSource{turnRecord.Source}, m.allSteerSources()...)
@@ -202,7 +203,7 @@ func (c *Coordinator) finishTurn(
 	}
 	end := func(status protocol.TurnStatus, code, msg string, threadStatus protocol.ThreadStatus) {
 		update = c.writeTurnEnd(ctx, turnEnd{threadID: thread.ID, turnID: turnRecord.ID, turnIndex: turnRecord.TurnIndex, status: status, code: code, message: msg,
-			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait)})
+			durationMS: durMS, thread: threadStatus, tell: tell, summary: summary, answers: answers, cut: cut, agentStopped: cut && m.agents.Ended(agentExitWait), goOn: goOn})
 	}
 
 	switch {
@@ -232,7 +233,7 @@ func (c *Coordinator) finishTurn(
 		if m.shutdown.Load() {
 			// The server ended it (shutdown, drain cap), not the user: resumable, the next
 			// message continues the same native session.
-			cut = true
+			cut, goOn = true, c.goOnAs(m, thread.TargetID)
 			m.normalizer.InterruptOpenTasks(ctx)
 			code, msg, reason = ServerRestartedCode, ServerRestartedMessage, ServerRestartedCode
 		} else {

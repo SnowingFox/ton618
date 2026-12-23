@@ -1,4 +1,11 @@
-import { projectPlaceProblem, type CheckoutFix, type ExecutionTarget, type Project, type ProjectFolderCheck } from "@ton618/core";
+import {
+  projectPlaceProblem,
+  type CheckoutFix,
+  type ExecutionTarget,
+  type Project,
+  type ProjectFolderCheck,
+  type ProjectScope,
+} from "@ton618/core";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { basenameOfPath, detectGitHostFromUrl } from "./new-project-model";
 import { gitCheckReason } from "./project-git-address-model";
@@ -84,65 +91,65 @@ export function newThreadVisibility(
 }
 
 export interface FolderAccessView {
-  /** Undefined while the first check runs. */
-  access?: string;
+  /** Undefined while the first check runs, or the cloud setting is loading. */
   runsOn?: string;
-  /** Why it is only the person's, or why it can't be added. */
+  /** Why it stays on its device, and why it can't be a workspace project. */
   reason?: string;
   fix?: CheckoutFix;
   canRecheck: boolean;
-  onlyYou: boolean;
-  /** The check failed. Not known is never shared, so it says "Only you" and the server does the same. */
+  /** Why it can only be personal. */
+  workspaceOff?: string;
+  /** The check failed. Not known is never shared, so it is personal and the server does the same. */
   notChecked?: boolean;
   /** The one of several folders that is the reason. */
   leaveOut?: string;
-  /** Creating waits for the answer: nobody finds out afterwards that only they see the project. */
+  /** Creating waits for the answer: nobody finds out afterwards what the project became. */
   canCreate: boolean;
 }
 
+const ONLY_PERSONAL = "This folder can only be a personal project for now";
+
 /** What the New project dialog says about a folder before it is added. */
 export function folderAccessView(input: {
+  scope: ProjectScope;
+  /** They chose Workspace, and the dialog went back to Personal by itself: that is explained. */
+  fellBack?: boolean;
   check?: ProjectFolderCheck;
   failed?: boolean;
-  workspaceName?: string;
   /** Undefined until the server said it. */
   cloudEnabled: boolean | undefined;
 }): FolderAccessView {
-  const { check, failed, workspaceName, cloudEnabled } = input;
+  const { scope, check, failed, cloudEnabled } = input;
+  const wantedWorkspace = scope === "workspace" || input.fellBack;
   if (!check) {
-    if (!failed) return { canRecheck: false, onlyYou: false, canCreate: false };
+    if (!failed) return { canRecheck: false, canCreate: false };
     return {
-      access: "Only you",
       runsOn: "Only this device",
-      reason: "The folder's Git remote couldn't be checked, so only you can see it for now.",
+      reason: `The folder's Git remote couldn't be checked, so ${wantedWorkspace ? "it can only be personal" : "it stays on this device"} for now.`,
       canRecheck: true,
-      onlyYou: true,
+      workspaceOff: ONLY_PERSONAL,
       notChecked: true,
       canCreate: true,
     };
   }
-  if (!check.onlyYou) {
-    return {
-      access: workspaceName ? `Everyone at ${workspaceName}` : "Everyone in the workspace",
-      runsOn: cloudEnabled === undefined ? undefined : cloudEnabled ? "Devices and the cloud" : "Devices",
-      canRecheck: false,
-      onlyYou: false,
-      canCreate: true,
-    };
+  if (check.check.ok) {
+    const runsOn = cloudEnabled === undefined ? undefined : cloudEnabled ? "Devices and the cloud" : "Devices";
+    return { runsOn, canRecheck: false, canCreate: true };
   }
   const { status, fix } = check.check;
   // A silent host says nothing about the person's access, so this must not sound like it.
-  const silent = status === "no_answer";
+  const silent = status === "no_answer" && !check.refused;
   const host = detectGitHostFromUrl(check.detected ?? "")?.host ?? "the Git host";
   const about = check.folder ? `${basenameOfPath(check.folder)}: ` : "";
+  const why = silent ? `${about}Couldn't reach ${host}` : (check.refused ?? gitCheckReason(check.check));
+  const instead = wantedWorkspace && check.onlyYou && !check.refused ? " It can only be personal for now." : "";
   return {
-    access: "Only you",
-    runsOn: "Only this device",
-    reason: silent && !check.refused ? `${about}Couldn't reach ${host}, so only you can see it for now.` : `${check.refused ?? gitCheckReason(check.check)}.`,
+    runsOn: scope === "workspace" && !check.onlyYou ? "This shared device" : "Only this device",
+    reason: `${why}.${instead}`,
     fix,
     canRecheck: true,
-    onlyYou: true,
     canCreate: !check.refused,
+    ...(check.onlyYou ? { workspaceOff: ONLY_PERSONAL } : {}),
     ...(check.folder ? { leaveOut: check.folder } : {}),
   };
 }

@@ -6,7 +6,7 @@ import type {
   ProjectFileContent,
   ProjectOverview,
 } from "../protocol/targets";
-import type { ProjectFolderCheck, ProjectGitAddress } from "../protocol/project-git";
+import type { MemberProject, ProjectFolderCheck, ProjectGitAddress, ProjectScope } from "../protocol/project-git";
 import type {
   Environment,
   EnvironmentVersion,
@@ -14,11 +14,16 @@ import type {
   UpdateEnvironmentInput,
 } from "../protocol/machines";
 import {
+  Ton618ApiError,
   type Ton618ApiTransport,
   type StripThis,
   enc,
   asArray,
+  isMissingEndpointError,
 } from "./client-transport";
+
+/** `code` of the error when the server doesn't know the scope of a new project yet. */
+export const SERVER_TOO_OLD = "server_too_old";
 
 export interface CreateProjectInput {
   name: string;
@@ -48,11 +53,11 @@ export interface CreateProjectInput {
    */
   folders?: string[];
   /**
-   * What the dialog told the person: only they will see it, or everybody. 409 `project_access_changed`
-   * with the new `folderCheck` when that isn't true any more.
+   * Who it is for (TON-408). 409 `project_access_changed` with the `folderCheck` when a folder can't be
+   * a workspace project.
    */
-  onlyYou?: boolean;
-  /** The dialog couldn't check the folders. The project is theirs alone then. */
+  scope: ProjectScope;
+  /** The dialog couldn't check the folders. The project is personal then. */
   notChecked?: boolean;
 }
 
@@ -132,6 +137,11 @@ export const projectClientMethods = {
     return asArray<Project>(data);
   },
 
+  /** Admins only: that other people's personal projects exist, and nothing from inside them. */
+  async listMemberProjects(this: Ton618ApiTransport, signal?: AbortSignal): Promise<MemberProject[]> {
+    return asArray<MemberProject>(await this.request<unknown>("/api/projects/members", { signal }));
+  },
+
   getProject(this: Ton618ApiTransport, id: string, signal?: AbortSignal): Promise<Project> {
     return this.request<Project>(`/api/projects/${enc(id)}`, { signal });
   },
@@ -174,11 +184,22 @@ export const projectClientMethods = {
     });
   },
 
-  createProject(this: Ton618ApiTransport, input: CreateProjectInput): Promise<Project> {
-    return this.request<Project>("/api/projects", {
-      method: "POST",
-      body: input,
-    });
+  /**
+   * On a route of its own, never on `POST /api/projects`: an older server would leave the scope out there
+   * and show a personal project to the whole workspace. It doesn't know this route, so nothing is created
+   * and the error is `server_too_old`.
+   */
+  async createProject(this: Ton618ApiTransport, input: CreateProjectInput): Promise<Project> {
+    try {
+      return await this.request<Project>("/api/projects/scoped", { method: "POST", body: input });
+    } catch (error) {
+      if (!(error instanceof Ton618ApiError) || !(error.status === 405 || isMissingEndpointError(error))) throw error;
+      const lacks = input.scope === "personal" ? "can't make personal projects" : "doesn't know personal and workspace projects";
+      throw new Ton618ApiError(`This server is older and ${lacks} yet. Update it first.`, {
+        status: error.status,
+        code: SERVER_TOO_OLD,
+      });
+    }
   },
 
   probeProjectGitUrl(

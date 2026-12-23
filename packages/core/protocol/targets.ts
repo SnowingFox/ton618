@@ -1,3 +1,4 @@
+import type { ProjectFolder } from "./project-folders";
 import type { ProjectPlaces } from "./project-places";
 import type { ProjectGitCheck } from "./project-git";
 import type { CaptainKind } from "./workstreams";
@@ -394,6 +395,8 @@ export interface Project {
   gitCheck?: ProjectGitCheck;
   /** The one person who sees the project (TON-369); empty: everybody in the workspace. */
   onlyUserId?: string;
+  /** Its person can show a personal project to the workspace now (TON-408). */
+  shareable?: boolean;
   /** Where it may run; ask `projectPlaceProblem`. */
   runsOn?: ProjectPlaces;
   /** User who created the project (used to resolve creator tokens on non-GitHub hosts). */
@@ -412,26 +415,6 @@ export interface Project {
    * worktree is made for. The others are extra roots the agent reads and edits in place.
    */
   folders?: ProjectFolder[];
-}
-
-/** The most folders one project may have (owner 2026-12-18; the server answers 422 past it). */
-export const MAX_PROJECT_FOLDERS = 10;
-
-/** One local folder of a project (TON-194). */
-export interface ProjectFolder {
-  id: string;
-  name: string;
-  /** The thread's working directory; its paths are the project's locations. */
-  primary: boolean;
-  /** The repository an extra folder is a checkout of. */
-  repoUrl?: string;
-  /** Where the folder is on each of the caller's machines; a project machine missing here is "Not on <machine>". */
-  paths: ProjectFolderPath[];
-}
-
-export interface ProjectFolderPath {
-  targetId: string;
-  path: string;
 }
 
 /** One machine a project is checked out on, and where (TON-161). */
@@ -773,7 +756,7 @@ export type MessageSourceKind =
   /** A scheduled outcome check, or an outcome decision (TON-169). */
   | "outcome"
   /** Flow steps sat idle and ton618 nudged their captain (TON-205); `title` holds the FL codes. */
-  | "flow";
+  | "flow" | "restart"; // restart: a planned server restart cut the turn before, and the thread goes on by itself (TON-374)
 
 /** One crew thread in a `crew_update` message. */
 export interface MessageSourceItem {
