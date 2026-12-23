@@ -52,6 +52,9 @@ func (s *Service) Reconcile(ctx context.Context) {
 	if s.db == nil {
 		return
 	}
+	if !s.lookedAtOldSaves(ctx) {
+		return // nothing ends on a result that may be old
+	}
 	now := s.now()
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {

@@ -54,6 +54,7 @@ type CloudSaveResult struct {
 	LeftOut  bool          // the save itself worked, and Why is what it left out: no reason for an alarm
 	Complete bool          // nothing is left that exists only in the sandbox
 	Wait     time.Duration // before the next try
+	Until    *time.Time    // CloudSandboxRow.SaveUntil of its BeginCloudSave (nil = none). When it has moved, the work may have changed during the save
 }
 
 // FinishCloudSave records r. It is the only place that writes how a save ended, and only a full save, which looked at
@@ -76,12 +77,12 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 			error          = CASE WHEN $4 <> '' OR ($5::boolean AND use_count = $2) THEN $6 ELSE error END,
 			saved_at       = CASE WHEN $4 <> '' THEN saved_at ELSE clock_timestamp() END,
 			save_tries     = CASE WHEN use_count = $2 AND ($3 IN ('saved', 'unproven') OR save_use <> $2) THEN 0 ELSE save_tries END,
-			save_outcome   = CASE WHEN use_count = $2 AND $3 <> 'pushed' THEN $3 WHEN use_count = $2 AND save_use <> $2 THEN '' ELSE save_outcome END,
+			save_outcome   = CASE WHEN use_count = $2 AND $3 <> 'pushed' THEN CASE WHEN $9::timestamptz IS NULL OR save_until = $9 THEN $3 ELSE '' END WHEN use_count = $2 AND save_use <> $2 THEN '' ELSE save_outcome END,
 			save_until     = CASE WHEN use_count = $2 THEN clock_timestamp() + make_interval(secs => $7::float8) ELSE save_until END,
 			save_use       = CASE WHEN use_count = $2 THEN $2 ELSE save_use END,
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed')`,
-		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note)
+		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
 	}

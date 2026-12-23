@@ -52,8 +52,8 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 	if actor.Kind == protocol.CloudActorUser {
 		reqID = NewRequestID()
 	}
-	// The state first, so a conflict never drops an active turn's lease or heartbeat.
-	r, err = s.transition(ctx, r, protocol.CloudSandboxPausing, db.CloudSandboxPatch{EndHolds: true, ClaimFor: durp(pauseClaim)},
+	// The state first, so a conflict never drops an active turn's lease or heartbeat. Without keep no save came before.
+	r, err = s.transition(ctx, r, protocol.CloudSandboxPausing, db.CloudSandboxPatch{EndHolds: true, LookAgain: !keep, ClaimFor: durp(pauseClaim)},
 		&db.CloudEventRow{Type: protocol.CloudEventPausing, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID})
 	if err != nil {
 		unlockOp()
@@ -127,7 +127,8 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 	}
 	mode := firstNonEmpty(info.PauseMode, "filesystem")
 	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxPaused, db.CloudSandboxPatch{PauseMode: strp(mode), PauseError: strp(""), PausedAt: timepp(&at),
-		ExpiresAt: timepp(&exp), ProviderUntil: timepp(r.ProviderUntil), Op: op, EndHolds: true, AgentConnectedAt: nilTime()},
+		ExpiresAt: timepp(&exp), ProviderUntil: timepp(r.ProviderUntil), Op: op, EndHolds: true, AgentConnectedAt: nilTime(),
+		LookAgain: r.State != protocol.CloudSandboxPausing}, // it ran until the provider paused it
 		&db.CloudEventRow{Type: protocol.CloudEventPaused, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID, ProviderRequestID: provReq,
 			Data: map[string]any{"pause_mode": mode, "run_ms": runMS, "vcpu": r.VCPU, "memory_mb": r.MemoryMB}})
 	if err != nil {

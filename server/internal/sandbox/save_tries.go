@@ -83,7 +83,7 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 		}
 	}
 	res, why := judgeSave(saved, serr, fullDays)
-	res.Use = r.UseCount
+	res.Use, res.Until = r.UseCount, out.SaveUntil
 	if last && res.Outcome == db.CloudSaveNoResult {
 		res.Wait = s.lastSaveWait(lastSaves(out))
 	}

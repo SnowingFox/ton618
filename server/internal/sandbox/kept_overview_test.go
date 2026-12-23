@@ -92,7 +92,7 @@ func TestLostWorkIsReported(t *testing.T) {
 				e.sql(`UPDATE cloud_sandboxes SET provider_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, r.ID)
 			}
 			if tc.saved {
-				e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count WHERE id = $1`, r.ID)
+				e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count, save_until = NOW() WHERE id = $1`, r.ID)
 			}
 			d.Forget(r.ProviderRef)
 			e.svc.Reconcile(ctx)

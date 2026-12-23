@@ -301,6 +301,15 @@ func TestSandboxPreviewSecurityAndLifecycleEndToEnd(t *testing.T) {
 		t.Fatalf("IssueTurnTokenForUser: %v", err)
 	}
 
+	saved := func() bool {
+		t.Helper()
+		r, err := f.store.GetCloudSandbox(ctx, sbx.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.SaveOutcome == db.CloudSaveSaved
+	}
+
 	// 1. AGENT-ONLY CREATION: non-turn callers rejected with 403 agent_only / 401.
 	t.Run("non-turn callers cannot create previews", func(t *testing.T) {
 		payload := map[string]any{"kind": "port", "port": 8787, "title": "Unauthorized"}
@@ -380,6 +389,15 @@ func TestSandboxPreviewSecurityAndLifecycleEndToEnd(t *testing.T) {
 
 	// 5. M-2 & M-3: Allowlisted response headers, stripping Set-Cookie/Set-Cookie2/Link/Refresh, open-redirect blocking.
 	t.Run("M-2 M-3 response allowlist and open-redirect blocking", func(t *testing.T) {
+		// The app behind a preview writes when somebody uses it, so what the last save found no longer counts (TON-451).
+		if _, err := f.store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count WHERE id = $1`, sbx.ID); err != nil || !saved() {
+			t.Fatalf("saved: %v", err)
+		}
+		defer func() {
+			if saved() {
+				t.Error("the preview was used, and the old save still counts")
+			}
+		}()
 		req := httptest.NewRequest(http.MethodGet, "/sandbox-preview/"+portPreview.ID+"/", nil)
 		req.Header.Set("Cookie", "ton618_session=secret; ton618_ls=ton_ls_secret")
 		req.Header.Set("Authorization", "Bearer "+f.creatorTok)
