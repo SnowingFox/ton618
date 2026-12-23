@@ -104,31 +104,8 @@ describe("isDesktopMenuAvailable", () => {
     ).toBe(false);
   });
 
-  test("hides Desktop for read-only viewers unless the machine is already running", () => {
-    expect(
-      isDesktopMenuAvailable({
-        isCloud: true,
-        cloudConfig: CLOUD_CONFIG,
-        liveSandbox: null,
-        canEdit: false,
-      }),
-    ).toBe(false);
-    expect(
-      isDesktopMenuAvailable({
-        isCloud: true,
-        cloudConfig: CLOUD_CONFIG,
-        liveSandbox: { state: "paused" },
-        canEdit: false,
-      }),
-    ).toBe(false);
-    expect(
-      isDesktopMenuAvailable({
-        isCloud: true,
-        cloudConfig: CLOUD_CONFIG,
-        liveSandbox: { state: "running" },
-        canEdit: false,
-      }),
-    ).toBe(true);
+  test("hides Desktop from people who may only read, also while it runs", () => {
+    expect(isDesktopMenuAvailable({ isCloud: true, cloudConfig: CLOUD_CONFIG, canEdit: false })).toBe(false);
   });
 });
 
@@ -138,9 +115,9 @@ describe("classifyDesktopError", () => {
       title: "Desktop is not available on this provider",
       canRetry: false,
     });
-    expect(classifyDesktopError({ status: 403, code: "desktop_not_running" })).toMatchObject({
-      title: "Desktop isn't running yet",
-      canRetry: true,
+    expect(classifyDesktopError({ status: 403, code: "read_only" })).toMatchObject({
+      title: "View-only access",
+      canRetry: false,
     });
     expect(classifyDesktopError({ status: 402, code: "out_of_credits" }).canRetry).toBe(false);
     expect(classifyDesktopError({ status: 409, code: "sandbox_not_running" })).toMatchObject({

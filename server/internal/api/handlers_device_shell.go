@@ -201,7 +201,7 @@ func (s *Server) handleDeviceThreadShellWS(w http.ResponseWriter, r *http.Reques
 	}
 	defer wsConn.Close()
 
-	sc := newShellWSConn(shellCtx, wsConn, true)
+	sc := newShellWSConn(shellCtx, wsConn)
 	defer sc.close()
 
 	var (

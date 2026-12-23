@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
@@ -83,4 +85,19 @@ func (s *Server) shellRefusal(row db.CloudSandboxRow) *shellControlMsg {
 		return &shellControlMsg{Type: "error", Code: "sandbox_sleeping", Message: "Machine is sleeping"}
 	}
 	return nil
+}
+
+// refuseShellReader tells somebody who may only read why they get no shell (TON-458): what is typed or printed there can be a
+// password. The page can only read a frame, not the answer to its request.
+func (s *Server) refuseShellReader(w http.ResponseWriter, r *http.Request) {
+	upgrader := s.cloudWSUpgrader()
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	end := time.Now().Add(5 * time.Second)
+	_ = conn.SetWriteDeadline(end)
+	_ = conn.WriteJSON(shellControlMsg{Type: "error", Code: "read_only", Message: "Only people who can edit this thread can use its terminal."})
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "read only"), end)
 }

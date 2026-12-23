@@ -1,4 +1,4 @@
-import type { CloudConfig, CloudProviderInfo, CloudSandbox } from "@ton618/core";
+import type { CloudConfig, CloudProviderInfo } from "@ton618/core";
 import { MACHINE_STATE_COPY } from "./machine-state";
 
 /**
@@ -67,17 +67,10 @@ export function classifyDesktopError(err: unknown): DesktopErrorView {
       canRetry: false,
     };
   }
-  if (code === "desktop_not_running" && status === 403) {
-    return {
-      title: "Desktop isn't running yet",
-      detail: "Ask someone who can edit this thread to start the desktop first.",
-      canRetry: true,
-    };
-  }
   if (status === 403 || code === "forbidden") {
     return {
       title: "View-only access",
-      detail: raw || "Only people who can edit this thread can start or control its desktop.",
+      detail: raw || "Only people who can edit this thread can use its desktop.",
       canRetry: false,
     };
   }
@@ -141,20 +134,19 @@ export function desktopReconnectDelayMs(attempt: number): number {
 /**
  * Whether `+` menu > Desktop should appear for a thread.
  * Provider-gated: hidden unless the thread runs in Cloud and the active service/provider supports
- * both `desktop` and `ports`. Read-only viewers only see it when a machine is already running.
+ * both `desktop` and `ports`. Only for people who may write in the thread: a screen can show passwords (TON-458).
  */
 export function isDesktopMenuAvailable(input: {
   isCloud: boolean;
   cloudConfig?: CloudConfig | null;
   sandboxProvider?: CloudProviderInfo | null;
-  liveSandbox?: Pick<CloudSandbox, "state"> | null;
   canEdit?: boolean;
 }): boolean {
   if (!input.isCloud) return false;
   const provider = input.sandboxProvider ?? input.cloudConfig?.provider;
   if (!provider || !provider.desktop) return false;
   if (provider.ports === false) return false;
-  if (input.canEdit === false && input.liveSandbox?.state !== "running") return false;
+  if (input.canEdit === false) return false;
   return true;
 }
 

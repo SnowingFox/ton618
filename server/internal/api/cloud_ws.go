@@ -225,12 +225,12 @@ func (s *Server) cloudWSUpgrader(subprotocols ...string) websocket.Upgrader {
 }
 
 // authorizeCloudSandboxWS verifies the caller may open an interactive session on sandboxID.
-// Returns (row, caller, canEdit, ok).
+// Returns (row, caller, mayWrite, ok). A shell and a desktop need mayWrite (TON-458).
 //   - Turn tokens are always rejected (403).
 //   - Unknown sandboxes or cross-workspace access return 404.
-//   - Thread sandboxes require thread read access (404 otherwise); canEdit follows thread can_edit
-//     (canWriteThread) AND requires the WebSocket token itself not to be view-only.
-//   - Non-thread sandboxes (e.g. prebuild) are restricted to the sandbox owner or workspace admins.
+//   - Without read access to the thread it is 404, and so is a sandbox whose thread is deleted or that
+//     has none (e.g. prebuild).
+//   - mayWrite follows thread can_edit (canWriteThread) AND requires the token itself not to be view-only.
 func (s *Server) authorizeCloudSandboxWS(w http.ResponseWriter, r *http.Request, sandboxID string) (db.CloudSandboxRow, cloudCaller, bool, bool) {
 	c := s.cloudCallerOf(r)
 	if c.p.Kind == auth.PrincipalTurn || c.turnThread != "" {
@@ -254,26 +254,22 @@ func (s *Server) authorizeCloudSandboxWS(w http.ResponseWriter, r *http.Request,
 				writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 				return db.CloudSandboxRow{}, c, false, false
 			}
-			canEdit := !viewOnly && s.canWriteThread(r.Context(), writerPrincipal(r), th)
-			return row, c, canEdit, true
+			mayWrite := !viewOnly && s.canWriteThread(r.Context(), writerPrincipal(r), th)
+			return row, c, mayWrite, true
 		}
 		if !errors.Is(err, db.ErrNotFound) {
 			handleDBError(w, err, "could not verify thread access")
 			return db.CloudSandboxRow{}, c, false, false
 		}
-		// Deleted thread: fall back to owner / workspace admin only.
 	}
-	if c.admin || (c.userID != "" && row.OwnerUserID == c.userID) {
-		return row, c, !viewOnly, true
-	}
+	// Without a thread, or with a deleted one, nobody has the right to write in it.
 	writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 	return db.CloudSandboxRow{}, c, false, false
 }
 
-// cloudWSThreadRevalidator returns a Revalidator that verifies the caller still has access to
-// row's thread (and still has write access when the socket was opened with canEdit).
-func (s *Server) cloudWSThreadRevalidator(r *http.Request, row db.CloudSandboxRow, c cloudCaller, canEdit bool) realtime.Revalidator {
-	if row.ThreadID == "" || s.db == nil {
+// cloudWSThreadRevalidator returns a Revalidator that verifies the caller may still write in row's thread.
+func (s *Server) cloudWSThreadRevalidator(r *http.Request, row db.CloudSandboxRow, c cloudCaller) realtime.Revalidator {
+	if s.db == nil {
 		return nil
 	}
 	writerP := writerPrincipal(r)
@@ -288,18 +284,16 @@ func (s *Server) cloudWSThreadRevalidator(r *http.Request, row db.CloudSandboxRo
 		if !s.canAccessThread(c.p, th) {
 			return realtime.ErrAccessRevoked
 		}
-		if canEdit && !s.canWriteThread(ctx, writerP, th) {
+		if !s.canWriteThread(ctx, writerP, th) {
 			return realtime.ErrAccessRevoked
 		}
 		return nil
 	}
 }
 
-// recheckCloudSandboxAccess verifies that the caller still holds at least the access level they
-// opened the interactive cloud socket with (read access to the thread/sandbox, plus write access
-// if the socket opened with openedCanEdit=true). Returns realtime.ErrAccessRevoked when access
-// was removed or downgraded from editor to read-only viewer.
-func (s *Server) recheckCloudSandboxAccess(ctx context.Context, r *http.Request, sandboxID string, openedCanEdit bool) error {
+// recheckCloudSandboxAccess verifies that the caller may still write in the sandbox's thread. Returns
+// realtime.ErrAccessRevoked when access was removed or is only for reading now.
+func (s *Server) recheckCloudSandboxAccess(ctx context.Context, r *http.Request, sandboxID string) error {
 	if s.db == nil {
 		return nil
 	}
@@ -314,26 +308,7 @@ func (s *Server) recheckCloudSandboxAccess(ctx context.Context, r *http.Request,
 	if row.WorkspaceID != c.workspaceID {
 		return realtime.ErrAccessRevoked
 	}
-	if row.ThreadID != "" {
-		th, err := s.db.GetThread(ctx, row.ThreadID)
-		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				return realtime.ErrAccessRevoked
-			}
-			return err
-		}
-		if !s.canAccessThread(c.p, th) {
-			return realtime.ErrAccessRevoked
-		}
-		if openedCanEdit && !s.canWriteThread(ctx, writerPrincipal(r), th) {
-			return realtime.ErrAccessRevoked
-		}
-		return nil
-	}
-	if !(c.admin || (c.userID != "" && row.OwnerUserID == c.userID)) {
-		return realtime.ErrAccessRevoked
-	}
-	return nil
+	return s.cloudWSThreadRevalidator(r, row, c)(ctx)
 }
 
 // registerCloudWS tracks an active interactive socket so revoking its credential, removing the
@@ -416,12 +391,12 @@ func startCloudWSRevalidator(ctx context.Context, r *http.Request, extra realtim
 }
 
 // startCloudWSRevalidatorFor re-checks both the socket's auth credential AND the caller's current
-// sandbox/thread read/write access every realtime.DefaultRecheckInterval (30s).
-func (s *Server) startCloudWSRevalidatorFor(ctx context.Context, r *http.Request, sandboxID string, openedCanEdit bool, cancel context.CancelFunc, onRevoked func()) {
+// right to write in the thread every realtime.DefaultRecheckInterval (30s).
+func (s *Server) startCloudWSRevalidatorFor(ctx context.Context, r *http.Request, sandboxID string, cancel context.CancelFunc, onRevoked func()) {
 	var extra realtime.Revalidator
 	if sandboxID != "" {
 		extra = func(rctx context.Context) error {
-			return s.recheckCloudSandboxAccess(rctx, r, sandboxID, openedCanEdit)
+			return s.recheckCloudSandboxAccess(rctx, r, sandboxID)
 		}
 	}
 	startCloudWSRevalidator(ctx, r, extra, cancel, onRevoked)

@@ -293,6 +293,11 @@ export function DesktopTab({
       clearTimer();
       teardownRFB();
       setErrorView(null);
+      if (!canEdit) {
+        setErrorView(classifyDesktopError({ status: 403 })); // the tab was open when the right to edit ended
+        setPhase("error");
+        return;
+      }
 
       try {
         // 1. Resolve a running machine id: if the live query shows none (e.g. after idle stop) or
@@ -304,15 +309,6 @@ export function DesktopTab({
         const needsWake = !targetSandboxId;
 
         const wakeFresh = async () => {
-          if (!canEdit) {
-            setErrorView({
-              title: "Machine isn't running",
-              detail: "Ask someone who can edit this thread to wake the machine first.",
-              canRetry: true,
-            });
-            setPhase("error");
-            return null;
-          }
           setPhase("waking");
           const woken = await wakeRef.current({ threadId });
           if (cancelled) return null;

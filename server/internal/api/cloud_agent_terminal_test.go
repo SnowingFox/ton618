@@ -192,6 +192,25 @@ func (f *terminalFixture) open(token, query string) (*websocket.Conn, shellContr
 	return c, ctrls[len(ctrls)-1]
 }
 
+// refuses checks that nobody without the right to write gets a shell: a reader, an admin who isn't an editor, a key that may
+// only view.
+func (f *terminalFixture) refuses(when string) {
+	f.t.Helper()
+	before := f.row()
+	for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok} {
+		for _, query := range []string{"", "?pid=100", "?tag=x"} {
+			c := f.dial(token, query)
+			out, ctrls := readShellUntil(f.t, c, "", 5*time.Second)
+			if len(ctrls) != 1 || ctrls[0].Type != "error" || ctrls[0].Code != "read_only" || !strings.Contains(ctrls[0].Message, "can edit this thread") || out != "" {
+				f.t.Errorf("%s, %s %q: %q %+v", when, who, query, out, ctrls)
+			}
+		}
+	}
+	if after := f.row(); after.State != before.State || after.UseCount != before.UseCount {
+		f.t.Errorf("%s: it is %s with %d uses, was %s with %d", when, after.State, after.UseCount, before.State, before.UseCount)
+	}
+}
+
 func (f *terminalFixture) row() db.CloudSandboxRow {
 	f.t.Helper()
 	r, err := f.store.GetCloudSandbox(f.ctx, f.box.ID)
@@ -333,14 +352,15 @@ func TestTerminalOfAnOldAgent(t *testing.T) {
 	}
 }
 
-// Everybody who may see the thread sees one shell, and only its editors write in it.
+// The thread's editors share one shell. Who may only read gets nothing of it (TON-458).
 func TestTerminalIsShared(t *testing.T) {
 	f := newTerminalFixture(t)
 	if code, why := f.wake("manual"); code != http.StatusOK {
 		t.Fatalf("%d %s", code, why)
 	}
-	if _, m := f.open(f.viewerTok, ""); m.Code != "read_only" || f.agents.shell(0) != nil {
-		t.Errorf("a reader opened a shell: %+v", m)
+	f.refuses("before there is a shell")
+	if f.agents.shell(0) != nil {
+		t.Error("a reader opened a shell")
 	}
 	first, m := f.open(f.creatorTok, "")
 	if m.Type != "ready" || m.Reattached || m.Message != "" {
@@ -349,30 +369,26 @@ func TestTerminalIsShared(t *testing.T) {
 	sh := f.agents.shell(0)
 	sh.events <- sandbox.PTYEvent{PID: sh.pid, Data: []byte("early output")}
 	readShellUntil(t, first, "early output", 5*time.Second)
-	reader := f.dial(f.viewerTok, "")
-	if _, ctrls := readShellUntil(t, reader, "early output", 5*time.Second); !ctrls[len(ctrls)-1].ReadOnly {
-		t.Errorf("a reader: %+v", ctrls)
+	f.refuses("while a shell is open")
+	other := f.dial(f.editorTok, "?pid=100")
+	if _, ctrls := readShellUntil(t, other, "early output", 5*time.Second); !ctrls[len(ctrls)-1].Reattached {
+		t.Errorf("another editor: %+v", ctrls)
 	}
 	again := f.dial(f.creatorTok, "?pid=100")
 	if _, ctrls := readShellUntil(t, again, "early output", 5*time.Second); !ctrls[len(ctrls)-1].Reattached {
 		t.Errorf("the page loaded again: %+v", ctrls)
 	}
-	for _, c := range []*websocket.Conn{reader, first} {
-		if err := c.WriteJSON(shellClientMsg{Type: "resize", Cols: 100, Rows: 30}); err != nil {
-			t.Fatal(err)
-		}
+	if err := first.WriteJSON(shellClientMsg{Type: "resize", Cols: 100, Rows: 30}); err != nil {
+		t.Fatal(err)
 	}
-	for c, text := range map[*websocket.Conn]string{reader: "FROM-A-READER", first: "from-the-first", again: "from-the-second"} {
+	for c, text := range map[*websocket.Conn]string{other: "from-another", first: "from-the-first", again: "from-the-second"} {
 		if err := c.WriteMessage(websocket.BinaryMessage, []byte(text)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	eventually(t, "both editors write", func() bool {
-		return strings.Contains(sh.read(), "from-the-first") && strings.Contains(sh.read(), "from-the-second")
+	eventually(t, "all of them write", func() bool {
+		return strings.Contains(sh.read(), "from-another") && strings.Contains(sh.read(), "<resize>") && strings.Contains(sh.read(), "from-the-first") && strings.Contains(sh.read(), "from-the-second")
 	})
-	if got := sh.read(); strings.Contains(got, "READER") || strings.Count(got, "<resize>") != 1 {
-		t.Errorf("a reader wrote: %q", got)
-	}
 	// It ends for everybody, and whoever asks for it again gets a new one and is told so.
 	sh.events <- sandbox.PTYEvent{PID: sh.pid, Exited: true, Status: "idle_timeout"}
 	if _, ctrls := readShellUntil(t, first, "", 5*time.Second); ctrls[len(ctrls)-1].Code != "idle_timeout" {
@@ -403,8 +419,36 @@ func TestTerminalReplaysTheEnd(t *testing.T) {
 		sh.events <- sandbox.PTYEvent{PID: sh.pid, Data: []byte(part)}
 	}
 	readShellUntil(t, first, "LAST", 5*time.Second)
-	if out, _ := readShellUntil(t, f.dial(f.viewerTok, ""), "LAST", 5*time.Second); len(out) != 64<<10 || strings.Contains(out, "FIRST") {
+	if out, _ := readShellUntil(t, f.dial(f.editorTok, "?pid=100"), "LAST", 5*time.Second); len(out) != 64<<10 || strings.Contains(out, "FIRST") {
 		t.Errorf("%d bytes", len(out))
+	}
+}
+
+// A paused sandbox stays asleep for a reader, and with a deleted thread nobody gets in: not its creator, and no admin.
+func TestNoTerminalWithoutTheRightToWrite(t *testing.T) {
+	f := newTerminalFixture(t)
+	if code, why := f.wake("manual"); code != http.StatusOK {
+		t.Fatalf("%d %s", code, why)
+	}
+	if _, m := f.open(f.creatorTok, ""); m.Type != "ready" {
+		t.Fatalf("%+v", m)
+	}
+	f.sleep()
+	f.refuses("while it sleeps")
+	if _, err := f.store.Pool().Exec(f.ctx, `DELETE FROM threads WHERE id = $1`, f.thread.ID); err != nil {
+		t.Fatal(err)
+	}
+	for who, token := range map[string]string{"its creator": f.creatorTok, "an editor": f.editorTok, "an admin": f.adminTok} {
+		c, resp, err := dialShellWS(t, f.url, "/ws/cloud/sandboxes/"+f.box.ID+"/shell?pid=100", token, f.teamWS.ID)
+		if err == nil {
+			_ = c.Close()
+		}
+		if err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
+			t.Errorf("a deleted thread, %s: %v %v", who, resp, err)
+		}
+		if rec := f.do(token, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+f.box.ID+"/desktop/start", map[string]any{}); rec.Code != http.StatusNotFound {
+			t.Errorf("a deleted thread, the desktop, %s: %d", who, rec.Code)
+		}
 	}
 }
 

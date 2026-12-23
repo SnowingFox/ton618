@@ -180,15 +180,28 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 		t.Fatalf("outside workspace shell: want 404, got %v %v", resp, err)
 	}
 
-	// 3. Pause the sandbox, verify viewer gets 403 on sleeping sandbox, while editor wakes it via WS!
+	// 3. Pause the sandbox: a reader is refused and wakes nothing, while an editor wakes it via WS.
 	if _, err := svc.Pause(ctx, sb.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID}, "user"); err != nil {
 		t.Fatalf("Pause: %v", err)
 	}
-	if conn, resp, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.viewerTok, f.teamWS.ID); err == nil {
-		conn.Close()
-		t.Fatal("viewer woke sleeping sandbox")
-	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("viewer on paused sandbox: want 403, got %v %v", resp, err)
+	refuseReader := func(query, when string) {
+		t.Helper()
+		conn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell"+query, f.viewerTok, f.teamWS.ID)
+		if err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		defer conn.Close()
+		out, ctrls := readShellUntil(t, conn, "", 5*time.Second)
+		if len(ctrls) != 1 || ctrls[0].Type != "error" || ctrls[0].Code != "read_only" || ctrls[0].Message == "" || out != "" {
+			t.Fatalf("%s: a reader got %q %+v", when, out, ctrls)
+		}
+		if _, _, err := conn.ReadMessage(); !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
+			t.Fatalf("%s: the connection stays open: %v", when, err)
+		}
+	}
+	refuseReader("", "a paused sandbox")
+	if row, err := svc.SandboxRow(ctx, sb.ID); err != nil || row.State != protocol.CloudSandboxPaused {
+		t.Fatalf("a reader woke it: %s %v", row.State, err)
 	}
 
 	// Editor opens shell on paused sandbox -> receives waking status, then ready + prompt!
@@ -247,45 +260,13 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 	}
 	readShellUntil(t, edConn, "40 120", 5*time.Second)
 
-	// 4. Read-only viewer attaches to active shell, receives live output, and cannot inject input or resize!
-	vwConn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.viewerTok, f.teamWS.ID)
-	if err != nil {
-		t.Fatalf("viewer dial shell: %v", err)
-	}
-	defer vwConn.Close()
-
-	_, vwCtrls := readShellUntil(t, vwConn, "", 5*time.Second)
-	var vwReady shellControlMsg
-	for _, m := range vwCtrls {
-		if m.Type == "ready" {
-			vwReady = m
-		}
-	}
-	if !vwReady.ReadOnly || vwReady.PID != readyMsg.PID {
-		t.Fatalf("viewer ready frame: want readOnly=true pid=%d, got %+v", readyMsg.PID, vwReady)
-	}
-
-	// Viewer attempts input, resize, and terminate — all must be silently ignored by server!
-	_ = vwConn.WriteMessage(websocket.BinaryMessage, []byte("echo VIEWER_INJECTED\n"))
-	_ = vwConn.WriteJSON(shellClientMsg{Type: "resize", Cols: 50, Rows: 10})
-	_ = vwConn.WriteJSON(shellClientMsg{Type: "terminate"})
-
-	// Editor runs commands; BOTH editor and viewer see the editor's output, and NO viewer injection or resize occurred!
-	if err := edConn.WriteMessage(websocket.BinaryMessage, []byte("echo EDITOR_LIVE\n")); err != nil {
+	// 4. A reader gets nothing of the open shell either, by its pid or without one (TON-458).
+	refuseReader("", "an open shell")
+	refuseReader(fmt.Sprintf("?pid=%d", readyMsg.PID), "an open shell by its pid")
+	if err := edConn.WriteMessage(websocket.BinaryMessage, []byte("stty size\n")); err != nil {
 		t.Fatalf("editor write: %v", err)
 	}
-	vwOut, _ := readShellUntil(t, vwConn, "EDITOR_LIVE", 5*time.Second)
-	if strings.Contains(vwOut, "VIEWER_INJECTED") {
-		t.Fatalf("viewer input was not blocked: %q", vwOut)
-	}
-	if err := edConn.WriteMessage(websocket.BinaryMessage, []byte("stty size\n")); err != nil {
-		t.Fatalf("editor write stty: %v", err)
-	}
-	edOut, _ := readShellUntil(t, edConn, "40 120", 5*time.Second)
-	if strings.Contains(edOut, "VIEWER_INJECTED") {
-		t.Fatalf("viewer input leaked into editor session: %q", edOut)
-	}
-	_ = vwConn.Close()
+	readShellUntil(t, edConn, "40 120", 5*time.Second)
 
 	// 5. Several shells concurrently on the same sandbox get distinct PIDs.
 	edConn2, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell", f.creatorTok, f.teamWS.ID)
@@ -368,38 +349,9 @@ func TestCloudShellPTYEndToEndAndAuth(t *testing.T) {
 		t.Fatalf("UI-REVIEW A2: expected exactly 2 shell_opened and 2 shell_closed (with reconnects=1 on reattached session), got opened=%d closed=%d sawReconnectCount=%v", openedCount, closedCount, sawReconnectCount)
 	}
 
-	// 8. Regression: viewer cannot attach to arbitrary PIDs or tags outside tracked editor shells.
-	badViewerConn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell?pid=1", f.viewerTok, f.teamWS.ID)
-	if err != nil {
-		t.Fatalf("viewer dial arbitrary pid: %v", err)
-	}
-	_, badCtrls := readShellUntil(t, badViewerConn, "", 3*time.Second)
-	_ = badViewerConn.Close()
-	var sawROErr bool
-	for _, m := range badCtrls {
-		if m.Type == "error" && m.Code == "read_only" {
-			sawROErr = true
-		}
-	}
-	if !sawROErr {
-		t.Fatalf("viewer arbitrary pid must return read_only error, got %+v", badCtrls)
-	}
-
-	tagViewerConn, _, err := dialShellWS(t, ts.URL, "/ws/cloud/sandboxes/"+sb.ID+"/shell?tag=daemon", f.viewerTok, f.teamWS.ID)
-	if err != nil {
-		t.Fatalf("viewer dial tag: %v", err)
-	}
-	_, tagCtrls := readShellUntil(t, tagViewerConn, "", 3*time.Second)
-	_ = tagViewerConn.Close()
-	sawROErr = false
-	for _, m := range tagCtrls {
-		if m.Type == "error" && m.Code == "read_only" {
-			sawROErr = true
-		}
-	}
-	if !sawROErr {
-		t.Fatalf("viewer tag must return read_only error, got %+v", tagCtrls)
-	}
+	// 8. Nor by a pid or a tag that is no shell of the thread.
+	refuseReader("?pid=1", "an arbitrary pid")
+	refuseReader("?tag=daemon", "a tag")
 
 	// 9. Regression: TouchInteractive never shortens a user-extended (+60m) deadline.
 	extRow, err := svc.Extend(ctx, sb.ID, 60, sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.creator.ID})
@@ -825,7 +777,10 @@ func TestCloudShellAbandonedPTYTerminatedAndSIGKILLEscalation(t *testing.T) {
 	if term1Called.Load() || term2Called.Load() {
 		t.Fatalf("stale detach timer fired on finished/superseded session: term1=%v term2=%v", term1Called.Load(), term2Called.Load())
 	}
-	if !tracker.contains("sbx_gen", 77) {
+	tracker.mu.Lock()
+	rec, _ := tracker.findLocked("sbx_gen", 77)
+	tracker.mu.Unlock()
+	if rec == nil || rec.closed {
 		t.Fatal("gen2 session should still be tracked")
 	}
 }

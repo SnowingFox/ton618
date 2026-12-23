@@ -125,7 +125,7 @@ type shellWSConn struct {
 	closeOnce      sync.Once
 }
 
-func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreReadyTerminate bool) *shellWSConn {
+func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn) *shellWSConn {
 	ctx, cancel := context.WithCancel(parentCtx)
 	wsConn.SetReadLimit(cloudWSReadLimit)
 	_ = wsConn.SetReadDeadline(time.Now().Add(cloudWSReadDeadline))
@@ -199,7 +199,7 @@ func newShellWSConn(parentCtx context.Context, wsConn *websocket.Conn, allowPreR
 						continue
 					}
 					if !sc.readyForFrames.Load() {
-						if peek.Type == "terminate" && allowPreReadyTerminate {
+						if peek.Type == "terminate" {
 							cancel()
 							return
 						}

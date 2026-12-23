@@ -95,7 +95,6 @@ export function usePanelShell({
     isCloud: isCloudThread,
     cloudConfig: cloudConfigQuery.data,
     sandboxProvider: sandboxDetailQuery.data?.provider,
-    liveSandbox,
     canEdit,
   });
 

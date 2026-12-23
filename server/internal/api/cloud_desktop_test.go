@@ -29,7 +29,7 @@ import (
 //   - POST /api/threads/{id}/sandbox/wake & POST /api/cloud/sandboxes/{id}/desktop/start;
 //   - e2b-traffic-access-token required upstream (:6080 without token -> 403), never leaked to browsers;
 //   - authenticated WebSocket proxy (/ws/cloud/sandboxes/{id}/desktop) with real RFB 3.8 handshake;
-//   - editor interactive input reaches VNC, while read-only viewer input is dropped server-side;
+//   - editor interactive input reaches VNC, and who may only read gets no connection;
 //   - cross-origin, unauthenticated, foreign-workspace, and turn-token callers are refused;
 //   - desktop_opened and desktop_closed audit events land in cloud_sandbox_events.
 func TestCloudDesktopEndToEnd(t *testing.T) {
@@ -153,10 +153,29 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 		t.Fatalf("expected 403 on direct :6080 without traffic token, got %d", directResp.StatusCode)
 	}
 
-	// Read-only viewer cannot start desktop before it is running.
-	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{}); rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer started stopped desktop: %d %s", rec.Code, rec.Body)
+	// Who may only read gets nothing of the desktop, before it runs and while it does (TON-458).
+	refuseReaders := func(when string) {
+		t.Helper()
+		conns := vnc.Stats().Connections
+		for who, token := range map[string]string{"a reader": f.viewerTok, "an admin": f.adminTok} {
+			for path, body := range map[string]any{"start": map[string]any{}, "resize": map[string]any{"width": 390, "height": 800}} {
+				if rec := f.do(token, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/"+path, body); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"read_only"`) {
+					t.Fatalf("%s, %s, %s: %d %s", when, who, path, rec.Code, rec.Body)
+				}
+			}
+			c, resp, err := websocket.DefaultDialer.Dial(fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, token, f.teamWS.ID), nil)
+			if err == nil {
+				_ = c.Close()
+			}
+			if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("%s, %s watches: %v %v", when, who, resp, err)
+			}
+		}
+		if got := vnc.Stats().Connections; got != conns {
+			t.Fatalf("%s: %d connections reached the desktop", when, got-conns)
+		}
 	}
+	refuseReaders("before it runs")
 
 	wantUses := func(want int64, when string) {
 		t.Helper()
@@ -183,19 +202,7 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 		t.Fatalf("desktop start response leaked traffic token: %s", rec.Body.String())
 	}
 
-	// Once running, viewer gets viewOnly=true from /desktop/start, and cannot resize (403).
-	rec = f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/start", map[string]any{})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("viewer attach desktop: %d %s", rec.Code, rec.Body)
-	}
-	var viewerSess protocol.CloudDesktopSession
-	_ = json.Unmarshal(rec.Body.Bytes(), &viewerSess)
-	if !viewerSess.Ready || !viewerSess.ViewOnly {
-		t.Fatalf("expected viewer desktop session viewOnly=true, got %+v", viewerSess)
-	}
-	if rec := f.do(f.viewerTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/resize", map[string]any{"width": 390, "height": 800}); rec.Code != http.StatusForbidden {
-		t.Fatalf("viewer resized desktop: %d %s", rec.Code, rec.Body)
-	}
+	refuseReaders("while it runs")
 
 	// Editor can resize desktop to follow pane dimensions (including 390px mobile!).
 	rec = f.do(f.creatorTok, f.teamWS.ID, "POST", "/api/cloud/sandboxes/"+sb.ID+"/desktop/resize", map[string]any{"width": 390, "height": 800})
@@ -285,44 +292,7 @@ func TestCloudDesktopEndToEnd(t *testing.T) {
 	})
 	_ = edConn.Close()
 
-	// Viewer opens authenticated WS -> can view framebuffer, but KeyEvent / PointerEvent / Clipboard are dropped server-side!
-	beforeViewer := vnc.Stats()
 	vwURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.viewerTok, f.teamWS.ID)
-	vwConn, vwResp, err := edDialer.Dial(vwURL, nil)
-	if err != nil {
-		t.Fatalf("viewer WS dial failed (resp=%v): %v", vwResp, err)
-	}
-	doRFBHandshakeAndRequestFrame(t, vwConn)
-
-	// Attempt to inject KeyEvent + PointerEvent + ClientCutText as a viewer.
-	if err := vwConn.WriteMessage(websocket.BinaryMessage, keyMsg); err != nil {
-		t.Fatal(err)
-	}
-	ptrMsg := []byte{5, 1, 0, 50, 0, 50}
-	if err := vwConn.WriteMessage(websocket.BinaryMessage, ptrMsg); err != nil {
-		t.Fatal(err)
-	}
-	badClip := make([]byte, 8+len("viewer-pwn"))
-	badClip[0] = 6
-	binary.BigEndian.PutUint32(badClip[4:8], uint32(len("viewer-pwn")))
-	copy(badClip[8:], "viewer-pwn")
-	if err := vwConn.WriteMessage(websocket.BinaryMessage, badClip); err != nil {
-		t.Fatal(err)
-	}
-	// Follow with a valid FramebufferUpdateRequest so we know the pump processed every preceding frame.
-	fbReq := []byte{3, 0, 0, 0, 0, 0, 2, 0x80, 1, 0xe0}
-	if err := vwConn.WriteMessage(websocket.BinaryMessage, fbReq); err != nil {
-		t.Fatal(err)
-	}
-	_ = vwConn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, frame, err := vwConn.ReadMessage(); err != nil || len(frame) < 16 || frame[0] != 0 {
-		t.Fatalf("viewer should still receive FramebufferUpdate after dropped inputs: err=%v len=%d", err, len(frame))
-	}
-	afterViewer := vnc.Stats()
-	if afterViewer.KeyEvents != beforeViewer.KeyEvents || afterViewer.PointerEvents != beforeViewer.PointerEvents || afterViewer.Clipboard != "copied-by-editor" {
-		t.Fatalf("server-side view-only filter leaked viewer input: before=%+v after=%+v", beforeViewer, afterViewer)
-	}
-	_ = vwConn.Close()
 
 	// Downgrading an editor via PATCH /api/threads/{id} immediately disconnects their open interactive Desktop WS with 4403.
 	if rec := f.do(f.creatorTok, f.teamWS.ID, "PATCH", "/api/threads/"+th.ID, map[string]any{"editorUserIds": []string{f.viewer.ID}}); rec.Code != http.StatusOK {
@@ -807,28 +777,17 @@ func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
 		t.Fatalf("desktop start: %d %s", rec.Code, rec.Body)
 	}
 
-	// 1. Read-only viewer connecting to Desktop must NOT extend the sandbox idle deadline (Finding #32).
+	// 1. A reader is refused, and does not extend the sandbox idle deadline (Finding #32).
 	shortExp := time.Now().Add(45 * time.Second).UTC().Truncate(time.Second)
 	if _, err := f.store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET expires_at = $1 WHERE id = $2`, shortExp, sb.ID); err != nil {
 		t.Fatal(err)
 	}
 	dialer := websocket.Dialer{Subprotocols: []string{"binary"}}
 	vwURL := fmt.Sprintf("%s/ws/cloud/sandboxes/%s/desktop?token=%s&workspaceId=%s", wsBase, sb.ID, f.viewerTok, f.teamWS.ID)
-	vwConn, _, err := dialer.Dial(vwURL, nil)
-	if err != nil {
-		t.Fatalf("viewer dial: %v", err)
+	if vwConn, _, err := dialer.Dial(vwURL, nil); err == nil {
+		_ = vwConn.Close()
+		t.Fatal("a reader watches the desktop")
 	}
-	doRFBHandshakeAndRequestFrame(t, vwConn)
-	_ = vwConn.Close()
-	waitDesktopFor(t, 2*time.Second, func() bool {
-		events, _ := f.store.ListCloudSandboxEvents(ctx, sb.ID, 0, 20)
-		for _, ev := range events {
-			if ev.Type == protocol.CloudEventDesktopClosed {
-				return true
-			}
-		}
-		return false
-	})
 	rowAfterViewer, err := svc.SandboxRow(ctx, sb.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -864,7 +823,7 @@ func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
 		}
 	}
 
-	// Confirm the handler exited and recorded the second desktop_closed event promptly.
+	// Confirm the handler exited and recorded the desktop_closed event promptly.
 	waitDesktopFor(t, 2*time.Second, func() bool {
 		events, _ := f.store.ListCloudSandboxEvents(ctx, sb.ID, 0, 20)
 		closed := 0
@@ -873,6 +832,6 @@ func TestCloudDesktopHeartbeatAndViewerKeepalive(t *testing.T) {
 				closed++
 			}
 		}
-		return closed >= 2
+		return closed == 1
 	})
 }
