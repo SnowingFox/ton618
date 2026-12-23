@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -16,14 +17,46 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+type codedError struct {
+	Code, StatusCode int
+	text             string
+}
+
+func (e *codedError) Error() string { return e.text }
+
+// A person can write numbers the way a program does. No digit of a text reaches the log.
+func TestNoNumberComesFromText(t *testing.T) {
+	size := regexp.MustCompile(`, \d+ bytes of text$`)
+	for _, text := range []string{"We exited 42750 shares in June.", "open /drive/HTTP 2026 plan.md", "exit code 4711", "exit status 4711",
+		"jsonrpc error -4711: x", "The requested URL returned error: 4711"} {
+		for _, got := range []string{Of(errors.New(text)), Of(fmt.Errorf("save: %w", &codedError{text: text})), Text(text)} {
+			if left := size.ReplaceAllString(got, ""); strings.ContainsAny(left, "0123456789") || !size.MatchString(got) {
+				t.Errorf("%q: the log gets %q", text, got)
+			}
+		}
+	}
+}
+
+type embeddingError struct{ *codedError }
+
+func (embeddingError) Error() string { return "x" }
+
+func TestCodesOfAnEmptyEmbeddedError(t *testing.T) {
+	if got := Of(embeddingError{}); got != "errkind.embeddingError, 1 bytes of text" {
+		t.Errorf("Of = %q", got)
+	}
+}
+
 func TestOfKeepsTheKindAndNotTheText(t *testing.T) {
 	const secret = "Dear Ada, my salary"
 	for name, tc := range map[string]struct {
 		err  error
 		want []string
 	}{
-		"git":      {fmt.Errorf("git worktree list: fatal: %s: Permission denied: exit status 128", secret), []string{"permission denied", "exit status 128", "bytes of text"}},
-		"rpc":      {fmt.Errorf("jsonrpc error -32603: %s", secret), []string{"jsonrpc error -32603"}},
+		"git":      {fmt.Errorf("git worktree list: fatal: %s: Permission denied: exit status 128", secret), []string{"permission denied", "bytes of text"}},
+		"rpc":      {fmt.Errorf("call: %w", &codedError{Code: -32603, text: secret}), []string{"*errkind.codedError", "Code -32603"}},
+		"host":     {&codedError{StatusCode: 502, text: secret}, []string{"StatusCode 502"}},
+		"program":  {fmt.Errorf("%s: %w", secret, exec.Command("sh", "-c", "exit 7").Run()), []string{"*exec.ExitError", "ExitCode 7"}},
 		"database": {fmt.Errorf("save: %w", &pgconn.PgError{Code: "23505", Message: secret, Detail: secret, ConstraintName: "turns_pkey"}), []string{"*pgconn.PgError", "SQLSTATE 23505", "turns_pkey"}},
 		"file":     {fmt.Errorf("open: %w", &os.PathError{Op: "open", Path: secret, Err: os.ErrNotExist}), []string{"*fs.PathError", "no such file"}},
 		"timeout":  {fmt.Errorf("%s: %w", secret, context.DeadlineExceeded), []string{"timeout"}},

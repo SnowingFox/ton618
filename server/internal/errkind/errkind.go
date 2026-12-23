@@ -2,7 +2,8 @@
 //
 // The text of an error can hold what a person or an agent wrote: the stderr of a program, an RPC message,
 // the name of a file, a value the database refused. The person sees it in their thread. The log gets the
-// kind and the size.
+// kind and the size. Nothing is copied out of a text, not even a number: codes come from the fields of an
+// error's type, and of the words only the server's own list is logged.
 package errkind
 
 import (
@@ -12,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"net"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -22,7 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Of returns what the log may say about err, such as "exit code 128, authentication failed, 212 bytes of text".
+// Of returns what the log may say about err, such as "*target.GitError, ExitCode 128, authentication failed, 212 bytes of text".
 func Of(err error) string {
 	if err == nil {
 		return "no error"
@@ -34,6 +36,9 @@ func Of(err error) string {
 		}
 	}
 	add(typeName(err))
+	for _, code := range codes(err) {
+		add(code)
+	}
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) {
 		add("SQLSTATE " + pg.Code)
@@ -59,9 +64,6 @@ func Of(err error) string {
 		}
 	}
 	text := err.Error()
-	for _, m := range numbers.FindAllString(text, 3) {
-		add(m)
-	}
 	low := strings.ToLower(text)
 	for _, reason := range reasons {
 		if strings.Contains(low, reason) {
@@ -112,8 +114,27 @@ func typeName(err error) string {
 	return ""
 }
 
-// numbers are codes that programs and hosts give in their text.
-var numbers = regexp.MustCompile(`\b(exit (code |status )?|exited |jsonrpc error |HTTP |returned error: )-?\d{1,6}\b`)
+// codes are the numbers that the error types in the chain hold as such: the exit code of a program, the
+// status of a host, the code of an RPC answer.
+func codes(err error) (out []string) {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if exit, ok := err.(interface{ ExitCode() int }); ok {
+			out = append(out, fmt.Sprintf("ExitCode %d", exit.ExitCode()))
+		}
+		v := reflect.Indirect(reflect.ValueOf(err))
+		if v.Kind() != reflect.Struct {
+			continue
+		}
+		for _, name := range []string{"ExitCode", "StatusCode", "HTTPStatus", "Status", "Code"} {
+			// Only a field of its own: one behind an embedded nil pointer can't be read.
+			at, ok := v.Type().FieldByName(name)
+			if ok && len(at.Index) == 1 && v.Field(at.Index[0]).CanInt() && v.Field(at.Index[0]).Int() != 0 {
+				out = append(out, fmt.Sprintf("%s %d", name, v.Field(at.Index[0]).Int()))
+			}
+		}
+	}
+	return out
+}
 
 // reasons are what programs often say. Only the words of this list reach the log, whoever wrote them.
 var reasons = []string{
