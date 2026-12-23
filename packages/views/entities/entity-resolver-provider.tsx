@@ -26,6 +26,7 @@ import {
   ThreadEntityChip,
   type IssueAssigneeInfo,
 } from "./entity-chips";
+import { WrittenMention } from "../composer/written-mention";
 
 export interface ThreadEntityResolverProviderProps {
   projectId?: string;
@@ -469,6 +470,8 @@ export function ThreadEntityResolverProvider({
           />
         );
       }
+
+      if (ref.kind === "mention") return <WrittenMention text={ref.raw} />;
 
       if (ref.kind === "pr") {
         const pr = lookupPullRequestRef(maps, ref);

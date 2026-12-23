@@ -401,3 +401,32 @@ describe("Markdown integration (entities, file links, visual fences)", () => {
     expect(html).not.toContain('data-slot="svg-block"')
   })
 })
+
+describe("typed mentions", () => {
+  const draw = (text: string) =>
+    renderToStaticMarkup(
+      React.createElement(
+        MarkdownEntityResolverProvider,
+        { resolveEntity: (ref: { kind: string; raw: string }) => (ref.kind === "mention" ? React.createElement("i", null, ref.raw) : null) } as never,
+        React.createElement(Markdown, { mode: "full" } as never, text)
+      )
+    )
+
+  test("become chips in prose, with their punctuation left outside", () => {
+    expect(draw("Ask @captain:atlas. See @issue:TON-4, not mail@thread:TH-3")).toContain("Ask <i>@captain:atlas</i>. See <i>@issue:TON-4</i>, not mail@thread:TH-3")
+  })
+
+  test("end where Chinese punctuation begins, with prose right behind it", () => {
+    for (const [mark, close] of [["，", ""], ["。", ""], ["、", ""], ["（", "）"], ["“", "”"]]) {
+      expect(draw(`请 @captain:atlas${mark}看一下${close}`)).toContain(`请 <i>@captain:atlas</i>${mark}看一下${close}`)
+    }
+    expect(draw("@person:小明，你好")).toContain("<i>@person:小明</i>，你好")
+  })
+
+  // TH-2764's cases (review of #410).
+  test.each(["~~~txt\n@issue:TON-4\n~~~", "    @issue:TON-4", "``value @issue:TON-4``", "`@issue:TON-4`"])("code stays literal: %s", (code) => {
+    const html = draw(`Refer to @issue:TON-4.\n\n${code}`)
+    expect(html.match(/<i>/g)).toHaveLength(1)
+    expect(html).toContain("@issue:TON-4</")
+  })
+})

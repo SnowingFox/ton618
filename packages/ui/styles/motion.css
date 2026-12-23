@@ -764,13 +764,13 @@
   }
 }
 
-[data-turn-id][data-focus-ring="true"] {
+:is([data-turn-id], [data-message-part])[data-focus-ring="true"] {
   border-radius: 12px;
   animation: ton-focus-ring 1.6s var(--motion-ease-cubic, ease) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-turn-id][data-focus-ring="true"] {
+  :is([data-turn-id], [data-message-part])[data-focus-ring="true"] {
     animation: none;
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--text-link) 25%, transparent);
   }

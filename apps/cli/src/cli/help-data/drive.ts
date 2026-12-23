@@ -13,7 +13,7 @@ export const DRIVE_GROUP_COMMAND: HelpCommand = {
   subcommands: [
     ['drive ls [<path>] [-r] [-q <text>]', 'List files and folders in Drive with sizes, versions, and quota'],
     ['drive put <local> [<path>] [--note "..."]', 'Upload a local file (creates parent folders and versions overwrites)'],
-    ['drive get <path> [-o <local|->] [--rev <n>]', 'Download a file (or a historical version) to disk or stdout'],
+    ['drive get <path> [-o <local|dir/|->] [--rev <n>]', 'Download a file (or a historical version) to disk or stdout; `--entry <id>` instead of the path for a file handed over with a message'],
     ['drive link <path> [--markdown] [--rev <n>]', 'Print a markdown-ready `/api/drive/...` URL (or full snippet with --markdown)'],
     ['drive mv <from> <to> [--force]', 'Move or rename a file or folder (preserves version history)'],
     ['drive rm <path> [-r] [--yes]', 'Delete a file or folder (pass -r for non-empty folders; -r requires --yes without a TTY)'],

@@ -28,6 +28,8 @@ export function opensBeside({ pageThreadId, threadId, isPhone }: {
 /** Opens the thread, and with `turnId` goes to that turn. */
 export type OpenThread = (thread: ThreadRouteTarget, turnId?: string) => void;
 
+/** `turnId` may name one message of the turn: `<turn>/<steer id>` or `<turn>/answer` (TON-428). */
+
 /** A thread's address; with a turn, the one its page scrolls to. */
 function threadAddress(thread: ThreadRouteTarget, turnId?: string): string {
   return turnId ? `${threadRoutePath(thread)}#turn-${encodeURIComponent(turnId)}` : threadRoutePath(thread);

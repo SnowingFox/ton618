@@ -9,6 +9,7 @@ import type { RowPlace, ThreadRowPlace } from "./chat-row-groups";
 import { isFromOwnCaptain, type InboundMessage } from "./inbound-message-model";
 import { CollapsibleMessageText } from "./collapsible-message-text";
 import { InboundMessageBubble, useCaptainSender, useResolvedThreadRef } from "./inbound-message";
+import { MessageAttachmentsProvider } from "../composer/written-mention";
 import { AttachmentThumbnails } from "./turn-attachments";
 import { WaitingActions, namedThread, useMessageRow } from "./waiting-row";
 
@@ -70,12 +71,14 @@ export function CaptainMessageBubble({
   const body = message.body.trim();
   if (!body && !(attachments && attachments.length > 0)) return null;
   const text = (
-    <StreamingMarkdown
-      content={body}
-      isStreaming={false}
-      mode="full"
-      className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
-    />
+    <MessageAttachmentsProvider attachments={attachments}>
+      <StreamingMarkdown
+        content={body}
+        isStreaming={false}
+        mode="full"
+        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
+      />
+    </MessageAttachmentsProvider>
   );
   const time = formatChatTime(sentAt) || undefined;
   return (

@@ -246,6 +246,7 @@ export function TurnSegmentStream({
           room && isSilentReplyText(block.content) ? null : (
             <AgentTranscriptEnter
               key={block.id}
+              data-message-part={block === seg.pureTextBlocks.at(-1) ? "answer" : undefined}
               animate={segIsActive && !blockKeysAtMount.has(block.id)}
             >
               <WorkstreamAnswerText
@@ -297,6 +298,7 @@ export function TurnSegmentStream({
         {seg.finalTextBlock && !(room && isSilentReplyText(seg.finalTextBlock.content)) && (
           <AgentTranscriptEnter
             key={seg.finalTextBlock.id}
+            data-message-part="answer"
             animate={segIsActive && !blockKeysAtMount.has(seg.finalTextBlock.id)}
           >
             <WorkstreamAnswerText

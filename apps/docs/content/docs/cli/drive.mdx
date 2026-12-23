@@ -23,7 +23,7 @@ Aliases: `drv`.
 | --- | --- |
 | `ton drive ls [<path>] [-r] [-q <text>]` | List files and folders in Drive with sizes, versions, and quota |
 | `ton drive put <local> [<path>] [--note "..."]` | Upload a local file (creates parent folders and versions overwrites) |
-| `ton drive get <path> [-o <local\|->] [--rev <n>]` | Download a file (or a historical version) to disk or stdout |
+| `ton drive get <path> [-o <local\|dir/\|->] [--rev <n>]` | Download a file (or a historical version) to disk or stdout; `--entry <id>` instead of the path for a file handed over with a message |
 | `ton drive link <path> [--markdown] [--rev <n>]` | Print a markdown-ready `/api/drive/...` URL (or full snippet with --markdown) |
 | `ton drive mv <from> <to> [--force]` | Move or rename a file or folder (preserves version history) |
 | `ton drive rm <path> [-r] [--yes]` | Delete a file or folder (pass -r for non-empty folders; -r requires --yes without a TTY) |
@@ -42,6 +42,7 @@ Aliases: `drv`.
 | `-o, --output [path]` | Local output path, or - for stdout (get) |
 | `--note <text>` | Version note (put) |
 | `--mime <type>` | Override MIME type (put) |
+| `--entry <id>` | A file by its id, as a message hands it over, instead of its path (get) |
 | `--rev <n>` | Historical version number (get, link, restore) |
 | `-f, --force` | Overwrite destination file if it exists (mv) |
 | `-m, --markdown` | Print a Markdown image/link snippet instead of the bare URL (link) |

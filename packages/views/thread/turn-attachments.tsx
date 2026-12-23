@@ -18,6 +18,7 @@ import {
 } from "../composer/composer-logic";
 import { isFileCardAttachment } from "../composer/mention-tokens";
 import { MentionChip } from "../composer/mention-chip";
+import { SharedRefCards } from "./quoted-message";
 import { SavedToDriveChip } from "./saved-to-drive-chip";
 
 export const PLAN_PREFIX_RE = /^\s*\/plan\b\s*/i;
@@ -191,7 +192,8 @@ export function AttachmentThumbnails({
   const files = attachments.filter(isFileCardAttachment);
   const hasSavedDrive = attachments.some((a) => Boolean(a.drivePath?.trim()));
   const open = images.find((a) => a.id === openId);
-  if (images.length === 0 && files.length === 0 && !hasSavedDrive) return null;
+  const hasShared = attachments.some((a) => a.kind === "quote" || a.kind === "drive");
+  if (images.length === 0 && files.length === 0 && !hasSavedDrive && !hasShared) return null;
   return (
     <>
       {images.length > 0 && (
@@ -230,6 +232,7 @@ export function AttachmentThumbnails({
           onOpenDrivePath={onOpenDrivePath}
         />
       )}
+      {hasShared && <SharedRefCards attachments={attachments} />}
       <Dialog open={open !== undefined} onOpenChange={(next) => !next && setOpenId(null)}>
         <DialogContent
           showCloseButton

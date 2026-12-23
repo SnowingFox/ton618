@@ -217,7 +217,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		prompt = input.PromptPrefix + prompt
 	}
 	cutNote := c.noteAfterCut(ctx, thread.ID, input.Message)
-	prompt = assembled.botPromptPrefix + cutNote + prompt
+	prompt = assembled.botPromptPrefix + cutNote + prompt + assembled.briefNote
 
 	turnReq.Prompt = carry.prefix + prompt
 	turnReq.Attachments = harnessAttachments

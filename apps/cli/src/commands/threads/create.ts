@@ -12,6 +12,7 @@ import {
   type TonCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
+import { readShares } from './shares';
 import type { ThreadsCreateOptions } from './types';
 
 /**
@@ -96,6 +97,7 @@ export const runThreadsCreateCommand = async (
     permissionMode: options.permission,
     captainId,
     initialMessage: initialMessage || undefined,
+    ...(await readShares(client, options, runtime)),
   };
 
   const created = await client.createThread(payload);

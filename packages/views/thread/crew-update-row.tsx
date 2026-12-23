@@ -25,6 +25,7 @@ import {
   type CrewUpdateLabel,
 } from "./crew-update-model";
 import { useResolvedThreadRef } from "./inbound-message";
+import { MessageAttachmentsProvider } from "../composer/written-mention";
 import { AttachmentThumbnails } from "./turn-attachments";
 
 /** A crew thread chip; like every thread link it opens beside the chat (TON-219). */
@@ -85,11 +86,13 @@ function RequestBody({ item }: { item: CrewUpdateItem }) {
       </div>
       {item.attachments && item.attachments.length > 0 && <AttachmentThumbnails attachments={item.attachments} />}
       {item.body && (
-        <StreamingMarkdown
-          content={item.body}
-          isStreaming={false}
-          className="text-[12px] leading-[1.5] text-muted-foreground-1 [&_p]:leading-[1.5]"
-        />
+        <MessageAttachmentsProvider attachments={item.attachments}>
+          <StreamingMarkdown
+            content={item.body}
+            isStreaming={false}
+            className="text-[12px] leading-[1.5] text-muted-foreground-1 [&_p]:leading-[1.5]"
+          />
+        </MessageAttachmentsProvider>
       )}
     </div>
   );

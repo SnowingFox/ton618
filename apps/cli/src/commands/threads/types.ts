@@ -22,7 +22,22 @@ export type ThreadsShowOptions = GlobalCliOptions & {
   blocks?: boolean;
 };
 
-export type ThreadsCreateOptions = GlobalCliOptions & {
+/** What a message hands over besides its text (create, tell; TON-428). Each may be repeated. */
+export type ThreadsShareOptions = {
+  attach?: string | string[];
+  drive?: string | string[];
+  quote?: string | string[];
+};
+
+export type ThreadsChatOptions = GlobalCliOptions & {
+  from?: string;
+  ref?: string;
+  before?: number | string;
+  limit?: number | string;
+  output?: string;
+};
+
+export type ThreadsCreateOptions = GlobalCliOptions & ThreadsShareOptions & {
   title?: string;
   message?: string;
   crew?: boolean;
@@ -48,7 +63,7 @@ export type ThreadsCreateOptions = GlobalCliOptions & {
   permission?: PermissionMode;
 };
 
-export type ThreadsControlOptions = GlobalCliOptions & {
+export type ThreadsControlOptions = GlobalCliOptions & ThreadsShareOptions & {
   title?: string;
   message?: string;
   /** tell: the crew's whole job for its captain is finished (TON-357). */

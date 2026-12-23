@@ -5,6 +5,7 @@ import type { CrewReplyView } from "../api/client-turns";
 import type { Thread, ThreadDetail } from "../protocol/targets";
 import { queryKeys } from "./query-key-factory";
 import { useAuthMe } from "./github";
+import { resetSharedRefs } from "./shared-refs";
 
 /**
  * A captain's reply to one of its crew threads (TON-349), resolved by the server with the
@@ -164,6 +165,7 @@ function replyQueryMatches(q: Query, threadId: string | undefined): boolean {
 export function resetCrewReplies(client: QueryClient, threadId?: string): void {
   // First, synchronously: any read of these replies in flight now is from before this change (H1).
   bumpAccessGeneration(client, threadId);
+  resetSharedRefs(client, threadId);
   const filters = { queryKey: CREW_REPLIES_ROOT, predicate: (q: Query) => replyQueryMatches(q, threadId) };
   void client.cancelQueries(filters);
   void client.resetQueries(filters);

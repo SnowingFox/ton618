@@ -341,12 +341,15 @@ func describeSource(src *protocol.MessageSource) string {
 // attachmentRefs lists a message's attachments by reference (name, path, kind); bytes are
 // never carried. Images can be re-attached by the user if the agent needs to see them again.
 func attachmentRefs(atts []protocol.TurnAttachment) string {
-	if len(atts) == 0 {
-		return ""
-	}
 	var sb strings.Builder
+	if shared := harness.SharedRefsText(atts); shared != "" {
+		sb.WriteString(shared + "\n")
+	}
 	for _, a := range atts {
 		kind := strings.ToLower(strings.TrimSpace(a.Kind))
+		if harness.IsSharedRef(kind) {
+			continue
+		}
 		if kind == "" {
 			kind = "file"
 		}
