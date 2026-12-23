@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -129,11 +130,30 @@ func TestErrorResponsesAreNeverStored(t *testing.T) {
 	assertNotCached(t, "401 attachment", cacheGet(t, router, "/api/attachments/att-x", nil))
 	assertNotCached(t, "401 thread image", cacheGet(t, router, "/api/threads/t/image?path=/tmp/a.png", nil))
 
-	// A success JSON body is untouched (no Cache-Control injected).
-	ok := httptest.NewRecorder()
-	writeJSON(ok, http.StatusOK, map[string]bool{"ok": true})
-	if cc := ok.Header().Get("Cache-Control"); cc != "" {
-		t.Fatalf("200 JSON got Cache-Control %q", cc)
+}
+
+// TON-365: without a rule, Chrome wrote every JSON answer to its disk cache, whole chats included,
+// and never used the copy. A handler that names its own rule keeps it.
+func TestJSONAnswersStayOffTheDisk(t *testing.T) {
+	for name, write := range map[string]func(http.ResponseWriter){
+		"writeJSON":    func(w http.ResponseWriter) { writeJSON(w, http.StatusOK, map[string]bool{"ok": true}) },
+		"writeRawJSON": func(w http.ResponseWriter) { writeRawJSON(w, http.StatusOK, json.RawMessage(`{"ok":true}`)) },
+	} {
+		plain := httptest.NewRecorder()
+		write(plain)
+		if cc := plain.Header().Get("Cache-Control"); cc != cacheNoStore {
+			t.Errorf("%s: Cache-Control = %q, want %q", name, cc, cacheNoStore)
+		}
+		own := httptest.NewRecorder()
+		own.Header().Set("Cache-Control", "public, max-age=300")
+		write(own)
+		if cc := own.Header().Get("Cache-Control"); cc != "public, max-age=300" {
+			t.Errorf("%s: the handler's own rule became %q", name, cc)
+		}
+	}
+	router := NewServer(Dependencies{Config: config.Load()}).Router()
+	if cc := cacheGet(t, router, "/api/health", nil).Header().Get("Cache-Control"); cc != cacheNoStore {
+		t.Errorf("an API route: Cache-Control = %q, want %q", cc, cacheNoStore)
 	}
 }
 
