@@ -10,7 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) {
+func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) error {
 	var u protocol.TurnUsage
 	if ev.Usage != nil {
 		u = *ev.Usage
@@ -50,7 +50,8 @@ func (n *Normalizer) persistUsage(ctx context.Context, ev protocol.StreamEvent) 
 	n.lastUsage = &uCopy
 	n.mu.Unlock()
 
-	_, _ = n.store.InsertTurnUsage(ctx, u)
+	_, err := n.store.InsertTurnUsage(ctx, u)
+	return err
 }
 
 func (n *Normalizer) persistUsageBaseline(ctx context.Context, snap *protocol.UsageSnapshot) {

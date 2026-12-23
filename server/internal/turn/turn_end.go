@@ -26,6 +26,7 @@ type turnEnd struct {
 	cut              bool            // this server ended it because it stops
 	agentStopped     bool            // cut, and its agent has ended
 	goOn             db.GoOn         // cut, and its thread goes on by itself
+	events           *Normalizer
 }
 
 const turnEndTries = 3
@@ -59,7 +60,12 @@ func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.C
 	}
 }
 
+var errEventsWait = errors.New("events of the turn wait for the database")
+
 func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.CrewUpdate, err error) {
+	if !e.events.storeHeld(ctx) {
+		return nil, errEventsWait // the next turn starts after the end is stored, so what belongs before it comes first
+	}
 	if e.tell != "" {
 		if update, err = c.storeCrewUpdate(ctx, *e); err != nil {
 			return nil, err

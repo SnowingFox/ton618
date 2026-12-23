@@ -177,7 +177,9 @@ func (s *Server) resolveThreadCodeRoute(w http.ResponseWriter, r *http.Request, 
 		}
 		th, ok := s.lookupThreadCode(r.Context(), p, code)
 		if !ok {
-			threadCodeNotFound(w, code)
+			if !s.databaseAway(w, r) {
+				threadCodeNotFound(w, code)
+			}
 			return r, false
 		}
 		ids[code] = th.ID
