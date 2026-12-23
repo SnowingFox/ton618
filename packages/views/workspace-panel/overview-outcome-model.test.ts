@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { approvedBudget, overviewMetric, overviewTrend } from "./overview-outcome-model";
+import { overviewMetric, overviewTrend } from "./overview-outcome-model";
 
 const sample = (minute: number, value: number) => ({
   id: `${minute}`, measuredAt: new Date(minute * 60_000).toISOString(), value,
@@ -21,14 +21,4 @@ test("missing, single and flat histories never gain invented observations", () =
   expect(overviewTrend([sample(0, -2), sample(1, -2)], -2)?.targetY).toBe(10);
   expect(overviewMetric({ current: 0, target: 46, unit: "review units" })).toBe("0 of 46 review units");
   expect(overviewMetric({ target: 0, unit: "issues" })).toBe("No readings · Target 0 issues");
-});
-
-test("only approved funded budgets have meters and a pending top-up is never counted", () => {
-  const budget = { approved: true, oneTimeUsd: 10, spentUsd: 12.25, leftUsd: 0, totalUsd: 10 };
-  expect(approvedBudget({ ...budget, approved: false })).toBeNull();
-  expect(approvedBudget({ ...budget, totalUsd: 0 })).toBeNull();
-  expect(approvedBudget({ ...budget, spentUsd: NaN })).toBeNull();
-  expect(approvedBudget({ ...budget, pendingRequest: { id: "r", oneTimeUsd: 100, requestedAt: "now" } }))
-    .toEqual({ spend: "$12.25 of $10", fraction: 1, refill: "No refill" });
-  expect(approvedBudget({ ...budget, recurringPeriod: "weekly", recurringUsd: 5 })?.refill).toBe("$5 weekly");
 });

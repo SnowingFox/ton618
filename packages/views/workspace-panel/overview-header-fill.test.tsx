@@ -25,12 +25,9 @@ describe("Overview section headers keep the grey pill fill", () => {
     expect(html).not.toContain("bg-transparent");
   });
 
-  test("Outcomes uses the shared fill directly or via the shared section", () => {
-    expect(read("workspace-panel/overview-outcomes.tsx").match(/<OverviewSection\b/g)).toHaveLength(2);
-  });
-
   test.each([
     ["workspace-panel/integrations-summary.tsx", 1],
+    ["workspace-panel/overview-outcomes.tsx", 1],
     ["workspace-panel/panel-pending-skeleton.tsx", 1],
     ["workspace-panel/pr-stacks-section.tsx", 1],
     ["workspace-panel/bot-overview-settling.tsx", 2],

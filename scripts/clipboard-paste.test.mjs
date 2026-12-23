@@ -28,6 +28,15 @@ const onPage = (body, options) => async () => {
 const settle = () => Bun.sleep(250);
 const card = (t, name) => t.page.getByRole("button", { name });
 
+async function expectClipboardInk(ref, color) {
+  const ink = await ref.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return [style.color, style.textDecorationColor, getComputedStyle(el.querySelector("svg")).stroke,
+      style.textDecorationLine, style.backgroundColor];
+  });
+  expect(ink).toEqual([color, color, color, "underline", "rgba(0, 0, 0, 0)"]);
+}
+
 describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => {
   test("become cards; the message is what the composer shows, in its order", onPage(async (t) => {
     await t.paste(t.box, "two\nlines");
@@ -36,7 +45,7 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await t.paste(t.box, LINE);
     await t.paste(t.box, P);
     expect(await t.box.inputValue()).toBe("Why does this fail?");
-    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n18 KB", "Clipboard (5 lines)\n27 B"]);
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard 1 · 1 line", "Clipboard 2 · 5 lines"]);
     await t.send();
     await until(() => t.posts.turns.length === 1);
     expect(t.posts.turns[0].message).toBe(`Why does this fail?\n\n${LINE}\n\n${P}`);
@@ -70,7 +79,7 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await t.box.fill("/plan fix");
     await t.box.evaluate((el) => el.setSelectionRange(0, 0));
     await t.paste(t.box, P);
-    await card(t, /Clipboard \(5 lines\).*B$/).click();
+    await card(t, /^Clipboard 1 · 5 lines/).click();
     await card(t, "Insert as text").click();
     await until(async () => (await t.box.inputValue()) === `/plan\n\n${P}\n\nfix`);
     // Focus and caret follow on the next frame.
@@ -99,8 +108,14 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await t.box.fill("Compare 两份");
     await t.paste(t.box, P);
     await t.paste(t.box, P);
-    expect(await t.chips.locator('[data-slot="clipboard-reference"]').count()).toBe(0);
-    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (5 lines)\n27 B", "Clipboard (5 lines)\n27 B"]);
+    const drafts = t.chips.locator('[data-slot="clipboard-reference"]');
+    expect(await drafts.allInnerTexts()).toEqual(["Clipboard 1 · 5 lines", "Clipboard 2 · 5 lines"]);
+    const gold = "rgb(136, 97, 0)";
+    const yellow = "rgb(255, 243, 107)";
+    await expectClipboardInk(drafts.first(), gold);
+    await t.page.evaluate(() => document.documentElement.classList.add("dark"));
+    await expectClipboardInk(drafts.first(), yellow);
+    await t.page.evaluate(() => document.documentElement.classList.remove("dark"));
     const release = t.hold("turns");
     await t.send();
     const bubble = t.page.locator('[data-slot="user-message"]').last();
@@ -108,7 +123,10 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     const refs = bubble.locator('[data-slot="clipboard-reference"]');
     expect(await refs.allInnerTexts()).toEqual(["Clipboard 1 · 5 lines", "Clipboard 2 · 5 lines"]);
     expect(await bubble.locator('[data-slot="pasted-card"]').count()).toBe(0);
-    expect(await refs.first().evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("underline");
+    await expectClipboardInk(refs.first(), gold);
+    // The personal chat variant uses the same renderer inside a blue data-mine bubble.
+    await bubble.evaluate((el) => { el.dataset.mine = "true"; });
+    await expectClipboardInk(refs.first(), yellow);
     expect(await bubble.textContent()).not.toContain("line4");
     release();
     await until(() => t.posts.turns.length === 1);
@@ -121,13 +139,13 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
   test("preview, put back as text, remove, and send a card alone", onPage(async (t) => {
     await t.paste(t.box, LOG);
     await t.paste(t.box, LINE);
-    await card(t, /Clipboard \(48 lines\).*KB/).click();
+    await card(t, /^Clipboard 1 · 48 lines/).click();
     const preview = t.page.locator('[data-slot="pasted-preview"]').first();
     expect(await preview.locator("pre").innerText()).toBe(LOG);
     await card(t, "Insert as text").click();
     await until(async () => (await t.box.inputValue()) === LOG);
     await until(() => t.box.evaluate((el) => document.activeElement === el));
-    await card(t, "Remove Clipboard (1 line)").click();
+    await card(t, "Remove Clipboard 1 · 1 line").click();
     expect(await t.chips.count()).toBe(0);
     await t.box.fill("");
     await t.paste(t.box, `\n \n${P}\n`);
@@ -189,11 +207,11 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
 
     await a.box.fill("summarize this");
     await a.paste(a.box, HUGE);
-    expect(await a.chips.last().innerText()).toBe("Clipboard (1 line)\n1.1 MB · Lost on reload");
+    expect(await a.chips.last().innerText()).toBe("Clipboard 2 · 1 line\n· Lost on reload");
     // Another tab and a reload say what is missing, and nothing they do changes this tab.
     const b = await a.tab();
     expect(await b.box.inputValue()).toBe("summarize this");
-    expect(await b.chips.allInnerTexts()).toEqual(["Clipboard (5 lines)\n27 B", "Clipboard\nNot kept. Paste it again"]);
+    expect(await b.chips.allInnerTexts()).toEqual(["Clipboard 1 · 5 lines", "Clipboard 2 · Not kept. Paste it again"]);
     await b.send();
     await b.page.getByText("A pasted text was not kept").waitFor();
     expect(a.posts.turns).toEqual([]);
@@ -211,11 +229,11 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     await a.box.fill("compare");
     for (const text of ["a", "b"]) await a.paste(a.box, text.repeat(600_000));
     await until(async () => (await a.chips.count()) === 2);
-    const size = "Clipboard (1 line)\n586 KB";
-    expect(await a.chips.allInnerTexts()).toEqual([size, `${size} · Lost on reload`]);
+    const first = "Clipboard 1 · 1 line";
+    expect(await a.chips.allInnerTexts()).toEqual([first, "Clipboard 2 · 1 line\n· Lost on reload"]);
     // Without the first card there is room for the second.
     await a.chips.first().getByRole("button", { name: /^Remove/ }).click();
-    expect(await a.chips.allInnerTexts()).toEqual([size]);
+    expect(await a.chips.allInnerTexts()).toEqual([first]);
     await a.paste(a.box, "a".repeat(600_000));
     await until(async () => (await a.chips.count()) === 2);
     const before = await a.chips.allInnerTexts();
@@ -277,7 +295,7 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     // Over the common limit: the new card says so, and only it is missing.
     await t.paste(t.box, "b".repeat(800_000));
     await until(async () => (await t.chips.count()) === 1);
-    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n781 KB · Lost on reload"]);
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard 1 · 1 line\n· Lost on reload"]);
     expect((await saved())[0]).toBe(500_005);
     // Within it, but the browser has no room.
     await t.chips.getByRole("button", { name: /^Remove/ }).click();
@@ -286,7 +304,7 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(await saved()).toEqual([500_005, undefined]);
     // The other thread's card does not say that it would be lost.
     await t.show({ threadId: "th-1" });
-    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard (1 line)\n488 KB"]);
+    expect(await t.chips.allInnerTexts()).toEqual(["Clipboard 1 · 1 line"]);
   }), 25_000);
 
   test("a browser that blocks its storage: the composer says that nothing is saved", onPage(async (t) => {
@@ -344,15 +362,15 @@ describe.skipIf(!hasChromium())("large pastes in the composer (TON-220)", () => 
     expect(t.posts.turns[0].message).toBe(`why\n\n${P}\n\nwhat is it`);
   }), 20_000);
 
-  test("390px: card and preview stay on screen, at the height of the file cards", onPage(async (t) => {
+  test("390px: card and preview stay on screen, as compact references", onPage(async (t) => {
     await t.paste(t.box, LINE);
     await t.paste(t.box, LOG);
     for (const chip of await t.chips.all()) {
       const box = await chip.boundingBox();
-      expect(box.height).toBe(56);
+      expect(box.height).toBeLessThanOrEqual(24);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
     }
-    await card(t, /Clipboard \(1 line\).*KB/).click();
+    await card(t, /^Clipboard 1 · 1 line/).click();
     const preview = await t.page.locator('[data-slot="pasted-preview"]').first().boundingBox();
     expect(preview.x).toBeGreaterThanOrEqual(0);
     expect(preview.x + preview.width).toBeLessThanOrEqual(390);
