@@ -1,7 +1,9 @@
 import type { WorkspacePanelTab, WorkspacePanelTabId } from "./workspace-panel-store";
 
-export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
+export const WORKSPACE_PANEL_TABS = [
   "overview",
+  "new",
+  "activity",
   "flows",
   "outcomes",
   "issues",
@@ -14,7 +16,7 @@ export const WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
   "changes",
   "prs",
   "subagent",
-];
+] as const;
 
 /** Tabs that only exist on captain (bot) panels. */
 export const BOT_ONLY_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTab[] = [
@@ -33,24 +35,12 @@ export const WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTa
   "integrations",
 ];
 
-/** Initial open tabs for a personal captain panel (only Overview is pinned; the rest are closable). */
-export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = [
-  "overview",
-  "flows",
-  "outcomes",
-  "issues",
-  "drive",
-  "memory",
-  "integrations",
-];
+/** Fresh panels start with a single pinned tab. Explicitly saved tabs still reopen. */
+export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = ["overview"];
+export const DEFAULT_WORKSTREAM_PANEL_TABS: readonly WorkspacePanelTab[] = ["overview"];
 
-/** Initial open tabs for a workstream panel (only Overview is pinned; the rest are closable). */
-export const DEFAULT_WORKSTREAM_PANEL_TABS: readonly WorkspacePanelTab[] = [
-  "overview",
-  "flows",
-  "issues",
-  "drive",
-  "memory",
+const LEGACY_CAPTAIN_TABS: readonly WorkspacePanelTab[] = [
+  "overview", "flows", "outcomes", "issues", "drive", "memory", "integrations",
 ];
 
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
@@ -90,7 +80,7 @@ export function seedLegacyCaptainOpenTabs(
   tabs: readonly WorkspacePanelTabId[],
 ): WorkspacePanelTabId[] {
   const extras = tabs.filter(
-    (tab) => !(DEFAULT_CAPTAIN_PANEL_TABS as readonly string[]).includes(tab),
+    (tab) => !(LEGACY_CAPTAIN_TABS as readonly string[]).includes(tab),
   );
-  return [...DEFAULT_CAPTAIN_PANEL_TABS, ...extras];
+  return [...LEGACY_CAPTAIN_TABS, ...extras];
 }

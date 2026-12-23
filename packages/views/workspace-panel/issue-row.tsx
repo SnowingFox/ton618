@@ -119,7 +119,7 @@ export function IssueOverviewRow({
       className="group/iss flex items-start gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-secondary/50"
     >
       <span className="-mx-0.5 -mt-px">
-        <StatusButton issue={issue} />
+        <StatusButton issue={issue} readOnly={ctx.readOnly} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Pressable

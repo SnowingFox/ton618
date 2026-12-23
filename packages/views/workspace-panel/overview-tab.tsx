@@ -57,15 +57,16 @@ export interface OverviewTabProps {
   stream?: ThreadStreamState;
   pendingNeedsYou?: PendingNeedsYou | null;
   onOpenTab: (tab: WorkspacePanelTab) => void;
-  onOpenBotFile: (path: string) => void;
+  onOpenBotFile?: (path: string) => void;
+  onOpenWorkspaceFile?: (path: string) => void;
+  onOpenWorkspaceChanges?: () => void;
+  onOpenWorkspaceFiles?: () => void;
+  hideOutcomes?: boolean;
   onOpenSubagent: (taskId: string) => void;
   /** Opens an issue as its own panel tab (captain Overview rows). */
   onOpenIssue?: (issue: Issue) => void;
   /** Opens an issue tab from a bare ref (a flow step's issue: id and code only). */
   onOpenIssueTab?: (issue: IssueTabRef) => void;
-  onOpenWorkspaceFile?: (path: string) => void;
-  onOpenWorkspaceChanges?: () => void;
-  onOpenWorkspaceFiles?: () => void;
   onNavigateThread?: (threadId: string) => void;
   /** Captain Overview: open the Flows tab on one request (and step). */
   onOpenFlow?: (flowCode?: string, stepKey?: string) => void;
@@ -144,6 +145,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
+        hideOutcomes={props.hideOutcomes}
         onOpenOutcome={props.onOpenOutcome}
         onOpenDrive={props.onOpenDrive}
         onJumpToRequest={props.onJumpToRequest}

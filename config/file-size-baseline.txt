@@ -46,7 +46,7 @@ packages/views/thread/transcript-list.tsx 680
 packages/views/thread/transcript-model.test.ts 1517
 packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947
-packages/views/workspace-panel/bot-overview.tsx 840
+packages/views/workspace-panel/bot-overview.tsx 833
 packages/views/workspace-panel/desktop-tab.tsx 666
 packages/views/workspace-panel/files-tab.tsx 637
 packages/views/workspace-panel/flow-runs.tsx 907
@@ -54,8 +54,8 @@ packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 709
 packages/views/workspace-panel/issue-primitives.tsx 757
 packages/views/workspace-panel/shell-tab.tsx 727
-packages/views/workspace-panel/workspace-panel-store.ts 827
-packages/views/workspace-panel/workspace-panel.tsx 632
+packages/views/workspace-panel/workspace-panel-store.ts 794
+packages/views/workspace-panel/workspace-panel.tsx 609
 server/internal/api/auth_middleware.go 653
 server/internal/api/handlers_attachments.go 827
 server/internal/api/handlers_auth_providers.go 691
