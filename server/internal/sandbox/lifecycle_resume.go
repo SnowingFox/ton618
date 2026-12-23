@@ -61,10 +61,8 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if !s.hasDisk(e, wakeDiskFloor) {
 			return nil, &GateError{Code: protocol.CloudErrFull, RequestID: r.RequestID, SandboxID: r.ID, Err: ErrCloudFull, transient: true}
 		}
-		if req.TurnID == "" {
-			if err := admit(); err != nil {
-				return nil, err
-			}
+		if err := admit(); err != nil { // again for a turn: a pause since then has metered what ran before it
+			return nil, err
 		}
 		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, r.ServiceID, s.limitsFor(r.OwnerUserID), e.row.MaxRunning,
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
