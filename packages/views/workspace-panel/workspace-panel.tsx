@@ -599,9 +599,10 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "files" && (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <FilesTab
+                key={threadId}
                 threadId={threadId}
+                canEdit={access.canEdit}
                 thread={thread}
                 folder={filesFolder}
                 isBot={isBot}
@@ -609,7 +610,6 @@ export function WorkspacePanel({
                 onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
                 onOpenWorkspaceFile={onOpenWorkspaceFile}
               />
-            </div>
           )}
 
           {activeTab === "setup" && isBot && (

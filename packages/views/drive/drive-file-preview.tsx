@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  ArrowLeft,
+  PanelLeft,
   Check,
   Copy,
   Download,
@@ -21,6 +21,7 @@ import {
 } from "@ton618/core";
 import {
   Button,
+  FileTypeIcon,
   CodeViewer,
   Dialog,
   DialogContent,
@@ -41,6 +42,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
+import { DriveFileBreadcrumbs, DriveOutline, useDriveHeadings } from "./drive-document-navigation";
 import { DriveCategoryIcon } from "./drive-browser-views";
 import {
   MAX_DRIVE_TEXT_PREVIEW_BYTES,
@@ -58,6 +60,8 @@ export function DriveFilePreviewPane({
   initialVersion,
   canEdit,
   onBack,
+  backLabel,
+  onDirectory,
   onSelectPath,
   onRequestMove,
   onDelete,
@@ -67,6 +71,8 @@ export function DriveFilePreviewPane({
   initialVersion?: number | null;
   canEdit: boolean;
   onBack: () => void;
+  backLabel: string;
+  onDirectory: (path: string) => void;
   onSelectPath: (nextPath: string, version?: number | null) => void;
   onRequestMove: (entry: DriveEntry) => void;
   onDelete: (entry: DriveEntry) => void;
@@ -117,6 +123,8 @@ export function DriveFilePreviewPane({
     { enabled: needsTextFetch },
   );
 
+  const rendered = category === "markdown" && mdMode === "rendered";
+  const { viewport, article, headings, jump } = useDriveHeadings(path, textQuery.data, rendered, previewVersion);
   const effectiveVersion = previewVersion ?? entry?.version;
   const fileUrl = api.driveFileUrl(captainId, path, {
     version: effectiveVersion,
@@ -138,6 +146,10 @@ export function DriveFilePreviewPane({
 
   const handlePreviewUrlClick = React.useCallback(
     (url: string) => {
+      if (url.startsWith("#")) {
+        try { jump(decodeURIComponent(url.slice(1))); } catch { /* Invalid fragment. */ }
+        return;
+      }
       const driveRef = parseDriveFileHref(url);
       if (driveRef && driveRef.captainId === captainId && !driveRef.download) {
         onSelectPath(driveRef.path, driveRef.version ?? null);
@@ -148,7 +160,7 @@ export function DriveFilePreviewPane({
         : url;
       void platform.openExternal(resolved);
     },
-    [api.baseUrl, captainId, onSelectPath, platform],
+    [api.baseUrl, captainId, onSelectPath, platform, jump],
   );
 
   const handleCopyLink = async () => {
@@ -186,28 +198,16 @@ export function DriveFilePreviewPane({
       data-slot="drive-preview-pane"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      {/* Preview header bar */}
-      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b-[0.5px] border-border-1 px-2.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Back to Drive"
-          onClick={onBack}
-          className="size-7 shrink-0"
-        >
-          <ArrowLeft className="size-3.5" />
-        </Button>
-
-        <div className="min-w-0 flex-1">
-          <div
-            className="truncate text-label font-medium text-foreground"
-            title={path}
-          >
-            {entry?.name ?? path.split("/").pop() ?? path}
-          </div>
+      <div className="flex h-9 shrink-0 items-center gap-1 px-2">
+        <div className="mr-auto inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md bg-secondary px-2 text-caption" title={path}>
+          <FileTypeIcon name={entry?.name || path} className="size-3.5 shrink-0" />
+          <span className="truncate">{entry?.name ?? path.split("/").pop()}</span>
         </div>
-
+        {category === "markdown" && (
+          <Button variant="ghost" size="xs" className="h-6 shrink-0 text-micro" onClick={() => setMdMode(rendered ? "raw" : "rendered")}>
+            {rendered ? "Source" : "Preview"}
+          </Button>
+        )}
         {entry && (
           <VersionHistoryPopover
             captainId={captainId}
@@ -222,22 +222,6 @@ export function DriveFilePreviewPane({
         )}
 
         <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Copy link"
-          title="Copy Drive link"
-          onClick={() => void handleCopyLink()}
-          className="size-7 shrink-0"
-        >
-          {copiedLink ? (
-            <Check className="size-3.5 text-success" />
-          ) : (
-            <Link2 className="size-3.5" />
-          )}
-        </Button>
-
-        <Button
           variant="ghost"
           size="icon-sm"
           nativeButton={false}
@@ -247,6 +231,30 @@ export function DriveFilePreviewPane({
           render={<a href={downloadUrl} download={entry?.name} />}
         >
           <Download className="size-3.5" />
+        </Button>
+
+      </div>
+      <div className="flex h-9 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 px-2">
+        <Button variant="ghost" size="icon-sm" aria-label={backLabel} title={backLabel} onClick={onBack} className="size-7 shrink-0">
+          <PanelLeft className="size-3.5" />
+        </Button>
+        <DriveFileBreadcrumbs path={path} onDirectory={onDirectory} />
+        {rendered && <DriveOutline headings={headings} jump={jump} />}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Copy link"
+          disabled={!entry}
+          title="Copy Drive link"
+          onClick={() => void handleCopyLink()}
+          className="size-7 shrink-0"
+        >
+          {copiedLink ? (
+            <Check className="size-3.5 text-success" />
+          ) : (
+            <Link2 className="size-3.5" />
+          )}
         </Button>
 
         {entry && (
@@ -330,7 +338,7 @@ export function DriveFilePreviewPane({
       )}
 
       {/* Preview body */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div ref={viewport} data-slot="drive-reader" className={cn("min-h-0 min-w-0 flex-1 overflow-auto", !rendered && "p-3")}>
         {statQuery.isLoading ? (
           <div className="flex flex-col gap-2.5" aria-hidden="true">
             <Skeleton className="h-56 w-full rounded-lg" />
@@ -343,7 +351,7 @@ export function DriveFilePreviewPane({
                 "This artifact may have been moved or deleted."}
             </p>
             <Button type="button" variant="ghost" size="xs" onClick={onBack}>
-              Back to Drive
+              {backLabel}
             </Button>
           </div>
         ) : category === "image" ? (
@@ -378,43 +386,11 @@ export function DriveFilePreviewPane({
             </Dialog>
           </div>
         ) : category === "markdown" ? (
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-end gap-1">
-              <div className="inline-flex h-7 items-center rounded-md border-[0.5px] border-border-1 bg-secondary/45 p-0.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => setMdMode("rendered")}
-                  className={cn(
-                    "h-6 rounded-[4px] border-0 px-2 text-micro",
-                    mdMode === "rendered"
-                      ? "bg-card text-foreground shadow-2xs hover:bg-card"
-                      : "text-muted-foreground-2 hover:bg-transparent hover:text-foreground",
-                  )}
-                >
-                  Preview
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => setMdMode("raw")}
-                  className={cn(
-                    "h-6 rounded-[4px] border-0 px-2 text-micro",
-                    mdMode === "raw"
-                      ? "bg-card text-foreground shadow-2xs hover:bg-card"
-                      : "text-muted-foreground-2 hover:bg-transparent hover:text-foreground",
-                  )}
-                >
-                  Source
-                </Button>
-              </div>
-            </div>
+          <div className={cn("min-w-0", rendered && "mx-auto w-full max-w-3xl px-4 py-5 @[420px]/drive:p-6")}>
             {effectiveSize > MAX_DRIVE_TEXT_PREVIEW_BYTES ? (
               <LargePreviewFallback entry={entry} downloadUrl={downloadUrl} />
             ) : textQuery.isLoading ? (
-              <div className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/60 p-3">
+              <div className="flex flex-col gap-2">
                 <Skeleton className="h-4 w-1/2" />
                 <Skeleton className="h-3.5 w-full" />
                 <Skeleton className="h-3.5 w-5/6" />
@@ -425,15 +401,15 @@ export function DriveFilePreviewPane({
               </p>
             ) : mdMode === "rendered" ? (
               <MarkdownImageResolverProvider resolve={resolveMarkdownImage}>
-                <div className="rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3.5 text-caption leading-[1.65] text-foreground">
+                <article ref={article} className="min-w-0 text-foreground [overflow-wrap:anywhere] [&_img]:max-w-full [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_h1]:text-[21px] [&_h2]:mt-7 [&_h2]:text-[17px] [&_h3]:mt-5 [&_h3]:text-[15px]">
                   {textQuery.data?.trim() ? (
-                    <Markdown onUrlClick={handlePreviewUrlClick}>
+                    <Markdown mode="full" onUrlClick={handlePreviewUrlClick}>
                       {textQuery.data}
                     </Markdown>
                   ) : (
                     <span className="text-muted-foreground-3">(empty)</span>
                   )}
-                </div>
+                </article>
               </MarkdownImageResolverProvider>
             ) : (
               <div className="overflow-hidden rounded-lg border-[0.5px] border-border-1 bg-card/65">
@@ -458,7 +434,7 @@ export function DriveFilePreviewPane({
           effectiveSize > MAX_DRIVE_TEXT_PREVIEW_BYTES ? (
             <LargePreviewFallback entry={entry} downloadUrl={downloadUrl} />
           ) : textQuery.isLoading ? (
-            <div className="flex flex-col gap-2 rounded-lg border-[0.5px] border-border-1 bg-card/60 p-3">
+            <div className="flex flex-col gap-2">
               <Skeleton className="h-3.5 w-full" />
               <Skeleton className="h-3.5 w-4/5" />
               <Skeleton className="h-3.5 w-11/12" />
@@ -505,8 +481,8 @@ export function DriveFilePreviewPane({
           </div>
         )}
 
-        {/* Quiet metadata strip */}
-        {entry && (
+        {/* The document path and version already appear in the reader header. */}
+        {entry && !rendered && (
           <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-md border-[0.5px] border-border-1/80 bg-secondary/25 px-2.5 py-2 text-micro text-muted-foreground-2">
             <span className="font-mono text-muted-foreground-1">
               {entry.path}

@@ -18,7 +18,7 @@ apps/desktop/src/main/index.ts 721
 apps/desktop/src/main/updater.ts 992
 apps/site/components/site/hero-app/app-window.tsx 755
 apps/site/components/site/mini-ui.tsx 657
-packages/core/protocol/targets.ts 663
+packages/core/protocol/targets.ts 653
 packages/core/stores/thread-stream-store.test.ts 1495
 packages/ui/components/widgets/effort-slider.tsx 646
 packages/ui/icons/file-type-icons.tsx 676
@@ -34,7 +34,7 @@ packages/views/cloud/cloud-sandbox-detail.tsx 717
 packages/views/composer/attachment-intake.ts 682
 packages/views/composer/attachments.ts 690
 packages/views/composer/composer-attachments.tsx 666
-packages/views/home/home-page.tsx 904
+packages/views/home/home-page.tsx 859
 packages/views/machines/machine-detail-sheet.tsx 737
 packages/views/outcomes/outcome-action-card.tsx 827
 packages/views/outcomes/outcome-detail.tsx 814
@@ -48,7 +48,6 @@ packages/views/thread/transcript-steps.tsx 809
 packages/views/threads/threads-page.tsx 947
 packages/views/workspace-panel/bot-overview.tsx 924
 packages/views/workspace-panel/desktop-tab.tsx 666
-packages/views/workspace-panel/files-tab.tsx 637
 packages/views/workspace-panel/flow-runs.tsx 908
 packages/views/workspace-panel/integrations-tab.tsx 818
 packages/views/workspace-panel/issue-model.ts 709

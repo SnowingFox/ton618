@@ -137,12 +137,12 @@ export function useWorkspaceMachine(
 export function useWorkspaceFilesState(
   targetId: string | undefined,
   folder: ThreadFolder,
-  options: { limit: number; staleTime: number },
+  options: { limit: number; staleTime: number; query?: string },
 ) {
   const cwd = folder.cwd;
   const machine = useWorkspaceMachine(targetId);
   const queryable = canQueryTargetFiles(machine);
-  const filesQuery = useTargetFiles(targetId, cwd, undefined, {
+  const filesQuery = useTargetFiles(targetId, cwd, options.query, {
     threadId: folder.threadId,
     limit: options.limit,
     staleTime: options.staleTime,
