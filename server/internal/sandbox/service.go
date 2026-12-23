@@ -116,7 +116,8 @@ func (NoopBilling) RecordSandboxUsage(context.Context, SandboxUsage) error { ret
 type NodeTokens interface {
 	IssueSandboxNodeToken(ctx context.Context, workspaceID, nodeID, sandboxID string, execution int64, ttl time.Duration) (string, error)
 	RevokeNodeTokens(ctx context.Context, nodeID string) error
-	// LiveNodeTokens counts the tokens that can register as nodeID: more than one, and a sandbox may have two agents.
+	// LiveNodeTokens counts the tokens that can register as nodeID, twice one that two processes came with while it was
+	// new: more than one, and a sandbox may have two agents.
 	LiveNodeTokens(ctx context.Context, nodeID string) (int, error)
 }
 
@@ -267,6 +268,7 @@ var (
 	ErrNoService      = errors.New("no cloud service can start a sandbox right now")
 	ErrStartFailed    = errors.New("couldn't start a cloud sandbox")
 	ErrAgentTimeout   = errors.New("the agent inside the sandbox did not connect")
+	ErrAgentTaken     = errors.New("another program in this sandbox used the key of its new agent, so nothing was sent to it. Try again, and start a new thread if it happens again")
 	ErrNotThreadOwner = errors.New("sandbox belongs to another thread")
 )
 
