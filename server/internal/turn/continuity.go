@@ -33,6 +33,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -853,7 +854,7 @@ func (c *Coordinator) carryoverSummary(ctx context.Context, thread protocol.Thre
 		cancel()
 		out = strings.TrimSpace(out)
 		if err != nil || out == "" || LooksLikeJSONOutput(out) {
-			log.Printf("carryover: summary for thread %s failed: %v", thread.ID, err)
+			log.Printf("carryover: summary for thread %s failed: %s", thread.ID, errkind.Of(err))
 			return "", plan.keepFrom
 		}
 		summary = out
@@ -872,7 +873,7 @@ func (c *Coordinator) carryoverSummary(ctx context.Context, thread protocol.Thre
 			Model:            thread.ModelKey,
 			SourceTokens:     srcTokens,
 		}); err != nil {
-			log.Printf("carryover: store summary for thread %s: %v", thread.ID, err)
+			log.Printf("carryover: store summary for thread %s: %s", thread.ID, errkind.Of(err))
 		}
 	}
 	return summary, plan.keepFrom
@@ -1007,7 +1008,7 @@ func (c *Coordinator) recordSessionOrigin(ctx context.Context, thread protocol.T
 		ConfigDir:  harnessConfigDir(thread.Harness, req.ExtraEnv),
 		LastTurnID: turnID,
 	}); err != nil {
-		log.Printf("carryover: record session origin for thread %s: %v", thread.ID, err)
+		log.Printf("carryover: record session origin for thread %s: %s", thread.ID, errkind.Of(err))
 	}
 }
 
@@ -1151,11 +1152,11 @@ func (c *Coordinator) moveSessionHere(ctx context.Context, thread protocol.Threa
 	defer cancel()
 	file, err := harness.ReadSessionFile(mctx, src, thread.Harness, origin.SessionID, origin.ConfigDir)
 	if err != nil {
-		log.Printf("carryover: thread %s: read session %s on %s: %v", thread.ID, origin.SessionID, origin.TargetID, err)
+		log.Printf("carryover: thread %s: read session %s on %s: %s", thread.ID, origin.SessionID, origin.TargetID, errkind.Of(err))
 		return ""
 	}
 	if err := harness.WriteSessionFile(mctx, execTarget, file, req.Cwd, harnessConfigDir(thread.Harness, req.ExtraEnv)); err != nil {
-		log.Printf("carryover: thread %s: write session %s on %s: %v", thread.ID, origin.SessionID, thread.TargetID, err)
+		log.Printf("carryover: thread %s: write session %s on %s: %s", thread.ID, origin.SessionID, thread.TargetID, errkind.Of(err))
 		return ""
 	}
 	_ = c.store.UpdateThreadSessionID(ctx, thread.ID, origin.SessionID, true)

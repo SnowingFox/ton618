@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -64,13 +65,17 @@ func (c *Coordinator) pinThreadWorktree(ctx context.Context, thread *protocol.Th
 // branch already checked out is no setup work, a listing that fails is retried once and then
 // reported (never guessed), and a cancelled turn adds nothing.
 func ensureThreadWorktree(ctx context.Context, execTarget target.ExecutionTarget, repoPath, branch string, rep *checkoutReporter) (string, error) {
-	list, err := listThreadWorktrees(ctx, execTarget, repoPath)
+	threadID := ""
+	if rep != nil {
+		threadID = rep.thread.ID
+	}
+	list, err := listThreadWorktrees(ctx, execTarget, threadID, repoPath)
 	if err != nil {
 		return "", err
 	}
 	if !list.IsRepo {
 		// A folder without git has no branch to check out: the turn runs in it, as before.
-		log.Printf("worktree for %s: %s is not a git repository", branch, repoPath)
+		log.Printf("thread %s: no worktree, its folder is not a git repository", threadID)
 		return "", nil
 	}
 	if wt := branchCheckout(list.Worktrees, branch); wt != nil {
@@ -91,7 +96,7 @@ func ensureThreadWorktree(ctx context.Context, execTarget target.ExecutionTarget
 	return path, err
 }
 
-func listThreadWorktrees(ctx context.Context, execTarget target.ExecutionTarget, repoPath string) (*protocol.WorktreeList, error) {
+func listThreadWorktrees(ctx context.Context, execTarget target.ExecutionTarget, threadID, repoPath string) (*protocol.WorktreeList, error) {
 	gt := target.Git(execTarget)
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -106,7 +111,7 @@ func listThreadWorktrees(ctx context.Context, execTarget target.ExecutionTarget,
 			return nil, ctx.Err()
 		}
 		lastErr = err
-		log.Printf("git worktree list in %s failed (attempt %d): %v", repoPath, attempt+1, err)
+		log.Printf("thread %s: git worktree list failed (attempt %d): %s", threadID, attempt+1, errkind.Of(err))
 	}
 	return nil, fmt.Errorf("%w: %v", errWorktreeListFailed, lastErr)
 }

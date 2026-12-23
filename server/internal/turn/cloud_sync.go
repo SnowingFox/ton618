@@ -11,6 +11,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -281,7 +282,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 				ExpiresAt:        exp,
 			})
 			if cerr != nil {
-				log.Printf("cloud sync: upsert folder copy for project %s: %v", proj.ID, cerr)
+				log.Printf("cloud sync: upsert folder copy for project %s: %s", proj.ID, errkind.Of(cerr))
 			}
 			row.Mode = "folder"
 			row.ProjectID = proj.ID
@@ -813,8 +814,7 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 	row.PendingReturnTargetID = ""
 	_, _ = ss.UpsertCloudThreadSync(ctx, row)
 
-	detail := formatAppliedDetail(res.Files, res.Conflicts)
-	c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepCompleted, "Cloud changes applied", detail)
+	c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepCompleted, "Cloud changes applied", formatAppliedDetail(res.Files, res.Conflicts))
 	return &res, true, nil
 }
 
@@ -830,7 +830,7 @@ func (c *Coordinator) maybeApplyPendingCloudChanges(ctx context.Context, thread 
 		return
 	}
 	if _, _, err := c.ApplyCloudChangesToDevice(ctx, thread, actorUserID, tgtCfg.ID, cwd); err != nil {
-		log.Printf("cloud sync: deferred apply for thread %s on %s: %v", thread.ID, tgtCfg.ID, err)
+		log.Printf("cloud sync: deferred apply for thread %s on %s: %s", thread.ID, tgtCfg.ID, errkind.Of(err))
 	}
 }
 

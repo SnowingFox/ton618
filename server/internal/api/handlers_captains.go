@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -458,7 +459,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	botID := uuid.NewString()
 	botHome, homeErr := s.prepareNewBotHome(ctx, botID, title, desc, in.Soul, in.CrewRules, in.Notes, targetID)
 	if homeErr != nil {
-		log.Printf("bots: home for new bot %s not created yet (first turn retries): %v", botID, homeErr)
+		log.Printf("bots: home for new bot %s not created yet (first turn retries): %s", botID, errkind.Of(homeErr))
 	} else if strings.TrimSpace(in.Cwd) == "" {
 		cwd = botHome
 	}
@@ -722,7 +723,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd)))
 		}
 		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
-			log.Printf("captain %s: sync side thread runtime: %v", updated.ID, err)
+			log.Printf("captain %s: sync side thread runtime: %s", updated.ID, errkind.Of(err))
 		} else if s.realtimeHub != nil {
 			for i := range sides {
 				cp := sides[i]

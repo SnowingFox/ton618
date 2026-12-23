@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -550,7 +551,7 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 				rep.refuseFolder(ctx, wtErr)
 				return
 			}
-			log.Printf("thread %s: worktree for %s in %s: %v", thread.ID, thread.Branch, path, wtErr)
+			log.Printf("thread %s: worktree: %s", thread.ID, errkind.Of(wtErr))
 			failThreadWorktree(rep, thread.Branch, wtErr)
 			return
 		}
