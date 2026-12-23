@@ -122,3 +122,15 @@ func TestCompletePushLooksIntoIgnoredFolders(t *testing.T) {
 		t.Errorf("left %q, doubt %q, %v, want it to name generated/.env", left, doubt, err)
 	}
 }
+
+// A check that ends well and says nothing, or only half of its answer, is no proof (TH-2784).
+func TestCompletePushNeedsAFullAnswer(t *testing.T) {
+	for _, out := range []string{"", "\n", "complete\n", "complete\n\n", "complete\nH4sIAAAA"} {
+		push := cloudsync.BranchPush{Branch: "ton/fix", Default: "main", Run: func(context.Context, string, []byte) (cloudsync.ShellOutput, error) {
+			return cloudsync.ShellOutput{Stdout: out}, nil
+		}}
+		if left, doubt, err := push.Complete(context.Background(), "/workspace"); err == nil {
+			t.Errorf("the answer %q: left %q, doubt %q, no error", out, left, doubt)
+		}
+	}
+}

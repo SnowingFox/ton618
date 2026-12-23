@@ -30,8 +30,14 @@ func (s *Service) canSave(r db.CloudSandboxRow) bool {
 // saveOutcome says whether a failure is the last word. Only a reason that lies in the work itself is: the same
 // save gives the same answer again. A service that is down, a lost connection or a full disk is not.
 func saveOutcome(why error) db.CloudSaveOutcome {
+	if errors.Is(why, ErrNotCopied) {
+		return db.CloudSaveNoResult
+	}
 	for _, final := range []error{ErrInTheWork, ErrProtectedBranch, ErrNothingToPushTo} {
 		if errors.Is(why, final) {
+			if errors.Is(why, ErrNotInDrive) {
+				return db.CloudSaveUnproven
+			}
 			return db.CloudSaveRefused
 		}
 	}

@@ -91,6 +91,7 @@ type sandboxScan struct {
 	Manifest        syncManifest
 	ManifestExists  bool
 	ManifestCorrupt bool
+	Skipped         []string // what a copy to Drive leaves out: links, unreadable entries, names that Drive doesn't take
 }
 
 func shouldIgnoreSandboxPath(rel string) bool {

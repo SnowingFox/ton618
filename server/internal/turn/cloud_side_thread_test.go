@@ -52,7 +52,7 @@ func newCloudSideEnv(t *testing.T, repoURL string, runFn func(context.Context, h
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider = "e2b"
-	cfg.IdleAfter = 250 * time.Millisecond
+	cfg.IdleAfter, cfg.SaveRetryGap = 250*time.Millisecond, time.Millisecond
 	cfg.TurnLeaseTTL = 2 * time.Second
 	cfg.TurnLeaseHeartbeat = 60 * time.Millisecond
 	svc := sandbox.New(sandbox.Options{

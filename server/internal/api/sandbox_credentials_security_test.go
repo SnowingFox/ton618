@@ -94,6 +94,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	if err := svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
+	svc.SetWorkSaver(provenSaver{}) // Kill ends a used sandbox at once only when its work is saved
 	f.srv.SetCloud(svc)
 
 	// Projects: GitHub primary, unrelated GitHub repo, folder-only (no repo), and GitLab repo.

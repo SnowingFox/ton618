@@ -30,6 +30,13 @@ func (failingSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox
 	return sandbox.SavedWork{}, errors.New("no network")
 }
 
+// provenSaver saves everything, with a proof.
+type provenSaver struct{}
+
+func (provenSaver) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SavedWork, error) {
+	return sandbox.SavedWork{Branch: "ton/x", Commit: "0123456789abcdef", Complete: true}, nil
+}
+
 func newKeptWork(t *testing.T) *keptWork {
 	t.Helper()
 	f := newSharingFixture(t)

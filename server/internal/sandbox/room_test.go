@@ -209,3 +209,37 @@ func TestLeftoverOfAConnectionTestEnds(t *testing.T) {
 	}
 	t.Cleanup(func() { e.sql(`DELETE FROM cloud_sandboxes WHERE id = $1`, rows[0].ID) })
 }
+
+// A create fails, but the service made the sandbox first and keeps it paused with our metadata (TH-2662). Its row gets
+// the disk back, so that it counts and is listed, and nothing deletes it.
+func TestLeftoverOfAFailedCreateIsListed(t *testing.T) {
+	ctx := context.Background()
+	for name, cause := range map[string]*sandbox.ProviderError{
+		"a clear refusal":   {Op: "create", Status: 503, Kind: sandbox.ErrNoRoom, Message: "off"},
+		"nobody can tell":   {Op: "create", Status: 500, Kind: sandbox.ErrRetryable, Message: "docker failed"},
+		"an unknown answer": {Op: "create", Status: 422, Message: "?"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *sandbox.Config) { longLived(c); c.CircuitAfter = 100 }, "a") // the sweep waits while a service counts as down
+			views, _ := e.svc.ServiceViews(ctx)
+			d := e.drivers[views[0].ID]
+			d.FailNext("create", cause, cause, cause)
+			if _, err := e.ensure(); err == nil {
+				t.Fatal("setup: the create worked")
+			}
+			rows, _, err := e.store.ListCloudSandboxes(ctx, db.CloudSandboxFilter{ServiceID: views[0].ID, Limit: 10})
+			if err != nil || len(rows) == 0 {
+				t.Fatalf("setup: %d rows, %v", len(rows), err)
+			}
+			id := rows[0].ID
+			d.Inject("left", map[string]string{"ton618.scope": e.svc.Scope(), "ton618.sandbox": id, "ton618.kind": "thread", "ton618.workspace": e.ws, "ton618.thread": e.thread.ID})
+			d.Expire("left")
+			e.sql("UPDATE cloud_sandboxes SET requested_at = requested_at - interval '1 day', updated_at = updated_at - interval '1 day' WHERE id = $1", id)
+			passes(e.svc, 4)
+			got := e.get(id)
+			if d.State("left") != sandbox.ProviderPaused || got.ProviderRef != "left" || got.State != protocol.CloudSandboxPaused || !got.Spare {
+				t.Errorf("provider %q, row %s %q spare=%v permit=%q", d.State("left"), got.State, got.ProviderRef, got.Spare, got.EndPermit)
+			}
+		})
+	}
+}

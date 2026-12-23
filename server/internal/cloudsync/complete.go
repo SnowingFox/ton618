@@ -23,7 +23,10 @@ func (p BranchPush) Complete(ctx context.Context, root string) (left []string, d
 		return nil, "", err
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if lines[0] != "complete" || len(lines) != 3 {
+	switch {
+	case lines[0] == "" || lines[0] == "complete" && len(lines) != 3: // no answer is no proof
+		return nil, "", errors.New("the check gave no full answer")
+	case lines[0] != "complete":
 		return nil, lines[0], nil
 	}
 	changed, err := decodeNames(lines[1])

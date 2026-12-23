@@ -58,7 +58,7 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		complete := false
 		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
 			left, doubt, perr := pushProof(ctx, cl.exec, cwd, thread, branch, def)
-			complete = perr == nil && doubt == "" && len(left) == 0
+			complete = perr == nil && doubt == "" && len(left) == 0 && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
 		}
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
@@ -107,8 +107,14 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	}
 	// Always flush /workspace/.drive -> Captain Drive first so artifacts survive reclaim even
 	// when the sandbox uses local folder sync, has no git repo, or sits on the default branch (TON-222).
-	c.saveCloudDriveBeforeKill(ctx, tgt, thread)
+	// What it didn't copy counts like any other work that is only here (TON-362).
+	copied := c.saveCloudDriveBeforeKill(ctx, tgt, thread)
+	return copied.also(w.saveCheckout(ctx, st, thread, tgt))
+}
 
+// saveCheckout is SaveWork for everything but the files for Drive.
+func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, thread protocol.Thread, tgt target.ExecutionTarget) (sandbox.SavedWork, error) {
+	c := w.c
 	cwd := strings.TrimSpace(sandbox.CheckoutHint(ctx))
 	if cwd == "" {
 		cwd = strings.TrimSpace(thread.WorktreePath)
@@ -124,9 +130,11 @@ func (w cloudWorkSaver) SaveWork(ctx context.Context, st *sandbox.Started, threa
 	branch := strings.TrimSpace(thread.Branch)
 	def := "main"
 	if thread.ProjectID != "" {
-		if p, err := c.store.GetProject(ctx, thread.ProjectID); err == nil && strings.TrimSpace(p.DefaultBranch) != "" {
-			def = strings.TrimSpace(p.DefaultBranch)
+		p, err := c.store.GetProject(ctx, thread.ProjectID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) { // a guess could push to the default branch
+			return sandbox.SavedWork{Branch: branch}, fmt.Errorf("can't look up the project's default branch: %w", err)
 		}
+		def = firstNonEmptyStr(p.DefaultBranch, def)
 	}
 	if branch == "" || branch == def {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrProtectedBranch
