@@ -141,6 +141,17 @@ describe("snapshot cache", () => {
     assert.equal((await cache.get("s", "t1"))?.latestSeq, 2);
   });
 
+  it("a snapshot is still written when the stored one can't be read for the comparison (TON-365)", async () => {
+    const backend = createMemorySnapshotBackend();
+    let failing = false;
+    const cache = createSnapshotCache({ ...backend, read: (key) => (failing ? Promise.reject(new Error("read aborted")) : backend.read(key)) });
+    await cache.put("s", "t1", detail("t1", 10), 1);
+    failing = true;
+    await cache.put("s", "t1", detail("t1", 20), 2);
+    failing = false;
+    assert.equal((await cache.get("s", "t1"))?.latestSeq, 2);
+  });
+
   it("a corrupt payload reads as a miss and is removed", async () => {
     const backend = createMemorySnapshotBackend();
     const cache = createSnapshotCache(backend);

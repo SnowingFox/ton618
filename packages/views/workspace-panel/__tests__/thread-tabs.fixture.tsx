@@ -24,6 +24,8 @@ const platform = {
 
 declare global {
   interface Window {
+    /** Set by a test that sends workspace events itself. */
+    liveWorkspace?: boolean;
     tabs: {
       event: (threadId: string, event: StreamEvent) => void;
       /** A `thread.updated` from the workspace socket, as the list receives it. */
@@ -47,7 +49,7 @@ window.tabs = {
 };
 
 createRoot(document.getElementById("root")!).render(
-  <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+  <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={Boolean(window.liveWorkspace)}>
     <BrowserRouter>
       <WebNavigationProvider>
         <div className="flex h-dvh flex-col">

@@ -115,7 +115,8 @@ export function createSnapshotCache(
           return;
         }
         const at = now();
-        const stored = await backend.read(key);
+        // A copy that can't be read counts as changed: it is written again.
+        const stored = await backend.read(key).catch(() => null);
         if (stored && stored.meta.latestSeq === latestSeq && stored.payload === payload) {
           // Opening a thread again saves it again. Only its place among the recent ones is new (TON-365).
           await backend.touch({ ...stored.meta, usedAt: at });
