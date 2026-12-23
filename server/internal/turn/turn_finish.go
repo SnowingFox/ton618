@@ -118,6 +118,7 @@ func (c *Coordinator) finishTurn(
 				}
 				turnReq = retryReq
 				outcome, waitErr = retryActive.Wait()
+				m.normalizer.WaitStored()
 				if outcome == nil {
 					outcome = &harness.TurnOutcome{}
 					if waitErr != nil {

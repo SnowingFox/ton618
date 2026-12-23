@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"reflect"
 	"sync"
 	"time"
 
@@ -12,8 +11,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// maxHeldBytes is how much of one turn waits in memory while the database is away. After that the agent waits:
-// its output is not read any further, so nothing is lost.
+// maxHeldBytes is how much of one turn waits in memory while the database is away, and at most one event more.
+// After that the agent waits: its output is not read any further, so nothing is lost.
 var maxHeldBytes = 4 << 20
 
 // heldGap is the longest time between two tries to store what waits.
@@ -107,45 +106,29 @@ func (n *Normalizer) WaitStored() {
 	}
 }
 
-// timedEvents is the optional Store extension (satisfied by *db.DB) that keeps the time an event happened.
+// timedEvents is the optional Store extension (satisfied by *db.DB) that keeps the time an event happened and
+// stores an event once, however often it is tried.
 type timedEvents interface {
 	AppendEventAt(ctx context.Context, threadID, turnID, eventType string, payload any, at time.Time) (protocol.ThreadEventRecord, error)
+	AppendEventAgain(ctx context.Context, threadID, turnID, eventType string, payload any, at time.Time, afterSeq int64) (protocol.ThreadEventRecord, error)
 }
 
 // appendEvent puts an event into the log, once. Callers hold emitMu.
 func (n *Normalizer) appendEvent(ctx context.Context, e *emitted) (rec protocol.ThreadEventRecord, err error) {
-	if e.tried {
-		if rec, found, err := n.findInLog(ctx, e.ev); found || err != nil {
-			return rec, err
-		}
-	} else {
+	if !e.tried {
 		n.mu.Lock()
 		e.ev = n.blocks.AssignBlockID(e.ev)
 		n.mu.Unlock()
 	}
-	if s, ok := n.store.(timedEvents); ok {
-		rec, err = s.AppendEventAt(ctx, n.threadID, e.ev.TurnID, e.ev.Type, e.ev, e.at)
-	} else {
+	s, ok := n.store.(timedEvents)
+	switch {
+	case !ok:
 		rec, err = n.store.AppendEvent(ctx, n.threadID, e.ev.TurnID, e.ev.Type, e.ev)
+	case e.tried:
+		rec, err = s.AppendEventAgain(ctx, n.threadID, e.ev.TurnID, e.ev.Type, e.ev, e.at, max(n.lastSeq, n.held.startSeq))
+	default:
+		rec, err = s.AppendEventAt(ctx, n.threadID, e.ev.TurnID, e.ev.Type, e.ev, e.at)
 	}
 	e.tried = err != nil
 	return rec, err
-}
-
-// findInLog looks for an event after the last one that is known to be stored.
-func (n *Normalizer) findInLog(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, bool, error) {
-	list, err := n.store.ListEventsAfterSeq(ctx, n.threadID, max(n.lastSeq, n.held.startSeq), 500)
-	if err != nil {
-		return protocol.ThreadEventRecord{}, false, err
-	}
-	var want, got any
-	raw, _ := json.Marshal(ev)
-	_ = json.Unmarshal(raw, &want)
-	for _, rec := range list {
-		got = nil
-		if _ = json.Unmarshal(rec.Raw, &got); rec.TurnID == ev.TurnID && rec.Type == ev.Type && reflect.DeepEqual(got, want) {
-			return rec, true, nil
-		}
-	}
-	return protocol.ThreadEventRecord{}, false, nil
 }

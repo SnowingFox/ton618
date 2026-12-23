@@ -403,12 +403,9 @@ func (d *DB) InsertTurnUsage(ctx context.Context, u protocol.TurnUsage) (protoco
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	// Upsert by turn_id so mid-turn live usage updates never create duplicate rows or double-count cost.
-	var existingID string
-	var prevCost float64
-	if strings.TrimSpace(u.TurnID) != "" {
-		_ = tx.QueryRow(ctx, `
-			SELECT id, cost_usd FROM turn_usage WHERE turn_id = $1 ORDER BY created_at DESC LIMIT 1
-		`, u.TurnID).Scan(&existingID, &prevCost)
+	existingID, prevCost, err := storedTurnUsage(ctx, tx, u)
+	if err != nil {
+		return protocol.TurnUsage{}, fmt.Errorf("read turn usage: %w", err)
 	}
 
 	if existingID != "" {

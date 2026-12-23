@@ -209,6 +209,79 @@ func TestAnEventWhoseAnswerWasLostIsNotStoredTwice(t *testing.T) {
 	e.nothingMissing()
 }
 
+// cutDuringCommit cuts the way to the database while it commits what do writes into table. The commit goes
+// through only when the second try waits for it.
+func (e *awayEnv) cutDuringCommit(table string, do func()) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool := e.store.Pool()
+	drop := `DROP TRIGGER IF EXISTS test_slow_commit ON ` + table + `; DROP FUNCTION IF EXISTS test_slow_commit()`
+	e.t.Cleanup(func() { _, _ = pool.Exec(context.Background(), drop) })
+	if _, err := pool.Exec(ctx, drop+`;
+		CREATE FUNCTION test_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(809391); RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER test_slow_commit AFTER INSERT ON `+table+` DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION test_slow_commit()`); err != nil {
+		e.t.Fatal(err)
+	}
+	gate, err := pool.Begin(ctx)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = gate.Rollback(context.Background()) }()
+	if _, err := gate.Exec(ctx, `SELECT pg_advisory_xact_lock(809391)`); err != nil {
+		e.t.Fatal(err)
+	}
+	waitsFor := func(what, where string) {
+		e.t.Helper()
+		for waits := false; !waits; time.Sleep(10 * time.Millisecond) {
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE a.datname = current_database() AND NOT l.granted AND `+where+`)`).Scan(&waits); err != nil {
+				e.t.Fatalf("%s does not wait: %v", what, err)
+			}
+		}
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); do() }()
+	waitsFor("the first try's commit", `l.locktype = 'advisory' AND l.objid = 809391`)
+	e.way.Cut()
+	<-done
+	// The driver asks the database to cancel what a broken connection was doing. With that the first try would be
+	// undone, so its request has to find the way still cut.
+	time.Sleep(500 * time.Millisecond)
+	e.way.Back()
+	waitsFor("the second try", `l.locktype IN ('transactionid', 'tuple')`)
+	if err := gate.Rollback(ctx); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// The second try can't see an event that is still being committed: it has to wait for that commit.
+func TestAnEventThatIsStillBeingCommittedIsNotStoredTwice(t *testing.T) {
+	e := newAwayEnv(t)
+	e.cutDuringCommit("thread_events", func() { e.say(1) })
+	e.finish <- struct{}{}
+	e.waitEnded()
+	e.nothingMissing()
+}
+
+// The same for what a turn has cost.
+func TestACostThatIsStillBeingCommittedIsNotCountedTwice(t *testing.T) {
+	e := newAwayEnv(t)
+	e.cutDuringCommit("turn_usage", func() {
+		e.agent.OnEvent(protocol.StreamEvent{Type: "turn_usage", Usage: &protocol.TurnUsage{InputTokens: 10, OutputTokens: 5, CostUSD: 2}})
+	})
+	e.finish <- struct{}{}
+	e.waitEnded()
+	var rows int
+	var total float64
+	if err := e.store.Pool().QueryRow(context.Background(), `
+		SELECT (SELECT COUNT(*) FROM turn_usage WHERE turn_id = $1), total_cost_usd FROM threads WHERE id = $2`, e.turn.ID, e.th.ID).Scan(&rows, &total); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || total != 2 {
+		t.Errorf("%d rows and a cost of %v, want 1 and 2", rows, total)
+	}
+}
+
 // A question asked meanwhile is there, and the thread waits for its answer, once the database is back.
 func TestAQuestionAskedWhileTheDatabaseIsAwayIsAsked(t *testing.T) {
 	e := newAwayEnv(t)
@@ -233,8 +306,15 @@ func TestAQuestionAskedWhileTheDatabaseIsAwayIsAsked(t *testing.T) {
 			t.Fatalf("the thread is %s", status())
 		}
 	}
-	if err := e.c.AnswerQuestion(ctx, e.th.ID, "q1", protocol.QuestionAnswers{"a": []string{"this"}}, false); err != nil {
-		t.Fatal(err)
+	// The thread says that it waits a moment before the server takes an answer.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		err := e.c.AnswerQuestion(ctx, e.th.ID, "q1", protocol.QuestionAnswers{"a": []string{"this"}}, false)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
 	}
 	if !<-answered {
 		t.Error("the agent did not get the answer")

@@ -60,7 +60,12 @@ func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.C
 	}
 }
 
+var errEventsWait = errors.New("events of the turn wait for the database")
+
 func (c *Coordinator) storeTurnEnd(ctx context.Context, e *turnEnd) (update *db.CrewUpdate, err error) {
+	if !e.events.storeHeld(ctx) {
+		return nil, errEventsWait // the next turn starts after the end is stored, so what belongs before it comes first
+	}
 	if e.tell != "" {
 		if update, err = c.storeCrewUpdate(ctx, *e); err != nil {
 			return nil, err
@@ -104,9 +109,6 @@ func (c *Coordinator) retryTurnEnds(ctx context.Context) {
 	c.retryEndsMu.Lock()
 	defer c.retryEndsMu.Unlock()
 	for _, e := range c.unwrittenEnds() {
-		if !e.events.storeHeld(ctx) {
-			continue // the next turn starts after the end is stored, so what belongs before it comes first
-		}
 		update, err := c.storeTurnEnd(ctx, &e)
 		c.mu.Lock()
 		if c.unwritten[e.turnID] = e; err == nil {
