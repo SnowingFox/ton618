@@ -5,17 +5,20 @@ import { isRouteError, routeErrorCopy, RouteErrorNotice } from "./route-error-no
 import { isLlmGatewayError } from "./llm-error-notice";
 
 describe("routeErrorCopy", () => {
-  test("a cloud subscription refusal offers a device or another route, not a new login", () => {
-    const code = "cloud_subscription";
-    const copy = routeErrorCopy(code, "Subscription sign-ins don't run in cloud sandboxes yet");
-    expect(copy?.body).toContain("Run on a device");
-    expect(copy?.body).toContain("Magpie or API key");
-    expect(copy?.action).toEqual({ label: "Pick a model", pickModel: true });
-    expect(isLlmGatewayError(code, copy?.body)).toBe(false);
-    const html = renderToStaticMarkup(React.createElement(RouteErrorNotice, { code }));
-    expect(html).toContain('data-tone="calm"');
-    expect(html).toContain("Pick a model");
-    expect(html).not.toContain("/settings/models");
+  test("without a model for Cloud: the picker, an API key or a computer, not a new login", () => {
+    for (const code of ["cloud_subscription", "cloud_no_route"]) {
+      const copy = routeErrorCopy(code, "Subscription sign-ins don't run in cloud sandboxes yet");
+      expect(copy?.body.toLowerCase()).toContain("add an api key");
+      expect(copy?.body).toContain("connect a computer");
+      expect(copy?.action).toEqual({ label: "Pick a model", pickModel: true });
+      expect(isLlmGatewayError(code, copy?.body)).toBe(false);
+      const html = renderToStaticMarkup(React.createElement(RouteErrorNotice, { code }));
+      expect(html).toContain('data-tone="calm"');
+      expect(html).toContain("Pick a model");
+      expect(html).toContain('href="/settings/models"');
+      expect(html).toContain('href="/devices"');
+      expect(html).not.toContain("?connect=");
+    }
   });
 
   test("subscription not connected links straight to that provider's connect sheet", () => {

@@ -239,7 +239,7 @@ func (c *Coordinator) cloudNotReady(ctx context.Context, thread protocol.Thread)
 		return false
 	}
 	svc, _ := c.cloudService()
-	return svc == nil || !svc.Enabled()
+	return cloudOff(svc, thread.CreatedByUserID)
 }
 
 // RunQueueSweeper starts what waits in the queues of idle threads: after a hold, and what is left

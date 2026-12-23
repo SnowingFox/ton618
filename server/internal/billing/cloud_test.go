@@ -220,7 +220,7 @@ func TestUsageSummaryCloudBlock(t *testing.T) {
 		t.Fatalf("model split: %+v", s.Splits.Model)
 	}
 
-	l.SetCloudEnabled(func() bool { return true })
+	l.SetCloudEnabled(func(string) bool { return true })
 	s, err = l.UsageSummary(ctx, ws, q)
 	if err != nil {
 		t.Fatalf("UsageSummary (cloud on): %v", err)

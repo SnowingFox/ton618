@@ -228,7 +228,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	var execTarget target.ExecutionTarget
 	if isCloudTarget(tgtCfg) {
 		// Cloud (TON-203): the sandbox (and its node) is started or resumed in launchTurn.
-		if svc, _ := c.cloudService(); svc == nil || !svc.Enabled() {
+		if svc, _ := c.cloudService(); cloudOff(svc, thread.CreatedByUserID, TurnActingUser(thread, input.UserID)) {
 			return protocol.TurnRecord{}, fmt.Errorf("Cloud is not enabled on this server")
 		}
 	} else if tgtCfg.MachineID == "" {

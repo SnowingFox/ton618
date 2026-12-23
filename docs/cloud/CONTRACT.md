@@ -236,7 +236,10 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 | Env | Default |
 |---|---|
-| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `fake` (local auth mode only) |
+| `TON618_CLOUD_PROVIDER` | `e2b` when `E2B_API_KEY` is set or a service exists, else off; `agent37`; `fake` (local auth mode only) |
+| `TON618_CLOUD_ONLY_USERS` | unset = everybody. User ids separated by commas, or `*` for everybody: for all others Cloud is off, for their agents too (see "Agent37"). `agent37` needs it |
+| `TON618_CLOUD_ONLY_USERS_FILE` | unset. A file with the same list, which is read again every 5 seconds, so a change needs no restart. While it is missing, empty or can't be read, the last list stays |
+| `TON618_CLOUD_MAX_RUNNING_SERVICE` | `2`: how many sandboxes run at once on the Agent37 service, over all workspaces |
 | `TON618_CLOUD_SIZES` | JSON ladder; fallback is `large` 4 vCPU / 8 GiB / 40 GiB and `xlarge` 8 / 16 / 80 |
 | `TON618_CLOUD_DEFAULT_SIZE` | `large` |
 | `TON618_CLOUD_HOSTNAME` | `cloud` (neutral container/VM hostname sent at create via `ton618.hostname` metadata so shell prompts show `user@cloud`, never a provider name) |
@@ -260,8 +263,28 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 
 | Env | Default | Meaning |
 |---|---|---|
+| `TON618_CLOUD_AGENT_DIR` | `TON618_DOWNLOADS_DIR/daemon` | A folder with the linux agent for sandboxes only: `ton618-daemon-linux-amd64`, `ton618-daemon-checksums.txt`, `ton618-daemon-version.txt`. People's computers are never offered it: `/api/daemon/release` doesn't look there |
 | `TON618_CLOUD_AGENT_URL` | this server's `/api/cloud/agent/ton618-daemon?arch={arch}` | Where a sandbox downloads the agent when the server can't upload its own build (`TON618_DOWNLOADS_DIR/daemon`) and the template has none |
 | `TON618_CLOUD_SERVER_URL` | `TON618_PUBLIC_URL` | The base URL everything inside a sandbox uses to reach the server: the agent's `/ws/nodes` dial (`ws`/`wss` to match the scheme), the turn's `TON618_API_URL` (the `ton` CLI), the model gateway and the agent download. Set it when sandboxes reach the server another way than browsers do (for example a relay on the sandbox network). `http://` is accepted, but node and turn tokens travel over that hop, so use plain http only on a private bridge between the sandbox network and the server. Without it (and without a public URL) Cloud reports "Public URL not set". |
+
+### Agent37
+
+[Agent37](https://www.agent37.com/docs/agents-api/) has an API of its own (`providers/agent37`). One service comes from the environment, named `default`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TON618_CLOUD_PROVIDER` | | `agent37` |
+| `TON618_AGENT37_API_KEY` | none (required) | It stays in the environment: not in the database, an error, a log line or a sandbox |
+| `TON618_AGENT37_TEMPLATE` | `agent37-base` | Any template with bash, git, curl, Node.js and a user with id 1000 |
+| `TON618_AGENT37_API_URL`, `TON618_AGENT37_EXEC_URL` | Agent37's | For a stand-in in tests |
+
+- **Who.** It spends a prepaid balance, so without `TON618_CLOUD_ONLY_USERS` Cloud stays off. The list is checked in the sandbox service for every start, wake and snapshot build, for the thread's creator and for the person whose turn it is. Routes, events and the usage page show everybody else what they show when Cloud is off. What the server does by itself goes on: saving, pausing and ending sandboxes that are there.
+- **Sizes.** Without `TON618_CLOUD_SIZES`: `small`, 2 vCPU / 4 GB / 8 GB disk. It has 2/4 (up to 12 GB disk), 4/8 (20), 4/16 (40) and 4/32 (80). Any other size turns Cloud off, with a line in the log.
+- **Pause.** ton618 pauses after `TON618_CLOUD_IDLE_AFTER`, with memory. Agent37's own timer sees only what comes in, so it would stop a running turn: it is set to an hour, a held sandbox gets a sign of life every 10 minutes, and it acts only while this server is away. A paused sandbox is woken only by ton618.
+- **End.** Only `Kill` with a permit deletes. No timer is set. "Gone" needs a clear `not_found` that the list confirms. When the balance is below zero, Agent37 puts everything to sleep and deletes it 30 days later; the sandbox shows that date. It keeps a copy of a deleted sandbox for 7 days.
+- **Money.** Agent37 gives every sandbox a token that spends the balance on models and search. Create replaces it, and the sandbox's budget is 0.
+- **Not there yet:** terminal, desktop, port previews, snapshots, metrics and logs. Opening a thread starts nothing; a message does.
+- Real run, about 20 seconds and less than a cent: `TON618_AGENT37_LIVE=1 go test ./internal/sandbox/providers/agent37/ -run Live -v -count=1`.
 
 ## Network: what a sandbox must reach
 

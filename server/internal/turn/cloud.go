@@ -104,6 +104,24 @@ func (c *Coordinator) cloudService() (*sandbox.Service, CloudRepoInfoFunc) {
 	return c.cloud, c.cloudRepoInfo
 }
 
+// cloudOff reports whether Cloud is off here, or for one of these people. "" is a thread or turn from before people were
+// recorded; the other one decides then.
+func cloudOff(svc *sandbox.Service, people ...string) bool {
+	if svc == nil || !svc.Enabled() {
+		return true
+	}
+	known := false
+	for _, id := range people {
+		if id = strings.TrimSpace(id); id == "" {
+			continue
+		}
+		if known = true; !svc.Allows(id) {
+			return true
+		}
+	}
+	return !known && !svc.Allows("")
+}
+
 // isCloudTarget reports whether a target is the workspace cloud target.
 func isCloudTarget(t protocol.ExecutionTarget) bool { return t.Kind == protocol.TargetKindCloud }
 
@@ -211,7 +229,7 @@ func cloudGateMessage(err error) string {
 // (failLaunch) and returns ok=false.
 func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner protocol.Thread, isSide bool, tgtCfg protocol.ExecutionTarget, res *turnResources) (*cloudLaunch, bool) {
 	svc, repoInfoFn := c.cloudService()
-	if svc == nil || !svc.Enabled() {
+	if cloudOff(svc, owner.CreatedByUserID, TurnActingUser(thread, l.input.UserID)) {
 		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New("Cloud is not enabled on this server"))
 		return nil, false
 	}

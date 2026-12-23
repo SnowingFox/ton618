@@ -207,7 +207,7 @@ func (l *Ledger) UsageSummary(ctx context.Context, workspaceID string, q Summary
 	credits = append(credits, cloudCredits...)
 	in.Turns, in.Credits = turns, credits
 	in.Account, in.Plan, in.Now = acct, plan, now
-	if l.cloud.on() {
+	if l.cloud.on(q.ViewerUserID) {
 		rows, err := l.store.CloudUsageRows(ctx, workspaceID, in.From, in.To)
 		if err != nil {
 			return UsageSummary{}, err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -430,4 +431,18 @@ func (s *Service) SetWorkspaceDefaultSize(ctx context.Context, workspaceID, size
 		}
 	}
 	return s.db.SetWorkspaceCloudDefaultSize(ctx, workspaceID, size)
+}
+
+// CanOpen reports whether a wake that is no message has a purpose. On Agent37, where every start costs from a prepaid
+// balance, it has one only when there is a shell or a desktop to open.
+func (s *Service) CanOpen() bool {
+	return s.cfg.Provider != string(ProviderAgent37) || slices.ContainsFunc(s.entries(), func(e *svcEntry) bool {
+		return e != nil && e.row.Enabled && e.driver != nil && (e.driver.Capabilities().PTY || e.driver.Capabilities().Desktop)
+	})
+}
+
+// CanPorts reports whether the service can show what listens on a port of a sandbox.
+func (s *Service) CanPorts(serviceID string) bool {
+	e := s.entry(serviceID)
+	return e != nil && e.driver != nil && e.driver.Capabilities().Ports
 }

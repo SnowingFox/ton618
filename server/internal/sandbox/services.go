@@ -52,6 +52,8 @@ func ProviderLabel(p string) string {
 		return "E2B"
 	case ProviderFake:
 		return "Local test sandbox"
+	case ProviderAgent37:
+		return "Agent37"
 	}
 	if p == "" {
 		return ""
@@ -124,6 +126,11 @@ func (s *Service) seedEnvService(ctx context.Context) error {
 		cfg, _ := json.Marshal(map[string]any{})
 		_, err := s.db.UpsertCloudService(ctx, db.CloudServiceRow{ID: "svc_env_fake", Name: "local", Provider: string(ProviderFake),
 			Enabled: true, Priority: -1, Source: "env", Config: cfg}, false)
+		return err
+	case s.cfg.Provider == string(ProviderAgent37):
+		// No key: it stays in the environment, and without it the service is off.
+		_, err := s.db.UpsertCloudService(ctx, db.CloudServiceRow{ID: EnvAgent37ServiceID, Name: "default", Provider: string(ProviderAgent37),
+			Enabled: true, Priority: -1, MaxRunning: s.cfg.MaxRunningService, Source: "env"}, false)
 		return err
 	case s.cfg.EnvE2B.APIKey != "":
 		cfg, _ := json.Marshal(protocol.CloudServiceE2BConfig{APIURL: s.cfg.EnvE2B.APIURL, SandboxURL: s.cfg.EnvE2B.SandboxURL,

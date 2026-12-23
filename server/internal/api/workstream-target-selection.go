@@ -87,7 +87,7 @@ func (s *Server) workstreamTargetFor(
 				writeError(w, http.StatusNotFound, "not_found", "target not found")
 				return "", "", false
 			}
-			if !s.cloudEnabled() {
+			if !s.cloudOn(ctx) {
 				writeError(w, http.StatusConflict, protocol.CloudErrUnavailable, workstreamCloudUnavailableMessage)
 				return "", "", false
 			}
