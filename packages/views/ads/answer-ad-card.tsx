@@ -8,7 +8,7 @@ import { DOCS_URL } from "../shell/sidebar-account-menu";
 export const AD_PRIVACY_PATH = "/privacy#ads";
 
 interface AdRowProps {
-  label: "Sponsored" | "Sample ad";
+  label: "Ad" | "Sample ad";
   brand: string;
   mark?: React.ReactNode;
   title: string;
@@ -24,30 +24,30 @@ function AdRow({ label, brand, mark, title, text, cta, href, rel }: AdRowProps):
     <aside
       aria-label={label}
       data-slot="answer-ad"
-      className="glass-rise-in mb-3 flex items-center gap-4 rounded-[var(--radius-card)] bg-section px-3.5 py-2.5"
+      className="glass-rise-in flex flex-col gap-1 rounded-[var(--radius-card)] bg-section px-3 py-2 sm:px-3.5 sm:py-2.5"
     >
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-x-1.5 text-caption text-muted-foreground-1">
-          {mark}
-          <span>{brand}</span>
-          <span className="text-micro">{label}</span>
-          <a
-            href={AD_PRIVACY_PATH}
-            target="_blank"
-            rel="noopener"
-            className="text-micro underline-offset-2 hover:text-foreground hover:underline"
-          >
-            Why this ad?
-          </a>
-        </div>
-        <div className="flex flex-col gap-0.5 break-words">
-          {title && <p className="text-label font-medium text-foreground">{title}</p>}
-          <p className="text-caption text-muted-foreground-1">{text}</p>
-        </div>
+      <div className="flex items-center gap-1.5 text-caption text-muted-foreground-1">
+        <span className="shrink-0 font-medium text-foreground">{label}</span>
+        {mark}
+        <span className="truncate">{brand}</span>
+        <a
+          href={AD_PRIVACY_PATH}
+          target="_blank"
+          rel="noopener"
+          className="shrink-0 text-micro underline-offset-2 hover:text-foreground hover:underline"
+        >
+          Why this ad?
+        </a>
       </div>
-      <a href={href} target="_blank" rel={rel} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-[45%]")}>
-        <span className="truncate">{cta}</span>
-      </a>
+      <div className="flex items-center gap-2 sm:gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+          {title && <p className="line-clamp-2 text-label font-medium text-foreground">{title}</p>}
+          <p className="line-clamp-3 text-caption text-muted-foreground-1">{text}</p>
+        </div>
+        <a href={href} target="_blank" rel={rel} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "max-w-[45%]")}>
+          <span className="truncate">{cta}</span>
+        </a>
+      </div>
     </aside>
   );
 }
@@ -59,7 +59,7 @@ export function AnswerAdCard({ ad }: { ad: AnswerAd }): React.JSX.Element {
   useWhenSeen(row, () => ad.view && reportSeen(ad.view));
   return (
     <div ref={row}>
-      <AdRow label="Sponsored" brand={ad.brand} title={ad.title} text={ad.text} cta={ad.cta} href={ad.href} rel="noopener noreferrer nofollow sponsored" />
+      <AdRow label="Ad" brand={`Sponsored by ${ad.brand}`} title={ad.title} text={ad.text} cta={ad.cta} href={ad.href} rel="noopener noreferrer nofollow sponsored" />
     </div>
   );
 }

@@ -66,7 +66,7 @@ function dock(patch: Partial<ThreadBottomDockProps> = {}): React.JSX.Element {
       onOpenIntegrationNotice={noop} captainRequests={[]} requestsOpen={false} onOpenCaptainRequests={noop} onCloseCaptainRequests={noop} onOpenIssue={noop} trays={trays}
       onPlanApproved={noop} jumpVisible={false} jumpLeaving={false} onJumpToLatest={noop} chatRoom={null}
       queuedMessages={undefined} steerQueue={[]} onEditQueued={noop} onSendNowQueued={noop} onRemoveQueued={noop}
-      composerPlaceholder="Reply to Atlas" harness="claude-code" onHarnessChange={noop} modelKey="claude-opus-5-6"
+      answerAd={null} composerPlaceholder="Reply to Atlas" harness="claude-code" onHarnessChange={noop} modelKey="claude-opus-5-6"
       routeId="default" onSelectModel={noop} effort="high" onEffortChange={noop} fastMode={false} onFastModeChange={noop}
       planMode={false} onPlanModeChange={noop} permissionMode="bypassPermissions" onPermissionModeChange={noop}
       attachments={[]} onAddAttachment={noop} onRemoveAttachment={noop} onSubmit={noop} onSteer={noop} onSide={noop}
@@ -91,6 +91,26 @@ function render(element: React.ReactNode): string {
     </MemoryRouter>,
   );
 }
+
+describe("Answer ads above the composer", () => {
+  const thread = { ...captain, id: "private", isCaptain: false };
+  const ordinary = { thread, threadId: thread.id, isBot: false };
+  const ad = { brand: "Brand", title: "Title", text: "Text", cta: "Go", href: "https://example.test/", view: "token" };
+
+  for (const [label, answerAd] of [["Sample ad", "sample"], ["Ad", ad]] as const) {
+    test(`${label} sits directly above the composer, with spacing supplied by the dock`, () => {
+      const html = render(dock({ ...ordinary, answerAd, isPhone: answerAd === "sample" }));
+      expect(html.match(/data-slot="answer-ad"/g)).toHaveLength(1);
+      expect(html).toContain(`aria-label="${label}"`);
+      expect(html).not.toMatch(/data-slot="answer-ad"[^>]*\bmb-3\b/);
+      expect(html).toMatch(/<\/aside>(?:<\/div>)?<div data-slot="composer-card"/);
+    });
+  }
+
+  test("no ad leaves no slot", () => {
+    expect(render(dock(ordinary))).not.toContain('data-slot="answer-ad"');
+  });
+});
 
 describe("ThreadBottomDock with requests waiting on the owner (TON-387)", () => {
   const requests = captainRequests([statusOnly, asked]);

@@ -84,10 +84,7 @@ export interface TranscriptListProps {
   setupView?: SetupEnvironmentView | null;
   /** Thread for the setup line's inline fix. */
   setupThread?: Pick<Thread, "id" | "projectId" | "targetId" | "title">;
-  /**
-   * What follows the last answer while no turn runs: the sample ad, and the quiet line about an
-   * idle cloud sandbox ("Sandbox paused · resumes on next message", TON-204).
-   */
+  /** The idle Cloud sandbox line below the last answer while no turn runs (TON-204). */
   afterLastTurn?: React.ReactNode;
   className?: string;
 }
