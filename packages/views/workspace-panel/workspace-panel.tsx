@@ -238,6 +238,7 @@ export function WorkspacePanel({
   const folder = useThreadFolder(thread, target, thread?.worktreePath || thread?.cwd, mounted);
   const filesFolder = withStoredFolder(folder, filesCwd ?? cwd ?? (thread?.worktreePath || thread?.cwd));
   const gitQuery = useTargetGit(thread?.targetId, folder.cwd, {
+    threadId,
     enabled: mounted && Boolean(thread?.targetId && folder.cwd),
   });
   const changedCount = gitQuery.data?.files.length ?? 0;
@@ -571,17 +572,16 @@ export function WorkspacePanel({
           )}
 
           {activeTab === "files" && (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-              <FilesTab
-                threadId={threadId}
-                thread={thread}
-                folder={filesFolder}
-                isBot={isBot}
-                focusedBotFilePath={panelState.focusedBotFilePath}
-                onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
-                onOpenWorkspaceFile={onOpenWorkspaceFile}
-              />
-            </div>
+            <FilesTab
+              key={threadId}
+              threadId={threadId}
+              thread={thread}
+              folder={filesFolder}
+              isBot={isBot}
+              focusedBotFilePath={panelState.focusedBotFilePath}
+              onFocusBotFile={(path) => setFocusedBotFile(threadId, path, defaults)}
+              onOpenWorkspaceFile={onOpenWorkspaceFile}
+            />
           )}
 
           {activeTab === "setup" && isBot && (

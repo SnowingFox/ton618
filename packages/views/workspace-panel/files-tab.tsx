@@ -1,7 +1,10 @@
 import * as React from "react";
 import {
   ArrowLeft,
-  ArrowUpRight,
+  BookOpen,
+  FolderGit2,
+  HardDrive,
+  ListFilter,
   Check,
   Copy,
   RefreshCw,
@@ -11,18 +14,19 @@ import {
   X,
 } from "lucide-react";
 import {
-  hasNoFolder,
+  useDriveEntries,
   useBotFile,
   useBotFiles,
   usePlatform,
   useSaveBotFile,
-  useTargetFile,
-  type BotFileEntry,
+  useThreadAccess,
+  type TargetFileEntry,
   type Thread,
   type ThreadFolder,
 } from "@ton618/core";
 import {
   Pressable, Button,
+  Input,
   Markdown,
   Skeleton,
   Textarea,
@@ -31,7 +35,11 @@ import {
   sanitizeSvg,
   toast,
 } from "@ton618/ui";
-import { WorkspaceTreeList, fileIconForName } from "../thread/file-workspace";
+import { CaptainDriveTab } from "../drive";
+import { driveCaptainId } from "../thread/thread-images";
+import { FileViewerColumn } from "../thread/workspace-file-viewer";
+import { NoFolderState, WorkspaceFilesStateView, useWorkspaceFilesState } from "../thread/workspace-files-availability";
+import { ContextFileTree } from "./context-file-tree";
 
 export interface FilesTabProps {
   threadId: string;
@@ -44,8 +52,6 @@ export interface FilesTabProps {
   onOpenWorkspaceFile?: (path: string) => void;
   className?: string;
 }
-
-type BotFilesSectionKey = "rules" | "notes_memory" | "reports_renders";
 
 function formatBytes(bytes: number | undefined): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -61,30 +67,6 @@ function fileExtension(path: string): string {
   const idx = lower.lastIndexOf(".");
   return idx === -1 ? "" : lower.slice(idx + 1);
 }
-
-function classifyBotFile(file: BotFileEntry): BotFilesSectionKey {
-  if (
-    file.path === "SOUL.md" ||
-    file.path === "CREW.md" ||
-    file.category === "rule"
-  ) {
-    return "rules";
-  }
-  if (
-    file.path === "NOTES.md" ||
-    file.path === "MEMORY.md" ||
-    file.path.startsWith("memory/") ||
-    file.category === "note" ||
-    file.category === "memory"
-  ) {
-    return "notes_memory";
-  }
-  return "reports_renders";
-}
-
-/* -------------------------------------------------------------------------- */
-/* Bot Home File Viewer & Editor                                              */
-/* -------------------------------------------------------------------------- */
 
 function BotFileDetail({
   botId,
@@ -335,357 +317,104 @@ function BotFileDetail({
   );
 }
 
-/* -------------------------------------------------------------------------- */
-/* Bot Home Files List                                                        */
-/* -------------------------------------------------------------------------- */
+const LIST_LIMIT = 2000;
 
-const BOT_FILE_SECTIONS: ReadonlyArray<{
-  key: BotFilesSectionKey;
-  label: string;
-}> = [
-  { key: "rules", label: "Rules" },
-  { key: "notes_memory", label: "Notes & Memory" },
-  { key: "reports_renders", label: "Reports & Renders" },
-];
-
-function BotHomeFilesList({
-  botId,
-  onSelectFile,
-}: {
-  botId: string;
-  onSelectFile: (path: string) => void;
-}): React.JSX.Element {
-  const filesQuery = useBotFiles(botId);
-  const [filter, setFilter] = React.useState("");
-
-  const grouped = React.useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const map: Record<BotFilesSectionKey, BotFileEntry[]> = {
-      rules: [],
-      notes_memory: [],
-      reports_renders: [],
-    };
-    for (const file of filesQuery.data?.files ?? []) {
-      if (
-        q &&
-        !file.path.toLowerCase().includes(q) &&
-        !file.name.toLowerCase().includes(q)
-      ) {
-        continue;
-      }
-      map[classifyBotFile(file)].push(file);
-    }
-    return map;
-  }, [filesQuery.data?.files, filter]);
-
-  if (filesQuery.isLoading) {
-    return (
-      <div className="flex flex-col gap-2" aria-hidden="true">
-        {Array.from({ length: 5 }, (_, i) => (
-          <Skeleton key={i} className="h-9 w-full rounded-md" />
-        ))}
-      </div>
-    );
-  }
-
-  if (filesQuery.error && !filesQuery.data) {
-    return (
-      <div className="flex flex-col gap-2 rounded-lg border-[0.5px] border-dashed border-border-2 p-3">
-        <p className="text-micro text-muted-foreground-2">
-          {filesQuery.error.message || "Couldn't list bot files."}
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="xs"
-          className="self-start"
-          onClick={() => void filesQuery.refetch()}
-        >
-          <RotateCw className="size-3" />
-          Retry
-        </Button>
-      </div>
-    );
-  }
-
-  const totalCount =
-    grouped.rules.length +
-    grouped.notes_memory.length +
-    grouped.reports_renders.length;
-
-  return (
-    <div className="flex flex-col gap-2.5">
-      <div className="flex items-center gap-1.5">
-        <div className="relative flex min-w-0 flex-1 items-center">
-          <Search className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground-3" />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter bot files…"
-            aria-label="Filter bot files"
-            className="h-7 w-full rounded-md border-[0.5px] border-border-1 bg-card/60 pr-6 pl-7 text-caption text-foreground outline-none placeholder:text-muted-foreground-3"
-          />
-          {filter && (
-            <Pressable
-              type="button"
-              aria-label="Clear filter"
-              onClick={() => setFilter("")}
-              className="absolute right-1.5 inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-3 hover:text-foreground"
-            >
-              <X className="size-3" />
-            </Pressable>
-          )}
-        </div>
-        <Pressable
-          type="button"
-          aria-label="Refresh files"
-          onClick={() => void filesQuery.refetch()}
-          className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border-[0.5px] border-border-1 bg-card/60 text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground"
-        >
-          <RefreshCw className="size-3.5" />
-        </Pressable>
-      </div>
-
-      {totalCount === 0 ? (
-        <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
-          {filter.trim() ? "No matching bot files." : "No files in bot home yet."}
-        </div>
-      ) : (
-        BOT_FILE_SECTIONS.map((sec) => {
-          const items = grouped[sec.key];
-          if (items.length === 0) return null;
-          return (
-            <section key={sec.key} className="flex flex-col gap-1">
-              <div className="flex items-center gap-1.5 px-1 text-micro font-medium text-muted-foreground-2">
-                <span>{sec.label}</span>
-                <span className="text-muted-foreground-3 tabular-nums">
-                  {items.length}
-                </span>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                {items.map((file) => (
-                  <Pressable
-                    key={file.path}
-                    type="button"
-                    onClick={() => onSelectFile(file.path)}
-                    className="group/bf flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-secondary/75"
-                  >
-                    {fileIconForName(file.path)}
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-mono text-micro font-medium text-foreground/90 group-hover/bf:text-foreground">
-                        {file.path}
-                      </span>
-                      {file.excerpt?.trim() && (
-                        <span className="truncate text-[11px] text-muted-foreground-3">
-                          {file.excerpt.trim().split("\n")[0]}
-                        </span>
-                      )}
-                    </span>
-                    <span className="shrink-0 text-[10.5px] text-muted-foreground-3 tabular-nums">
-                      {formatBytes(file.size)}
-                    </span>
-                  </Pressable>
-                ))}
-              </div>
-            </section>
-          );
-        })
-      )}
-
-      {filesQuery.data?.home && (
-        <span
-          title={filesQuery.data.home}
-          className="truncate px-1 font-mono text-[10px] text-muted-foreground-3"
-        >
-          {filesQuery.data.home}
-        </span>
-      )}
-    </div>
-  );
+function LoadError({ retry }: { retry: () => void }) {
+  return <div className="flex items-center gap-2 py-1 pl-10 text-caption text-muted-foreground-2">
+    Couldn't load files <Button size="xs" variant="ghost" onClick={retry}>Retry</Button>
+  </div>;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Project / Workspace Target Files List + Quick Preview                      */
-/* -------------------------------------------------------------------------- */
-
-function WorkspaceTargetFilesList({
-  targetId,
-  folder,
-  onOpenWorkspaceFile,
-}: {
-  targetId?: string;
-  folder: ThreadFolder;
-  onOpenWorkspaceFile?: (path: string) => void;
-}): React.JSX.Element {
-  const [previewPath, setPreviewPath] = React.useState<string | null>(null);
-  const previewQuery = useTargetFile(targetId, folder.cwd, previewPath ?? undefined, {
-    enabled: Boolean(previewPath),
-  });
-
-  if (!targetId || hasNoFolder(folder)) {
-    return (
-      <div className="px-3 py-3">
-        <div className="rounded-lg border-[0.5px] border-dashed border-border-2 px-3 py-5 text-center text-micro text-muted-foreground-2">
-          {folder.byServer ? "This project has no folder on this device yet." : "No workspace directory attached to this thread."}
-        </div>
-      </div>
-    );
-  }
-
-  if (previewPath) {
-    const file = previewQuery.data;
-    return (
-      <div className="flex flex-col gap-2 px-3 py-3">
-        <div className="flex items-center gap-1.5">
-          <Pressable
-            type="button"
-            onClick={() => setPreviewPath(null)}
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-micro font-medium text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
-          >
-            <ArrowLeft className="size-3" />
-            <span>Files</span>
-          </Pressable>
-          <span
-            title={previewPath}
-            className="min-w-0 flex-1 truncate font-mono text-micro font-medium text-foreground"
-          >
-            {previewPath}
-          </span>
-          {onOpenWorkspaceFile && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => onOpenWorkspaceFile(previewPath)}
-            >
-              <span>Open in tab</span>
-              <ArrowUpRight className="size-3" />
-            </Button>
-          )}
-        </div>
-
-        {previewQuery.isLoading ? (
-          <Skeleton className="h-[220px] w-full rounded-lg" />
-        ) : previewQuery.error || !file ? (
-          <div className="rounded-lg border-[0.5px] border-dashed border-border-2 p-3 text-micro text-muted-foreground-2">
-            {previewQuery.error?.message || "Couldn't read file."}
-          </div>
-        ) : file.binary ? (
-          <div className="rounded-lg border-[0.5px] border-border-1 bg-card/60 p-3 text-micro text-muted-foreground-2">
-            Binary file ({formatBytes(file.size)}).
-          </div>
-        ) : (
-          <pre className="max-h-[60vh] overflow-auto rounded-lg border-[0.5px] border-border-1 bg-card/65 p-3 font-mono text-[11px] leading-[16px] text-foreground/90">
-            {file.content}
-          </pre>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <WorkspaceTreeList
-        targetId={targetId}
-        folder={folder}
-        selectedPath={previewPath}
-        compact
-        onSelectFile={(path) => {
-          if (onOpenWorkspaceFile) onOpenWorkspaceFile(path);
-          else setPreviewPath(path);
-        }}
-        onDoubleClickFile={onOpenWorkspaceFile}
-      />
-    </div>
-  );
-}
-
-/* -------------------------------------------------------------------------- */
-/* Files Tab                                                                  */
-/* -------------------------------------------------------------------------- */
-
+/** Share one search field across the current repository, its captain's Drive and Captain Home. */
 export function FilesTab({
-  threadId,
-  thread,
-  folder,
-  isBot,
-  focusedBotFilePath,
-  onFocusBotFile,
-  onOpenWorkspaceFile,
-  className,
+  threadId, thread, folder, isBot, focusedBotFilePath, onFocusBotFile, onOpenWorkspaceFile, className,
 }: FilesTabProps): React.JSX.Element {
-  const [scope, setScope] = React.useState<"bot" | "project">(
-    isBot ? "bot" : "project",
-  );
-
-  // Switch automatically to Captain Home when an artifact card or external link targets a captain file.
+  const [search, setSearch] = React.useState("");
+  const [query, setQuery] = React.useState("");
+  const [changedOnly, setChangedOnly] = React.useState(false);
+  const [preview, setPreview] = React.useState<{ source: "repo" | "drive"; owner: string; path: string } | null>(null);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const { canEdit } = useThreadAccess(thread);
+  const captainId = driveCaptainId(thread) ?? (isBot ? threadId : undefined);
+  const targetId = thread?.targetId;
+  const botPath = isBot && focusedBotFilePath;
+  const goBack = () => setPreview(null);
   React.useEffect(() => {
-    if (isBot && focusedBotFilePath) {
-      setScope("bot");
-    }
-  }, [isBot, focusedBotFilePath]);
+    const timer = window.setTimeout(() => setQuery(search.trim()), 140);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  React.useEffect(() => { if (botPath) setPreview(null); }, [botPath]);
 
-  const showingProjectTree = !(isBot && scope === "bot");
-
+  const repo = useWorkspaceFilesState(targetId, folder, { limit: LIST_LIMIT, staleTime: 30_000, query: query || undefined });
+  const drive = useDriveEntries(captainId, { recursive: true, limit: LIST_LIMIT, q: query || undefined }, { retry: false });
+  const home = useBotFiles(isBot ? threadId : undefined);
+  const status = React.useMemo(() => new Map((repo.gitQuery.data?.files ?? []).map((f) => [f.path, f.status])), [repo.gitQuery.data]);
+  const files = React.useMemo(() => {
+    const list = repo.filesQuery.data ?? [];
+    return changedOnly ? list.filter((file) => status.has(file.path)) : list;
+  }, [repo.filesQuery.data, status, changedOnly]);
+  const driveFiles = React.useMemo<TargetFileEntry[]>(() => (drive.data?.entries ?? [])
+    .map(({ path, name, kind }) => ({ path, name, isDir: kind === "folder" })), [drive.data]);
+  const homeFiles = React.useMemo<TargetFileEntry[]>(() => (home.data?.files ?? [])
+    .filter((file) => file.path.toLowerCase().includes(query.toLowerCase()))
+    .map(({ path, name }) => ({ path, name, isDir: false })), [home.data, query]);
+  const refresh = () => {
+    if (targetId) repo.retry();
+    if (captainId) void drive.refetch();
+    if (isBot) void home.refetch();
+  };
+  const pending = search.trim() !== query;
+  const hasRepo = Boolean(targetId && (!repo.noFolder || !captainId || folder.byServer));
+  const driveDenied = [403, 404].includes((drive.error as { status?: number } | null)?.status ?? 0);
+  const repoKey = JSON.stringify([targetId, folder.cwd]);
+  const validPreview = preview?.source === "drive"
+    ? captainId === preview.owner && !driveDenied
+    : preview?.source === "repo" && preview.owner === repoKey && hasRepo;
+  React.useEffect(() => {
+    if (preview && !validPreview) setPreview(null);
+  }, [preview, validPreview]);
+  const root = folder.cwd?.split(/[\\/]/).filter(Boolean).pop();
+  const iconClass = "size-3.5 shrink-0 text-muted-foreground-1";
   return (
-    <div
-      data-slot="workspace-files-tab"
-      className={cn(
-        "flex min-h-0 flex-1 flex-col",
-        showingProjectTree ? "h-full overflow-hidden" : "gap-2.5 overflow-y-auto px-3 py-3",
-        className,
-      )}
-    >
-      {isBot && (
-        <div
-          className={cn(
-            "flex shrink-0 items-center gap-1 rounded-md bg-secondary p-0.5",
-            showingProjectTree && "mx-3 mt-3 mb-1",
-          )}
-        >
-          {(
-            [
-              { id: "bot", label: "Captain Home" },
-              { id: "project", label: "Project Files" },
-            ] as const
-          ).map((item) => (
-            <Pressable
-              key={item.id}
-              type="button"
-              aria-pressed={scope === item.id}
-              onClick={() => setScope(item.id)}
-              className={cn(
-                "h-6 flex-1 cursor-pointer rounded-[5px] text-micro font-medium transition-colors",
-                scope === item.id
-                  ? "bg-popover text-foreground shadow-plate"
-                  : "text-muted-foreground-1 hover:text-foreground",
-              )}
-            >
-              {item.label}
-            </Pressable>
-          ))}
+    <div data-slot="workspace-files-tab" className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)}>
+      <div className={cn("min-h-0 flex-1 flex-col", validPreview || botPath ? "hidden" : "flex")}>
+        <div className="mx-2 flex h-9 shrink-0 items-center gap-1 border-b-[0.5px] border-border-1 pl-1.5">
+          <Search className={iconClass} />
+          <Input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") setSearch(""); }}
+            aria-label="Search files" placeholder="Search files"
+            className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1 text-[12.5px] shadow-none max-sm:text-base" />
+          {search && <Button variant="ghost" size="icon-xs" aria-label="Clear search" onClick={() => { setSearch(""); searchRef.current?.focus(); }}><X /></Button>}
+          <Button variant="ghost" size="icon-xs" aria-label="Refresh files" onClick={refresh}><RefreshCw /></Button>
         </div>
-      )}
-
-      {isBot && scope === "bot" ? (
-        focusedBotFilePath ? (
-          <BotFileDetail
-            botId={threadId}
-            path={focusedBotFilePath}
-            onBack={() => onFocusBotFile(null)}
-          />
-        ) : (
-          <BotHomeFilesList
-            botId={threadId}
-            onSelectFile={(path) => onFocusBotFile(path)}
-          />
-        )
-      ) : (
-        <WorkspaceTargetFilesList
-          targetId={thread?.targetId}
-          folder={folder}
-          onOpenWorkspaceFile={onOpenWorkspaceFile}
-        />
+        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+          {captainId && !driveDenied && <ContextFileTree title={`${isBot ? thread?.title || "Captain" : "Captain"} · Drive`}
+            icon={<HardDrive className={iconClass} />} query={query} entries={driveFiles} capped={driveFiles.length >= LIST_LIMIT}
+            loading={drive.isLoading || pending} notice={drive.error && <LoadError retry={() => void drive.refetch()} />}
+            onOpen={(path) => setPreview({ source: "drive", owner: captainId, path })} />}
+          {hasRepo && <ContextFileTree title={root || "Repository"} icon={<FolderGit2 className={iconClass} />}
+            query={query} entries={files} git={status} capped={(repo.filesQuery.data?.length ?? 0) >= LIST_LIMIT}
+            loading={repo.isLoading || pending}
+            notice={repo.noFolder ? <NoFolderState folder={folder} size="sm" /> : repo.unavailable && (
+              <WorkspaceFilesStateView state={repo.unavailable} machine={repo.machine} onRetry={repo.retry} size="sm" />
+            )}
+            actions={(status.size > 0 || changedOnly) && (
+              <Button size="icon-xs" variant="ghost" aria-label="Changed files only" title="Changed files only" aria-pressed={changedOnly}
+                className="aria-pressed:bg-row-active" onClick={() => setChangedOnly(!changedOnly)}><ListFilter /></Button>
+            )}
+            onOpen={(path) => onOpenWorkspaceFile ? onOpenWorkspaceFile(path) : setPreview({ source: "repo", owner: repoKey, path })} />}
+          {isBot && <ContextFileTree title="Captain Home" icon={<BookOpen className={iconClass} />} entries={homeFiles}
+            query={query} loading={home.isLoading || pending} onOpen={onFocusBotFile}
+            notice={home.error && <LoadError retry={() => void home.refetch()} />} />}
+          {!isBot && !hasRepo && (!captainId || driveDenied) && <NoFolderState size="sm" folder={folder} />}
+        </div>
+      </div>
+      {botPath ? (
+        <div className="min-h-0 overflow-y-auto p-3"><BotFileDetail botId={threadId} path={botPath} onBack={() => onFocusBotFile(null)} /></div>
+      ) : validPreview && preview?.source === "drive" && captainId ? (
+        <CaptainDriveTab captainId={captainId} initialPath={preview.path} canEdit={isBot && canEdit} onBackToFiles={goBack} />
+      ) : validPreview && preview?.source === "repo" && (
+        <FileViewerColumn targetId={targetId} folder={folder} filePath={preview.path} treeRailOpen={false} onToggleTreeRail={goBack} />
       )}
     </div>
   );

@@ -416,6 +416,7 @@ export function ThreadBottomDock({
             isSubmitting={isSubmitting}
             placeholder={composerPlaceholder}
             target={target}
+            fileTargetId={thread?.targetId}
             cwd={composerCwd}
             harness={harness}
             onHarnessChange={onHarnessChange}
