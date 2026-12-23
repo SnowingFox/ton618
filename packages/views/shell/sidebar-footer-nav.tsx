@@ -73,7 +73,7 @@ export function SidebarFooterNav({
     <nav
       aria-label="More"
       data-slot="sidebar-footer-nav"
-      className="relative flex shrink-0 items-center gap-0.5"
+      className="relative flex min-w-0 flex-1 items-center justify-evenly gap-0.5"
     >
       {/* One plate slides to the active page instead of each button lighting up on its own. */}
       <SlideIndicator
@@ -95,7 +95,7 @@ export function SidebarFooterNav({
                   aria-current={active ? "page" : undefined}
                   data-indicator-key={item.to}
                   className={cn(
-                    "relative inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors",
+                    "relative inline-flex size-7 shrink-0 focus-visible:ring-1 focus-visible:ring-ring/40 items-center justify-center rounded-md transition-colors",
                     active
                       ? "text-foreground"
                       : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
@@ -103,7 +103,7 @@ export function SidebarFooterNav({
                 />
               }
             >
-              <Icon className="size-3.5" />
+              <Icon className="size-4" />
               {count > 0 && (
                 <span
                   data-slot="sidebar-footer-badge"

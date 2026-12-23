@@ -129,20 +129,20 @@ export function CaptainRow({
       <div
         className={cn(
           "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-          active ? "bg-row-active" : "hover:bg-row-hover",
+          active ? "bg-foreground/[0.055] dark:bg-white/[0.085]" : "hover:bg-row-hover",
         )}
       >
         <AppLink
           to={captainRoutePath(captain)}
           onClick={onNavigate}
-          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"
+          className="flex min-w-0 flex-1 items-center h-[52px] gap-2.5 pr-2 pl-1.5 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/40"
         >
-          <span className="relative shrink-0">
+          <span className="relative flex shrink-0">
             <CaptainAvatar
               avatar={captain.captainAvatar}
               name={name}
               seed={captain.id}
-              size={28}
+              size={32}
             />
             {needsYou && (
               <span
@@ -156,11 +156,11 @@ export function CaptainRow({
               </span>
             )}
           </span>
-          <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1">
               <span
                 className={cn(
-                  "mask-fade-r min-w-0 flex-1 overflow-hidden text-caption whitespace-nowrap",
+                  "mask-fade-r min-w-0 flex-1 overflow-hidden text-[13px] leading-4 whitespace-nowrap",
                   active || needsYou
                     ? "font-medium text-foreground"
                     : "text-foreground/85",
@@ -173,7 +173,7 @@ export function CaptainRow({
                 {formatRelativeTime(captain.lastActivityAt)}
               </span>
             </span>
-            <span className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+            <span className="flex min-w-0 items-center gap-1 text-[11.5px] leading-4 text-muted-foreground-2">
               {secondary}
               {crewCount > 0 && (
                 <span className="ml-auto shrink-0 pl-1 text-muted-foreground-3 tabular-nums">
@@ -185,7 +185,7 @@ export function CaptainRow({
         </AppLink>
 
         {/* Hover actions */}
-        <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
+        <div className="absolute top-2 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
           {canExpand && (
             <Pressable
               type="button"
@@ -279,11 +279,7 @@ const CAPTAIN_SKELETON_ROWS = [
   { name: "30%", preview: "62%", crew: true },
 ] as const;
 
-/**
- * Placeholder for one `CaptainRow`, same box: `py-1.5 pr-2 pl-1.5`, the 28px avatar in the
- * same inline wrapper (it sits on the text baseline, so the real row is 46px, not 40px) and
- * two text lines (caption 16px + micro 15px). Nothing moves when the captains arrive.
- */
+/** Same 52px footprint and 32px avatar as CaptainRow and WorkstreamRow. */
 export function CaptainRowSkeleton({
   nameWidth = "40%",
   previewWidth = "70%",
@@ -297,12 +293,12 @@ export function CaptainRowSkeleton({
     <div
       data-slot="captain-row-skeleton"
       aria-hidden="true"
-      className="flex min-w-0 items-center gap-2 py-1.5 pr-2 pl-1.5"
+      className="flex min-w-0 items-center h-[52px] gap-2.5 pr-2 pl-1.5"
     >
-      <span className="relative shrink-0">
-        <Skeleton className="inline-block size-7 rounded-[7px] align-baseline" />
+      <span className="relative flex shrink-0">
+        <Skeleton className="block size-8 rounded-[7px]" />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex h-4 min-w-0 items-center gap-1">
           <span className="min-w-0 flex-1">
             <Skeleton className="h-3 rounded-[3px]" style={{ width: nameWidth }} />
@@ -384,7 +380,7 @@ export function SidebarCaptainsSection({
 
   return (
     <div data-slot="sidebar-captains" className="flex flex-col gap-0.5">
-      <div className="group/heading flex h-6 items-center justify-between pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
+      <div className="group/heading flex h-8 items-center justify-between pr-1 pl-2 text-caption font-medium text-foreground">
         <span className="flex items-center gap-1.5">
           Captains
           {needsYouCount > 0 && (

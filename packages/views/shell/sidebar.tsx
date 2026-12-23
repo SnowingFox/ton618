@@ -1,5 +1,5 @@
 import * as React from "react";
-import { PanelLeftClose, Pin, Plus, Search } from "lucide-react";
+import { PanelLeftClose, Pin, SquarePen, Search } from "lucide-react";
 import {
   useBootstrap,
   useComposerStore,
@@ -290,20 +290,20 @@ export function MainSidebar({
     <aside
       data-slot="main-sidebar"
       className={cn(
-        "flex h-full shrink-0 flex-col bg-chrome text-sidebar-foreground select-none",
+        "@container/sidebar flex h-full shrink-0 flex-col bg-chrome text-sidebar-foreground select-none",
         className,
       )}
     >
       {/* Header (h-11, traffic-light safe on macOS desktop) */}
       <div
         className={cn(
-          "desktop-drag-region flex h-11 shrink-0 items-center justify-between gap-2 px-3",
+          "desktop-drag-region flex h-11 shrink-0 items-center justify-between gap-1 pr-2 pl-3",
           isMacDesktop && "pl-[74px]",
         )}
       >
         <SidebarWorkspaceBrand onCloseMobile={onCloseMobile} />
 
-        <div className="desktop-no-drag flex items-center gap-0.5">
+        <div className="desktop-no-drag flex shrink-0 items-center gap-0.5">
           <Tooltip>
             <TooltipTrigger
               render={
@@ -311,15 +311,24 @@ export function MainSidebar({
                   type="button"
                   onClick={() => setCommandMenuOpen(true)}
                   aria-label="Search or run command"
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
                 />
               }
             >
-              <Search className="size-3.5" />
+              <Search className="size-4" />
             </TooltipTrigger>
             <TooltipContent side="bottom">Search (⌘K)</TooltipContent>
           </Tooltip>
 
+          <Tooltip>
+            <TooltipTrigger render={
+              <AppLink to="/new" onClick={onCloseMobile} aria-label="New thread"
+                className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40" />
+            }>
+              <SquarePen className="size-4" />
+            </TooltipTrigger>
+            <TooltipContent side="bottom">New thread (⌘N)</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               render={
@@ -332,37 +341,19 @@ export function MainSidebar({
                     else toggleSidebar();
                   }}
                   aria-label={onCloseMobile ? "Close menu" : "Collapse sidebar"}
-                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground-1 transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/40"
                 />
               }
             >
-              <PanelLeftClose className="size-3.5" />
+              <PanelLeftClose className="size-4" />
             </TooltipTrigger>
             <TooltipContent side="bottom">Toggle sidebar (⌘B)</TooltipContent>
           </Tooltip>
         </div>
       </div>
 
-      {/* Primary CTA */}
-      <div className="px-2 pb-2">
-        <AppLink
-          to="/new"
-          onClick={onCloseMobile}
-          className="flex h-[var(--h-control-sm)] w-full items-center gap-2 rounded-md border-[0.5px] border-border-2 bg-button px-2 text-caption font-medium text-foreground shadow-plate transition-colors hover:bg-button-hover"
-        >
-          <Plus className="size-3.5 text-muted-foreground-1" />
-          <span>New thread</span>
-          <span className="ml-auto text-micro text-muted-foreground-3 pointer-coarse:hidden">
-            ⌘N
-          </span>
-        </AppLink>
-      </div>
-
-      <SidebarScrollArea contentClassName="gap-3 px-2 pt-2.5 pb-4">
-        <nav
-          aria-label="Primary"
-          className="flex flex-col gap-0.5 border-b-[0.5px] border-border-1 pb-2.5"
-        >
+      <SidebarScrollArea contentClassName="gap-2 px-2 pt-1 pb-3">
+        <nav aria-label="Primary" className="grid grid-cols-1 gap-0.5 @[226px]/sidebar:grid-cols-2">
           {SIDEBAR_PRIMARY_NAV.map((item) => {
             const Icon = item.icon;
             const active = item.match(nav.pathname);
@@ -373,7 +364,7 @@ export function MainSidebar({
                 to={item.to}
                 onClick={onCloseMobile}
                 className={cn(
-                  "flex h-[var(--h-menu-row)] items-center gap-2 rounded-md px-2 text-caption font-medium transition-colors",
+                  "flex h-7 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] transition-colors focus-visible:ring-1 focus-visible:ring-ring/40",
                   active
                     ? "bg-row-active text-foreground"
                     : "text-muted-foreground-1 hover:bg-row-hover hover:text-foreground",
@@ -403,10 +394,10 @@ export function MainSidebar({
         </SectionErrorBoundary>
         {/* Rows glide when a thread moves or a new one lands (TON-161). The signature is only
             the order of ids: live status updates never measure anything. */}
-        <FlipGroup signature={sidebarFlipSignature} className="flex flex-col gap-3">
+        <FlipGroup signature={sidebarFlipSignature} className="flex flex-col gap-2">
           {!groupsLoading && pinned.length > 0 && (
             <div data-slot="sidebar-pinned" className="flex flex-col gap-0.5">
-              <div className="flex h-6 items-center gap-1.5 pr-1 pl-2 text-micro font-medium text-muted-foreground-2">
+              <div className="flex h-8 items-center gap-1.5 pr-1 pl-2 text-caption font-medium text-foreground">
                 <Pin className="size-3 shrink-0 text-muted-foreground-2/85" />
                 <span>Pinned</span>
               </div>
@@ -508,7 +499,7 @@ export function MainSidebar({
       {/* Setup cards (TON-196): Finish setting up while steps remain, else the Magpie card
           when no subscription of yours is connected. Each shows only once its data is in. */}
       <SectionErrorBoundary>
-        <SidebarSetupCard />
+        <SidebarSetupCard className="[&_[data-slot=setup-checklist]]:gap-1.5 [&_[data-slot=setup-checklist]]:px-2.5 [&_[data-slot=setup-checklist]]:py-2" />
         <SidebarMagpieCard />
       </SectionErrorBoundary>
 
