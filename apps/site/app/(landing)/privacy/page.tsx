@@ -1,0 +1,184 @@
+import type { Metadata } from "next"
+import { AD_TOPICS } from "@ton618/core/ads/ad-topics"
+
+import { Container } from "@/components/site/primitives"
+import { SiteFooter } from "@/components/site/site-footer"
+import { SiteHeader } from "@/components/site/site-header"
+import { ISSUES_URL } from "@/lib/site"
+
+export const metadata: Metadata = {
+  title: "Privacy: ads · 隐私说明：广告",
+  description: "What TON 618 sends when it shows an ad under an answer, to whom, and how to avoid ads.",
+}
+
+type Block = { heading: string; body: string[] }
+
+const EN: Block[] = [
+  {
+    heading: "In short",
+    body: [
+      "The web app at ton618.ai-skills.sh can show one ad under a finished answer. The ads come from Gravity (trygravity.com).",
+      "Your message is never sent to Gravity or to an advertiser. For an ad we send one broad topic from a fixed list.",
+    ],
+  },
+  {
+    heading: "When an ad can appear",
+    body: [
+      "Only under the newest answer to a message you sent, in a thread you created that nobody else can see. Never in captain chats, workstreams, shared threads or side threads.",
+      "Real ads are not shown in the EU, the EEA, Switzerland, the UK and the US, or when we can't tell the country. You may see a sample ad there; it is part of the app and sends nothing.",
+    ],
+  },
+  {
+    heading: "What is sent, word for word",
+    body: [
+      "Our server looks for known words in your message, such as “deploy” or “database”, and picks one topic from the list below. If no topic fits, nothing is sent. Nothing is sent either if the message touches health, money, faith, politics, law, relationships or children. We go by known words, so we can miss one; even then only a phrase from the list is sent.",
+      "Gravity receives from our server: that topic, a new random number, the word “anonymous” in place of a user name, the name of the ad place (“web-chat-below-answer”), our account key, and the name and settings of their software.",
+      "Gravity does not receive: your message, the answer, your files, your name or email, your account or thread number, your IP address, your country, or anything about your browser or device.",
+    ],
+  },
+  {
+    heading: "When you see or click an ad",
+    body: [
+      "When an ad has been on your screen for a second, our server tells Gravity that this ad was seen. Your browser does not contact Gravity or the advertiser for this. We load no pictures or scripts from them.",
+      "When you click an ad, your browser opens Gravity’s page, which sends you on to the advertiser. Both then see what any website sees: your IP address, your browser and the time. They may use cookies. Their own privacy rules apply there.",
+    ],
+  },
+  {
+    heading: "What we keep",
+    body: ["The number of the answer, your account number and the day, for up to two days, so that an answer asks only once and the daily limits hold. We do not store the topic."],
+  },
+  {
+    heading: "How to avoid ads",
+    body: [
+      "If you don’t click, the advertiser learns nothing about you. To see no ads at all, use the desktop app or your own server: ads exist only on this website. There is no off switch in the settings yet.",
+    ],
+  },
+]
+
+const ZH: Block[] = [
+  {
+    heading: "简单说",
+    body: [
+      "ton618.ai-skills.sh 的网页版会在写完的回答下面显示一条广告。广告来自 Gravity（trygravity.com）。",
+      "你的消息不会发给 Gravity，也不会发给广告主。为了显示广告，我们只发送固定列表里的一个宽泛主题。",
+    ],
+  },
+  {
+    heading: "什么时候会出现",
+    body: [
+      "只出现在你自己发的消息的最新回答下面，而且这个对话是你创建的、没有别人能看到。Captain 对话、Workstream、共享的对话和侧边对话里都不会有。",
+      "在欧盟、欧洲经济区、瑞士、英国和美国，或者判断不出国家时，不显示真实广告。这些地方可能会看到一条示例广告，它是应用自带的，不发送任何内容。",
+    ],
+  },
+  {
+    heading: "具体发送什么",
+    body: [
+      "我们的服务器会在你的消息里找一些已知的词，比如“部署”“数据库”，然后从下面的列表里选一个主题。没有合适的主题，就什么都不发。消息涉及健康、金钱、信仰、政治、法律、感情或孩子时，也什么都不发。这是按已知的词来判断的，可能会漏掉；即使漏掉，发出去的也只是列表里的一句话。",
+      "Gravity 从我们的服务器收到的是：这个主题、一个新的随机编号、代替用户名的单词 “anonymous”、广告位的名称（“web-chat-below-answer”）、我们的账号密钥，以及他们软件的名称和设置。",
+      "Gravity 收不到：你的消息、AI 的回答、你的文件、名字和邮箱、账号和对话的编号、IP 地址、所在国家，以及浏览器和设备的任何信息。",
+    ],
+  },
+  {
+    heading: "看到或点击广告时",
+    body: [
+      "广告在屏幕上停留一秒后，由我们的服务器告诉 Gravity 这条广告被看到了。你的浏览器不会为此联系 Gravity 或广告主，我们也不加载他们的图片和脚本。",
+      "点击广告后，你的浏览器会打开 Gravity 的页面，再跳转到广告主的网站。这时双方都能看到普通网站能看到的信息：你的 IP 地址、浏览器和访问时间，也可能使用 Cookie。那里适用他们自己的隐私规则。",
+    ],
+  },
+  {
+    heading: "我们保留什么",
+    body: ["回答的编号、你的账号编号和日期，最多保留两天，用来保证每条回答只请求一次，并控制每天的数量。我们不保存主题。"],
+  },
+  {
+    heading: "怎么避开广告",
+    body: ["不点击，广告主就不会知道关于你的任何信息。完全不想看到广告，可以用桌面版，或者自己部署服务器：只有这个网站有广告。设置里目前还没有关闭广告的开关。"],
+  },
+]
+
+function Article({ lang, title, since, blocks, topics, contact }: { lang: "en" | "zh-CN"; title: string; since: string; blocks: Block[]; topics: string; contact: React.ReactNode }) {
+  return (
+    <article lang={lang} className="max-w-[68ch]">
+      <h2 className="text-[28px] leading-tight font-[550] tracking-[-0.03em]">{title}</h2>
+      <p className="mt-2 text-[14px] text-muted-foreground">{since}</p>
+      {blocks.map((block) => (
+        <section key={block.heading} className="mt-8">
+          <h3 className="text-[16px] font-medium">{block.heading}</h3>
+          {block.body.map((p) => (
+            <p key={p} className="mt-2 text-[15px] leading-7 text-pretty text-muted-foreground">
+              {p}
+            </p>
+          ))}
+        </section>
+      ))}
+      <section className="mt-8">
+        <h3 className="text-[16px] font-medium">{topics}</h3>
+        <ul className="mt-2 grid gap-x-8 text-[14px] leading-7 text-muted-foreground sm:grid-cols-2" lang="en">
+          {AD_TOPICS.map((topic) => (
+            <li key={topic}>{topic}</li>
+          ))}
+        </ul>
+      </section>
+      <p className="mt-8 text-[15px] leading-7 text-muted-foreground">{contact}</p>
+    </article>
+  )
+}
+
+const link = "font-medium text-foreground underline underline-offset-4 hover:opacity-70"
+
+export default function PrivacyPage() {
+  return (
+    <>
+      <SiteHeader />
+      <main id="main">
+        <Container className="pt-20 sm:pt-28">
+          <h1 id="ads" className="scroll-mt-24 text-[40px] leading-[1.05] font-[550] tracking-[-0.045em] sm:text-[52px]">
+            Privacy: ads
+          </h1>
+          <p className="mt-4 text-[15px] text-muted-foreground">
+            This page is about ads only.{" "}
+            <a href="#zh" className={link} lang="zh-CN">
+              中文
+            </a>
+          </p>
+          <div className="mt-14 flex flex-col gap-20">
+            <Article
+              lang="en"
+              title="What happens when you see an ad"
+              since="Since 23 December 2026"
+              blocks={EN}
+              topics="Every topic there is"
+              contact={
+                <>
+                  Questions?{" "}
+                  <a href={ISSUES_URL} className={link}>
+                    Open an issue
+                  </a>
+                  . Issues are public, so leave out anything private.
+                </>
+              }
+            />
+            <div id="zh" className="scroll-mt-24">
+              <Article
+                lang="zh-CN"
+                title="隐私说明：广告"
+                since="自 2026 年 12 月 23 日起"
+                blocks={ZH}
+                topics="全部主题（按原文发送）"
+                contact={
+                  <>
+                    有问题可以{" "}
+                    <a href={ISSUES_URL} className={link}>
+                      提一个 issue
+                    </a>
+                    。issue 是公开的，请不要写私人信息。
+                  </>
+                }
+              />
+            </div>
+          </div>
+        </Container>
+      </main>
+      <SiteFooter />
+    </>
+  )
+}

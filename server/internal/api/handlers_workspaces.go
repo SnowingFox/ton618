@@ -395,6 +395,7 @@ func (s *Server) handleCreateWorkspaceInvitation(w http.ResponseWriter, r *http.
 		handleDBError(w, err, "create invitation failed")
 		return
 	}
+	s.membersChanged(wsID)
 	// Promote workspace to kind='team' automatically if it was personal.
 	teamKind := "team"
 	_, _ = s.db.UpdateWorkspace(r.Context(), wsID, db.WorkspacePatch{Kind: &teamKind})
@@ -485,6 +486,7 @@ func (s *Server) handleAcceptInvitation(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "invitation not found or expired")
 		return
 	}
+	s.membersChanged(inv.WorkspaceID)
 	s.rotateSessionForWorkspace(w, r, p, inv.WorkspaceID)
 	_ = s.db.SetUserDefaultWorkspace(r.Context(), p.UserID, inv.WorkspaceID)
 	writeJSON(w, http.StatusOK, toInvitationDTO(inv))

@@ -729,6 +729,9 @@ func (s *Server) handleCompleteOnboarding(w http.ResponseWriter, r *http.Request
 				InvitedByUserID: uid,
 				TokenHash:       auth.HashSecret(rawTok),
 			})
+			if err == nil {
+				s.membersChanged(wsID)
+			}
 			if err == nil && s.mailer != nil {
 				inviteURL := s.requestOrigin(r) + "/invitations?invite=" + url.QueryEscape(inv.ID)
 				go func(to, fromName, wsName, link string) {

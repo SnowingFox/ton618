@@ -15,7 +15,7 @@ import {
   type WSConnectionStatus,
 } from "../api/ws-client";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "../queries/keys";
-import { listenForInvites } from "../queries/only-viewer-cache";
+import { forgetOpenThreads, listenForInvites } from "../queries/only-viewer-cache";
 import { bindThreadSnapshots } from "../queries/thread-snapshots";
 import { useComposerStore } from "../stores/composer-store";
 import { useShellStore } from "../stores/shell-store";
@@ -171,6 +171,8 @@ export function CoreProvider({
         // Back after a drop (a hot reload closes every socket): thread status events sent
         // meanwhile are gone, so refresh what thread glyphs and rows read (TON-138).
         void queryClient.invalidateQueries({ queryKey: ["threads", "list"] });
+        // Somebody may have been invited or joined meanwhile.
+        forgetOpenThreads(queryClient);
         void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.fleet.summary() });
       }

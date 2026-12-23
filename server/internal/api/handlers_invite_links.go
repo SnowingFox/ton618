@@ -220,6 +220,7 @@ func (s *Server) handleCreateWorkspaceInviteLink(w http.ResponseWriter, r *http.
 		handleDBError(w, err, "create invite link failed")
 		return
 	}
+	s.membersChanged(wsID)
 	// Inviting people makes a personal workspace a team, as an email invitation does.
 	teamKind := "team"
 	_, _ = s.db.UpdateWorkspace(r.Context(), wsID, db.WorkspacePatch{Kind: &teamKind})
@@ -354,6 +355,7 @@ func (s *Server) handleAcceptInviteLink(w http.ResponseWriter, r *http.Request) 
 	out := toInviteLinkInfo(check)
 	out.Joined = !check.AlreadyMember
 	if out.Joined {
+		s.membersChanged(check.Link.WorkspaceID)
 		s.auditInviteLink(r, p, check.Link.WorkspaceID, "invite_link.accept", check.Link.ID, map[string]any{"role": check.Link.Role})
 	}
 	w.Header().Set("Cache-Control", cacheNoStore)
