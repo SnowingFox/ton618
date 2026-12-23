@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -107,7 +108,7 @@ func (m *Manager) takeAnswers() {
 	list, err := m.deps.Store.TakeChatAnswers(ctx, answerClaim, room)
 	if err != nil {
 		if !m.answers.failing.Swap(true) {
-			m.log.Printf("chat answers wait: %v", err)
+			m.log.Printf("chat answers wait: %s", errkind.Of(err))
 		}
 		return
 	}
@@ -151,7 +152,7 @@ func (m *Manager) sendAnswer(a db.ChatAnswer) {
 		settle("")
 		return
 	}
-	m.log.Printf("thread %s: the answer of turn %s did not reach its chat (try %d): %v", a.ThreadID, a.TurnID, a.Tries, err)
+	m.log.Printf("thread %s: the answer of turn %s did not reach its chat (try %d): %s", a.ThreadID, a.TurnID, a.Tries, errkind.Of(err))
 	if a.Tries <= len(answerWaits) && !errors.Is(err, ErrConnectorDisabled) {
 		_ = m.save("keep an answer", func(ctx context.Context) error {
 			return m.deps.Store.ReleaseChatAnswer(ctx, a, answerWaits[a.Tries-1], err.Error())

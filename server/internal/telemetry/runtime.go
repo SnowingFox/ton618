@@ -7,6 +7,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // SetupOptions configures Setup.
@@ -115,7 +117,7 @@ func (rt *Runtime) runRetention() {
 	}()
 	res, err := rt.Store.ApplyRetention(ctx, rt.retention)
 	if err != nil && !errors.Is(err, context.Canceled) {
-		rt.logger.Printf("telemetry retention failed: %v", err)
+		rt.logger.Printf("telemetry retention failed: %s", errkind.Of(err))
 		return
 	}
 	if n := res.Total(); n > 0 {

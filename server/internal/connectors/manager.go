@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -287,13 +288,13 @@ func (m *Manager) Start(ctx context.Context) {
 		list, err = m.deps.Store.ListConnectors(ctx, m.deps.WorkspaceID)
 	}
 	if err != nil {
-		m.log.Printf("list connectors: %v", err)
+		m.log.Printf("list connectors: %s", errkind.Of(err))
 		return
 	}
 	_ = m.deps.Store.PruneConnectorMessages(ctx, 30*24*time.Hour)
 	if p, ok := m.deps.Identities.(BindTokenPruner); ok {
 		if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil {
-			m.log.Printf("prune bind tokens: %v", err)
+			m.log.Printf("prune bind tokens: %s", errkind.Of(err))
 		}
 		go m.pruneBindTokensLoop(p, larkBindPruneEvery)
 	}
@@ -326,7 +327,7 @@ func (m *Manager) pruneBindTokensLoop(p BindTokenPruner, every time.Duration) {
 		case <-t.C:
 			ctx, cancel := context.WithTimeout(m.baseCtx, 30*time.Second)
 			if err := p.PruneBindTokens(ctx, larkBindKeep); err != nil && m.baseCtx.Err() == nil {
-				m.log.Printf("prune bind tokens: %v", err)
+				m.log.Printf("prune bind tokens: %s", errkind.Of(err))
 			}
 			cancel()
 		}
@@ -392,7 +393,7 @@ func (m *Manager) apply(c protocol.Connector) {
 	err := m.checkCaptain(cctx, c)
 	ccancel()
 	if err != nil {
-		m.log.Printf("connector %s not started: %v", c.ID, err)
+		m.log.Printf("connector %s not started: %s", c.ID, errkind.Of(err))
 		m.setStatus(c.ID, protocol.ConnectorStatusError, err.Error()+". Reconnect it from a captain's Setup › Messaging.")
 		return
 	}
@@ -444,7 +445,7 @@ func (m *Manager) supervise(ctx context.Context, h *runnerHandle, c protocol.Con
 		if err == nil {
 			err = errors.New("connector stopped unexpectedly")
 		}
-		m.log.Printf("connector %s (%s %q): %v; retrying in %s", c.ID, c.Kind, c.Name, err, backoff)
+		m.log.Printf("connector %s (%s): %s; retrying in %s", c.ID, c.Kind, errkind.Of(err), backoff)
 		rep.set(protocol.ConnectorStatusError, err.Error())
 		select {
 		case <-ctx.Done():
@@ -522,7 +523,7 @@ func (m *Manager) setStatus(id, status, lastError string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := m.deps.Store.UpdateConnectorStatus(ctx, id, status, lastError); err != nil && !errors.Is(err, db.ErrNotFound) {
-		m.log.Printf("connector %s: record status: %v", id, err)
+		m.log.Printf("connector %s: record status: %s", id, errkind.Of(err))
 	}
 	m.broadcast(id, status)
 }
@@ -698,7 +699,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		for _, att := range in.attachments {
 			if strings.TrimSpace(att.BlobID) != "" {
 				if berr := m.deps.Attachments.BindAttachmentToThread(ctx, att.BlobID, threadID); berr != nil {
-					m.log.Printf("connector %s: bind attachment %s to thread %s: %v", c.ID, att.BlobID, threadID, berr)
+					m.log.Printf("connector %s: bind attachment %s to thread %s: %s", c.ID, att.BlobID, threadID, errkind.Of(berr))
 				}
 			}
 		}
@@ -740,7 +741,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 					// turn, keep the running turn's reply target intact.
 					if deferredUpsert && qres.Queued == nil {
 						if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
-							m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+							m.log.Printf("connector %s: refresh conversation %s meta: %s", c.ID, conv.ID, errkind.Of(uerr))
 						}
 					}
 					return conv.ID, nil
@@ -765,7 +766,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			in.noteHeld(res.Queued)
 			if deferredUpsert {
 				if _, uerr := m.deps.Store.UpsertExternalConversation(ctx, upsertInput); uerr != nil {
-					m.log.Printf("connector %s: refresh conversation %s meta: %v", c.ID, conv.ID, uerr)
+					m.log.Printf("connector %s: refresh conversation %s meta: %s", c.ID, conv.ID, errkind.Of(uerr))
 				}
 			}
 			return conv.ID, nil

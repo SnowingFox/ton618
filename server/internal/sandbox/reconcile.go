@@ -421,7 +421,7 @@ func (s *Service) reconcileSnapshots(ctx context.Context, now time.Time) {
 				if err != nil {
 					continue
 				}
-				s.logf("cloud: snapshot %s (%s@%s) expired: unused since %s", c.ID, c.Repo, c.Branch, rfcPtr(firstTime(c.LastUsedAt, c.SnapshotAt, &c.CreatedAt)))
+				s.logf("cloud: snapshot %s expired: unused since %s", c.ID, rfcPtr(firstTime(c.LastUsedAt, c.SnapshotAt, &c.CreatedAt)))
 				if c.BuildSandboxID != "" {
 					_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: c.BuildSandboxID, Type: protocol.CloudEventSnapshotExpired, ActorKind: protocol.CloudActorPolicy,
 						ServiceID: c.ServiceID, Data: map[string]any{"snapshot_id": c.ID, "snapshot_ref": c.SnapshotRef, "repo": c.Repo, "branch": c.Branch}})

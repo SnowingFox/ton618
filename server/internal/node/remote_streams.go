@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -82,7 +83,7 @@ func (s *remoteStream) finish(err error) {
 // fail ends the stream because its device is lost, and says so first: whoever runs a turn on it
 // learns the reason before the process output ends.
 func (s *remoteStream) fail(err error) {
-	log.Printf("device %s: running process %s ended: %v", s.identity.NodeID, s.id, err)
+	log.Printf("device %s: running process %s ended: %s", s.identity.NodeID, s.id, errkind.Of(err))
 	if !s.oneShot { // a command reports its own error
 		s.keeper.notifyLost(s.identity.NodeID, err)
 	}

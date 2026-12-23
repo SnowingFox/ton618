@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -331,7 +332,7 @@ func (s *Service) pollDevice(ctx context.Context, sess *deviceSession) {
 		}
 		conn, err := s.saveCodex(context.WithoutCancel(ctx), sess.workspaceID, sess.userID, tokens)
 		if err != nil {
-			log.Printf("subscriptions: save codex connection: %v", err)
+			log.Printf("subscriptions: save codex connection: %s", errkind.Of(err))
 			s.finish(sess, DeviceError, "Signed in, but the connection couldn't be saved.", nil)
 			return
 		}
@@ -433,7 +434,7 @@ func (s *Service) CredentialFor(ctx context.Context, userID string, harness prot
 		}
 		cred, err := s.credential(ctx, r)
 		if err != nil {
-			log.Printf("subscriptions: connection %s unusable: %v", r.ID, err)
+			log.Printf("subscriptions: connection %s unusable: %s", r.ID, errkind.Of(err))
 			continue
 		}
 		return cred, nil

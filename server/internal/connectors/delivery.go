@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -207,7 +208,7 @@ func (m *Manager) save(what string, write func(ctx context.Context) error) error
 			return nil
 		}
 		if try == 3 {
-			m.log.Printf("chat answers: %s: %v", what, err)
+			m.log.Printf("chat answers: %s: %s", what, errkind.Of(err))
 			return err
 		}
 		time.Sleep(200 * time.Millisecond)

@@ -19,6 +19,7 @@ import (
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -420,7 +421,7 @@ func (quietLarkLogger) Debug(context.Context, ...interface{}) {}
 func (quietLarkLogger) Info(context.Context, ...interface{})  {}
 func (quietLarkLogger) Warn(context.Context, ...interface{})  {}
 func (quietLarkLogger) Error(_ context.Context, args ...interface{}) {
-	log.Printf("[connectors] lark sdk: %v", fmt.Sprint(args...))
+	log.Printf("[connectors] lark sdk: %s", errkind.Text(fmt.Sprint(args...)))
 }
 
 // The runner lives in lark_inbound.go.
@@ -733,12 +734,12 @@ func (m *Manager) clearLarkTyping(ctx context.Context, api LarkAPI, conv protoco
 		return
 	}
 	if err := api.RemoveReaction(ctx, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
-		m.log.Printf("connector %s: clear typing reaction: %v", conv.ConnectorID, err)
+		m.log.Printf("connector %s: clear typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 	}
 	// Clear only the typing fields, and only if they still name this reaction: conv may be a stale
 	// copy, and upserting it whole would revert a newer message's reply target and typing state.
 	if err := m.deps.Store.ClearConversationTyping(ctx, conv.ID, conv.Meta.TypingMessageID, conv.Meta.TypingReactionID); err != nil {
-		m.log.Printf("connector %s: forget typing reaction: %v", conv.ConnectorID, err)
+		m.log.Printf("connector %s: forget typing reaction: %s", conv.ConnectorID, errkind.Of(err))
 	}
 }
 

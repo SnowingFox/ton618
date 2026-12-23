@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -165,13 +166,13 @@ func (m *Manager) deliverChat(ctx context.Context, p ChatProvider, c protocol.Co
 	}
 	in.onPaused = func() {
 		if err := p.SendNotice(ctx, c, msg, "This conversation is paused in ton618, so I'm not answering here for now."); err != nil {
-			m.log.Printf("connector %s: paused notice: %v", c.ID, err)
+			m.log.Printf("connector %s: paused notice: %s", c.ID, errkind.Of(err))
 		}
 	}
 
 	in.onHeld = func() {
 		if err := p.SendNotice(ctx, c, msg, protocol.TurnHoldMessage); err != nil {
-			m.log.Printf("connector %s: update notice: %v", c.ID, err)
+			m.log.Printf("connector %s: update notice: %s", c.ID, errkind.Of(err))
 		}
 	}
 
@@ -238,7 +239,7 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 			res, err := p.DownloadMedia(rctx, c, msg.MessageID, md.Key, ChatMediaImage)
 			cancel()
 			if err != nil {
-				m.log.Printf("connector %s: download image %s: %v", c.ID, md.Key, err)
+				m.log.Printf("connector %s: download image %s: %s", c.ID, md.Key, errkind.Of(err))
 				files = append(files, "[image could not be downloaded: "+err.Error()+"]")
 				continue
 			}
@@ -261,7 +262,7 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 					att.BlobID = row.ID
 					att.DataURL = "/api/attachments/" + url.PathEscape(row.ID)
 				} else {
-					m.log.Printf("connector %s: save image attachment %s: %v (falling back to inline)", c.ID, md.Key, serr)
+					m.log.Printf("connector %s: save image attachment %s: %s (falling back to inline)", c.ID, md.Key, errkind.Of(serr))
 					att.DataURL = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(res.Data)
 				}
 			} else {
@@ -276,7 +277,7 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 				res, err := p.DownloadMedia(rctx, c, msg.MessageID, md.Key, ChatMediaFile)
 				cancel()
 				if err != nil {
-					m.log.Printf("connector %s: download file %s: %v", c.ID, md.Key, err)
+					m.log.Printf("connector %s: download file %s: %s", c.ID, md.Key, errkind.Of(err))
 				} else if len(res.Data) > 0 && len(res.Data) <= LarkMaxResourceBytes {
 					resolvedName := firstNonEmpty(res.FileName, fileName)
 					mime := strings.TrimSpace(res.MimeType)
@@ -294,7 +295,7 @@ func (m *Manager) chatInboundMedia(ctx context.Context, p ChatProvider, c protoc
 							Size:     &sz,
 						})
 					} else {
-						m.log.Printf("connector %s: save file attachment %s: %v", c.ID, md.Key, serr)
+						m.log.Printf("connector %s: save file attachment %s: %s", c.ID, md.Key, errkind.Of(serr))
 					}
 				}
 			}
@@ -338,7 +339,7 @@ func (m *Manager) commandConversationChat(ctx context.Context, p ChatProvider, c
 		DisplayName: in.displayName, AvatarURL: in.avatarURL,
 	})
 	if err != nil {
-		m.log.Printf("connector %s: command conversation: %v", c.ID, err)
+		m.log.Printf("connector %s: command conversation: %s", c.ID, errkind.Of(err))
 		return ""
 	}
 	m.logMessage(ctx, protocol.ConversationMessage{
@@ -400,7 +401,7 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		// Groups see only that work started; who the account belongs to goes privately by DM.
 		r.replyNotice(ctx, msg, "You're linked. Working on your message now.")
 		if err := m.NotifyChatLinked(ctx, connectorID, msg.SenderID, userID); err != nil {
-			m.log.Printf("connector %s: linked notice: %v", c.ID, err)
+			m.log.Printf("connector %s: linked notice: %s", c.ID, errkind.Of(err))
 		}
 	}
 	routed := c
@@ -409,7 +410,7 @@ func (m *Manager) DeliverLinkedChat(ctx context.Context, connectorID string, msg
 		return err
 	}
 	if err := m.deliverChat(ctx, p, routed, msg, userID, target.boundGroupName); err != nil {
-		m.log.Printf("connector %s: deliver held message %s: %v", c.ID, msg.MessageID, err)
+		m.log.Printf("connector %s: deliver held message %s: %s", c.ID, msg.MessageID, errkind.Of(err))
 		r.replyNotice(ctx, msg, "Linked, but your message could not reach the bot. Please send it again.")
 		return err
 	}

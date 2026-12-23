@@ -23,6 +23,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -87,7 +88,7 @@ func newReloadPeerHub(
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if stats, err := store.ReconcileOrphanedActiveStateForThreads(ctx, orphanedThreadIDs); err != nil {
-				logger.Printf("warning: failed to reconcile dropped draining peer threads: %v", err)
+				logger.Printf("warning: failed to reconcile dropped draining peer threads: %s", errkind.Of(err))
 			} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 {
 				logger.Printf("reconciled dropped draining peer: turns=%d threads=%d", stats.TurnsCancelled, stats.ThreadsReset)
 			}
@@ -414,7 +415,7 @@ func runServeLoop(d serveLoopDeps) {
 			shutdownHTTPServers(shutCtx, httpServer, machineServer, d.logger, "graceful")
 			d.telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
 			if err := d.telemetryRT.Close(shutCtx); err != nil {
-				d.logger.Printf("telemetry shutdown error: %v", err)
+				d.logger.Printf("telemetry shutdown error: %s", errkind.Of(err))
 			}
 			d.logger.Printf("ton618-server stopped cleanly")
 			return

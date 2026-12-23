@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -275,7 +276,7 @@ func (m *Manager) logMessage(ctx context.Context, msg protocol.ConversationMessa
 	}
 	msg.Text = truncateRunes(msg.Text, 4000)
 	if _, err := l.AddConversationMessage(context.WithoutCancel(ctx), msg); err != nil {
-		m.log.Printf("conversation %s: log message: %v", msg.ConversationID, err)
+		m.log.Printf("conversation %s: log message: %s", msg.ConversationID, errkind.Of(err))
 	}
 }
 
@@ -293,13 +294,13 @@ func (m *Manager) MigrateLegacyConversations(ctx context.Context, c protocol.Con
 	}
 	convs, err := lister.ListConversationsNeedingThread(ctx, c.ID)
 	if err != nil {
-		m.log.Printf("connector %s: list conversations to migrate: %v", c.ID, err)
+		m.log.Printf("connector %s: list conversations to migrate: %s", c.ID, errkind.Of(err))
 		return
 	}
 	for _, conv := range convs {
 		th, created, err := m.conversationThread(ctx, c, conv)
 		if err != nil {
-			m.log.Printf("connector %s: give conversation %s a thread: %v", c.ID, conv.ID, err)
+			m.log.Printf("connector %s: give conversation %s a thread: %s", c.ID, conv.ID, errkind.Of(err))
 			continue
 		}
 		if created {

@@ -29,7 +29,7 @@ func (s *Server) Router() http.Handler {
 	// INF-5: HSTS, nosniff, Referrer-Policy, no framing; report-only CSP on HTML. Outside the
 	// recoverer, so a panic's 500 carries them too.
 	r.Use(securityHeaders(strings.HasPrefix(strings.ToLower(s.cfg.PublicURL), "https://")))
-	r.Use(middleware.Recoverer)
+	r.Use(recoverPanic)
 	r.Use(skipCORSForPreview(config.CORSHandler(s.cfg.PublicURL, s.cfg.AllowedOrigins)))
 
 	// WebSocket endpoints. /ws/nodes authenticates daemons on their register frame

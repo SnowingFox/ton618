@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -84,6 +85,8 @@ func NewService(store *db.DB, hooks Hooks, opts Options) *Service {
 	if s.logf == nil {
 		s.logf = log.Printf
 	}
+	logf := s.logf
+	s.logf = func(format string, args ...any) { logf(format, errkind.Args(args)...) } // no text of an error
 	return s
 }
 

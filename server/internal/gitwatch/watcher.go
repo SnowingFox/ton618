@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -228,7 +229,7 @@ func (w *Watcher) Poll(ctx context.Context, force bool) {
 	w.mu.Unlock()
 	if needRefresh {
 		if err := w.refresh(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			w.logger.Printf("refresh watch set: %v", err)
+			w.logger.Printf("refresh watch set: %s", errkind.Of(err))
 		}
 	}
 
@@ -477,7 +478,7 @@ func (w *Watcher) reconcileThreads(ctx context.Context, tgtCfg protocol.Executio
 		}
 		updated, err := w.store.UpdateThread(ctx, fresh)
 		if err != nil {
-			w.logger.Printf("update thread %s after git change: %v", id, err)
+			w.logger.Printf("update thread %s after git change: %s", id, errkind.Of(err))
 			continue
 		}
 		cp := updated

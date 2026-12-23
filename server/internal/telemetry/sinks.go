@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // Run is one execution (turn) row, upserted by the turn tracer: once when the turn starts
@@ -152,7 +155,7 @@ func (f *FallbackSink) Audit(a AuditEntry) {
 	if !f.limiter.allow() {
 		return
 	}
-	f.logger.Printf("audit %s %s by %s:%s on %q%s", a.Outcome, a.Action, a.ActorKind, a.ActorID, a.Resource, dataSuffix(a.Detail))
+	f.logger.Printf("audit %s %s by %s:%s%s", a.Outcome, a.Action, a.ActorKind, a.ActorID, dataSuffix(a.Detail))
 }
 
 func idsSuffix(machineID, threadID, turnID string) string {
@@ -169,6 +172,9 @@ func idsSuffix(machineID, threadID, turnID string) string {
 	return b.String()
 }
 
+// plainData are the fields whose texts are the server's own words.
+var plainData = []string{"code", "nodeId", "phase", "since", "state"}
+
 func dataSuffix(m map[string]any) string {
 	if len(m) == 0 {
 		return ""
@@ -180,7 +186,15 @@ func dataSuffix(m map[string]any) string {
 	sort.Strings(keys)
 	var b strings.Builder
 	for _, k := range keys {
-		fmt.Fprintf(&b, " %s=%v", k, m[k])
+		v := m[k]
+		switch v.(type) {
+		case bool, int, int64, float64, time.Time:
+		default:
+			if !slices.Contains(plainData, k) {
+				v = "(" + errkind.Text(fmt.Sprint(v)) + ")"
+			}
+		}
+		fmt.Fprintf(&b, " %s=%v", k, v)
 	}
 	return b.String()
 }

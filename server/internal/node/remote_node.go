@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -191,8 +192,9 @@ func (n *RemoteDaemonNode) Close() error { return n.end("closed by the server", 
 // end closes the connection for good: its streams finish with err.
 func (n *RemoteDaemonNode) end(reason string, err error) error { return n.shut(reason, false, err) }
 
-// drop closes a lost connection: its streams wait for the device to come back.
-func (n *RemoteDaemonNode) drop(reason string) { _ = n.shut(reason, true, errRemoteDisconnected) }
+// drop closes a lost connection: its streams wait for the device to come back. The reason is a text or an
+// error; the device gets its words, the log only the kind of an error.
+func (n *RemoteDaemonNode) drop(reason any) { _ = n.shut(reason, true, errRemoteDisconnected) }
 
 func (n *RemoteDaemonNode) lost(err error) {
 	if websocket.IsCloseError(err, closeDaemonStopped) {
@@ -200,10 +202,10 @@ func (n *RemoteDaemonNode) lost(err error) {
 		_ = n.end("the daemon on the device stopped", ErrStreamLost)
 		return
 	}
-	n.drop(err.Error())
+	n.drop(err)
 }
 
-func (n *RemoteDaemonNode) shut(reason string, hold bool, streamErr error) error {
+func (n *RemoteDaemonNode) shut(reason any, hold bool, streamErr error) error {
 	var closeErr error
 	n.closeOne.Do(func() {
 		n.infoMu.Lock()
@@ -234,11 +236,11 @@ func (n *RemoteDaemonNode) shut(reason string, hold bool, streamErr error) error
 		}
 
 		// Tell the device why, so its log and the Devices page can (best effort).
-		_ = n.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, clipText(reason, 40)), time.Now().Add(time.Second))
+		_ = n.conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseGoingAway, clipText(fmt.Sprint(reason), 40)), time.Now().Add(time.Second))
 		closeErr = n.conn.Close()
 		kept, ended := n.releaseStreams(hold, streamErr)
-		log.Printf("device %s disconnected: %q (connected for %s, streams kept: %d, ended: %d)",
-			n.identity.NodeID, reason, time.Since(n.connectedAt).Round(time.Second), kept, ended)
+		log.Printf("device %s disconnected: %s (connected for %s, streams kept: %d, ended: %d)",
+			errkind.Args([]any{n.identity.NodeID, reason, time.Since(n.connectedAt).Round(time.Second), kept, ended})...)
 		close(n.doneCh)
 		if n.onDisconnect != nil {
 			n.onDisconnect(n)

@@ -10,6 +10,7 @@ import (
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -166,7 +167,7 @@ func (p *larkProvider) PlanReply(ctx context.Context, c protocol.Connector, req 
 				imageKeys = append(imageKeys, key)
 				continue
 			} else {
-				p.m.log.Printf("connector %s: upload image %s: %v (sending as a file)", c.ID, f.Name, err)
+				p.m.log.Printf("connector %s: upload an image of %d bytes: %s (sending as a file)", c.ID, len(f.Data), errkind.Of(err))
 			}
 		}
 		if len(f.Data) > LarkMaxFileBytes {
