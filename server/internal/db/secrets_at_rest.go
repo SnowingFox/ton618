@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
 
 // Provider configs and MCP servers keep their secrets sealed at rest (TON-108): with a
@@ -67,7 +69,7 @@ func (d *DB) openJSON(sealed []byte, aad []byte, v any) error {
 }
 
 func logSecretOpenFailure(kind, id string, err error) {
-	log.Printf("db: %s %s: %v (its secrets are treated as missing)", kind, id, err)
+	log.Printf("db: %s %s: %s (its secrets are treated as missing)", kind, id, errkind.Of(err))
 }
 
 // SealSecretsAtRest seals the plaintext secrets of provider configs and MCP servers written

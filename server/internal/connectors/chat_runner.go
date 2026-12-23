@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -124,7 +125,7 @@ func (r *chatRunner) onMessage(ctx context.Context, msg ChatMessage) error {
 		hctx, cancel := context.WithTimeout(r.m.baseCtx, chatHandleTimeout)
 		defer cancel()
 		if err := r.handle(hctx, msg); err != nil {
-			r.m.log.Printf("connector %s: %s message %s: %v", r.conn.ID, r.provider.Kind(), msg.MessageID, err)
+			r.m.log.Printf("connector %s: %s message %s: %s", r.conn.ID, r.provider.Kind(), msg.MessageID, errkind.Of(err))
 			r.m.unclaim(r.conn.ID, externalID)
 			r.setNotice("Last message could not reach the bot: " + err.Error())
 		}
@@ -250,7 +251,7 @@ func (r *chatRunner) sendBindLink(ctx context.Context, msg ChatMessage) error {
 		// Without revoking, the stored link would block a new one for chatBindResend while the
 		// sender never received it.
 		if rerr := r.m.deps.Identities.RevokeBindToken(context.WithoutCancel(ctx), r.conn.ID, hash); rerr != nil {
-			r.m.log.Printf("connector %s: revoke unsent bind token: %v", r.conn.ID, rerr)
+			r.m.log.Printf("connector %s: revoke unsent bind token: %s", r.conn.ID, errkind.Of(rerr))
 		}
 		r.setNotice(fmt.Sprintf("Could not send the account link to %s: %v. They get a new link with their next message.", firstNonEmpty(msg.SenderID, "a new "+label+" user"), err))
 		return fmt.Errorf("send binding link: %w", err)
@@ -261,7 +262,7 @@ func (r *chatRunner) sendBindLink(ctx context.Context, msg ChatMessage) error {
 
 func (r *chatRunner) replyNotice(ctx context.Context, msg ChatMessage, text string) {
 	if err := r.provider.SendNotice(ctx, r.conn, msg, text); err != nil {
-		r.m.log.Printf("connector %s: notice reply: %v", r.conn.ID, err)
+		r.m.log.Printf("connector %s: notice reply: %s", r.conn.ID, errkind.Of(err))
 	}
 }
 
@@ -273,7 +274,7 @@ func (r *chatRunner) unlink(ctx context.Context, msg ChatMessage) {
 	}
 	userID, err := u.UnlinkSender(ctx, r.conn.ID, msg.SenderID)
 	if err != nil {
-		r.m.log.Printf("connector %s: unlink %s: %v", r.conn.ID, msg.SenderID, err)
+		r.m.log.Printf("connector %s: unlink %s: %s", r.conn.ID, msg.SenderID, errkind.Of(err))
 		r.replyNotice(ctx, msg, "Couldn't unlink right now. Please try again.")
 		return
 	}
@@ -316,7 +317,7 @@ func (r *chatRunner) command(ctx context.Context, c protocol.Connector, msg Chat
 		}
 		iss, link, err := creator.CreateIssueFromChat(ctx, c, userID, title, desc)
 		if err != nil {
-			r.m.log.Printf("connector %s: /issue: %v", c.ID, err)
+			r.m.log.Printf("connector %s: /issue: %s", c.ID, errkind.Of(err))
 			r.setNotice("A /issue from chat failed: " + err.Error())
 			r.replyNotice(ctx, msg, chatGenericIssueError)
 			return true, nil
@@ -329,7 +330,7 @@ func (r *chatRunner) command(ctx context.Context, c protocol.Connector, msg Chat
 		if convID := r.m.commandConversationChat(ctx, r.provider, c, msg, userID); convID != "" {
 			if rec, ok := r.m.deps.Store.(IssueOriginRecorder); ok && iss.ID != "" {
 				if err := rec.SetIssueOriginConversation(ctx, iss.ID, convID); err != nil {
-					r.m.log.Printf("connector %s: record issue origin: %v", c.ID, err)
+					r.m.log.Printf("connector %s: record issue origin: %s", c.ID, errkind.Of(err))
 				}
 			}
 			r.m.logMessage(ctx, protocol.ConversationMessage{ConversationID: convID, Direction: "out", SenderKind: "connector", Text: text})

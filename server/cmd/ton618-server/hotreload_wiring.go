@@ -422,7 +422,7 @@ func runServeLoop(d serveLoopDeps) {
 			shutdownHTTPServers(shutCtx, httpServer, machineServer, d.logger, "graceful")
 			d.telemetryRT.Sink.Event(telemetry.Event{Type: telemetry.EventServerStopped, Source: "server", Severity: "info"})
 			if err := d.telemetryRT.Close(shutCtx); err != nil {
-				d.logger.Printf("telemetry shutdown error: %v", err)
+				d.logger.Printf("telemetry shutdown error: %s", errkind.Of(err))
 			}
 			d.logger.Printf("ton618-server stopped cleanly")
 			return

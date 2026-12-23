@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -320,7 +321,7 @@ func (r *githubRunner) saveState(ctx context.Context) {
 		return
 	}
 	if err := r.m.deps.Store.UpdateConnectorState(ctx, r.conn.ID, b); err != nil {
-		r.m.log.Printf("connector %s: save github cursor: %v", r.conn.ID, err)
+		r.m.log.Printf("connector %s: save github cursor: %s", r.conn.ID, errkind.Of(err))
 	}
 }
 
@@ -435,7 +436,7 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 		}
 		to, counts, err := r.route(ctx, repo, it)
 		if err != nil {
-			r.m.log.Printf("connector %s: route %s: %v", r.conn.ID, it.externalID, err)
+			r.m.log.Printf("connector %s: route %s: %s", r.conn.ID, it.externalID, errkind.Of(err))
 			retry(it)
 			continue
 		}
@@ -446,7 +447,7 @@ func (r *githubRunner) pollRepo(ctx context.Context, repo string) error {
 			continue
 		}
 		if _, err := r.m.deliver(ctx, r.conn, r.inbound(repo, it, to)); err != nil {
-			r.m.log.Printf("connector %s: deliver %s: %v", r.conn.ID, it.externalID, err)
+			r.m.log.Printf("connector %s: deliver %s: %s", r.conn.ID, it.externalID, errkind.Of(err))
 			r.m.unclaim(r.conn.ID, it.externalID)
 			retry(it)
 		}

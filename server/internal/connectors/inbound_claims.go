@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -11,7 +12,7 @@ import (
 func (m *Manager) claim(ctx context.Context, connectorID, externalID string) bool {
 	fresh, err := m.deps.Store.MarkConnectorMessage(ctx, connectorID, externalID)
 	if err != nil {
-		m.log.Printf("connector %s: dedupe %s: %v", connectorID, externalID, err)
+		m.log.Printf("connector %s: dedupe %s: %s", connectorID, externalID, errkind.Of(err))
 		return false
 	}
 	return fresh

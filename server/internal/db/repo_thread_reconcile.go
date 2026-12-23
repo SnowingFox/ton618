@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -288,7 +289,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 	// thread reads complete them on the fly.
 	for _, id := range cancelledTurns {
 		if err := d.StoreUnstoredEvents(ctx, id); err != nil {
-			log.Printf("complete the blocks of interrupted turn %s: %v", id, err)
+			log.Printf("complete the blocks of interrupted turn %s: %s", id, errkind.Of(err))
 		}
 	}
 	return stats, nil

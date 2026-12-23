@@ -153,8 +153,8 @@ func TestAsyncSinkCountsWriteFailures(t *testing.T) {
 	if st := s.Stats(); st.Failed != 2 || st.Written != 0 {
 		t.Fatalf("unexpected stats %+v", st)
 	}
-	if !strings.Contains(buf.String(), "db down") {
-		t.Fatalf("expected the write error to be logged, got %q", buf.String())
+	if !strings.Contains(buf.String(), "2 of 2 rows lost") || strings.Contains(buf.String(), "db down") {
+		t.Fatalf("expected the lost rows and no error text in the log, got %q", buf.String())
 	}
 	_ = s.Close(context.Background())
 }
@@ -450,7 +450,7 @@ func TestMultiSinkAndFallback(t *testing.T) {
 	if strings.Contains(out, "run.completed") || strings.Contains(out, "api_key.create") {
 		t.Fatalf("fallback logged routine records: %q", out)
 	}
-	if !strings.Contains(out, "machine.error") || !strings.Contains(out, "machine=m1") || !strings.Contains(out, "error=boom") || !strings.Contains(out, "credential.mint") {
+	if !strings.Contains(out, "machine.error") || !strings.Contains(out, "machine=m1") || !strings.Contains(out, "error=(unknown kind, 4 bytes of text)") || strings.Contains(out, "boom") || !strings.Contains(out, "credential.mint") {
 		t.Fatalf("fallback missed warnings: %q", out)
 	}
 	for i := 0; i < 100; i++ {

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -612,12 +613,12 @@ func (r *LarkRegistrar) poll(ctx context.Context, s *larkRegSession) {
 			}
 			var re *LarkRegistrationError
 			if errors.As(err, &re) && !re.transient() {
-				r.cfg.Logger.Printf("lark registration %s: %v", id, re)
+				r.cfg.Logger.Printf("lark registration %s: %s", id, errkind.Of(re))
 				r.fail(s, LarkRegReasonProtocol, re.Error())
 				return
 			}
 			// Network blips and 5xx pages: try again on the next tick.
-			r.cfg.Logger.Printf("lark registration %s: poll failed, retrying: %v", id, err)
+			r.cfg.Logger.Printf("lark registration %s: poll failed, retrying: %s", id, errkind.Of(err))
 			continue
 		}
 		switch {
@@ -679,7 +680,7 @@ func (r *LarkRegistrar) succeed(s *larkRegSession, res LarkRegistrationPoll, reg
 		}
 	}
 	if err != nil {
-		r.cfg.Logger.Printf("lark registration %s: bot info for new app %s: %v", s.view.ID, res.AppID, err)
+		r.cfg.Logger.Printf("lark registration %s: bot info for new app %s: %s", s.view.ID, res.AppID, errkind.Of(err))
 		r.fail(s, LarkRegReasonBotInfoFailed, "The app was created but its bot could not be reached: "+err.Error())
 		return
 	}
@@ -689,7 +690,7 @@ func (r *LarkRegistrar) succeed(s *larkRegSession, res LarkRegistrationPoll, reg
 		InstallerOpenID: res.OpenID, BotOpenID: bot.OpenID, BotName: bot.Name,
 	})
 	if err != nil {
-		r.cfg.Logger.Printf("lark registration %s: save connector: %v", s.view.ID, err)
+		r.cfg.Logger.Printf("lark registration %s: save connector: %s", s.view.ID, errkind.Of(err))
 		r.fail(s, LarkRegReasonCreateFailed, "The bot was created but the connector could not be saved: "+err.Error())
 		return
 	}
@@ -698,7 +699,7 @@ func (r *LarkRegistrar) succeed(s *larkRegSession, res LarkRegistrationPoll, reg
 	s.finishedAt = r.cfg.Now()
 	view := s.view
 	r.mu.Unlock()
-	r.cfg.Logger.Printf("lark registration %s: bot %q (%s app %s) connected as connector %s", view.ID, bot.Name, region, res.AppID, connectorID)
+	r.cfg.Logger.Printf("lark registration %s: bot (%s app %s) connected as connector %s", view.ID, region, res.AppID, connectorID)
 	r.done(s, view)
 }
 

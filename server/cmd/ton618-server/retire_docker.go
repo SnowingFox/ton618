@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -73,7 +74,7 @@ echo done`
 			continue
 		}
 		if res, err := tgt.ExecOnce(ctx, target.ExecRequest{Command: script, Shell: true, Timeout: 5 * time.Minute}); err != nil || res.ExitCode != 0 {
-			logger.Printf("retired docker machines: cleanup on node %q failed: %v", pool, err)
+			logger.Printf("retired docker machines: cleanup on node %q failed: %s", pool, errkind.Of(err))
 			continue
 		}
 	}
