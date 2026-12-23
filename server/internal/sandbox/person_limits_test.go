@@ -258,3 +258,81 @@ func TestAgent37KeyMark(t *testing.T) {
 		t.Fatal("the mark is not that of the sandbox's key")
 	}
 }
+
+// Six people start at once at one service: each thread gets a sandbox of its own, and gets the same one back later.
+func TestEveryPersonGetsTheirOwnSandbox(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, func(c *sandbox.Config) {
+		c.Person, c.MaxKeptPerson = sandbox.PersonLimits{Running: 1}, 2
+		c.IdleAfter, c.PausedRetention = time.Hour, time.Hour
+	}, "a")
+	var wg sync.WaitGroup
+	got := make([]*sandbox.Started, 6)
+	user := func(i int) string { return "usr-" + string(rune('a'+i)) }
+	for i := range got {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var err error
+			if got[i], err = e.otherWorkspace(t, e.svc, user(i)); err != nil {
+				t.Errorf("%s: %v", user(i), err)
+			}
+		}()
+	}
+	wg.Wait()
+	if t.Failed() {
+		return
+	}
+	disks := map[string]string{}
+	for i, st := range got {
+		if other, taken := disks[st.Conn.Ref]; taken || st.Conn.Ref == "" {
+			t.Errorf("%s has the disk %q of %s", user(i), st.Conn.Ref, other)
+		}
+		disks[st.Conn.Ref] = user(i)
+		row := e.get(st.Row.ID)
+		if row.OwnerUserID != user(i) || row.ProviderRef != st.Conn.Ref {
+			t.Errorf("%s: the row says %s, %s", user(i), row.OwnerUserID, row.ProviderRef)
+		}
+		e.svc.Hold(ctx, st, "trn_1", "trn_1")(ctx)
+		if _, err := e.svc.Pause(ctx, row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: user(i)}, "user"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, st := range got {
+		again, err := e.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: st.Row.WorkspaceID, ThreadID: st.Row.ThreadID, OwnerUserID: user(i), TurnID: "trn_2"})
+		if err != nil || again.Conn.Ref != st.Conn.Ref || again.Row.ID != st.Row.ID {
+			t.Errorf("%s: another sandbox after the wake: %v", user(i), err)
+		}
+	}
+}
+
+// "none" while a turn runs: the turn keeps its sandbox to its end. Then it is saved and paused, not deleted, and nothing starts.
+func TestNoneLetsARunningTurnFinish(t *testing.T) {
+	ctx, file := context.Background(), filepath.Join(t.TempDir(), "who")
+	e := newEnv(t, func(c *sandbox.Config) {
+		c.OnlyUsers, c.OnlyUsersFile, c.PausedRetention = sandbox.ParseOnlyUsers("*"), file, time.Hour
+	}, "a")
+	req := sandbox.StartRequest{WorkspaceID: e.ws, ThreadID: e.thread.ID, OwnerUserID: "usr-a", TurnID: "trn_1"}
+	st, err := e.svc.Ensure(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := e.svc.Hold(ctx, st, "trn_1", "trn_1")
+	if err := os.WriteFile(file, []byte("none\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.ReadGateNow()
+	for until := time.Now().Add(3 * e.cfg.IdleAfter); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		e.svc.Reconcile(ctx)
+		if r := e.get(st.Row.ID); r.State != protocol.CloudSandboxRunning || r.BusyHolder == "" {
+			t.Fatalf("the turn lost it: %s, held by %q", r.State, r.BusyHolder)
+		}
+	}
+	release(ctx)
+	if r := e.waitState(st.Row.ID, protocol.CloudSandboxPaused, 10*time.Second); r.SaveOutcome != db.CloudSaveSaved || r.EndPermit != "" {
+		t.Errorf("saved: %q, permit to end: %q", r.SaveOutcome, r.EndPermit)
+	}
+	if _, err := e.svc.Ensure(ctx, req); !errors.Is(err, sandbox.ErrNotForYou) {
+		t.Errorf("it starts again: %v", err)
+	}
+}
