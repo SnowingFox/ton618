@@ -121,9 +121,12 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 	if at.IsZero() || at.After(now) {
 		at = now
 	}
-	runMS := int64(0)
-	if r.LastRunningAt != nil {
-		runMS = at.Sub(*r.LastRunningAt).Milliseconds()
+	runMS, since := int64(0), r.LastRunningAt
+	if r.State == protocol.CloudSandboxResuming { // a wake that was cut: its run began with it
+		since = r.MeteredAt
+	}
+	if since != nil {
+		runMS = max(0, at.Sub(*since).Milliseconds())
 	}
 	s.meter(ctx, r, at)
 	r.ProviderUntil = s.providerUntil(r, info)

@@ -252,7 +252,7 @@ type Service struct {
 	ender          TurnEnder
 	copier         DiskCopier // nil: this server copies no disks
 	sweepCopies    func(ctx context.Context) (int, error)
-	copyProblem    atomic.Pointer[error] // why there are no copies now, as it was logged
+	copyProblem    atomic.Pointer[string] // why there are no copies now, as it was logged
 	places         placeQueue
 	uses           openUses
 	terminals      terminals

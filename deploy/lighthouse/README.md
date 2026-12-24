@@ -231,7 +231,7 @@ sudo docker exec -it ton618-postgres psql -U ton618 ton618
 |---|---|
 | `db/ton618.pgdump`, `db/ton618_telemetry.pgdump` | `pg_dump -Fc` of every ton618 database in `ton618-postgres` |
 | `files.tar.gz` | `/var/lib/ton618` (`secret.key`, `local-secret`, `blobs/`; not `worktrees/`, not `saves/`), `/etc/ton618` (env files, Postgres password, gateway keys, `backup.pass`), `/etc/cloudflared` (tunnel config and credentials) |
-| not in it: `saves/` | the checked saves of cloud sandboxes (`TON618_CLOUD_SAVES_DIR`). They have no second copy: when this disk is lost, they are lost |
+| not in it: `saves/` | the checked saves of cloud sandboxes (`TON618_CLOUD_SAVES_DIR`). They have no second copy: when this disk is lost, they are lost. After a restore on a new host, run `sudo -u ton618 touch /var/lib/ton618/saves/ton618-saves`; until then the server stores no new ones, because it can't tell a lost folder from one that is away |
 | `INFO` | time, release, Postgres version, sizes and the row count of every table, read from the same snapshot as the dump |
 | `SHA256SUMS` | checksums of the above |
 

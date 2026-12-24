@@ -12,7 +12,7 @@ type CloudDiskCopy struct {
 	ID        string           `json:"id"`
 	At        string           `json:"at"`
 	Bytes     int64            `json:"bytes"`
-	Complete  bool             `json:"complete"`           // everything in /workspace is in it
+	Complete  bool             `json:"complete"`           // everything in /workspace is in it, but .drive: those files go to the captain's Drive
 	NotSaved  []string         `json:"notSaved,omitempty"` // by name, at most 50
 	NotSavedN int              `json:"notSavedCount,omitempty"`
 	Doubts    []string         `json:"doubts,omitempty"`    // why the list itself may not be all

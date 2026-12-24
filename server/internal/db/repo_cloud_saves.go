@@ -70,18 +70,17 @@ func scanCloudSave(row pgx.CollectableRow) (s CloudSave, err error) {
 	return s, json.Unmarshal(report, &s.Report)
 }
 
-// threadsOfDisk are all that ever worked on the disk of a sandbox, by id, and whether one of them was deleted.
-func threadsOfDisk(ctx context.Context, tx pgx.Tx, sandboxID string) (ids []string, deleted bool, err error) {
-	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.thread_id FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id UNION SELECT s.thread_id WHERE s.thread_id <> '' ORDER BY 1),
-		EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.deleted_at IS NOT NULL)
-		FROM cloud_sandboxes s WHERE s.id = $1`, sandboxID).Scan(&ids, &deleted)
+// threadsOfDisk are all that ever worked on the disk of a sandbox, by id, also those that were deleted since.
+func threadsOfDisk(ctx context.Context, tx pgx.Tx, sandboxID string) (ids []string, err error) {
+	err = tx.QueryRow(ctx, `SELECT ARRAY(SELECT m.thread_id FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id UNION SELECT s.thread_id WHERE s.thread_id <> '' ORDER BY 1)
+		FROM cloud_sandboxes s WHERE s.id = $1`, sandboxID).Scan(&ids)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, ErrCloudSaveLate
+		return nil, ErrCloudSaveLate
 	}
-	return ids, deleted, err
+	return ids, err
 }
 
-// lockThreads holds on to threads, so that none of them is deleted meanwhile. Always before a sandbox, like a deletion.
+// lockThreads holds on to threads, so that none of them is deleted meanwhile. all is false when one was deleted before. Always before a sandbox, like a deletion.
 func lockThreads(ctx context.Context, tx pgx.Tx, ids []string) (all bool, err error) {
 	rows, err := tx.Query(ctx, `SELECT id FROM threads WHERE id = ANY($1) ORDER BY id FOR KEY SHARE`, ids)
 	if err != nil {
@@ -97,13 +96,13 @@ func lockThreads(ctx context.Context, tx pgx.Tx, ids []string) (all bool, err er
 func (d *DB) BeginCloudSaveCopy(ctx context.Context, id string, r CloudSandboxRow, bytes, all int64, takes time.Duration) (CloudSave, error) {
 	var out CloudSave
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		threads, deleted, err := threadsOfDisk(ctx, tx, r.ID)
+		threads, err := threadsOfDisk(ctx, tx, r.ID)
 		if err != nil {
 			return err
 		}
 		if there, err := lockThreads(ctx, tx, threads); err != nil {
 			return err
-		} else if deleted || !there || len(threads) == 0 {
+		} else if !there || len(threads) == 0 {
 			return ErrCloudSaveNobodys
 		}
 		if err := lockSavedSandbox(ctx, tx, r.ID, threads, r.UseCount, r.OpSeq); err != nil {
@@ -156,16 +155,11 @@ func lockSavedSandbox(ctx context.Context, tx pgx.Tx, id string, threads []strin
 	if err != nil {
 		return err
 	}
-	now, deleted, err := threadsOfDisk(ctx, tx, id)
-	switch {
-	case err != nil:
-		return err
-	case deleted:
-		return ErrCloudSaveNobodys
-	case !same || !slices.Equal(now, threads):
-		return ErrCloudSaveLate
+	now, err := threadsOfDisk(ctx, tx, id)
+	if err == nil && (!same || !slices.Equal(now, threads)) {
+		err = ErrCloudSaveLate
 	}
-	return nil
+	return err
 }
 
 // StageCloudSave notes that the file of s was read back and checked. It is no copy that counts yet: its sandbox still runs, and

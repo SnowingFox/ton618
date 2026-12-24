@@ -30,7 +30,8 @@ type DiskCopies interface {
 // SetDiskCopies wires them (nil = this server keeps none).
 func (s *Server) SetDiskCopies(c DiskCopies) { s.diskCopies = c }
 
-// readsCopy returns the threads whose work is in a copy, when p can open every one of them now.
+// readsCopy returns the threads whose work is in a copy, when p can open every one of them now. The threads of somebody's own
+// project are private (migration 091).
 func (s *Server) readsCopy(ctx context.Context, p auth.Principal, row db.CloudSandboxRow, c db.CloudSave) ([]protocol.CloudThreadRef, bool, error) {
 	if len(c.Threads) == 0 || p.Kind == auth.PrincipalTurn || p.Kind == auth.PrincipalAnonymous || !s.maySeeOnly(p, row.ProjectOnlyUserID) {
 		return nil, false, nil
@@ -43,12 +44,6 @@ func (s *Server) readsCopy(ctx context.Context, p auth.Principal, row db.CloudSa
 	for _, th := range threads {
 		if !s.canAccessThread(p, th) {
 			return nil, false, nil
-		}
-		if th.ProjectID != "" {
-			proj, err := s.db.GetProject(ctx, th.ProjectID)
-			if err != nil || !s.maySeeOnly(p, proj.OnlyUserID) {
-				return nil, false, err
-			}
 		}
 		out = append(out, protocol.CloudThreadRef{ID: th.ID, Code: th.Code, Title: th.Title})
 	}
@@ -150,6 +145,7 @@ func (s *Server) handleDownloadDiskCopy(w http.ResponseWriter, r *http.Request) 
 		}
 	})
 	defer wait.Stop()
+	defer out.end()
 	if err := s.diskCopies.WriteZip(ctx, all[i], out); err != nil {
 		log.Printf("cloud: sandbox=%s: download of a copy: %s", row.ID, errkind.Of(err))
 		if out.begun() {

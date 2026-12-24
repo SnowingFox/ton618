@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -17,8 +18,8 @@ import (
 
 // DiskCopier copies the disk of a sandbox to the server and checks the copy.
 type DiskCopier interface {
-	// Ready says why no copy can be stored now.
-	Ready(ctx context.Context) error
+	// Ready says why no copy can be stored now, "" when one can. The operator reads it in the log, so it is a fixed text.
+	Ready(ctx context.Context) (problem string, err error)
 	// Stage makes a checked copy through the agent nodeID. It counts only with PauseWithCloudSave.
 	Stage(ctx context.Context, r db.CloudSandboxRow, nodeID string) (db.CloudSave, error)
 	// Forget deletes the files of copies that a newer one has replaced.
@@ -87,16 +88,19 @@ func (s *Service) CopyDisks(ctx context.Context) {
 		if errors.Is(err, db.ErrNotFound) {
 			return
 		}
+		problem := ""
 		if err == nil {
-			err = s.copier.Ready(ctx)
+			problem, err = s.copier.Ready(ctx)
 		}
 		if err != nil {
-			if last := s.copyProblem.Swap(&err); last == nil || (*last).Error() != err.Error() { // once, not every minute
-				s.logf("cloud: no copies of disks now: %v", err)
+			problem = errkind.Of(err)
+		}
+		if last := s.copyProblem.Swap(&problem); problem != "" {
+			if last == nil || *last != problem { // once, not every minute
+				s.logf("cloud: no copies of disks now: %s", problem)
 			}
 			return
 		}
-		s.copyProblem.Store(nil)
 		skip = append(skip, r.ID)
 		s.copyDisk(ctx, r)
 	}
@@ -113,7 +117,6 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	if !ok {
 		return
 	}
-	began := s.now()
 	cctx, cancel := context.WithTimeout(ctx, copyTime)
 	defer cancel()
 	cctx, stop := context.WithCancelCause(cctx)
@@ -140,7 +143,7 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	if cause := context.Cause(cctx); err != nil && errors.Is(cause, errCopyStopped) {
 		err = errCopyStopped
 	}
-	if perr := s.restAfterCopy(ctx, e, r, began, saved); err == nil {
+	if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
 		err = perr
 	}
 	if err != nil {
@@ -204,7 +207,7 @@ func (s *Service) watchCopy(ctx context.Context, r db.CloudSandboxRow, stop cont
 // restAfterCopy pauses the sandbox again. Only when the provider confirms that at once, the copy saved becomes the one that
 // counts, in the same transaction. Without a clear answer it may have run on: then nobody uses that copy, the former one
 // stays, and the reconciler settles the sandbox like every open wake. The error says why saved doesn't count.
-func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, began time.Time, saved *db.CloudSave) error {
+func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, saved *db.CloudSave) error {
 	ctx = context.WithoutCancel(ctx)
 	system := Actor{Kind: protocol.CloudActorSystem}
 	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil {
@@ -219,9 +222,7 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 	if gerr != nil || cur.OpSeq != r.OpSeq || cur.State != protocol.CloudSandboxResuming {
 		return fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
 	}
-	run := cur
-	run.MeteredAt = &began
-	s.meter(ctx, run, s.now())
+	s.meter(ctx, cur, s.now()) // from the start of the copy
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
 		s.logSandbox(r, "pause after a copy of its disk: %v", err)

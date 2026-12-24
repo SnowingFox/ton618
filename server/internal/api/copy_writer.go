@@ -22,3 +22,6 @@ func (c *copyWriter) Write(b []byte) (int, error) {
 	_ = http.NewResponseController(c.w).SetWriteDeadline(time.Now().Add(copyStall)) // where the connection can do that
 	return c.w.Write(b)
 }
+
+// end takes the deadline back: the next answer on the same connection has nothing to do with this one.
+func (c *copyWriter) end() { _ = http.NewResponseController(c.w).SetWriteDeadline(time.Time{}) }

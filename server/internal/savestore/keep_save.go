@@ -41,7 +41,17 @@ func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes 
 }
 
 // Ready says why no save can be stored now, before a sandbox is started for one.
-func (k *Keeper) Ready(ctx context.Context) error {
+func (k *Keeper) Ready(ctx context.Context) (problem string, err error) {
+	err = k.ready(ctx)
+	for _, known := range []error{ErrFolderGone, ErrNoSpace, db.ErrCloudSavesFull} { // texts of ours, with nothing of a person in them
+		if errors.Is(err, known) {
+			return known.Error(), nil
+		}
+	}
+	return "", err
+}
+
+func (k *Keeper) ready(ctx context.Context) error {
 	if err := k.takeFolder(ctx); err != nil {
 		return err
 	}

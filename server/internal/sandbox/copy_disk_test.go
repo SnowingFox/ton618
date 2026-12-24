@@ -30,8 +30,8 @@ type copier struct {
 	forgot []string
 }
 
-func (c *copier) Ready(context.Context) error { return nil }
-func (c *copier) Forget(ids []string)         { c.forgot = append(c.forgot, ids...) }
+func (c *copier) Ready(context.Context) (string, error) { return "", nil }
+func (c *copier) Forget(ids []string)                   { c.forgot = append(c.forgot, ids...) }
 
 func (c *copier) Stage(ctx context.Context, r db.CloudSandboxRow, _ string) (db.CloudSave, error) {
 	c.begun.Add(1)
@@ -172,13 +172,26 @@ func TestSomebodyNeedsTheSandboxDuringACopy(t *testing.T) {
 		},
 		"a person ends it":   func(e *env, r db.CloudSandboxRow) error { _, err := e.end(r.ID); return err },
 		"another one's turn": func(e *env, r db.CloudSandboxRow) error { _, err := e.startOther("full"); return err },
+		"another one's wake": nil, // set below
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, c, r := newCopyEnv(t)
 			former := e.copyOnce(r.ID)
 			e.wake(r.ID)
 			e.pauseByHand(r.ID)
-			if name == "another one's turn" {
+			var other *sandbox.Started
+			if name == "another one's wake" {
+				var err error
+				if other, err = e.startOther("sleeps"); err != nil {
+					t.Fatal(err)
+				}
+				e.pauseByHand(other.Row.ID)
+				need = func(e *env, _ db.CloudSandboxRow) error {
+					_, err := e.svc.Resume(context.Background(), other.Row.ID, person)
+					return err
+				}
+			}
+			if name == "another one's turn" || name == "another one's wake" {
 				e.sql(`UPDATE cloud_services SET max_running = 1 WHERE id = $1`, r.ServiceID)
 				if err := e.svc.LoadServices(context.Background()); err != nil {
 					t.Fatal(err)
@@ -205,7 +218,7 @@ func TestSomebodyNeedsTheSandboxDuringACopy(t *testing.T) {
 			switch name {
 			case "a person ends it":
 				want = protocol.CloudSandboxKilled
-			case "another one's turn":
+			case "another one's turn", "another one's wake":
 				want = protocol.CloudSandboxPaused
 			}
 			if got := e.get(r.ID); got.State != want || !slices.Equal(e.copies(r.ID), []string{former}) || got.CopyFails != 0 {
@@ -227,8 +240,13 @@ func TestAHoldStopsACopy(t *testing.T) {
 		if _, err := e.store.StartTurnHold(ctx, "test", 5); err != nil {
 			return err
 		}
-		<-cctx.Done()
-		return cctx.Err()
+		select {
+		case <-cctx.Done():
+			return cctx.Err()
+		case <-time.After(20 * time.Second):
+			t.Error("the hold did not stop it")
+			return nil
+		}
 	}
 	e.svc.CopyDisks(ctx)
 	if got := e.get(r.ID); got.State != protocol.CloudSandboxPaused || len(e.copies(r.ID)) != 0 {
@@ -379,7 +397,7 @@ func TestACopyOfASharedDiskWithRealFiles(t *testing.T) {
 	f.sql(`DELETE FROM threads WHERE id = $1`, f.crew[1])
 	f.svc.SetCopySweep(keeper.Sweep)
 	f.svc.CopiesDeleted(ctx)
-	if left, _ := os.ReadDir(saves); len(left) != 0 || len(f.copies(f.box.ID)) != 0 {
-		t.Errorf("after one of them was deleted: %d files, copies %q", len(left), f.copies(f.box.ID))
+	if left, _ := filepath.Glob(filepath.Join(saves, "*.save")); len(left) != 0 || len(f.copies(f.box.ID)) != 0 {
+		t.Errorf("after one of them was deleted: files %q, copies %q", left, f.copies(f.box.ID))
 	}
 }

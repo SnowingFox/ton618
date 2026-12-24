@@ -85,6 +85,13 @@ func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 	want("both open", "viewer", d.viewerTok, true)
 	want("both open", "admin", d.adminTok, true)
 	want("both open", "its own agent", d.agentToken(d.owner.ID, nil), false)
+	// A plain link names no workspace.
+	if rec := d.do(d.creatorTok, "", http.MethodGet, box+"/copies/"+s.ID+"/download", nil); rec.Code != http.StatusOK {
+		t.Errorf("a link: %d %s", rec.Code, rec.Body)
+	}
+	if rec := d.do(d.outsideTok, "", http.MethodGet, box+"/copies/"+s.ID+"/download", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("a link that somebody outside of the workspace opens: %d", rec.Code)
+	}
 	d.sql(`UPDATE threads SET visibility = 'private', editor_user_ids = '{}' WHERE id = $1`, d.joined.ID)
 	want("one is private", "creator", d.creatorTok, true)
 	want("one is private", "editor", d.editorTok, false)
@@ -96,6 +103,16 @@ func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 	d.sql(`UPDATE threads SET visibility = 'workspace' WHERE id = $1`, d.joined.ID)
 	want("somebody's own project", "creator", d.creatorTok, true)
 	want("somebody's own project", "admin", d.adminTok, false)
+	// Only the project of another thread in the copy is somebody's own, not the one of the sandbox.
+	own, err := d.store.CreateProject(context.Background(), protocol.Project{WorkspaceID: d.teamWS.ID, Name: "own " + uuid.NewString(), CreatedByUserID: d.creator.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sql(`UPDATE projects SET only_user_id = '' WHERE id = $1`, d.owner.ProjectID)
+	d.sql(`UPDATE projects SET only_user_id = $2 WHERE id = $1`, own.ID, d.creator.ID)
+	d.sql(`UPDATE threads SET project_id = $2 WHERE id = $1`, d.joined.ID, own.ID)
+	want("a member's own project", "creator", d.creatorTok, true)
+	want("a member's own project", "admin", d.adminTok, false)
 }
 
 func TestACopyThatCannotBeRead(t *testing.T) {
