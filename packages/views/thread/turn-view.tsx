@@ -24,6 +24,7 @@ import {
 import {
   isSilentCompletedChatTurn,
   isSilentReplyText,
+  silentReplyNote,
 } from "./chat-silent-turn-model";
 import { CrewSteerLabels, CrewUpdateTurn, useChatTurn, useCrewTurnView } from "./crew-update-turn";
 import { EarlierUpdates } from "./earlier-updates";
@@ -317,18 +318,20 @@ export const TurnView = React.memo(function TurnView({
 
   const fullAssistantText = React.useMemo(() => {
     const parts: string[] = [];
+    // Outside a chat a note above [no-reply] is on screen like any text.
+    const silent = (content: string) => (room ? isSilentReplyText(content) : silentReplyNote(content) === "");
     for (const seg of segments) {
-      if (seg.finalTextBlock && !isSilentReplyText(seg.finalTextBlock.content)) {
+      if (seg.finalTextBlock && !silent(seg.finalTextBlock.content)) {
         parts.push(seg.finalTextBlock.content);
       } else if (seg.pureTextBlocks.length > 0) {
         const visible = seg.pureTextBlocks
-          .filter((b) => !isSilentReplyText(b.content))
+          .filter((b) => !silent(b.content))
           .map((b) => b.content);
         if (visible.length > 0) parts.push(visible.join("\n\n"));
       }
     }
     return parts.join("\n\n");
-  }, [segments]);
+  }, [segments, room]);
 
   // The turn's cloud machine is still waking: a status line replaces the empty work group.
   const machineStatus =

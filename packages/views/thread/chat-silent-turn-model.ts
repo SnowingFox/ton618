@@ -1,4 +1,4 @@
-import type { TurnRecord } from "@ton618/core";
+import type { TextBlock, TurnRecord } from "@ton618/core";
 import type { ChatRoom } from "../workstreams/chat-presentation";
 import type { TurnSegment } from "./transcript-model";
 
@@ -22,6 +22,21 @@ export function silentReplyNote(content: string | null | undefined): string | nu
 export function isSilentReplyText(content: string | null | undefined): boolean {
   return silentReplyNote(content) !== null;
 }
+
+/** One copy per block, so that a turn that goes on doesn't draw the note anew with every word. */
+const notesForPerson = new WeakMap<object, TextBlock>();
+const shownNotes = new WeakSet<object>();
+
+/** The note above a marker, as a text that shows whatever the captain did after it (`withNoteForPerson`). */
+export function withoutMarker(block: TextBlock): TextBlock {
+  const copy = notesForPerson.get(block) ?? { ...block, content: silentReplyNote(block.content) ?? block.content };
+  notesForPerson.set(block, copy);
+  shownNotes.add(copy);
+  return copy;
+}
+
+/** This text is all that somebody gets as an answer. */
+export const isNoteForPerson = (block: object): boolean => shownNotes.has(block);
 
 /** A text that still arrives, without a last line that is the marker or can still become it. */
 export function withoutArrivingMarker(text: string): string {
