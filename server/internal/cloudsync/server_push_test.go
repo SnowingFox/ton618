@@ -394,3 +394,46 @@ func TestServerProofReadsTheHostAgain(t *testing.T) {
 		t.Error("saved even though no branch holds report.csv")
 	}
 }
+
+// What the host has already is saved, wherever it is: a pull request that was merged and whose branch is gone, or a branch
+// that somebody went on with. The server looks, because the sandbox can't fetch (TON-467).
+func TestServerKnowsWorkThatTheHostHas(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		host func(r *serverRig, elsewhere, tip string)
+	}{
+		"merged, and the branch is gone": {func(r *serverRig, elsewhere, tip string) {
+			r.git(elsewhere, "checkout", "-q", "main")
+			r.git(elsewhere, "merge", "-q", "--no-ff", "-m", "merge", tip)
+			r.git(elsewhere, "push", "-q", "origin", "main")
+			r.git(elsewhere, "push", "-q", "origin", ":ton/fix")
+		}},
+		"somebody went on with the branch": {func(r *serverRig, elsewhere, _ string) {
+			commitIn(r.pushRig, elsewhere, "more.txt", "x")
+			r.git(elsewhere, "push", "-q", "origin", "ton/fix")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newServerRig(t)
+			r.write("a.txt", "a\n")
+			r.commit("a")
+			if _, _, doubt, err := r.save(); err != nil || doubt != "" {
+				t.Fatal(doubt, err)
+			}
+			tip := r.git(r.work, "rev-parse", "HEAD")
+			elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+			r.git(filepath.Dir(elsewhere), "clone", "-q", "-b", "ton/fix", r.remote, elsewhere)
+			tc.host(r, elsewhere, tip)
+			was := r.remoteTip("ton/fix")
+			r.pushes.Store(0)
+			_, left, doubt, err := r.save()
+			if err != nil || doubt != "" || len(left) != 0 {
+				t.Errorf("save: %v, %q, %v", left, doubt, err)
+			}
+			if n := r.pushes.Load(); n != 0 || r.remoteTip("ton/fix") != was {
+				t.Errorf("%d pushes, the branch is %q, was %q", n, r.remoteTip("ton/fix"), was)
+			}
+		})
+	}
+}

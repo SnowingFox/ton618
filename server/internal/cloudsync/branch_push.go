@@ -186,7 +186,8 @@ func (p BranchPush) remoteHeads(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.Remote.Heads(ctx, strings.Fields(ids))
+	head, tips, _ := strings.Cut(ids, "\n") // "" = nothing is committed yet
+	return p.Remote.Heads(ctx, strings.TrimSpace(head), strings.Fields(tips))
 }
 
 func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (string, error) {
@@ -328,9 +329,10 @@ emit() {
 }
 `
 
-// offerScript names commits of the checkout, so that the server can say which of them the remote has: every tip, then the
-// newest. One that it doesn't name only makes the list of unpublished files longer.
-const offerScript = `git rev-list --no-walk --all HEAD 2>/dev/null || :
+// offerScript names commits of the checkout, so that the server can say which of them the remote has: HEAD on the first line,
+// then every tip and the newest ones. One that it doesn't name only makes the list of unpublished files longer.
+const offerScript = `echo "$sha"
+git rev-list --no-walk --all HEAD 2>/dev/null || :
 if [ -n "$sha" ]; then git rev-list --max-count=20000 --all HEAD; fi
 `
 
@@ -342,7 +344,11 @@ if [ -n "$sha" ]; then git rev-list --max-count=20000 --all HEAD; fi
 const outgoingScript = `if [ -z "$sha" ]; then echo none; exit 0; fi
 echo "$sha"
 at() { awk -v ref="$1" '$2 == ref { print $1 }' "$tmp/heads"; }
-if [ "$from" = server ]; then cat > "$tmp/heads"; else
+if [ "$from" = server ]; then
+  cat > "$tmp/heads"
+  # The branch or the default branch has it. A branch that was merged and deleted there is not made again.
+  if awk -v id="$sha" '$1 == id && $2 == "contained" { found = 1 } END { exit !found }' "$tmp/heads"; then echo none; exit 0; fi
+else
 up=$(git rev-parse --verify -q --symbolic-full-name '@{u}' 2>/dev/null) || up=
 case "$up" in
 refs/remotes/origin/*)

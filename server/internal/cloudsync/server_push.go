@@ -16,9 +16,10 @@ import (
 
 // Remote is asked instead of the checkout's origin (BranchPush.Remote).
 type Remote interface {
-	// Heads is what the remote has of ids, commits of the checkout: "id<tab>known" for the newest ones, and "id<tab>ref" for
-	// the branch itself. Nothing else about the repository gets into the sandbox.
-	Heads(ctx context.Context, ids []string) ([]byte, error)
+	// Heads is what the remote has of ids, commits of the checkout: "id<tab>known" for the newest ones, "id<tab>ref" for the
+	// branch itself, and "head<tab>contained" when the branch or the default branch has the commit head in its history.
+	// Nothing else about the repository gets into the sandbox.
+	Heads(ctx context.Context, head string, ids []string) ([]byte, error)
 	// Refresh reads the remote again, so that what Heads says next is true now.
 	Refresh(ctx context.Context) error
 	// Publish makes the commit sha the tip of the branch, or fails.
@@ -181,12 +182,17 @@ func (s *ServerPush) Refresh(ctx context.Context) error {
 	return nil
 }
 
-func (s *ServerPush) Heads(ctx context.Context, ids []string) ([]byte, error) {
+func (s *ServerPush) Heads(ctx context.Context, head string, ids []string) ([]byte, error) {
 	var out bytes.Buffer
 	if id := s.heads["refs/heads/"+s.Branch]; id != "" {
 		out.WriteString(id + "\trefs/heads/" + s.Branch + "\n")
 	}
-	known, err := s.newestKnown(ctx, ids)
+	if yes, err := s.contained(ctx, head); err != nil {
+		return nil, err
+	} else if yes {
+		out.WriteString(head + "\tcontained\n")
+	}
+	known, err := s.newestKnown(ctx, append([]string{head}, ids...))
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +201,26 @@ func (s *ServerPush) Heads(ctx context.Context, ids []string) ([]byte, error) {
 		out.WriteString(id + "\tknown\n")
 	}
 	return out.Bytes(), nil
+}
+
+// contained: the branch or the default branch of the host has the commit id in its history.
+func (s *ServerPush) contained(ctx context.Context, id string) (bool, error) {
+	if !isObjectID(id) {
+		return false, nil
+	}
+	var tips []string
+	for _, branch := range []string{s.Branch, s.Default} {
+		if tip := s.heads["refs/heads/"+branch]; tip != "" {
+			tips = append(tips, tip)
+		}
+	}
+	if len(tips) == 0 {
+		return false, nil
+	}
+	found := false
+	lines := &lineReader{each: func(line string) { found = found || line == id }}
+	err := s.gitTo(ctx, false, nil, lines, append([]string{"rev-list"}, tips...)...)
+	return found, err
 }
 
 // newestKnown returns those of ids that a branch or tag of the host has, without the ones that another of them comes after.

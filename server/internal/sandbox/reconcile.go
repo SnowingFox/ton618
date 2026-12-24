@@ -248,20 +248,34 @@ func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Inf
 		}
 		return
 	}
+	if s.pastDate(r) && r.SaveOutcome != db.CloudSaveNoResult {
+		// What a save found says what the remote had then. It can have lost the branch since, so only a save right before the
+		// end permits it (TON-467).
+		if err := s.MayChange(ctx, r); err != nil {
+			return
+		}
+		cur, err := s.db.GetCloudSandbox(ctx, r.ID)
+		if err != nil || cur.State != protocol.CloudSandboxPaused {
+			return
+		}
+		r = cur
+	}
 	if s.lastSaveDue(r) {
 		if unlock, err := s.tryLockThreads(ctx, r); err == nil {
 			defer unlock()
 			s.lastSave(ctx, r)
 		}
-		return
 	}
-	s.endPastDate(ctx, r)
 }
 
-// endPastDate ends a used sandbox whose date has passed, when the database permits it. Without a result of its last save, a
+func (s *Service) pastDate(r db.CloudSandboxRow) bool {
+	return r.UseCount > 0 && !r.Spare && r.KeepUntil != nil && !s.now().Before(*r.KeepUntil)
+}
+
+// endPastDate ends a used sandbox whose date has passed, right after the save that found r, when the database permits it. Without a result of its last save, a
 // proof or a warning it stays. A spare one has no date: it stays until an operator decides.
 func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
-	if r.UseCount == 0 || r.Spare || r.KeepUntil == nil || s.now().Before(*r.KeepUntil) ||
+	if !s.pastDate(r) ||
 		(r.SaveOutcome != db.CloudSaveSaved && (r.SaveOutcome != db.CloudSaveRefused || r.WarnedAt == nil)) {
 		return false
 	}
