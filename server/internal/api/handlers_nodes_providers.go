@@ -46,7 +46,7 @@ func (s *Server) mergedNodesForScope(ctx context.Context, p auth.Principal) []pr
 			continue
 		}
 		live, online := liveByID[n.ID]
-		out = append(out, nodeWithStatus(n, live, online))
+		out = append(out, s.withKeepAwake(p, nodeWithStatus(n, live, online)))
 	}
 	// Never use an unpersisted daemon's self-reported kind, owner or access.
 	return out
@@ -79,6 +79,11 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.sshNodeStatus(ctx, n))
 		return
 	}
+	writeJSON(w, http.StatusOK, s.withKeepAwake(auth.FromContext(ctx), s.liveNode(n)))
+}
+
+// liveNode is a stored node with what its connection says now.
+func (s *Server) liveNode(n protocol.NodeInfo) protocol.NodeInfo {
 	var live protocol.NodeInfo
 	online := false
 	if s.nodeHub != nil {
@@ -87,7 +92,7 @@ func (s *Server) handleGetNode(w http.ResponseWriter, r *http.Request) {
 			online = live.Status == protocol.NodeStatusOnline
 		}
 	}
-	writeJSON(w, http.StatusOK, nodeWithStatus(n, live, online))
+	return nodeWithStatus(n, live, online)
 }
 
 func (s *Server) handleListProviders(w http.ResponseWriter, r *http.Request) {

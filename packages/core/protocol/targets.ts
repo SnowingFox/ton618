@@ -30,6 +30,8 @@ export interface NodeInfo {
   capabilities?: string[];
   lastSeenAt: string;
   createdAt?: string;
+  /** The switch "Keep awake while agents work" (TON-473). Only for the owner, and only on a Mac that can do it. */
+  keepAwake?: boolean;
 }
 
 /** "cloud" is the per-workspace virtual target of cloud threads (TON-203); never listed as a device. */

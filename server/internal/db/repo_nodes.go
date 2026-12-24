@@ -14,7 +14,7 @@ import (
 
 // --- Nodes ---
 
-const nodeColumns = `id, workspace_id, name, hostname, os, arch, embedded, kind, owner_user_id, ` + deviceAccessSQL + `, status, version, capabilities, last_seen_at, created_at, revoked_at`
+const nodeColumns = `id, workspace_id, name, hostname, os, arch, embedded, kind, owner_user_id, ` + deviceAccessSQL + `, status, version, capabilities, last_seen_at, created_at, revoked_at, keep_awake`
 
 func scanNode(row pgx.Row) (protocol.NodeInfo, error) {
 	var n protocol.NodeInfo
@@ -25,7 +25,7 @@ func scanNode(row pgx.Row) (protocol.NodeInfo, error) {
 	err := row.Scan(
 		&n.ID, &n.WorkspaceID, &n.Name, &n.Hostname, &n.OS, &n.Arch, &n.Embedded,
 		&n.Kind, &n.OwnerUserID, &n.Access,
-		&status, &n.Version, &rawCaps, &lastSeenAt, &createdAt, &revokedAt,
+		&status, &n.Version, &rawCaps, &lastSeenAt, &createdAt, &revokedAt, &n.KeepAwakeOn,
 	)
 	if err != nil {
 		return protocol.NodeInfo{}, mapNotFound(err)
@@ -125,6 +125,14 @@ func (d *DB) ListNodes(ctx context.Context, workspaceID string) ([]protocol.Node
 		out = append(out, n)
 	}
 	return out, rows.Err()
+}
+
+// SetNodeKeepAwake stores the switch of a device (TON-473) for its owner. Nobody else finds it.
+func (d *DB) SetNodeKeepAwake(ctx context.Context, id, ownerUserID string, on bool) (protocol.NodeInfo, error) {
+	return scanNode(d.pool.QueryRow(ctx, `
+		UPDATE nodes SET keep_awake = $3, updated_at = NOW()
+		WHERE id = $1 AND owner_user_id = $2 AND $2 <> '' AND revoked_at IS NULL
+		RETURNING `+nodeColumns, id, ownerUserID, on))
 }
 
 func (d *DB) UpdateNodeStatus(ctx context.Context, id string, status protocol.NodeStatus) error {

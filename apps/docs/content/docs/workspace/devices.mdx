@@ -103,6 +103,12 @@ The code is the proof that you're at that computer: whoever types it adds the co
 
 An offline device shows **Offline · last seen …** in **Devices** after a few minutes, with how to bring it back: **Open Ton618** on that computer for one the desktop app added, `ton618-daemon start` for one paired from a terminal.
 
+### Keep a Mac awake
+
+A sleeping Mac stops its agents. On your own Mac, open it in **Devices** and turn on **Keep awake while agents work**. It is off by default, and only you can see and change it. While an agent works on it, the Mac then doesn't fall asleep because nobody touches it, only on the charger. A few seconds after the last agent ends, after you pull the charger or turn it off, the Mac sleeps as usual again. Your energy settings stay as they are.
+
+The switch is there for the Mac that runs the server, and for a paired Mac once its `ton618-daemon` can do it. Linux computers, SSH hosts and Cloud don't have it.
+
 ### When the connection drops
 
 A lost connection doesn't end running agents. They keep working on the computer, and when it reconnects the thread catches up: no output is missing or repeated, and messages, approvals and Stop work again. During a longer gap the thread shows **Reconnecting**.
