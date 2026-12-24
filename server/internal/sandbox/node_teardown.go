@@ -46,6 +46,18 @@ func (s *Service) ActiveHolders(sandboxID string) int {
 	return n
 }
 
+// Holders are the turns (or other holders) that hold sandboxID on this server.
+func (s *Service) Holders(sandboxID string) (out []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.leases[sandboxID]; l != nil {
+		for _, holder := range l.holders {
+			out = append(out, holder)
+		}
+	}
+	return out
+}
+
 // HasSideThreadHolder reports whether any active read-only side-thread turn currently holds a
 // lease on sandboxID (TON-257).
 func (s *Service) HasSideThreadHolder(sandboxID string) bool {

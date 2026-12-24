@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -270,6 +271,15 @@ func TestASharedSandboxNamesNoThreadThatTheReaderCannotOpen(t *testing.T) {
 	if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodGet, paths[0], nil); !strings.Contains(rec.Body.String(), d.st.Row.ID) {
 		t.Errorf("the reader of the joined thread does not find its sandbox: %s", rec.Body)
 	}
+	// Nor does a search answer whether it is the one they name.
+	for _, q := range []string{d.owner.ID, d.owner.Code, strings.ToLower(d.owner.Code)} {
+		if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodGet, paths[0]+"&q="+url.QueryEscape(q), nil); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), d.st.Row.ID) {
+			t.Errorf("a search for %q finds the sandbox: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+	if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodGet, paths[0]+"&q="+d.st.Row.ID, nil); !strings.Contains(rec.Body.String(), d.st.Row.ID) {
+		t.Errorf("a search for the sandbox itself does not find it: %s", rec.Body)
+	}
 	d.sql(`UPDATE cloud_sandboxes SET state = 'killed', use_count = 1, end_permit = 'gone', end_permit_use = 1, end_reason = 'lost', ended_at = NOW() WHERE id = $1`, d.st.Row.ID)
 	look("lost")
 	if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodGet, paths[0], nil); !strings.Contains(rec.Body.String(), `"workLost":true`) {
@@ -409,4 +419,86 @@ func TestAPortOfASharedDiskNeedsEveryThread(t *testing.T) {
 	d.sql(`UPDATE threads SET visibility = 'private', editor_user_ids = '{}' WHERE id = $1`, d.joined.ID)
 	check("one is private", "viewer", d.viewerTok, d.teamWS.ID, false)
 	check("one is private", "creator", d.creatorTok, d.teamWS.ID, true)
+}
+
+// One thread's turn on a shared sandbox keeps nobody else from being archived or moved. Its own turns still do, and so do
+// those of its side threads. A branch is only switched while nobody works there: it may be the same folder.
+func TestTheTurnOfOneThreadDoesNotHoldTheOthersOfASharedSandbox(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	ctx := context.Background()
+	side, err := d.store.CreateThread(ctx, protocol.Thread{WorkspaceID: d.teamWS.ID, ProjectID: d.owner.ProjectID, TargetID: d.owner.TargetID, Title: "side", ParentThreadID: d.owner.ID,
+		CreatedByUserID: d.creator.ID, Visibility: "workspace", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := func(threadID string) func() {
+		t.Helper()
+		turn := ""
+		if threadID != "" {
+			rec, err := d.store.CreateTurn(ctx, protocol.TurnRecord{ID: "tu-" + randomHex(6), ThreadID: threadID, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning})
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn = rec.ID
+		}
+		release, err := d.svc.HoldChecked(ctx, &sandbox.Started{Row: d.row()}, turn, turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func() { release(ctx) }
+	}
+	for name, tc := range map[string]struct {
+		holds                 []string
+		owner, joined, others bool
+	}{
+		"nobody":                   {nil, false, false, false},
+		"the owner":                {[]string{d.owner.ID}, true, false, true},
+		"the owner's side chat":    {[]string{side.ID}, true, false, true},
+		"the one that joined":      {[]string{d.joined.ID}, false, true, true},
+		"both":                     {[]string{d.owner.ID, d.joined.ID}, true, true, true},
+		"somebody nobody can tell": {[]string{""}, true, true, true},
+	} {
+		var releases []func()
+		for _, id := range tc.holds {
+			releases = append(releases, hold(id))
+		}
+		if got := d.srv.hasActiveTurnOrSideTurn(ctx, d.owner); got != tc.owner {
+			t.Errorf("%s works: the owner is held %v, want %v", name, got, tc.owner)
+		}
+		if got := d.srv.hasActiveTurnOrSideTurn(ctx, d.joined); got != tc.joined {
+			t.Errorf("%s works: the one that joined is held %v, want %v", name, got, tc.joined)
+		}
+		for _, th := range []protocol.Thread{d.owner, d.joined} {
+			if got := d.srv.othersRunInSandbox(ctx, th); got != tc.others {
+				t.Errorf("%s works: a branch of %s waits %v, want %v", name, th.Title, got, tc.others)
+			}
+		}
+		for _, release := range releases {
+			release()
+		}
+	}
+
+	release := hold(d.owner.ID)
+	defer release()
+	archive := func(id string) int {
+		return d.do(d.creatorTok, d.teamWS.ID, http.MethodPatch, "/api/threads/"+id, map[string]any{"archived": true}).Code
+	}
+	if code := archive(d.owner.ID); code != http.StatusConflict {
+		t.Errorf("a thread with a running turn is archived: %d", code)
+	}
+	if code := archive(d.joined.ID); code != http.StatusOK {
+		t.Errorf("the thread that has no turn is not archived: %d", code)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		works, err := d.store.ThreadWorksInSandbox(ctx, d.st.Row.ID, d.joined.ID)
+		if err == nil && !works {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the archived thread still works in the sandbox: %v, %v", works, err)
+		}
+	}
+	if r := d.row(); r.State != protocol.CloudSandboxRunning || r.BusyHolder == "" {
+		t.Errorf("the turn of the other thread lost its sandbox: %s, held by %q", r.State, r.BusyHolder)
+	}
 }

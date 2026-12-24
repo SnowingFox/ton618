@@ -493,8 +493,8 @@ func (s *Server) validateThreadEditors(ctx context.Context, th protocol.Thread, 
 // maxThreadEditors caps a thread's editor list.
 const maxThreadEditors = 50
 
-// hasActiveTurnOrSideTurn reports whether th, any of its side threads, or (for a cloud thread)
-// its live running sandbox currently has an active in-process turn lease (TON-217). Relies on
+// hasActiveTurnOrSideTurn reports whether th or any of its side threads has an active turn, or (for a cloud thread)
+// still an in-process turn lease on its live running sandbox (TON-217). Relies on
 // in-process coordinator/lease state rather than persisted DB busy_holder so a server crash/restart
 // can never permanently lock out runtime switches or branch checkouts.
 func (s *Server) hasActiveTurnOrSideTurn(ctx context.Context, th protocol.Thread) bool {
@@ -520,9 +520,8 @@ func (s *Server) hasActiveTurnOrSideTurn(ctx context.Context, th protocol.Thread
 		}
 	}
 	if s.cloud != nil && s.db != nil && isCloudTargetID(th.TargetID) {
-		if live, err := s.db.GetLiveThreadSandbox(ctx, th.ID); err == nil && live.State == protocol.CloudSandboxRunning && s.cloud.Busy(live.ID) {
-			return true
-		}
+		live, err := s.db.GetLiveThreadSandbox(ctx, th.ID)
+		return err == nil && live.State == protocol.CloudSandboxRunning && s.threadHoldsSandbox(ctx, th, live.ID)
 	}
 	return false
 }

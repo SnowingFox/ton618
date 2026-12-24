@@ -76,7 +76,12 @@ func matchTells(f db.CloudSandboxFilter, row db.CloudSandboxRow, seesProject, se
 	if !seesProject && f.ThreadID+f.ProjectID+f.Query != "" {
 		return true
 	}
-	return !seesThread && (f.ThreadID != "" || (f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))))
+	return !seesThread && (f.ThreadID != "" || asksForThread(f, row))
+}
+
+// asksForThread reports whether f searches for the very thread that row belongs to.
+func asksForThread(f db.CloudSandboxFilter, row db.CloudSandboxRow) bool {
+	return f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))
 }
 
 // managersByThread splits the people who manage sb by whether they can open its thread. Nobody can when it can't be read.

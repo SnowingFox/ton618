@@ -77,6 +77,38 @@ func (s *Server) diskIsShared(ctx context.Context, sandboxID string) (bool, erro
 	return len(members) > 0, err
 }
 
+// threadHoldsSandbox reports whether a turn of th or of one of its side threads holds its sandbox on this server. On a shared
+// one the turns of the others don't count: they go on when th leaves. A holder that can't be told counts as th's.
+func (s *Server) threadHoldsSandbox(ctx context.Context, th protocol.Thread, sandboxID string) bool {
+	holders := s.cloud.Holders(sandboxID)
+	if len(holders) == 0 {
+		return false
+	}
+	if shared, err := s.diskIsShared(ctx, sandboxID); err != nil || !shared {
+		return true
+	}
+	for _, turnID := range holders {
+		turn, err := s.db.GetTurn(ctx, turnID)
+		if err != nil || turn.ThreadID == th.ID {
+			return true
+		}
+		if of, err := s.db.GetThread(ctx, turn.ThreadID); err != nil || of.ParentThreadID == th.ID {
+			return true
+		}
+	}
+	return false
+}
+
+// othersRunInSandbox reports whether any turn runs in the sandbox of th, also one of another thread that shares it: they may
+// work in the same folder.
+func (s *Server) othersRunInSandbox(ctx context.Context, th protocol.Thread) bool {
+	if s.cloud == nil || s.db == nil || !isCloudTargetID(th.TargetID) {
+		return false
+	}
+	live, err := s.db.GetLiveThreadSandbox(ctx, th.ID)
+	return err == nil && live.State == protocol.CloudSandboxRunning && s.cloud.Busy(live.ID)
+}
+
 // seesPortPreview lets a request through to a port of r. What runs there can show every file on the disk, so on a shared one
 // a link is not enough: the caller has to be able to open every thread. It has answered when it is false.
 func (s *Server) seesPortPreview(w http.ResponseWriter, r *http.Request, row db.CloudSandboxRow) bool {

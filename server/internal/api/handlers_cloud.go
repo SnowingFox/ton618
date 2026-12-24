@@ -266,7 +266,8 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 			if matchTells(f, row, s.maySeeOnly(c.p, row.ProjectOnlyUserID), full || !manage) {
 				return protocol.CloudSandbox{}, false
 			}
-			return s.sandboxView(r.Context(), c.p, row, full, manage), true
+			v := s.sandboxView(r.Context(), c.p, row, full, manage)
+			return v, v.ThreadID != "" || !asksForThread(f, row) // found by a thread only where the thread is named
 		}, err
 	})
 }
