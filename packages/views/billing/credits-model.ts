@@ -119,8 +119,8 @@ export function creditsNoticeCopy(
 /** The Usage page line: only on hosted servers, only when something is actually blocked. */
 export function usageCreditsNotice(
   account: BillingAccount | undefined,
-  /** Cloud is offered to this person. */
-  cloudOn: boolean,
+  /** Cloud is offered to this person. Undefined when the server didn't say: then the line doesn't name Cloud. */
+  cloudOn: boolean | undefined,
 ): { title: string; body: string } | undefined {
   if (!creditsExhausted(account)) return undefined;
   const official = account?.officialRoutes !== false;
