@@ -358,6 +358,14 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	return sandbox.Conn{Ref: ref, AccessToken: "fake"}, d.info(b), sandbox.CallResult{}, nil
 }
 
+// StartFresh implements sandbox.FreshStarter. A pause here ends every program, whatever MemoryPause says.
+func (d *Driver) StartFresh(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	if st := d.State(ref); st != "" && st != sandbox.ProviderPaused {
+		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, &sandbox.ProviderError{Op: "start sandbox without its memory", Status: 409, Message: "it is not paused", Kind: sandbox.ErrConflict}
+	}
+	return d.Connect(ctx, meta, ref, timeout)
+}
+
 // SetTimeout implements sandbox.Driver.
 func (d *Driver) SetTimeout(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.CallResult, error) {
 	d.mu.Lock()

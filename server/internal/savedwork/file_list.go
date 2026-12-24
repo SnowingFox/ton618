@@ -1,0 +1,222 @@
+// Package savedwork is the checked save of a cloud sandbox's work (TON-362): what is there, what a save has of it, and
+// what stands against the proof that this is all.
+package savedwork
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"syscall"
+	"unicode/utf8"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+)
+
+// Kinds of an Entry. A save has no others.
+const (
+	KindFile   = "file"
+	KindFolder = "folder"
+	KindLink   = "link"
+)
+
+// Entry is one file, folder or link of a workspace. Path is relative to it, with slashes.
+type Entry struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Mode   uint32 `json:"mode,omitempty"` // permission bits; a link has none of its own
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	Target string `json:"target,omitempty"` // of a link, as it is written there
+}
+
+// FileList is what a scan found in a workspace, in the order of the paths.
+type FileList struct {
+	Entries []Entry `json:"entries"`
+	// Repositories are the folders with a .git. What is in it is not listed: Git's own state is saved in another way.
+	Repositories []string `json:"repositories,omitempty"`
+	Secret       []string `json:"secret,omitempty"`    // on the deny list: named, never saved
+	Installed    []string `json:"installed,omitempty"` // packages and caches: named once, never saved
+	// Doubts say why this may not be all. With one of them the list proves nothing.
+	Doubts []string `json:"doubts,omitempty"`
+}
+
+// Same reports whether two scans found the same work. A scan with a doubt is like no other.
+func (l FileList) Same(other FileList) bool {
+	return len(l.Doubts) == 0 && len(other.Doubts) == 0 && slices.Equal(l.Entries, other.Entries) && slices.Equal(l.Repositories, other.Repositories) &&
+		slices.Equal(l.Secret, other.Secret) && slices.Equal(l.Installed, other.Installed)
+}
+
+// ListFiles scans the workspace at dir and reads every file in it. It follows no link. err: the scan itself did not work.
+// Whatever it can't read or doesn't know becomes a doubt.
+func ListFiles(ctx context.Context, dir string) (FileList, error) {
+	var l FileList
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return l, fmt.Errorf("open the workspace: %w", err)
+	}
+	defer root.Close()
+	if err = l.folder(ctx, root, ""); err != nil {
+		return l, err
+	}
+	for _, names := range [][]string{l.Repositories, l.Secret, l.Installed, l.Doubts} {
+		slices.Sort(names)
+	}
+	slices.SortFunc(l.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
+	return l, nil
+}
+
+// folder lists what is in dir, which is at p ("" = the workspace). It stays open meanwhile, so nothing is looked up twice
+// and nobody can put another folder in its place.
+func (l *FileList) folder(ctx context.Context, dir *os.Root, p string) error {
+	f, err := dir.Open(".")
+	if err != nil {
+		return l.unread(p, err)
+	}
+	found, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		if err = l.unread(p, err); err != nil {
+			return err
+		}
+	}
+	for _, d := range found {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := l.add(ctx, dir, d.Name(), path.Join(p, d.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unread is a doubt about the folder p. A workspace that can't be read is an error, and never an empty one.
+func (l *FileList) unread(p string, err error) error {
+	if p == "" {
+		return fmt.Errorf("read the workspace: %w", err)
+	}
+	l.doubt(p, "can't be read")
+	return nil
+}
+
+func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error {
+	st, err := dir.Lstat(name)
+	switch {
+	case !utf8.ValidString(p):
+		l.doubt(p, "has a name that can't be saved")
+		return nil
+	case p == ".drive" || p == ".ton618": // ton618's own: the files for Drive are saved there, and checked there
+		return nil
+	case name == ".git":
+		l.Repositories = append(l.Repositories, path.Dir(p))
+		return nil
+	case err != nil:
+		l.doubt(p, "can't be read")
+		return nil
+	case installed(name, st.IsDir()):
+		l.Installed = append(l.Installed, p)
+		return nil
+	case cloudsync.IsSecretPath(p):
+		l.Secret = append(l.Secret, p)
+		return nil
+	}
+	e := Entry{Path: p, Mode: uint32(st.Mode().Perm())}
+	switch {
+	case st.IsDir():
+		e.Kind = KindFolder
+		l.Entries = append(l.Entries, e)
+		sub, err := dir.OpenRoot(name)
+		if err != nil {
+			return l.unread(p, err)
+		}
+		defer sub.Close()
+		if now, err := sub.Stat("."); err != nil || !os.SameFile(st, now) {
+			l.doubt(p, "changed while it was read")
+			return nil
+		}
+		return l.folder(ctx, sub, p)
+	case st.Mode()&fs.ModeSymlink != 0:
+		e.Kind, e.Mode = KindLink, 0
+		e.Target, err = dir.Readlink(name)
+	case st.Mode().IsRegular():
+		e.Kind = KindFile
+		e.Size, e.SHA256, err = hashFile(dir, name, st)
+	default:
+		l.doubt(p, "is not a file, a folder or a link")
+		return nil
+	}
+	switch {
+	case errors.Is(err, errChanged):
+		l.doubt(p, "changed while it was read")
+	case err != nil:
+		l.doubt(p, "can't be read")
+	default:
+		l.Entries = append(l.Entries, e)
+	}
+	return nil
+}
+
+func (l *FileList) doubt(p, why string) { l.Doubts = append(l.Doubts, fmt.Sprintf("%q %s", p, why)) }
+
+var errChanged = errors.New("the file changed while it was read")
+
+// hashFile reads the file that st describes. Another one at the same place, or a change while it reads, is errChanged.
+func hashFile(dir *os.Root, name string, st fs.FileInfo) (int64, string, error) {
+	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a pipe that took its place must not hold the scan
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	before, err := f.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if !os.SameFile(st, before) || !before.Mode().IsRegular() {
+		return 0, "", errChanged
+	}
+	n, sum, err := hashExactly(f, before.Size())
+	if err != nil {
+		return 0, "", err
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return 0, "", err
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || st.Mode() != after.Mode() {
+		return 0, "", errChanged
+	}
+	return n, sum, nil
+}
+
+// hashExactly reads size bytes and looks whether there is one more. A log that somebody writes all the time has no end.
+func hashExactly(r io.Reader, size int64) (int64, string, error) {
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(r, size+1))
+	if err == nil && n != size {
+		err = errChanged
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// installed reports whether a package manager or a tool put it there and makes it again. This list is part of the
+// promise that the thread shows. Build output is not on it: a report can lie there.
+func installed(name string, folder bool) bool {
+	switch name {
+	case "node_modules", "site-packages", ".venv", "venv", "__pycache__", ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo":
+		return folder
+	case ".DS_Store", "Thumbs.db":
+		return !folder
+	}
+	return !folder && strings.HasSuffix(name, ".pyc")
+}

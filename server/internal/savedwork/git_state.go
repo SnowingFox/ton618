@@ -1,0 +1,259 @@
+package savedwork
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+)
+
+// Clone is Git's own state of one repository with all its worktrees. The objects themselves are in the pack of a save.
+type Clone struct {
+	Path      string     `json:"path"` // of the folder that has the .git folder
+	Refs      []Ref      `json:"refs,omitempty"`
+	Stashes   []Stash    `json:"stashes,omitempty"` // the newest first
+	Worktrees []Worktree `json:"worktrees"`
+	Secret    []string   `json:"secret,omitempty"` // names on the deny list, anywhere in the history
+}
+
+// Ref is a branch, a tag or any other name for an object. Target: it only points to another name.
+type Ref struct {
+	Name   string `json:"name"`
+	Object string `json:"object"`
+	Target string `json:"target,omitempty"`
+}
+
+type Stash struct {
+	Object  string `json:"object"`
+	Message string `json:"message"`
+}
+
+// Worktree is one checkout. Branch is empty for a HEAD without a branch, Head for a branch without a commit.
+type Worktree struct {
+	Path   string       `json:"path"`
+	Head   string       `json:"head,omitempty"`
+	Branch string       `json:"branch,omitempty"`
+	Index  []IndexEntry `json:"index,omitempty"`
+}
+
+// IndexEntry is a file as it is staged. Flag is H, or what ls-files -v says about a file that git doesn't look at.
+type IndexEntry struct {
+	Path   string `json:"path"`
+	Mode   string `json:"mode"`
+	Object string `json:"object"`
+	Flag   string `json:"flag"`
+}
+
+// GitState is what Git keeps in a workspace.
+type GitState struct {
+	Clones []Clone  `json:"clones,omitempty"`
+	Doubts []string `json:"doubts,omitempty"` // with one of them it proves nothing
+}
+
+// Same reports whether two looks found the same state. One with a doubt is like no other.
+func (g GitState) Same(other GitState) bool {
+	return len(g.Doubts) == 0 && len(other.Doubts) == 0 && reflect.DeepEqual(g.Clones, other.Clones)
+}
+
+func (g *GitState) doubt(p, why string) { g.Doubts = append(g.Doubts, fmt.Sprintf("%q %s", p, why)) }
+
+// ReadGit looks at the repositories that a scan found in the workspace at dir. err: the look itself did not work.
+func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, error) {
+	var g GitState
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return g, fmt.Errorf("open the workspace: %w", err)
+	}
+	clones := map[string][]string{} // the folder with the .git folder -> its worktrees
+	for _, p := range repositories {
+		common, ok, err := git(ctx, filepath.Join(dir, p), "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil && !errors.Is(err, errUnclear) {
+			return g, err
+		}
+		if err != nil || !ok {
+			g.doubt(p, "is a repository that Git can't read")
+			continue
+		}
+		// Its history has to be in a .git folder that the scan found too, or nothing here says what is in it.
+		main, err := filepath.Rel(dir, filepath.Dir(strings.TrimSuffix(common, "\n")))
+		st, serr := os.Lstat(filepath.Join(dir, main, ".git"))
+		if err != nil || serr != nil || !st.IsDir() || filepath.Base(strings.TrimSuffix(common, "\n")) != ".git" || !slices.Contains(repositories, main) {
+			g.doubt(p, "has its history in another place")
+			continue
+		}
+		clones[main] = append(clones[main], p)
+	}
+	for main, trees := range clones {
+		c := Clone{Path: main}
+		if err := g.readClone(ctx, dir, &c, trees); errors.Is(err, errUnclear) {
+			g.doubt(main, "is a repository that Git can't read completely")
+		} else if err != nil {
+			return g, err
+		}
+		g.Clones = append(g.Clones, c)
+	}
+	slices.SortFunc(g.Clones, func(a, b Clone) int { return strings.Compare(a.Path, b.Path) })
+	slices.Sort(g.Doubts)
+	return g, nil
+}
+
+func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []string) error {
+	at := filepath.Join(dir, c.Path)
+	if err := readable(ctx, filepath.Join(at, ".git")); err != nil {
+		return err
+	}
+	shallow, _, err := git(ctx, at, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(shallow) != "false" {
+		g.doubt(c.Path, "has only a part of its history")
+	}
+	if _, partial, err := git(ctx, at, "config", "--get-regexp", `^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$`); err != nil {
+		return err
+	} else if partial {
+		g.doubt(c.Path, "has only a part of its files")
+	}
+	if _, err := os.Lstat(filepath.Join(at, ".git", "info", "grafts")); !errors.Is(err, fs.ErrNotExist) {
+		g.doubt(c.Path, "has a changed history (grafts)")
+	}
+	refs, _, err := git(ctx, at, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref)") // no name has a tab
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(refs, "\n"), "\n") {
+		if f := strings.Split(line, "\t"); len(f) == 3 {
+			c.Refs = append(c.Refs, Ref{Name: f[0], Object: f[1], Target: f[2]})
+		} else if line != "" {
+			return errUnclear
+		}
+	}
+	if i := slices.IndexFunc(c.Refs, func(r Ref) bool { return r.Name == "refs/stash" }); i >= 0 {
+		stashes, _, err := git(ctx, at, "log", "-z", "-g", "--format=%H%x09%gs", "refs/stash", "--")
+		if err != nil {
+			return err
+		}
+		for _, s := range fields(stashes) {
+			object, message, _ := strings.Cut(s, "\t")
+			c.Stashes = append(c.Stashes, Stash{Object: object, Message: message})
+		}
+		if len(c.Stashes) == 0 || c.Stashes[0].Object != c.Refs[i].Object {
+			g.doubt(c.Path, "has stashes whose list is lost")
+		}
+	}
+	if err := g.readWorktrees(ctx, dir, c, trees); err != nil {
+		return err
+	}
+	c.Secret, err = secretNames(ctx, at, c.Worktrees)
+	return err
+}
+
+// readable opens everything in a .git folder but the objects, which are read one by one later (secretNames). Git says
+// nothing about a branch in a folder that it can't read.
+func readable(ctx context.Context, gitDir string) error {
+	return filepath.WalkDir(gitDir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return errUnclear
+		case d.IsDir() && p == filepath.Join(gitDir, "objects"):
+			return fs.SkipDir
+		case !d.Type().IsRegular():
+			return nil
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return errUnclear
+		}
+		return f.Close()
+	})
+}
+
+// readWorktrees reads every checkout of c. Git and the scan have to know the same ones.
+func (g *GitState) readWorktrees(ctx context.Context, dir string, c *Clone, trees []string) error {
+	out, _, err := git(ctx, filepath.Join(dir, c.Path), "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return err
+	}
+	for _, block := range strings.Split(strings.TrimSuffix(out, "\x00\x00"), "\x00\x00") {
+		w := Worktree{}
+		for _, line := range strings.Split(block, "\x00") {
+			switch key, value, _ := strings.Cut(line, " "); key {
+			case "worktree":
+				if w.Path, err = filepath.Rel(dir, value); err != nil {
+					return errUnclear
+				}
+			case "HEAD":
+				if strings.Trim(value, "0") != "" {
+					w.Head = value
+				}
+			case "branch":
+				w.Branch = value
+			}
+		}
+		if !slices.Contains(trees, w.Path) {
+			g.doubt(c.Path, fmt.Sprintf("has a worktree that is not in the workspace: %q", w.Path))
+			continue
+		}
+		if err := g.readWorktree(ctx, dir, &w); err != nil {
+			return err
+		}
+		c.Worktrees = append(c.Worktrees, w)
+	}
+	for _, p := range trees {
+		if !slices.ContainsFunc(c.Worktrees, func(w Worktree) bool { return w.Path == p }) {
+			g.doubt(p, "is a worktree that its repository doesn't know")
+		}
+	}
+	slices.SortFunc(c.Worktrees, func(a, b Worktree) int { return strings.Compare(a.Path, b.Path) })
+	return nil
+}
+
+// unfinished are the files of a git operation that somebody has begun. A save doesn't have them.
+var unfinished = []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"}
+
+func (g *GitState) readWorktree(ctx context.Context, dir string, w *Worktree) error {
+	at := filepath.Join(dir, w.Path)
+	own, _, err := git(ctx, at, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return err
+	}
+	for _, name := range unfinished {
+		if _, err := os.Lstat(filepath.Join(strings.TrimSuffix(own, "\n"), name)); !errors.Is(err, fs.ErrNotExist) {
+			g.doubt(w.Path, "has a Git operation that is not finished")
+			break
+		}
+	}
+	if own, _, err := git(ctx, at, "for-each-ref", "--count=1", "refs/worktree", "refs/bisect", "refs/rewritten"); err != nil {
+		return err
+	} else if own != "" {
+		g.doubt(w.Path, "has names that only this worktree knows")
+	}
+	index, _, err := git(ctx, at, "ls-files", "-z", "--stage", "-v")
+	if err != nil {
+		return err
+	}
+	conflict, submodule := false, false
+	for _, line := range fields(index) { // "H 100644 <object> 0\t<path>"
+		head, p, ok := strings.Cut(line, "\t")
+		f := strings.Split(head, " ")
+		if !ok || len(f) != 4 {
+			return errUnclear
+		}
+		conflict, submodule = conflict || f[3] != "0", submodule || f[1] == "160000"
+		w.Index = append(w.Index, IndexEntry{Path: p, Mode: f[1], Object: f[2], Flag: f[0]})
+	}
+	if conflict {
+		g.doubt(w.Path, "has a merge conflict")
+	}
+	if submodule {
+		g.doubt(w.Path, "has submodules")
+	}
+	return nil
+}

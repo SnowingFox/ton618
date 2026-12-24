@@ -137,6 +137,55 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	return sandbox.Conn{Ref: ref}, info, res, err
 }
 
+// StartFresh implements sandbox.FreshStarter. A restart drops the memory of a sleeping sandbox and keeps its files. It would
+// do the same to a running one, so every try looks first. When an answer got lost and the sandbox doesn't sleep any more,
+// nobody knows what started it: that is an error, and no proof.
+func (d *Driver) StartFresh(ctx context.Context, meta sandbox.CallMeta, ref string, _ time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	const op = "start sandbox without its memory"
+	none := func(res sandbox.CallResult, err error) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+		return sandbox.Conn{}, sandbox.Info{}, res, err
+	}
+	until, lost := time.Now().Add(90*d.retryGap), false
+	for wait := d.retryGap; ; wait = min(2*wait, 8*time.Second) {
+		i, err := d.get(ctx, meta, ref)
+		if err != nil {
+			if yes, gerr := d.gone(ctx, meta, ref, err); yes {
+				err = &sandbox.ProviderError{Op: op, Message: "it no longer exists", Kind: sandbox.ErrNotFound}
+			} else {
+				err = gerr
+			}
+			return none(sandbox.CallResult{}, err)
+		}
+		if i.Status != "sleeping" {
+			if lost {
+				return none(sandbox.CallResult{}, &sandbox.ProviderError{Op: op, Message: "nobody knows how it started", Kind: sandbox.ErrRetryable})
+			}
+			return none(sandbox.CallResult{}, &sandbox.ProviderError{Op: op, Status: http.StatusConflict, Message: "it is not asleep", Kind: sandbox.ErrConflict})
+		}
+		res, _, err := d.once(ctx, meta, call{op: op, method: http.MethodPost, url: d.url(ref, "restart")})
+		if err == nil {
+			if i, err = d.waitRunning(ctx, meta, op, ref); err != nil {
+				return none(res, err)
+			}
+			d.wokeUp(ref)
+			info, err := d.info(i)
+			return sandbox.Conn{Ref: ref}, info, res, err
+		}
+		var refused *apiError
+		if !errors.As(err, &refused) || refused.status >= 500 {
+			lost = true // it may have done it all the same
+		}
+		if !passing(err) || ctx.Err() != nil || time.Now().Add(wait).After(until) {
+			return none(res, d.explain(op, res, err))
+		}
+		select {
+		case <-ctx.Done():
+			return none(res, d.explain(op, res, err))
+		case <-time.After(wait):
+		}
+	}
+}
+
 // SetTimeout implements sandbox.Driver. There is no timeout to set: ton618 pauses by itself. It keeps their own timer
 // from putting a sandbox to sleep in which somebody works.
 func (d *Driver) SetTimeout(ctx context.Context, meta sandbox.CallMeta, ref string, _ time.Duration) (sandbox.CallResult, error) {

@@ -170,7 +170,7 @@ func (s *Server) answer(r *http.Request, c Call) (int, string) {
 		return 400, Refusal("invalid_request")
 	case path[2] == "sleep":
 		i["status"], i["slept_at"] = "sleeping", time.Now().Unix()
-	case path[2] == "start":
+	case path[2] == "start", path[2] == "restart": // a restart also restarts a running one
 		i["status"], i["slept_at"] = "running", nil
 	}
 	return 200, js(map[string]any{"id": path[1], "status": i["status"]})

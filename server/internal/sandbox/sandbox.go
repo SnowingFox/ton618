@@ -259,6 +259,16 @@ type Driver interface {
 	Exec(ctx context.Context, meta CallMeta, c Conn, spec ExecSpec) (ExecResult, error)
 }
 
+// FreshStarter is implemented by drivers that can start a paused sandbox without the programs that ran before its pause
+// (TON-362). A program that wakes up can empty a file before anybody has looked at it.
+type FreshStarter interface {
+	// StartFresh starts ref with its files and without its memory. No error is the proof that none of its earlier programs
+	// ran again. It says nothing about a program that the sandbox starts at every boot, like Agent37's
+	// ~/.agent37/hooks/post-restart.sh: who needs a proof has to look for one. ErrConflict: it isn't paused. ErrUnsupported: this sandbox can only wake up as it was, and it still sleeps.
+	// After any other error nobody knows whether it runs.
+	StartFresh(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (Conn, Info, CallResult, error)
+}
+
 // Snapshotter is implemented by drivers with Capabilities.Snapshots.
 type Snapshotter interface {
 	CreateSnapshot(ctx context.Context, meta CallMeta, c Conn, spec SnapshotSpec) (SnapshotRef, CallResult, error)
