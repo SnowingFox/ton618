@@ -45,6 +45,10 @@ type Store interface {
 	SideThreadHoldsCloudSandbox(ctx context.Context, sandboxID string) (bool, error)
 	CloudSandboxMembers(ctx context.Context, sandboxID string) ([]db.CloudMember, error)
 	CloudDiskFits(ctx context.Context, sandboxID, threadID string) (bool, error)
+	JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, limit int) error
+	SandboxesOfCrew(ctx context.Context, captainID, not, with string) ([]db.CloudSandboxRow, error)
+	GetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string) (int, error)
+	SetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string, n int) error
 	ThreadWorksInSandbox(ctx context.Context, sandboxID, threadID string) (bool, error)
 	ThreadWithSideThreads(ctx context.Context, threadID string) ([]string, error)
 	RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string) error

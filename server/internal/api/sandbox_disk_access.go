@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -77,17 +78,18 @@ func (s *Server) diskIsShared(ctx context.Context, sandboxID string) (bool, erro
 	return len(members) > 0, err
 }
 
-// threadHoldsSandbox reports whether a turn of th or of one of its side threads holds its sandbox on this server. On a shared
-// one the turns of the others don't count: they go on when th leaves. A holder that can't be told counts as th's.
+// threadHoldsSandbox reports whether a turn of th or of one of its side threads holds its sandbox. On a shared one the turns
+// of the others don't count: they go on when th leaves. There it asks for every server, and a holder that can't be told
+// counts as th's.
 func (s *Server) threadHoldsSandbox(ctx context.Context, th protocol.Thread, sandboxID string) bool {
-	holders := s.cloud.Holders(sandboxID)
-	if len(holders) == 0 {
-		return false
+	if shared, err := s.diskIsShared(ctx, sandboxID); err == nil && !shared {
+		return s.cloud.Busy(sandboxID)
 	}
-	if shared, err := s.diskIsShared(ctx, sandboxID); err != nil || !shared {
+	holders, err := s.db.CloudHolders(ctx, sandboxID)
+	if err != nil {
 		return true
 	}
-	for _, turnID := range holders {
+	for _, turnID := range append(holders, s.cloud.Holders(sandboxID)...) {
 		turn, err := s.db.GetTurn(ctx, turnID)
 		if err != nil || turn.ThreadID == th.ID {
 			return true
@@ -99,14 +101,21 @@ func (s *Server) threadHoldsSandbox(ctx context.Context, th protocol.Thread, san
 	return false
 }
 
-// othersRunInSandbox reports whether any turn runs in the sandbox of th, also one of another thread that shares it: they may
-// work in the same folder.
-func (s *Server) othersRunInSandbox(ctx context.Context, th protocol.Thread) bool {
+// keepTurnsOutOfSandbox is for a change of the folder that turns in the sandbox of th work in: none runs there, on any server,
+// also none of another thread that shares it, and none starts until done. ErrConflict: one runs.
+func (s *Server) keepTurnsOutOfSandbox(ctx context.Context, th protocol.Thread) (done func(), err error) {
+	nothing := func() {}
 	if s.cloud == nil || s.db == nil || !isCloudTargetID(th.TargetID) {
-		return false
+		return nothing, nil
 	}
 	live, err := s.db.GetLiveThreadSandbox(ctx, th.ID)
-	return err == nil && live.State == protocol.CloudSandboxRunning && s.cloud.Busy(live.ID)
+	if errors.Is(err, db.ErrNotFound) || err == nil && live.State != protocol.CloudSandboxRunning {
+		return nothing, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.cloud.KeepTurnsOut(ctx, live.ID)
 }
 
 // seesPortPreview lets a request through to a port of r. What runs there can show every file on the disk, so on a shared one

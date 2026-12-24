@@ -69,7 +69,11 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 
 // pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
 func (c *Coordinator) pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
-	push, root := branchPush(tgt, cwd, thread.ID, branch, def), sandboxWorkspaceRoot(ctx, tgt)
+	return c.proofOf(ctx, tgt, thread, branchPush(tgt, cwd, thread.ID, branch, def))
+}
+
+func (c *Coordinator) proofOf(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread, push cloudsync.BranchPush) (left []string, doubt string, err error) {
+	root := sandboxWorkspaceRoot(ctx, tgt)
 	if members, own := sandbox.OwnWorkOnly(ctx); own {
 		others, err := c.otherCheckouts(ctx, thread, members)
 		if err != nil {
@@ -178,6 +182,9 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	}
 	if cwd == "" {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
+	}
+	if sandbox.OnSharedDisk(ctx) {
+		return w.saveSharedCheckout(ctx, st, thread, tgt, cwd)
 	}
 	push := branchPush(tgt, cwd, thread.ID, branch, def)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)

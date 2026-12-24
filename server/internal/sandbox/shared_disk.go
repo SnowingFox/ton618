@@ -88,7 +88,7 @@ func (s *Service) saveDisk(ctx context.Context, r db.CloudSandboxRow) (out Saved
 			}
 			until = next
 		}
-		mctx, cancel := context.WithTimeout(ctx, saveBudget)
+		mctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
 		if i < len(unsaved)-1 { // the others are not saved yet. The last save proves the whole disk
 			mctx = WithOwnWorkOnly(mctx, all)
 		}
@@ -226,7 +226,7 @@ func (s *Service) leaveShared(ctx context.Context, r db.CloudSandboxRow, threadI
 	}
 	done := false
 	if saveFirst && s.canSave(r) {
-		sctx, cancel := context.WithTimeout(ctx, saveBudget)
+		sctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
 		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, threadID)
 		cancel()
 		s.recordSavedWork(ctx, r, saved, serr)
@@ -274,7 +274,7 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 		if merr != nil {
 			return false, merr
 		}
-		sctx, cancel := context.WithTimeout(ctx, saveBudget)
+		sctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
 		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
 		cancel()
 		s.recordSavedWork(ctx, r, saved, serr)

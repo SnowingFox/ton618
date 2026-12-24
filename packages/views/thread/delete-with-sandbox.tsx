@@ -1,6 +1,7 @@
 import * as React from "react";
-import { disksInUse, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
+import { disksInUse, sharedWorkUnsaved, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { askAboutSharedWork } from "../cloud/shared-work-dialog";
 
 /**
  * Deleting a thread or a captain also deletes its cloud sandbox. While that one was used, the server refuses
@@ -36,7 +37,10 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
           },
           onError: (err) => {
             const used = disksInUse(err);
-            if (used) {
+            const work = sharedWorkUnsaved(err);
+            if (work) {
+              askAboutSharedWork({ work, what, retry: () => run() });
+            } else if (used) {
               // Asked again when something ran in between: the answer is about exactly these disks and uses.
               ask({ what, sandboxes: used.length, deleteBoth: () => run(used) });
             } else {

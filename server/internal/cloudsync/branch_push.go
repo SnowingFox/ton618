@@ -42,6 +42,8 @@ type BranchPush struct {
 	Run func(ctx context.Context, script string, stdin []byte) (ShellOutput, error)
 	// Branch is the thread's own branch. Default is the project's default branch, never pushed to.
 	Branch, Default string
+	// Remote stands for the Git host when the server itself pushes (ServerPush). nil: the checkout's origin.
+	Remote Remote
 	// AuthorName and AuthorEmail are who SaveAndPush commits as (both empty = ton618).
 	AuthorName, AuthorEmail string
 }
@@ -118,7 +120,11 @@ type outgoingCommits struct {
 }
 
 func (p BranchPush) outgoing(ctx context.Context) (outgoingCommits, error) {
-	res, err := p.run(ctx, outgoingScript, nil)
+	heads, err := p.remoteHeads(ctx)
+	if err != nil {
+		return outgoingCommits{}, err
+	}
+	res, err := p.run(ctx, p.source()+outgoingScript, heads)
 	if err != nil {
 		return outgoingCommits{}, err
 	}
@@ -148,10 +154,39 @@ func (p BranchPush) push(ctx context.Context, out outgoingCommits) (PushResult, 
 	if out.none {
 		return PushResult{}, nil
 	}
+	if p.Remote != nil {
+		var denied *DeniedFilesError
+		if err := p.Remote.Publish(ctx, out.head); errors.As(err, &denied) {
+			return PushResult{Refused: denied.Names}, nil
+		} else if err != nil {
+			return PushResult{}, err
+		}
+		return PushResult{Commit: out.head}, nil
+	}
 	if _, err := p.run(ctx, "sha="+shQuote(out.head)+"\n"+pushScript, nil); err != nil {
 		return PushResult{}, err
 	}
 	return PushResult{Commit: out.head}, nil
+}
+
+// source says in a script where the list of what the remote has comes from.
+func (p BranchPush) source() string {
+	if p.Remote != nil {
+		return "from=server\n"
+	}
+	return "from=origin\n"
+}
+
+// remoteHeads asks Remote what it has of the checkout's commits. Without one the script asks origin itself.
+func (p BranchPush) remoteHeads(ctx context.Context) ([]byte, error) {
+	if p.Remote == nil {
+		return nil, nil
+	}
+	ids, err := p.run(ctx, offerScript, nil)
+	if err != nil {
+		return nil, err
+	}
+	return p.Remote.Heads(ctx, strings.Fields(ids))
 }
 
 func (p BranchPush) run(ctx context.Context, script string, stdin []byte) (string, error) {
@@ -209,11 +244,16 @@ func changeNames(changes []fileChange) []string {
 
 // decodeChanges reads what emit printed. A cut or damaged list is an error, never a shorter list.
 func decodeChanges(encoded string) ([]fileChange, error) {
-	unreadable := fmt.Errorf("%w: unreadable list of files", ErrUnchecked)
 	fields, err := decodeNames(encoded)
 	if err != nil {
 		return nil, err
 	}
+	return parseChanges(fields)
+}
+
+// parseChanges reads the fields of git's --name-status -z output.
+func parseChanges(fields []string) ([]fileChange, error) {
+	unreadable := fmt.Errorf("%w: unreadable list of files", ErrUnchecked)
 	var out []fileChange
 	for i := 0; i < len(fields); {
 		status := fields[i]
@@ -288,12 +328,21 @@ emit() {
 }
 `
 
+// offerScript names commits of the checkout, so that the server can say which of them the remote has: every tip, then the
+// newest. One that it doesn't name only makes the list of unpublished files longer.
+const offerScript = `git rev-list --no-walk --all HEAD 2>/dev/null || :
+if [ -n "$sha" ]; then git rev-list --max-count=20000 --all HEAD; fi
+`
+
 // outgoingScript prints HEAD, then "none" or every file each unpublished commit changes. What the
 // remote has comes from the remote: a local remote-tracking ref can name a branch that is gone.
 // Heads that moved on since the last fetch are fetched, or commits the remote has had for long
-// would count as unpublished. A head that stays unknown only makes the list longer.
+// would count as unpublished. A head that stays unknown only makes the list longer. When the server pushes, it gives the
+// list on stdin, and nothing here talks to the host.
 const outgoingScript = `if [ -z "$sha" ]; then echo none; exit 0; fi
 echo "$sha"
+at() { awk -v ref="$1" '$2 == ref { print $1 }' "$tmp/heads"; }
+if [ "$from" = server ]; then cat > "$tmp/heads"; else
 up=$(git rev-parse --verify -q --symbolic-full-name '@{u}' 2>/dev/null) || up=
 case "$up" in
 refs/remotes/origin/*)
@@ -302,13 +351,13 @@ esac
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then echo "origin pushes to more than one address" >&2; exit 4; fi
 git ls-remote -- "$url" HEAD 'refs/heads/*' > "$tmp/heads"
-at() { awk -v ref="$1" '$2 == ref { print $1 }' "$tmp/heads"; }
 for ref in HEAD "refs/heads/$default" "refs/heads/$cur"; do
   id=$(at "$ref")
   if [ -n "$id" ] && ! git cat-file -e "$id^{commit}" 2>/dev/null; then
     git fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-recurse-submodules -- "$url" "$ref" >&2 || :
   fi
 done
+fi
 there=$(at "refs/heads/$cur")
 if [ -n "$there" ]; then
   if [ "$there" = "$sha" ] || git merge-base --is-ancestor "$sha" "$there" 2>/dev/null; then echo none; exit 0; fi

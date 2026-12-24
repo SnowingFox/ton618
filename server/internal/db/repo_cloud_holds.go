@@ -24,14 +24,17 @@ const cloudHoldLive = `h.seen_at > clock_timestamp() - INTERVAL '30 seconds'`
 // cloudHolder is the oldest live holder of sandbox s, ” when nobody holds it.
 const cloudHolder = `COALESCE((SELECT h.holder FROM cloud_sandbox_holds h WHERE h.sandbox_id = s.id AND ` + cloudHoldLive + ` ORDER BY h.since, h.hold LIMIT 1), '')`
 
+// ErrCloudPublishing: a read-only side thread waits until the server has published the work of the sandbox.
+var ErrCloudPublishing = errors.New("the work in this sandbox is being saved")
+
 // TakeCloudHold gives h its hold, and counts a use with it unless the sandbox is not somebody's work (a snapshot build).
 // Both happen or neither. It locks the row like ClaimCloudAgent, so a hold and a replacement of the agent never
 // overlap. ErrConflict: it does not run, or a pause, its end or a replacement has begun.
 func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSandboxRow, error) {
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var state string
-		var open bool
-		err := tx.QueryRow(ctx, `SELECT state, COALESCE(op_until > clock_timestamp(), FALSE) FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, h.SandboxID).Scan(&state, &open)
+		var open, publishes bool
+		err := tx.QueryRow(ctx, `SELECT state, COALESCE(op_until > clock_timestamp(), FALSE), `+cloudPublishes+` FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, h.SandboxID).Scan(&state, &open, &publishes)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -40,6 +43,9 @@ func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSan
 		}
 		if state != "running" || open {
 			return fmt.Errorf("%w: sandbox is %s", ErrConflict, state)
+		}
+		if h.Side && publishes {
+			return fmt.Errorf("%w: %w", ErrConflict, ErrCloudPublishing)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + $2::int, last_used_at = CASE WHEN $2::int = 1 THEN clock_timestamp() ELSE last_used_at END,
 			last_active_at = CASE WHEN EXISTS (SELECT 1 FROM cloud_sandbox_holds h WHERE h.sandbox_id = s.id AND `+cloudHoldLive+`) THEN last_active_at ELSE clock_timestamp() END,
@@ -111,4 +117,17 @@ func (d *DB) SideThreadHoldsCloudSandbox(ctx context.Context, sandboxID string) 
 		return false, fmt.Errorf("side threads in a cloud sandbox: %w", err)
 	}
 	return held, nil
+}
+
+// CloudHolders are the turns (or other holders) that hold a sandbox now, on any server.
+func (d *DB) CloudHolders(ctx context.Context, sandboxID string) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT h.holder FROM cloud_sandbox_holds h WHERE h.sandbox_id = $1 AND `+cloudHoldLive+` ORDER BY h.since, h.hold`, sandboxID)
+	if err != nil {
+		return nil, fmt.Errorf("holders of a cloud sandbox: %w", err)
+	}
+	holders, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("holders of a cloud sandbox: %w", err)
+	}
+	return holders, nil
 }

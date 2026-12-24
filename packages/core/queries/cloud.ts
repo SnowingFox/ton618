@@ -237,6 +237,18 @@ export function useSetCloudDefaultSize() {
   });
 }
 
+/** Set how many crew may work in one sandbox of the workspace (owners/admins; 0 = unset, TON-430). */
+export function useSetCrewPerSandbox() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<CloudConfig, Error, { crew: number }>({
+    mutationFn: ({ crew }) => api.setCrewPerSandbox(crew),
+    onSuccess: (cfg) => {
+      queryClient.setQueryData(queryKeys.cloud.config(), cfg);
+    },
+  });
+}
+
 /** Write a sandbox into every cached place it appears. */
 export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
@@ -320,6 +332,7 @@ function useSandboxAction(
 /** Owner / admin actions (never from turn tokens). */
 export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id), "mark");
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id), "clear");
+export const useSaveCloudSandbox = () => useSandboxAction((api, id) => api.saveCloudSandbox(id), "mark");
 export const useKillCloudSandbox = () => useSandboxAction((api, id, seen) => api.killCloudSandbox(id, seen), "mark");
 
 /** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop or auto-wake. */

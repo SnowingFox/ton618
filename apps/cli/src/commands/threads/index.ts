@@ -70,6 +70,7 @@ export const registerThreadsCommand = (
     .option('--branch <name>', 'Git branch (create)')
     .option('--base <branch>', 'Base git branch for new branch/worktree (create)')
     .option('--worktree', 'Create git worktree for branch (create)')
+    .option('--sandbox <new|share|TH-n>', 'Cloud crew: a sandbox of its own (default), any of your crew\'s, or that of one crew thread (create, with --crew)')
     .option('--issue <code|id>', 'Issue code or ID to link and assign (create)')
     .option('--flow <FL-n>', "Flow whose step this crew takes (create; with --step <key>, added if new)")
     .option('--step <key>', 'Flow step key the crew takes (create, with --flow)')

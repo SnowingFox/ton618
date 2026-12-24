@@ -61,8 +61,7 @@ func newSharedEnv(t *testing.T, n int) *sharedEnv {
 		saver: &threadSaver{answers: map[string]fixedSaver{}, folders: map[string]string{}}}
 	ctx := context.Background()
 	f.svc.SetWorkSaver(f.saver)
-	person := "usr_" + uuid.NewString()[:8]
-	f.sql(`INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $1 || '@example.com', 'Ada')`, person, f.ws)
+	person := f.addPerson()
 	captain, err := f.store.CreateThread(ctx, protocol.Thread{WorkspaceID: f.ws, Title: "captain", Harness: protocol.HarnessClaudeCode, CreatedByUserID: person, IsCaptain: true})
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +84,13 @@ func newSharedEnv(t *testing.T, n int) *sharedEnv {
 	}
 	f.box = f.use(f.st)
 	return f
+}
+
+func (e *env) addPerson() string {
+	e.t.Helper()
+	id := "usr_" + uuid.NewString()[:8]
+	e.sql(`INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $1 || '@example.com', 'Ada')`, id, e.ws)
+	return id
 }
 
 func (f *sharedEnv) member(thread string) db.CloudMember {

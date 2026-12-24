@@ -554,9 +554,17 @@ func (s *Server) handleSetThreadWorktree(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "thread_running", "thread is running; switch branches after the turn ends (or use a new worktree)")
 		return
 	}
-	if mode == "checkout" && s.othersRunInSandbox(ctx, thread) {
-		writeError(w, http.StatusConflict, "thread_running", "another thread is running in this sandbox; switch branches after its turn ends (or use a new worktree)")
-		return
+	if mode == "checkout" {
+		done, err := s.keepTurnsOutOfSandbox(ctx, thread)
+		if errors.Is(err, db.ErrConflict) {
+			writeError(w, http.StatusConflict, "thread_running", "another thread is running in this sandbox; switch branches after its turn ends (or use a new worktree)")
+			return
+		}
+		if err != nil {
+			handleDBError(w, err, "thread not found")
+			return
+		}
+		defer done()
 	}
 
 	head, err := gt.GitHead(ctx, cwd)

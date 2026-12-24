@@ -701,6 +701,8 @@ func captainTurnMayCall(method string, seg []string, sc TurnScope) bool {
 		return false
 	}
 	switch seg[0] {
+	case "cloud": // `ton cloud wake|pause|restart`: the handler allows only the sandboxes of its own crew
+		return method == http.MethodPost && len(seg) == 4 && seg[1] == "sandboxes" && (seg[3] == "pause" || seg[3] == "resume" || seg[3] == "restart")
 	case "bots", "captains":
 		if seg[1] != sc.ThreadID {
 			return false

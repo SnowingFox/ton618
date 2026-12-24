@@ -69,6 +69,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--branch <name>', 'Git branch (create)'],
         ['--base <branch>', 'Base git branch for new branch/worktree (create)'],
         ['--worktree', 'Create an isolated git worktree for --branch (create)'],
+        ['--sandbox <new|share|TH-n>', 'Cloud crew: a sandbox of its own (default), any of your crew\'s with enough free memory, or that of one crew thread. Each crew keeps its own branch and folder. When it can\'t be shared, the crew gets its own and the answer says why (create, with --crew)'],
         ['--issue <code|id>', 'Link and assign created thread to an issue code or ID (create)'],
         ['--machine <id>', 'Run created thread on a cloud machine ID, prefix, or name (create)'],
         ['--harness <id>', 'Harness: claude-code | codex | opencode'],

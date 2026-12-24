@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   ADMIN_ONLY_HINT,
+  sharedWorkUnsaved,
   useCanChangeWorkspaceConfig,
   useDeleteProject,
   useUpdateProject,
@@ -25,6 +26,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { askAboutSharedWork } from "../cloud/shared-work-dialog";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ProjectAccessRow } from "./project-access-row";
@@ -103,7 +105,12 @@ export function ProjectSettingsTab({
         toast.success(`Deleted project "${project.name}"`);
         onDeleted();
       },
-      onError: (err) => toast.error(err.message),
+      onError: (err) => {
+        const work = sharedWorkUnsaved(err);
+        if (!work) return toast.error(err.message);
+        setConfirmDeleteOpen(false);
+        askAboutSharedWork({ work, what: "project", retry: handleDelete });
+      },
     });
   };
 
