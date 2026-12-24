@@ -175,7 +175,7 @@ export function ComposerCard({
   const modelsQuery = useModels();
   const models = modelsQuery.data;
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
-  const slashMenuRef = React.useRef<HTMLDivElement>(null);
+  const cardRef = React.useRef<HTMLDivElement>(null);
   const { replyTo, clearReply } = useComposerReply(replyKey, textareaRef, replyToProp, onClearReplyTo);
 
   const [caretPos, setCaretPos] = React.useState(0);
@@ -327,7 +327,6 @@ export function ComposerCard({
     caretPos,
     setCaretPos,
     textareaRef,
-    slashMenuRef,
     focusInputAt,
     resolvedThreadId,
     target,
@@ -540,6 +539,7 @@ export function ComposerCard({
 
   const card = (
     <div
+      ref={cardRef}
       data-slot="composer-card"
       data-plan-mode={hasPlanText || undefined}
       data-side-mode={menus.hasSideText || undefined}
@@ -567,12 +567,9 @@ export function ComposerCard({
       {/* Floating Slash Commands & Skills Popup */}
       {menus.slashOpen && (
         <SlashMenu
-          menuRef={slashMenuRef}
+          {...menus.menuProps}
+          anchorRef={cardRef}
           rows={menus.slashRows}
-          highlighted={Math.min(
-            menus.menuIndex,
-            Math.max(0, menus.slashRows.length - 1),
-          )}
           submenuTitle={
             menus.slashSubmenu === "model"
               ? "Model"
@@ -580,7 +577,6 @@ export function ComposerCard({
                 ? "Reasoning"
                 : undefined
           }
-          onHighlight={menus.setMenuIndex}
           onSelect={menus.selectSlashRow}
           onBack={() => {
             menus.setSlashSubmenu(null);
@@ -593,15 +589,12 @@ export function ComposerCard({
       {/* Floating categorized @ mention menu */}
       {menus.mentionOpen && (
         <MentionMenu
+          {...menus.menuProps}
+          anchorRef={cardRef}
           rows={menus.mentionRows}
           category={menus.mentionCategory}
-          highlighted={Math.min(
-            menus.menuIndex,
-            Math.max(0, menus.mentionRows.length - 1),
-          )}
           loading={menus.mentionLoading}
           fileNotice={menus.fileNotice}
-          onHighlight={menus.setMenuIndex}
           onSelectRow={menus.selectMentionRow}
           onBack={() => menus.setMentionCategory(null)}
         />

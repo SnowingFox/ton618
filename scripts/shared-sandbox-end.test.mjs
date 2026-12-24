@@ -25,7 +25,7 @@ async function open(path, sharing) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   await context.addInitScript(() => { window.liveWorkspace = true; });
   const kills = [], asked = [], errors = [];
-  const server = { sharing, refuses: undefined, slowMemory: 0, details: undefined };
+  const server = { sharing, refuses: undefined, slowMemory: 0, details: undefined, refusesActions: false };
   let events;
   await context.routeWebSocket(/.*/, (socket) => { if (new URL(socket.url()).pathname === "/ws/events") events = socket; });
   await context.route("**/*", async (route) => {
@@ -39,6 +39,7 @@ async function open(path, sharing) {
     const disk = { ...DISK, ...server.sharing };
     if (request.method() !== "GET") {
       if (p.endsWith("/kill")) kills.push(request.postDataJSON());
+      if (server.refusesActions) return json({ code: "cloud_action_failed", error: "the sandbox is paused" }, 409);
       return json(disk);
     }
     asked.push(p);
@@ -114,6 +115,22 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.page.locator('[data-slot="cloud-sandbox-detail"]').getByText("1 more you can't open").waitFor();
     expect(t.kills).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  test("a refused +1h shows what the sandbox is now, in the details of its person and of an operator", async () => {
+    for (const [path, open1] of [["/settings/usage?sandbox=sbx_1#sandboxes", async () => {}], ["/admin/cloud", (t) => t.page.locator('[data-slot="admin-cloud-sandbox-row"]').click()]]) {
+      const t = await open(path, named);
+      await open1(t);
+      const more = t.page.getByRole("button", { name: "+1h" });
+      await more.waitFor();
+      // It paused, and the event got lost.
+      Object.assign(t.server, { sharing: { ...hidden, state: "paused", display: "paused", busy: false }, refusesActions: true });
+      await more.click();
+      await t.page.getByText("the sandbox is paused").first().waitFor();
+      await t.page.getByRole("button", { name: "Resume" }).waitFor();
+      expect([path, await more.count(), (await t.page.locator('[data-slot="cloud-sandbox-detail"]').innerText()).includes(GUEST.title)]).toEqual([path, 0, false]);
+      await t.close();
+    }
   }, 30_000);
 
   test("the first guest of a sandbox is named, although the event brings only its use", async () => {

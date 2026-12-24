@@ -15,7 +15,7 @@ import {
   type HarnessId,
 } from "@ton618/core";
 import { resolveWorkspaceFilesState } from "../thread/workspace-files-state";
-import { formatRelativeTime } from "../common/format";
+import { formatRelativeTime, formatRelativeTimeAgo } from "../common/format";
 import { formatPRLabel } from "../git/pr-refs";
 import { collectThreadTasks, getSubagentDisplayName } from "../thread/transcript-model";
 import {
@@ -25,6 +25,11 @@ import {
   type MentionEntity,
 } from "./mention-model";
 import { mentionSlug, prNumberFromUrl } from "./mention-tokens";
+
+/** "now", "5m ago" or a date, to stand after "active" or "Last seen". */
+export function sinceLabel(iso: string): string {
+  return formatRelativeTimeAgo(iso).replace("just now", "now");
+}
 
 export interface MentionSources {
   /** The menu is open. */
@@ -134,7 +139,7 @@ export function useMentionEntities(src: MentionSources): {
         label: c.title || "Captain",
         subtitle: [
           `${c.crewCount ?? 0} in crew`,
-          c.lastActivityAt ? `active ${formatRelativeTime(c.lastActivityAt)} ago` : "",
+          c.lastActivityAt ? `active ${sinceLabel(c.lastActivityAt)}` : "",
         ]
           .filter(Boolean)
           .join(", "),
@@ -262,7 +267,7 @@ export function useMentionEntities(src: MentionSources): {
         key: `devices:${d.nodeId}`,
         category: "devices",
         label: d.name || d.hostname,
-        subtitle: d.online ? "Online" : d.lastSeenAt ? `Last seen ${formatRelativeTime(d.lastSeenAt)} ago` : "Offline",
+        subtitle: d.online ? "Online" : d.lastSeenAt ? `Last seen ${sinceLabel(d.lastSeenAt)}` : "Offline",
         token: nameToken(d.name || d.hostname),
         keywords: `${d.hostname} ${d.os}`,
         attachment: {

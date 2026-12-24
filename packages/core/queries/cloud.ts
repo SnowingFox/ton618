@@ -291,6 +291,17 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(sb.id) });
 }
 
+/** The server refused an action: the sandbox is not what the page shows, so every place that shows it reads it again. */
+function rereadSandbox(queryClient: QueryClient, id: string) {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
+  void queryClient.invalidateQueries({
+    queryKey: ["cloud", "thread"],
+    predicate: ({ state }) => (state.data as CloudSandbox | null | undefined)?.id === id,
+  });
+}
+
 interface SandboxActionVars {
   id: string;
   threadId?: string;
@@ -325,9 +336,7 @@ function useSandboxAction(
       if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
         clearCloudThreadManuallySlept(ctx.threadId);
       }
-      // It is not what the person saw any more: show what it is now.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
+      rereadSandbox(queryClient, id);
       if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
     // Its event says so too, when one comes.
@@ -380,6 +389,7 @@ export function useExtendCloudSandbox() {
   const queryClient = useQueryClient();
   return useMutation<CloudSandbox, Error, { id: string; minutes?: number }>({
     mutationFn: ({ id, minutes }) => api.extendCloudSandbox(id, minutes),
+    onError: (_err, { id }) => rereadSandbox(queryClient, id),
     onSuccess: (sb) => {
       writeCloudSandbox(queryClient, sb);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
