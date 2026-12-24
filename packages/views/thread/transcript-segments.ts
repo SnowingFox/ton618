@@ -1,4 +1,4 @@
-import { isNoteForPerson } from "./chat-note-for-person";
+import { isNoteForPerson } from "./chat-silent-turn-model";
 import type {
   ChatBlock,
   DiffBlock,

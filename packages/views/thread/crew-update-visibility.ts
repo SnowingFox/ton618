@@ -1,6 +1,5 @@
 import { isOptimisticTurnId, type ChatBlock, type MessageSource, type SteerBlock, type TextBlock, type ToolCallBlock, type TurnAttachment, type TurnRecord } from "@ton618/core";
-import { isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
-import { isNoteForPerson } from "./chat-note-for-person";
+import { isNoteForPerson, isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";

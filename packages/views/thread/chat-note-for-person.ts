@@ -1,52 +1,38 @@
-import type { ChatBlock, MessageSource, TurnRecord } from "@ton618/core";
-import { silentReplyNote } from "./chat-silent-turn-model";
+import type { ChatBlock, MessageSource, TextBlock, TurnRecord } from "@ton618/core";
+import { silentReplyNote, withoutMarker } from "./chat-silent-turn-model";
+import { partitionTurnBlocks, splitTurnIntoSegments, type TurnSegment } from "./transcript-segments";
 
 const fromPerson = (source: MessageSource | null | undefined): boolean => !source?.kind || source.kind === "connector";
+
+/** Where somebody was last owed an answer: a person's message, or the captain's mark for its owner. -1 is the turn's own message. */
+function askedAt(turn: Pick<TurnRecord, "source">, blocks: readonly ChatBlock[]): number | null {
+  const last = blocks.findLastIndex((b) =>
+    b.kind === "steer" ? fromPerson(b.source) : b.kind === "tool_call" && b.toolName === "ton618_for_owner" && (b.input as { via?: string } | undefined)?.via !== "ask");
+  return last >= 0 || fromPerson(turn.source) ? last : null;
+}
+
+/** The texts of a part that the chat draws. A silent one is drawn as nothing, but takes the place of the last text. */
+const drawnTexts = (seg: TurnSegment): TextBlock[] => [...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])];
 
 /**
  * The blocks of a captain's turn, where the note above a `[no-reply]` is a normal text when somebody would get no
  * answer without it (TON-484): a person who wrote in the turn, or the owner when the captain marked the turn for
- * them (`ton threads for-owner`). Only the first note after that, because later ones answer whoever wrote later, and
- * only while nothing else answers them. The server has the same rule (`protocol.AnswerOf`). In a part of only texts
- * the chat draws every one of them, so there an earlier text is an answer too.
+ * them (`ton threads for-owner`). It is the note the first part after that ends on, because later ones answer whoever
+ * wrote later, and only while the chat draws nothing else for them. The server goes by the text each part ends on
+ * (`protocol.AnswerOf`).
  */
-export function withNoteForPerson(turn: Pick<TurnRecord, "source">, blocks: readonly ChatBlock[]): readonly ChatBlock[] {
-  let note = -1;
-  let endsPart = true;
-  let onlyTexts = true;
-  let asked = fromPerson(turn.source);
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const b = blocks[i]!;
-    if (b.kind === "steer") {
-      endsPart = true;
-      onlyTexts = true;
-      if (fromPerson(b.source)) {
-        asked = true;
-        break;
-      }
-    } else if (b.kind === "tool_call" && b.toolName === "ton618_for_owner" && (b.input as { via?: string } | undefined)?.via !== "ask") {
-      asked = true;
-      break;
-    } else if (b.kind === "text" && b.content.trim()) {
-      const above = endsPart || onlyTexts ? silentReplyNote(b.content) : "";
-      if (above === null) return blocks;
-      if (above) note = i;
-      endsPart = false;
-    } else if (b.kind !== "text") onlyTexts = false;
+export function withNoteForPerson(turn: Pick<TurnRecord, "source" | "completedAt">, blocks: readonly ChatBlock[]): readonly ChatBlock[] {
+  const asked = askedAt(turn, blocks);
+  if (asked === null) return blocks;
+  const after = new Set(blocks.slice(asked + 1));
+  const isNote = (b: ChatBlock) => b.kind === "text" && Boolean(silentReplyNote(b.content));
+  if (![...after].some(isNote)) return blocks;
+  const parts = splitTurnIntoSegments(partitionTurnBlocks(blocks), undefined, turn.completedAt ? 0 : undefined);
+  if (parts.some((part) => drawnTexts(part).some((b) => after.has(b) && silentReplyNote(b.content) === null))) return blocks;
+  for (const part of parts) {
+    const texts = part.blocks.filter((b): b is TextBlock => b.kind === "text" && after.has(b) && b.content.trim() !== "");
+    const note = part.hasWork ? texts.slice(-1).find(isNote) : texts.findLast(isNote);
+    if (note) return blocks.map((b) => (b === note ? withoutMarker(note) : b));
   }
-  if (!asked || note < 0) return blocks;
-  return blocks.map((b, i) => (i === note ? withoutMarker(b) : b));
-}
-
-/** One copy per block, so that a turn that goes on doesn't draw the note anew with every word. */
-const copies = new WeakMap<ChatBlock, ChatBlock>();
-const notes = new WeakSet<ChatBlock>();
-/** This text is all that somebody gets as an answer: it shows, whatever the captain did after it. */
-export const isNoteForPerson = (block: ChatBlock): boolean => notes.has(block);
-function withoutMarker(block: ChatBlock): ChatBlock {
-  if (block.kind !== "text") return block;
-  const copy = copies.get(block) ?? { ...block, content: silentReplyNote(block.content) ?? block.content };
-  copies.set(block, copy);
-  notes.add(copy);
-  return copy;
+  return blocks;
 }
