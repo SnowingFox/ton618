@@ -62,6 +62,7 @@ type Coordinator struct {
 	sharedSaves           SharedSaves        // the server's own save of a shared sandbox (TON-430)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
+	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)

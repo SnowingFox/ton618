@@ -58,6 +58,8 @@ export const registerThreadsCommand = (
     .option('--title <title>', 'Thread title (create, update)')
     .option('-m, --message <text>', 'Message text (create, send, steer, tell)')
     .option('--done', 'Your whole job for your captain is finished (tell)')
+    .option('--no-reply', 'One-way: never wakes the thread, it reads the message with its next turn (tell)')
+    .option('--now', 'Urgent: an idle captain gets it at once (tell)')
     .option('--attach <file>', 'Attach a local file or image; repeatable (create, tell)')
     .option('--drive <path>', "Attach a file of your captain's Drive; repeatable (create, tell)")
     .option('--quote <ref>', 'Hand over a chat message in full, with its images and files; repeatable (create, tell)')

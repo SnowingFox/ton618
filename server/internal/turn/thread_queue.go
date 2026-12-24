@@ -204,6 +204,17 @@ func (c *Coordinator) settleUnsent(ctx context.Context, qs WorkstreamQueueStore,
 	head, ids := run[0], queuedIDs(run)
 	queuedRetries.Delete(ids[0])
 	var err error
+	if ns, ok := c.store.(NoteStore); ok && head.Source != nil {
+		// What waited for a captain is not lost with a turn that can't start: the next one reads it (TON-471).
+		if ids, err = ns.NoteAgain(ctx, thread.ID, ids); err == nil && len(ids) == 0 {
+			log.Printf("thread %s: its waiting messages stay for its next turn: %s", thread.ID, errkind.Of(why))
+			c.broadcastQueue(ctx, thread)
+			return true
+		}
+		if err != nil {
+			return false
+		}
+	}
 	if (head.Held || !protocol.IsWorkstream(thread)) && (head.Source == nil || head.Source.Kind == protocol.MessageSourceConnector) {
 		err = qs.SetQueuedStartError(ctx, thread.ID, ids, why.Error())
 	} else {

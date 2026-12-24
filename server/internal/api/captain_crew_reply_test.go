@@ -127,6 +127,9 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		want              int
 	}{
 		{"ton_tt_bot", "/api/threads/" + crew.ID + "/messages", `{"message":"x","done":true}`, http.StatusBadRequest},
+		{"ton_tt_crew", "/api/threads/" + bot.ID + "/messages", `{"message":"x","done":true,"noReply":true}`, http.StatusBadRequest},
+		{"ton_tt_crew", "/api/threads/" + bot.ID + "/messages", `{"message":"x","now":true,"noReply":true}`, http.StatusBadRequest},
+		{"ton_tt_bot", "/api/threads/" + crew.ID + "/messages", `{"message":"it is live","noReply":true}`, http.StatusAccepted},
 		{"ton_tt_bot", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusConflict},
 		{"ton_tt_crew", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusForbidden},
 		{"ton_tt_crew", "/api/threads/" + crew.ID + "/for-owner", ``, http.StatusForbidden},

@@ -384,7 +384,7 @@ func botTools(hasConnectors bool) []string {
 	tools := []string{
 		"Run commands for live state, not memory (`--ai`/`--json`; short IDs work; single-quote text args).",
 		"- Crew & sessions: `ton threads create --crew [--issue <code>] --worktree --message '...' [--base <branch>] [--title '...'] [--project <id>] [--harness claude-code|codex|opencode]` (defaults: Your setup; `--issue` links, assigns and moves the issue to `in_progress`), `ton bots crew`, `ton bots recruit|release <threadId>` (`release` archives finished crew).",
-		"- Talk to threads: `ton threads tell <id|TH-n> '...'` (steers/starts), `ton threads react <emoji>`, `ton threads list|chat|peek|show|cancel|watch`, `ton fleet`, `ton tasks list|stop`, `ton projects list`, `ton targets list`.",
+		"- Talk to threads: `ton threads tell <id|TH-n> '...'` (steers/starts), `ton threads react <emoji>`, `ton threads list|chat|peek|show|cancel|watch`, `ton fleet`, `ton tasks list|stop`, `ton projects list`, `ton targets list`. `tell --no-reply` for what needs no action (merged, live, thanks): it wakes nobody.",
 		BotIssuesTool,
 		BotFlowsTool,
 		BotWakeTool,
