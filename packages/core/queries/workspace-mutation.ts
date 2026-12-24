@@ -3,7 +3,7 @@ import { useWorkspaceStore } from "../stores/workspace-store";
 
 type WorkspaceMutationOptions<TData, TError, TVars, TContext> = Pick<
   UseMutationOptions<TData, TError, TVars, TContext>,
-  "onSuccess" | "onError"
+  "onSuccess" | "onError" | "onSettled"
 > & {
   mutationFn: (variables: TVars, assertCurrent: () => void) => Promise<TData>;
   onMutate?: (variables: TVars, assertCurrent: () => void) => TContext | Promise<TContext>;
@@ -38,6 +38,9 @@ export function useWorkspaceMutation<TData, TError, TVars, TContext = unknown>(
     onSuccess: (...args) => {
       assertCurrent();
       return options.onSuccess?.(...args);
+    },
+    onSettled: (...args) => {
+      if (current()) return options.onSettled?.(...args);
     },
     onError: (...args) => {
       if (current()) return options.onError?.(...args);

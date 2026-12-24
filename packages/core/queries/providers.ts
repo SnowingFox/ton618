@@ -43,6 +43,7 @@ import {
 import type {
   QueryOptionOverrides,
 } from "./query-options";
+import { useWorkspaceMutation } from "./workspace-mutation";
 
 export function useHealth(
   options?: QueryOptionOverrides<
@@ -161,7 +162,7 @@ export function useMcpServers(
 export function useCreateProvider() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<ProviderConfig, Error, CreateProviderInput>({
+  return useWorkspaceMutation<ProviderConfig, Error, CreateProviderInput>({
     mutationFn: (input) => api.createProvider(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({
@@ -177,7 +178,7 @@ export function useCreateProvider() {
 export function useUpdateProvider() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<
+  return useWorkspaceMutation<
     ProviderConfig,
     Error,
     { id: string; input: UpdateProviderInput }
@@ -195,7 +196,7 @@ export function useUpdateProvider() {
 
 export function useProbeProvider() {
   const api = useApi();
-  return useMutation<ProbeProviderResult, Error, ProbeProviderInput>({
+  return useWorkspaceMutation<ProbeProviderResult, Error, ProbeProviderInput>({
     mutationFn: (input) => api.probeProvider(input),
   });
 }
@@ -203,7 +204,7 @@ export function useProbeProvider() {
 export function useDeleteProvider() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, string>({
+  return useWorkspaceMutation<void, Error, string>({
     mutationFn: (id) => api.deleteProvider(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({
@@ -219,7 +220,7 @@ export function useDeleteProvider() {
 export function useDiscoverProviders() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<DiscoveredProvider[], Error, string | undefined>({
+  return useWorkspaceMutation<DiscoveredProvider[], Error, string | undefined>({
     mutationFn: (nodeId) => api.discoverProviders(nodeId),
     onSuccess: () => {
       void queryClient.invalidateQueries({
@@ -235,7 +236,7 @@ export function useDiscoverProviders() {
 export function useProbeQuotas() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<QuotaStatus[], Error, string | undefined>({
+  return useWorkspaceMutation<QuotaStatus[], Error, string | undefined>({
     mutationFn: (targetId) => api.probeQuotas(targetId),
     onSuccess: (quotas) => {
       if (quotas.length > 0) {
@@ -250,7 +251,7 @@ export function useProbeQuotas() {
 export function useUpdatePreferences() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<UserPreferences, Error, Partial<UserPreferences>>({
+  return useWorkspaceMutation<UserPreferences, Error, Partial<UserPreferences>>({
     mutationFn: (patch) => api.updatePreferences(patch),
     // Another save may overlap with this one, and replies come in any order: this one counts only for
     // the settings it changed.

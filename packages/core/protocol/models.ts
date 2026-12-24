@@ -22,6 +22,7 @@ export interface ModelCatalogEntry {
   routeId: string;
   routeKind: ModelRouteKind;
   routeLabel: string;
+  routeScope?: "personal" | "workspace";
   harnesses: HarnessId[];
   contextWindow: number;
   maxOutputTokens?: number;

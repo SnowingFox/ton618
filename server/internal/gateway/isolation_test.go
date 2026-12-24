@@ -297,6 +297,7 @@ func TestPersonalBYOKRouteIsolation(t *testing.T) {
 	upWS := newUpstream(t)
 
 	tokens := fakeAuth{
+		"ton_tt_no_owner":     {Kind: auth.PrincipalTurn, WorkspaceID: "ws1", UserID: "user-a", ThreadID: "th-a4", TurnID: "tu-a4", RouteID: "ownerless"},
 		"ton_tt_a_personal_b": {Kind: auth.PrincipalTurn, WorkspaceID: "ws1", UserID: "user-a", ThreadID: "th-a1", TurnID: "tu-a1", RouteID: "byok-personal-b"},
 		"ton_tt_b_personal_b": {Kind: auth.PrincipalTurn, WorkspaceID: "ws1", UserID: "user-b", ThreadID: "th-b1", TurnID: "tu-b1", RouteID: "byok-personal-b"},
 		"ton_tt_a_workspace":  {Kind: auth.PrincipalTurn, WorkspaceID: "ws1", UserID: "user-a", ThreadID: "th-a2", TurnID: "tu-a2", RouteID: "byok-workspace"},
@@ -311,6 +312,8 @@ func TestPersonalBYOKRouteIsolation(t *testing.T) {
 		BYOKClient: &http.Client{},
 		RouteResolverForUser: func(_ context.Context, workspaceID, userID, routeID, _ string) (gateway.RouteTarget, error) {
 			switch routeID {
+			case "ownerless":
+				return gateway.RouteTarget{Kind: protocol.RouteKindBYOK, Scope: "personal", BaseURL: upB.srv.URL}, nil
 			case "byok-personal-b":
 				return gateway.RouteTarget{
 					Kind:        protocol.RouteKindBYOK,
@@ -369,6 +372,10 @@ func TestPersonalBYOKRouteIsolation(t *testing.T) {
 			t.Fatal(err)
 		}
 		return resp.StatusCode, readAll(t, resp)
+	}
+
+	if code, _ := callRoute("ownerless", "ton_tt_no_owner"); code != http.StatusForbidden {
+		t.Fatalf("ownerless private route = %d, want forbidden", code)
 	}
 
 	// 1. User A attempting to use User B's personal BYOK route gets 403 forbidden.

@@ -99,29 +99,34 @@ export function ScopeBar<S extends string>({
   );
 }
 
-/** One section with its count. An empty one isn't there at all. */
+/** One section with its count and an optional action outside the disclosure button. */
 export function ListGroup({
   title,
   count,
+  action,
+  showEmpty,
   children,
-}: React.PropsWithChildren<{ title: string; count?: number }>): React.JSX.Element | null {
+}: React.PropsWithChildren<{ title: string; count?: number; action?: React.ReactNode; showEmpty?: boolean }>): React.JSX.Element | null {
   const [open, setOpen] = React.useState(true);
-  if (count === 0) return null;
+  if (!showEmpty && count === 0) return null;
   return (
     <section aria-label={title} className="mb-2">
-      <Pressable
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex h-9 w-full items-center gap-2 rounded-(--radius-card) bg-section px-2 text-left text-label font-medium"
-      >
-        <ChevronRight
-          className={cn("size-3.5 text-muted-foreground-2 transition-transform", open && "rotate-90")}
-        />
-        {title}
-        {count !== undefined && (
-          <span className="text-caption font-normal text-muted-foreground-2 tabular-nums">{count}</span>
-        )}
-      </Pressable>
+      <div className="flex items-center rounded-(--radius-card) bg-section">
+        <Pressable
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-(--radius-card) px-2 text-left text-label font-medium"
+        >
+          <ChevronRight
+            className={cn("size-3.5 text-muted-foreground-2 transition-transform", open && "rotate-90")}
+          />
+          {title}
+          {count !== undefined && (
+            <span className="text-caption font-normal text-muted-foreground-2 tabular-nums">{count}</span>
+          )}
+        </Pressable>
+        {action}
+      </div>
       {open && children}
     </section>
   );

@@ -88,7 +88,7 @@ func (s *Server) automationViews(r *http.Request, recs []db.AutomationRecord) []
 		v.CanEdit = s.automationEditable(r, a)
 		out = append(out, v)
 	}
-	return out
+	return s.automationsForViewer(r, out)
 }
 
 func (s *Server) automationView(r *http.Request, a db.AutomationRecord) protocol.Automation {

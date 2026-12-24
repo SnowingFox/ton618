@@ -75,7 +75,9 @@ export function ModelPickerListBody({
     const key = modelEntryKey(entry);
     const selected = key === activeKey;
     const blocked = unpickableReason(entry);
-    const meta = blocked ?? (row.showMeta ? getModelRouteMeta(entry) : "");
+    const meta = blocked ?? [row.scopeLabel, row.showMeta && getModelRouteMeta(entry)]
+      .filter(Boolean)
+      .join(" · ");
     const price =
       entry.pricing?.inputPer1M !== undefined &&
       entry.pricing?.outputPer1M !== undefined
@@ -113,7 +115,7 @@ export function ModelPickerListBody({
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span className="min-w-0 truncate">{entry.name}</span>
           {meta && (
-            <span className="shrink-0 truncate text-caption text-muted-foreground-2">
+            <span className="max-w-[50%] shrink-0 truncate text-caption text-muted-foreground-2">
               {meta}
             </span>
           )}

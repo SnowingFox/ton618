@@ -8,7 +8,6 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  ADMIN_ONLY_HINT,
   useCanChangeWorkspaceConfig,
   type ProviderConfig,
 } from "@ton618/core";
@@ -64,16 +63,16 @@ export function ProviderConnectionRow({
   const models = provider.models ?? [];
   // TON-126: a shared (workspace) connection is changed by admins only; members use it.
   const { canChange } = useCanChangeWorkspaceConfig();
-  const locked = provider.scope === "workspace" && !canChange;
+  const locked = provider.scope !== "personal" && !canChange;
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5 transition-colors hover:bg-card-hover/50">
+      <div className="flex items-center justify-between gap-3 rounded-(--radius-card) px-3 py-2.5 transition-colors hover:bg-card-hover/50">
         {/* Left identity */}
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <span
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
+              "flex size-6 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
               !provider.enabled && "opacity-45",
             )}
           >
@@ -107,49 +106,43 @@ export function ProviderConnectionRow({
 
         {/* Right aligned controls: Switch, ... Menu, Expand chevron */}
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:w-[104px]">
-          <Switch
-            size="sm"
-            checked={provider.enabled}
-            disabled={toggling || locked}
-            title={locked ? ADMIN_ONLY_HINT : undefined}
-            aria-label={`${provider.enabled ? "Disable" : "Enable"} ${provider.name}`}
-            onCheckedChange={(checked) => onToggleEnabled(Boolean(checked))}
-          />
+          {!locked && (
+            <>
+              <Switch
+                size="sm"
+                checked={provider.enabled}
+                disabled={toggling}
+                aria-label={`${provider.enabled ? "Disable" : "Enable"} ${provider.name}`}
+                onCheckedChange={(checked) => onToggleEnabled(Boolean(checked))}
+              />
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Actions for ${provider.name}`}
-                />
-              }
-            >
-              <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuItem disabled={refreshing} onClick={onRefresh}>
-                <RefreshCw
-                  className={cn(
-                    "size-3.5 text-muted-foreground-2",
-                    refreshing && "animate-spin",
-                  )}
-                />
-                <span>{refreshing ? "Refreshing…" : "Refresh models"}</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={probing} onClick={onProbe}>
-                <Activity className="size-3.5 text-muted-foreground-2" />
-                <span>{probing ? "Checking…" : "Check connection"}</span>
-              </DropdownMenuItem>
-              {locked ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <div className="px-2 py-1.5 text-caption text-muted-foreground-3">{ADMIN_ONLY_HINT}</div>
-                </>
-              ) : (
-                <>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={`Actions for ${provider.name}`}
+                    />
+                  }
+                >
+                  <MoreHorizontal className="size-3.5 text-muted-foreground-2" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuItem disabled={refreshing} onClick={onRefresh}>
+                    <RefreshCw
+                      className={cn(
+                        "size-3.5 text-muted-foreground-2",
+                        refreshing && "animate-spin",
+                      )}
+                    />
+                    <span>{refreshing ? "Refreshing…" : "Refresh models"}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={probing} onClick={onProbe}>
+                    <Activity className="size-3.5 text-muted-foreground-2" />
+                    <span>{probing ? "Checking…" : "Check connection"}</span>
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={onEdit}>
                     <Pencil className="size-3.5 text-muted-foreground-2" />
                     <span>Edit</span>
@@ -163,10 +156,10 @@ export function ProviderConnectionRow({
                     <Trash2 className="size-3.5" />
                     <span>Remove</span>
                   </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
 
           <Button
             type="button"
@@ -234,7 +227,7 @@ export function ProviderConnectionRow({
             </span>
             {models.length === 0 ? (
               <span className="text-micro text-muted-foreground-3">
-                No models selected. Edit this connection to select or add models.
+                No models selected.{!locked && " Edit this connection to select or add models."}
               </span>
             ) : (
               <div className="flex flex-wrap gap-1.5">

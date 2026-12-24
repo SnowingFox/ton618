@@ -20,7 +20,7 @@ func subscriptionKeyForAction(ctx context.Context, s *Server, rawID string) stri
 		return key
 	}
 	if s.db != nil && strings.HasPrefix(rawID, "discovered:") {
-		if cfg, err := s.db.GetProviderConfig(ctx, rawID); err == nil && cfg.Discovered {
+		if cfg, err := s.db.GetProviderConfig(ctx, rawID); err == nil && cfg.Discovered && s.canAccessProvider(auth.FromContext(ctx), cfg) {
 			if key := provider.NormalizeProviderKey(cfg.Kind); cliSubscriptionKey(key) {
 				return key
 			}
@@ -58,10 +58,29 @@ func (s *Server) broadcastProvidersUpdated(workspaceID, scope, ownerUserID, prov
 		Type:        "providers.updated",
 		ProviderID:  providerID,
 	}
-	if scope == "personal" && ownerUserID != "" {
+	if scope == "personal" {
+		if ownerUserID == "" {
+			return
+		}
 		ev.OnlyUserID = ownerUserID
 	}
 	s.realtimeHub.BroadcastWorkspaceEvent(ev)
+}
+
+func (s *Server) broadcastPersonalQuotas(workspaceID, userID string, quotas []protocol.QuotaStatus) {
+	if s.realtimeHub == nil || userID == "" {
+		return
+	}
+	for _, q := range quotas {
+		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
+			WorkspaceID: workspaceID,
+			OnlyUserID:  userID,
+			Type:        "quota.updated",
+			TargetID:    q.TargetID,
+			Provider:    q.Provider,
+			Quota:       &q,
+		})
+	}
 }
 
 func discoveredStateConfigID(workspaceID, userID, key string) string {
@@ -87,9 +106,6 @@ func isDiscoveredRouteID(routeID string) bool {
 func (s *Server) disconnectedProviderKeys(ctx context.Context, workspaceID, userID string) map[string]bool {
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
-	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
 	}
 	disabled := make(map[string]bool)
 	if s.db != nil {
@@ -131,8 +147,8 @@ func (s *Server) setDiscoveredProviderDisconnected(ctx context.Context, workspac
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
+	if userID == "" {
+		return errNoUserForConnect
 	}
 
 	if s.db == nil {
@@ -155,11 +171,6 @@ func (s *Server) setDiscoveredProviderDisconnected(ctx context.Context, workspac
 		if err := s.db.DeleteProviderConfig(ctx, stateID); err != nil && !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
-		if userID != "" {
-			if err := s.db.DeleteProviderConfig(ctx, discoveredStateConfigID(workspaceID, "", norm)); err != nil && !errors.Is(err, db.ErrNotFound) {
-				return err
-			}
-		}
 		return nil
 	}
 
@@ -176,17 +187,11 @@ func (s *Server) setDiscoveredProviderDisconnected(ctx context.Context, workspac
 	}
 
 	name, _, rk, _ := provider.DiscoveredProviderMeta(norm)
-	scope := "workspace"
-	ownerID := ""
-	if userID != "" {
-		scope = "personal"
-		ownerID = userID
-	}
 	_, cErr := s.db.CreateProviderConfig(ctx, protocol.ProviderConfig{
 		ID:          stateID,
 		WorkspaceID: workspaceID,
-		OwnerUserID: ownerID,
-		Scope:       scope,
+		OwnerUserID: userID,
+		Scope:       "personal",
 		Name:        name,
 		Kind:        norm,
 		RouteKind:   rk,
@@ -205,9 +210,7 @@ func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID 
 
 	out := make([]protocol.QuotaStatus, 0, len(quotas))
 	for _, q := range quotas {
-		if q.NodeID != "" && !s.nodeVisibleTo(ctx, workspaceID, userID, q.NodeID) {
-			continue
-		}
+		nodeID := q.NodeID
 		if q.TargetID != "" && s.db != nil {
 			tgt, err := s.db.GetTarget(ctx, q.TargetID)
 			if err == nil && !s.canAccessTarget(ctx, auth.Principal{WorkspaceID: workspaceID, UserID: userID}, tgt) {
@@ -216,6 +219,12 @@ func (s *Server) filterQuotasForCaller(ctx context.Context, workspaceID, userID 
 			if err != nil && q.TargetID != db.DefaultLocalTargetID {
 				continue
 			}
+			if nodeID == "" {
+				nodeID = tgt.NodeID
+			}
+		}
+		if nodeID == "" && s.cfg.AuthMode == "jwt" || nodeID != "" && !s.modelNodeVisibleTo(ctx, workspaceID, userID, nodeID) {
+			continue
 		}
 		if q.Source == protocol.QuotaSourceMagpie && disabled["magpie"] {
 			continue
@@ -285,17 +294,8 @@ func (s *Server) handleProbeQuotas(w http.ResponseWriter, r *http.Request) {
 	}
 
 	disc := s.getOrDiscoverForCaller(r.Context(), wsID, uid, nodeID, targetID, true)
-	if disc != nil && s.realtimeHub != nil {
-		for i := range disc.Quotas {
-			q := disc.Quotas[i]
-			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				WorkspaceID: wsID,
-				Type:        "quota.updated",
-				TargetID:    q.TargetID,
-				Provider:    q.Provider,
-				Quota:       &q,
-			})
-		}
+	if disc != nil {
+		s.broadcastPersonalQuotas(wsID, uid, disc.Quotas)
 	}
 
 	if s.db == nil {

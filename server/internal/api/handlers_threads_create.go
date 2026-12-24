@@ -297,9 +297,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		s.refuseOnlyYouSharing(ctx, w, in.ProjectID, strings.TrimSpace(in.Visibility) == "workspace") {
 		return
 	}
-	// An explicitly picked route must be the caller's or shared; one inherited from a bot or
-	// project default is checked when a turn runs (a calm "pick your own model" there).
-	if !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+	// Check the effective route, including a captain's crew or project default.
+	if !s.refuseForeignPersonalRoute(w, r, wsID, routeID) {
 		return
 	}
 	if targetID != "" && machineID == "" {
