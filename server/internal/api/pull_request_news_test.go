@@ -389,3 +389,114 @@ func TestAHoldKeepsNewsOutOfTheQueue(t *testing.T) {
 	f.tell()
 	f.wantWakes(1, "after the hold")
 }
+
+func conflicting(sha string, draft bool) map[string]any {
+	p := watchedPull(1, "OPEN", "SUCCESS")
+	p["headRefOid"], p["isDraft"], p["mergeable"] = sha, draft, "CONFLICTING"
+	return p
+}
+
+// GitHub works out whether a pull request conflicts only when it is asked, so its first answer is often
+// "unknown". What it says next about an old pull request is still how it stood before.
+func TestAnOldConflictIsNoNewsWhenGitHubAnswersLate(t *testing.T) {
+	f := newNewsFixture(t)
+	for _, mergeable := range []string{"UNKNOWN", "UNKNOWN", "CONFLICTING"} {
+		old := conflicting("aaa", false)
+		old["mergeable"], old["createdAt"] = mergeable, time.Now().Add(-48*time.Hour)
+		f.gh.SetWatched("acme/api", 1, old)
+		mustExecAPI(t, f.store, `UPDATE pull_requests SET next_read_at = $2 WHERE workspace_id = $1`, f.ws, f.now())
+		f.srv.readPullRequests(f.ctx, f.now())
+		f.tell()
+	}
+	f.wantWakes(0, "it conflicted before")
+}
+
+func TestAConflictOfANewPullRequestOrANewPushIsNews(t *testing.T) {
+	f := newNewsFixture(t)
+	fresh := conflicting("aaa", false)
+	fresh["mergeable"] = "UNKNOWN"
+	f.look(fresh)
+	f.look(conflicting("aaa", false))
+	f.wantWakes(1, "a new pull request conflicts, said late")
+
+	g := newNewsFixture(t)
+	for i, p := range []struct{ sha, mergeable string }{{"aaa", "UNKNOWN"}, {"bbb", "UNKNOWN"}, {"bbb", "CONFLICTING"}} {
+		old := conflicting(p.sha, false)
+		old["mergeable"], old["createdAt"] = p.mergeable, time.Now().Add(-48*time.Hour)
+		g.gh.SetWatched("acme/api", 1, old)
+		mustExecAPI(t, g.store, `UPDATE pull_requests SET next_read_at = $2 WHERE workspace_id = $1`, g.ws, g.now())
+		g.srv.readPullRequests(g.ctx, g.now())
+		g.tell()
+		g.wantWakes(i/2, "an old pull request with a new push")
+	}
+}
+
+func TestADraftWakesOnlyForAPerson(t *testing.T) {
+	f := newNewsFixture(t)
+	draft := failedRun("aaa", "https://github.com/run/1")
+	draft["isDraft"], draft["mergeable"] = true, "CONFLICTING"
+	f.look(draft)
+	f.look(draft)
+	f.wantWakes(0, "a draft that fails and conflicts")
+	f.works()
+	f.tell()
+	f.tell()
+	if len(f.peer.told) != 1 {
+		t.Fatalf("its next turn was told %q", f.peer.told)
+	}
+	for _, want := range []string{"A check failed on the head aaa. It is a draft", "conflicts with its base branch (head aaa). It is a draft"} {
+		if !strings.Contains(f.peer.told[0], want) {
+			t.Errorf("no %q in %s", want, f.peer.told[0])
+		}
+	}
+	if strings.Contains(f.peer.told[0], "Look at it and do") {
+		t.Errorf("it was told to act: %s", f.peer.told[0])
+	}
+	f.stops()
+	draft["reviews"] = map[string]any{"nodes": []any{remark(5, "User", "COLLABORATOR", "Please rename this", false)}}
+	f.look(draft)
+	if msg := f.wantWakes(1, "a review on a draft")[0]; !strings.Contains(msg, "Please rename this") {
+		t.Errorf("message: %s", msg)
+	}
+}
+
+func TestADraftThatBecomesReadyAndBack(t *testing.T) {
+	f := newNewsFixture(t)
+	f.readOnly(conflicting("aaa", false))
+	parked := conflicting("aaa", true)
+	parked["createdAt"] = time.Now()
+	f.gh.SetWatched("acme/api", 1, parked) // a draft since the read, before the thread was told
+	f.tell()
+	f.look(conflicting("aaa", true))
+	f.wantWakes(0, "it is a draft by now")
+	f.look(conflicting("aaa", false))
+	f.wantWakes(1, "it is ready and still conflicts")
+}
+
+// Every merge into main can make the same pull request conflict again, each time on another head.
+func TestAConflictThatComesBackWakesOnceADay(t *testing.T) {
+	f := newNewsFixture(t)
+	for _, sha := range []string{"aaa", "bbb", "ccc", "ddd"} {
+		f.look(conflicting(sha, false))
+		solved := conflicting(sha+"2", false)
+		solved["mergeable"] = "MERGEABLE"
+		f.look(solved)
+	}
+	f.wantWakes(1, "four conflicts in a day")
+	f.look(conflicting("eee", false))
+	f.look(conflicting("eee", false))
+	f.wantWakes(1, "one that stays")
+	both := failedRun("eee", "https://github.com/run/1")
+	both["mergeable"] = "CONFLICTING"
+	f.look(both)
+	if got := f.wantWakes(2, "a failed check still wakes"); !strings.Contains(got[0]+got[1], "conflicts with its base branch (head eee)") {
+		t.Errorf("the waiting conflict didn't come along: %q", got)
+	}
+	f.look(conflicting("fff", false))
+	f.wantWakes(2, "still the same day")
+	mustExecAPI(t, f.store, `UPDATE pull_request_facts SET delivered_at = delivered_at - interval '25 hours' WHERE thread_id = $1 AND delivered_at IS NOT NULL`, f.thread)
+	f.look(conflicting("fff", false))
+	f.wantWakes(3, "a day later, and still so")
+	f.look(conflicting("fff", false))
+	f.wantWakes(3, "the same conflict again")
+}
