@@ -290,6 +290,8 @@ func TestNoServerSaveWhileASideChatReads(t *testing.T) {
 	if _, err := d.store.TakeCloudHold(ctx, hold, true); err != nil {
 		t.Fatal(err)
 	}
+	// Its server shows every 10 seconds that it is alive. Here nobody does, and the step below can take longer than a hold counts.
+	d.sql(`UPDATE cloud_sandbox_holds SET seen_at = clock_timestamp() + INTERVAL '10 minutes' WHERE sandbox_id = $1 AND side`, d.st.Row.ID)
 	if _, err := d.ensure(d.joined); !errors.Is(err, sandbox.ErrWorkElsewhere) || d.pushes.Load() != 0 {
 		t.Errorf("during the side chat: %v, %d pushes", err, d.pushes.Load())
 	}
@@ -395,6 +397,9 @@ func TestNoThreadIsDeletedWhileWorkIsOnlyOnTheSharedDisk(t *testing.T) {
 		t.Errorf("the report was not saved: %q", got)
 	}
 	refused("the draft can't be saved")
+	if code, body := remove("/api/threads/" + d.owner.ID + "?save=1"); code != http.StatusConflict || !strings.Contains(body, `"shared_sandbox_unsaved"`) || strings.Contains(body, "Save it now") {
+		t.Errorf("a deletion that can't save the draft: %d %s", code, body)
+	}
 	d.git(d.joinDir, "worktree", "remove", "--force", scratch)
 	if code, body := save(); code != http.StatusOK {
 		t.Fatalf("a save without the draft: %d %s", code, body)
@@ -402,11 +407,37 @@ func TestNoThreadIsDeletedWhileWorkIsOnlyOnTheSharedDisk(t *testing.T) {
 	if r := d.row(); r.State != protocol.CloudSandboxPaused || r.SaveOutcome != db.CloudSaveSaved {
 		t.Fatalf("after the save it is %s, %q", r.State, r.SaveOutcome)
 	}
-	if code, body := remove("/api/threads/" + d.owner.ID); code != http.StatusNoContent && code != http.StatusOK {
-		t.Fatalf("with everything saved: %d %s", code, body)
+	// The remote loses the only branch with the report right after that save (TH-2784's case for TON-430).
+	d.git(d.remote, "update-ref", "-d", "refs/heads/ton/b")
+	refused("the save was not made for this deletion")
+	if code, body := remove("/api/threads/" + d.owner.ID + "?save=1"); code != http.StatusNoContent && code != http.StatusOK {
+		t.Fatalf("saved for this deletion: %d %s", code, body)
+	}
+	if got := d.at("ton/b", "report.md"); got != "of b\n" {
+		t.Errorf("the thread is deleted, and the remote has no report: %q", got)
 	}
 	if r := d.row(); r.State != protocol.CloudSandboxPaused || r.ThreadID != d.joined.ID {
 		t.Errorf("the disk of the other thread is %s, of %s", r.State, r.ThreadID)
+	}
+}
+
+// A save takes minutes. Who can't delete the thread any more when it is over deletes nothing, and reads no title.
+func TestASaveBeforeADeletionAsksForTheRightAgain(t *testing.T) {
+	d := newSavedDisk(t)
+	d.write(d.joinDir, "report.md", "of b\n")
+	d.onPush = func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		next.ServeHTTP(w, r)
+		d.sql(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, d.teamWS.ID, d.creator.ID)
+	}
+	rec := d.do(d.creatorTok, d.teamWS.ID, http.MethodDelete, "/api/threads/"+d.owner.ID+"?save=1", nil)
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), d.joined.Title) || strings.Contains(rec.Body.String(), d.joined.ID) {
+		t.Errorf("after they left the workspace: %d %s", rec.Code, rec.Body)
+	}
+	if d.pushes.Load() == 0 {
+		t.Error("setup: nothing was pushed")
+	}
+	if _, err := d.store.GetThread(t.Context(), d.owner.ID); err != nil {
+		t.Errorf("the thread is gone: %v", err)
 	}
 }
 

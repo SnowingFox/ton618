@@ -14,6 +14,7 @@ import {
   type TonCommandRuntime,
 } from '../runtime';
 import { renderTable, shortId, truncate } from '../ui/format';
+import { deleteSavingSharedWork } from './save-shared-sandbox';
 
 export type ProjectsCommandOptions = GlobalCliOptions & {
   name?: string;
@@ -27,6 +28,7 @@ export type ProjectsCommandOptions = GlobalCliOptions & {
   route?: string;
   description?: string;
   yes?: boolean;
+  saveSandbox?: boolean;
   /** TON-194: repeatable; on create the first is the primary folder (cwd), the rest extra folders. */
   folder?: string | string[];
   /** TON-408: who a new project is for. Personal unless `--workspace` is given. */
@@ -321,7 +323,7 @@ export const runProjectsCommand = async (
     case 'delete':
     case 'rm': {
       if (!rest[0]) {
-        throw new SilentError('Usage: ton projects delete <projectId> [--yes]');
+        throw new SilentError('Usage: ton projects delete <projectId> [--yes] [--save-sandbox]');
       }
       const projectId = await resolveProjectId(client, rest[0]);
       if (!options.yes) {
@@ -338,7 +340,7 @@ export const runProjectsCommand = async (
           throw new SilentError('Cancelled.');
         }
       }
-      await client.deleteProject(projectId);
+      await deleteSavingSharedWork((save) => client.deleteProject(projectId, save ? { save } : undefined), options, runtime);
       if (isJsonMode(options)) {
         writeJson(runtime, { ok: true, projectId, action: 'delete' });
         return 0;
@@ -377,6 +379,7 @@ export const registerProjectsCommand = (
     .option('--route <id>', 'Default model route ID')
     .option('--description <text>', 'Project description')
     .option('-y, --yes', 'Skip delete confirmation')
+    .option('--save-sandbox', 'Save the work in a cloud sandbox that several threads share first (delete)')
     .action((args: string[] | undefined, options: ProjectsCommandOptions) =>
       runProjectsCommand(args ?? [], options, runtime)
     );

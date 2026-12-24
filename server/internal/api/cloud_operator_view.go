@@ -23,8 +23,18 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 	p := auth.FromContext(r.Context())
 	var named map[string]billing.ReportThread
 	member := map[string]bool{}
+	var others map[string][]db.CloudMember // what is on a shared disk can name files of each of them (TON-430)
 	if threads := s.threadsForReader(r); threads != nil {
 		ids := make([]string, 0, len(rows))
+		var err error
+		if others, err = s.db.MembersOfCloudSandboxes(r.Context(), rowIDs(rows)); err != nil {
+			return nil, err
+		}
+		for _, all := range others {
+			for _, m := range all {
+				ids = append(ids, m.ThreadID)
+			}
+		}
 		for _, row := range rows {
 			if row.ThreadID != "" {
 				ids = append(ids, row.ThreadID)
@@ -38,7 +48,6 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 				member[row.WorkspaceID] = yes
 			}
 		}
-		var err error
 		if named, err = threads(r.Context(), ids); err != nil {
 			return nil, err
 		}
@@ -47,6 +56,10 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 		_, sees := named[row.ThreadID]
 		if row.ThreadID == "" {
 			sees = member[row.WorkspaceID]
+		}
+		for _, m := range others[row.ID] {
+			_, opens := named[m.ThreadID]
+			sees = sees && opens
 		}
 		return sees && s.maySeeOnly(p, row.ProjectOnlyUserID)
 	}, nil

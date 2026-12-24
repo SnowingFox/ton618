@@ -183,7 +183,7 @@ func othersTakeOverTx(ctx context.Context, tx pgx.Tx, sandboxID string, leaving 
 
 // deleteCloudMembersTx takes locked threads that are about to be deleted out of a locked sandbox. keep: others work there,
 // or work of others is only there, so the disk must not end. It notes whether the disk's person could recover their work now.
-func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, threads []string) (keep bool, err error) {
+func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, threads []string, proofs []CloudSaveProof) (keep bool, err error) {
 	if keep, err = othersTakeOverTx(ctx, tx, sandboxID, threads); err != nil {
 		return false, err
 	}
@@ -194,12 +194,12 @@ func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, thre
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE cloud_sandbox_members m SET left_at = COALESCE(m.left_at, clock_timestamp()), deleted_at = clock_timestamp(),
-			saved_at = COALESCE(m.saved_at, CASE WHEN `+cloudProvenAtRest+` THEN clock_timestamp() END),
+			saved_at = COALESCE(m.saved_at, CASE WHEN `+cloudProvenBy("$3")+` THEN clock_timestamp() END),
 			recover_by = CASE WHEN (t.created_by_user_id = s.owner_user_id OR s.owner_user_id = ANY(t.editor_user_ids)) AND s.owner_user_id <> ''
 				AND EXISTS (SELECT 1 FROM workspace_members w WHERE w.workspace_id = t.workspace_id AND w.user_id = s.owner_user_id)
 				AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND COALESCE(p.only_user_id, '') NOT IN ('', s.owner_user_id))
 				THEN s.owner_user_id ELSE '' END
-		FROM cloud_sandboxes s, threads t WHERE m.sandbox_id = $1 AND s.id = m.sandbox_id AND t.id = m.thread_id AND m.thread_id = ANY($2)`, sandboxID, threads)
+		FROM cloud_sandboxes s, threads t WHERE m.sandbox_id = $1 AND s.id = m.sandbox_id AND t.id = m.thread_id AND m.thread_id = ANY($2)`, sandboxID, threads, proofFor(proofs, sandboxID))
 	return keep, err
 }
 

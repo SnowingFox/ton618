@@ -300,11 +300,24 @@ func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 	f.sql(`UPDATE cloud_sandboxes SET op_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, f.sandbox)
 	each("it is being woken")
 	f.proven()
-	f.sql(`UPDATE cloud_sandboxes SET save_until = NOW() - INTERVAL '6 minutes' WHERE id = $1`, f.sandbox)
-	each("the save was some time ago")
+	each("a save that wasn't made for this deletion")
+	proof := func() db.CloudSaveProof {
+		r, err := f.store.GetCloudSandbox(ctx, f.sandbox)
+		if err != nil || r.SaveUntil == nil {
+			t.Fatalf("the save has no end: %v", err)
+		}
+		return db.CloudSaveProof{SandboxID: f.sandbox, Until: *r.SaveUntil}
+	}
+	old, other := proof(), proof()
+	f.sql(`UPDATE cloud_sandboxes SET save_until = save_until + INTERVAL '1 millisecond' WHERE id = $1`, f.sandbox)
+	other.SandboxID, other.Until = "sbx_other", proof().Until
+	f.refuses("another save since, or the save of another disk", func() error { _, err := f.store.DeleteThreadTree(ctx, works, nil, old, other); return err }, all...)
+	f.refuses("the same for the project", func() error { return f.store.DeleteProject(ctx, project.ID, old, other) }, all...)
+	f.sql(`UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`, f.sandbox)
+	f.refuses("used after the save for it", func() error { _, err := f.store.DeleteThreadTree(ctx, works, nil, proof()); return err }, all...)
 
 	f.proven()
-	if err := remove(f.owner.ID)(); err != nil {
+	if _, err := f.store.DeleteThreadTree(ctx, f.owner.ID, nil, proof()); err != nil {
 		t.Fatalf("everything is saved: %v", err)
 	}
 	r, err := f.store.GetCloudSandbox(ctx, f.sandbox)
@@ -320,7 +333,7 @@ func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 			t.Errorf("member %+v", m)
 		}
 	}
-	if err := deleteProject(); err != nil {
+	if err := f.store.DeleteProject(ctx, project.ID, proof()); err != nil {
 		t.Errorf("a project whose work is all saved: %v", err)
 	}
 }

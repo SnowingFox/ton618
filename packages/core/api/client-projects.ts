@@ -21,6 +21,7 @@ import {
   asArray,
   isMissingEndpointError,
 } from "./client-transport";
+import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 
 /** `code` of the error when the server doesn't know the scope of a new project yet. */
 export const SERVER_TOO_OLD = "server_too_old";
@@ -269,9 +270,10 @@ export const projectClientMethods = {
     );
   },
 
-  deleteProject(this: Ton618ApiTransport, id: string): Promise<void> {
+  deleteProject(this: Ton618ApiTransport, id: string, options?: Pick<DeletionChoice, "save">): Promise<void> {
     return this.request<void>(`/api/projects/${enc(id)}`, {
       method: "DELETE",
+      query: deletionQuery(options),
     });
   },
 

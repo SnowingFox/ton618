@@ -22,7 +22,10 @@ const nav: NavigationAdapter = { pathname: "/settings/usage", searchParams: new 
 /** The details of the sandbox, once the test opens them. */
 function Details(): React.JSX.Element | null {
   const [open, setOpen] = React.useState(false);
-  React.useEffect(() => void Object.assign(window, { showDetails: () => setOpen(true) }), []);
+  React.useEffect(() => {
+    Object.assign(window, { showDetails: () => setOpen(true) });
+    return () => void Object.assign(window, { showDetails: undefined });
+  }, []);
   return open ? <NavigationProvider adapter={nav}><SandboxDrawer sandboxId="sbx_1" onOpen={() => undefined} onClose={() => setOpen(false)} /></NavigationProvider> : null;
 }
 
@@ -31,10 +34,12 @@ const root = createRoot(document.getElementById("root")!);
 const show = () =>
   root.render(
     <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
-      <Page />
+      <NavigationProvider adapter={nav}>
+        <Page />
+        <DeleteSandboxDialogHost />
+        <SharedWorkDialogHost />
+      </NavigationProvider>
       <Details />
-      <DeleteSandboxDialogHost />
-      <SharedWorkDialogHost />
       <Toaster />
     </CoreProvider>,
   );

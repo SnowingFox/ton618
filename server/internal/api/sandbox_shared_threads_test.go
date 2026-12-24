@@ -153,8 +153,13 @@ func TestEventsNameTheThreadOfATurn(t *testing.T) {
 	if got := strings.Join(turns(d.creatorTok), ","); got != "owner,joined" && got != "joined,owner" {
 		t.Errorf("the creator reads %q", got)
 	}
-	if got := strings.Join(turns(d.adminTok), ","); got != "owner,?" && got != "?,owner" {
-		t.Errorf("an admin reads %q", got)
+	// Events can name files of any thread on the disk, so who can't open all of them gets none.
+	if rec := d.do(d.adminTok, d.teamWS.ID, http.MethodGet, "/api/cloud/sandboxes/"+d.st.Row.ID+"/events", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("an admin who can open only one of them: %d %s", rec.Code, rec.Body)
+	}
+	d.sql(`UPDATE threads SET visibility = 'workspace' WHERE id = $1`, d.joined.ID)
+	if got := strings.Join(turns(d.adminTok), ","); got != "owner,joined" && got != "joined,owner" {
+		t.Errorf("an admin who can open both reads %q", got)
 	}
 }
 

@@ -39,7 +39,7 @@ Aliases: `thread`, `th`.
 | `ton threads update <id> [options]` | Update title, harness, model, effort, permission, pin, archive |
 | `ton threads recruit <id> [botId]` | Assign an existing thread to a bot (alias of bots recruit) |
 | `ton threads release <id> [botId]` | Release a crew thread from a bot (alias of bots release) |
-| `ton threads delete <id> [--yes] [--delete-sandbox]` | Delete a thread permanently. --delete-sandbox: also when its cloud sandbox has work |
+| `ton threads delete <id> [--yes] [--delete-sandbox] [--save-sandbox]` | Delete a thread permanently. --delete-sandbox: also when its cloud sandbox has work. --save-sandbox: save a sandbox that several threads share first |
 | `ton threads approve <id> <approvalId> <decision>` | Approve or deny a pending tool approval |
 | `ton threads answer <id> <questionId> [options]` | Answer or skip a pending question block |
 | `ton threads plan <id> <planId> <decision>` | Approve or request changes on a proposed plan |
@@ -105,6 +105,7 @@ Aliases: `thread`, `th`.
 | `--wait-timeout <sec>` | Watch timeout in seconds (watch) |
 | `-y, --yes` | Skip delete confirmation |
 | `--delete-sandbox` | Delete the thread also when its cloud sandbox has work (delete) |
+| `--save-sandbox` | Save the work in a cloud sandbox that several threads share first (delete) |
 
 **Examples**
 

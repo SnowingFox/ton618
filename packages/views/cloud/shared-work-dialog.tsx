@@ -1,6 +1,8 @@
 import * as React from "react";
-import { useCloudEndQuestion, useKillCloudSandbox, useSaveCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
+import { useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { onDeletionStart } from "../common/deletion-attempt";
+import { useNavigation } from "../navigation";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 
 /**
@@ -10,23 +12,34 @@ import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 export function SharedWorkDialogHost(): React.JSX.Element | null {
   const { refusal, close } = useSharedWorkRefusal();
   // Unmounted with the refusal: no text of it stays, and no late answer of its buttons deletes anything.
-  return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={close} />;
+  return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={() => close(refusal.at)} />;
 }
 
-function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
-  const [problem, setProblem] = React.useState("");
-  const save = useSaveCloudSandbox();
+function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
+  const [problem, setProblem] = React.useState(refused ?? "");
+  const [doing, setDoing] = React.useState<"save" | "end" | null>(null);
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
-  const busy = save.isPending || end.isPending;
-  const goOn = (done: string) => {
-    onClose();
-    toast.success(done);
-    retry();
-  };
+  const busy = doing !== null || end.isPending;
+  // It doesn't say what it deletes. So it closes, also while it saves, when the person leaves the page or deletes something else.
+  const { pathname } = useNavigation();
+  const page = React.useRef(pathname);
+  const close = React.useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    if (page.current !== pathname) close.current();
+  }, [pathname]);
+  React.useEffect(() => onDeletionStart(() => close.current()), []);
   const onError = (e: Error) => {
     clear();
     setProblem(e.message);
+  };
+  /** Stays open until the answer: another refusal takes the place of this one, and is a new dialog. */
+  const deleteAgain = async (by: "save" | "end") => {
+    setDoing(by);
+    await retry(by === "save", at);
+    setDoing(null);
+    onClose();
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
@@ -44,11 +57,17 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
             disabled={busy || reading}
             onClick={() => {
               setProblem("");
-              if (asked) end.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => goOn("Sandbox ended"), onError });
+              if (asked) end.mutate({ id: asked.id, seen: endSeen(asked) }, {
+                onSuccess: () => {
+                  toast.success("Sandbox ended");
+                  void deleteAgain("end");
+                },
+                onError,
+              });
               else void ask();
             }}
           >
-            {end.isPending ? "Ending…" : asked ? "Confirm: end" : "End the sandbox"}
+            {end.isPending || doing === "end" ? "Ending…" : asked ? "Confirm: end" : "End the sandbox"}
           </Button>
           <Button
             variant="outline"
@@ -57,10 +76,10 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
             onClick={() => {
               setProblem("");
               clear();
-              save.mutate({ id: work.sandboxId }, { onSuccess: () => goOn("Everything in the sandbox is saved"), onError });
+              void deleteAgain("save");
             }}
           >
-            {save.isPending ? "Saving…" : `Save now, then delete the ${what}`}
+            {doing === "save" ? "Saving…" : `Save now, then delete the ${what}`}
           </Button>
         </DialogFooter>
       </DialogContent>

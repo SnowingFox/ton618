@@ -518,9 +518,9 @@ export function useCaptainForm(captainId: string | null) {
 
   const deleteExisting = () => {
     if (!existing) return;
-    deleteBot.remove(existing.id, () => {
+    deleteBot.remove(existing.id, (onPage) => {
       closeCaptainDialog();
-      if (isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
+      if (onPage && isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
     });
   };
 

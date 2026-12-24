@@ -453,10 +453,10 @@ function RemoveSection({
       },
     );
   const destroy = () =>
-    remove.remove(captain.id, () => {
+    remove.remove(captain.id, (still) => {
       setConfirm(null);
       closeCaptainSettings();
-      if (onPage) nav.push("/new");
+      if (onPage && still) nav.push("/new");
     });
 
   return (

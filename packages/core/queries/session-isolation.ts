@@ -117,6 +117,16 @@ function resetAndClearQueries(
   }
 }
 
+/**
+ * Takes the answers of the last reader away: what is on screen starts anew, the rest is removed. A disabled query counts as
+ * inactive also while a page shows its data, and removing it would leave that on screen.
+ */
+function dropAnswers(queryClient: QueryClient, predicate: (query: Query) => boolean): void {
+  const shown = (query: Query) => query.getObserversCount() > 0;
+  queryClient.removeQueries({ predicate: (query) => predicate(query) && !shown(query) });
+  void queryClient.resetQueries({ predicate: (query) => predicate(query) && shown(query) });
+}
+
 export interface AuthResetOptions {
   queryClient: QueryClient;
   workspaceWs?: Pick<WorkspaceWSClient, "close" | "reconnect" | "getStatus">;
@@ -215,10 +225,7 @@ export function resetClientStateForWorkspaceSwitch(
 
   dropThreadRefreshes(options.queryClient);
   void options.queryClient.cancelQueries({ predicate: isWorkspaceScopedQuery });
-  // A disabled query counts as inactive also while a page shows its data. Removing it would leave that on screen.
-  const shown = (query: Query) => query.getObserversCount() > 0;
-  options.queryClient.removeQueries({ predicate: (query) => isWorkspaceScopedQuery(query) && !shown(query) });
-  void options.queryClient.resetQueries({ predicate: (query) => isWorkspaceScopedQuery(query) && shown(query) });
+  dropAnswers(options.queryClient, isWorkspaceScopedQuery);
 
   useThreadStreamStore.getState().reset();
   useShellStore.getState().closeRightPanel();
@@ -282,8 +289,7 @@ export function syncAuthIdentityToClientState(
     dropThreadRefreshes(queryClient);
     const predicate = (q: Query) => !isPreservedOnIdentitySwap(q);
     void queryClient.cancelQueries({ predicate });
-    queryClient.removeQueries({ predicate, type: "inactive" });
-    void queryClient.resetQueries({ predicate, type: "active" });
+    dropAnswers(queryClient, predicate);
 
     const wsStatus = workspaceWs?.getStatus();
     if (wsStatus && wsStatus !== "idle" && wsStatus !== "closed") {

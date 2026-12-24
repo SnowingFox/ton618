@@ -1,6 +1,8 @@
 import * as React from "react";
-import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type DeletionChoice } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { onDeletionStart, useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
+import { useNavigation } from "../navigation";
 
 /**
  * Deleting a thread or a captain also deletes its cloud sandbox. While that one was used, the server refuses
@@ -20,40 +22,50 @@ function ask(next: Question | null) {
   question = next;
   for (const l of listeners) l();
 }
+onDeletionStart(() => ask(null));
+
+/** What a late answer says instead of asking. It names nothing: the person may no longer see it. */
+export function notDeletedText(what: string, attempt: DeletionAttempt): string {
+  return `The ${attempt.isLatest() ? "" : "other "}${what} wasn't deleted: work in its cloud sandbox isn't saved.`;
+}
 
 export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const thread = useDeleteThread();
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
   const askAboutSharedWork = useAskAboutSharedWork();
-  const remove = (id: string, onDeleted?: () => void) => {
+  const start = useStartDeletion();
+  /** `onDeleted` hears whether the person is still on the page where they deleted it. Only then may it take them elsewhere. */
+  const remove = (id: string, onDeleted?: (onPage: boolean) => void) => {
     const stillHere = sameScope();
-    const run = (disks?: CloudDiskUse[]) => {
+    const attempt = start();
+    const mayAsk = () => attempt.isLatest() && attempt.isOnPage();
+    // `from`: the refusal that the person acted on. Without it, this is their first try.
+    const run = async (choice: DeletionChoice = {}, from?: number): Promise<void> => {
       if (!stillHere()) return;
-      mutation.mutate(
-        { id, disks },
-        {
-          onSuccess: () => {
-            toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
-            onDeleted?.();
-          },
-          onError: (err) => {
-            if (!stillHere()) return;
-            const used = disksInUse(err);
-            const work = sharedWorkUnsaved(err);
-            if (work) {
-              askAboutSharedWork({ work, what, retry: () => run() });
-            } else if (used) {
-              // Asked again when something ran in between: the answer is about exactly these disks and uses.
-              ask({ what, sandboxes: used.length, deleteBoth: () => run(used) });
-            } else {
-              toast.error(err.message || `Couldn't delete the ${what}`);
-            }
-          },
-        },
-      );
+      try {
+        await mutation.mutateAsync({ id, ...choice });
+      } catch (err) {
+        if (!stillHere()) return;
+        const used = disksInUse(err);
+        const work = sharedWorkUnsaved(err);
+        const text = (err as Error).message || `Couldn't delete the ${what}`;
+        let asked = false;
+        if (work) {
+          asked = mayAsk() && askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from);
+        } else if (used && mayAsk()) {
+          // Asked again when something ran in between: the answer is about exactly these disks and uses.
+          ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
+          asked = true;
+        }
+        if (!asked) toast.error(work || used ? notDeletedText(what, attempt) : text);
+        return;
+      }
+      if (!stillHere()) return;
+      toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
+      if (attempt.isMounted()) onDeleted?.(attempt.isOnPage());
     };
-    run();
+    void run();
   };
   return { remove, isPending: mutation.isPending };
 }
@@ -68,6 +80,8 @@ export function DeleteSandboxDialogHost(): React.JSX.Element {
     () => question,
     () => question,
   );
+  const { pathname } = useNavigation();
+  React.useEffect(() => ask(null), [pathname]); // it doesn't say what it deletes, so it stays on the page that shows it
   // The text stays while the dialog closes.
   const last = React.useRef(current);
   if (current) last.current = current;

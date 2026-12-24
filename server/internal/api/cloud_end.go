@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -58,11 +59,16 @@ func writeCloudActionError(w http.ResponseWriter, err error, full bool) {
 	if !isKept && errors.As(err, &ge) && (ge.Code == protocol.CloudErrUnavailable || ge.Code == protocol.CloudErrFull) {
 		status = http.StatusServiceUnavailable
 	}
-	text := err.Error()
-	if isKept && !full {
-		text = "Not everything in it is saved. " + kept.How
+	writeError(w, status, "cloud_action_failed", cloudActionProblem(err, full))
+}
+
+// cloudActionProblem is the text of such an error for a caller. full: they may see what is in the sandbox.
+func cloudActionProblem(err error, full bool) string {
+	var kept *sandbox.KeptError
+	if errors.As(err, &kept) && !full {
+		return "Not everything in it is saved. " + kept.How
 	}
-	writeError(w, status, "cloud_action_failed", text)
+	return err.Error()
 }
 
 // confirmedDisks reads ?disks=<sandbox id>:<use>:<failure>,… of a deletion.
@@ -86,9 +92,20 @@ func confirmedDisks(r *http.Request) []db.CloudDiskUse {
 // deleteThreadAndSandboxes deletes a thread or a captain with everything that goes with it, and then stops what still runs
 // there. A refused deletion changes nothing. It has answered the request when it returns false.
 func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
-	gone, err := s.db.DeleteThreadTree(r.Context(), th.ID, confirmedDisks(r))
+	var gone db.ThreadDeletion
+	mayStill := func(ctx context.Context, p auth.Principal) (bool, error) {
+		now, err := s.db.GetThread(ctx, th.ID)
+		if errors.Is(err, db.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && s.canDeleteThread(p, now), err
+	}
+	problem, err := s.deleteAfterSaving(r, mayStill, func(proofs []db.CloudSaveProof) (err error) {
+		gone, err = s.db.DeleteThreadTree(r.Context(), th.ID, confirmedDisks(r), proofs...)
+		return err
+	})
 	var used *db.CloudDisksInUse
-	if s.refusedForSharedWork(w, r, err) {
+	if s.refusedForSharedWork(w, r, problem, err) {
 		return false
 	} else if errors.As(err, &used) {
 		writeDisksInUse(w, "Its cloud sandbox would be deleted too, with all work that isn't pushed. Nothing was deleted", used.Disks)
