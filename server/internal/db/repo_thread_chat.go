@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +21,7 @@ type ChatQuery struct {
 }
 
 // ThreadChat reads the messages of a thread without the work between them (TON-428). It never loads tool calls, so
-// a crew can read a long captain chat cheaply. A turn's answer is its last text.
+// a crew can read a long captain chat cheaply. What a turn's answer is says protocol.AnswerOf.
 func (d *DB) ThreadChat(ctx context.Context, th protocol.Thread, q ChatQuery) (protocol.ThreadChat, error) {
 	out := protocol.ThreadChat{ThreadID: th.ID, ThreadCode: th.Code, Title: th.Title, IsCaptain: th.IsCaptain, Messages: []protocol.ChatMessage{}}
 	err := d.readAtOneMoment(ctx, func(tx pgx.Tx) error {
@@ -76,19 +75,35 @@ func (d *DB) ThreadChat(ctx context.Context, th protocol.Thread, q ChatQuery) (p
 		for i := range all {
 			all[i].From = chatFrom(all[i].Source)
 		}
-		rows, err = tx.Query(ctx, `SELECT DISTINCT ON (turn_id) turn_id, seq, COALESCE(payload->>'content', ''), created_at FROM thread_blocks
-			WHERE thread_id = $1 AND turn_id = ANY($2) AND kind = 'text' ORDER BY turn_id, seq DESC`, th.ID, ids)
+		rows, err = tx.Query(ctx, `SELECT turn_id, seq, payload->>'content', created_at, COALESCE(`+askedAt("e.turn_id")+`, $3)
+			FROM `+partEnds("thread_id = $1 AND turn_id = ANY($2)")+` e ORDER BY turn_id, seq`, th.ID, ids, protocol.NobodyAsked)
 		if err != nil {
 			return fmt.Errorf("read chat answers: %w", err)
 		}
-		var seq int64
-		if _, err := pgx.ForEachRow(rows, []any{&id, &seq, &text, &at}, func() error {
-			if body := strings.TrimSpace(text); body != "" && body != "[no-reply]" {
-				all = append(all, placed{seq, protocol.ChatMessage{Ref: id + "/answer", TurnID: id, TurnIndex: index[id], From: "self", Text: body, At: at.UTC().Format(time.RFC3339Nano)}})
+		type texts struct {
+			ends  []protocol.TurnText
+			at    map[int64]time.Time
+			asked int64
+		}
+		said := map[string]*texts{}
+		var seq, asked int64
+		if _, err := pgx.ForEachRow(rows, []any{&id, &seq, &text, &at, &asked}, func() error {
+			if !th.IsCaptain {
+				asked = 0 // only a captain keeps notes from its reader
 			}
+			if said[id] == nil {
+				said[id] = &texts{at: map[int64]time.Time{}, asked: asked}
+			}
+			said[id].ends = append(said[id].ends, protocol.TurnText{Seq: seq, Text: text})
+			said[id].at[seq] = at.UTC()
 			return nil
 		}); err != nil {
 			return fmt.Errorf("read chat answers: %w", err)
+		}
+		for id, t := range said {
+			if a, ok := protocol.AnswerOf(t.ends, t.asked); ok {
+				all = append(all, placed{a.Seq, protocol.ChatMessage{Ref: id + "/answer", TurnID: id, TurnIndex: index[id], From: "self", Text: a.Text, At: t.at[a.Seq].Format(time.RFC3339Nano)}})
+			}
 		}
 		slices.SortStableFunc(all, func(a, b placed) int {
 			return cmp.Or(cmp.Compare(a.TurnIndex, b.TurnIndex), cmp.Compare(a.seq, b.seq))
@@ -107,7 +122,7 @@ func (d *DB) ThreadChat(ctx context.Context, th protocol.Thread, q ChatQuery) (p
 
 func chatFrom(source *protocol.MessageSource) string {
 	switch {
-	case source == nil || source.Kind == "", source.Kind == protocol.MessageSourceConnector:
+	case source.FromPerson():
 		return "person"
 	case source.Kind == protocol.MessageSourceThread:
 		return "thread"

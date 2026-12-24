@@ -125,18 +125,26 @@ func (s *Server) fallbackReplyPreview(
 		blockID := strings.TrimPrefix(msgKey, "assistant:")
 		for _, blk := range blocks {
 			if blk.ID == blockID && blk.Kind == protocol.BlockKindText {
-				return sanitizeReplyText(blk.Content, maxReplyPreviewRunes)
+				return sanitizeReplyText(withoutMarker(blk.Content), maxReplyPreviewRunes)
 			}
 		}
 	}
 	for i := len(blocks) - 1; i >= 0; i-- {
 		if blocks[i].Kind == protocol.BlockKindText {
-			if p := sanitizeReplyText(blocks[i].Content, maxReplyPreviewRunes); p != "" {
+			if p := sanitizeReplyText(withoutMarker(blocks[i].Content), maxReplyPreviewRunes); p != "" {
 				return p
 			}
 		}
 	}
 	return ""
+}
+
+// withoutMarker is a captain's text as the chat shows it, never with [no-reply] under it.
+func withoutMarker(text string) string {
+	if note, silent := protocol.SilentReply(text); silent {
+		return note
+	}
+	return text
 }
 
 // sanitizeReplyText strips control characters, collapses all whitespace to single spaces,

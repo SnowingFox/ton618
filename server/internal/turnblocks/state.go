@@ -5,7 +5,9 @@ package turnblocks
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -101,6 +103,36 @@ func (s *State) Each(fn func(*protocol.ChatBlock) bool) {
 			return
 		}
 	}
+}
+
+// Said returns the texts the turn's parts end on, and where somebody was last owed an answer: where a person wrote,
+// or where the captain marked the turn for its owner (protocol.AnswerOf). personAsked: whoever started the turn is owed
+// one. marked: a text in the turn is silent.
+func (s *State) Said(personAsked bool) (ends []protocol.TurnText, asked int64, marked bool) {
+	asked = protocol.NobodyAsked
+	if personAsked {
+		asked = 0
+	}
+	newPart := true
+	for _, blk := range slices.SortedFunc(maps.Values(s.blocks), func(a, b *protocol.ChatBlock) int { return cmp.Compare(a.Seq, b.Seq) }) {
+		switch {
+		case blk.Kind == protocol.BlockKindSteer:
+			newPart = true
+			if blk.Source.FromPerson() {
+				asked = blk.Seq
+			}
+		case blk.Kind == protocol.BlockKindToolCall && blk.ToolName == protocol.ForOwnerToolName && blk.Input["via"] != "ask":
+			asked = blk.Seq
+		case blk.Kind == protocol.BlockKindText && strings.TrimSpace(blk.Content) != "":
+			if newPart {
+				ends, newPart = append(ends, protocol.TurnText{}), false
+			}
+			ends[len(ends)-1] = protocol.TurnText{Seq: blk.Seq, Text: blk.Content}
+			_, silent := protocol.SilentReply(blk.Content)
+			marked = marked || silent
+		}
+	}
+	return ends, asked, marked
 }
 
 // EndStreaming ends the text and thinking that still stream.

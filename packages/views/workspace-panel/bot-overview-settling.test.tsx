@@ -7,7 +7,8 @@ describe("Overview settles once (TON-345 L2)", () => {
     const keys = overviewSectionKeys("cap-1", { integrations: true, drive: true }).map((k) => JSON.stringify(k));
     expect(keys).toContain(JSON.stringify(queryKeys.issues.list({ captainId: "cap-1", limit: 250 })));
     expect(keys).toContain(JSON.stringify(queryKeys.captains.crew("cap-1")));
-    expect(keys).toContain(JSON.stringify(queryKeys.bots.prs("cap-1")));
+    // They come from GitHub: nothing else waits for them (TON-485).
+    expect(keys).not.toContain(JSON.stringify(queryKeys.bots.prs("cap-1")));
     expect(keys).toContain(JSON.stringify(queryKeys.flows.list({ captainId: "cap-1", state: "active", limit: 60 })));
     expect(keys).toContain(JSON.stringify(queryKeys.drive.summary("cap-1")));
     expect(keys).toContain(JSON.stringify(queryKeys.connectors.integrations("cap-1")));

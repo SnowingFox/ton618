@@ -945,19 +945,6 @@ func TestCrewWakeCoalescerCapCountsNudges(t *testing.T) {
 	}
 }
 
-func TestIsSilentReplyText(t *testing.T) {
-	for _, silent := range []string{"", "   \n\t ", "[no-reply]", "[NO-REPLY]", "[no_reply]", "[no reply]", "`[no-reply]`", "  [ no-reply ] "} {
-		if !IsSilentReplyText(silent) {
-			t.Errorf("IsSilentReplyText(%q) = false, want true", silent)
-		}
-	}
-	for _, visible := range []string{"cool", "Done!", "[skip] not ready", "[no-reply] extra words", "no-reply"} {
-		if IsSilentReplyText(visible) {
-			t.Errorf("IsSilentReplyText(%q) = true, want false", visible)
-		}
-	}
-}
-
 // Only a captain whose crew run in Cloud hears about sharing a sandbox (TON-430).
 func TestOnlyCaptainsWithCloudCrewHearAboutSharedSandboxes(t *testing.T) {
 	cloud := protocol.TargetKindCloud
