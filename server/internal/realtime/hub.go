@@ -211,7 +211,7 @@ func (h *Hub) Mount(r chi.Router) {
 // BroadcastThreadEvent pushes a persisted seq-stamped StreamEvent to all subscribers of rec.ThreadID.
 func (h *Hub) BroadcastThreadEvent(rec protocol.ThreadEventRecord) {
 	seq := rec.Seq
-	evCopy := rec.Event
+	evCopy := threadEventForViewers(rec.Event)
 	msg := protocol.WSServerMessage{
 		Type:     "event",
 		ThreadID: rec.ThreadID,
@@ -236,8 +236,24 @@ func (h *Hub) BroadcastThreadEvent(rec protocol.ThreadEventRecord) {
 	}
 	h.mu.RUnlock()
 
+	var owners protocol.PersonalRoutes
+	var hidden []byte
+	if evCopy.RouteID != "" {
+		owners = h.routeOwners(context.Background(), []string{evCopy.RouteID})
+		if len(owners) > 0 {
+			evCopy.RouteID, evCopy.ModelKey = "", ""
+			hidden, err = json.Marshal(msg)
+			if err != nil {
+				return
+			}
+		}
+	}
 	for _, c := range targets {
-		c.enqueue(payload, rec.Seq)
+		if owners.Hidden(rec.Event.RouteID, c.userID) {
+			c.enqueue(hidden, rec.Seq)
+		} else {
+			c.enqueue(payload, rec.Seq)
+		}
 	}
 }
 
@@ -334,9 +350,7 @@ func (h *Hub) BroadcastWorkspaceEvent(ev protocol.WorkspaceEvent) {
 	}
 	h.mu.RUnlock()
 
-	for _, c := range targets {
-		c.enqueue(payload, 0)
-	}
+	h.sendThreadSnapshot(ev, payload, targets)
 }
 
 // Close disconnects all active WebSocket clients cleanly on server shutdown.

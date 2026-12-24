@@ -47,8 +47,8 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     id: "codex",
     group: "subscriptions",
     mode: "subscription",
-    name: "Codex",
-    subtitle: "Sign in with ChatGPT · device code",
+    name: "ChatGPT",
+    subtitle: "Codex on your computer",
     logo: "codex",
     kind: "openai",
     defaultName: "OpenAI",
@@ -64,16 +64,30 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
     group: "subscriptions",
     mode: "subscription",
     name: "Claude",
-    subtitle: "Pro / Max · setup token",
+    subtitle: "Use Claude Code on your computer",
     logo: "claude",
     kind: "anthropic",
     defaultName: "Anthropic",
     defaultBaseUrl: "https://api.anthropic.com",
     defaultWireApi: "anthropic_messages",
     apiKeyPlaceholder: "sk-ant-…",
-    cliLoginCommand: "claude login",
+    cliLoginCommand: "claude auth login",
     subscriptionKey: "claude",
-    keywords: ["claude", "anthropic", "subscription", "max", "pro", "setup-token", "token"],
+    keywords: ["claude", "anthropic", "subscription", "max", "pro", "cli"],
+  },
+  {
+    id: "grok",
+    group: "subscriptions",
+    mode: "subscription",
+    name: "Grok",
+    subtitle: "SuperGrok or X Premium · OpenCode",
+    logo: "xai",
+    kind: "xai",
+    defaultName: "Grok",
+    defaultBaseUrl: "https://api.x.ai/v1",
+    defaultWireApi: "chat_completions",
+    subscriptionKey: "grok",
+    keywords: ["grok", "supergrok", "x premium", "opencode", "xai"],
   },
   {
     id: "opencode",
@@ -345,6 +359,11 @@ export function wireApiLabel(wire?: string): string {
       return wire || "Chat completions";
   }
 }
+
+// Magpie also has a URL form, but it belongs to the personal relay flow.
+export const WORKSPACE_PRESETS = PROVIDER_PRESETS.filter(
+  (preset) => preset.mode === "endpoint" && preset.group !== "subscriptions",
+).sort((a, b) => Number(b.id === "custom") - Number(a.id === "custom"));
 
 export function filterProviderPresets(
   query: string,

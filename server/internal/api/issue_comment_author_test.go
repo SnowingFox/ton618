@@ -37,7 +37,7 @@ type commentWake struct {
 	env      map[string]string
 }
 
-func (r *commentWakeRunner) ID() protocol.HarnessID { return protocol.HarnessClaudeCode }
+func (r *commentWakeRunner) ID() protocol.HarnessID { return protocol.HarnessCodex }
 
 func (r *commentWakeRunner) StartTurn(_ context.Context, _ target.ExecutionTarget, req harness.TurnRequest, _ harness.Callbacks) (harness.ActiveTurn, error) {
 	r.calls <- commentWake{threadID: req.ThreadID, prompt: req.Prompt, env: req.ExtraEnv}
@@ -54,7 +54,7 @@ func (s *subscriptionsByUser) CredentialFor(_ context.Context, userID string, _ 
 	s.mu.Lock()
 	s.asked = append(s.asked, userID)
 	s.mu.Unlock()
-	return &subscriptions.Credential{ConnectionID: "conn-" + userID, Env: map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "sk-sub-" + userID}}, nil
+	return &subscriptions.Credential{ConnectionID: "conn-" + userID, Env: map[string]string{"TEST_SUBSCRIPTION_OWNER": "sk-sub-" + userID}}, nil
 }
 
 // TestIssueCommentAuthorIsTheCaller is the TON-125 regression. The author of an issue comment is
@@ -107,14 +107,14 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 	newThread := func(th protocol.Thread) protocol.Thread {
 		t.Helper()
 		th.WorkspaceID, th.TargetID, th.ProjectID, th.Cwd = wsA.ID, tgt.ID, proj.ID, base
-		th.Harness, th.CreatedByUserID, th.TitleSource = protocol.HarnessClaudeCode, alice.ID, "user"
+		th.Harness, th.CreatedByUserID, th.TitleSource = protocol.HarnessCodex, alice.ID, "user"
 		// carol edits alice's workspace threads (TON-116): a comment wakes only threads its
 		// author may change; what is tested here is whose identity the wake runs as. The private
 		// thread stays alice's alone.
 		if th.Visibility != "private" {
 			th.EditorUserIDs = []string{carol.ID}
 		}
-		th.RouteID = "sub-claude"
+		th.RouteID = "subscription:codex"
 		created, err := store.CreateThread(ctx, th)
 		if err != nil {
 			t.Fatalf("thread %q: %v", th.Title, err)
@@ -146,7 +146,7 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 	coord.SetStrictNodeTenancy(true)
 	coord.SetTurnTokenIssuer(authSvc)
 	coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo {
-		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "sub-claude"}}
+		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:codex"}}
 	})
 	subs := &subscriptionsByUser{}
 	coord.SetSubscriptionCredentials(subs)
@@ -269,7 +269,7 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 		t.Fatalf("wake prompt names the wrong author:\n%s", w.prompt)
 	}
 	// carol's turn may carry carol's own subscription or none (the target's CLI login), never alice's.
-	if got := w.env["CLAUDE_CODE_OAUTH_TOKEN"]; got != "" && got != "sk-sub-"+carol.ID {
+	if got := w.env["TEST_SUBSCRIPTION_OWNER"]; got != "" && got != "sk-sub-"+carol.ID {
 		t.Fatalf("carol's comment woke alice's thread with someone else's subscription token %q", got)
 	}
 	if got := lastTurnUser(crew.ID); got != carol.ID {
@@ -314,7 +314,7 @@ func TestIssueCommentAuthorIsTheCaller(t *testing.T) {
 	if got := lastTurnUser(crew.ID); got != alice.ID {
 		t.Fatalf("alice wake sender = %q", got)
 	}
-	if got := w.env["CLAUDE_CODE_OAUTH_TOKEN"]; got != "sk-sub-"+alice.ID {
+	if got := w.env["TEST_SUBSCRIPTION_OWNER"]; got != "sk-sub-"+alice.ID {
 		t.Fatalf("alice's own wake should carry her subscription, got %q", got)
 	}
 

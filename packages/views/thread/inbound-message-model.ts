@@ -64,10 +64,11 @@ function splitHeader(text: string): { header: string; body: string } {
 
 const THREAD_HEADER_RE = /^\[message from ([^\s\]]+)\s*(.*)\]$/;
 const ISSUE_HEADER_RE = /^\[issue (?:comment|answer)\]\s*(.*)$/;
-const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale|server restart)\]\s*(.*)$/;
+const WAKE_HEADER_RE = /^\[(automation|outcome check|wake-up|flow stale|server restart|pull request)\]\s*(.*)$/;
 const CONNECTOR_HEADER_RE = /^\[via ([^·\]]+?)\s*·\s*conversation [^·\]]*·\s*from ([^·\]]*?)\s*·\s*(.*)\]$/;
 const ISSUE_REPLY_HINT_RE = /\n*\s*(?:Reply directly on the issue with|Continue the work and update)[\s\S]*$/;
 const ISSUE_ANSWER_FENCE_RE = /\n?\[ton618: quoted answer data below[^\]]*\]\n(<{3,})\n/;
+const PULL_REQUEST_FENCE_RE = /\n?\[ton618: the text between the marks below comes from GitHub[^\]]*\]\n(<{3,})\n/;
 /** `[issue answer] 3 issues — …`: one submission answered several (TON-387); the source names them. */
 const SEVERAL_ISSUES_RE = /^\d+ issues\s*(?=—)/;
 const CREW_LINE_STATUS_RE = /^\[([^\]]+)\]\s*/;
@@ -76,9 +77,13 @@ const ISSUE_CODE_RE = /^([A-Z][A-Z0-9]*-\d+)(?:\s+([a-z_]+))?\s*/;
 
 /** The words of an [issue …] message for people: no reply hint, and every answer without its fence. */
 function issueMessageBody(body: string): string {
-  let rest = body.replace(ISSUE_REPLY_HINT_RE, "");
+  return withoutFences(body.replace(ISSUE_REPLY_HINT_RE, ""), ISSUE_ANSWER_FENCE_RE);
+}
+
+function withoutFences(text: string, fence: RegExp): string {
+  let rest = text;
   let out = "";
-  for (let open = ISSUE_ANSWER_FENCE_RE.exec(rest); open; open = ISSUE_ANSWER_FENCE_RE.exec(rest)) {
+  for (let open = fence.exec(rest); open; open = fence.exec(rest)) {
     // The closing marker is as long as the opening one, and longer than any run in the answer.
     const start = open.index + open[0].length;
     const mark = `\n${">".repeat(open[1]!.length)}`;
@@ -211,6 +216,7 @@ function parseLegacy(text: string, hasFileAttachments = false): InboundMessage |
       const name = rest.split(" · ")[0]?.trim();
       return { kind: "automation", body: body.trim(), items: [], automationName: name || undefined, title: name || undefined };
     }
+    if (tag === "pull request") return { kind: "pull_request", body: withoutFences(body, PULL_REQUEST_FENCE_RE), items: [], title: rest || undefined };
     if (tag === "server restart") return { kind: "restart", body: body.trim(), items: [] };
     if (tag === "flow stale") {
       return { kind: "flow", body: body.trim(), items: [], title: rest || undefined };

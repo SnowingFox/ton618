@@ -98,7 +98,7 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 		}
 	} else {
 		queuedIDs = []string{}
-		if err := settleCrewUpdates(ctx, tx, turn.Source); err != nil {
+		if err := settleTurnFacts(ctx, tx, turn); err != nil {
 			return protocol.TurnRecord{}, err
 		}
 	}

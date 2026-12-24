@@ -945,15 +945,25 @@ func TestCrewWakeCoalescerCapCountsNudges(t *testing.T) {
 	}
 }
 
-func TestIsSilentReplyText(t *testing.T) {
-	for _, silent := range []string{"", "   \n\t ", "[no-reply]", "[NO-REPLY]", "[no_reply]", "[no reply]", "`[no-reply]`", "  [ no-reply ] "} {
-		if !IsSilentReplyText(silent) {
-			t.Errorf("IsSilentReplyText(%q) = false, want true", silent)
+// Only a captain whose crew run in Cloud hears about sharing a sandbox (TON-430).
+func TestOnlyCaptainsWithCloudCrewHearAboutSharedSandboxes(t *testing.T) {
+	cloud := protocol.TargetKindCloud
+	for name, tc := range map[string]struct {
+		setup BotSetup
+		want  bool
+	}{
+		"captain and crew in Cloud":    {BotSetup{TargetID: "t", TargetKind: cloud}, true},
+		"crew in Cloud, captain not":   {BotSetup{TargetID: "t", TargetKind: "local", CrewTargetID: db.CloudTargetID("ws")}, true},
+		"captain in Cloud, crew not":   {BotSetup{TargetID: "t", TargetKind: cloud, CrewTargetID: "tgt-desk"}, false},
+		"crew on a machine of its own": {BotSetup{TargetID: "t", TargetKind: cloud, CrewMachineID: "m"}, false},
+		"nobody in Cloud":              {BotSetup{TargetID: "t", TargetKind: "local"}, false},
+	} {
+		got := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/x", APIURL: "http://127.0.0.1:8618", Setup: tc.setup, SharesSandboxes: true})
+		if strings.Contains(got, "--sandbox share") != tc.want {
+			t.Errorf("%s: the rule is there = %v, want %v", name, !tc.want, tc.want)
 		}
-	}
-	for _, visible := range []string{"cool", "Done!", "[skip] not ready", "[no-reply] extra words", "no-reply"} {
-		if IsSilentReplyText(visible) {
-			t.Errorf("IsSilentReplyText(%q) = true, want false", visible)
+		if off := BuildBotPreamble(BotPreambleInput{Bot: testBot(), Home: "/home/x", APIURL: "http://127.0.0.1:8618", Setup: tc.setup}); strings.Contains(off, "--sandbox share") {
+			t.Errorf("%s: the rule is there although this server doesn't share", name)
 		}
 	}
 }

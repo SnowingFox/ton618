@@ -97,27 +97,27 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 
 	capTh, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: wsA.ID, TargetID: tgt.ID, ProjectID: proj.ID, Cwd: base,
-		Title: "OpsCaptain", Harness: protocol.HarnessClaudeCode, IsCaptain: true, BotHome: filepath.Join(base, "bot-home"),
+		Title: "OpsCaptain", Harness: protocol.HarnessCodex, IsCaptain: true, BotHome: filepath.Join(base, "bot-home"),
 		CreatedByUserID: alice.ID, Visibility: "workspace", EditorUserIDs: []string{editor.ID},
-		RouteID: "sub-claude", TitleSource: "user",
+		RouteID: "subscription:codex", TitleSource: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	crewTh, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: wsA.ID, TargetID: tgt.ID, ProjectID: proj.ID, Cwd: base,
-		Title: "StorageCrew", Harness: protocol.HarnessClaudeCode, CaptainID: capTh.ID,
+		Title: "StorageCrew", Harness: protocol.HarnessCodex, CaptainID: capTh.ID,
 		CreatedByUserID: alice.ID, Visibility: "workspace", EditorUserIDs: []string{editor.ID},
-		RouteID: "sub-claude", TitleSource: "user",
+		RouteID: "subscription:codex", TitleSource: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	privCap, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: wsA.ID, TargetID: tgt.ID, ProjectID: proj.ID, Cwd: base,
-		Title: "PrivateCaptain", Harness: protocol.HarnessClaudeCode, IsCaptain: true,
+		Title: "PrivateCaptain", Harness: protocol.HarnessCodex, IsCaptain: true,
 		CreatedByUserID: alice.ID, Visibility: "private",
-		RouteID: "sub-claude", TitleSource: "user",
+		RouteID: "subscription:codex", TitleSource: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +155,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 	coord.SetStrictNodeTenancy(true)
 	coord.SetTurnTokenIssuer(authSvc)
 	coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo {
-		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "sub-claude"}}
+		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:codex"}}
 	})
 	coord.SetSubscriptionCredentials(&subscriptionsByUser{})
 	t.Cleanup(func() {

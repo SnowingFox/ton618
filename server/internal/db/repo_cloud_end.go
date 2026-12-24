@@ -19,6 +19,7 @@ const (
 	CloudPermitUnused CloudEndPermit = "unused" // nobody ever used it
 	CloudPermitPerson CloudEndPermit = "person" // a person chose to delete exactly this disk and use
 	CloudPermitDate   CloudEndPermit = "date"   // its date has passed, and so has its last save
+	CloudPermitMoved  CloudEndPermit = "moved"  // the last of the threads that shared it has moved out, right after everything on it was saved
 	CloudPermitGone   CloudEndPermit = "gone"   // the provider no longer has it: nothing is deleted
 )
 
@@ -76,13 +77,31 @@ func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, e
 	return r, err
 }
 
+// UseCloudSandboxAlone is UseCloudSandbox while no turn holds the sandbox, on any server, decided on the locked row. A turn that
+// starts later counts a use of its own, so whoever has this one sees that.
+func (d *DB) UseCloudSandboxAlone(ctx context.Context, id string) (CloudSandboxRow, error) {
+	now := time.Now().UTC()
+	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{LastActiveAt: &now}, nil, func(ctx context.Context, tx pgx.Tx) error {
+		var free bool
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE) AND `+cloudHolder+` = '' FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
+		if err == nil && !free {
+			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
+		return cloudGuardError(err)
+	})
+}
+
 // ClaimCloudAgent lets this server replace the agent of a running sandbox, for that long. Decided on the locked row,
 // like a hold: while the claim is open no turn gets one, and nobody gets the claim while a turn holds the sandbox, on
-// this server or another. ErrConflict: a turn holds it, or somebody else has the claim.
+// this server or another. ErrConflict: a turn holds it, somebody else has the claim, or work is being published from it.
 func (d *DB) ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (CloudSandboxRow, error) {
 	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{ClaimFor: &takes}, nil, func(ctx context.Context, tx pgx.Tx) error {
 		var free bool
-		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE) AND `+cloudHolder+` = ''
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE) AND NOT `+cloudPublishes+` AND `+cloudHolder+` = ''
 			FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
 		if err == nil && !free {
 			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
@@ -114,7 +133,13 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 				WHEN 'person' THEN use_count = 0 OR (s.id = $3 AND use_count = $4 AND `+cloudSaveFailure+` IN (0, $5))
 				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND `+cloudHolder+` = '' AND save_use = use_count
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
+					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE) -- right after a save (TON-467)
 					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))
+				WHEN 'moved' THEN NOT nobodys AND state = 'running' AND thread_id = '' AND `+cloudHolder+` = '' AND NOT `+cloudPublishes+`
+					AND NOT COALESCE(op_until > clock_timestamp(), FALSE) AND save_outcome = 'saved' AND save_use = use_count
+					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)
+					AND EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id)
+					AND NOT EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.saved_at IS NULL)
 				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)
 		if err != nil {
 			return fmt.Errorf("store end permit: %w", err)

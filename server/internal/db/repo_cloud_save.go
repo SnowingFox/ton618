@@ -53,6 +53,7 @@ type CloudSaveResult struct {
 	Why      string        // for the person, when something is not saved or nothing proves that it is
 	LeftOut  bool          // the save itself worked, and Why is what it left out: no reason for an alarm
 	Complete bool          // nothing is left that exists only in the sandbox
+	Pulls    []int         // of a full save: CloudSandboxRow.SavedPulls
 	Wait     time.Duration // before the next try
 	// Of a full save. Until is CloudSandboxRow.SaveUntil of its BeginCloudSave. When that has moved, the work may have
 	// changed during the save: it counts as a try without a result, and Again is the wait before the next one.
@@ -85,10 +86,11 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 			save_tries     = CASE WHEN use_count = $2 AND $12::boolean THEN GREATEST(CASE WHEN save_use = $2 THEN save_tries ELSE 0 END, 1) WHEN use_count = $2 AND (($3 IN ('saved', 'unproven') AND NOT $10::boolean AND NOT `+late+`) OR save_use <> $2) THEN 0 ELSE save_tries END,
 			save_outcome   = CASE WHEN use_count = $2 AND $3 <> 'pushed' THEN CASE WHEN `+late+` THEN '' ELSE $3 END WHEN use_count = $2 AND save_use <> $2 THEN '' ELSE save_outcome END,
 			save_until     = CASE WHEN use_count = $2 AND $12::boolean AND save_use = $2 AND save_until > clock_timestamp() THEN save_until WHEN use_count = $2 THEN clock_timestamp() + make_interval(secs => CASE WHEN `+late+` THEN $11::float8 ELSE $7::float8 END) ELSE save_until END,
+			saved_pulls    = CASE WHEN use_count = $2 AND $3 <> 'pushed' THEN COALESCE($13::int[], '{}') ELSE saved_pulls END,
 			save_use       = CASE WHEN use_count = $2 THEN $2 ELSE save_use END,
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed') AND (use_count = $2 OR NOT $12::boolean)`,
-		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried)
+		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried, r.Pulls)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
 	}

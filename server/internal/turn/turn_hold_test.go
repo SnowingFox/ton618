@@ -34,7 +34,7 @@ func newHoldEnv(t *testing.T) *holdEnv {
 	if err := store.SeedLocalDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"thread_queued_messages", "crew_updates", "turn_hold_log"} {
+	for _, table := range []string{"thread_queued_messages", "crew_updates", "turn_hold_log", "thread_notes"} {
 		if _, err := store.Pool().Exec(ctx, `DELETE FROM `+table); err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ func (e *holdEnv) stop(c *turn.Coordinator) {
 func (e *holdEnv) thread(captain bool) protocol.Thread {
 	e.t.Helper()
 	th, err := e.store.CreateThread(context.Background(), protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp",
-		Title: "hold", TitleSource: "user", Harness: protocol.HarnessClaudeCode, IsCaptain: captain})
+		Title: "hold", TitleSource: "user", Harness: protocol.HarnessClaudeCode, CreatedByUserID: db.DefaultUserID, IsCaptain: captain})
 	if err != nil {
 		e.t.Fatal(err)
 	}

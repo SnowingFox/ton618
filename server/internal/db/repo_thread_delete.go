@@ -63,9 +63,10 @@ func lockThreadTree(ctx context.Context, tx pgx.Tx, id string) ([]string, error)
 }
 
 // DeleteThreadTree deletes a thread with its side and integration threads, archives a captain's crew, and permits the
-// end of their sandboxes, all in one transaction. It is refused with *CloudDisksInUse unless confirmed names exactly
-// the used disks that go with it, as they are at this moment.
-func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudDiskUse) (out ThreadDeletion, err error) {
+// end of their sandboxes, all in one transaction. It is refused with *SharedWorkUnsavedError while work is only on a
+// disk that other threads share with it, and with *CloudDisksInUse unless confirmed names exactly
+// the used disks that go with it, as they are at this moment. proofs: the saves of shared disks made for this deletion.
+func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return out, fmt.Errorf("begin delete thread tx: %w", err)
@@ -80,7 +81,11 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 		return out, ErrNotFound
 	}
 	out.Threads = tree
-	ending, err := d.permitThreadSandboxesTx(ctx, tx, tree, confirmed)
+	// The Drive of a captain goes with it, and with it the place for files of its crew.
+	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.captain_id = $1`, id, proofs); err != nil {
+		return out, err
+	}
+	ending, err := d.permitThreadSandboxesTx(ctx, tx, tree, confirmed, proofs)
 	if err != nil {
 		return out, err
 	}
@@ -130,7 +135,7 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 // permitThreadSandboxesTx locks the sandboxes of locked threads and permits their end. One that is being created has no
 // disk yet that anybody knows: it only loses its thread, and ends as soon as its create is over. A shared one stays for the
 // others, and as long as work of others is only there.
-func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []string, confirmed []CloudDiskUse) (ending []string, err error) {
+func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []string, confirmed []CloudDiskUse, proofs []CloudSaveProof) (ending []string, err error) {
 	rows, err := tx.Query(ctx, `SELECT s.id, s.use_count, `+cloudSaveFailure+`, s.provider_ref = '' FROM cloud_sandboxes s
 		WHERE (thread_id = ANY($1) OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = ANY($1)))
 			AND kind = 'thread' AND NOT spare AND state NOT IN ('killed','failed') ORDER BY id FOR UPDATE OF s`, threads)
@@ -150,11 +155,18 @@ func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []s
 	var used []CloudDiskUse
 	ends := boxes[:0]
 	for _, b := range boxes {
-		keep, err := deleteCloudMembersTx(ctx, tx, b.ID, threads)
+		unsaved, err := unsavedSharedWorkTx(ctx, tx, b.ID, proofs)
+		if err != nil {
+			return nil, err
+		}
+		keep, err := deleteCloudMembersTx(ctx, tx, b.ID, threads, proofs)
 		if err != nil {
 			return nil, fmt.Errorf("take deleted threads out of a sandbox: %w", err)
 		}
 		if keep {
+			if unsaved != nil {
+				return nil, unsaved
+			}
 			continue
 		}
 		ends = append(ends, b)

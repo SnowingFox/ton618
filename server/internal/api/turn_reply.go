@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turnblocks"
 )
 
 const (
@@ -44,7 +45,7 @@ func (s *Server) resolveTurnReplyTo(
 	senderName := s.deriveReplySenderName(ctx, thread, refTurn, msgKey, in.SenderName)
 	preview := sanitizeReplyText(in.Preview, maxReplyPreviewRunes)
 	if preview == "" {
-		preview = s.fallbackReplyPreview(ctx, thread.ID, refTurn, msgKey)
+		preview = s.fallbackReplyPreview(ctx, thread, refTurn, msgKey)
 	}
 
 	return &protocol.TurnReplyRef{
@@ -104,7 +105,7 @@ func (s *Server) deriveReplySenderName(
 
 func (s *Server) fallbackReplyPreview(
 	ctx context.Context,
-	threadID string,
+	thread protocol.Thread,
 	refTurn protocol.TurnRecord,
 	msgKey string,
 ) string {
@@ -117,7 +118,7 @@ func (s *Server) fallbackReplyPreview(
 		}
 		return ""
 	}
-	blocks, err := s.db.ListBlocksForTurn(ctx, threadID, refTurn.ID)
+	blocks, err := s.db.ListBlocksForTurn(ctx, thread.ID, refTurn.ID)
 	if err != nil || len(blocks) == 0 {
 		return ""
 	}
@@ -125,18 +126,21 @@ func (s *Server) fallbackReplyPreview(
 		blockID := strings.TrimPrefix(msgKey, "assistant:")
 		for _, blk := range blocks {
 			if blk.ID == blockID && blk.Kind == protocol.BlockKindText {
-				return sanitizeReplyText(blk.Content, maxReplyPreviewRunes)
+				return sanitizeReplyText(withoutMarker(blk.Content), maxReplyPreviewRunes)
 			}
 		}
 	}
-	for i := len(blocks) - 1; i >= 0; i-- {
-		if blocks[i].Kind == protocol.BlockKindText {
-			if p := sanitizeReplyText(blocks[i].Content, maxReplyPreviewRunes); p != "" {
-				return p
-			}
-		}
+	ends, asked, _ := turnblocks.Load(thread.ID, blocks).Said(!thread.IsCaptain || refTurn.Source.FromPerson())
+	answer, _ := protocol.AnswerOf(ends, asked)
+	return sanitizeReplyText(answer.Text, maxReplyPreviewRunes)
+}
+
+// withoutMarker is a captain's text as the chat shows it, never with [no-reply] under it.
+func withoutMarker(text string) string {
+	if note, silent := protocol.SilentReply(text); silent {
+		return note
 	}
-	return ""
+	return text
 }
 
 // sanitizeReplyText strips control characters, collapses all whitespace to single spaces,

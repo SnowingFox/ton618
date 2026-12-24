@@ -25,7 +25,7 @@ async function open(path, sharing) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   await context.addInitScript(() => { window.liveWorkspace = true; });
   const kills = [], asked = [], errors = [];
-  const server = { sharing, refuses: undefined, slowMemory: 0, details: undefined };
+  const server = { sharing, refuses: undefined, slowMemory: 0, details: undefined, refusesActions: false };
   let events;
   await context.routeWebSocket(/.*/, (socket) => { if (new URL(socket.url()).pathname === "/ws/events") events = socket; });
   await context.route("**/*", async (route) => {
@@ -39,6 +39,7 @@ async function open(path, sharing) {
     const disk = { ...DISK, ...server.sharing };
     if (request.method() !== "GET") {
       if (p.endsWith("/kill")) kills.push(request.postDataJSON());
+      if (server.refusesActions) return json({ code: "cloud_action_failed", error: "the sandbox is paused" }, 409);
       return json(disk);
     }
     asked.push(p);
@@ -46,7 +47,7 @@ async function open(path, sharing) {
     if (p === "/api/cloud") return json(CONFIG);
     if (p === "/api/cloud/memory") {
       if (server.slowMemory) await new Promise((r) => setTimeout(r, server.slowMemory));
-      return json({ usedMb: 4096, allowedMb: 32768, sandboxes: [{ ...disk, thread: undefined, threadCode: OWNER.code, threadTitle: OWNER.title, memoryMb: 4096, working: true, since: at }] });
+      return json({ usedMb: 4096, allowedMb: 32768, sandboxes: [{ ...disk, thread: undefined, threadCode: OWNER.code, threadTitle: OWNER.title, memoryMb: 4096, working: disk.busy, since: at }] });
     }
     if (p === "/api/cloud/sandboxes") return json({ sandboxes: [disk] });
     if (p === "/api/admin/cloud") return json({ providers: [], sizes: CONFIG.sizes, defaultSize: "small" });
@@ -114,6 +115,63 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.page.locator('[data-slot="cloud-sandbox-detail"]').getByText("1 more you can't open").waitFor();
     expect(t.kills).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  test("a refused +1h shows what the sandbox is now, in the details of its person and of an operator", async () => {
+    for (const [path, open1] of [["/settings/usage?sandbox=sbx_1#sandboxes", async () => {}], ["/admin/cloud", (t) => t.page.locator('[data-slot="admin-cloud-sandbox-row"]').click()]]) {
+      const t = await open(path, named);
+      await open1(t);
+      const more = t.page.getByRole("button", { name: "+1h" });
+      await more.waitFor();
+      // It paused, and the event got lost.
+      Object.assign(t.server, { sharing: { ...hidden, state: "paused", display: "paused", busy: false }, refusesActions: true });
+      await more.click();
+      await t.page.getByText("the sandbox is paused").first().waitFor();
+      await t.page.getByRole("button", { name: "Resume" }).waitFor();
+      expect([path, await more.count(), (await t.page.locator('[data-slot="cloud-sandbox-detail"]').innerText()).includes(GUEST.title)]).toEqual([path, 0, false]);
+      await t.close();
+    }
+  }, 30_000);
+
+  const PAUSED = { ...named, state: "paused", display: "paused", busy: false };
+
+  test("after a refused action the list behind the details says what the sandbox is now, too", async () => {
+    for (const [path, list, back] of [
+      ["/admin/cloud", '[data-slot="admin-cloud-sandbox-row"]', (t) => t.page.keyboard.press("Escape")],
+      ["/settings/usage?sandbox=history#sandboxes", '[data-slot="sandbox-history-row"]', (t) => t.page.getByRole("button", { name: "Back to history" }).click()],
+    ]) {
+      const t = await open(path, named);
+      const line = t.page.locator(list).first();
+      await line.click();
+      const more = t.page.getByRole("button", { name: "+1h" });
+      await more.waitFor();
+      Object.assign(t.server, { sharing: PAUSED, refusesActions: true });
+      await more.click();
+      await t.page.getByRole("button", { name: "Resume" }).waitFor();
+      await back(t);
+      await line.waitFor();
+      await t.page.waitForTimeout(300);
+      expect([path, /Paused|Sleeping/.test(await line.innerText())]).toEqual([path, true]);
+      await t.close();
+    }
+  }, 30_000);
+
+  test("a refused Pause reads each answer once", async () => {
+    const idle = { ...named, busy: false };
+    for (const [path, pause, read] of [
+      ["/settings/usage", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("Pause").click(); }, "/api/cloud/memory"],
+      ["/threads/owner", async (t) => { await t.page.locator('[data-slot="composer-target-footer"][data-cloud-state]').first().click(); await t.page.locator('[data-slot="footer-cloud-menu"]').click(); await t.item("Pause now").click(); }, "/api/threads/owner/sandbox"],
+    ]) {
+      const t = await open(path, idle);
+      const reads = () => t.asked.filter((p) => p === read).length;
+      let before = -1;
+      await t.page.route("**/pause", async (route) => { before = reads(); await route.fulfill({ status: 409, json: { code: "cloud_action_failed", error: "the sandbox is paused" } }); });
+      await pause(t);
+      await t.page.getByText("the sandbox is paused").first().waitFor();
+      await t.page.waitForTimeout(500);
+      expect([path, reads() - before]).toEqual([path, 1]);
+      await t.close();
+    }
   }, 30_000);
 
   test("the first guest of a sandbox is named, although the event brings only its use", async () => {

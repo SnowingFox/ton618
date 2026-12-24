@@ -474,7 +474,7 @@ export function useThreadWorkspaceActions({
 
   const handleDeleteThread = () => {
     if (!thread) return;
-    deleteThread.remove(thread.id, () => nav.push("/new"));
+    deleteThread.remove(thread.id, (onPage) => onPage && nav.push("/new"));
   };
 
   const activeWorkspaceTab = workspace.activeTab;

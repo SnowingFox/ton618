@@ -181,6 +181,15 @@ func (n *RemoteDaemonNode) Info() protocol.NodeInfo {
 	return n.info
 }
 
+// SetKeepAwake tells the daemon the owner's switch (TON-473).
+func (n *RemoteDaemonNode) SetKeepAwake(on bool) error {
+	f, err := marshalFrame("", FrameKeepAwake, KeepAwakePayload{On: on}, "")
+	if err != nil {
+		return err
+	}
+	return n.writeFrame(f)
+}
+
 // Done returns a channel that closes when the WebSocket tunnel disconnects.
 func (n *RemoteDaemonNode) Done() <-chan struct{} {
 	return n.doneCh

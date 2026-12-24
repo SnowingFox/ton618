@@ -24,12 +24,7 @@ func TestAFullDiskNeverDecidesAboutTheOtherThreads(t *testing.T) {
 				case "stash":
 					f.saver.answers[other] = fixedSaver{saved: sandbox.SavedWork{Doubt: "there is a stash"}}
 				case "unsaved deleted member":
-					if _, err := f.store.DeleteThreadTree(t.Context(), other, nil); err != nil {
-						t.Fatal(err)
-					}
-					if m := f.member(other); m.DeletedAt == nil || m.SavedAt != nil {
-						t.Fatalf("member=%+v", m)
-					}
+					f.deletedUnsaved(other)
 				case "retry":
 					f.saver.answers[other] = fixedSaver{err: errors.New("connection lost")}
 				default:

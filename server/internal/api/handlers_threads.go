@@ -103,7 +103,7 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.fillUnread(r, threads)
-	writeJSON(w, http.StatusOK, threads)
+	writeJSON(w, http.StatusOK, s.threadsForViewer(r, threads))
 }
 
 // fillUnread sets Thread.Unread for the caller's own "Mark as unread" marks (TON-170). Best
@@ -241,6 +241,9 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 	if s.coordinator != nil {
 		detail.QueuedMessages = s.coordinator.QueuedMessages(r.Context(), id)
 	}
+	threads := []protocol.Thread{detail.Thread}
+	detail.UsageTotals = s.hidePersonalRoutes(r.Context(), s.callerUserID(r), threads, detail.Turns, detail.UsageTotals)
+	detail.Thread = threads[0]
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -303,6 +306,7 @@ func (s *Server) handleGetThreadHistory(w http.ResponseWriter, r *http.Request) 
 			page.Reactions = reactions
 		}
 	}
+	s.hidePersonalRoutes(r.Context(), s.callerUserID(r), nil, page.Turns, nil)
 	writeJSON(w, http.StatusOK, page)
 }
 

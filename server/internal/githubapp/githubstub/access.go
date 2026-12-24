@@ -84,6 +84,7 @@ type GitHub struct {
 	clock     int
 	codes     map[string]string // OAuth code -> login
 	pulls     []Pull
+	watched   map[string]map[string]any // "owner/name#1" -> what GraphQL answers
 	calls     []string
 	answers   map[string]fixedAnswer
 	narrowed  map[string]bool // every token narrowed to repositories

@@ -31,7 +31,7 @@ Aliases: `thread`, `th`.
 | `ton threads create [options]` | Create a thread (optionally as your crew and/or with initial message) |
 | `ton threads send <id> <message>` | Send a new user turn to an idle thread |
 | `ton threads steer <id> <text>` | Steer an actively running turn mid-flight; if it takes no messages, this one runs next |
-| `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle, else waits for the running turn to end. |
+| `ton threads tell <id> <message>` | Message another thread as yourself (shown as from you, not the owner); steers it if running, starts a turn if idle (a captain: up to 90 s later, with what else comes in), else waits for the running turn to end. |
 | `ton threads for-owner` | Captains only: mark your running turn as one your owner should read, because they must know or decide something (a correction, an incident, a risk). Your last message then shows in the chat, whoever opened the turn. Not for progress. |
 | `ton threads react <emoji> [options]` | React with an emoji (👍 ❤️ 🎉 👀 ✅ 😂) to a turn message (defaults to $TON618_THREAD_ID, latest/current turn, messageKey=user) |
 | `ton threads cancel <id>` | Cancel the active turn on a thread |
@@ -39,7 +39,7 @@ Aliases: `thread`, `th`.
 | `ton threads update <id> [options]` | Update title, harness, model, effort, permission, pin, archive |
 | `ton threads recruit <id> [botId]` | Assign an existing thread to a bot (alias of bots recruit) |
 | `ton threads release <id> [botId]` | Release a crew thread from a bot (alias of bots release) |
-| `ton threads delete <id> [--yes] [--delete-sandbox]` | Delete a thread permanently. --delete-sandbox: also when its cloud sandbox has work |
+| `ton threads delete <id> [--yes] [--delete-sandbox] [--save-sandbox]` | Delete a thread permanently. --delete-sandbox: also when its cloud sandbox has work. --save-sandbox: save a sandbox that several threads share first |
 | `ton threads approve <id> <approvalId> <decision>` | Approve or deny a pending tool approval |
 | `ton threads answer <id> <questionId> [options]` | Answer or skip a pending question block |
 | `ton threads plan <id> <planId> <decision>` | Approve or request changes on a proposed plan |
@@ -67,6 +67,8 @@ Aliases: `thread`, `th`.
 | `--title <title>` | Thread title (create, update) |
 | `-m, --message <text>` | Message text (create, send, steer, tell) |
 | `--done` | Your whole job for your captain is finished (tell) |
+| `--no-reply` | One-way: never wakes the thread, it reads the message with its next turn (tell) |
+| `--now` | Urgent: an idle captain gets it at once (tell) |
 | `--attach <file>` | Attach a local file or image; repeatable (create, tell) |
 | `--drive <path>` | Attach a file of your captain's Drive; repeatable (create, tell) |
 | `--quote <ref>` | Hand over a chat message in full, with its images and files; repeatable (create, tell) |
@@ -79,6 +81,7 @@ Aliases: `thread`, `th`.
 | `--branch <name>` | Git branch (create) |
 | `--base <branch>` | Base git branch for new branch/worktree (create) |
 | `--worktree` | Create git worktree for branch (create) |
+| `--sandbox <new\|share\|TH-n>` | Cloud crew: a sandbox of its own (default), any of your crew's, or that of one crew thread (create, with --crew) |
 | `--issue <code\|id>` | Issue code or ID to link and assign (create) |
 | `--flow <FL-n>` | Flow whose step this crew takes (create; with --step \<key\>, added if new) |
 | `--step <key>` | Flow step key the crew takes (create, with --flow) |
@@ -102,6 +105,7 @@ Aliases: `thread`, `th`.
 | `--wait-timeout <sec>` | Watch timeout in seconds (watch) |
 | `-y, --yes` | Skip delete confirmation |
 | `--delete-sandbox` | Delete the thread also when its cloud sandbox has work (delete) |
+| `--save-sandbox` | Save the work in a cloud sandbox that several threads share first (delete) |
 
 **Examples**
 

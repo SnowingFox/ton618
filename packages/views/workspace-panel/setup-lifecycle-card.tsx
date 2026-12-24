@@ -112,9 +112,9 @@ export function SetupLifecycleCard({
               size="xs"
               disabled={deleteBot.isPending}
               onClick={() =>
-                deleteBot.remove(botId, () => {
+                deleteBot.remove(botId, (onPage) => {
                   if (onDeleted) onDeleted();
-                  else nav.push("/fleet");
+                  else if (onPage) nav.push("/fleet");
                 })
               }
             >

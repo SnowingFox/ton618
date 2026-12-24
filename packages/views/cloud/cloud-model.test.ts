@@ -231,6 +231,10 @@ describe("review nits (captain)", () => {
     expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/fix-login @ 5d1e9a0" });
     expect(rows[1]).toMatchObject({ label: "Ended", detail: "Idle timeout · ran 47m 50s" });
   });
+  test("a pull request that has the work is named", () => {
+    const rows = cloudTimeline([ev(1, "wip_pushed", "2026-12-18T14:00:00Z", { data: { branch: "ton/x", pulls: [7] } })]);
+    expect(rows[0]).toMatchObject({ label: "Saved work", detail: "ton/x · kept on GitHub in pull request #7" });
+  });
   test("secret files that stayed behind are named", () => {
     const rows = cloudTimeline([
       ev(1, "wip_pushed", "2026-12-18T14:00:00Z", {

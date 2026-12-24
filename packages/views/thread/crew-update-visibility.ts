@@ -1,5 +1,5 @@
 import { isOptimisticTurnId, type ChatBlock, type MessageSource, type SteerBlock, type TextBlock, type ToolCallBlock, type TurnAttachment, type TurnRecord } from "@ton618/core";
-import { isSilentReplyText, mayBecomeSilentReply } from "./chat-silent-turn-model";
+import { isNoteForPerson, isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";
@@ -78,9 +78,10 @@ export function isHiddenCrewSteer(steer: SteerBlock): boolean {
   return fromOneSender(steer) && isRoutineCrewMessage(steer.source, steer.steerText || steer.text || "", steer.attachments);
 }
 
-/** `[no-reply]` while it streams in: "[no-re" must not flash as a bubble. */
+/** `[no-reply]` while it streams in, alone or under a note: "[no-re" must not flash. */
 function mutedWhileArriving(block: TextBlock): TextBlock {
-  return block.streaming && block.content && mayBecomeSilentReply(block.content) ? { ...block, content: "" } : block;
+  const content = block.streaming ? withoutArrivingMarker(block.content) : block.content;
+  return content === block.content ? block : { ...block, content };
 }
 
 /** The same turn while a text in it may still turn out silent, whoever started the turn (TON-389). */
@@ -161,7 +162,7 @@ export function captainTexts(segments: readonly TurnSegment[], audience: (steer:
     const drawn = new Set<ChatBlock>([...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]);
     for (const b of seg.blocks) {
       if (b.kind !== "text" || isSilentReplyText(b.content)) continue;
-      if (holdsMedia(b) || b === marked || (open && (b === closing || (!oneMessage && drawn.has(b) && (closing || !onlyCrew))))) shown.add(b);
+      if (holdsMedia(b) || isNoteForPerson(b) || b === marked || (open && (b === closing || (!oneMessage && drawn.has(b) && (closing || !onlyCrew))))) shown.add(b);
       else if (b === closing) kept[i]!.push(b);
     }
     const last = seg.blocks.findLast((b) => b.kind === "text" && b.content.trim());

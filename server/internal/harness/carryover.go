@@ -30,6 +30,14 @@ func CompleteOnce(ctx context.Context, harnessID protocol.HarnessID, execTarget 
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
+	if err := req.checkComputer(harnessID); err != nil {
+		return "", err
+	}
+	if req.computerProvider() == "chatgpt" {
+		planCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return askCodexAppServerSideQuestion(planCtx, execTarget, req, "", prompt, nil)
+	}
 	switch harnessID {
 	case protocol.HarnessCodex:
 		return completeOnceCodex(ctx, execTarget, req, prompt, timeout)

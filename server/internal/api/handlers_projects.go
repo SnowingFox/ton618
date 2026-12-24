@@ -76,7 +76,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		return
 	}
 
-	if !s.refuseOfficialOff(w, in.DefaultRouteID, in.DefaultModelKey) {
+	if !s.refuseForeignPersonalRoute(w, r, s.callerWorkspaceID(r), in.DefaultRouteID) || !s.refuseOfficialOff(w, in.DefaultRouteID, in.DefaultModelKey) {
 		return
 	}
 
@@ -504,7 +504,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (in.DefaultRouteID != nil || in.DefaultModelKey != nil) &&
-		!s.refuseOfficialOff(w, wanted.DefaultRouteID, wanted.DefaultModelKey) {
+		(!s.refuseForeignPersonalRoute(w, r, wanted.WorkspaceID, wanted.DefaultRouteID) || !s.refuseOfficialOff(w, wanted.DefaultRouteID, wanted.DefaultModelKey)) {
 		return
 	}
 	if projectSharedConfigChanged(before, wanted) && !s.requireWorkspaceConfigAdmin(w, r) {
@@ -644,7 +644,16 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	id := existing.ID
 	// The repository's cloud snapshots go with its last project (TON-212); the delete at the
 	// service is tried now and retried by the reconciler.
-	if err := s.db.DeleteProject(r.Context(), id); err != nil {
+	problem, err := s.deleteAfterSaving(r, func(ctx context.Context, p auth.Principal) (bool, error) {
+		now, err := s.db.GetProject(ctx, id)
+		if errors.Is(err, db.ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && s.canDecideForProject(p, now), err
+	}, func(proofs []db.CloudSaveProof) error { return s.db.DeleteProject(r.Context(), id, proofs...) })
+	if s.refusedForSharedWork(w, r, problem, err) {
+		return
+	} else if err != nil {
 		handleDBError(w, err, "project not found")
 		return
 	}

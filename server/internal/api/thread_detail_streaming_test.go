@@ -60,7 +60,7 @@ func TestThreadDetailHoldsTheStreamingReply(t *testing.T) {
 	}{{"turn in this process", false, false}, {"turn in a draining process", true, false}, {"turn in an older draining process", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
-			th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base, Title: "stream", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+			th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID, Cwd: base, Title: "stream", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
 			if err != nil {
 				t.Fatal(err)
 			}

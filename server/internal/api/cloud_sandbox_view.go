@@ -23,7 +23,13 @@ func (s *Server) sandboxView(ctx context.Context, p auth.Principal, row db.Cloud
 	case !s.maySeeOnly(p, row.ProjectOnlyUserID):
 		return hiddenSandbox(v)
 	case !full && manage:
-		return managedSandbox(v)
+		out := managedSandbox(v)
+		if row.ThreadID != "" { // they may only not know another thread that works in it (TON-430)
+			if th, err := s.db.GetThread(ctx, row.ThreadID); err == nil && s.canAccessThread(p, th) {
+				out.ThreadID, out.Thread = v.ThreadID, v.Thread
+			}
+		}
+		return out
 	case !full:
 		out := stateOnly(v)
 		if row.ThreadID != "" { // they may only know another thread that works in it (TON-430)
@@ -55,12 +61,50 @@ func (s *Server) opensSandboxThread(ctx context.Context, c cloudCaller, r db.Clo
 	return s.canAccessThread(c.p, th)
 }
 
-// threadsOfSandboxes reads the threads of a list's rows at once.
-func (s *Server) threadsOfSandboxes(ctx context.Context, rows []db.CloudSandboxRow) (map[string]protocol.Thread, error) {
-	ids := make([]string, 0, len(rows))
+// opensOtherThreads reports whether the caller can open all the other threads that ever worked on the disk of r. As in
+// opensSandboxThread, only the person of the sandbox learns about a deleted one. What can't be read counts as a no.
+func (s *Server) opensOtherThreads(ctx context.Context, c cloudCaller, r db.CloudSandboxRow) bool {
+	if r.ID == "" { // a row made up to ask about something else
+		return true
+	}
+	members, threads := c.members[r.ID], c.threads
+	if c.members == nil {
+		var err error
+		if threads, c.members, err = s.threadsOfSandboxes(ctx, []db.CloudSandboxRow{r}); err != nil {
+			return false
+		}
+		members = c.members[r.ID]
+	}
+	for _, m := range members {
+		th, known := threads[m.ThreadID]
+		switch {
+		case m.ThreadID == r.ThreadID:
+		case !known:
+			if c.userID == "" || c.userID != r.OwnerUserID {
+				return false
+			}
+		case !s.canAccessThread(c.p, th):
+			return false
+		}
+	}
+	return true
+}
+
+// threadsOfSandboxes reads the threads of a list's rows at once, and who ever worked in the shared ones.
+func (s *Server) threadsOfSandboxes(ctx context.Context, rows []db.CloudSandboxRow) (map[string]protocol.Thread, map[string][]db.CloudMember, error) {
+	ids, boxes := make([]string, 0, len(rows)), rowIDs(rows)
 	for _, r := range rows {
 		if r.ThreadID != "" {
 			ids = append(ids, r.ThreadID)
+		}
+	}
+	members, err := s.db.MembersOfCloudSandboxes(ctx, boxes)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, all := range members {
+		for _, m := range all {
+			ids = append(ids, m.ThreadID)
 		}
 	}
 	threads, err := s.db.ListThreadsByIDs(ctx, ids)
@@ -68,7 +112,7 @@ func (s *Server) threadsOfSandboxes(ctx context.Context, rows []db.CloudSandboxR
 	for _, th := range threads {
 		out[th.ID] = th
 	}
-	return out, err
+	return out, members, err
 }
 
 // matchTells reports whether it would say too much that row matches f: what it is for, or which thread it is.
@@ -84,19 +128,20 @@ func asksForThread(f db.CloudSandboxFilter, row db.CloudSandboxRow) bool {
 	return f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))
 }
 
-// managersByThread splits the people who manage sb by whether they can open its thread. Nobody can when it can't be read.
+// managersByThread splits the people who manage sb by whether they can open every thread on its disk. Nobody can when they
+// can't be read.
 func (s *Server) managersByThread(ctx context.Context, sb protocol.CloudSandbox, managers map[string]bool) (opens, rest []string) {
-	row := db.CloudSandboxRow{WorkspaceID: sb.WorkspaceID, ThreadID: sb.ThreadID, OwnerUserID: sb.OwnerUserID}
-	threads, err := map[string]protocol.Thread{}, error(nil)
+	row := db.CloudSandboxRow{ID: sb.ID, WorkspaceID: sb.WorkspaceID, ThreadID: sb.ThreadID, OwnerUserID: sb.OwnerUserID}
+	threads, members, err := map[string]protocol.Thread{}, map[string][]db.CloudMember{}, error(nil)
 	if s.db != nil {
-		threads, err = s.threadsOfSandboxes(ctx, []db.CloudSandboxRow{row})
+		threads, members, err = s.threadsOfSandboxes(ctx, []db.CloudSandboxRow{row})
 	}
 	for id := range managers {
-		c := cloudCaller{p: auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: sb.WorkspaceID, UserID: id}, userID: id, threads: threads}
+		c := cloudCaller{p: auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: sb.WorkspaceID, UserID: id}, userID: id, threads: threads, members: members}
 		if s.cfg.AuthMode != "jwt" && id == s.userID {
 			c.p.Kind = auth.PrincipalLocalOwner
 		}
-		if err == nil && s.opensSandboxThread(ctx, c, row) {
+		if err == nil && s.opensSandboxThread(ctx, c, row) && s.opensOtherThreads(ctx, c, row) {
 			opens = append(opens, id)
 		} else {
 			rest = append(rest, id)
@@ -132,7 +177,7 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
 		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
 		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt,
-		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt}
+		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
 	switch v.StateReason {
 	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateUnproven:
 		out.StateReason = v.StateReason
@@ -177,7 +222,13 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "could not list sandboxes")
 		return
 	}
-	all, err := s.operatorSees(r, slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers)...)
+	every := slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers)
+	all, err := s.operatorSees(r, every...)
+	if err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
+	shared, err := s.sharedThreads(r.Context(), every, s.operatorOpens(r))
 	if err != nil {
 		handleDBError(w, err, "could not list sandboxes")
 		return
@@ -185,7 +236,9 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 	view := func(rows []db.CloudSandboxRow) []protocol.CloudSandbox {
 		out := make([]protocol.CloudSandbox, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, s.operatorView(auth.FromContext(r.Context()), row, all(row)))
+			v := s.operatorView(auth.FromContext(r.Context()), row, all(row))
+			v.CloudSharedThreads = shared[row.ID]
+			out = append(out, v)
 		}
 		return out
 	}

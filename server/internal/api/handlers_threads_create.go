@@ -50,6 +50,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		CaptainAvatar      *protocol.CaptainAvatar   `json:"captainAvatar"`
 		InitialMessage     string                    `json:"initialMessage"`
 		Attachments        []protocol.TurnAttachment `json:"attachments"`
+		Sandbox            string                    `json:"sandbox"` // cloud crew: "new" (default), "share", or the crew thread to share with (TON-430)
 		messageShares
 	}
 	if err := decodeJSON(r, &in); err != nil {
@@ -296,9 +297,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		s.refuseOnlyYouSharing(ctx, w, in.ProjectID, strings.TrimSpace(in.Visibility) == "workspace") {
 		return
 	}
-	// An explicitly picked route must be the caller's or shared; one inherited from a bot or
-	// project default is checked when a turn runs (a calm "pick your own model" there).
-	if !s.refuseForeignPersonalRoute(w, r, wsID, in.RouteID) {
+	// Check the effective route, including a captain's crew or project default.
+	if !s.refuseForeignPersonalRoute(w, r, wsID, routeID) {
 		return
 	}
 	if targetID != "" && machineID == "" {
@@ -469,6 +469,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	placeCrew, ok := s.crewSandboxChoice(w, r, in.Sandbox, owningBot, wsID)
+	if !ok {
+		return
+	}
 	created, err := s.db.CreateThread(ctx, protocol.Thread{
 		WorkspaceID:        wsID,
 		ProjectID:          strings.TrimSpace(in.ProjectID),
@@ -505,6 +509,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	crewSandbox := placeCrew(ctx, created) // before its first turn, which would start a sandbox of its own
 	if in.CarryLocal && isCloudTargetID(created.TargetID) {
 		s.prepareCloudHandoff(ctx, r, protocol.Thread{
 			ProjectID: created.ProjectID,
@@ -592,7 +597,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, created)
+	writeCreatedCrew(w, created, crewSandbox)
 }
 
 func slugifyBranchSegment(raw string, maxLen int) string {

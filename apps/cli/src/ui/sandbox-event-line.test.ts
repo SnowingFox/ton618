@@ -10,6 +10,11 @@ describe('savedWorkDetail', () => {
       })
     ).toBe('ton/fix @ 5d1e9a0 · not saved: .env, "a\\nb.pem" and 7 more');
   });
+  test('names the pull request that has the work', () => {
+    expect(savedWorkDetail({ type: 'wip_pushed', data: { branch: 'ton/fix', pulls: [7], not_saved: ['.env'] } })).toBe(
+      'ton/fix · kept on GitHub in pull request #7 · not saved: .env'
+    );
+  });
   test('says a list of names once, and keeps other errors', () => {
     expect(savedWorkDetail({ type: 'wip_failed', data: { branch: 'ton/fix', error: 'not saved: .env', not_saved: ['.env'] } })).toBe(
       'ton/fix · not saved: .env'

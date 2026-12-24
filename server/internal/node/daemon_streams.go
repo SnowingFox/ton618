@@ -244,6 +244,7 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 		fail(err)
 		return
 	}
+	c.running.Add(1)
 	st.setProc(proc)
 	_ = st.link.push(Frame{ID: st.id, Type: FrameExecStreamStarted}, 0, false)
 	go st.writeInput(proc.Stdin)
@@ -277,6 +278,7 @@ func (s *daemonSession) runStream(st *daemonStream, f Frame) {
 	go forward(proc.Stderr, FrameExecStreamStderr)
 
 	waitErr := proc.Wait()
+	c.running.Add(-1)
 	// All output goes out before the exit. A stopped process may have left something behind that
 	// keeps its output open; its end must not wait for that.
 	drained := make(chan struct{})

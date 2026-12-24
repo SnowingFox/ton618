@@ -1,18 +1,24 @@
 import * as React from "react";
 import {
+  canChangeWorkspaceConfig,
+  queryKeys,
+  sameScope,
+  useCore,
   useCanChangeWorkspaceConfig,
   useCreateProvider,
   usePlatform,
   useProbeProvider,
   useUpdateProvider,
+  type AuthMe,
   type ProbeProviderResult,
   type ProviderConfig,
   type ProviderWireApi,
 } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
 import type { SubscriptionView } from "./model-catalog";
 import {
   PROVIDER_PRESETS,
+  WORKSPACE_PRESETS,
   connectionCheckFingerprint,
   filterProviderPresets,
   findPresetForProvider,
@@ -38,6 +44,7 @@ interface ProbeState {
 }
 
 export interface UseConnectionSheetParams {
+  scope: "personal" | "workspace";
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingProvider: ProviderConfig | null;
@@ -49,6 +56,7 @@ export interface UseConnectionSheetParams {
 
 export function useConnectionSheet({
   open,
+  scope,
   onOpenChange,
   editingProvider,
   initialPresetId,
@@ -56,12 +64,12 @@ export function useConnectionSheet({
   magpieReachable,
   disconnectedProviders,
 }: UseConnectionSheetParams) {
+  const sameReader = sameScope();
+  const notices = connectionNotices(sameReader);
   const platform = usePlatform();
   const isDesktop = platform.isDesktop;
   const createProvider = useCreateProvider();
   const updateProvider = useUpdateProvider();
-  // TON-126: a workspace connection is in every member's model routes; members keep personal ones.
-  const { canChange: canShare } = useCanChangeWorkspaceConfig();
   const probeProvider = useProbeProvider();
 
   const isEdit = Boolean(editingProvider);
@@ -71,10 +79,27 @@ export function useConnectionSheet({
   const [selectedPreset, setSelectedPreset] =
     React.useState<ProviderPreset | null>(null);
 
+  const { canChange } = useCanChangeWorkspaceConfig();
+  const { queryClient } = useCore();
+  const allowed = open && (scope === "personal" || canChange);
+  // A check can outlive this particular form even without a change of reader
+  // (close and reopen, Back, a different preset, or loss of admin access).
+  const generation = React.useRef(0);
+  React.useLayoutEffect(() => () => {
+    generation.current++;
+  }, [allowed, editingProvider?.id, scope, selectedPreset, step]);
+  const captureForm = () => {
+    const started = generation.current;
+    return () => {
+      if (!allowed || !sameReader() || generation.current !== started) return false;
+      // A role update may have reached the cache before React closes the sheet.
+      return scope === "personal" || canChangeWorkspaceConfig(queryClient.getQueryData<AuthMe>(queryKeys.auth.me()));
+    };
+  };
+
   // Endpoint configuration fields
   const [name, setName] = React.useState("");
   const [kind, setKind] = React.useState<string>("custom");
-  const [scope, setScope] = React.useState<"personal" | "workspace">("personal");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [wireApi, setWireApi] =
     React.useState<ProviderWireApi>("chat_completions");
@@ -86,7 +111,7 @@ export function useConnectionSheet({
   const [selectedModels, setSelectedModels] = React.useState<string[]>([]);
   const [modelFilter, setModelFilter] = React.useState("");
   const [newModelInput, setNewModelInput] = React.useState("");
-  // "More options" of the API-key form (scope, name, URL, format, headers, models).
+  // "More options" of the API-key form (name, URL, format, headers, models).
   const [moreOpen, setMoreOpen] = React.useState(false);
 
   // Verification state
@@ -102,12 +127,12 @@ export function useConnectionSheet({
   });
   const { setSubChecked, resetTransient } = subMagpie;
 
+  const presets = scope === "workspace" ? WORKSPACE_PRESETS : PROVIDER_PRESETS;
   const applyPreset = React.useCallback(
     (preset: ProviderPreset, forceConfigure = false) => {
       setSelectedPreset(preset);
       setName(preset.defaultName);
       setKind(preset.kind);
-      setScope("personal");
       setBaseUrl(preset.defaultBaseUrl);
       setWireApi(preset.defaultWireApi);
       setApiKey("");
@@ -155,7 +180,6 @@ export function useConnectionSheet({
       setMoreOpen(true);
       setName(editingProvider.name);
       setKind(editingProvider.kind || "custom");
-      setScope(editingProvider.scope === "workspace" ? "workspace" : "personal");
       setBaseUrl(editingProvider.baseUrl ?? "");
       setWireApi(
         (editingProvider.wireApi as ProviderWireApi) || "chat_completions",
@@ -170,7 +194,7 @@ export function useConnectionSheet({
 
     if (initialPresetId) {
       const matched =
-        PROVIDER_PRESETS.find(
+        presets.find(
           (p) =>
             p.id === initialPresetId ||
             p.subscriptionKey === initialPresetId ||
@@ -186,7 +210,6 @@ export function useConnectionSheet({
     setStep("picker");
     setName("");
     setKind("custom");
-    setScope("personal");
     setBaseUrl("");
     setWireApi("chat_completions");
     setApiKey("");
@@ -194,7 +217,7 @@ export function useConnectionSheet({
     setHeaders([]);
     setAvailableModels([]);
     setSelectedModels([]);
-  }, [open, editingProvider, initialPresetId, applyPreset, resetTransient]);
+  }, [open, editingProvider, initialPresetId, applyPreset, resetTransient, presets]);
 
   const switchSubscriptionToApiKey = React.useCallback(() => {
     if (!selectedPreset) return;
@@ -254,7 +277,7 @@ export function useConnectionSheet({
   const isSubmitting = createProvider.isPending || updateProvider.isPending;
   const isChecking = probeProvider.isPending;
   // The primary button checks unverified details itself, then saves.
-  const canStart = Boolean(baseUrl.trim()) && !isSubmitting && !isChecking;
+  const canStart = allowed && Boolean(baseUrl.trim()) && !isSubmitting && !isChecking;
   // Key-only presets keep the URL under "More options"; custom endpoints and Magpie show it.
   const showUrlUpFront =
     selectedPreset?.id === "custom" ||
@@ -294,9 +317,11 @@ export function useConnectionSheet({
 
   /** Runs the connection check; resolves to the models to save when it passes, else null. */
   const handleCheckConnection = async (): Promise<string[] | null> => {
+    const current = captureForm();
+    if (!current()) return null;
     const trimmedUrl = baseUrl.trim();
     if (!trimmedUrl) {
-      toast.error("Enter a Base URL first");
+      notices.error("Enter a Base URL first");
       setMoreOpen(true);
       return null;
     }
@@ -315,6 +340,7 @@ export function useConnectionSheet({
         headers: headersListToRecord(headers),
       });
 
+      if (!current()) return null;
       setProbeState({ fingerprint: fp, result });
 
       if (!result.ok) return null;
@@ -329,6 +355,7 @@ export function useConnectionSheet({
       setSelectedModels(nextSelected);
       return nextSelected;
     } catch (err) {
+      if (!current()) return null;
       setProbeState({
         fingerprint: fp,
         result: {
@@ -360,12 +387,13 @@ export function useConnectionSheet({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canStart) return;
+    const current = captureForm();
+    if (!canStart || !current()) return;
     // One primary action: check the connection first when it hasn't passed for these details.
     let models = selectedModels;
     if (!isVerified) {
       const checked = await handleCheckConnection();
-      if (!checked) return;
+      if (!checked || !current()) return;
       models = checked;
     }
 
@@ -395,10 +423,11 @@ export function useConnectionSheet({
         },
         {
           onSuccess: (saved) => {
-            toast.success(`Updated ${saved.name}`);
+            if (!current()) return;
+            notices.success(`Updated ${saved.name}`);
             onOpenChange(false);
           },
-          onError: (err) => toast.error(err.message),
+          onError: (err) => { if (current()) notices.error(err.message); },
         },
       );
       return;
@@ -420,17 +449,22 @@ export function useConnectionSheet({
       },
       {
         onSuccess: (created) => {
-          toast.success(`Connected ${created.name}`);
+          if (!current()) return;
+          notices.success(`Connected ${created.name}`);
           onOpenChange(false);
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => { if (current()) notices.error(err.message); },
       },
     );
   };
 
   const filteredGroups = React.useMemo(
-    () => groupProviderPresets(filterProviderPresets(search)),
-    [search],
+    () => {
+      const items = filterProviderPresets(search, presets);
+      if (scope === "personal") return groupProviderPresets(items);
+      return items.length ? [{ id: "api_keys" as const, label: "API endpoints", items }] : [];
+    },
+    [search, presets, scope],
   );
 
   const visibleModels = React.useMemo(() => {
@@ -463,7 +497,6 @@ export function useConnectionSheet({
   return {
     ...subMagpie,
     isDesktop,
-    canShare,
     isEdit,
     step,
     setStep,
@@ -487,8 +520,6 @@ export function useConnectionSheet({
     probeResult: probeState?.result ?? null,
     name,
     setName,
-    scope,
-    setScope,
     baseUrl,
     setBaseUrl,
     wireApi,

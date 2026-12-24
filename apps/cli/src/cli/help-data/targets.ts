@@ -45,7 +45,7 @@ export const PROJECTS_GROUP_COMMAND: HelpCommand = {
     ['projects create --name <name> --folder <a> --folder <b> [options]', 'One project with several folders (first = primary, max 10)'],
     ['projects update <id> [options]', 'Update project defaults or instructions'],
     ['projects update <id> --repo-url <url|none>', 'Set, change or remove the Git address (checked before it is saved)'],
-    ['projects delete <id> [--yes]', 'Delete a project'],
+    ['projects delete <id> [--yes] [--save-sandbox]', 'Delete a project. --save-sandbox: save a cloud sandbox that several threads share first'],
     ['projects folders list <project>', "A project's folders and where each is on your machines"],
     ['projects folders add <project> <path...> [--target <id>]', 'Add existing folders (up to 10 per project)'],
     ['projects folders remove <project> <folder>', 'Remove an extra folder (files stay)'],

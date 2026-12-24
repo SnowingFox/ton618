@@ -65,7 +65,7 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 	suffix := uuid.NewString()[:6]
 
 	bot, err := store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base,
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID, Cwd: base,
 		BotHome: filepath.Join(base, "bot-home"), Title: "ReplyBot " + suffix, TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, IsCaptain: true,
 	})
@@ -74,7 +74,7 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
 	crew, err := store.CreateThread(ctx, protocol.Thread{
-		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base,
+		WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID, Cwd: base,
 		Title: "Reply Crew " + suffix, TitleSource: "user", Harness: protocol.HarnessClaudeCode, CaptainID: bot.ID,
 	})
 	if err != nil {
@@ -127,6 +127,9 @@ func TestCaptainTellRecordsCrewReplyAndBriefSource(t *testing.T) {
 		want              int
 	}{
 		{"ton_tt_bot", "/api/threads/" + crew.ID + "/messages", `{"message":"x","done":true}`, http.StatusBadRequest},
+		{"ton_tt_crew", "/api/threads/" + bot.ID + "/messages", `{"message":"x","done":true,"noReply":true}`, http.StatusBadRequest},
+		{"ton_tt_crew", "/api/threads/" + bot.ID + "/messages", `{"message":"x","now":true,"noReply":true}`, http.StatusBadRequest},
+		{"ton_tt_bot", "/api/threads/" + crew.ID + "/messages", `{"message":"it is live","noReply":true}`, http.StatusAccepted},
 		{"ton_tt_bot", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusConflict},
 		{"ton_tt_crew", "/api/threads/" + bot.ID + "/for-owner", ``, http.StatusForbidden},
 		{"ton_tt_crew", "/api/threads/" + crew.ID + "/for-owner", ``, http.StatusForbidden},

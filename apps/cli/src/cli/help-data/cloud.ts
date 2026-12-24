@@ -4,11 +4,12 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
   name: 'cloud',
   description:
     'Cloud sandboxes: disposable compute for one thread, started by "Run in cloud" or Continue in cloud and ended or paused when idle. Shows availability, every sandbox with its service and request id, its lifecycle timeline and logs; ends or extends one; shows and rebuilds a project\'s snapshots',
-  usageText: 'ton cloud [list|show|kill|extend|logs|snapshot] [...args] [options]',
+  usageText: 'ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot] [...args] [options]',
   subcommands: [
     ['cloud', 'Availability: provider and service ("E2B · default"), running count and limit, sizes, idle and snapshot policy'],
     ['cloud list [--state running,paused,ended,failed] [--thread TH-n] [--project <p>] [--since 7d]', 'Sandboxes, newest first: state, thread, service, size, time ran, cost, request id'],
     ['cloud show <sbx_id|req_id|TH-n>', 'One sandbox and its lifecycle timeline, with the request id of every call'],
+    ['cloud wake|pause|restart <sbx_id|req_id|TH-n>', 'Wake a paused sandbox, pause it, or restart it. A captain can do this with its crew\'s; pause and restart are refused while a turn runs in it'],
     ['cloud kill <sbx_id|req_id|TH-n> [--yes]', 'End a sandbox now; the thread and anything pushed stay, the next message starts a fresh one'],
     ['cloud extend <sbx_id|req_id|TH-n> [--minutes 60]', 'Restart a running sandbox\'s idle timer (1-240 minutes)'],
     ['cloud logs <sbx_id|req_id|TH-n> [-f] [--level warn]', 'The sandbox\'s logs; -f keeps printing until it ends'],
@@ -48,6 +49,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
         ['ton cloud show TH-12', 'The sandbox of thread TH-12 and its timeline.'],
         ['ton cloud show req_4k2p9x7m3q8r1t6v5w0y2z4a', 'Find a sandbox by the request id someone quoted.'],
         ['ton cloud extend me --minutes 90', 'From inside a cloud thread: keep its sandbox up 90 more minutes.'],
+        ['ton cloud restart TH-12', 'A captain: restart the sandbox of its crew TH-12 when something in it hangs.'],
         ['ton cloud kill TH-12 --yes --ai', 'End a thread\'s sandbox without a prompt (scripts and agents).'],
       ],
     },
@@ -64,7 +66,7 @@ export const CLOUD_GROUP_COMMAND: HelpCommand = {
     'A sandbox reference is an id (sbx_…, a unique prefix works), a request id (req_…) or a thread (TH-12, me, id): a thread means its live sandbox, else its latest one. With no reference inside a thread, `me` is used.',
     'Every sandbox has a request id (req_…) sent with each call to its service. Quote it when something goes wrong; `ton cloud show` lists the request id of each step.',
     'Commit and push before a turn ends. A sandbox that was used is paused when it goes idle, and the next message wakes it; `ton cloud show` says how long it is kept at least. Before the pause, uncommitted work is committed as WIP on the thread\'s own branch and pushed. Files that look like secrets (.env, keys, credentials) are left out and named in `ton cloud show`; a branch whose new commits contain one is not pushed.',
-    'Members see their own sandboxes; workspace owners and admins see every sandbox in the workspace. Ending and extending need the owner or an admin; turn tokens can only read their own thread\'s sandbox.',
+    'Members see their own sandboxes; workspace owners and admins see every sandbox in the workspace. Ending and extending need the owner or an admin. An agent can only read its own thread\'s sandbox; a captain can also read, wake, pause and restart those of its crew, never end one.',
     'Errors: out_of_credits (402) → `ton billing account`; limit_reached → end a running sandbox or wait; kept_limit_reached → you or the workspace have too many sandboxes, end one; cloud_full → the service has no room, try again later; cloud_unavailable → the service is down: a thread whose sandbox has work waits for it, another one starts elsewhere.',
   ],
 };

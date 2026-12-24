@@ -26,6 +26,9 @@ const (
 	MessageSourceFlow MessageSourceKind = "flow"
 	// MessageSourceRestart: a server restart cut the turn before, and the thread goes on (TON-374).
 	MessageSourceRestart MessageSourceKind = "restart"
+	// MessageSourcePullRequest: the server saw something on the thread's own pull request (TON-472). Title is
+	// owner/name#number; the UpdateID of its items are the facts it tells.
+	MessageSourcePullRequest MessageSourceKind = "pull_request"
 )
 
 // CrewReport says whether a crew message to its captain is news for the owner (TON-357).
@@ -75,6 +78,8 @@ type MessageSource struct {
 	Relation string `json:"relation,omitempty"`
 	// TurnID (thread): the sender's turn that sent it. It leads a crew to what a person wrote there (TON-428).
 	TurnID string `json:"turnId,omitempty"`
+	// NoReply (thread): a one-way message (`ton threads tell --no-reply`). It never started a turn.
+	NoReply bool `json:"noReply,omitempty"`
 	// Report: set by the server on a message from the captain's own crew (thread, crew_update) and on a reminder
 	// the captain set for itself (timer: routine). Empty means that it can't tell: a question or a plan, a
 	// reminder of anybody else, an older message, any other sender.
@@ -112,4 +117,9 @@ type MessageSource struct {
 	ScheduledFor string `json:"scheduledFor,omitempty"`
 	// restart: the turn it goes on with.
 	CutTurnID string `json:"cutTurnId,omitempty"`
+}
+
+// FromPerson: a person wrote the message, here or in a connected chat.
+func (s *MessageSource) FromPerson() bool {
+	return s == nil || s.Kind == "" || s.Kind == MessageSourceConnector
 }

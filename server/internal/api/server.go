@@ -54,6 +54,7 @@ type Server struct {
 	storageAt       time.Time
 	storageInFlight chan struct{}
 	nodeHub         *node.NodeHub
+	keepAwakeMu     sync.Mutex // SendKeepAwake
 	aggregator      *provider.Aggregator
 	realtimeHub     *realtime.Hub
 	coordinator     *turn.Coordinator
@@ -100,6 +101,7 @@ type Server struct {
 	grantStore *grants.Store
 	// subscriptions: web-signed-in model subscriptions (nil = feature off).
 	subscriptions *subscriptions.Service
+	signIns       computerSignIns
 	stripe        *billing.StripeClient
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
@@ -111,6 +113,7 @@ type Server struct {
 	cloud *sandbox.Service
 	// TON-224/225/246: active interactive Cloud & Device WS sessions (tracked for immediate revoke/removal disconnect).
 	cloudWS       cloudWSRegistry
+	sharedStates  sync.Map // sandbox id -> what the readers of its other threads were last told (sandbox_shared_threads.go)
 	shellSessions shellSessionTracker
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
 	workstreamChat          WorkstreamChatFunc
@@ -126,7 +129,7 @@ type Server struct {
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
-	github      *githubapp.Platform
+	github         *githubapp.Platform
 	gitHostsMu     sync.RWMutex
 	gitHosts       *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
 	probeLimiterMu sync.Mutex
@@ -136,10 +139,10 @@ type Server struct {
 	ssoExchSemOnce sync.Once
 	ssoExchSem     chan struct{}
 	mailer         auth.Mailer
-	otpSvc      *auth.OTPService
-	passwordSvc *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
-	kv          kv.Store
-	flowState   *kv.Memory
+	otpSvc         *auth.OTPService
+	passwordSvc    *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
+	kv             kv.Store
+	flowState      *kv.Memory
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
@@ -171,8 +174,8 @@ type Server struct {
 
 type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
-	disc *provider.AggregatedDiscovery
-	at   time.Time
+	disc  *provider.AggregatedDiscovery
+	at    time.Time
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
@@ -214,7 +217,7 @@ type Dependencies struct {
 	// /api/api-keys.
 	KV           kv.Store
 	ModelGateway *gateway.ModelGateway
-	// Subscriptions holds users' web-signed-in model subscriptions (Codex, Claude).
+	// Subscriptions holds users' web-signed-in model subscriptions (Codex).
 	Subscriptions *subscriptions.Service
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
 	GitHub     *githubapp.Platform

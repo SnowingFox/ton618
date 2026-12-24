@@ -72,6 +72,15 @@ describe("files that ton618 never saves (TH-74's rule)", () => {
   });
 });
 
+test("an ended sandbox says which pull request has its commits when no branch does (TON-469)", () => {
+  const ended: Partial<CloudSandbox> = { state: "killed", display: "ended", used: true, endReason: "request" };
+  expect(text(ended)).toBe("The sandbox ended. Your next message starts a fresh one from the snapshot.");
+  expect(text({ ...ended, savedPulls: [7] })).toBe(
+    "The sandbox ended. Its commits are kept on GitHub in pull request #7. Your next message starts a fresh one from the snapshot.",
+  );
+  expect(text({ ...ended, savedPulls: [7, 9, 7] })).toContain("kept on GitHub in pull requests #7 and #9.");
+});
+
 describe("after its date", () => {
   const passed = new Date(2026, 0, 1).toISOString();
   test("a message still goes on in it, and nothing asks to delete it", () => {

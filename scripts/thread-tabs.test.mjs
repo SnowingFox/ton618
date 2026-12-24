@@ -168,8 +168,13 @@ describe.skipIf(!hasChromium())("the running setup line on the narrowest phone (
   }), TIMEOUT);
 });
 
-describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
-  test("Overview and + show the same launcher, with a real trend and keyboard search", () => run({
+describe.skipIf(!hasChromium())("the page behind + (TON-4, TON-12)", () => {
+  const openHome = async (page) => {
+    await page.locator('[data-slot="workspace-panel-add"]').click();
+    await page.locator('[data-tab="new"] [aria-selected=true]').waitFor();
+  };
+
+  test("shows the goals with a real trend, and searches with the keyboard", () => run({
     path: "/captains/cap",
     goals: [{ ...outcome.outcome, status: "paused", direction: "lower",
       budget: { approved: true, totalUsd: 100, spentUsd: 25 },
@@ -180,9 +185,10 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     const home = page.locator('[data-slot="panel-home"]');
     const search = home.getByRole("combobox");
     const goal = home.getByRole("button", { name: /Faster checkout/ });
+    await openHome(page);
     await goal.waitFor();
     expect(await home.getByRole("table", { name: /Faster checkout/ }).locator("tbody tr").count()).toBe(3);
-    expect(await tabs()).toEqual(["overview"]);
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations", "new"]);
     expect(await home.locator('[data-slot="panel-section-header"]').evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["Outcomes1", "More"]);
     expect(await home.getByText("7 of 4 s").isVisible()).toBe(true);
     expect(await home.getByText(/Limits|Budget/).count()).toBe(0);
@@ -224,18 +230,19 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     const goal = home.getByRole("button", { name: /Faster checkout/ });
     const detail = page.locator('[data-slot="outcome-detail"][data-outcome="OUT-1"]');
     const list = page.locator('[data-slot="outcomes-tab"] [data-slot="outcome-card"]');
+    await openHome(page);
     expect(await header.getAttribute("aria-expanded")).toBeNull();
     expect(await header.locator("svg").count()).toBe(1);
     for (const part of ["title", "count", "arrow"]) {
       await goal.press("Enter");
       await detail.waitFor();
       expect(await detail.getByRole("heading", { name: "Budget", exact: true }).isVisible()).toBe(true);
-      await page.locator('[data-tab="overview"] [role="tab"]').click();
+      await page.locator('[data-tab="new"] [role="tab"]').click();
       if (part === "arrow") await header.locator("svg").click();
       else await header.getByText(part === "title" ? "Outcomes" : "1", { exact: true }).click();
       await list.waitFor();
       expect(await detail.count()).toBe(0);
-      await page.locator('[data-tab="overview"] [role="tab"]').click();
+      await page.locator('[data-tab="new"] [role="tab"]').click();
     }
     await goal.click();
     await detail.waitFor();
@@ -245,7 +252,8 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
   }), TIMEOUT);
 
   test("an empty Outcomes heading opens the empty list with Enter", () => run({ path: "/captains/cap" }, async ({ page }) => {
-    const header = page.getByRole("button", { name: "Outcomes 0", exact: true });
+    await openHome(page);
+    const header = page.locator('[data-slot="panel-home"]').getByRole("button", { name: "Outcomes 0", exact: true });
     await header.press("Enter");
     await page.locator('[data-slot="outcomes-tab"][data-empty="true"] [data-slot="outcomes-track-goal"]').waitFor();
   }), TIMEOUT);
@@ -254,6 +262,7 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     path: "/workstreams/cap", all: { ...threads(), cap: { ...threads().cap, captainKind: "workstream", createdByUserId: "someone-else" } },
   }, async ({ page }) => {
     const home = page.locator('[data-slot="panel-home"]');
+    await openHome(page);
     await home.locator('[data-page="files"]').waitFor();
     expect(await home.locator('[data-page="thread"], [data-page="shell"], [data-page="browser"]').count()).toBe(0);
     expect(await home.locator('[data-page="files"]').count()).toBe(1);
@@ -261,60 +270,45 @@ describe.skipIf(!hasChromium())("Overview sections (TON-4)", () => {
     await home.getByRole("listbox").waitFor();
     expect(await home.getByRole("option", { name: /Integrations|Outcomes/ }).count()).toBe(0);
     await home.getByRole("combobox").press("Escape");
-    expect(await home.locator('[data-page="activity"]').isVisible()).toBe(true);
+    await home.locator('[data-page="overview"]').click();
+    await page.locator('[data-slot="bot-overview"]').waitFor();
+    // Somebody else's workstream: no buttons to recruit or start crew.
+    expect(await page.locator('[data-section="threads"]').getByRole("button").count()).toBe(1);
+  }), TIMEOUT);
+});
+
+describe.skipIf(!hasChromium())("the Overview (TON-464)", () => {
+  const bars = (overview) => overview.locator('[data-slot="panel-section-header"] > button:first-child').evaluateAll((els) => els.map((el) => [el.textContent, el.getAttribute("aria-expanded")]));
+
+  test("a captain's panel opens on it, with its tabs, the goals and what is empty", () => run({ path: "/captains/cap", goals: [outcome.outcome] }, async ({ page, tabs }) => {
+    const overview = page.locator('[data-slot="bot-overview"]');
+    await overview.getByText("No crew threads yet. Spawn one or recruit an existing thread.").waitFor();
+    expect(await tabs()).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
+    expect(await bars(overview)).toEqual([["In progress0", "true"], ["Threads0", "true"], ["Pull requests0", "true"]]);
+    expect(await overview.locator('[data-slot="outcomes-overview"]').innerText()).toContain("Checkout time");
+    for (const text of ["Nothing in progress.", "No recent pull requests", "No saved memories yet."]) expect(await overview.getByText(text).count()).toBe(1);
+    expect(await overview.locator('[data-slot="panel-section-header"]').first().evaluate((el) => el.offsetHeight)).toBe(32);
+    const threads = overview.locator('[data-section="threads"] button[aria-expanded]').first();
+    await threads.press("Enter");
+    expect(await threads.getAttribute("aria-expanded")).toBe("false");
+    await overview.locator('[data-outcome="OUT-1"]').click();
+    await page.locator('[data-tab="outcomes"] [aria-selected=true]').waitFor();
+    await page.locator('[data-slot="outcome-detail"][data-outcome="OUT-1"]').waitFor();
   }), TIMEOUT);
 
-  test("ordinary threads hide empty subagents and keep PR failures and retry visible", () => run({}, async ({ page }) => {
+  test("a thread's panel opens on it, and a failed pull request read can be tried again", () => run({}, async ({ page, tabs }) => {
     const overview = page.locator('[data-slot="workspace-overview-tab"]');
-    // The page prefetches PRs even with its panel closed. Fail that request and the panel's read.
     const prs = "**/api/threads/th-a/prs*";
     await page.route(prs, (route) => route.fulfill({ status: 500, json: { message: "Unavailable" } }));
     await page.reload();
     await page.locator('[data-slot="workspace-panel-toggle"]').click();
-    await page.locator('[data-page="activity"]').click();
-    expect(await overview.getByRole("button", { name: "Subagents 0" }).getAttribute("aria-expanded")).toBe("false");
     const retry = overview.getByRole("button", { name: "Retry" });
     await retry.waitFor();
+    expect(await tabs()).toEqual(["overview"]);
     await page.unroute(prs);
     await retry.click();
-    await overview.locator('[data-section="pull-requests"] button[aria-expanded="false"]').waitFor();
-    expect(await retry.count()).toBe(0);
-  }), TIMEOUT);
-
-  test("empty sections keep actions, live crew opens once and keyboard choices survive updates", () => run({ path: "/captains/cap" }, async ({ page, all }) => {
-    await page.locator('[data-page="activity"]').click();
-    const overview = page.locator('[data-slot="bot-overview"]');
-    await overview.waitFor();
-    for (const label of ["Threads", "In progress", "Pull requests", "Drive", "Memory"]) {
-      const toggle = overview.getByRole("button", { name: `${label} 0`, exact: true });
-      expect(await toggle.getAttribute("aria-expanded")).toBe("false");
-      const panel = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
-      expect(await panel.evaluate((el) => [el.inert, el.offsetHeight, el.textContent])).toEqual([true, 0, ""]);
-    }
-    await overview.getByRole("button", { name: "Sorted by status" }).click();
-    expect(await overview.getByRole("button", { name: "Sorted by most recent" }).isVisible()).toBe(true);
-    expect(await overview.getByRole("button", { name: "Open Drive" }).isEnabled()).toBe(true);
-    expect(await overview.getByRole("button", { name: "Open Memory" }).isEnabled()).toBe(true);
-
-    const group = overview.locator('[data-section="threads"]');
-    const trigger = group.locator("button[aria-controls][aria-expanded]").first();
-    const panel = group.locator('[data-slot="collapsible-group"]');
-    const timing = () => panel.evaluate((el) => getComputedStyle(el).transitionDuration);
-    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"]]);
-    await group.getByText("Fix uploads").waitFor();
-    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(await timing()).toBe("0.15s");
-    await trigger.press("Enter");
-    expect(await panel.evaluate((el) => el.inert)).toBe(true);
-    expect(await timing()).toBe("0.12s");
-    await page.evaluate((crew) => window.tabs.crew("cap", crew), [all["th-b"], all["th-c"]]);
-    await group.getByText("Slow query").waitFor({ state: "attached" });
-    expect(await trigger.getAttribute("aria-expanded")).toBe("false");
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await trigger.press("Space");
-    expect(await trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(await timing()).toBe("0s");
-    expect(await trigger.locator("svg").evaluate((el) => getComputedStyle(el).transitionProperty)).toBe("none");
+    await overview.getByText("No pull requests for this thread yet.").waitFor();
+    expect(await overview.getByText("No subagents launched in this thread yet.").count()).toBe(1);
   }), TIMEOUT);
 });
 

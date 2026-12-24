@@ -140,6 +140,7 @@ export const queryKeys = {
   },
   modelConnections: {
     all: ["modelConnections"] as const,
+    computers: ["modelConnections", "computers"] as const,
     codexDevice: (sessionId: string) => ["modelConnections", "codex-device", sessionId] as const,
   },
   preferences: {
@@ -192,6 +193,8 @@ export const queryKeys = {
     memory: () => ["cloud", "memory"] as const,
     /** What a person is asked before a sandbox ends, for each place that asks. */
     endQuestion: (id: string, place: string) => ["cloud", "end-question", id, place] as const,
+    /** A deletion that was refused for work in a shared sandbox. */
+    sharedWork: () => ["cloud", "shared-work"] as const,
     sandboxUsage: (query: { from?: string; to?: string; tz?: string }) => ["cloud", "sandbox-usage", query] as const,
     threadUsage: (threadId: string) => ["cloud", "thread-usage", threadId] as const,
     threadChanges: (threadId: string) => ["cloud", "thread-changes", threadId] as const,

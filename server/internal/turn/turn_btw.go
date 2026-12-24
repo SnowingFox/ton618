@@ -39,6 +39,15 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	// (explicit or resolved), missing cloud route, or foreign personal key fails closed with
 	// its classified route error.
 	ri := c.resolveRouteForActor(ctx, thread, SenderFrom(ctx))
+	if ri.RouteKind == protocol.RouteKindSubscription && !c.isCloudThread(ctx, thread) {
+		tgt, err := c.store.GetTarget(ctx, thread.TargetID)
+		if err != nil {
+			return protocol.BtwAnswer{}, err
+		}
+		if rerr := c.checkAuxSubscription(ctx, thread, tgt, &ri); rerr != nil {
+			return protocol.BtwAnswer{}, rerr
+		}
+	}
 	if c.isCloudThread(ctx, thread) {
 		c.cfgMu.RLock()
 		hasTokens := c.turnTokens != nil
@@ -167,7 +176,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 }
 
 // auxTurnRequest is buildAuxTurnRequest with the reason when the thread's project has no folder
-// to run in (*ProjectFolderError); any other unavailable target is a nil target and no error.
+// to run in (*ProjectFolderError) or a model cannot use this device (*RouteError).
 func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest, error) {
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
 	if err != nil {
@@ -241,9 +250,18 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 	}
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, SenderFrom(ctx))
-	viaGateway := cloud || tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
-		(actingUserID != ownerUserID && ownerUserID != "" &&
-			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	viaGateway := cloud
+	if !cloud && routeInfo.RouteKind == protocol.RouteKindSubscription {
+		if rerr := c.checkAuxSubscription(ctx, thread, tgtCfg, &routeInfo); rerr != nil {
+			return nil, "", harness.TurnRequest{}, rerr
+		}
+	} else if !cloud {
+		var denied *RouteError
+		viaGateway, denied = c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
+		if denied != nil {
+			return nil, "", harness.TurnRequest{}, denied
+		}
+	}
 	magpieElsewhere := false
 	if !viaGateway {
 		var rerr *RouteError

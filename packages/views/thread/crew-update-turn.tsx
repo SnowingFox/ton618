@@ -16,6 +16,7 @@ import {
 import { CrewUpdateRow } from "./crew-update-row";
 import { CAPTAIN_ROW, INBOUND_ROW, UPDATES_LINE, placeTurnRows, type ChatRow } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher } from "./chat-row-rhythm";
+import { withNoteForPerson } from "./chat-note-for-person";
 import { CrewSteerLabelsContext } from "./crew-steer-labels";
 import { EarlierUpdates } from "./earlier-updates";
 import { parseTimeMs } from "./transcript-task-resolution";
@@ -49,7 +50,8 @@ function orFullTurn<T>(derive: () => T, fallback: T): T {
  * The turn as the chat draws it. While a turn that nobody wrote in is running, only its finished part shows,
  * like an ended turn (TON-357). That part keeps its identity while the captain works, so nothing renders.
  */
-export function useChatTurn(room: ChatRoom | null, turn: TurnRecord, blocks: readonly ChatBlock[], isActiveTurn: boolean) {
+export function useChatTurn(room: ChatRoom | null, turn: TurnRecord, stored: readonly ChatBlock[], isActiveTurn: boolean) {
+  const blocks = React.useMemo(() => (room ? withNoteForPerson(turn, stored) : stored), [room, turn, stored]);
   const last = React.useRef<readonly ChatBlock[]>(NO_BLOCKS);
   const part = React.useMemo(() => {
     if (!room || !(isActiveTurn || turn.status === "running" || turn.status === "queued")) return null;

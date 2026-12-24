@@ -55,30 +55,30 @@ func (c *Coordinator) resolveLaunchRoute(
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, input.UserID)
 	// Subscriptions keep the TON-70 rule: only the owner's own turns carry the owner's web
-	// sign-in, and the subscription check looks at the owner's computer the target runs on.
+	// sign-in. Availability, like route selection, is checked for the acting user.
 	subscriptionOwner := ownerUserID
 	if subscriptionOwner == "" {
 		subscriptionOwner = actingUserID
 	}
-	c.cfgMu.RLock()
-	userRouteFn := c.userRouteFn
-	c.cfgMu.RUnlock()
-	var routeInfo RouteInfo
-	if userRouteFn != nil {
-		routeInfo = userRouteFn(ctx, thread.WorkspaceID, actingUserID, thread.RouteID, thread.ModelKey)
-	} else {
-		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
+	routeInfo := c.resolveRouteForActor(ctx, thread, input.UserID)
+	viaGateway, denied := c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
+	if denied != nil {
+		c.failLaunch(l, denied.Code, denied)
+		return launchRouteContext{}, false
 	}
 	// Pickers never gate on connection state: a route that can't run fails here, before the
 	// harness starts, with a classified error the thread renders with a fix action.
 	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
+		ActorID:       actingUserID,
+		Background:    computerBackground(thread, input),
+		LaunchMeta:    &routeInfo.Meta,
 		WorkspaceID:   thread.WorkspaceID,
-		UserID:        preflightUser(routeInfo, thread.RouteID, actingUserID, subscriptionOwner),
+		UserID:        actingUserID,
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,
 		Route:         routeInfo,
-		TargetIsLocal: tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
+		TargetIsLocal: cloud == nil && thread.RunOn != "cloud" && tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
 		NodeID:        tgtCfg.NodeID,
 		TargetName:    tgtCfg.Name,
 	}); rerr != nil {
@@ -104,12 +104,7 @@ func (c *Coordinator) resolveLaunchRoute(
 		}
 		return tokens.IssueTurnToken(ctx, thread.WorkspaceID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 	}
-	// A member's turn on another member's computer (local/SSH/docker target owned by the thread
-	// owner) never receives the member's own key in the environment either: their BYOK/Magpie
-	// route is proxied by the gateway like on a cloud machine.
-	viaGateway := remoteTarget(tgtCfg) || routeInfo.RouteKind == protocol.RouteKindOfficial ||
-		(actingUserID != ownerUserID && ownerUserID != "" &&
-			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	requiresRelay := viaGateway && (routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie)
 	// The owner's own turn on a second computer of theirs, with Magpie on another one (TON-378).
 	magpieElsewhere := false
 	if !viaGateway {
@@ -145,8 +140,7 @@ func (c *Coordinator) resolveLaunchRoute(
 			usedPlatformRelay = true
 		}
 	}
-	if viaGateway && !usedPlatformRelay && actingUserID != ownerUserID && ownerUserID != "" &&
-		(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie) {
+	if requiresRelay && !usedPlatformRelay {
 		// Fail closed: without a gateway token the key would land on another member's computer.
 		rerr := &RouteError{Code: "route_unavailable", Message: "Couldn't route your model through ton618 for this thread. Pick another model, or try again."}
 		res.addSpan("route.gateway", time.Now(), rerr, map[string]any{"routeId": routeInfo.Meta.RouteID})
@@ -335,8 +329,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	// A subscription sign-in (Claude OAuth token, Codex auth.json) is never placed in a cloud
-	// sandbox: the agent could read it. Devices keep the web sign-in.
+	// Only legacy Codex device-code connections can place auth.json on a
+	// computer. New subscriptions use the per-launch permit, never a sandbox.
 	if cloud == nil && c.applySubscriptionCredential(ctx, thread.Harness, rc.routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(rc.subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true

@@ -15,6 +15,7 @@ import { useConnectionSheet } from "./use-connection-sheet";
 export { ConnectionStatusPill, type ConnectionStatusTone };
 
 export interface AddConnectionSheetProps {
+  scope?: "personal" | "workspace";
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingProvider?: ProviderConfig | null;
@@ -27,6 +28,7 @@ export interface AddConnectionSheetProps {
 
 export function AddConnectionSheet({
   open,
+  scope = "personal",
   onOpenChange,
   editingProvider = null,
   initialPresetId = null,
@@ -37,6 +39,7 @@ export function AddConnectionSheet({
 }: AddConnectionSheetProps): React.JSX.Element {
   const s = useConnectionSheet({
     open,
+    scope,
     onOpenChange,
     editingProvider,
     initialPresetId,
@@ -54,7 +57,7 @@ export function AddConnectionSheet({
         showCloseButton={false}
         // Opening on a deep link must not paint a focus ring on the back arrow.
         initialFocus={s.step === "picker"}
-        className="flex h-full w-full flex-col gap-0 bg-card p-0 sm:max-w-[520px]"
+        className="flex h-full flex-col gap-0 bg-card p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[520px]"
       >
         {/* ── Step 1: Provider Picker ────────────────────────────────────── */}
         {s.step === "picker" && (
@@ -63,7 +66,7 @@ export function AddConnectionSheet({
             onSearchChange={s.setSearch}
             filteredGroups={s.filteredGroups}
             isDesktop={s.isDesktop}
-            canShare={s.canShare}
+            scope={scope}
             subscriptionByKey={s.subscriptionByKey}
             disconnectedProviders={disconnectedProviders}
             magpieDisconnected={s.magpieDisconnected}
@@ -137,7 +140,6 @@ export function AddConnectionSheet({
             primaryConfigureLabel={s.primaryConfigureLabel}
             checkButtonLabel={s.checkButtonLabel}
             showUrlUpFront={s.showUrlUpFront}
-            canShare={s.canShare}
             canStart={s.canStart}
             isSubmitting={s.isSubmitting}
             isChecking={s.isChecking}
@@ -147,8 +149,6 @@ export function AddConnectionSheet({
             probeResult={s.probeResult}
             name={s.name}
             onNameChange={s.setName}
-            scope={s.scope}
-            onScopeChange={s.setScope}
             baseUrl={s.baseUrl}
             onBaseUrlChange={s.setBaseUrl}
             wireApi={s.wireApi}

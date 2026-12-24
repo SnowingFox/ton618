@@ -28,14 +28,12 @@ describe("api client Content-Type", () => {
     const { client, seen } = recordingClient();
     await client.startCodexDevice();
     await client.cancelCodexDevice("s1");
-    await client.connectClaude({ token: "sk-ant-oat01-x" });
     await client.deleteModelConnection("c1");
     assert.deepEqual(
       seen.map((s) => [s.method, s.path, s.contentType]),
       [
         ["POST", "/api/model-connections/codex/device", "application/json"],
         ["DELETE", "/api/model-connections/codex/device/s1", "application/json"],
-        ["POST", "/api/model-connections/claude", "application/json"],
         ["DELETE", "/api/model-connections/c1", "application/json"],
       ],
     );
@@ -46,5 +44,23 @@ describe("api client Content-Type", () => {
     const { client, seen } = recordingClient();
     await client.getCodexDevice("s1");
     assert.equal(seen[0]!.contentType, null);
+  });
+});
+
+describe("personal computer sign-in", () => {
+  it("sends only the selected device and consent, and keeps login prompts out of URLs", async () => {
+    const { client, seen } = recordingClient();
+    await client.subscriptionComputers();
+    const start = { provider: "chatgpt", action: "start", nodeId: "local-node", background: false, remote: true } as const;
+    await client.computerAction(start);
+    await client.computerSignIn("session/1", new AbortController().signal);
+    await client.cancelComputerSignIn("session/1");
+    assert.deepEqual(seen.map((s) => [s.method, s.path]), [
+      ["GET", "/api/model-connections/computer"],
+      ["POST", "/api/model-connections/computer"],
+      ["GET", "/api/model-connections/computer/session%2F1"],
+      ["DELETE", "/api/model-connections/computer/session%2F1"],
+    ]);
+    assert.deepEqual(JSON.parse(seen[1]!.body!), start);
   });
 });

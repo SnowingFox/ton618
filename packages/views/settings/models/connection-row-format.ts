@@ -97,16 +97,11 @@ export function formatProviderSubtitle(prov: ProviderConfig): string {
   const parts: string[] = [];
   const modelCount = prov.models?.length ?? 0;
   if (modelCount > 0) {
-    parts.push(`Serves ${modelCount} ${modelCount === 1 ? "model" : "models"}`);
+    parts.push(`${modelCount} ${modelCount === 1 ? "model" : "models"}`);
   }
   const host = formatHostFromUrl(prov.baseUrl);
   if (host) {
     parts.push(host);
-  }
-  if (prov.apiKeyHint) {
-    parts.push(`key ${prov.apiKeyHint}`);
-  } else if (prov.hasApiKey) {
-    parts.push("key configured");
   }
   if (parts.length === 0) {
     parts.push(prov.kind || "Custom endpoint");

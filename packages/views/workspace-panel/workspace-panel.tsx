@@ -434,11 +434,11 @@ export function WorkspacePanel({
         description="Something went wrong displaying this tab."
       >
         <div key={activeTabBodyKey} className="ton-tab-enter flex min-h-0 flex-1 flex-col overflow-hidden">
-          {(activeTab === "overview" || activeTab === "new") && (
+          {activeTab === "new" && (
             <PanelScrollArea key={`${threadId}:${newTabVisit}`}>
               <PanelHome
                 threadId={threadId} thread={thread} stream={stream} pending={pendingNeedsYou}
-                isBot={isBot} isWorkstream={teamCaptain} newTab={activeTab === "new"}
+                isBot={isBot} isWorkstream={teamCaptain}
                 visibleTabs={visibleTabs} prs={allPRs} machineId={target?.machineId}
                 openIssueCount={openIssueCount} integrationAttention={integrationAttention}
                 changedCount={changedCount} hasCheckout={hasCheckout} previewCount={activePreviews.length}
@@ -452,10 +452,9 @@ export function WorkspacePanel({
               />
             </PanelScrollArea>
           )}
-          {activeTab === "activity" && (
+          {activeTab === "overview" && (
             <PanelScrollArea>
               <OverviewTab
-                hideOutcomes
                 threadId={threadId}
                 thread={thread}
                 isBot={isBot}

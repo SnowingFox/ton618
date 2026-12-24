@@ -109,7 +109,18 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 			}
 		}
 	}
-	conn, info, res, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, connectTTL)
+	meta := CallMeta{RequestID: r.RequestID}
+	var conn Conn
+	var info Info
+	var res CallResult
+	err = ErrUnsupported
+	if fresh, can := e.driver.(FreshStarter); can && req.Fresh && wasPaused {
+		conn, info, res, err = fresh.StartFresh(cctx, meta, r.ProviderRef, connectTTL)
+	}
+	startedFresh := err == nil
+	if errors.Is(err, ErrUnsupported) { // it wakes up as it was
+		conn, info, res, err = e.driver.Connect(cctx, meta, r.ProviderRef, connectTTL)
+	}
 	cancel()
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
@@ -157,7 +168,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		patch.Op = &r.OpSeq
 		patch.LastRunningAt = &now
 		mode := "restore"
-		if r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause {
+		if startedFresh || r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause {
 			mode = "reboot"
 		}
 		r, err = s.transition(ctx, r, protocol.CloudSandboxRunning, patch, &db.CloudEventRow{Type: protocol.CloudEventResumed, ActorKind: protocol.CloudActorProvider,

@@ -3,7 +3,6 @@ import {
   BookMarked,
   Bot,
   CalendarClock,
-  Activity,
   ChevronLeft,
   CircleDot,
   FileDiff,
@@ -69,7 +68,6 @@ export const TAB_META: Record<
   }
 > = {
   new: { label: "New tab", Icon: Plus },
-  activity: { label: "Activity", Icon: Activity },
   overview: { label: "Overview", Icon: LayoutGrid },
   flows: { label: "Flows", Icon: Workflow },
   outcomes: { label: "Outcomes", Icon: Target },
@@ -175,7 +173,7 @@ export function WorkspacePanelTabBar({
           {/* One plate slides to the selected tab instead of each tab swapping its fill (TON-161). */}
           <SlideIndicator
             activeKey={activeTab}
-            className="inset-y-0 my-auto h-7 rounded-md bg-secondary"
+            className="inset-y-0 my-auto h-7 rounded-md bg-secondary shadow-[inset_0_0_0_0.5px_var(--border-2)]"
           />
           {visibleTabs.map((tab) => {
             const issueRef = isIssueTabId(tab) ? parseIssueTabId(tab) : null;
@@ -323,10 +321,10 @@ export function WorkspacePanelTabBar({
           aria-label="New tab"
           title="New tab"
           data-slot="workspace-panel-add"
-          className="size-7 shrink-0 rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground"
+          className="size-7 shrink-0 rounded-md text-muted-foreground-2 hover:bg-secondary/60 hover:text-foreground"
           onClick={onNewTab}
         >
-          <Plus className="size-4" />
+          <Plus className="size-3.5" />
         </Button>
       </div>
 

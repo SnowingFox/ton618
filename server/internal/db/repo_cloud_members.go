@@ -30,15 +30,31 @@ type CloudMember struct {
 	JoinedAt                   time.Time
 	LeftAt, SavedAt, DeletedAt *time.Time
 	RecoverBy                  string
-	Folder                     string // of its work, when it left and the thread no longer says it
+	Folder                     string // of its work, when it left or was deleted and the thread no longer says it
+	Branch                     string // of its work, as noted (CloudWorkBinding), or as it was when its thread was deleted
 }
 
 // JoinCloudSandbox lets a crew thread work in the sandbox of another one (TON-430). limit is how many may work there at a
-// time. It locks the thread before the sandbox, like a deletion, and a create for the same thread waits for it.
+// time. It locks the thread before the sandbox, like a deletion, and a create for the same thread waits for it. Before both
+// it holds on to the project and the captain, so that neither is deleted beside it (refuseUnsavedSharedWorkTx).
 func (d *DB) JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, limit int) error {
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(new(string)); err != nil {
+		var project, captain, project2, captain2 string
+		const belongs = `SELECT COALESCE(project_id, ''), COALESCE(captain_id, '') FROM threads WHERE id = $1`
+		if err := tx.QueryRow(ctx, belongs, threadID).Scan(&project, &captain); err != nil {
 			return mapNotFound(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR KEY SHARE`, project); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR KEY SHARE`, captain); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, belongs+` FOR UPDATE`, threadID).Scan(&project2, &captain2); err != nil {
+			return mapNotFound(err)
+		}
+		if project != project2 || captain != captain2 {
+			return ErrCloudNotShared // one of them has just been deleted, or changed
 		}
 		var owner string
 		if err := tx.QueryRow(ctx, `SELECT thread_id FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, sandboxID).Scan(&owner); err != nil {
@@ -48,6 +64,7 @@ func (d *DB) JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, l
 		var fits, member bool
 		var now int
 		err := tx.QueryRow(ctx, `SELECT s.kind = 'thread' AND NOT s.spare AND s.state NOT IN ('killing','killed','failed') AND s.owner_user_id <> ''
+				AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE)
 				AND NOT t.archived AND COALESCE(t.captain_id, '') <> '' AND COALESCE(t.parent_thread_id, '') = '' AND `+cloudDiskFits+`
 				AND NOT EXISTS (SELECT 1 FROM cloud_sandboxes x WHERE x.id <> s.id AND x.kind = 'thread' AND x.state NOT IN ('killed','failed') AND NOT x.spare
 					AND (x.thread_id = $1 OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = x.id AND m.thread_id = $1 AND m.left_at IS NULL))),
@@ -68,7 +85,12 @@ func (d *DB) JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, l
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO cloud_sandbox_members (sandbox_id, thread_id) SELECT $1, unnest($2::text[])
-			ON CONFLICT (sandbox_id, thread_id) DO UPDATE SET left_at = NULL, saved_at = NULL, folder = '' WHERE cloud_sandbox_members.left_at IS NOT NULL`, sandboxID, []string{owner, threadID})
+			ON CONFLICT (sandbox_id, thread_id) DO UPDATE SET left_at = NULL, folder = '', saved_at = NULL,
+				project_id = CASE WHEN cloud_sandbox_members.saved_at IS NULL THEN cloud_sandbox_members.project_id ELSE '' END,
+				repo = CASE WHEN cloud_sandbox_members.saved_at IS NULL THEN cloud_sandbox_members.repo ELSE '' END,
+				branch = CASE WHEN cloud_sandbox_members.saved_at IS NULL THEN cloud_sandbox_members.branch ELSE '' END,
+				git_person = CASE WHEN cloud_sandbox_members.saved_at IS NULL THEN cloud_sandbox_members.git_person ELSE '' END
+				WHERE cloud_sandbox_members.left_at IS NOT NULL`, sandboxID, []string{owner, threadID})
 		return err
 	})
 	if err != nil {
@@ -117,33 +139,6 @@ func (d *DB) LeaveCloudSandbox(ctx context.Context, sandboxID, threadID, folder 
 	return left, nil
 }
 
-// RetireFromCloudSandbox takes a thread whose work is saved out of a shared sandbox that it may no longer use, also when it
-// is the last one. Then the disk belongs to no thread, only to its person, until everything on it is saved.
-func (d *DB) RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string) error {
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, sandboxID).Scan(new(string)); err != nil {
-			return mapNotFound(err)
-		}
-		left, err := othersTakeOverTx(ctx, tx, sandboxID, []string{threadID})
-		if err != nil {
-			return err
-		}
-		if !left {
-			if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET thread_id = '', state_version = state_version + 1, updated_at = NOW()
-				WHERE id = $1 AND thread_id = $2`, sandboxID, threadID); err != nil {
-				return err
-			}
-		}
-		_, err = tx.Exec(ctx, `UPDATE cloud_sandbox_members SET left_at = clock_timestamp(), saved_at = clock_timestamp()
-			WHERE sandbox_id = $1 AND thread_id = $2 AND left_at IS NULL`, sandboxID, threadID)
-		return err
-	})
-	if err != nil {
-		return fmt.Errorf("retire from cloud sandbox: %w", err)
-	}
-	return nil
-}
-
 // othersTakeOverTx reports whether anybody but leaving works in a locked sandbox. When it was made for one of leaving, the
 // one that joined first takes its place.
 func othersTakeOverTx(ctx context.Context, tx pgx.Tx, sandboxID string, leaving []string) (bool, error) {
@@ -161,8 +156,9 @@ func othersTakeOverTx(ctx context.Context, tx pgx.Tx, sandboxID string, leaving 
 }
 
 // deleteCloudMembersTx takes locked threads that are about to be deleted out of a locked sandbox. keep: others work there,
-// or work of others is only there, so the disk must not end. It notes whether the disk's person could recover their work now.
-func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, threads []string) (keep bool, err error) {
+// or work of others is only there, so the disk must not end. It notes where their
+// work is, so that nobody takes it for the work of another thread, and whether the disk's person could recover it now.
+func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, threads []string, proofs []CloudSaveProof) (keep bool, err error) {
 	if keep, err = othersTakeOverTx(ctx, tx, sandboxID, threads); err != nil {
 		return false, err
 	}
@@ -173,18 +169,20 @@ func deleteCloudMembersTx(ctx context.Context, tx pgx.Tx, sandboxID string, thre
 		}
 	}
 	_, err = tx.Exec(ctx, `UPDATE cloud_sandbox_members m SET left_at = COALESCE(m.left_at, clock_timestamp()), deleted_at = clock_timestamp(),
+			folder = COALESCE(NULLIF(m.folder, ''), t.worktree_path, ''), branch = COALESCE(NULLIF(t.branch, ''), m.branch),
+			saved_at = COALESCE(m.saved_at, CASE WHEN `+cloudProvenBy("$3")+` THEN clock_timestamp() END),
 			recover_by = CASE WHEN (t.created_by_user_id = s.owner_user_id OR s.owner_user_id = ANY(t.editor_user_ids)) AND s.owner_user_id <> ''
 				AND EXISTS (SELECT 1 FROM workspace_members w WHERE w.workspace_id = t.workspace_id AND w.user_id = s.owner_user_id)
 				AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.project_id AND COALESCE(p.only_user_id, '') NOT IN ('', s.owner_user_id))
 				THEN s.owner_user_id ELSE '' END
-		FROM cloud_sandboxes s, threads t WHERE m.sandbox_id = $1 AND s.id = m.sandbox_id AND t.id = m.thread_id AND m.thread_id = ANY($2)`, sandboxID, threads)
+		FROM cloud_sandboxes s, threads t WHERE m.sandbox_id = $1 AND s.id = m.sandbox_id AND t.id = m.thread_id AND m.thread_id = ANY($2)`, sandboxID, threads, proofFor(proofs, sandboxID))
 	return keep, err
 }
 
 // CloudSandboxMembers is everybody who ever worked on the disk of a shared sandbox, in the order they joined. None: it was
 // never shared.
 func (d *DB) CloudSandboxMembers(ctx context.Context, sandboxID string) ([]CloudMember, error) {
-	rows, err := d.pool.Query(ctx, `SELECT thread_id, joined_at, left_at, saved_at, deleted_at, recover_by, folder FROM cloud_sandbox_members
+	rows, err := d.pool.Query(ctx, `SELECT thread_id, joined_at, left_at, saved_at, deleted_at, recover_by, folder, branch FROM cloud_sandbox_members
 		WHERE sandbox_id = $1 ORDER BY joined_at, thread_id`, sandboxID)
 	if err != nil {
 		return nil, fmt.Errorf("members of a cloud sandbox: %w", err)
@@ -248,4 +246,49 @@ func (d *DB) ThreadWithSideThreads(ctx context.Context, threadID string) ([]stri
 		return nil, fmt.Errorf("side threads of a thread: %w", err)
 	}
 	return append([]string{threadID}, ids...), nil
+}
+
+// SandboxesOfCrew is the running sandboxes that crew of a captain work in, without those of thread not. with is a crew
+// thread's id: then only the one it works in.
+func (d *DB) SandboxesOfCrew(ctx context.Context, captainID, not, with string) ([]CloudSandboxRow, error) {
+	if captainID == "" {
+		return nil, nil
+	}
+	rows, err := d.pool.Query(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+` WHERE s.kind = 'thread' AND s.state = 'running' AND NOT s.spare
+		AND EXISTS (SELECT 1 FROM threads c WHERE c.captain_id = $1 AND c.id <> $2 AND ($3 = '' OR c.id = $3) AND NOT c.archived
+			AND (c.id = s.thread_id OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = c.id AND m.left_at IS NULL)))
+		ORDER BY s.id LIMIT 20`, captainID, not, with)
+	if err != nil {
+		return nil, fmt.Errorf("sandboxes of a captain's crew: %w", err)
+	}
+	defer rows.Close()
+	var out []CloudSandboxRow
+	for rows.Next() {
+		r, err := d.scanCloudSandbox(rows)
+		if err != nil {
+			return nil, fmt.Errorf("sandboxes of a captain's crew: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// MembersOfCloudSandboxes is CloudSandboxMembers for several sandboxes at once. A sandbox that was never shared is left out.
+func (d *DB) MembersOfCloudSandboxes(ctx context.Context, sandboxIDs []string) (map[string][]CloudMember, error) {
+	rows, err := d.pool.Query(ctx, `SELECT sandbox_id, thread_id, joined_at, left_at, saved_at, deleted_at, recover_by, folder, branch FROM cloud_sandbox_members
+		WHERE sandbox_id = ANY($1) ORDER BY sandbox_id, joined_at, thread_id`, sandboxIDs)
+	if err != nil {
+		return nil, fmt.Errorf("members of cloud sandboxes: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]CloudMember{}
+	for rows.Next() {
+		var id string
+		var m CloudMember
+		if err := rows.Scan(&id, &m.ThreadID, &m.JoinedAt, &m.LeftAt, &m.SavedAt, &m.DeletedAt, &m.RecoverBy, &m.Folder, &m.Branch); err != nil {
+			return nil, fmt.Errorf("members of cloud sandboxes: %w", err)
+		}
+		out[id] = append(out[id], m)
+	}
+	return out, rows.Err()
 }

@@ -68,6 +68,7 @@ func TestCrewGetsWhatThePersonAskedFor(t *testing.T) {
 	thread := func(th protocol.Thread) protocol.Thread {
 		t.Helper()
 		th.WorkspaceID, th.TargetID, th.Cwd, th.Harness, th.TitleSource = db.DefaultWorkspaceID, db.DefaultLocalTargetID, base, protocol.HarnessClaudeCode, "user"
+		th.CreatedByUserID = db.DefaultUserID
 		th.Title += " " + uuid.NewString()[:6]
 		out, err := store.CreateThread(ctx, th)
 		if err != nil {

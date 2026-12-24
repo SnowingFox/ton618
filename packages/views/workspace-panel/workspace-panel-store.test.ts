@@ -159,7 +159,6 @@ describe("workspace-panel-store pure state transitions", () => {
     // Mirrors a v1-migrated workstream entry whose stored openTabs include captain defaults.
     const state: WorkspacePanelThreadState = {
       ...DEFAULT_WORKSPACE_PANEL_CAPTAIN,
-      openTabs: ["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"],
       activeTab: "issues",
       isBot: true,
     };
@@ -225,7 +224,17 @@ describe("workspace-panel-store external store", () => {
 
     expect(botState.activeTab).toBe("files");
     expect(botState.focusedBotFilePath).toBe("SOUL.md");
-    expect(botState.openTabs).toEqual(["overview", "issues", "issue:TON-7", "files"]);
+    expect(botState.openTabs).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "issue:TON-7",
+      "drive",
+      "memory",
+      "integrations",
+      "files",
+    ]);
     expect(botState.isBot).toBe(true);
 
     expect(threadState.activeTab).toBe("subagent");
@@ -370,8 +379,13 @@ describe("workspace-panel-store issue tabs", () => {
     const state = getWorkspacePanelStore().byThread["bot-9"]!;
     expect(state.openTabs).toEqual([
       "overview",
+      "flows",
+      "outcomes",
       "issues",
       "issue:uuid-3",
+      "drive",
+      "memory",
+      "integrations",
     ]);
     expect(state.activeTab).toBe("issue:uuid-3");
     getWorkspacePanelStore().resetAll();
@@ -389,8 +403,13 @@ describe("workspace-panel-store issue tabs", () => {
     expect(state.activeTab).toBe("issue:TON-3");
     expect(state.openTabs).toEqual([
       "overview",
+      "flows",
+      "outcomes",
       "issues",
       "issue:TON-3",
+      "drive",
+      "memory",
+      "integrations",
     ]);
 
     getWorkspacePanelStore().closeIssueTab("bot-7", "TON-3", { isBot: true });
@@ -609,12 +628,8 @@ describe("workspace-panel-store persistence", () => {
     expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
   });
 
-  test("captains start on Overview and remember opened and closed views", () => {
+  test("Flows, Outcomes, Issues, Drive, Memory, and Integrations default open on captains and stay closed once closed (TON-320)", () => {
     let state = defaultWorkspacePanelState({ isBot: true });
-    expect(state.openTabs).toEqual(["overview"]);
-    for (const tab of ["flows", "outcomes", "issues", "drive", "memory", "integrations"] as const) {
-      state = openWorkspacePanelTabState(state, tab);
-    }
     expect(visiblePanelTabs(state.openTabs, true)).toEqual([
       "overview",
       "flows",
@@ -650,20 +665,24 @@ describe("workspace-panel-store persistence", () => {
     ]);
   });
 
-  test("New tab is temporary, saved views stay available and a reload returns to Overview", () => {
+  test("the page behind + is temporary: a reload returns to Overview, and the other tabs stay", () => {
     const files = openWorkspacePanelTabState(DEFAULT_WORKSPACE_PANEL_CAPTAIN, "files");
     const opened = openWorkspacePanelTabState(files, "new");
     expect(openWorkspacePanelTabState(opened, "new")).toBe(opened);
     expect(closeWorkspacePanelTabState(opened, "new").activeTab).toBe("files");
     const restored = sanitizePersistedWorkspacePanel(partializeWorkspacePanelState({ cap: { ...opened, isBot: true } }));
-    expect(restored.cap?.openTabs).toEqual(["overview", "files"]);
+    expect(restored.cap?.openTabs).toEqual([...DEFAULT_WORKSPACE_PANEL_CAPTAIN.openTabs, "files"]);
     expect(restored.cap?.activeTab).toBe("overview");
   });
 
+  test("a panel saved on the former Activity tab opens on Overview and keeps its other tabs (TON-464)", () => {
+    const saved = { byThread: { cap: { activeTab: "activity", openTabs: ["overview", "activity", "files", "issue:TON-7"], isBot: true } } };
+    const cap = sanitizePersistedWorkspacePanel(saved).cap;
+    expect([cap?.activeTab, cap?.openTabs]).toEqual(["overview", ["overview", "files", "issue:TON-7"]]);
+  });
+
   test("workstream default tabs omit Outcomes and Integrations and respect closures", () => {
-    let start = defaultWorkspacePanelState({ isBot: true, isWorkstream: true });
-    expect(start.openTabs).toEqual(["overview"]);
-    for (const tab of ["flows", "issues", "drive", "memory"] as const) start = openWorkspacePanelTabState(start, tab);
+    const start = defaultWorkspacePanelState({ isBot: true, isWorkstream: true });
     expect(visiblePanelTabs(start.openTabs, true, true)).toEqual([
       "overview",
       "flows",
@@ -730,15 +749,24 @@ describe("workspace-panel-store persistence", () => {
   test("Automations opens as a closable captain-only tab", () => {
     const opened = openWorkspacePanelTabState(defaultWorkspacePanelState({ isBot: true }), "automations");
     expect(opened.activeTab).toBe("automations");
-    expect(visiblePanelTabs(opened.openTabs, true)).toEqual(["overview", "automations"]);
+    expect(visiblePanelTabs(opened.openTabs, true)).toEqual([
+      "overview",
+      "flows",
+      "outcomes",
+      "issues",
+      "drive",
+      "memory",
+      "integrations",
+      "automations",
+    ]);
     expect(isBotOnlyWorkspacePanelTab("automations")).toBe(true);
-    expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview"]);
+    expect(visiblePanelTabs(opened.openTabs, false)).toEqual(["overview", "issues"]);
     const persisted = partializeWorkspacePanelState({ "bot-1": { ...opened, isBot: true } });
     const restored = sanitizePersistedWorkspacePanel(JSON.parse(JSON.stringify(persisted)));
     expect(restored["bot-1"]?.openTabs).toContain("automations");
     const closed = closeWorkspacePanelTabState(opened, "automations");
     expect(closed.openTabs).not.toContain("automations");
-    expect(closed.activeTab).toBe("overview");
+    expect(closed.activeTab).toBe("integrations");
   });
 
   test("Subagent preserves open order and is closable on both captains and plain threads", () => {

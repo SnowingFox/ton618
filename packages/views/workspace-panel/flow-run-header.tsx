@@ -48,7 +48,7 @@ export function RunHeader({
   const p = flow.progress;
   const done = p.done + (p.cancelled ?? 0);
   return (
-    <div data-slot="run-header" className="flex min-w-0 flex-col gap-2 in-data-[slot=flows-overview]:gap-0.5">
+    <div data-slot="run-header" className="flex min-w-0 flex-col gap-2">
       <span className={cn("min-w-0 truncate text-label font-medium", finished ? "text-muted-foreground-1" : "text-foreground")}>{flow.title}</span>
       <div className="flex min-w-0 items-center gap-2.5">
         <RunProgress done={done} total={p.total} />

@@ -210,6 +210,9 @@ func (c *Coordinator) prepareBotTurn(
 			cancel()
 		}
 	}
+	if svc, _ := c.cloudService(); svc != nil {
+		in.SharesSandboxes = svc.SharesCrew()
+	}
 	in.Setup = c.loadBotSetup(ctx, thread)
 	checkout.applyTo(&in.Setup)
 

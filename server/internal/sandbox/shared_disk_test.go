@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -61,8 +60,7 @@ func newSharedEnv(t *testing.T, n int) *sharedEnv {
 		saver: &threadSaver{answers: map[string]fixedSaver{}, folders: map[string]string{}}}
 	ctx := context.Background()
 	f.svc.SetWorkSaver(f.saver)
-	person := "usr_" + uuid.NewString()[:8]
-	f.sql(`INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $1 || '@example.com', 'Ada')`, person, f.ws)
+	person := f.addPerson()
 	captain, err := f.store.CreateThread(ctx, protocol.Thread{WorkspaceID: f.ws, Title: "captain", Harness: protocol.HarnessClaudeCode, CreatedByUserID: person, IsCaptain: true})
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +83,26 @@ func newSharedEnv(t *testing.T, n int) *sharedEnv {
 	}
 	f.box = f.use(f.st)
 	return f
+}
+
+func (e *env) addPerson() string {
+	e.t.Helper()
+	id := "usr_" + uuid.NewString()[:8]
+	e.sql(`INSERT INTO users (id, workspace_id, email, name) VALUES ($1, $2, $1 || '@example.com', 'Ada')`, id, e.ws)
+	return id
+}
+
+// deletedUnsaved puts a member into the state that an older version left: its thread is deleted, and its work was never proven
+// saved. No deletion does that any more, and such a disk still must not end by its date.
+func (f *sharedEnv) deletedUnsaved(thread string) {
+	f.t.Helper()
+	f.sql(`UPDATE cloud_sandboxes SET thread_id = (SELECT m.thread_id FROM cloud_sandbox_members m WHERE m.sandbox_id = $1 AND m.thread_id <> $2 AND m.left_at IS NULL
+		ORDER BY m.joined_at, m.thread_id LIMIT 1) WHERE id = $1 AND thread_id = $2`, f.box.ID, thread)
+	f.sql(`UPDATE cloud_sandbox_members SET left_at = COALESCE(left_at, NOW()), deleted_at = NOW(), saved_at = NULL WHERE sandbox_id = $1 AND thread_id = $2`, f.box.ID, thread)
+	f.sql(`DELETE FROM threads WHERE id = $1`, thread)
+	if m := f.member(thread); m.DeletedAt == nil || m.LeftAt == nil || m.SavedAt != nil {
+		f.t.Fatalf("setup: %+v", m)
+	}
 }
 
 func (f *sharedEnv) member(thread string) db.CloudMember {
@@ -228,13 +246,13 @@ func TestAThreadMovesOutOfADiskThatNoLongerFits(t *testing.T) {
 	if r := f.get(f.box.ID); r.State != protocol.CloudSandboxRunning || r.ThreadID != owner {
 		t.Fatalf("the old sandbox of %q is %s", r.ThreadID, r.State)
 	}
-	// What other made is still on the old disk, so the last one leaves it as well, and the disk stays.
+	// What other made is still on the old disk, so the last one leaves it as well. All of it is saved, and the disk ends.
 	last, err := ensure(owner)
 	if err != nil || last.ID == f.box.ID || last.ID == moved.ID {
 		t.Fatalf("the last one: %s, %v", last.ID, err)
 	}
-	if r := f.get(f.box.ID); r.State.Terminal() || r.ThreadID != "" {
-		t.Fatalf("the old disk of %q is %s", r.ThreadID, r.State)
+	if r := f.get(f.box.ID); r.State != protocol.CloudSandboxKilled || r.EndPermit != db.CloudPermitMoved || r.EndReason != protocol.CloudEndMoved {
+		t.Fatalf("the old disk of %q is %s, permit %q, %s", r.ThreadID, r.State, r.EndPermit, r.EndReason)
 	}
 }
 
@@ -256,37 +274,6 @@ func TestASharedSaveDoesNotCountWhenTheWorkMayHaveChanged(t *testing.T) {
 				t.Fatalf("save %q, member %+v", got.SaveOutcome, f.member(gone))
 			}
 		})
-	}
-}
-
-// Its old sandbox was asleep. It is woken only to save the work, and nobody uses it after that: it goes to rest again, and
-// the disk stays, whoever it belonged to.
-func TestADiskWokenForAMoveRestsAgain(t *testing.T) {
-	ctx := context.Background()
-	f := newSharedEnv(t, 2)
-	if got := f.rest(); got.State != protocol.CloudSandboxPaused {
-		t.Fatalf("setup: %s", got.State)
-	}
-	f.sql(`UPDATE threads SET visibility = 'private' WHERE id = $1`, f.crew[1])
-	for _, thread := range f.crew {
-		st, err := f.svc.Ensure(ctx, sandbox.StartRequest{WorkspaceID: f.ws, ThreadID: thread, OwnerUserID: f.box.OwnerUserID})
-		if err != nil || st.Row.ID == f.box.ID {
-			t.Fatalf("move: %v", err)
-		}
-		old := f.get(f.box.ID)
-		if old.State == protocol.CloudSandboxRunning && (old.ExpiresAt == nil || time.Until(*old.ExpiresAt) > f.cfg.IdleAfter+time.Minute) {
-			t.Fatalf("nobody works there, and it runs until %v", old.ExpiresAt)
-		}
-	}
-	if got := f.rest(); got.State != protocol.CloudSandboxPaused || got.ThreadID != "" {
-		t.Fatalf("the old disk of %q is %s", got.ThreadID, got.State)
-	}
-	f.sql(`UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '60 days', paused_at = NOW() - INTERVAL '60 days', expires_at = NOW() - INTERVAL '30 days' WHERE id = $1`, f.box.ID)
-	for range 3 {
-		f.svc.Reconcile(ctx)
-	}
-	if got := f.get(f.box.ID); got.State.Terminal() && got.SaveOutcome != db.CloudSaveSaved {
-		t.Fatalf("a disk without a proof ended: %s, save %q", got.State, got.SaveOutcome)
 	}
 }
 
@@ -320,9 +307,7 @@ func TestARefusalNeverHidesTheDoubtAboutAnotherThread(t *testing.T) {
 					if _, err := f.store.LeaveCloudSandbox(context.Background(), f.box.ID, b, "", false); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := f.store.DeleteThreadTree(context.Background(), b, nil); err != nil {
-						t.Fatal(err)
-					}
+					f.deletedUnsaved(b)
 				}
 				got := f.rest()
 				if got.SaveOutcome != tc.want || got.State != protocol.CloudSandboxPaused {

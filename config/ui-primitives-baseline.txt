@@ -31,9 +31,7 @@ packages/views/composer/composer-attachments.tsx 4
 packages/views/composer/context-usage-popover.tsx 3
 packages/views/composer/harness-menu.tsx 4
 packages/views/composer/mention-hover-card.tsx 1
-packages/views/composer/mention-menu.tsx 3
 packages/views/composer/permission-menu.tsx 3
-packages/views/composer/slash-menu.tsx 5
 packages/views/devboxes/job-progress.tsx 1
 packages/views/devtool/controls.tsx 3
 packages/views/devtool/devtool.tsx 2
@@ -66,10 +64,7 @@ packages/views/settings/connectors/lark-connect-dialog.tsx 1
 packages/views/settings/connectors/lark-integration-page.tsx 1
 packages/views/settings/local-dev-skip.tsx 1
 packages/views/settings/mcp-settings.tsx 4
-packages/views/settings/models-settings.tsx 1
-packages/views/settings/models/gateway-section.tsx 3
 packages/views/settings/models/model-catalog-section.tsx 1
-packages/views/settings/models/web-sign-in.tsx 8
 packages/views/settings/signin-page.tsx 2
 packages/views/settings/updates-settings.tsx 2
 packages/views/settings/usage/budget-card.tsx 1

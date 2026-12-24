@@ -61,6 +61,9 @@ func TestChatGetsTheAnswerOfATurnThatOutlivesItsServer(t *testing.T) {
 		"completed": {run: func(context.Context) (*harness.TurnOutcome, error) {
 			return &harness.TurnOutcome{FinalText: "All green."}, nil
 		}, want: "All green."},
+		"completed with a note": {run: func(context.Context) (*harness.TurnOutcome, error) {
+			return &harness.TurnOutcome{FinalText: "All green.\n\n[no-reply]"}, nil
+		}, want: "All green."},
 		"failed": {run: func(context.Context) (*harness.TurnOutcome, error) {
 			return &harness.TurnOutcome{ErrorMessage: "no route"}, nil
 		}, want: "Sorry"},
@@ -135,7 +138,7 @@ func TestChatGetsTheAnswerOfATurnThatOutlivesItsServer(t *testing.T) {
 			for end := time.Now().Add(6 * time.Second); len(group.got()) == 0 && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 			}
 			time.Sleep(300 * time.Millisecond)
-			if got := group.got(); len(got) != 1 || !strings.HasPrefix(got[0], "om_asked ") || !strings.Contains(got[0], tc.want) {
+			if got := group.got(); len(got) != 1 || !strings.HasPrefix(got[0], "om_asked ") || !strings.Contains(got[0], tc.want) || strings.Contains(got[0], "no-reply") {
 				t.Fatalf("the group got %q, want %q once", got, tc.want)
 			}
 		})

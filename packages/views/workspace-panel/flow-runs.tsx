@@ -808,8 +808,8 @@ function RunRow({
       data-run={flow.code}
       data-working={live || undefined}
     >
-      <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5 in-data-[slot=flows-overview]:gap-y-1 in-data-[slot=flows-overview]:px-2 in-data-[slot=flows-overview]:py-1.5", stacked ? "flex-col" : "items-start")}>
-        <div className={cn("flex min-w-0 gap-2.5 in-data-[slot=flows-overview]:gap-2", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
+      <div className={cn("flex gap-x-6 gap-y-3 px-3 py-5", stacked ? "flex-col" : "items-start")}>
+        <div className={cn("flex min-w-0 gap-2.5", !stacked && "shrink-0")} style={stacked ? undefined : { width: INFO_W }}>
           <Pressable
             type="button"
             {...handleProps}
@@ -935,7 +935,7 @@ export function FlowRuns({
   const [open, setOpen] = React.useState<{ flowId: string; key: string } | null>(null);
   const [showFinished, setShowFinished] = React.useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-  const graphW = rootW - (limit ? 16 : 24) - (stacked ? 0 : INFO_W + 24);
+  const graphW = rootW - 24 - (stacked ? 0 : INFO_W + 24);
   const shown = limit ? active.slice(0, limit) : active;
 
   const onEnd = (e: DragEndEvent) => {

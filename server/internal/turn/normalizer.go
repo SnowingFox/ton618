@@ -25,6 +25,7 @@ type Normalizer struct {
 	targetID    string
 	nodeID      string
 	workspaceID string
+	actingUser  string
 	modelKey    string
 	provider    string
 	harness     string
@@ -64,6 +65,7 @@ func NewNormalizer(
 		targetID:    thread.TargetID,
 		nodeID:      nodeID,
 		workspaceID: thread.WorkspaceID,
+		actingUser:  thread.CreatedByUserID,
 		modelKey:    thread.ModelKey,
 		provider:    providerName,
 		harness:     string(thread.Harness),
@@ -229,12 +231,14 @@ func (n *Normalizer) storeEvent(ctx context.Context, e *emitted) (protocol.Threa
 
 	if n.broadcaster != nil {
 		n.broadcaster.BroadcastThreadEvent(rec)
-		if e.quota != nil {
+		if e.quota != nil && n.actingUser != "" {
 			n.broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				Type:     "quota.updated",
-				TargetID: e.quota.TargetID,
-				Provider: e.quota.Provider,
-				Quota:    e.quota,
+				WorkspaceID: n.workspaceID,
+				Type:        "quota.updated",
+				OnlyUserID:  n.actingUser,
+				TargetID:    e.quota.TargetID,
+				Provider:    e.quota.Provider,
+				Quota:       e.quota,
 			})
 		}
 	}
@@ -297,4 +301,21 @@ func (n *Normalizer) AccumulatedText() string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.finalText.String()
+}
+
+// Answer is what the turn says to its reader (protocol.AnswerOf). text is the harness's text of the whole turn: it stays
+// as it is when no part of it is silent. personAsked: whoever started the turn is owed an answer.
+func (n *Normalizer) Answer(personAsked bool, text string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	ends, asked, marked := n.blocks.Said(personAsked)
+	if len(ends) == 0 { // a harness that streamed nothing
+		ends = []protocol.TurnText{{Seq: max(asked, 0) + 1, Text: text}}
+		_, marked = protocol.SilentReply(text)
+	}
+	if !marked {
+		return text
+	}
+	answer, _ := protocol.AnswerOf(ends, asked)
+	return answer.Text
 }

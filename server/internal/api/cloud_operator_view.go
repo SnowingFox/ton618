@@ -23,8 +23,18 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 	p := auth.FromContext(r.Context())
 	var named map[string]billing.ReportThread
 	member := map[string]bool{}
+	var others map[string][]db.CloudMember // what is on a shared disk can name files of each of them (TON-430)
 	if threads := s.threadsForReader(r); threads != nil {
 		ids := make([]string, 0, len(rows))
+		var err error
+		if others, err = s.db.MembersOfCloudSandboxes(r.Context(), rowIDs(rows)); err != nil {
+			return nil, err
+		}
+		for _, all := range others {
+			for _, m := range all {
+				ids = append(ids, m.ThreadID)
+			}
+		}
 		for _, row := range rows {
 			if row.ThreadID != "" {
 				ids = append(ids, row.ThreadID)
@@ -38,7 +48,6 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 				member[row.WorkspaceID] = yes
 			}
 		}
-		var err error
 		if named, err = threads(r.Context(), ids); err != nil {
 			return nil, err
 		}
@@ -47,6 +56,10 @@ func (s *Server) operatorSees(r *http.Request, rows ...db.CloudSandboxRow) (func
 		_, sees := named[row.ThreadID]
 		if row.ThreadID == "" {
 			sees = member[row.WorkspaceID]
+		}
+		for _, m := range others[row.ID] {
+			_, opens := named[m.ThreadID]
+			sees = sees && opens
 		}
 		return sees && s.maySeeOnly(p, row.ProjectOnlyUserID)
 	}, nil
@@ -126,11 +139,17 @@ func (s *Server) handleAdminCloudSandboxes(w http.ResponseWriter, r *http.Reques
 	p := auth.FromContext(r.Context())
 	s.writeSandboxPage(w, r, f, func(rows []db.CloudSandboxRow) (func(db.CloudSandboxRow) (protocol.CloudSandbox, bool), error) {
 		all, err := s.operatorSees(r, rows...)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := s.sharedThreads(r.Context(), rows, s.operatorOpens(r))
 		return func(row db.CloudSandboxRow) (protocol.CloudSandbox, bool) {
 			if matchTells(f, row, s.maySeeOnly(p, row.ProjectOnlyUserID), all(row)) {
 				return protocol.CloudSandbox{}, false
 			}
-			return s.operatorView(p, row, all(row)), true
+			v := s.operatorView(p, row, all(row))
+			v.CloudSharedThreads = shared[row.ID]
+			return v, true
 		}, err
 	})
 }
@@ -150,8 +169,15 @@ func (s *Server) handleAdminCloudSandbox(w http.ResponseWriter, r *http.Request)
 		handleDBError(w, err, "could not read the sandbox")
 		return
 	}
+	shared, err := s.sharedThreads(r.Context(), []db.CloudSandboxRow{row}, s.operatorOpens(r))
+	if err != nil {
+		handleDBError(w, err, "could not read the sandbox")
+		return
+	}
 	p := auth.FromContext(r.Context())
-	out := protocol.CloudSandboxDetail{Sandbox: s.operatorView(p, row, all(row)), Events: []protocol.CloudSandboxEvent{}, CanManage: true,
+	view := s.operatorView(p, row, all(row))
+	view.CloudSharedThreads = shared[row.ID]
+	out := protocol.CloudSandboxDetail{Sandbox: view, Events: []protocol.CloudSandboxEvent{}, CanManage: true,
 		Provider: s.cloud.ProviderInfoFor(row.ServiceID)}
 	if !s.maySeeOnly(p, row.ProjectOnlyUserID) {
 		writeJSON(w, http.StatusOK, out)

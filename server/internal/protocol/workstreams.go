@@ -93,9 +93,21 @@ type QueuedMessage struct {
 	// AfterCut is the turn it waited behind when a server stop or crash cut that turn, and nobody knows
 	// whether its agent has ended (TON-374). It starts when a person sends it.
 	AfterCut string `json:"afterCut,omitempty"`
+	// Waits says what a message in thread_notes waits for (TON-471). Only in the answer to its sender.
+	Waits QueuedWaits `json:"waits,omitempty"`
 	// Options are the settings a held message was sent with. Server only.
 	Options *QueuedTurnOptions `json:"-"`
 }
+
+// QueuedWaits is what a message waits for that is neither held nor behind a running turn.
+type QueuedWaits string
+
+const (
+	// QueuedWaitsWindow: a routine message to an idle captain waits a moment for others.
+	QueuedWaitsWindow QueuedWaits = "window"
+	// QueuedWaitsNextTurn: it is read with the thread's next turn and never starts one.
+	QueuedWaitsNextTurn QueuedWaits = "next_turn"
+)
 
 // QueuedTurnOptions are the per-send settings of a message that waits for a hold to end.
 type QueuedTurnOptions struct {

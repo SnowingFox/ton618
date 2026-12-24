@@ -60,9 +60,9 @@ export const runThreadsCreateCommand = async (
     : undefined;
 
   const projectRaw = optRef(options.project);
-  const place = machineId ? { machineId } : targetId ? targetPlace(targetId) : undefined;
+  const runsOn = machineId ? { machineId } : targetId ? targetPlace(targetId) : undefined;
   const projectId = projectRaw
-    ? await resolveProjectId(client, projectRaw, place)
+    ? await resolveProjectId(client, projectRaw, runsOn)
     : undefined;
 
   const issueRaw = optRef(options.issue);
@@ -75,6 +75,11 @@ export const runThreadsCreateCommand = async (
   const flowRef = flowRaw ? (/^\d+$/.test(flowRaw) ? `FL-${flowRaw}` : flowRaw) : undefined;
   const initialMessage = options.message?.trim() || positionalMessage?.trim();
 
+  const sandbox = optRef(options.sandbox);
+  if (sandbox && !captainId) {
+    throw new SilentError('--sandbox is for crew: add --crew.');
+  }
+
   const payload: CreateThreadInput = {
     title: options.title?.trim() || undefined,
     projectId,
@@ -84,6 +89,7 @@ export const runThreadsCreateCommand = async (
     branch: optString(options.branch),
     baseBranch: optString(options.base),
     createWorktree: options.worktree ? true : undefined,
+    sandbox: sandbox && /^\d+$/.test(sandbox) ? `TH-${sandbox}` : sandbox,
     issueId,
     flowId: flowRef,
     flowStep: flowRef ? optString(options.step)?.toLowerCase() : undefined,
@@ -121,5 +127,9 @@ export const runThreadsCreateCommand = async (
     parts.push(`bot=${shortId(created.captainId)}`);
   }
   writeLine(runtime, parts.join('  '));
+  const place = created.crewSandbox;
+  if (place) {
+    writeLine(runtime, place.shared ? `Shares the sandbox of ${place.with || 'another crew'}.` : `Gets a sandbox of its own: ${place.why}.`);
+  }
   return 0;
 };

@@ -22,6 +22,7 @@ export interface ModelCatalogEntry {
   routeId: string;
   routeKind: ModelRouteKind;
   routeLabel: string;
+  routeScope?: "personal" | "workspace";
   harnesses: HarnessId[];
   contextWindow: number;
   maxOutputTokens?: number;
@@ -95,12 +96,6 @@ export interface CodexDeviceSession {
   connection?: ModelConnection;
 }
 
-export interface ConnectClaudeInput {
-  /** The token `claude setup-token` prints (sk-ant-oat01-…). */
-  token: string;
-  label?: string;
-}
-
 export interface QuotaWindow {
   id: string;
   label: string;
@@ -146,4 +141,32 @@ export interface FavoriteModelSlot {
   routeId: string;
   effort?: EffortLevel;
   fastMode?: boolean;
+}
+
+export type ComputerProvider = "chatgpt" | "grok";
+
+export interface SubscriptionComputer {
+  id: string;
+  name: string;
+  local: boolean;
+  embedded: boolean;
+  online: boolean;
+  background: boolean;
+  connected: Partial<Record<ComputerProvider, boolean>>;
+}
+
+export interface ComputerSignIn {
+  sessionId: string;
+  status: "pending" | "connected" | "failed" | "done";
+  url?: string;
+  code?: string;
+  message?: string;
+}
+
+export interface ComputerAction {
+  action: "start" | "disconnect" | "background";
+  provider: ComputerProvider;
+  nodeId: string;
+  background: boolean;
+  remote: boolean;
 }

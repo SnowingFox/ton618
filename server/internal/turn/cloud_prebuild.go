@@ -57,8 +57,8 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 		// Only a proof settles an earlier failure, so look only when there is one.
 		complete := false
 		if err == nil && svc.HasUnsavedWork(ctx, cl.started.Row.ID) {
-			left, doubt, perr := c.pushProof(ctx, cl.exec, cwd, thread, branch, def)
-			complete = perr == nil && doubt == "" && len(left) == 0 && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
+			proof, perr := c.pushProof(ctx, cl.exec, cwd, thread, branch, def)
+			complete = perr == nil && proof.Complete() && driveCopyOf(ctx, cl.exec, turnEndDriveDir(ctx, cl), nil) == (driveCopy{})
 		}
 		svc.NotePush(ctx, cl.started.Row.ID, cl.started.Row.UseCount, branch, res.Refused, complete, err)
 	}
@@ -68,12 +68,16 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 }
 
 // pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
-func (c *Coordinator) pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
-	push, root := branchPush(tgt, cwd, thread.ID, branch, def), sandboxWorkspaceRoot(ctx, tgt)
+func (c *Coordinator) pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (cloudsync.Proof, error) {
+	return c.proofOf(ctx, tgt, thread, branchPush(tgt, cwd, thread.ID, branch, def))
+}
+
+func (c *Coordinator) proofOf(ctx context.Context, tgt target.ExecutionTarget, thread protocol.Thread, push cloudsync.BranchPush) (cloudsync.Proof, error) {
+	root := sandboxWorkspaceRoot(ctx, tgt)
 	if members, own := sandbox.OwnWorkOnly(ctx); own {
 		others, err := c.otherCheckouts(ctx, thread, members)
 		if err != nil {
-			return nil, "", err
+			return cloudsync.Proof{}, err
 		}
 		return push.CompleteOwn(ctx, root, others)
 	}
@@ -81,11 +85,15 @@ func (c *Coordinator) pushProof(ctx context.Context, tgt target.ExecutionTarget,
 }
 
 // otherCheckouts is where the other threads of a shared sandbox work. One that left keeps its folder, also when it runs
-// somewhere else now. Without a folder and a branch of its own nothing is known to be its: then it counts as thread's.
+// somewhere else now, and so does a deleted one: its commits must not count as unsaved work of thread. Without a folder and a branch of its own nothing is known to be its: then it counts as thread's.
 func (c *Coordinator) otherCheckouts(ctx context.Context, thread protocol.Thread, members []db.CloudMember) ([]cloudsync.Checkout, error) {
 	var out []cloudsync.Checkout
 	for _, m := range members {
-		if m.ThreadID == thread.ID || m.DeletedAt != nil {
+		if m.ThreadID == thread.ID {
+			continue
+		}
+		if m.DeletedAt != nil {
+			out = append(out, cloudsync.Checkout{Dir: strings.TrimSpace(m.Folder), Branch: strings.TrimSpace(m.Branch)})
 			continue
 		}
 		th, err := c.store.GetThread(ctx, m.ThreadID)
@@ -179,6 +187,9 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	if cwd == "" {
 		return sandbox.SavedWork{Branch: branch}, sandbox.ErrNothingToPushTo
 	}
+	if sandbox.OnSharedDisk(ctx) {
+		return w.saveSharedCheckout(ctx, st, thread, tgt, cwd)
+	}
 	push := branchPush(tgt, cwd, thread.ID, branch, def)
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
 	res, err := pushOnceMore(ctx, func(ctx context.Context) (cloudsync.PushResult, error) {
@@ -191,12 +202,14 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 	if err = c.pushProblem(ctx, thread, res, err); err != nil {
 		return saved, err
 	}
-	left, doubt, err := c.pushProof(ctx, tgt, cwd, thread, branch, def)
+	proof, err := c.pushProof(ctx, tgt, cwd, thread, branch, def)
 	if err != nil {
 		return saved, fmt.Errorf("can't check that everything is saved: %w", err)
 	}
-	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, left...))))
-	saved.Complete, saved.Doubt = doubt == "", doubt
+	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, proof.Left...))))
+	if saved.Complete, saved.Doubt = proof.Doubt == "", proof.Doubt; proof.Pull > 0 {
+		saved.Pulls = []int{proof.Pull}
+	}
 	return saved, nil
 }
 

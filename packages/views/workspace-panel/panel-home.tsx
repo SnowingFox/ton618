@@ -10,13 +10,14 @@ import { isMachineAsleep, machineStatusMeta, resolveDisplayStatus } from "../mac
 import { collapseSubagentLineages } from "../thread/subagent-view-model";
 import { collectThreadTasks } from "../thread/transcript-model";
 import { botOverviewSections, isThreadAwaitingOwner } from "./issue-model";
-import { OutcomesSummaryRow, useOutcomeDecisions } from "./outcomes-tab";
-import { OverviewSection } from "./overview-section";
+import { useOutcomeDecisions } from "./outcomes-tab";
+import { PanelHomeOutcomes } from "./panel-home-outcomes";
+import { PanelHomeSection } from "./panel-home-section";
 import { panelAddMenuEntries, type PanelAddMenuInput, type PanelAddMenuPage } from "./panel-add-menu-model";
 import { PanelSearch } from "./panel-search";
 import { dynamicTabLabel, type PanelSearchItem, type SearchScope } from "./panel-search-model";
 import { effectivePullRequestState } from "./pr-stacks-model";
-import { OVERVIEW_LAYOUT } from "./section-bar";
+import { PANEL_HOME_LAYOUT } from "./section-bar";
 import { TAB_META } from "./workspace-panel-tabbar";
 import type { WorkspacePanelTabId } from "./workspace-panel-store";
 
@@ -34,7 +35,7 @@ const META = {
 };
 
 const SHORTCUTS = ["browser", "shell", "files", "thread"] as const;
-const LINKS = ["threads", "devices", "prs", "issues", "setup", "automations", "activity", "views"] as const;
+const LINKS = ["threads", "devices", "prs", "issues", "setup", "automations", "overview", "views"] as const;
 
 interface PanelHomeProps extends Omit<PanelAddMenuInput, "visibleTabs" | "subagentCount" | "openPRCount"> {
   visibleTabs: readonly WorkspacePanelTabId[];
@@ -43,7 +44,6 @@ interface PanelHomeProps extends Omit<PanelAddMenuInput, "visibleTabs" | "subage
   stream?: ThreadStreamState;
   machineId?: string;
   prs: readonly PullRequestInfo[];
-  newTab: boolean;
   canEdit: boolean;
   pending?: { label: string; onJump?: () => void } | null;
   onOpen: (page: PanelAddMenuPage) => void;
@@ -92,7 +92,7 @@ function BoundMachine({ machineId, targetId, canEdit }: { machineId?: string; ta
   );
 }
 
-/** The pinned Overview and the temporary New tab share one capability-filtered page. */
+/** The page behind "+": search, and everything this panel can open. */
 export function PanelHome(props: PanelHomeProps) {
   const { threadId, thread, isBot, isWorkstream, stream, prs, onOpen, onNewThread, pending } = props;
   const nav = useNavigation();
@@ -112,7 +112,6 @@ export function PanelHome(props: PanelHomeProps) {
   if (props.browserAvailable) actions.set("browser", () => onOpen("browser"));
   if (onNewThread) actions.set("thread", () => onNewThread());
   actions.set("overview", () => onOpen("overview"));
-  actions.set("activity", () => onOpen("activity"));
   actions.set("threads", () => setScope("threads"));
   actions.set("devices", () => nav.push("/devices"));
   actions.set("views", () => setScope("views"));
@@ -120,7 +119,7 @@ export function PanelHome(props: PanelHomeProps) {
   const views: PanelSearchItem[] = entries.map(({ id, count, open }) => ({
     key: id, label: META[id].label, detail: [count, open && "Open"].filter(Boolean).join(" · "), open: actions.get(id)!,
   }));
-  for (const id of ["overview", "activity", "devices", "thread", "browser"] as const) {
+  for (const id of ["overview", "devices", "thread", "browser"] as const) {
     const open = actions.get(id);
     if (open && !views.some((v) => v.key === id)) views.push({ key: id, label: id === "thread" ? "New side thread" : META[id].label, open });
   }
@@ -152,20 +151,20 @@ export function PanelHome(props: PanelHomeProps) {
   }
 
   return (
-    <div data-slot="panel-home" className={OVERVIEW_LAYOUT}>
-      <PanelSearch threadId={threadId} autoFocus={props.newTab} views={views} prs={prs} scope={scope} onScope={setScope}>
+    <div data-slot="panel-home" className={PANEL_HOME_LAYOUT}>
+      <PanelSearch threadId={threadId} autoFocus views={views} prs={prs} scope={scope} onScope={setScope}>
         <div data-slot="panel-shortcuts" className="my-2 flex flex-wrap items-center gap-0.5">
           {SHORTCUTS.map((id) => link(id, true))}
         </div>
-        {isBot && !isWorkstream && <OutcomesSummaryRow captainId={threadId} onOpen={props.onOutcome} />}
-        {isBot ? <Attention captainId={threadId} onOpen={() => onOpen("activity")} /> :
+        {isBot && !isWorkstream && <PanelHomeOutcomes captainId={threadId} onOpen={props.onOutcome} />}
+        {isBot ? <Attention captainId={threadId} onOpen={() => onOpen("overview")} /> :
           (pending || (thread && isThreadAwaitingOwner(thread.status))) && (
-            <Notice label={pending?.label || "Needs you"} onOpen={pending?.onJump ?? (() => onOpen("activity"))} />
+            <Notice label={pending?.label || "Needs you"} onOpen={pending?.onJump ?? (() => onOpen("overview"))} />
           )}
-        <OverviewSection label="More" data-section="more">
+        <PanelHomeSection label="More" data-section="more">
           {LINKS.map((id) => link(id, false))}
           <BoundMachine machineId={props.machineId} targetId={thread?.targetId} canEdit={props.canEdit} />
-        </OverviewSection>
+        </PanelHomeSection>
       </PanelSearch>
     </div>
   );

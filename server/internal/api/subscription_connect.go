@@ -18,8 +18,7 @@ import (
 // as "found" (its quotas carry connected:false and its models come back unavailable with code
 // not_connected) until the user clicks Connect. Connect is personal: it records an enabled
 // discovered provider row for (workspace, user, provider), so it serves only that user's turns,
-// even on a shared device. Disconnect removes it (back to found). A web sign-in (Codex device
-// code, Claude setup-token) counts as connected too.
+// even on a shared device. Disconnect removes it (back to found). A Codex device-code sign-in also counts as connected.
 //
 // The row reuses the discovered-state id (discovered:<ws>:<user>:<key>) that Magpie's opt-out
 // uses; for a CLI subscription Enabled=true means connected, and no row means found.
@@ -38,9 +37,6 @@ func cliSubscriptionKey(key string) bool {
 func (s *Server) connectedSubscriptionKeys(ctx context.Context, workspaceID, userID string) map[string]bool {
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
-	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
 	}
 	out := map[string]bool{}
 	if s.db != nil {
@@ -85,9 +81,6 @@ func (s *Server) setSubscriptionConnected(ctx context.Context, workspaceID, user
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
-	}
 	if userID == "" {
 		return errNoUserForConnect
 	}
@@ -108,10 +101,6 @@ func (s *Server) setSubscriptionConnected(ctx context.Context, workspaceID, user
 	stateID := discoveredStateConfigID(workspaceID, userID, norm)
 	if !connected {
 		if err := s.db.DeleteProviderConfig(ctx, stateID); err != nil && !errors.Is(err, db.ErrNotFound) {
-			return err
-		}
-		// Old workspace-scope opt-out rows (no user) mean nothing for a found subscription.
-		if err := s.db.DeleteProviderConfig(ctx, discoveredStateConfigID(workspaceID, "", norm)); err != nil && !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
 		return nil

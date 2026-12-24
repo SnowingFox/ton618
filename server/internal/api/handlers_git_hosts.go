@@ -41,6 +41,7 @@ func (s *Server) wireCloneTokenSources() {
 	}
 	s.coordinator.SetGitAccessSource(s.turnGitAccess)
 	s.coordinator.SetPushIdentitySource(s.pushIdentityFor)
+	s.coordinator.SetSharedSaves(sharedSaves{s})
 }
 
 // SetGitHosts overrides the Server's githost.Registry (used by tests to inject mock upstreams).

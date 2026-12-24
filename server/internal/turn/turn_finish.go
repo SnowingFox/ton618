@@ -304,9 +304,7 @@ func (c *Coordinator) finishTurn(
 		if text == "" {
 			text = strings.TrimSpace(m.normalizer.AccumulatedText())
 		}
-		if IsSilentReplyText(text) {
-			text = ""
-		}
+		text = m.normalizer.Answer(!thread.IsCaptain || turnRecord.Source.FromPerson(), text)
 		answer(db.ChatAnswerCompleted, text) // also when the server stops: the next one sends it
 		if !m.shutdown.Load() {
 			tell, summary = wakeStatus, text
@@ -333,22 +331,4 @@ func (c *Coordinator) finishTurn(
 	}
 
 	broadcastSnapshot = true
-}
-
-// IsSilentReplyText reports whether an assistant's final text is empty or the agreed silent-turn
-// sentinel (`[no-reply]`, case-insensitive, optional `-`/`_`/space or surrounding backticks), used
-// when a captain reacts with an emoji and intentionally stays silent (TON-317).
-func IsSilentReplyText(text string) bool {
-	s := strings.TrimSpace(text)
-	if s == "" {
-		return true
-	}
-	if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' {
-		s = strings.TrimSpace(s[1 : len(s)-1])
-	}
-	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
-		return false
-	}
-	inner := strings.ToLower(strings.TrimSpace(s[1 : len(s)-1]))
-	return inner == "no-reply" || inner == "no_reply" || inner == "no reply" || inner == "noreply"
 }

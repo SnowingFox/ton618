@@ -321,6 +321,12 @@ export interface CloudConfig {
   workspaceDefaultSize?: string;
   /** The caller is a workspace owner or admin (may change the workspace default). */
   canSetDefaultSize?: boolean;
+  /** How many crew threads may work in one sandbox, 1 = never share (TON-430). Absent on older servers. */
+  crewPerSandbox?: number;
+  /** An owner or admin has set it. */
+  crewPerSandboxSet?: boolean;
+  /** The most a workspace can allow. */
+  maxCrewPerSandbox?: number;
   /** The operator set rates: sizes may show a price. */
   ratesSet?: boolean;
   limits: CloudLimits;
@@ -330,6 +336,15 @@ export interface CloudConfig {
   ratePerHourMicros: number;
   /** Services in priority order (names and up/down only). */
   services?: CloudServiceSummary[];
+}
+
+/** Where a new crew thread works, in the answer to a create with `sandbox` (TON-430). */
+export interface CrewSandbox {
+  shared: boolean;
+  /** The crew thread whose sandbox it shares (TH-n). */
+  with?: string;
+  /** Not shared: it gets a sandbox of its own, because of this. */
+  why?: string;
 }
 
 export interface CloudThreadRef {
@@ -416,6 +431,8 @@ export interface CloudSandbox extends CloudSharedThreads {
   workLost?: boolean;
   /** The last push, or copy to the server, of its work. */
   savedAt?: string;
+  /** The pull requests on GitHub that have its work, where no branch has it any more. */
+  savedPulls?: number[];
   /** Why it can't be paused now: it runs on until `keepUntil`. */
   pauseError?: string;
   /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */

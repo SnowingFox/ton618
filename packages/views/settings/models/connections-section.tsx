@@ -1,10 +1,13 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import {
+  sameScope,
+  useCanChangeWorkspaceConfig,
   useDeleteProvider,
   useDiscoverProviders,
   useGatewayStatus,
   useModelConnections,
+  useSubscriptionComputers,
   useNodes,
   useProbeProvider,
   useProbeQuotas,
@@ -13,14 +16,9 @@ import {
   useUpdateProvider,
   type ProviderConfig,
 } from "@ton618/core";
-import {
-  Button,
-  Pressable,
-  SettingsCard,
-  SettingsSection,
-  Skeleton,
-  toast,
-} from "@ton618/ui";
+import { Button, Skeleton } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
+import { ListGroup } from "../../common/scoped-list";
 import { AddConnectionSheet } from "./add-connection-sheet";
 import { foundOnLabel } from "./connection-row-format";
 import {
@@ -32,7 +30,9 @@ import {
 import { ProviderConnectionRow } from "./provider-connection-row";
 import { SubscriptionConnectionRow } from "./subscription-connection-row";
 import { useProviderActions } from "./use-provider-actions";
+import { PersonalRelay } from "./gateway-section";
 import { WebConnectionList } from "./web-sign-in";
+import { ComputerConnection, computerRows } from "./computer-sign-in";
 
 export { foundOnLabel };
 
@@ -63,12 +63,12 @@ export function ConnectionsSection({
     reconnectingId,
   } = useProviderActions();
 
-  const [sheetOpen, setSheetOpen] = React.useState(false);
-  const [editingProvider, setEditingProvider] =
-    React.useState<ProviderConfig | null>(null);
-  const [initialPresetId, setInitialPresetId] = React.useState<string | null>(
-    null,
-  );
+  const { canChange } = useCanChangeWorkspaceConfig();
+  const [editor, setEditor] = React.useState<{
+    scope: "personal" | "workspace";
+    provider?: ProviderConfig;
+    presetId?: string;
+  } | null>(null);
   const [expandedKeys, setExpandedKeys] = React.useState<
     Record<string, boolean>
   >({});
@@ -85,17 +85,6 @@ export function ConnectionsSection({
     [quotasQuery.data, disconnectedKeys],
   );
 
-  const connectedSubs = React.useMemo(
-    () =>
-      subscriptions.filter(
-        (s) =>
-          !s.disconnected &&
-          !s.found &&
-          (s.authState === "subscription" || s.authState === "api_key"),
-      ),
-    [subscriptions],
-  );
-
   const nodesQuery = useNodes();
   const nodeNames = React.useMemo(() => {
     const map = new Map<string, { name: string; embedded: boolean }>();
@@ -104,6 +93,8 @@ export function ConnectionsSection({
   }, [nodesQuery.data]);
 
   const webConnections = useModelConnections();
+  const computerQuery = useSubscriptionComputers();
+  const computers = computerRows(computerQuery.data);
   const webSignedIn = React.useMemo(
     () => new Set((webConnections.data ?? []).map((c) => c.provider as string)),
     [webConnections.data],
@@ -111,7 +102,7 @@ export function ConnectionsSection({
 
   // Connected, explicitly disconnected, and CLIs that are installed but signed out (TON-130:
   // shown as "Signed out" with a quiet Sign in, unless a web sign-in already covers them).
-  const activeOrDisconnectedSubs = React.useMemo(
+  const visibleSubs = React.useMemo(
     () =>
       subscriptions.filter(
         (s) =>
@@ -124,35 +115,19 @@ export function ConnectionsSection({
     [subscriptions, webSignedIn],
   );
 
-  const customProviders = React.useMemo(
-    () =>
-      (providersQuery.data ?? []).filter(
-        (p) => !p.discovered && (p.routeKind === "byok" || p.routeKind !== "magpie"),
-      ),
-    [providersQuery.data],
-  );
-
-  const totalConnections =
-    connectedSubs.length + customProviders.length + (webConnections.data?.length ?? 0);
-  const isLoading = quotasQuery.isLoading && providersQuery.isLoading;
-
-  // Show connected + explicitly disconnected subscriptions; when zero connections exist at all,
-  // display quiet sign-in hint rows for Claude / Codex.
-  const visibleSubs =
-    activeOrDisconnectedSubs.length > 0
-      ? activeOrDisconnectedSubs
-      : customProviders.length === 0
-        ? subscriptions
-        : [];
+  const configured = (providersQuery.data ?? []).filter((p) => !p.discovered);
+  const personal = configured.filter((p) => p.scope === "personal");
+  const shared = configured.filter((p) => p.scope !== "personal");
+  const isLoading = quotasQuery.isLoading || providersQuery.isLoading || webConnections.isLoading || computerQuery.isLoading;
+  const webCount = webConnections.data?.length ?? 0;
+  const personalCount = visibleSubs.length + computers.length + webCount + personal.length;
 
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const openAddSheet = (presetId?: string) => {
-    setEditingProvider(null);
-    setInitialPresetId(presetId ?? null);
-    setSheetOpen(true);
+  const openAddSheet = (presetId?: string, group: "personal" | "workspace" = "personal") => {
+    setEditor({ scope: group, presetId });
   };
 
   // `?connect=<provider>` (a thread's "Connect Claude", a picker row): when this user's login
@@ -160,8 +135,8 @@ export function ConnectionsSection({
   // otherwise open the sign-in sheet. Waits for quotas so it never guesses.
   const [highlightKey, setHighlightKey] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!connectTarget || quotasQuery.isLoading) return;
-    if (connectDeepLinkTarget(subscriptions, connectTarget) === "found_row") {
+    if (!connectTarget || quotasQuery.isLoading || computerQuery.isLoading) return;
+    if (!(connectTarget === "codex" && computers.some((row) => row.provider === "chatgpt")) && connectDeepLinkTarget(subscriptions, connectTarget) === "found_row") {
       const key = connectTarget;
       setHighlightKey(key);
       window.setTimeout(() => setHighlightKey((cur) => (cur === key ? null : cur)), 2400);
@@ -171,23 +146,30 @@ export function ConnectionsSection({
     onConnectHandled?.();
     // Only when the deep link changes (or quotas first arrive for it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectTarget, quotasQuery.isLoading]);
+  }, [connectTarget, quotasQuery.isLoading, computerQuery.isLoading]);
 
   const openEditSheet = (prov: ProviderConfig) => {
-    setEditingProvider(prov);
-    setInitialPresetId(null);
-    setSheetOpen(true);
+    setEditor({ scope: prov.scope === "personal" ? "personal" : "workspace", provider: prov });
   };
 
+  // Keep the starting snapshot stable during background refetches, but discard
+  // the draft immediately if the connection or the right to edit it disappears.
+  const editing = editor?.provider;
+  const allowed = editor && (editor.scope === "personal" || canChange) &&
+    (!editing || configured.some((p) => p.id === editing.id && p.scope === editing.scope));
+  if (editor && !allowed) setEditor(null);
+
+  const sameReader = sameScope();
+  const notices = connectionNotices(sameReader);
   const handleRefreshSubscription = async (sub: SubscriptionView) => {
     try {
       await Promise.all([
         discoverProviders.mutateAsync(undefined),
         probeQuotas.mutateAsync(undefined),
       ]);
-      toast.success(`Refreshed ${sub.label}`);
+      notices.success(`Refreshed ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to refresh ${sub.label}`,
       );
     }
@@ -196,9 +178,9 @@ export function ConnectionsSection({
   const handleDisconnectSubscription = async (sub: SubscriptionView) => {
     try {
       await disconnectProvider(sub.key);
-      toast.success(`Disconnected ${sub.label}`);
+      notices.success(`Disconnected ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error
           ? err.message
           : `Failed to disconnect ${sub.label}`,
@@ -209,10 +191,11 @@ export function ConnectionsSection({
   const handleReconnectSubscription = async (sub: SubscriptionView) => {
     try {
       await reconnectProvider(sub.key);
+      if (!sameReader()) return;
       await probeQuotas.mutateAsync(undefined).catch(() => {});
-      toast.success(`Connected ${sub.label}`);
+      notices.success(`Connected ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Couldn't connect ${sub.label}`,
       );
     }
@@ -224,13 +207,13 @@ export function ConnectionsSection({
       { id: prov.id, input: { enabled } },
       {
         onSuccess: (saved) => {
-          toast.success(
+          notices.success(
             saved.enabled
               ? `Enabled ${saved.name}`
               : `Disabled ${saved.name}`,
           );
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => notices.error(err.message),
         onSettled: () =>
           setTogglingId((cur) => (cur === prov.id ? null : cur)),
       },
@@ -241,16 +224,16 @@ export function ConnectionsSection({
     try {
       const res = await refreshProvider(prov.id);
       if (res.ok) {
-        toast.success(
+        notices.success(
           `Refreshed ${prov.name} · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
         );
       } else {
-        toast.error(
+        notices.error(
           `${prov.name}: ${res.error || "Unable to refresh models"}`,
         );
       }
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to refresh ${prov.name}`,
       );
     }
@@ -263,16 +246,16 @@ export function ConnectionsSection({
       {
         onSuccess: (res) => {
           if (res.ok) {
-            toast.success(
+            notices.success(
               `${prov.name} connected · ${res.latencyMs}ms · ${res.models.length} ${res.models.length === 1 ? "model" : "models"}`,
             );
           } else {
-            toast.error(
+            notices.error(
               `${prov.name}: ${res.error || "Connection check failed"}`,
             );
           }
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => notices.error(err.message),
         onSettled: () =>
           setProbingId((cur) => (cur === prov.id ? null : cur)),
       },
@@ -281,60 +264,59 @@ export function ConnectionsSection({
 
   const handleDelete = (prov: ProviderConfig) => {
     deleteProvider.mutate(prov.id, {
-      onSuccess: () => toast.success(`Removed ${prov.name}`),
-      onError: (err) => toast.error(err.message),
+      onSuccess: () => notices.success(`Removed ${prov.name}`),
+      onError: (err) => notices.error(err.message),
     });
   };
 
-  return (
-    <SettingsSection
-      title="Your connections"
-      description="Subscriptions and API keys your threads run on. A subscription found on your computer is used only after you connect it, and only for you."
+  const providerRow = (prov: ProviderConfig) => (
+    <ProviderConnectionRow
+      key={`prov:${prov.id}`}
+      provider={prov}
+      expanded={Boolean(expandedKeys[`prov:${prov.id}`])}
+      toggling={togglingId === prov.id}
+      probing={probingId === prov.id}
+      refreshing={refreshingId === prov.id}
+      deleting={deleteProvider.isPending}
+      onToggleExpand={() => toggleExpanded(`prov:${prov.id}`)}
+      onToggleEnabled={(next) => handleToggleEnabled(prov, next)}
+      onRefresh={() => void handleRefreshCustomProvider(prov)}
+      onProbe={() => handleQuickProbe(prov)}
+      onEdit={() => openEditSheet(prov)}
+      onDelete={() => handleDelete(prov)}
+    />
+  );
+
+  const addButton = (group: "personal" | "workspace") => (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="mr-1 text-muted-foreground-1"
+      aria-label={group === "personal" ? "Add personal connection" : "Add workspace endpoint"}
+      onClick={() => openAddSheet(undefined, group)}
     >
-      <SettingsCard>
-        {/* Card header row */}
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <span className="text-caption font-medium text-muted-foreground-1 tabular-nums">
-            {totalConnections === 0
-              ? "No active connections"
-              : `${totalConnections} ${totalConnections === 1 ? "connection" : "connections"}`}
-          </span>
-          <Pressable
-            type="button"
-            onClick={() => openAddSheet()}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-2.5 text-caption font-medium text-foreground transition-colors hover:bg-secondary"
-          >
-            <Plus className="size-3.5 text-muted-foreground-1" />
-            <span>Add connection</span>
-          </Pressable>
-        </div>
+      <Plus />
+    </Button>
+  );
 
-        {/* Column header bar (subscriptions quota metrics align under these columns) */}
-        {(visibleSubs.length > 0 || customProviders.length > 0) &&
-          !isLoading && (
-            <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] items-center gap-2.5 px-4 py-2 text-micro font-medium text-muted-foreground-3 sm:grid">
-              <span>Account</span>
-              <span>5h left</span>
-              <span>7d left</span>
-              <span>Refreshes</span>
-              <span className="sr-only">Actions</span>
-            </div>
-          )}
-
-        {/* Loading skeleton */}
-        {isLoading ? (
-          Array.from({ length: 2 }, (_, i) => (
-            <div key={i} className="flex items-center gap-3 px-4 py-3.5">
-              <Skeleton className="mx-2.5 size-4 rounded-[4px]" />
-              <div className="flex flex-1 flex-col gap-1.5">
-                <Skeleton className="h-3.5 w-28" />
-                <Skeleton className="h-3 w-44" />
-              </div>
-            </div>
-          ))
-        ) : (
+  return (
+    <div className="flex flex-col gap-3">
+      <ListGroup
+        title="Your models"
+        count={isLoading ? undefined : personalCount}
+        action={addButton("personal")}
+        showEmpty
+      >
+        {isLoading ? <ConnectionSkeleton /> : (
           <>
-            {/* Subscription / Discovered rows */}
+            {visibleSubs.length > 0 && (
+              <div className="hidden grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] items-center gap-2.5 px-3 pt-2 text-micro text-muted-foreground-2 sm:grid">
+                <span>Account</span>
+                <span>5h left</span>
+                <span>7d left</span>
+                <span>Refreshes</span>
+              </div>
+            )}
             {visibleSubs.map((sub) => (
               <SubscriptionConnectionRow
                 key={`sub:${sub.key}`}
@@ -355,65 +337,61 @@ export function ConnectionsSection({
               />
             ))}
 
-            {/* Subscriptions signed in on the web (user-level, stored encrypted on the server) */}
-            <WebConnectionList className="px-4" />
-
-            {/* Configured API Key & Custom Endpoint rows */}
-            {customProviders.map((prov) => (
-              <ProviderConnectionRow
-                key={`prov:${prov.id}`}
-                provider={prov}
-                expanded={Boolean(expandedKeys[`prov:${prov.id}`])}
-                toggling={togglingId === prov.id}
-                probing={probingId === prov.id}
-                refreshing={refreshingId === prov.id}
-                deleting={deleteProvider.isPending}
-                onToggleExpand={() => toggleExpanded(`prov:${prov.id}`)}
-                onToggleEnabled={(next) => handleToggleEnabled(prov, next)}
-                onRefresh={() => void handleRefreshCustomProvider(prov)}
-                onProbe={() => handleQuickProbe(prov)}
-                onEdit={() => openEditSheet(prov)}
-                onDelete={() => handleDelete(prov)}
-              />
+            {computers.map(({ device, provider }) => (
+              <ComputerConnection key={`${provider}:${device.id}`} provider={provider} device={device} />
             ))}
+            <WebConnectionList className="px-3" />
 
-            {/* Quiet add CTA footer when zero active connections exist */}
-            {totalConnections === 0 && (
-              <div className="flex items-center justify-between gap-3 px-4 py-3">
-                <span className="text-caption text-muted-foreground-2">
-                  Sign in to Codex or Claude on the web, or connect an API key or custom endpoint.
-                </span>
-                <Button
-                  type="button"
-                  onClick={() => openAddSheet()}
-                  variant="outline"
-                  size="sm"
-                >
-                  <Plus />
-                  <span>Add connection</span>
-                </Button>
-              </div>
+            {personal.map(providerRow)}
+            {!personalCount && (
+              <p className="px-3 py-4 text-caption text-muted-foreground-2">
+                Connect your subscription, Magpie or an API endpoint to use your own models.
+              </p>
             )}
           </>
         )}
-      </SettingsCard>
+        <PersonalRelay />
+      </ListGroup>
+      <ListGroup
+        title="Workspace models"
+        count={providersQuery.isLoading ? undefined : shared.length}
+        action={canChange && addButton("workspace")}
+        showEmpty
+      >
+        {!canChange && !providersQuery.isLoading && shared.length > 0 && (
+          <p className="px-3 pt-2 text-caption text-muted-foreground-2">Only admins can change workspace models.</p>
+        )}
+        {providersQuery.isLoading ? <ConnectionSkeleton /> : shared.length ? shared.map(providerRow) : (
+          <p className="px-3 py-4 text-caption text-muted-foreground-2">
+            {canChange ? "Add an endpoint for everyone in this workspace." : "No workspace models yet. An admin can add an endpoint here."}
+          </p>
+        )}
+      </ListGroup>
 
       <AddConnectionSheet
-        open={sheetOpen}
-        onOpenChange={(next) => {
-          setSheetOpen(next);
-          if (!next) {
-            setEditingProvider(null);
-            setInitialPresetId(null);
-          }
-        }}
-        editingProvider={editingProvider}
-        initialPresetId={initialPresetId}
+        key={editor?.scope ?? "personal"}
+        scope={editor?.scope}
+        open={Boolean(allowed)}
+        onOpenChange={(next) => { if (!next) setEditor(null); }}
+        editingProvider={editor?.provider}
+        initialPresetId={editor?.presetId}
         subscriptions={subscriptions}
         magpieReachable={Boolean(gatewayQuery.data?.magpieReachable)}
         magpieUrl={gatewayQuery.data?.magpieUrl}
         disconnectedProviders={disconnectedKeys}
       />
-    </SettingsSection>
+    </div>
   );
+}
+
+function ConnectionSkeleton() {
+  return [0, 1].map((i) => (
+    <div key={i} className="flex items-center gap-3 px-3 py-2.5">
+      <Skeleton className="size-6 rounded-md" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <Skeleton className="h-3.5 w-28" />
+        <Skeleton className="h-3 w-44" />
+      </div>
+    </div>
+  ));
 }

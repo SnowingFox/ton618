@@ -187,3 +187,19 @@ func (d *DB) SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size
 	}
 	return nil
 }
+
+// GetWorkspaceCrewPerSandbox is how many crew threads may work in one cloud sandbox (0 = nobody has set it).
+func (d *DB) GetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string) (int, error) {
+	var n int
+	err := d.pool.QueryRow(ctx, `SELECT COALESCE(cloud_crew_per_sandbox, 0) FROM workspaces WHERE id = $1`, workspaceID).Scan(&n)
+	return n, mapNotFound(err)
+}
+
+// SetWorkspaceCrewPerSandbox stores it (0 = unset).
+func (d *DB) SetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string, n int) error {
+	tag, err := d.pool.Exec(ctx, `UPDATE workspaces SET cloud_crew_per_sandbox = NULLIF($2::int, 0), updated_at = NOW() WHERE id = $1`, workspaceID, n)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrNotFound
+	}
+	return err
+}

@@ -400,32 +400,56 @@ const routineCaptainTurn = `COALESCE((
 			OR (b.kind = 'tool_call' AND pg_column_size(b.payload) < 2000 AND b.payload->>'toolName' = '` + protocol.ForOwnerToolName + `')))
 	FROM turns r WHERE r.id = tb.turn_id), FALSE)`
 
-// silentReplyPattern is a text the chat never shows: blank, or [no-reply] (chat-silent-turn-model.ts). The
-// blanks are those of JavaScript; which ones \s means in Postgres depends on the database's locale.
+// silentReplyPattern is protocol.SilentReply in Postgres, where what \s means depends on the database's locale. A
+// text that matches is not meant to be read; onlyMarkerPattern: there is no note above the marker either.
 const (
 	wideBlanks         = `\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff`
-	silentReplyPattern = `^[\s` + wideBlanks + "]*(`?\\[[\\s" + wideBlanks + `]*no[-_\s` + wideBlanks + `]?reply[\s` + wideBlanks + "]*\\]`?)?[\\s" + wideBlanks + `]*$`
+	silentMarker       = "(`?\\[[\\s" + wideBlanks + `]*no[-_\s` + wideBlanks + `]?reply[\s` + wideBlanks + "]*\\]`?[\\s" + wideBlanks + `]*)`
+	onlyMarkerPattern  = `^[\s` + wideBlanks + `]*` + silentMarker + `*$`
+	silentReplyPattern = onlyMarkerPattern + `|\n[\s` + wideBlanks + `]*` + silentMarker + `+$`
 )
 
+// partEnds are the texts the parts of the picked turns end on, for protocol.AnswerOf.
+func partEnds(turns string) string {
+	return `(SELECT * FROM (SELECT turn_id, seq, payload, created_at, kind, COALESCE(LEAD(kind) OVER (PARTITION BY turn_id ORDER BY seq), 'steer') = 'steer' AS ends
+		FROM thread_blocks WHERE ` + turns + ` AND (kind = 'steer' OR (kind = 'text' AND payload->>'content' ~ '\S'))) b WHERE kind = 'text' AND ends)`
+}
+
+// askedAt is where in a turn somebody was last owed an answer, or NULL: where a person wrote (chatFrom), or where the
+// captain marked the turn for its owner.
+func askedAt(turnID string) string {
+	return `(SELECT MAX(seq) FROM (
+		SELECT 0 AS seq FROM turns r WHERE r.id = ` + turnID + ` AND COALESCE(r.source->>'kind', '') IN ('', 'connector')
+		UNION ALL SELECT s.seq FROM thread_blocks s WHERE s.turn_id = ` + turnID + ` AND s.kind = 'steer' AND COALESCE(s.payload->'source'->>'kind', '') IN ('', 'connector')
+		UNION ALL SELECT m.seq FROM thread_blocks m WHERE m.turn_id = ` + turnID + ` AND m.kind = 'tool_call' AND pg_column_size(m.payload) < 2000
+			AND m.payload->>'toolName' = '` + protocol.ForOwnerToolName + `' AND COALESCE(m.payload->'input'->>'via', '') <> 'ask') a)`
+}
+
+// shownNote is true for a silent text tb of a captain that is its turn's answer all the same (protocol.AnswerOf). $2 is
+// silentReplyPattern, $3 onlyMarkerPattern.
+var shownNote = `CASE WHEN tb.payload->>'content' ~* $3 THEN FALSE ELSE COALESCE((
+	SELECT tb.seq = MIN(e.seq) FILTER (WHERE e.payload->>'content' !~* $3) AND COUNT(*) FILTER (WHERE e.payload->>'content' !~* $2) = 0
+	FROM ` + partEnds("turn_id = tb.turn_id") + ` e WHERE e.seq > ` + askedAt("tb.turn_id") + `), FALSE) END`
+
 // ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet. A
-// captain's leaves out its routine talk with crew and its silent replies (TON-398). Each thread is read from its
-// newest block and only as far as needed.
+// captain's leaves out its routine talk with crew and its silent replies (TON-398, TON-484). Each thread is read
+// from its newest block and only as far as needed.
 func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (map[string]string, error) {
 	if workspaceID == "" {
 		workspaceID = DefaultWorkspaceID
 	}
 	rows, err := d.pool.Query(ctx, `
-		SELECT t.id, COALESCE(NULLIF(tb.payload->>'content', ''), NULLIF(tb.payload->>'overview', ''), NULLIF(tb.payload->>'message', ''), '')
+		SELECT t.id, t.is_captain, COALESCE(NULLIF(tb.payload->>'content', ''), NULLIF(tb.payload->>'overview', ''), NULLIF(tb.payload->>'message', ''), '')
 		FROM threads t
 		CROSS JOIN LATERAL (
 			SELECT tb.payload FROM thread_blocks tb
 			WHERE tb.thread_id = t.id AND tb.kind IN ('text', 'plan', 'error')
-				AND NOT (t.is_captain AND tb.kind = 'text' AND (tb.payload->>'content' ~* $2 OR `+routineCaptainTurn+`))
+				AND NOT (t.is_captain AND tb.kind = 'text' AND (CASE WHEN tb.payload->>'content' ~* $2 THEN NOT `+shownNote+` ELSE FALSE END OR `+routineCaptainTurn+`))
 			ORDER BY tb.seq DESC, tb.updated_at DESC
 			LIMIT 1
 		) tb
 		WHERE t.workspace_id = $1 AND t.archived = FALSE
-	`, workspaceID, silentReplyPattern)
+	`, workspaceID, silentReplyPattern, onlyMarkerPattern)
 	if err != nil {
 		return nil, fmt.Errorf("list latest thread previews: %w", err)
 	}
@@ -434,8 +458,12 @@ func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (
 	out := make(map[string]string)
 	for rows.Next() {
 		var tid, snippet string
-		if err := rows.Scan(&tid, &snippet); err != nil {
+		var captain bool
+		if err := rows.Scan(&tid, &captain, &snippet); err != nil {
 			return nil, fmt.Errorf("scan thread preview: %w", err)
+		}
+		if note, silent := protocol.SilentReply(snippet); captain && silent {
+			snippet = note
 		}
 		if snippet != "" {
 			out[tid] = snippet

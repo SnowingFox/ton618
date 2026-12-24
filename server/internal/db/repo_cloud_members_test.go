@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -228,42 +229,116 @@ func TestADiskFitsOnlyWhileAllItsThreadsAreOpenToTheSamePeople(t *testing.T) {
 	}
 }
 
-// Deleting a thread never deletes the work of the others. The disk goes when nothing of anybody else is only there.
-func TestDeletingAThreadKeepsTheDiskForTheOthers(t *testing.T) {
+// proven makes the disk one that is paused with everything saved.
+func (f *memberFixture) proven() {
+	f.t.Helper()
+	f.sql(`UPDATE cloud_sandboxes SET state = 'paused', save_outcome = 'saved', save_use = use_count, save_until = NOW(), op_until = NULL WHERE id = $1`, f.sandbox)
+}
+
+// refuses asks for a deletion that has to be refused with the threads whose work is not saved, and that changes nothing.
+func (f *memberFixture) refuses(when string, remove func() error, threads ...string) {
+	f.t.Helper()
+	before, _ := f.store.CloudSandboxMembers(f.t.Context(), f.sandbox)
+	was, _ := f.store.GetCloudSandbox(f.t.Context(), f.sandbox)
+	var unsaved *db.SharedWorkUnsavedError
+	err := remove()
+	if !errors.As(err, &unsaved) || !slices.Equal(unsaved.Threads, threads) || unsaved.Disk != was.Disk() {
+		f.t.Errorf("%s: %v (%+v), want it refused for %v", when, err, unsaved, threads)
+	}
+	after, _ := f.store.CloudSandboxMembers(f.t.Context(), f.sandbox)
+	if is, _ := f.store.GetCloudSandbox(f.t.Context(), f.sandbox); !reflect.DeepEqual(before, after) || is.State != was.State || is.ThreadID != was.ThreadID {
+		f.t.Errorf("%s: a refused deletion changed the disk", when)
+	}
+}
+
+// Once a thread is deleted, nobody gets at a disk that it shared (TH-2784's case for TON-430). So no thread is deleted while
+// work is only there, whoever made it, also somebody who left. With everything saved it goes, and the disk stays.
+func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 	f := newMemberFixture(t)
-	unsaved, other := f.join(3), f.join(3)
-	if _, err := f.store.UseCloudSandbox(t.Context(), f.sandbox); err != nil {
+	ctx := t.Context()
+	project, err := f.store.CreateProject(ctx, protocol.Project{WorkspaceID: db.DefaultWorkspaceID, Name: "p", Slug: "p-" + uuid.NewString()[:8], CreatedByUserID: f.person})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.LeaveCloudSandbox(t.Context(), f.sandbox, unsaved.ID, "", false); err != nil {
-		t.Fatal(err)
-	}
-	remove := func(thread string, confirmed []db.CloudDiskUse, want protocol.CloudSandboxState) error {
-		t.Helper()
-		out, err := f.store.DeleteThreadTree(t.Context(), thread, confirmed)
-		r, gerr := f.store.GetCloudSandbox(t.Context(), f.sandbox)
-		if gerr != nil || r.State != want || (len(out.Sandboxes) == 1) != (want == protocol.CloudSandboxKilling) {
-			t.Fatalf("sandbox is %s with %d to end, %v, want %s", r.State, len(out.Sandboxes), gerr, want)
-		}
-		return err
-	}
-	for _, id := range []string{f.owner.ID, other.ID} { // other is the last one at work, but the work of unsaved is only there
-		if err := remove(id, nil, protocol.CloudSandboxRunning); err != nil {
+	f.sql(`UPDATE threads SET project_id = $1 WHERE id = $2`, project.ID, f.owner.ID)
+	join := func() string {
+		th := f.crew(func(th *protocol.Thread) { th.ProjectID = project.ID })
+		if err := f.store.JoinCloudSandbox(ctx, f.sandbox, th.ID, 3); err != nil {
 			t.Fatal(err)
 		}
+		return th.ID
 	}
-	members, err := f.store.CloudSandboxMembers(t.Context(), f.sandbox)
-	if err != nil || len(members) != 3 {
-		t.Fatalf("members %+v, %v", members, err)
+	works, left := join(), join()
+	f.sql(`UPDATE threads SET branch = 'ton/a', worktree_path = '/workspace/.worktrees/a' WHERE id = $1`, f.owner.ID)
+	if _, err := f.store.UseCloudSandbox(ctx, f.sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.LeaveCloudSandbox(ctx, f.sandbox, left, "", false); err != nil {
+		t.Fatal(err)
+	}
+	remove := func(thread string) func() error {
+		return func() error { _, err := f.store.DeleteThreadTree(ctx, thread, nil); return err }
+	}
+	deleteProject := func() error { return f.store.DeleteProject(ctx, project.ID) }
+	all := []string{f.owner.ID, works, left}
+	each := func(when string) {
+		t.Helper()
+		for name, del := range map[string]func() error{"the owner": remove(f.owner.ID), "a member": remove(works), "a former member": remove(left),
+			"their captain": remove(f.captain), "their project": deleteProject} {
+			f.refuses(when+", "+name, del, all...)
+		}
+	}
+	each("nothing is saved")
+	f.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved', save_use = use_count WHERE id = $1`, f.sandbox)
+	each("saved, but it still runs")
+	f.proven()
+	f.sql(`UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`, f.sandbox)
+	each("used since the save")
+	f.proven()
+	f.sql(`UPDATE cloud_sandboxes SET save_outcome = 'refused' WHERE id = $1`, f.sandbox)
+	each("something can't be saved")
+	f.proven()
+	f.sql(`UPDATE cloud_sandboxes SET op_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, f.sandbox)
+	each("it is being woken")
+	f.proven()
+	each("a save that wasn't made for this deletion")
+	proof := func() db.CloudSaveProof {
+		r, err := f.store.GetCloudSandbox(ctx, f.sandbox)
+		if err != nil || r.SaveUntil == nil {
+			t.Fatalf("the save has no end: %v", err)
+		}
+		return db.CloudSaveProof{SandboxID: f.sandbox, Until: *r.SaveUntil}
+	}
+	old, other := proof(), proof()
+	f.sql(`UPDATE cloud_sandboxes SET save_until = save_until + INTERVAL '1 millisecond' WHERE id = $1`, f.sandbox)
+	other.SandboxID, other.Until = "sbx_other", proof().Until
+	f.refuses("another save since, or the save of another disk", func() error { _, err := f.store.DeleteThreadTree(ctx, works, nil, old, other); return err }, all...)
+	f.refuses("the same for the project", func() error { return f.store.DeleteProject(ctx, project.ID, old, other) }, all...)
+	f.sql(`UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`, f.sandbox)
+	f.refuses("used after the save for it", func() error { _, err := f.store.DeleteThreadTree(ctx, works, nil, proof()); return err }, all...)
+
+	f.proven()
+	if _, err := f.store.DeleteThreadTree(ctx, f.owner.ID, nil, proof()); err != nil {
+		t.Fatalf("everything is saved: %v", err)
+	}
+	r, err := f.store.GetCloudSandbox(ctx, f.sandbox)
+	if err != nil || r.State != protocol.CloudSandboxPaused || r.ThreadID != works {
+		t.Fatalf("the disk of the others is %s, of %s, %v", r.State, r.ThreadID, err)
+	}
+	members, err := f.store.CloudSandboxMembers(ctx, f.sandbox)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, m := range members {
-		if gone := m.ThreadID != unsaved.ID; (m.DeletedAt != nil) != gone || (m.RecoverBy == f.person) != gone {
+		if m.ThreadID == f.owner.ID && (m.Folder != "/workspace/.worktrees/a" || m.Branch != "ton/a") {
+			t.Errorf("where its work is: %q on %q", m.Folder, m.Branch)
+		}
+		if gone := m.ThreadID == f.owner.ID; (m.DeletedAt != nil) != gone || (m.SavedAt != nil) != gone || (m.RecoverBy == f.person) != gone {
 			t.Errorf("member %+v", m)
 		}
 	}
-	// The last thread goes too. Nobody agreed to lose what the deleted ones left there, so the disk stays.
-	if err := remove(unsaved.ID, nil, protocol.CloudSandboxRunning); err != nil {
-		t.Fatal(err)
+	if err := f.store.DeleteProject(ctx, project.ID, proof()); err != nil {
+		t.Errorf("a project whose work is all saved: %v", err)
 	}
 }
 

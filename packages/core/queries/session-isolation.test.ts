@@ -336,6 +336,22 @@ describe("Client state isolation on auth change and workspace switch (TON-292)",
     }
   });
 
+  it("a change of person empties a disabled query that a page still shows", () => {
+    const queryClient = new QueryClient();
+    const queryKey = queryKeys.cloud.sharedWork();
+    useWorkspaceStore.getState().setLastUserId("u-alice");
+    const observer = new QueryObserver<string>(queryClient, { queryKey, queryFn: () => Promise.reject(new Error("only written")), enabled: false });
+    const stop = observer.subscribe(() => undefined);
+    try {
+      queryClient.setQueryData(queryKey, "alice.pem is not saved");
+      assert.equal(observer.getCurrentResult().data, "alice.pem is not saved");
+      syncAuthIdentityToClientState({ signedIn: true, userId: "u-bob", activeWorkspaceId: "ws-bob" } as never, queryClient);
+      assert.equal(observer.getCurrentResult().data, undefined);
+    } finally {
+      stop();
+    }
+  });
+
   it("isWorkspaceScopedQuery classifies drive/cloud/outcomes/workstreams/automations/flows as workspace-scoped", () => {
     assert.equal(isWorkspaceScopedQuery({ queryKey: queryKeys.drive.summary("c1") }), true);
     assert.equal(isWorkspaceScopedQuery({ queryKey: queryKeys.cloud.lists() }), true);

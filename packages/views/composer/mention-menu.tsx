@@ -12,12 +12,13 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
+import { FolderTypeIcon, Pressable, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
 import { ThreadGlyph } from "../entities/thread-glyph";
 import { IssueStatusGlyph } from "../entities/entity-chips";
+import { ComposerMenu, type ComposerMenuProps } from "./composer-menu";
 import {
   MENTION_CATEGORIES,
   type MentionCategoryId,
@@ -118,135 +119,114 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
   }
 }
 
-export interface MentionMenuProps {
+export interface MentionMenuProps extends Pick<ComposerMenuProps, "anchorRef" | "highlighted" | "onHighlight" | "listKey" | "onBack" | "onDismiss"> {
   rows: readonly MentionRow[];
   /** Category drilled into (shows a back header), or null at the root. */
   category: MentionCategoryId | null;
-  highlighted: number;
   loading: boolean;
   fileNotice?: string;
-  onHighlight: (index: number) => void;
   onSelectRow: (row: MentionRow) => void;
-  onBack: () => void;
 }
 
-/** Categorized `@` menu above the composer: categories, a drilled-in list, or a global search. */
+/** Categorized `@` menu at the composer: categories, a drilled-in list, or a global search. */
 export function MentionMenu({
   rows,
   category,
   highlighted,
   loading,
   fileNotice,
-  onHighlight,
   onSelectRow,
-  onBack,
+  ...menu
 }: MentionMenuProps): React.JSX.Element {
-  const listRef = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    const el = listRef.current?.querySelector<HTMLElement>(`[data-mention-idx="${highlighted}"]`);
-    el?.scrollIntoView({ block: "nearest" });
-  }, [highlighted]);
   const current = category ? MENTION_CATEGORIES.find((c) => c.id === category) : undefined;
 
   return (
-    <div
-      data-slot="composer-mention-menu"
-      className="absolute right-0 bottom-full left-0 z-30 mb-2 flex max-h-[min(420px,55vh)] flex-col overflow-hidden rounded-[var(--radius-overlay)] border-[0.5px] border-[var(--card-hairline)] bg-popover flat-overlay sm:right-auto sm:w-[360px]"
+    <ComposerMenu
+      {...menu}
+      slot="composer-mention-menu"
+      label="Mentions"
+      highlighted={highlighted}
+      backTitle={current?.label}
+      className="flat-overlay sm:w-[360px]"
     >
-      {current && (
-        <button
-          type="button"
-          onMouseDown={(e) => {
+      {rows.map((row, idx) => {
+        const active = idx === highlighted;
+        const header =
+          row.kind === "entity" && row.section && (idx === 0 || rows[idx - 1]?.kind !== "entity" || (rows[idx - 1] as { section?: string }).section !== row.section)
+            ? row.section
+            : row.kind === "category" && idx > 0 && rows[idx - 1]?.kind === "entity" && (rows[idx - 1] as { section?: string }).section
+              ? "divider"
+              : null;
+        const rowKey = row.kind === "category" ? `cat:${row.category.id}` : row.entity.key;
+        const common = {
+          type: "button" as const,
+          role: "option",
+          "aria-selected": active,
+          "data-menu-idx": idx,
+          onMouseDown: (e: React.MouseEvent) => {
             e.preventDefault();
-            onBack();
-          }}
-          className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 border-b-[0.5px] border-border-1 px-3 text-left text-micro font-medium text-muted-foreground-2 transition-colors hover:text-foreground"
-        >
-          <ChevronRight className="size-3 rotate-180" />
-          <span>{current.label}</span>
-        </button>
-      )}
-      <div ref={listRef} role="listbox" className="no-scrollbar min-h-0 flex-1 overflow-y-auto p-1">
-        {rows.map((row, idx) => {
-          const active = idx === highlighted;
-          const header =
-            row.kind === "entity" && row.section && (idx === 0 || rows[idx - 1]?.kind !== "entity" || (rows[idx - 1] as { section?: string }).section !== row.section)
-              ? row.section
-              : row.kind === "category" && idx > 0 && rows[idx - 1]?.kind === "entity" && (rows[idx - 1] as { section?: string }).section
-                ? "divider"
-                : null;
-          const rowKey = row.kind === "category" ? `cat:${row.category.id}` : row.entity.key;
-          const common = {
-            type: "button" as const,
-            role: "option",
-            "aria-selected": active,
-            "data-mention-idx": idx,
-            onMouseEnter: () => onHighlight(idx),
-            onMouseDown: (e: React.MouseEvent) => {
-              e.preventDefault();
-              onSelectRow(row);
-            },
-            className: cn(
-              "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors",
-              active ? "bg-popover-hover" : "",
-            ),
-          };
-          const headerNode =
-            header === "divider" ? (
-              <div key={`hdr-${idx}`} className="mx-2 my-1 h-px bg-border-1" />
-            ) : header ? (
-              <div key={`hdr-${idx}`} className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-muted-foreground-3">
-                {header}
-              </div>
-            ) : null;
-          if (row.kind === "category") {
-            return (
-              <React.Fragment key={rowKey}>
-              {headerNode}
-              <button {...common}>
-                <CategoryIcon id={row.category.id} />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-[13px] leading-[18px] text-foreground">{row.category.label}</span>
-                  <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{row.category.description}</span>
-                </span>
-                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-              </button>
-              </React.Fragment>
-            );
-          }
-          const e = row.entity;
+            onSelectRow(row);
+          },
+          className: cn(
+            "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left outline-none transition-colors",
+            active ? "bg-popover-hover" : "",
+          ),
+        };
+        const headerNode =
+          header === "divider" ? (
+            <div key={`hdr-${idx}`} className="mx-2 my-1 h-px bg-border-1" />
+          ) : header ? (
+            <div key={`hdr-${idx}`} className="px-2 pt-1 pb-0.5 text-[11px] font-medium text-muted-foreground-3">
+              {header}
+            </div>
+          ) : null;
+        if (row.kind === "category") {
           return (
             <React.Fragment key={rowKey}>
             {headerNode}
-            <button {...common}>
-              <EntityIcon entity={e} />
+            <Pressable {...common}>
+              <CategoryIcon id={row.category.id} />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[13px] leading-[18px] text-foreground">{e.label}</span>
-                {e.subtitle && <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{e.subtitle}</span>}
+                <span className="truncate text-[13px] leading-[18px] text-foreground">{row.category.label}</span>
+                <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{row.category.description}</span>
               </span>
-            </button>
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
+            </Pressable>
             </React.Fragment>
           );
-        })}
-        {loading && (
-          <div className="flex flex-col gap-0.5" aria-hidden="true">
-            {Array.from({ length: rows.length > 0 ? 1 : 3 }, (_, i) => (
-              <div key={i} className="flex items-center gap-2.5 px-2 py-1.5">
-                <Skeleton className="size-5 shrink-0 rounded-full" />
-                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                  <Skeleton className="h-3 w-32 rounded-[3px]" />
-                  <Skeleton className="h-2.5 w-48 rounded-[3px]" />
-                </div>
+        }
+        const e = row.entity;
+        return (
+          <React.Fragment key={rowKey}>
+          {headerNode}
+          <Pressable {...common}>
+            <EntityIcon entity={e} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-[13px] leading-[18px] text-foreground">{e.label}</span>
+              {e.subtitle && <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{e.subtitle}</span>}
+            </span>
+          </Pressable>
+          </React.Fragment>
+        );
+      })}
+      {loading && (
+        <div className="flex flex-col gap-0.5" aria-hidden="true">
+          {Array.from({ length: rows.length > 0 ? 1 : 3 }, (_, i) => (
+            <div key={i} className="flex items-center gap-2.5 px-2 py-1.5">
+              <Skeleton className="size-5 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                <Skeleton className="h-3 w-32 rounded-[3px]" />
+                <Skeleton className="h-2.5 w-48 rounded-[3px]" />
               </div>
-            ))}
-          </div>
-        )}
-        {!loading && rows.length === 0 && (
-          <p className="px-2 py-3 text-caption text-muted-foreground-3">
-            {fileNotice ?? (category ? `No ${current?.label.toLowerCase() ?? "matches"} found.` : "No matches.")}
-          </p>
-        )}
-      </div>
-    </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {!loading && rows.length === 0 && (
+        <p className="px-2 py-3 text-caption text-muted-foreground-3">
+          {fileNotice ?? (category ? `No ${current?.label.toLowerCase() ?? "matches"} found.` : "No matches.")}
+        </p>
+      )}
+    </ComposerMenu>
   );
 }

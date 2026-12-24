@@ -1,6 +1,8 @@
 import type {
   CodexDeviceSession,
-  ConnectClaudeInput,
+  SubscriptionComputer,
+  ComputerSignIn,
+  ComputerAction,
   ModelCatalogEntry,
   ModelConnection,
   ModelRouteKind,
@@ -152,6 +154,11 @@ export const providerClientMethods = {
     return asArray<NodeInfo>(data);
   },
 
+  /** Keep a Mac awake while agents work on it (TON-473). Its owner only. */
+  setKeepAwake(this: Ton618ApiTransport, nodeId: string, on: boolean): Promise<NodeInfo> {
+    return this.request<NodeInfo>(`/api/nodes/${enc(nodeId)}/keep-awake`, { method: "PUT", body: { on } });
+  },
+
   // Providers
   async listProviders(this: Ton618ApiTransport, signal?: AbortSignal): Promise<ProviderConfig[]> {
     const data = await this.request<unknown>("/api/providers", { signal });
@@ -255,6 +262,22 @@ export const providerClientMethods = {
     return this.request<GatewayRelayStatus>("/api/gateway/status", { signal });
   },
 
+  subscriptionComputers(this: Ton618ApiTransport, signal?: AbortSignal) {
+    return this.request<SubscriptionComputer[]>("/api/model-connections/computer", { signal });
+  },
+
+  computerAction(this: Ton618ApiTransport, input: ComputerAction) {
+    return this.request<ComputerSignIn>("/api/model-connections/computer", { method: "POST", body: input });
+  },
+
+  computerSignIn(this: Ton618ApiTransport, id: string, signal: AbortSignal) {
+    return this.request<ComputerSignIn>(`/api/model-connections/computer/${enc(id)}`, { signal });
+  },
+
+  cancelComputerSignIn(this: Ton618ApiTransport, id: string) {
+    return this.request<void>(`/api/model-connections/computer/${enc(id)}`, { method: "DELETE" });
+  },
+
   // Model connections: user-level subscriptions signed in on the web.
   async listModelConnections(this: Ton618ApiTransport, signal?: AbortSignal): Promise<ModelConnection[]> {
     const data = await this.request<ModelConnection[] | null>("/api/model-connections", { signal });
@@ -278,14 +301,6 @@ export const providerClientMethods = {
   cancelCodexDevice(this: Ton618ApiTransport, sessionId: string): Promise<void> {
     return this.request<void>(`/api/model-connections/codex/device/${enc(sessionId)}`, {
       method: "DELETE",
-    });
-  },
-
-  /** Save a Claude subscription from a `claude setup-token` token. */
-  connectClaude(this: Ton618ApiTransport, input: ConnectClaudeInput): Promise<ModelConnection> {
-    return this.request<ModelConnection>("/api/model-connections/claude", {
-      method: "POST",
-      body: input,
     });
   },
 

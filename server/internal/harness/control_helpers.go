@@ -55,7 +55,7 @@ func RewindCodexThread(
 	defer func() { _ = conn.Close() }()
 
 	if _, err := conn.Call(callCtx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "ton618", "version": "0.2.1"},
+		"clientInfo":   map[string]any{"name": "ton618", "title": "TON 618", "version": "0.2.1"},
 		"capabilities": map[string]any{},
 	}); err != nil {
 		return "", false
@@ -118,6 +118,10 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 		return "", fmt.Errorf("prepare codex btw images: %w", err)
 	}
 	defer cleanupImgs()
+
+	if req.computerProvider() == "chatgpt" {
+		return askCodexAppServerSideQuestion(ctx, execTarget, req, req.ProviderSessionID, prompt, imgPaths)
+	}
 
 	// Try ephemeral `thread/fork` + read-only `turn/start` on app-server when we have a session ID.
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
@@ -191,13 +195,17 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, sessionID, prompt string, imgPaths []string) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	env, err := codexAppEnv(callCtx, req)
+	if err != nil {
+		return "", err
+	}
 
 	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
 	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
-		Env:     codexEnv(req),
+		Env:     env,
 	})
 	if err != nil {
 		return "", err
@@ -213,13 +221,19 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 	}
 	_ = conn.Notify("initialized", map[string]any{})
 
-	forkRaw, err := conn.Call(callCtx, "thread/fork", map[string]any{
-		"threadId":     sessionID,
-		"ephemeral":    true,
-		"cwd":          req.Cwd,
-		"sandbox":      "read-only",
-		"excludeTurns": true,
-	})
+	method := "thread/start"
+	params := map[string]any{"ephemeral": true, "cwd": req.Cwd, "sandbox": "read-only"}
+	if sessionID != "" {
+		method = "thread/fork"
+		params["threadId"], params["excludeTurns"] = sessionID, true
+	}
+	if req.computerProvider() == "chatgpt" {
+		params["modelProvider"], params["model"] = "openai_chatgpt_plan", codexEffectiveModelID(req)
+		if sessionID == "" && req.SystemInstructions != "" {
+			params["developerInstructions"] = req.SystemInstructions
+		}
+	}
+	forkRaw, err := conn.Call(callCtx, method, params)
 	if err != nil {
 		return "", err
 	}
@@ -349,6 +363,9 @@ func RewindOpenCodeSession(
 
 // AskOpenCodeSideQuestion answers a /btw question using an ephemeral forked OpenCode run (`--fork --archived --agent plan`).
 func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, question string) (string, error) {
+	if err := req.checkComputer(protocol.HarnessOpenCode); err != nil {
+		return "", err
+	}
 	if execTarget == nil {
 		return "", errors.New("execution target is required")
 	}

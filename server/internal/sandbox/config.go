@@ -54,6 +54,10 @@ type Config struct {
 
 	// Template is the base template name when a size names none.
 	Template string
+	// ShareCrew (TON618_CLOUD_SHARE_CREW=on) lets crew threads share a sandbox (TON-430). Off, the default, nobody joins one,
+	// and neither the setting nor the captain's rule about it is there. Threads that share one already go on.
+	ShareCrew bool
+
 	// Hostname is the neutral machine hostname set at create time (TON618_CLOUD_HOSTNAME, default "cloud").
 	Hostname string
 
@@ -203,6 +207,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	c.RatesSet = get("TON618_CLOUD_RATE_VCPU_SECOND_MICROS") != "" || get("TON618_CLOUD_RATE_GIB_SECOND_MICROS") != ""
 	// E2B's default: the sandbox is disposable and is killed at its timeout. "pause" keeps it
 	// (files, and memory where the endpoint supports it) for the paused retention.
+	switch strings.ToLower(get("TON618_CLOUD_SHARE_CREW")) {
+	case "", "off":
+	case "on":
+		c.ShareCrew = true
+	default:
+		errs = append(errs, "TON618_CLOUD_SHARE_CREW must be on or off")
+	}
 	switch strings.ToLower(get("TON618_CLOUD_IDLE_ACTION")) {
 	case "", "kill":
 		c.IdleAction = IdleEnd

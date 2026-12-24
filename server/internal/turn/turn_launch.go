@@ -186,6 +186,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.takeNotes(ctx, l, &input)
 	// Messages sent while setup or carry-over ran are folded into this turn's prompt and
 	// attachments right before the harness starts.
 	if pending := l.m.drainPending(); len(pending) > 0 {
@@ -237,6 +238,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 		return
 	}
 
+	c.notesRead(l)
 	c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
 	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()
