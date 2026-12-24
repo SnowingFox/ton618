@@ -89,6 +89,7 @@ export function reduceTurnLifecycleEvent(
                 (event.retryAfterMs !== undefined
                   ? new Date(Date.parse(ts) + event.retryAfterMs).toISOString()
                   : undefined),
+              retryAfterMs: event.retryAfterMs,
               message: event.message,
             },
           },
@@ -101,7 +102,7 @@ export function reduceTurnLifecycleEvent(
         return { ...prev, lastAppliedSeq: seq };
       }
       const waitingOn = event.waitingOn ?? 0;
-      const { waitingOnTasks: _previous, reconnecting: wasReconnecting, ...rest } = existingTurn;
+      const { waitingOnTasks: _previous, reconnecting: wasReconnecting, retrying: wasRetrying, ...rest } = existingTurn;
       const reconnecting = event.reconnecting ?? wasReconnecting ?? false;
       return {
         ...prev,
@@ -112,6 +113,7 @@ export function reduceTurnLifecycleEvent(
             ...rest,
             ...(waitingOn > 0 ? { waitingOnTasks: waitingOn } : {}),
             ...(reconnecting ? { reconnecting } : {}),
+            ...(wasRetrying && event.retrying !== false ? { retrying: wasRetrying } : {}),
           },
         },
       };

@@ -12,6 +12,7 @@ import {
 import { FundingSheet, type FundingNeed } from "../billing/funding-sheet";
 import { machineFailureCopy, machineStageCopy } from "../machines/machine-model";
 import { AppLink } from "../navigation";
+import { LONG_WAIT_MS, ModelWaitLine } from "./model-wait-line";
 
 /**
  * Quiet status line at the top of a running turn while its cloud machine wakes
@@ -64,11 +65,14 @@ export function MachineStatusLine({
 /**
  * Quiet status line while the harness backs off after a retryable model error (429, 5xx,
  * overloaded): "Retrying · Rate limited (429) · attempt 2/10 · next in 37s". Replaces the
- * silent "Working" so a turn stuck on an exhausted gateway reads as stuck, not busy.
+ * silent "Working" so a turn stuck on an exhausted gateway reads as stuck, not busy. A long wait
+ * is told as a time, with Stop.
  */
 export function TurnRetryLine({
+  threadId,
   retrying,
 }: {
+  threadId: string;
   retrying: NonNullable<TurnRecord["retrying"]>;
 }): React.JSX.Element {
   const retryAtMs = retrying.retryAt ? Date.parse(retrying.retryAt) : NaN;
@@ -79,6 +83,9 @@ export function TurnRetryLine({
     return () => window.clearInterval(id);
   }, [retryAtMs]);
   const remainingMs = Number.isFinite(retryAtMs) ? retryAtMs - now : NaN;
+  if (retrying.retryAt && remainingMs > 0 && (retrying.retryAfterMs ?? 0) >= LONG_WAIT_MS) {
+    return <ModelWaitLine threadId={threadId} until={retrying.retryAt} />;
+  }
   const reason = retrying.message || "Model request failed";
   const status = retrying.errorStatus ? ` (${retrying.errorStatus})` : "";
   const attempt =

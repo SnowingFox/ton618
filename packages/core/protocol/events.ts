@@ -225,6 +225,8 @@ export interface TurnWaitingEvent {
   waitingOn?: number;
   /** The turn's device lost its connection and the turn waits for it (true), or it is back. */
   reconnecting?: boolean;
+  /** false: the model answers again, so the wait of an earlier `turn_retrying` is over (TON-459). */
+  retrying?: false;
 }
 
 /**
@@ -255,20 +257,24 @@ export interface SandboxStatusEvent {
   requestId?: string;
 }
 
-/**
- * The harness is backing off after a retryable API error (429, 5xx, overloaded). Reducers mirror
- * it onto `TurnRecord.retrying` until the main agent produces output or the turn ends.
- */
-export interface TurnRetryingEvent {
-  type: "turn_retrying";
-  turnId: string;
+/** A model call failed, and the agent asks again at `retryAt`, after `retryAfterMs`. */
+export interface TurnRetry {
   attempt?: number;
   maxRetries?: number;
   errorStatus?: number;
   retryAfterMs?: number;
   retryAt?: string;
-  code?: string;
   message?: string;
+}
+
+/**
+ * The harness is backing off after a retryable API error (429, 5xx, overloaded). Reducers mirror
+ * it onto `TurnRecord.retrying` until the main agent produces output or the turn ends.
+ */
+export interface TurnRetryingEvent extends TurnRetry {
+  type: "turn_retrying";
+  turnId: string;
+  code?: string;
 }
 
 export interface TurnCompletedEvent {
