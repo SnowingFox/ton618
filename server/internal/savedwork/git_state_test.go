@@ -1,0 +1,227 @@
+package savedwork
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// repo is a workspace with one repository in r: one commit on main.
+type repo struct {
+	t   *testing.T
+	dir string
+}
+
+func newRepo(t *testing.T) repo {
+	t.Helper()
+	r := repo{t, t.TempDir()}
+	r.git(".", "init", "-q", "-b", "main", "r")
+	put(t, r.dir, "r/a.txt", "one\n")
+	r.commit("one")
+	return r
+}
+
+func (r repo) git(at string, args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = filepath.Join(r.dir, at)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (r repo) commit(message string) string {
+	r.t.Helper()
+	r.git("r", "add", "-A", "-f")
+	r.git("r", "commit", "-q", "-m", message)
+	return r.git("r", "rev-parse", "HEAD")
+}
+
+func (r repo) read() GitState {
+	r.t.Helper()
+	g, err := ReadGit(context.Background(), r.dir, list(r.t, r.dir).Repositories)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return g
+}
+
+// Two stashes, a version that is only staged, a second worktree and a HEAD without a branch: a bundle or a push loses some
+// of them.
+func TestGitStateHasWhatOnlyThisCheckoutKnows(t *testing.T) {
+	r := newRepo(t)
+	for _, text := range []string{"stash one\n", "stash two\n"} {
+		put(t, r.dir, "r/a.txt", text)
+		r.git("r", "stash", "-q")
+	}
+	put(t, r.dir, "r/a.txt", "staged\n")
+	r.git("r", "add", "a.txt")
+	put(t, r.dir, "r/a.txt", "later\n")
+	r.git("r", "worktree", "add", "-q", "--detach", "../w")
+	r.git("w", "commit", "-q", "--allow-empty", "-m", "nobody's")
+	g := r.read()
+	if len(g.Doubts) != 0 || len(g.Clones) != 1 || len(g.Clones[0].Worktrees) != 2 {
+		t.Fatalf("%+v", g)
+	}
+	c := g.Clones[0]
+	main, w := c.Worktrees[0], c.Worktrees[1]
+	if len(c.Stashes) != 2 || c.Stashes[0].Object != r.git("r", "rev-parse", "stash@{0}") || c.Stashes[1].Object != r.git("r", "rev-parse", "stash@{1}") || !strings.HasPrefix(c.Stashes[0].Message, "WIP on main") {
+		t.Errorf("stashes: %+v", c.Stashes)
+	}
+	if main.Path != "r" || main.Branch != "refs/heads/main" || len(main.Index) != 1 || main.Index[0].Object != r.git("r", "rev-parse", ":a.txt") {
+		t.Errorf("the first checkout: %+v", main)
+	}
+	if w.Path != "w" || w.Branch != "" || w.Head != r.git("w", "rev-parse", "HEAD") {
+		t.Errorf("the second checkout: %+v", w)
+	}
+	objects := r.git("r", append([]string{"rev-list", "--objects", "--no-object-names"}, EveryObject...)...)
+	for what, object := range map[string]string{"the older stash": c.Stashes[1].Object, "the staged version": main.Index[0].Object, "the commit without a branch": w.Head} {
+		if !strings.Contains(objects, object) {
+			t.Errorf("the pack would not have %s", what)
+		}
+	}
+	if !g.Same(r.read()) {
+		t.Error("two looks at the same state differ")
+	}
+	r.git("r", "stash", "drop", "-q")
+	if g.Same(r.read()) {
+		t.Error("a dropped stash is not seen")
+	}
+}
+
+// Git says only one name for each object. A secret file with the content of a harmless one has to be found all the same.
+func TestSecretNamesInTheHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		make func(r repo)
+		want []string
+	}{
+		"none": {func(repo) {}, nil},
+		"deleted later": {func(r repo) {
+			put(r.t, r.dir, "r/.env", "A=1")
+			r.commit("oops")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
+			r.commit("gone")
+		}, []string{".env"}},
+		"the content of a harmless file": {func(r repo) { put(r.t, r.dir, "r/.aaa", "same"); put(r.t, r.dir, "r/.env", "same"); r.commit("x") }, []string{".env"}},
+		"a folder like a harmless one":   {func(r repo) { put(r.t, r.dir, "r/a/id", "key"); put(r.t, r.dir, "r/b/.ssh/id", "key"); r.commit("x") }, []string{".ssh/", "b/.ssh/id"}}, // in the history, and staged
+		"only in a stash": {func(r repo) {
+			put(r.t, r.dir, "r/.env", "A=1")
+			r.git("r", "add", "-f", ".env")
+			r.git("r", "stash", "-q")
+		}, []string{".env"}},
+		"only staged": {func(r repo) { put(r.t, r.dir, "r/k/server.pem", "x"); r.git("r", "add", "-f", ".") }, []string{"k/server.pem"}},
+		"staged in another worktree": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			put(r.t, r.dir, "w/.env", "A=1")
+			r.git("w", "add", "-f", ".env")
+		}, []string{".env"}},
+		"a template": {func(r repo) { put(r.t, r.dir, "r/.env.example", "A="); r.commit("x") }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepo(t)
+			tc.make(r)
+			g := r.read()
+			if len(g.Doubts) != 0 || len(g.Clones) != 1 || !slices.Equal(g.Clones[0].Secret, tc.want) {
+				t.Errorf("%+v, want %q", g, tc.want)
+			}
+		})
+	}
+}
+
+// What the pack can't bring back, or what this version doesn't know, is a doubt.
+func TestGitStateDoubts(t *testing.T) {
+	for name, tc := range map[string]struct {
+		make func(r repo)
+		want string // "" = none
+	}{
+		"a repository without a commit": {func(r repo) { r.git(".", "init", "-q", "new") }, ""},
+		"a repository inside":           {func(r repo) { r.git("r", "init", "-q", "in") }, ""},
+		"a file that is only announced": {func(r repo) { put(r.t, r.dir, "r/n.txt", "x"); r.git("r", "add", "-N", "n.txt") }, ""},
+		"a shallow clone": {func(r repo) {
+			put(r.t, r.dir, "r/b", "x")
+			r.commit("two")
+			r.git(".", "clone", "-q", "--depth", "1", "file://"+filepath.Join(r.dir, "r"), "c")
+		}, `"c" has only a part of its history`},
+		"a partial clone": {func(r repo) {
+			r.git("r", "config", "uploadpack.allowFilter", "true")
+			r.git(".", "clone", "-q", "--filter=blob:none", "file://"+filepath.Join(r.dir, "r"), "c")
+		}, `"c" has only a part of its files`},
+		"a submodule": {func(r repo) {
+			r.git(".", "init", "-q", "s")
+			r.git("s", "commit", "-q", "--allow-empty", "-m", "s")
+			r.git("r", "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", filepath.Join(r.dir, "s"), "sub")
+		}, `"r" has submodules`},
+		"a merge conflict": {func(r repo) {
+			r.git("r", "checkout", "-q", "-b", "two")
+			put(r.t, r.dir, "r/a.txt", "two\n")
+			r.commit("two")
+			r.git("r", "checkout", "-q", "main")
+			put(r.t, r.dir, "r/a.txt", "three\n")
+			r.commit("three")
+			_ = exec.Command("git", "-C", filepath.Join(r.dir, "r"), "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "two").Run()
+		}, `"r" has a merge conflict`},
+		"a stash whose log is lost": {func(r repo) {
+			put(r.t, r.dir, "r/a.txt", "x")
+			r.git("r", "stash", "-q")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/logs/refs/stash")))
+		}, `"r" has stashes whose list is lost`},
+		"a name of one worktree": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			r.git("w", "update-ref", "refs/worktree/mine", "HEAD")
+		}, `"w" has names that only this worktree knows`},
+		"a worktree elsewhere": {func(r repo) { r.git("r", "worktree", "add", "-q", filepath.Join(r.t.TempDir(), "w"), "-b", "two") }, "has a worktree that is not in the workspace"},
+		"a worktree that was deleted": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			must(r.t, os.RemoveAll(filepath.Join(r.dir, "w")))
+		}, "has a worktree that is not in the workspace"},
+		"a history elsewhere":                  {func(r repo) { r.git(".", "init", "-q", "--separate-git-dir", filepath.Join(r.t.TempDir(), "g"), "s") }, `"s" has its history in another place`},
+		"a broken name":                        {func(r repo) { put(r.t, r.dir, "r/.git/refs/heads/broken", strings.Repeat("1", 40)+"\n") }, `"r" is a repository that Git can't read completely`},
+		"a name that git skips with a warning": {func(r repo) { put(r.t, r.dir, "r/.git/refs/heads/odd", "garbage\n") }, `"r" is a repository that Git can't read completely`},
+		"a damaged object": {func(r repo) {
+			object := r.git("r", "rev-parse", "HEAD:a.txt")
+			p := filepath.Join(r.dir, "r/.git/objects", object[:2], object[2:])
+			must(r.t, os.Remove(p))
+			must(r.t, os.WriteFile(p, []byte("garbage"), 0o444))
+		}, `"r" is a repository that Git can't read completely`},
+		"an older stash that is gone": {func(r repo) {
+			for _, text := range []string{"x", "y"} {
+				put(r.t, r.dir, "r/a.txt", text)
+				r.git("r", "stash", "-q")
+			}
+			object := r.git("r", "rev-parse", "stash@{1}")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/objects", object[:2], object[2:])))
+		}, `"r" is a repository that Git can't read completely`},
+		"branches in a folder that nobody can read": {func(r repo) {
+			r.git("r", "branch", "team/x")
+			locked := filepath.Join(r.dir, "r/.git/refs/heads/team")
+			must(r.t, os.Chmod(locked, 0))
+			r.t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+		}, `"r" is a repository that Git can't read completely`},
+		"a missing object": {func(r repo) {
+			object := r.git("r", "rev-parse", "HEAD:a.txt")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/objects", object[:2], object[2:])))
+		}, `"r" is a repository that Git can't read completely`},
+		"not a repository": {func(r repo) { put(r.t, r.dir, "x/.git/readme", "x") }, `"x" is a repository that Git can't read`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if strings.Contains(name, "nobody can read") && os.Geteuid() == 0 {
+				t.Skip("root can read everything")
+			}
+			r := newRepo(t)
+			tc.make(r)
+			g := r.read()
+			if tc.want == "" && len(g.Doubts) != 0 || tc.want != "" && !slices.ContainsFunc(g.Doubts, func(d string) bool { return strings.Contains(d, tc.want) }) {
+				t.Errorf("doubts %q, want %q", g.Doubts, tc.want)
+			}
+		})
+	}
+}
