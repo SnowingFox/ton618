@@ -50,7 +50,9 @@ describe("a turn whose model provider asks to wait (TON-459)", () => {
     const later = hydrateThreadState("thread_1", detail({ ...WAIT, retryAt: "2026-12-24T10:20:00.000Z" }), "connected", during);
     assert.equal(later.turnsById[TURN]?.retrying?.retryAt, "2026-12-24T10:20:00.000Z");
     assert.equal(hydrateThreadState("thread_1", detail(), "connected", later).turnsById[TURN]?.retrying, undefined);
-    const untimed = hydrateThreadState("thread_1", detail({ errorStatus: 503 }), "connected");
+    const limited = hydrateThreadState("thread_1", detail({ errorStatus: 429 }), "connected");
+    const untimed = hydrateThreadState("thread_1", detail({ errorStatus: 503 }), "connected", limited);
+    assert.equal(untimed.turnsById[TURN]?.retrying?.errorStatus, 503);
     assert.equal(hydrateThreadState("thread_1", detail(), "connected", untimed).turnsById[TURN]?.retrying, undefined);
   });
 });
