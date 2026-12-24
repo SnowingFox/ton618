@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUpDown, Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
+import { Cloud, GitBranch, GitPullRequest, Laptop } from "lucide-react";
 import {
   useBotPRs,
   useBotStack,
@@ -55,7 +55,6 @@ import {
 } from "./issue-model";
 import {
   CollapsibleGroup,
-  PanelIconButton,
   SectionHeader,
 } from "./issue-primitives";
 import { IssueOverviewRow, IssueOverviewRowSkeleton, type IssueRowContext } from "./issue-row";
@@ -70,12 +69,8 @@ import { IntegrationsSummarySection } from "./integrations-summary";
 import { BotSharedContextCards } from "./bot-shared-context-cards";
 import { useBotIdentity } from "./issues-tab";
 import type { IssueTabRef } from "./workspace-panel-store";
-import {
-  effectivePullRequestState,
-  recentPullRequests,
-  type PullRequestSort,
-} from "./pr-stacks-model";
-import { PRStacksSection } from "./pr-stacks-section";
+import { OverviewPullRequests } from "./overview-pull-requests";
+import { effectivePullRequestState, recentPullRequests } from "./pr-stacks-model";
 import { WorkstreamPinnedIssue, useWorkstreamPinnedIssue } from "./workstream-pinned-issue";
 import { overviewSectionsWithoutPinned } from "./workstream-pinned-issue-model";
 import {
@@ -423,7 +418,6 @@ export function BotOverview({
   const [showAllProgress, setShowAllProgress] = React.useState(false);
   const [showAllCompletedThreads, setShowAllCompletedThreads] = React.useState(false);
   const [showAllCompletedSubagents, setShowAllCompletedSubagents] = React.useState(false);
-  const [prSort, setPrSort] = React.useState<PullRequestSort>("status");
 
   const issuesQuery = useIssues({ captainId: botId, limit: 250 });
   const crewQuery = useCaptainCrew(botId, { refetchInterval: 5_000 });
@@ -553,7 +547,7 @@ export function BotOverview({
   const hiddenCompletedSubagents =
     subagentEntries.completed.length - visibleCompletedSubagents.length;
 
-  // One placeholder until every section query settles, then one swap: empty sections never
+  // One placeholder until the section queries settle, then one swap: empty sections never
   // collapse after paint (TON-345). Revisits read the cache and skip it. A Workstream also waits
   // for its pinned tracking issue (TON-342), so that row never pops in above the work.
   if (overviewSettling || (team && pinned.loading)) {
@@ -733,40 +727,13 @@ export function BotOverview({
         </CollapsibleGroup>
       </section>
 
-      {/* Pull requests */}
-      <section data-section="pull-requests" className="flex flex-col gap-1">
-        <SectionHeader
-          label="Pull requests"
-          count={prsQuery.isLoading ? null : recentPRs.length}
-          open={!collapsed.has("prs")}
-          onToggle={() => toggle("prs")}
-          actions={
-            <PanelIconButton
-              aria-label={prSort === "status" ? "Sorted by status" : "Sorted by most recent"}
-              title={
-                prSort === "status"
-                  ? "Sorted by status — switch to recent"
-                  : "Sorted by recent — switch to status"
-              }
-              active={prSort === "recent"}
-              onClick={() => setPrSort((s) => (s === "status" ? "recent" : "status"))}
-            >
-              <ArrowUpDown />
-            </PanelIconButton>
-          }
-        />
-        <CollapsibleGroup open={!collapsed.has("prs")}>
-          <PRStacksSection
-            hideHeader
-            sort={prSort}
-            pullRequests={recentPRs}
-            isLoading={prsQuery.isLoading}
-            error={prsQuery.error}
-            onRetry={() => void prsQuery.refetch()}
-            emptyMessage="No recent pull requests"
-          />
-        </CollapsibleGroup>
-      </section>
+      <OverviewPullRequests
+        captainId={botId}
+        query={prsQuery}
+        pullRequests={recentPRs}
+        open={!collapsed.has("prs")}
+        onToggle={() => toggle("prs")}
+      />
 
       {/* Subagents — active first, completed tail behind; only shown when the captain launched some */}
       {subagentEntries.ordered.length > 0 && (

@@ -11,6 +11,9 @@ import { SECTION_BAR } from "./section-bar";
  * one placeholder until the queries that decide which sections exist and how tall they are have
  * settled, then swaps once. Revisits read the cache and skip the placeholder entirely.
  *
+ * The pull requests are not among them: that list waits for GitHub, for seconds (TON-485). Their section always
+ * exists and keeps its place itself (overview-pull-requests.tsx).
+ *
  * Every key here must be a query that is mounted while the placeholder shows (BotOverview's own
  * hooks, or WorkspacePanel's), or the gate would never open.
  */
@@ -21,7 +24,6 @@ export function overviewSectionKeys(
   const keys: (readonly unknown[])[] = [
     queryKeys.issues.list({ captainId: botId, limit: 250 }),
     queryKeys.captains.crew(botId),
-    queryKeys.bots.prs(botId),
     queryKeys.automations.list({ captainId: botId }),
     queryKeys.outcomes.list({ captainId: botId, status: "active" }),
     queryKeys.flows.list({ captainId: botId, state: "active", limit: 60 }),
