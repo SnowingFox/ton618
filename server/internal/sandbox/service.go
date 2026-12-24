@@ -70,7 +70,8 @@ type Store interface {
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, from *time.Time, seconds, micros int64, at time.Time) (bool, error)
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
-	ForgetCloudSandboxMetered(ctx context.Context, id string) error
+	BeginCloudWake(ctx context.Context, id, wake string, from *time.Time, seconds, micros int64, to time.Time) (billed bool, err error)
+	EndCloudWake(ctx context.Context, id, wake string, awake bool, at time.Time) error
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
 	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
 
@@ -229,7 +230,6 @@ type Service struct {
 	conns          map[string]Conn // sandbox id → live connection (access token in memory)
 	leases         map[string]*sandboxLease
 	leaseSeq       uint64
-	wakes          map[string]int         // sandbox id → calls under way that may wake it, see meterBeforeWake
 	instance       string                 // this server process, in cloud_sandbox_holds
 	threadLocks    map[string]*threadLock // owner thread id → context-cancellable Ensure lock
 	sandboxOpLocks map[string]*opLock     // sandbox id → lease transition serialization lock
@@ -270,7 +270,7 @@ func New(o Options) *Service {
 		scope: o.Scope, serverWS: o.ServerWSURL, publicURLMissing: o.PublicURLMissing, onSandbox: o.OnSandbox, onSnapshot: o.OnSnapshot,
 		onServiceChange: o.OnServiceChange, clock: o.Clock, log: o.Logger, daemonCmd: o.DaemonCommand,
 		serverBase: strings.TrimRight(strings.TrimSpace(o.ServerBaseURL), "/"), noPrepare: o.NoPrepare, agentBinary: o.AgentBinary, agentPinned: o.AgentPinned, agentVersion: o.AgentVersion,
-		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{}, wakes: map[string]int{}, instance: uuid.NewString(),
+		services: map[string]*svcEntry{}, conns: map[string]Conn{}, leases: map[string]*sandboxLease{}, instance: uuid.NewString(),
 		threadLocks: map[string]*threadLock{}, sandboxOpLocks: map[string]*opLock{}, building: map[string]bool{},
 		gate: gateFile{path: o.Config.OnlyUsersFile, list: o.Config.OnlyUsers},
 		stop: make(chan struct{}), loopCtx: loopCtx, loopCancel: loopCancel}

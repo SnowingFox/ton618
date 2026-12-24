@@ -96,7 +96,10 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	t0 := s.now()
 	connectTTL, answered := s.cfg.TurnLeaseTTL, func(error) {}
 	if !wasPaused {
-		answered = s.meterBeforeWake(ctx, r)
+		if answered, err = s.meterBeforeWake(ctx, r); err != nil {
+			cancel()
+			return nil, err
+		}
 		if r.ExpiresAt != nil {
 			if rem := r.ExpiresAt.Sub(t0); rem > 0 {
 				if candidate := rem + s.idleGrace(); candidate > connectTTL {

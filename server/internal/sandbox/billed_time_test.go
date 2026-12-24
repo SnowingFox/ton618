@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -355,16 +356,18 @@ func TestAWakeUnderWayCostsNothing(t *testing.T) {
 		minutes                   int64
 		seen                      bool // a pass saw it run after the bill had ended, and then it fell asleep
 	}{
-		"a pass of the same server":                        {false, false, false, false, 1, false},
-		"a pass of another server":                         {true, false, false, false, 1, false},
-		"the answer is lost":                               {false, true, false, false, 1, false},
-		"another server, and the answer is lost":           {true, true, false, false, 1, false},
-		"it fell asleep after the question":                {false, false, true, false, 3, false},
-		"it fell asleep then, and another server":          {true, false, true, false, 3, false},
-		"it fell asleep then, and the answer is lost":      {false, true, true, false, 3, false},
-		"its lease ran out while the wake was tried again": {false, false, true, true, 2, false},
-		"its lease ran out then, and the answer is lost":   {false, true, true, true, 2, false},
-		"a pass sees it run, then it falls asleep":         {false, false, true, false, 3, true},
+		"a pass of the same server":                                  {false, false, false, false, 1, false},
+		"a pass of another server":                                   {true, false, false, false, 1, false},
+		"the answer is lost":                                         {false, true, false, false, 1, false},
+		"another server, and the answer is lost":                     {true, true, false, false, 1, false},
+		"it fell asleep after the question":                          {false, false, true, false, 3, false},
+		"it fell asleep then, and another server":                    {true, false, true, false, 3, false},
+		"it fell asleep then, and the answer is lost":                {false, true, true, false, 3, false},
+		"its lease ran out while the wake was tried again":           {false, false, true, true, 2, false},
+		"its lease ran out then, and the answer is lost":             {false, true, true, true, 2, false},
+		"a pass of another server sees it run, then it falls asleep": {true, false, true, false, 3, true},
+		"that, and the answer is lost":                               {true, true, true, false, 3, true},
+		"a pass sees it run, then it falls asleep":                   {false, false, true, false, 3, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, func(c *sandbox.Config) { sevenDays(c); c.IdleAction, c.CircuitAfter = sandbox.IdlePause, 100 }, "a")
@@ -389,7 +392,11 @@ func TestAWakeUnderWayCostsNothing(t *testing.T) {
 			e.svc = e.serves(func(d *fake.Driver) sandbox.Driver {
 				return slowWake{timedDriver{d, time.Time{}, time.Now().Add(-2 * time.Minute), !tc.lease}, func() {
 					if tc.seen {
-						e.svc.Reconcile(ctx)
+						looks.Reconcile(ctx)
+					}
+					var last time.Time                                                                                                                                                   // what a version before this one bills from
+					if err := e.store.Pool().QueryRow(ctx, `SELECT metered_at FROM cloud_sandboxes WHERE id = $1`, r.ID).Scan(&last); err != nil || time.Since(last) > 150*time.Second { // it was 3 minutes, and what ran since is paid
+						t.Errorf("an older server would bill from %v: %v", last, err)
 					}
 					if tc.awake {
 						asleep()
@@ -421,6 +428,99 @@ func TestAWakeUnderWayCostsNothing(t *testing.T) {
 			got := e.get(r.ID)
 			if passes != 1 || (seconds+20)/60 != tc.minutes || (got.RunSeconds+20)/60 != tc.minutes || got.State != protocol.CloudSandboxRunning || got.MeteredAt == nil || time.Since(*got.MeteredAt) > time.Minute {
 				t.Errorf("%d passes, %s, %d seconds were billed, the row says %d, metered at %v; want %d minutes", passes, got.State, seconds, got.RunSeconds, got.MeteredAt, tc.minutes)
+			}
+		})
+	}
+}
+
+// Two calls can wake a sandbox at once, and a server can die during one. Billing begins again when the last call has ended, or
+// when the time of the dead one is over.
+func TestWakesOverlap(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, longLived, "a")
+	st, err := e.ensure()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := st.Row.ID
+	begin := func(wake string) {
+		t.Helper()
+		if _, err := e.store.BeginCloudWake(ctx, id, wake+id, e.get(id).MeteredAt, 0, 0, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	known := func(want bool, when string) {
+		t.Helper()
+		e.svc.Reconcile(ctx)
+		if got := e.get(id).MeteredAt != nil; got != want {
+			t.Fatalf("%s: billing goes on is %v", when, got)
+		}
+	}
+	begin("one")
+	begin("two")
+	if err := e.store.EndCloudWake(ctx, id, "one"+id, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetCloudSandboxMetered(ctx, id, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	known(false, "one of two has ended")
+	if err := e.store.EndCloudWake(ctx, id, "two"+id, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if e.get(id).MeteredAt != nil {
+		t.Fatal("a lost answer says since when it runs")
+	}
+	known(true, "both have ended, and a pass sees it run")
+	begin("dead")
+	known(false, "its server died")
+	e.sql(`UPDATE cloud_sandbox_wakes SET until = NOW() - INTERVAL '1 second' WHERE sandbox_id = $1`, id)
+	known(true, "its time is over")
+}
+
+// noWakeNote is a database that can't note a wake.
+type noWakeNote struct{ *db.DB }
+
+func (noWakeNote) BeginCloudWake(context.Context, string, string, *time.Time, int64, int64, time.Time) (bool, error) {
+	return false, errors.New("the database is away")
+}
+
+// A wake that the other servers can't know about is not sent: they would bill it.
+func TestNoWakeWithoutANote(t *testing.T) {
+	ctx := context.Background()
+	for name, call := range map[string]func(e *env, r db.CloudSandboxRow) error{
+		"a turn": func(e *env, r db.CloudSandboxRow) error { _, err := e.ensure(); return err },
+		"a terminal": func(e *env, r db.CloudSandboxRow) error {
+			_, err := e.svc.StartPTY(ctx, r, sandbox.PTYSpec{})
+			return err
+		},
+		"a desktop": func(e *env, r db.CloudSandboxRow) error { _, err := e.svc.EnsureDesktop(ctx, r.ID, 0, 0); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, longLived, "a")
+			st, err := e.ensure()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := e.use(st)
+			e.sql(`UPDATE cloud_sandboxes SET access_token = '' WHERE id = $1`, r.ID)
+			d := fake.New(fake.Options{Record: true, PTY: true, Desktop: true, Ports: true})
+			t.Cleanup(d.Close)
+			d.Inject(r.ProviderRef, map[string]string{"ton618.sandbox": r.ID})
+			d.Expire(r.ProviderRef)
+			time.Sleep(300 * time.Millisecond)
+			e.svc = sandbox.New(sandbox.Options{Store: noWakeNote{e.store}, Config: e.cfg, Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope(), ServerWSURL: "ws://test/ws/nodes",
+				Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+					if row.ID != r.ServiceID {
+						return nil, sandbox.ErrUnsupported
+					}
+					return timedDriver{d, time.Time{}, time.Time{}, false}, nil
+				}}})
+			if err := e.svc.LoadServices(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := call(e, e.get(r.ID)); err == nil || d.State(r.ProviderRef) != sandbox.ProviderPaused {
+				t.Fatalf("%v, and the sandbox is %s", err, d.State(r.ProviderRef))
 			}
 		})
 	}
