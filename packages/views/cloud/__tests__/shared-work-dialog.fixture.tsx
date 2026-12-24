@@ -34,10 +34,12 @@ const root = createRoot(document.getElementById("root")!);
 const show = () =>
   root.render(
     <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
-      <Page />
+      <NavigationProvider adapter={nav}>
+        <Page />
+        <DeleteSandboxDialogHost />
+        <SharedWorkDialogHost />
+      </NavigationProvider>
       <Details />
-      <DeleteSandboxDialogHost />
-      <SharedWorkDialogHost />
       <Toaster />
     </CoreProvider>,
   );

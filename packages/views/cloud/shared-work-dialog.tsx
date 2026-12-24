@@ -1,6 +1,8 @@
 import * as React from "react";
 import { useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { onDeletionStart } from "../common/deletion-attempt";
+import { useNavigation } from "../navigation";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 
 /**
@@ -19,6 +21,15 @@ function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: ref
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
   const busy = doing !== null || end.isPending;
+  // It doesn't say what it deletes. So it closes, also while it saves, when the person leaves the page or deletes something else.
+  const { pathname } = useNavigation();
+  const page = React.useRef(pathname);
+  const close = React.useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    if (page.current !== pathname) close.current();
+  }, [pathname]);
+  React.useEffect(() => onDeletionStart(() => close.current()), []);
   const onError = (e: Error) => {
     clear();
     setProblem(e.message);

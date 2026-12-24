@@ -1,7 +1,8 @@
 import * as React from "react";
 import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type DeletionChoice } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
-import { useStillMounted } from "../common/use-still-mounted";
+import { onDeletionStart, useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
+import { useNavigation } from "../navigation";
 
 /**
  * Deleting a thread or a captain also deletes its cloud sandbox. While that one was used, the server refuses
@@ -21,15 +22,24 @@ function ask(next: Question | null) {
   question = next;
   for (const l of listeners) l();
 }
+onDeletionStart(() => ask(null));
+
+/** What a late answer says instead of asking. It names nothing: the person may no longer see it. */
+export function notDeletedText(what: string, attempt: DeletionAttempt): string {
+  return `The ${attempt.isLatest() ? "" : "other "}${what} wasn't deleted: work in its cloud sandbox isn't saved.`;
+}
 
 export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const thread = useDeleteThread();
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
   const askAboutSharedWork = useAskAboutSharedWork();
-  const mounted = useStillMounted();
-  const remove = (id: string, onDeleted?: () => void) => {
+  const start = useStartDeletion();
+  /** `onDeleted` hears whether the person is still on the page where they deleted it. Only then may it take them elsewhere. */
+  const remove = (id: string, onDeleted?: (onPage: boolean) => void) => {
     const stillHere = sameScope();
+    const attempt = start();
+    const mayAsk = () => attempt.isLatest() && attempt.isOnPage();
     // `from`: the refusal that the person acted on. Without it, this is their first try.
     const run = async (choice: DeletionChoice = {}, from?: number): Promise<void> => {
       if (!stillHere()) return;
@@ -40,21 +50,20 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
         const used = disksInUse(err);
         const work = sharedWorkUnsaved(err);
         const text = (err as Error).message || `Couldn't delete the ${what}`;
-        // A late answer asks nothing where the person is by now, and its text can name what they no longer see.
-        const late = () => toast.error(`The ${what} wasn't deleted: work in its cloud sandbox isn't saved.`);
-        if (from === undefined && !mounted() && (work || used)) late();
-        else if (work) {
-          if (!askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from)) late();
-        } else if (used) {
+        let asked = false;
+        if (work) {
+          asked = mayAsk() && askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from);
+        } else if (used && mayAsk()) {
           // Asked again when something ran in between: the answer is about exactly these disks and uses.
-          if (question) late();
-          else ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
-        } else toast.error(text);
+          ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
+          asked = true;
+        }
+        if (!asked) toast.error(work || used ? notDeletedText(what, attempt) : text);
         return;
       }
       if (!stillHere()) return;
       toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
-      if (mounted()) onDeleted?.();
+      if (attempt.isMounted()) onDeleted?.(attempt.isOnPage());
     };
     void run();
   };
@@ -71,6 +80,8 @@ export function DeleteSandboxDialogHost(): React.JSX.Element {
     () => question,
     () => question,
   );
+  const { pathname } = useNavigation();
+  React.useEffect(() => ask(null), [pathname]); // it doesn't say what it deletes, so it stays on the page that shows it
   // The text stays while the dialog closes.
   const last = React.useRef(current);
   if (current) last.current = current;

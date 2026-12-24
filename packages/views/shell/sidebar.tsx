@@ -203,8 +203,8 @@ export function MainSidebar({
 
   const handleDelete = (thread: Thread) => {
     const isCurrent = nav.pathname === `/threads/${thread.id}`;
-    deleteThread.remove(thread.id, () => {
-      if (isCurrent) nav.push("/new");
+    deleteThread.remove(thread.id, (onPage) => {
+      if (isCurrent && onPage) nav.push("/new");
     });
   };
 
