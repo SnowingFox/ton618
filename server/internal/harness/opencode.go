@@ -31,6 +31,9 @@ func (r *OpenCodeRunner) ID() protocol.HarnessID {
 }
 
 func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
+	if err := req.checkComputer(protocol.HarnessOpenCode); err != nil {
+		return nil, err
+	}
 	if execTarget == nil {
 		return nil, errors.New("execution target is required")
 	}
@@ -39,7 +42,7 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 	if err == nil {
 		return turn, nil
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || req.computerProvider() != "" {
 		return nil, err
 	}
 
@@ -118,11 +121,16 @@ func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.Exe
 	// Apply best-effort session configuration options (model, effort, agent: plan|build).
 	cfgCtx, cancelCfg := context.WithTimeout(ctx, 4*time.Second)
 	if model := EffectiveModelID(req); model != "" {
-		_, _ = conn.Call(cfgCtx, "session/set_config_option", map[string]any{
+		_, modelErr := conn.Call(cfgCtx, "session/set_config_option", map[string]any{
 			"sessionId": sessionID,
 			"configId":  "model",
 			"value":     model,
 		})
+		if modelErr != nil && req.computerProvider() == "grok" {
+			cancelCfg()
+			_ = conn.Close()
+			return nil, errors.New("OpenCode couldn’t select this Grok model. Check Settings > Models.")
+		}
 	}
 	if req.Effort != "" {
 		_, _ = conn.Call(cfgCtx, "session/set_config_option", map[string]any{

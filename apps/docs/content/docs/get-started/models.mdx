@@ -14,7 +14,7 @@ In **Settings**, select the [workspace](/docs/account/teams#workspace-settings) 
 
 | Route kind | What it is | Billing |
 | --- | --- | --- |
-| `subscription` | A [Codex device-code sign-in](#sign-in-per-provider) or a Claude Code, Codex or OpenCode login on your computer | Your subscription; ton618 shows its 5h / 7d windows |
+| `subscription` | A [personal sign-in](#sign-in-per-provider) for Codex, Claude Code or OpenCode on your computer | Your provider’s subscription |
 | `magpie` | A [Magpie](#magpie) gateway, usually the personal relay on `127.0.0.1:3425` | Whatever Magpie routes to; $0 on ton618 |
 | `byok` | Your own API key or endpoint: Anthropic, OpenAI, OpenRouter, Google, xAI, coding plans, or any OpenAI- / Anthropic-compatible URL | Your provider bills you; $0 on ton618 |
 | `official` | The TON 618 [Official gateway](#official-gateway): one entry per model, named `maker/model` | Workspace credits at provider list price ([Billing](/docs/account/billing)) |
@@ -36,7 +36,7 @@ Every model is selectable: the picker never shows connection state. If you send 
 
 | Group | Presets |
 | --- | --- |
-| Subscriptions & Local | Codex (sign in with ChatGPT, device code), Claude Code (local CLI), OpenCode (local CLI), Magpie (`127.0.0.1:3425`) |
+| Subscriptions & Local | ChatGPT (Codex), Claude Code (local CLI), Grok (OpenCode), OpenCode (local CLI), Magpie (`127.0.0.1:3425`) |
 | Coding plans | OpenCode Go, GLM Coding Plan (z.ai), Kimi Code, DeepSeek, Ollama (`127.0.0.1:11434`) |
 | API keys & custom endpoints | Anthropic, OpenAI, OpenRouter, Google, xAI, Moonshot AI (Kimi), Z.ai (GLM), Qwen (Alibaba Cloud), MiniMax, Custom endpoint |
 
@@ -46,15 +46,18 @@ Which harnesses can use a BYOK route depends on its protocol: Anthropic keys wor
 
 ## Sign in per provider
 
-The server encrypts your Codex device-code sign-in for your own turns on devices. Claude Code keeps its sign-in on your computer.
+Subscriptions are personal. Sharing a device doesn’t share your login. Another member must use their own computer or choose another model.
+
+Existing Codex device-code sign-ins keep working. Hosted servers no longer start new device-code sign-ins. Your encrypted connection stays where it is until you disconnect it. A new ChatGPT sign-in is separate and stays on the computer running the local version of TON 618.
 
 **Cloud sandboxes don't support personal subscription sign-ins.** The turn stops before a sandbox starts. Run on a device to use your subscription, or pick a Magpie or API key model for Cloud. The route never switches automatically.
 
 | Provider | How to connect | Why |
 | --- | --- | --- |
-| **Codex** (ChatGPT plan) | **Settings → Models → Add connection → Codex → Get a device code**. Copy the code, open the verification page, sign in to ChatGPT and approve. | OpenAI supports device-code sign-in for Codex. Personal accounts first turn on *Enable device code authorization for Codex* in ChatGPT Settings → Security; in a workspace, the owner allows it under Workspace settings → Permissions & roles → Codex Local. |
+| **ChatGPT** (Codex) | In the locally hosted app, open **Settings → Models → Add connection → ChatGPT**. Continue to [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) and approve TON 618 in the browser on that computer. | Codex uses the models available to your plan. **Allow background use** starts off. Turn it on for captains, crew, wakes and scheduled tasks. You can change it or revoke the sign-in from the ChatGPT row. |
+| **Grok** (SuperGrok or X Premium) | Choose **Grok → Continue with OpenCode** on your own computer. Enter the displayed code at the xAI address on any device. | [OpenCode](https://grok.com/news/grok-opencode) handles your login and lists the available Grok models. Disconnecting signs that account out of OpenCode. |
 | **Claude Code** (Pro / Max) | Run `claude auth login` on your computer. In **Settings → Models**, check the connection and select **Connect** for Claude Code. | Claude Code handles sign-in directly. TON 618 does not accept pasted Claude tokens. |
-| **Grok (xAI), Gemini, DeepSeek, Qwen, Kimi, Z.ai (GLM), MiniMax** | Use them on the [Official gateway](#official-gateway) (workspace credits), or add your own API key under **API keys**. | ton618 doesn't use third-party subscription OAuth for these providers. Their models run through the Official gateway or your own key. |
+| **Gemini, DeepSeek, Qwen, Kimi, Z.ai (GLM), MiniMax** | Use them on the [Official gateway](#official-gateway) (workspace credits), or add your own API key under **API keys**. | These models run through the Official gateway or your own key. |
 
 You can also use `codex login` on a paired device, an Anthropic or OpenAI API key, or a Magpie gateway.
 

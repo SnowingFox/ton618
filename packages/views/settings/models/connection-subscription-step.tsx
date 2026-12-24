@@ -12,13 +12,9 @@ import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
 import type { ProviderPreset } from "./provider-presets";
 import { Disclosure, OtherWayRow } from "./disclosure";
-import { CodexWebSignIn, PRIMARY_BUTTON } from "./web-sign-in";
+import { PRIMARY_BUTTON } from "./web-sign-in";
+import { ComputerSignIn } from "./computer-sign-in";
 import { ConnectionStatusPill } from "./connection-status-pill";
-
-/** Subscriptions with a web sign-in (stored server-side, user-level). */
-function hasWebSignIn(presetId: string): boolean {
-  return presetId === "codex";
-}
 
 export interface ConnectionSubscriptionStepProps {
   selectedPreset: ProviderPreset;
@@ -48,7 +44,6 @@ export function ConnectionSubscriptionStep({
   selectedPreset,
   isDesktop,
   signInPending,
-  onSignInPendingChange,
   activeSubKey,
   activeSubView,
   activeSubConnected,
@@ -67,6 +62,22 @@ export function ConnectionSubscriptionStep({
   onSwitchToApiKey,
   onCopyCli,
 }: ConnectionSubscriptionStepProps): React.JSX.Element {
+  if (selectedPreset.id === "codex" || selectedPreset.id === "grok") {
+    return (
+      <ComputerSignIn provider={selectedPreset.id === "codex" ? "chatgpt" : "grok"} onClose={onClose} onBack={onBack}>
+        {selectedPreset.id === "codex" && (activeSubConnected || activeSubFound || activeSubDisconnected) && (
+          <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground-2">
+            <span>Codex CLI · {activeSubConnected ? "Connected" : "Found"}</span>
+            <Button size="sm" variant="ghost" disabled={subReconnecting || subDisconnecting} onClick={() => {
+              const update = activeSubConnected ? onDisconnectSubscription : onReconnectSubscription;
+              update(activeSubKey, "Codex");
+            }}>{activeSubConnected ? "Disconnect CLI" : "Connect CLI"}</Button>
+          </div>
+        )}
+      </ComputerSignIn>
+    );
+  }
+
   /** Paired-device CLI check: "Check connection", or "Refresh status" once a session is found. */
   const renderCliCheckButton = (primary: boolean) => (
     <Button
@@ -218,12 +229,7 @@ export function ConnectionSubscriptionStep({
               </div>
             )}
 
-          {selectedPreset.id === "codex" ? (
-            <CodexWebSignIn
-              hasOtherConnection={activeSubConnected}
-              onPendingChange={onSignInPendingChange}
-            />
-          ) : selectedPreset.id === "claude" ? (
+          {selectedPreset.id === "claude" ? (
             !activeSubConnected && !activeSubFound && !activeSubDisconnected && (
               <>
                 <p className="text-[13px] text-muted-foreground-2">
@@ -265,8 +271,7 @@ export function ConnectionSubscriptionStep({
         {!signInPending && (
           <Disclosure label="Other ways to connect">
             <div className="flex flex-col divide-y divide-border-1">
-              {(hasWebSignIn(selectedPreset.id) ||
-                (selectedPreset.id !== "claude" && !isDesktop && !activeSubConnected)) && (
+              {(selectedPreset.id !== "claude" && !isDesktop && !activeSubConnected) && (
                 <OtherWayRow
                   title="CLI on a paired device"
                   detail={

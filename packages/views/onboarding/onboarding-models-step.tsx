@@ -10,6 +10,7 @@ import {
   Label,
   MagpieLogo,
   Pressable,
+  ProviderLogo,
   Select,
   SelectContent,
   SelectItem,
@@ -21,7 +22,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
-import { CodexWebSignIn } from "../settings/models/web-sign-in";
+import { ComputerConnection } from "../settings/models/computer-sign-in";
 import { openMagpieGuide } from "../setup/use-setup-state";
 import { StepHeader } from "./bare-route-chrome";
 import { MagpieOnboardingRow } from "./magpie-onboarding-row";
@@ -66,9 +67,15 @@ const WEB_SUBSCRIPTION_ROWS = [
   },
   {
     id: "codex" as const,
-    name: "Codex",
-    subtitle: "ChatGPT Plus / Pro subscription",
+    name: "ChatGPT",
+    subtitle: "Codex on your computer",
     logo: <CodexLogo className="size-4 text-foreground" />,
+  },
+  {
+    id: "grok" as const,
+    name: "Grok",
+    subtitle: "SuperGrok or X Premium with OpenCode",
+    logo: <ProviderLogo provider="xai" size={16} mono />,
   },
 ];
 
@@ -207,7 +214,7 @@ export function OnboardingModelsStep({
                     </div>
                   </div>
                   <div className="px-4 pb-3.5 pl-[60px]">
-                    {row.id === "codex" ? <CodexWebSignIn /> : (
+                    {row.id !== "claude" ? <ComputerConnection provider={row.id === "codex" ? "chatgpt" : "grok"} /> : (
                       <p className="text-[12px] text-muted-foreground-2">
                         Run <code>claude auth login</code> on your computer, then connect Claude Code in Settings → Models.
                       </p>

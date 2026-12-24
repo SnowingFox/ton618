@@ -111,6 +111,7 @@ func (s *Server) Router() http.Handler {
 
 		// Models, Quotas & Usage Analytics
 		api.Get("/models", s.handleListModels)
+		s.mountComputerSignIns(api)
 		api.Get("/model-connections", s.handleListModelConnections)
 		// Retired endpoint. Reject old clients before decoding any credentials.
 		api.Post("/model-connections/claude", func(w http.ResponseWriter, _ *http.Request) {

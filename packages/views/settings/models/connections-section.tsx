@@ -7,6 +7,7 @@ import {
   useDiscoverProviders,
   useGatewayStatus,
   useModelConnections,
+  useSubscriptionComputers,
   useNodes,
   useProbeProvider,
   useProbeQuotas,
@@ -31,6 +32,7 @@ import { SubscriptionConnectionRow } from "./subscription-connection-row";
 import { useProviderActions } from "./use-provider-actions";
 import { PersonalRelay } from "./gateway-section";
 import { WebConnectionList } from "./web-sign-in";
+import { ComputerConnection, computerRows } from "./computer-sign-in";
 
 export { foundOnLabel };
 
@@ -91,6 +93,8 @@ export function ConnectionsSection({
   }, [nodesQuery.data]);
 
   const webConnections = useModelConnections();
+  const computerQuery = useSubscriptionComputers();
+  const computers = computerRows(computerQuery.data);
   const webSignedIn = React.useMemo(
     () => new Set((webConnections.data ?? []).map((c) => c.provider as string)),
     [webConnections.data],
@@ -114,9 +118,9 @@ export function ConnectionsSection({
   const configured = (providersQuery.data ?? []).filter((p) => !p.discovered);
   const personal = configured.filter((p) => p.scope === "personal");
   const shared = configured.filter((p) => p.scope !== "personal");
-  const isLoading = quotasQuery.isLoading || providersQuery.isLoading || webConnections.isLoading;
+  const isLoading = quotasQuery.isLoading || providersQuery.isLoading || webConnections.isLoading || computerQuery.isLoading;
   const webCount = webConnections.data?.length ?? 0;
-  const personalCount = visibleSubs.length + webCount + personal.length;
+  const personalCount = visibleSubs.length + computers.length + webCount + personal.length;
 
   const toggleExpanded = (key: string) => {
     setExpandedKeys((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -131,8 +135,8 @@ export function ConnectionsSection({
   // otherwise open the sign-in sheet. Waits for quotas so it never guesses.
   const [highlightKey, setHighlightKey] = React.useState<string | null>(null);
   React.useEffect(() => {
-    if (!connectTarget || quotasQuery.isLoading) return;
-    if (connectDeepLinkTarget(subscriptions, connectTarget) === "found_row") {
+    if (!connectTarget || quotasQuery.isLoading || computerQuery.isLoading) return;
+    if (!(connectTarget === "codex" && computers.some((row) => row.provider === "chatgpt")) && connectDeepLinkTarget(subscriptions, connectTarget) === "found_row") {
       const key = connectTarget;
       setHighlightKey(key);
       window.setTimeout(() => setHighlightKey((cur) => (cur === key ? null : cur)), 2400);
@@ -142,7 +146,7 @@ export function ConnectionsSection({
     onConnectHandled?.();
     // Only when the deep link changes (or quotas first arrive for it).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectTarget, quotasQuery.isLoading]);
+  }, [connectTarget, quotasQuery.isLoading, computerQuery.isLoading]);
 
   const openEditSheet = (prov: ProviderConfig) => {
     setEditor({ scope: prov.scope === "personal" ? "personal" : "workspace", provider: prov });
@@ -333,7 +337,9 @@ export function ConnectionsSection({
               />
             ))}
 
-            {/* Subscriptions signed in on the web (user-level, stored encrypted on the server) */}
+            {computers.map(({ device, provider }) => (
+              <ComputerConnection key={`${provider}:${device.id}`} provider={provider} device={device} />
+            ))}
             <WebConnectionList className="px-3" />
 
             {personal.map(providerRow)}

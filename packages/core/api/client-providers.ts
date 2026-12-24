@@ -1,5 +1,8 @@
 import type {
   CodexDeviceSession,
+  SubscriptionComputer,
+  ComputerSignIn,
+  ComputerAction,
   ModelCatalogEntry,
   ModelConnection,
   ModelRouteKind,
@@ -257,6 +260,22 @@ export const providerClientMethods = {
   // Gateway relay
   getGatewayStatus(this: Ton618ApiTransport, signal?: AbortSignal): Promise<GatewayRelayStatus> {
     return this.request<GatewayRelayStatus>("/api/gateway/status", { signal });
+  },
+
+  subscriptionComputers(this: Ton618ApiTransport, signal?: AbortSignal) {
+    return this.request<SubscriptionComputer[]>("/api/model-connections/computer", { signal });
+  },
+
+  computerAction(this: Ton618ApiTransport, input: ComputerAction) {
+    return this.request<ComputerSignIn>("/api/model-connections/computer", { method: "POST", body: input });
+  },
+
+  computerSignIn(this: Ton618ApiTransport, id: string, signal: AbortSignal) {
+    return this.request<ComputerSignIn>(`/api/model-connections/computer/${enc(id)}`, { signal });
+  },
+
+  cancelComputerSignIn(this: Ton618ApiTransport, id: string) {
+    return this.request<void>(`/api/model-connections/computer/${enc(id)}`, { method: "DELETE" });
   },
 
   // Model connections: user-level subscriptions signed in on the web.

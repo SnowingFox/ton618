@@ -37,12 +37,22 @@ func (c *Coordinator) modelDeviceAccess(ctx context.Context, tgt protocol.Execut
 		return true, nil
 	}
 	foreignDevice := false
-	if ns, ok := c.store.(NodeStore); ok && tgt.NodeID != "" {
-		n, err := ns.GetNode(ctx, tgt.NodeID)
-		if err != nil && c.strictNodeTenancyEnabled() {
+	if ns, ok := c.store.(NodeStore); ok {
+		nodeID := strings.TrimSpace(tgt.NodeID)
+		// Legacy local targets may omit their node. Check the computer the
+		// launcher will actually use before allowing an implicit CLI login.
+		if nodeID == "" {
+			if rt, found := c.resolveNode(""); found && rt != nil {
+				nodeID = rt.Info().ID
+			}
+		}
+		n, err := ns.GetNode(ctx, nodeID)
+		subscription := kind == protocol.RouteKindSubscription
+		if (err != nil || nodeID == "" || n.RevokedAt != "") && (subscription || c.strictNodeTenancyEnabled()) {
 			return false, &RouteError{Code: "route_unavailable", Message: "Could not verify the computer’s owner. Try again."}
 		}
-		foreignDevice = (n.Kind == "device" || n.Kind == "ssh") && (actor == "" || actor != n.OwnerUserID)
+		personal := n.Kind == "device" || n.Kind == "ssh" || (subscription && (n.Kind == "embedded" || n.OwnerUserID != ""))
+		foreignDevice = personal && (actor == "" || actor != n.OwnerUserID)
 	}
 	if kind == protocol.RouteKindBYOK || kind == protocol.RouteKindMagpie {
 		// Never put a key or a loopback gateway address on a teammate's computer.

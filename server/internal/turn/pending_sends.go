@@ -147,6 +147,9 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
 		return protocol.SteerReceipt{}, false, nil
 	}
+	if err := c.checkPlanSteer(ctx, threadID, sender, source); err != nil {
+		return protocol.SteerReceipt{}, false, err
+	}
 	if m.storesMessages.Load() && c.canQueue() { // set together with turnID
 		return protocol.SteerReceipt{}, false, fmt.Errorf("%w: its turn asks the Git host for access", harness.ErrInputRefused)
 	}

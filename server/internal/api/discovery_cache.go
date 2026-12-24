@@ -162,6 +162,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 		// user connected it (TON-144).
 		cp := *disc
 		cp.Models = markFoundSubscriptions(disc.Models, s.connectedSubscriptionKeys(ctx, workspaceID, userID))
+		cp.Models = append(cp.Models, s.computerModels(ctx, workspaceID, userID, nodeID)...)
 		disc = &cp
 	}
 

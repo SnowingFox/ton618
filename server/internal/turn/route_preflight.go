@@ -86,6 +86,9 @@ type RouteAvailability func(ctx context.Context, in RoutePreflightInput) *RouteE
 
 // RoutePreflightInput is what a RouteAvailability check sees.
 type RoutePreflightInput struct {
+	ActorID     string
+	Background  bool
+	LaunchMeta  *harness.RouteMeta
 	WorkspaceID string
 	UserID      string
 	Harness     protocol.HarnessID
@@ -185,6 +188,11 @@ func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput
 	if in.Route.ForeignPersonal {
 		return PersonalRouteNotYours()
 	}
+	if in.TargetIsLocal && in.NodeID == "" && in.Route.RouteKind == protocol.RouteKindSubscription {
+		if rt, ok := c.resolveNode(""); ok && rt != nil {
+			in.NodeID = rt.Info().ID
+		}
+	}
 	if err := RouteCoherence(in.Harness, in.RouteID, in.ModelKey, in.Route); err != nil {
 		return err
 	}
@@ -193,6 +201,11 @@ func (c *Coordinator) preflightRoute(ctx context.Context, in RoutePreflightInput
 	c.cfgMu.RUnlock()
 	if fn != nil {
 		if err := fn(ctx, in); err != nil {
+			return err
+		}
+	}
+	if in.LaunchMeta != nil {
+		if err := checkComputerPermit(*in.LaunchMeta); err != nil {
 			return err
 		}
 	}
