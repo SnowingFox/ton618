@@ -1,4 +1,4 @@
--- 113_cloud_saves.sql (TON-362): saves of a cloud sandbox's work that the server has read back and checked. The files are in
+-- 122_cloud_saves.sql (TON-362): saves of a cloud sandbox's work that the server has read back and checked. The files are in
 -- a folder of their own (TON618_CLOUD_SAVES_DIR), one per row, named by its id.
 --
 -- storing: its bytes are on their way. staged: read back and checked, but its sandbox may still run on. kept: its sandbox was
