@@ -380,3 +380,20 @@ func TestEndSavesTheWorkOfEveryThreadFirst(t *testing.T) {
 		})
 	}
 }
+
+// Before a disk may end, its person is warned. The warning names what is lost of every thread, not only of the first one.
+func TestTheWarningNamesWhatEveryThreadLoses(t *testing.T) {
+	f := newSharedEnv(t, 3)
+	f.saver.answers[f.crew[0]] = fixedSaver{err: sandbox.ErrProtectedBranch}
+	f.saver.answers[f.crew[1]] = fixedSaver{err: sandbox.ErrNoAccess}
+	f.saver.answers[f.crew[2]] = fixedSaver{saved: sandbox.SavedWork{Complete: true, NotSaved: []string{"deploy/.env"}}}
+	got := f.rest()
+	if got.SaveOutcome != db.CloudSaveRefused {
+		t.Fatalf("save %q", got.SaveOutcome)
+	}
+	for _, want := range []string{sandbox.ErrProtectedBranch.Error(), sandbox.ErrNoAccess.Error(), "deploy/.env"} {
+		if !strings.Contains(got.Error, want) {
+			t.Errorf("%q is not in the warning %q", want, got.Error)
+		}
+	}
+}

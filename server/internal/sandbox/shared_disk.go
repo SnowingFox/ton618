@@ -108,23 +108,55 @@ func (s *Service) saveDisk(ctx context.Context, r db.CloudSandboxRow) (out Saved
 	return out, until, diskFailure(failed, out)
 }
 
-// diskFailure is what stands against the save of a shared disk. One that may go away by itself comes first, whatever else
-// failed: it is tried again. A refusal is the last word about one thread's work, and its person is warned about that. It is
-// never the last word about a disk where nobody can tell about the work of another thread.
+// sharedFailure is what stands against the save of a shared disk: the failure of each thread, and beside them what nobody can
+// tell and which files stay behind. It is judged as a whole and only once (outcome), because time can turn one failure into
+// the last word, and that says nothing about the work of the others.
+type sharedFailure struct {
+	failed   []error
+	doubt    string   // "" = the work of everybody else is proven saved
+	notSaved []string // files that a save left out
+}
+
 func diskFailure(failed []error, saved SavedWork) error {
-	for _, err := range failed {
-		if saveOutcome(err, 0) == db.CloudSaveNoResult {
-			return err
+	if len(failed) == 0 {
+		return nil // judgeSave looks at saved
+	}
+	e := sharedFailure{failed: failed, notSaved: saved.NotSaved}
+	if !saved.Complete {
+		e.doubt = saved.Doubt
+	}
+	return e
+}
+
+func (e sharedFailure) Unwrap() []error { return e.failed }
+
+// Error names everything: it is what the person is warned about before the disk may end.
+func (e sharedFailure) Error() string {
+	var parts []string
+	for _, err := range e.failed {
+		parts = append(parts, err.Error())
+	}
+	if e.doubt != "" {
+		parts = append(parts, e.doubt)
+	}
+	if len(e.notSaved) > 0 {
+		parts = append(parts, FileNames(e.notSaved)+" can't be saved")
+	}
+	return strings.Join(parts, "; ")
+}
+
+// outcome: while one failure may go away by itself, all is tried again. When nobody can tell about one thread's work, a
+// refusal for another is not the last word about the disk.
+func (e sharedFailure) outcome(fullDays int) db.CloudSaveOutcome {
+	for _, err := range e.failed {
+		if saveOutcome(err, fullDays) == db.CloudSaveNoResult {
+			return db.CloudSaveNoResult
 		}
 	}
-	if len(failed) == 0 {
-		return nil
+	if e.doubt != "" {
+		return db.CloudSaveUnproven
 	}
-	refused := errors.Join(failed...)
-	if !saved.Complete {
-		return unproven{fmt.Errorf("%s. And %s", saved.Doubt, refused)}
-	}
-	return refused
+	return db.CloudSaveRefused
 }
 
 // stopCommandsScript stops what the threads named in its arguments left running: an agent's commands inherit

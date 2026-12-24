@@ -50,9 +50,14 @@ func saveOutcome(why error, fullDays int) db.CloudSaveOutcome {
 // judgeSave is the one place that says what a save has shown. Saved needs a proof (TON-362): that nothing failed is
 // none. why is the reason a person hears when the work may be only in the sandbox. fullDays: see saveOutcome.
 func judgeSave(saved SavedWork, err error, fullDays int) (res db.CloudSaveResult, why error) {
+	var shared sharedFailure
 	switch {
-	case errors.As(err, &unproven{}): // of a shared disk (diskFailure)
-		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(err)}, err
+	case errors.As(err, &shared):
+		if res.Outcome = shared.outcome(fullDays); res.Outcome == db.CloudSaveUnproven {
+			err = unproven{err}
+		}
+		res.Why = notSavedText(err)
+		return res, err
 	case err != nil:
 		return db.CloudSaveResult{Outcome: saveOutcome(err, fullDays), Why: notSavedText(err)}, err
 	case !saved.Complete:
