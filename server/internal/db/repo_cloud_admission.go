@@ -338,7 +338,7 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 	default:
 		return CloudAdmissionOutcome{}, ErrCloudStateConflict
 	}
-	claim, copies := CloudWakeClaim, ""
+	claim, copies := CloudWakeClaim, "copy_op = 0, " // no copy has it any more
 	if copyFor > 0 {
 		if err := admitCopyTx(ctx, tx, id); err != nil {
 			return CloudAdmissionOutcome{}, err

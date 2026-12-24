@@ -154,7 +154,7 @@ func (d *Driver) StartFresh(ctx context.Context, meta sandbox.CallMeta, ref stri
 		err = &sandbox.ProviderError{Op: op, Message: "it was paused with its memory", Kind: sandbox.ErrUnsupported}
 	}
 	if err != nil {
-		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, err
+		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, sandbox.NotAsked(err)
 	}
 	return d.Connect(ctx, meta, ref, timeout)
 }

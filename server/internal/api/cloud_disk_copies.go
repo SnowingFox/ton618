@@ -117,7 +117,8 @@ func (s *Server) handleDownloadDiskCopy(w http.ResponseWriter, r *http.Request) 
 		missing()
 		return
 	}
-	switch _, ok, err := s.readsCopy(r.Context(), p, row, all[i]); {
+	threads, ok, err := s.readsCopy(r.Context(), p, row, all[i])
+	switch {
 	case err != nil:
 		handleDBError(w, err, "copy not found")
 		return
@@ -128,7 +129,7 @@ func (s *Server) handleDownloadDiskCopy(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "copy_unavailable", "The file of this copy isn't on the server now")
 		return
 	}
-	name := sanitizeDownloadStem(firstNonEmpty(row.ThreadCode, row.ID)) + "-files-" + all[i].CheckedAt.UTC().Format("2006-01-02") + ".zip"
+	name := sanitizeDownloadStem(firstNonEmpty(threads[0].Code, row.ID)) + "-files-" + all[i].CheckedAt.UTC().Format("2006-01-02") + ".zip"
 	out := &copyWriter{w: w, begin: func() {
 		h := w.Header()
 		h.Set("Content-Type", "application/zip")

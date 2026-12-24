@@ -120,11 +120,11 @@ func (s *Service) settleOperation(ctx context.Context, e *svcEntry, r db.CloudSa
 }
 
 // waitForOperation returns the sandbox once no pause or wake is under way. A wake that its server left is
-// returned as it is: waking it again is safe.
+// returned as it is: waking it again is safe. What a copy left behind can have a pause under way, so that is settled first.
 func (s *Service) waitForOperation(ctx context.Context, req StartRequest, e *svcEntry, r db.CloudSandboxRow) (db.CloudSandboxRow, error) {
 	for told := false; underway(r); {
 		if !r.OpOpen {
-			if r.State == protocol.CloudSandboxResuming {
+			if r.State == protocol.CloudSandboxResuming && !r.CopyLeft() {
 				return r, nil
 			}
 			if err := s.settleOperation(ctx, e, r); err != nil && !errors.Is(err, db.ErrCloudStateConflict) {

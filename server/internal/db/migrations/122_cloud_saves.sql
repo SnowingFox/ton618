@@ -48,7 +48,7 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE TRIGGER trg_cloud_save_loses_thread
     AFTER DELETE ON cloud_save_threads FOR EACH ROW EXECUTE FUNCTION ton618_cloud_save_loses_thread();
 
--- copy_op: the claim (op_seq) of the last copy that began, 0 when somebody asked for its end. A sandbox that is "resuming" under
+-- copy_op: the claim (op_seq) of the last copy that began, negative when somebody asked for its end, 0 after the next wake. A sandbox that is "resuming" under
 -- that claim is only copied, and for everybody else it still sleeps.
 -- copy_use, copy_fails, copy_next: how many copies of the work of that use have failed, and when the next one may begin.
 -- copy_number: the last number that was given to an attempt. It is never given again, also when that attempt has failed.

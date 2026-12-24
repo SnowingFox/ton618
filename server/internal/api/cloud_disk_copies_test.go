@@ -115,6 +115,28 @@ func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 	want("a member's own project", "admin", d.adminTok, false)
 }
 
+// The sandbox can belong to another thread by now, which the reader may not know. The name of the file says nothing about it
+// (TH-2784).
+func TestTheNameOfAnOldCopy(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	d.srv.SetDiskCopies(&oneCopy{})
+	s, ctx := d.copied(), context.Background()
+	if err := d.store.JoinCloudSandbox(ctx, d.st.Row.ID, d.stranger.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{d.owner.ID, d.joined.ID} {
+		if _, err := d.store.RetireFromCloudSandbox(ctx, d.st.Row.ID, id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.sql(`UPDATE threads SET visibility = 'private', editor_user_ids = '{}' WHERE id = $1`, d.stranger.ID)
+	rec := d.do(d.viewerTok, "", http.MethodGet, "/api/cloud/sandboxes/"+d.st.Row.ID+"/copies/"+s.ID+"/download", nil)
+	name := rec.Header().Get("Content-Disposition")
+	if rec.Code != http.StatusOK || d.row().ThreadID != d.stranger.ID || strings.Contains(name, d.stranger.Code) || !strings.Contains(name, d.owner.Code) && !strings.Contains(name, d.joined.Code) {
+		t.Errorf("%d, %q; the sandbox belongs to %s", rec.Code, name, d.stranger.Code)
+	}
+}
+
 func TestACopyThatCannotBeRead(t *testing.T) {
 	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
 	files := &oneCopy{missing: true}

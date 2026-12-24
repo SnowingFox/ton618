@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -31,6 +32,12 @@ func (r CloudSandboxRow) ShownState() protocol.CloudSandboxState {
 // Copying: the server started this sandbox only to copy its disk. Nobody gets in, and for everybody else it still sleeps.
 func (r CloudSandboxRow) Copying() bool {
 	return r.State == protocol.CloudSandboxResuming && r.OpOpen && r.CopyOp == r.OpSeq
+}
+
+// CopyLeft: a copy started this sandbox, and its server is gone or got no answer to the last pause. It stays so until the
+// sandbox sleeps: only the next wake takes the mark away.
+func (r CloudSandboxRow) CopyLeft() bool {
+	return r.State == protocol.CloudSandboxResuming && !r.OpOpen && r.CopyOp != 0
 }
 
 // cloudCopying is Copying for table cloud_sandboxes.
@@ -73,7 +80,7 @@ const cloudCopyBegins = `copy_op = op_seq + 1, copy_fails = CASE WHEN copy_use =
 // StopCloudCopies asks for the end of the copy of one sandbox, or of all with "": somebody needs the sandbox, or its place. The
 // server that makes it sees that (KeepCloudCopy). It returns the sandboxes that had one.
 func (d *DB) StopCloudCopies(ctx context.Context, id string) ([]string, error) {
-	rows, err := d.pool.Query(ctx, `UPDATE cloud_sandboxes SET copy_op = 0, state_version = state_version + 1 WHERE ($1 = '' OR id = $1) AND `+cloudCopying+` RETURNING id`, id)
+	rows, err := d.pool.Query(ctx, `UPDATE cloud_sandboxes SET copy_op = -op_seq, state_version = state_version + 1 WHERE ($1 = '' OR id = $1) AND `+cloudCopying+` RETURNING id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("stop copies of cloud disks: %w", err)
 	}
@@ -87,23 +94,34 @@ func (d *DB) StopCloudCopies(ctx context.Context, id string) ([]string, error) {
 // KeepCloudCopy is the sign of life of the copy under claim op. goesOn is false when somebody asked for its end, when the claim
 // is lost, or when an operator holds new turns: a hold waits until no sandbox starts any more.
 func (d *DB) KeepCloudCopy(ctx context.Context, id string, op int64) (goesOn bool, err error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET op_until = clock_timestamp() + make_interval(secs => $3::float8)
-		WHERE id = $1 AND op_seq = $2 AND `+cloudCopying+` AND NOT EXISTS (SELECT 1 FROM turn_hold h WHERE h.id AND turn_hold_on(h))`, id, op, CloudCopyClaim.Seconds())
-	if err != nil {
-		return false, fmt.Errorf("does a copy go on: %w", err)
+	return d.renewCopyClaim(ctx, id, op, cloudCopying+` AND NOT EXISTS (SELECT 1 FROM turn_hold h WHERE h.id AND turn_hold_on(h))`)
+}
+
+// renewCopyClaim gives the claim op its full time again while it holds and rule does. It locks the row first: a time that is
+// read while this waits for the lock is an old one.
+func (d *DB) renewCopyClaim(ctx context.Context, id string, op int64, rule string) (renewed bool, err error) {
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT id FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(new(string)); err != nil {
+			return mapNotFound(err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET op_until = clock_timestamp() + make_interval(secs => $3::float8)
+			WHERE id = $1 AND op_seq = $2 AND op_until > clock_timestamp() AND `+rule, id, op, CloudCopyClaim.Seconds())
+		renewed = tag.RowsAffected() > 0
+		return err
+	})
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
 	}
-	return tag.RowsAffected() > 0, nil
+	if err != nil {
+		return false, fmt.Errorf("is this copy still ours: %w", err)
+	}
+	return renewed, nil
 }
 
 // LastClaimOfCopy takes the time for the pause at the end of a copy, also of one that was stopped. ours is false when the claim
 // op is lost: somebody else may have woken the sandbox since, and a pause would hit their work.
 func (d *DB) LastClaimOfCopy(ctx context.Context, id string, op int64) (ours bool, err error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET op_until = clock_timestamp() + make_interval(secs => $3::float8)
-		WHERE id = $1 AND op_seq = $2 AND state = 'resuming' AND op_until > clock_timestamp()`, id, op, CloudCopyClaim.Seconds())
-	if err != nil {
-		return false, fmt.Errorf("is this copy still ours: %w", err)
-	}
-	return tag.RowsAffected() > 0, nil
+	return d.renewCopyClaim(ctx, id, op, `state = 'resuming'`)
 }
 
 // CloudCopyFailed says when the disk may be tried again. again <= 0: not before its next use. stopped: somebody ended it, so it

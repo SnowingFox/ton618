@@ -125,13 +125,10 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	go func() { defer close(watched); s.watchCopy(cctx, r, stop) }()
 
 	conn, _, _, err := fresh.StartFresh(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, copyTime+s.idleGrace())
-	if errors.Is(err, ErrUnsupported) { // it still sleeps
-		s.sleepsOn(ctx, r)
-		s.copyFailed(ctx, r, errors.Join(ErrCopyPointless, err))
-		return
-	}
 	var saved *db.CloudSave
-	if err == nil {
+	started := err == nil
+	if started {
+		_ = s.db.SetCloudSandboxMetered(ctx, r.ID, s.now()) // it runs from here on, not since it was asked for
 		st := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: true, forCopy: true}
 		if err = s.startAgent(cctx, StartRequest{}, st, true); err == nil {
 			var made db.CloudSave
@@ -140,11 +137,15 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 			}
 		}
 	}
-	if cause := context.Cause(cctx); err != nil && errors.Is(cause, errCopyStopped) {
-		err = errCopyStopped
-	}
-	if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
+	if !started {
+		s.settleFailedStart(ctx, e, r, err)
+	} else if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
 		err = perr
+	}
+	if errors.Is(err, ErrUnsupported) && !started {
+		err = errors.Join(ErrCopyPointless, err)
+	} else if err != nil && errors.Is(context.Cause(cctx), errCopyStopped) {
+		err = errCopyStopped
 	}
 	if err != nil {
 		s.copyFailed(ctx, r, err)
@@ -215,6 +216,7 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 	} else if !ours {
 		return fmt.Errorf("%w: the sandbox ends, or another server has it", errCopyStopped)
 	}
+	asked := s.now()
 	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	pr, res, err := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
 	cancel()
@@ -222,8 +224,8 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 	if gerr != nil || cur.OpSeq != r.OpSeq || cur.State != protocol.CloudSandboxResuming {
 		return fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
 	}
-	s.meter(ctx, cur, s.now()) // from the start of the copy
 	if err != nil {
+		s.meter(ctx, cur, asked) // nobody knows for how long it ran after that
 		s.recordCallFailure(ctx, e, err)
 		s.logSandbox(r, "pause after a copy of its disk: %v", err)
 		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
@@ -231,6 +233,7 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		}
 		return fmt.Errorf("the pause after the copy has no clear answer: %w", err)
 	}
+	s.meter(ctx, cur, s.now())
 	info := Info{PauseMode: pr.Mode}
 	var why error
 	if saved != nil {
@@ -246,6 +249,47 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 
 // pausedAfterCopy is the reason of a pause that is no news: for everybody else the sandbox slept all the time.
 const pausedAfterCopy = "copy"
+
+// settleFailedStart is for a start that gave no clear yes. Mostly the sandbox sleeps on, and that costs nothing. When the
+// request may have got through, the provider settles it: a pause waits there for a start that is still under way, and then its
+// own times say whether the sandbox ran, and since when. Nobody pays for a run that the provider doesn't confirm.
+func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, why error) {
+	ctx = context.WithoutCancel(ctx)
+	s.recordCallFailure(ctx, e, why)
+	if !errors.Is(why, ErrConflict) && (errors.Is(why, errNotAsked) || !unclear(why)) { // a conflict: it doesn't sleep
+		s.sleepsOn(ctx, r)
+		return
+	}
+	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil || !ours {
+		return // the reconciler settles it when the claim runs out, or somebody else has it
+	}
+	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
+	_, _, perr := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
+	cancel()
+	info, err := s.providerInfo(ctx, e, r)
+	if err != nil || info.State != ProviderPaused && info.State != ProviderStopped {
+		s.logSandbox(r, "a start for a copy of its disk is not settled: %v", errors.Join(perr, err))
+		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
+			s.logSandbox(r, "leave that start open: %v", err)
+		}
+		return
+	}
+	if r.MeteredAt != nil && info.StartedAt.After(*r.MeteredAt) { // MeteredAt is when the start was asked for
+		until := s.now()
+		if info.PausedAt.After(info.StartedAt) && info.PausedAt.Before(until) {
+			until = info.PausedAt
+		}
+		r.MeteredAt = &info.StartedAt
+		s.meter(ctx, r, until)
+	}
+	s.sleepsOn(ctx, r)
+}
+
+// errNotAsked marks a failed start whose driver never asked the provider for it.
+var errNotAsked = errors.New("the provider was not asked to start it")
+
+// NotAsked is for a FreshStarter that fails before its request to start.
+func NotAsked(err error) error { return marked{err, errNotAsked} }
 
 // sleepsOn gives the claim of a copy back that never woke the sandbox.
 func (s *Service) sleepsOn(ctx context.Context, r db.CloudSandboxRow) {
