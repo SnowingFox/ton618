@@ -24,6 +24,7 @@ import { DeviceConfigDrawer, DeviceSheet } from "./device-config-drawer";
 import { isPersonalDevice } from "./device-access-controls";
 import { DeviceRow, LocalRow } from "./device-row";
 import { DeviceIllustration } from "./device-illustrations";
+import { KeepAwakeSetting } from "./keep-awake-setting";
 import { osLabel, useDeviceSessionKey } from "./device-pairing";
 
 const scopes = ["All", "Your devices", "Workspace", "Cloud"] as const;
@@ -205,6 +206,7 @@ function DeviceList(): React.JSX.Element {
           <SettingsCard>
             <DevboxRow target={local} />
           </SettingsCard>
+          <KeepAwakeSetting nodeId={local.nodeId} />
         </DeviceSheet>
       )}
     </div>

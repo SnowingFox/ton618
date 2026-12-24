@@ -36,6 +36,10 @@ type NodeInfo struct {
 	UpdateMode string `json:"updateMode,omitempty"`
 	// Drops is how often a connected daemon lost its connection lately (TON-374). Live only.
 	Drops *ConnectionDrops `json:"-"`
+	// KeepAwakeOn is the stored switch (TON-473). KeepAwake is the same for the owner of a device
+	// that can do it, nil for everybody else and every other device.
+	KeepAwakeOn bool  `json:"-"`
+	KeepAwake   *bool `json:"keepAwake,omitempty"`
 }
 
 // ConnectionDrops is a device's own record of lost connections.

@@ -83,6 +83,13 @@ export const runThreadsTellCommand = async (
   if (!rawId || (!message && !hasShares(options))) {
     throw new SilentError('Usage: ton threads tell <threadId> <message> [--attach <file>] [--drive <path>] [--quote <ref>]');
   }
+  const noReply = options.reply === false;
+  if (noReply && (options.done || options.now)) {
+    throw new SilentError('--no-reply is for messages that need no action, so it goes with neither --done nor --now.');
+  }
+  if (noReply && hasShares(options)) {
+    throw new SilentError('--no-reply carries text only. Send files and quotes without it.');
+  }
   const selfId = resolveCurrentThreadId(runtime);
   if (!selfId) {
     throw new SilentError(
@@ -99,6 +106,8 @@ export const runThreadsTellCommand = async (
   const res = await client.tellThread(threadId, {
     message,
     ...(options.done ? { done: true } : {}),
+    ...(noReply ? { noReply: true } : {}),
+    ...(options.now ? { now: true } : {}),
     ...(await readShares(client, options, runtime)),
   });
 
@@ -116,6 +125,11 @@ export const runThreadsTellCommand = async (
   if (isQueuedSendResponse(res)) {
     if (res.queued.held) {
       writeLine(runtime, `Told thread ${shortId(threadId)}: ${HELD_NOTE}`);
+      return 0;
+    }
+    if (res.queued.waits) {
+      const when = res.queued.waits === 'window' ? 'it gets this within two minutes, together with what else comes in' : 'it reads this with its next turn';
+      writeLine(runtime, `Told thread ${shortId(threadId)}: saved, ${when}.`);
       return 0;
     }
     writeLine(runtime, `Told thread ${shortId(threadId)}: queued until the running turn ends.`);

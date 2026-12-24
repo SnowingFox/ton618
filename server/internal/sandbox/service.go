@@ -45,6 +45,10 @@ type Store interface {
 	SideThreadHoldsCloudSandbox(ctx context.Context, sandboxID string) (bool, error)
 	CloudSandboxMembers(ctx context.Context, sandboxID string) ([]db.CloudMember, error)
 	CloudDiskFits(ctx context.Context, sandboxID, threadID string) (bool, error)
+	JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, limit int) error
+	SandboxesOfCrew(ctx context.Context, captainID, not, with string) ([]db.CloudSandboxRow, error)
+	GetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string) (int, error)
+	SetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string, n int) error
 	ThreadWorksInSandbox(ctx context.Context, sandboxID, threadID string) (bool, error)
 	ThreadWithSideThreads(ctx context.Context, threadID string) ([]string, error)
 	RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string) error
@@ -52,6 +56,7 @@ type Store interface {
 	ExtendCloudSave(ctx context.Context, id string, use int64, until *time.Time, takes time.Duration) (*time.Time, error)
 	CloudMembersSaved(ctx context.Context, sandboxID string, use int64) error
 	ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (db.CloudSandboxRow, error)
+	UseCloudSandboxAlone(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)
@@ -339,7 +344,7 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		PausedAt: rfcPtr(r.PausedAt), EndedAt: rfcPtr(r.EndedAt), EndReason: r.EndReason, RunSeconds: r.RunSeconds,
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
 		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: s.savesFirst(r),
-		SavedAt: rfcPtr(r.SavedAt), PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
+		SavedAt: rfcPtr(r.SavedAt), SavedPulls: r.SavedPulls, PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
 	}
 	if d := shownDate(r); !d.IsZero() && !r.Spare {
 		v.KeepUntil = rfc(d)

@@ -94,8 +94,25 @@ func (s *Server) handleGetCrewReply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
-	turnID := str("turnId")
-	if queuedID := str("queuedId"); queuedID != "" {
+	turnID, steerID := str("turnId"), str("steerId")
+	queuedID := str("queuedId")
+	if queuedID != "" {
+		// A message that waited for the crew's next turn is a message inside that turn (TON-471).
+		note, waiting, readBy, err := s.db.FindNote(r.Context(), crew.ID, queuedID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if waiting {
+			view.Status, view.Pending = crewReplyPending, true
+			writeJSON(w, http.StatusOK, view)
+			return
+		}
+		if note {
+			turnID, steerID, queuedID = readBy, queuedID, ""
+		}
+	}
+	if queuedID != "" {
 		// It waited for an update (TON-386): delivered once its turn has started, cancelled when it was
 		// taken back or could not start.
 		waiting, started, err := s.db.FindQueuedMessage(r.Context(), crew.ID, queuedID)
@@ -113,7 +130,7 @@ func (s *Server) handleGetCrewReply(w http.ResponseWriter, r *http.Request) {
 		}
 		turnID = started
 	}
-	view.Status, view.Text, view.Attachments = s.crewReplyMessage(r, crew.ID, turnID, str("steerId"))
+	view.Status, view.Text, view.Attachments = s.crewReplyMessage(r, crew.ID, turnID, steerID)
 	view.Pending = view.Status == crewReplyPending
 	writeJSON(w, http.StatusOK, view)
 }

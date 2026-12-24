@@ -48,6 +48,7 @@ export type ThreadsCreateOptions = GlobalCliOptions & ThreadsShareOptions & {
   branch?: string | number;
   base?: string | number;
   worktree?: boolean;
+  sandbox?: string | number;
   issue?: string | number;
   /** Flow code (FL-n) whose step the new crew thread takes (create, with --step). */
   flow?: string | number;
@@ -68,6 +69,10 @@ export type ThreadsControlOptions = GlobalCliOptions & ThreadsShareOptions & {
   message?: string;
   /** tell: the crew's whole job for its captain is finished (TON-357). */
   done?: boolean;
+  /** tell: false with --no-reply, a one-way message that never starts a turn (TON-471). */
+  reply?: boolean;
+  /** tell: urgent, an idle captain gets it at once. */
+  now?: boolean;
   harness?: HarnessId;
   model?: string;
   route?: string;

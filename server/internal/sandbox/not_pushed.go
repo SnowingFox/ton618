@@ -110,7 +110,11 @@ func (s *Service) keepUsed(ctx context.Context, r db.CloudSandboxRow, version in
 		return out, nil
 	case perr == nil:
 		s.logSandbox(out, "used: paused instead of ended (%s, save: %v)", reason, why)
-		return out, &KeptError{Why: why, How: "The sandbox is paused and keeps the work at least until " + shownDate(out).UTC().Format("Jan 2, 15:04 UTC") + ". End it again to delete it"}
+		how := "The sandbox is paused and keeps the work at least until " + shownDate(out).UTC().Format("Jan 2, 15:04 UTC")
+		if reason != pausedToSave { // whoever only wanted to save it must not read how to delete it
+			how += ". End it again to delete it"
+		}
+		return out, &KeptError{Why: why, How: how}
 	case errors.Is(perr, db.ErrCloudStateConflict) || errors.Is(perr, db.ErrConflict) || out.State != protocol.CloudSandboxRunning:
 		return out, perr // used, paused or ended meanwhile, or nobody knows yet
 	}

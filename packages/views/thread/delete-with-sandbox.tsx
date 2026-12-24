@@ -1,5 +1,5 @@
 import * as React from "react";
-import { disksInUse, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 
 /**
@@ -25,8 +25,11 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const thread = useDeleteThread();
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
+  const askAboutSharedWork = useAskAboutSharedWork();
   const remove = (id: string, onDeleted?: () => void) => {
-    const run = (disks?: CloudDiskUse[]) =>
+    const stillHere = sameScope();
+    const run = (disks?: CloudDiskUse[]) => {
+      if (!stillHere()) return;
       mutation.mutate(
         { id, disks },
         {
@@ -35,8 +38,12 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
             onDeleted?.();
           },
           onError: (err) => {
+            if (!stillHere()) return;
             const used = disksInUse(err);
-            if (used) {
+            const work = sharedWorkUnsaved(err);
+            if (work) {
+              askAboutSharedWork({ work, what, retry: () => run() });
+            } else if (used) {
               // Asked again when something ran in between: the answer is about exactly these disks and uses.
               ask({ what, sandboxes: used.length, deleteBoth: () => run(used) });
             } else {
@@ -45,6 +52,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
           },
         },
       );
+    };
     run();
   };
   return { remove, isPending: mutation.isPending };

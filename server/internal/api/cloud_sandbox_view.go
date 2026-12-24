@@ -132,7 +132,7 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
 		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
 		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt,
-		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt}
+		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
 	switch v.StateReason {
 	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateUnproven:
 		out.StateReason = v.StateReason
@@ -177,7 +177,13 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "could not list sandboxes")
 		return
 	}
-	all, err := s.operatorSees(r, slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers)...)
+	every := slices.Concat(kept.CantPause, kept.CantSave, kept.Leftovers)
+	all, err := s.operatorSees(r, every...)
+	if err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
+	shared, err := s.sharedThreads(r.Context(), every, s.operatorOpens(r))
 	if err != nil {
 		handleDBError(w, err, "could not list sandboxes")
 		return
@@ -185,7 +191,9 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 	view := func(rows []db.CloudSandboxRow) []protocol.CloudSandbox {
 		out := make([]protocol.CloudSandbox, 0, len(rows))
 		for _, row := range rows {
-			out = append(out, s.operatorView(auth.FromContext(r.Context()), row, all(row)))
+			v := s.operatorView(auth.FromContext(r.Context()), row, all(row))
+			v.CloudSharedThreads = shared[row.ID]
+			out = append(out, v)
 		}
 		return out
 	}

@@ -184,6 +184,7 @@ const (
 	CloudEventSnapshotExpired = "snapshot_expired"
 	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
 	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
+	// pulls instead of commit: no branch has the work any more, but these pull requests on GitHub have it.
 	// Files on the secret deny list never go along: not_saved (at most 50 names, never content)
 	// and not_saved_count say what stayed behind.
 	CloudEventWIPPushed = "wip_pushed"
@@ -400,6 +401,11 @@ type CloudConfig struct {
 	WorkspaceDefaultSize  string `json:"workspaceDefaultSize,omitempty"`
 	// CanSetDefaultSize: the caller is a workspace owner or admin.
 	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
+	// CrewPerSandbox is how many crew threads may work in one sandbox, 1 = never share, up to MaxCrewPerSandbox (TON-430).
+	// CrewPerSandboxSet: an owner or admin has set it. Whoever may set the default size may set it.
+	CrewPerSandbox    int  `json:"crewPerSandbox,omitempty"`
+	CrewPerSandboxSet bool `json:"crewPerSandboxSet,omitempty"`
+	MaxCrewPerSandbox int  `json:"maxCrewPerSandbox,omitempty"`
 	// RatesSet: the deployment has per-second rates, so sizes may show a price.
 	RatesSet bool        `json:"ratesSet,omitempty"`
 	Limits   CloudLimits `json:"limits"`
@@ -435,6 +441,7 @@ type CloudThreadRef struct {
 
 // CloudSandbox is one sandbox record (GET /api/cloud/sandboxes[/{id}]).
 type CloudSandbox struct {
+	CloudSharedThreads
 	ID          string           `json:"id"` // sbx_<ulid>
 	WorkspaceID string           `json:"workspaceId,omitempty"`
 	OwnerUserID string           `json:"ownerUserId,omitempty"`
@@ -504,6 +511,8 @@ type CloudSandbox struct {
 	KeepUntil  string `json:"keepUntil,omitempty"`
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
+	// SavedPulls: the pull requests on GitHub that have its work, where no branch has it any more (TON-469).
+	SavedPulls []int  `json:"savedPulls,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`
@@ -536,7 +545,9 @@ type CloudSandboxEvent struct {
 	ActorID   string `json:"actorId,omitempty"`
 	ActorName string `json:"actorName,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
-	Run       int    `json:"run,omitempty"`
+	// Thread is that of a turn that started, when the reader can open it: a shared sandbox has several.
+	Thread *CloudThreadRef `json:"thread,omitempty"`
+	Run    int             `json:"run,omitempty"`
 	// RequestID: the ton618 request id of the call that caused the event (the sandbox's own,
 	// or the per-call id for admin/user actions). ProviderRequestID: the provider's own request
 	// or trace id from the response, when it returns one.

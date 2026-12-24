@@ -235,8 +235,10 @@ func (d *DB) DeleteUserQueuedMessages(ctx context.Context, workspaceID, threadID
 		if out, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
 			return err
 		}
-		_, err = dropQueued(ctx, tx, "skipped", "Its sender left", where, args...)
-		return err
+		if _, err = dropQueued(ctx, tx, "skipped", "Its sender left", where, args...); err != nil {
+			return err
+		}
+		return dropUserNotes(ctx, tx, workspaceID, strings.TrimSpace(threadID), []string{strings.TrimSpace(userID)})
 	})
 	return out, err
 }

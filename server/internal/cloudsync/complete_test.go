@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,48 @@ func TestCompletePush(t *testing.T) {
 			tree := r.git(r.remote, "rev-parse", "refs/heads/ton/fix^{tree}")
 			r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
 			r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
+		}, false, nil, false},
+		"squashed, and the pull request has its commit": {func(r *pushRig, _ string) { squash(r) }, true, nil, false},
+		"squashed, and one more commit here": {func(r *pushRig, _ string) {
+			squash(r)
+			r.write("app.txt", "v3\n")
+			r.commit("later")
+		}, false, nil, false},
+		"squashed, and a changed file": {func(r *pushRig, _ string) { squash(r); r.write("app.txt", "v3\n") }, false, nil, false},
+		"squashed, and a secret file":  {func(r *pushRig, _ string) { squash(r); r.write(".env", "x") }, false, []string{".env"}, false},
+		"squashed, and a stash": {func(r *pushRig, _ string) {
+			squash(r)
+			r.write("app.txt", "v3\n")
+			r.git(r.work, "stash", "-q")
+		}, false, nil, false},
+		"squashed, and another branch with a commit": {func(r *pushRig, _ string) {
+			squash(r)
+			r.git(r.work, "checkout", "-q", "-b", "side")
+			r.write("side.txt", "x")
+			r.commit("side")
+			r.git(r.work, "checkout", "-q", "ton/fix")
+		}, false, nil, false},
+		"squashed on a host that is not GitHub":      {func(r *pushRig, _ string) { squash(r); r.at("git.example.com") }, false, nil, false},
+		"squashed on a host with GitHub in its path": {func(r *pushRig, _ string) { squash(r); r.at("git.example.com/github.com") }, false, nil, false},
+		"squashed in a folder here with the name of GitHub": {func(r *pushRig, _ string) {
+			r.write(".gitignore", "node_modules/\nbuild/\n.env\ngithub.com\n")
+			r.save()
+			squash(r)
+			if err := os.Symlink(filepath.Dir(r.remote), filepath.Join(r.work, "github.com")); err != nil {
+				r.t.Fatal(err)
+			}
+			r.git(r.work, "remote", "set-url", "origin", "github.com/remote.git")
+		}, false, nil, false},
+		"squashed on GitLab": {func(r *pushRig, _ string) {
+			squash(r)
+			r.at("gitlab.com")
+			r.git(r.remote, "update-ref", "refs/merge-requests/7/head", "refs/pull/7/head")
+			r.git(r.remote, "update-ref", "-d", "refs/pull/7/head")
+		}, false, nil, false},
+		"its branch moved back, and the pull request has its commit": {func(r *pushRig, _ string) {
+			r.at("github.com")
+			r.git(r.remote, "update-ref", "refs/pull/7/head", "refs/heads/ton/fix")
+			r.git(r.remote, "update-ref", "refs/heads/ton/fix", "refs/heads/main")
 		}, false, nil, false},
 		"the remote does not answer": {func(r *pushRig, _ string) {
 			if err := os.Rename(r.remote, r.remote+".away"); err != nil {
@@ -134,13 +177,16 @@ func TestCompletePush(t *testing.T) {
 				t.Fatal("nothing was pushed")
 			}
 			tc.change(r, root)
-			left, doubt, err := r.push().Complete(context.Background(), root)
-			if (err != nil) != tc.fails || (err == nil && doubt == "" && len(left) == 0) != tc.complete || !slices.Equal(left, tc.left) {
-				t.Fatalf("left %q, doubt %q, %v, want complete %v, left %q", left, doubt, err, tc.complete, tc.left)
+			proof, err := r.push().Complete(context.Background(), root)
+			if (err != nil) != tc.fails || (err == nil && proof.Complete()) != tc.complete || !slices.Equal(proof.Left, tc.left) {
+				t.Fatalf("%+v, %v, want complete %v, left %q", proof, err, tc.complete, tc.left)
+			}
+			if want := map[bool]int{true: 7}[strings.HasPrefix(name, "squashed, and") && proof.Doubt == "" && name != "squashed, and the branch is deleted"]; proof.Pull != want {
+				t.Fatalf("pull request %d, want %d", proof.Pull, want)
 			}
 		})
 	}
-	if _, _, err := newPushRig(t).push().Complete(context.Background(), ""); err == nil {
+	if _, err := newPushRig(t).push().Complete(context.Background(), ""); err == nil {
 		t.Fatal("complete without a known workspace")
 	}
 }
@@ -161,27 +207,27 @@ func TestCompletePushLooksIntoIgnoredFolders(t *testing.T) {
 	if res := r.save(); res.Commit == "" {
 		t.Fatal("nothing pushed")
 	}
-	if left, doubt, err := r.push().Complete(context.Background(), root); err != nil || doubt != "" || left != nil {
-		t.Fatalf("setup: %q %q %v", left, doubt, err)
+	if proof, err := r.push().Complete(context.Background(), root); err != nil || !proof.Complete() {
+		t.Fatalf("setup: %+v %v", proof, err)
 	}
 	if !cloudsync.IsSecretPath("generated/.env") {
 		t.Fatal("fixture mismatch")
 	}
 	r.write("generated/.env", "synthetic fixture\n")
-	if left, doubt, err := r.push().Complete(context.Background(), root); err != nil || doubt != "" || !slices.Equal(left, []string{"generated/.env"}) {
-		t.Errorf("left %q, doubt %q, %v, want it to name generated/.env", left, doubt, err)
+	if proof, err := r.push().Complete(context.Background(), root); err != nil || proof.Doubt != "" || !slices.Equal(proof.Left, []string{"generated/.env"}) {
+		t.Errorf("%+v, %v, want it to name generated/.env", proof, err)
 	}
 }
 
 // A check that ends well and says nothing, or only half of its answer, is no proof (TH-2784).
 func TestCompletePushNeedsAFullAnswer(t *testing.T) {
 	const empty = "H4sIAAAAAAAAAwMAAAAAAAAAAAA=\n"
-	for _, out := range []string{"", "\n", "complete\n", "complete\n\n", "complete\nH4sIAAAA", "complete\n" + empty + empty} {
+	for _, out := range []string{"", "\n", "complete\n", "complete\n\n", "complete\nH4sIAAAA", "complete\n" + empty + empty, "complete 7\n" + empty + empty, "complete x\n" + empty + empty + empty} {
 		push := cloudsync.BranchPush{Branch: "ton/fix", Default: "main", Run: func(context.Context, string, []byte) (cloudsync.ShellOutput, error) {
 			return cloudsync.ShellOutput{Stdout: out}, nil
 		}}
-		if left, doubt, err := push.Complete(context.Background(), "/workspace"); err == nil {
-			t.Errorf("the answer %q: left %q, doubt %q, no error", out, left, doubt)
+		if proof, err := push.Complete(context.Background(), "/workspace"); err == nil {
+			t.Errorf("the answer %q: %+v, no error", out, proof)
 		}
 	}
 }
@@ -205,4 +251,26 @@ func moveOn(r *pushRig, from, to string) {
 	r.git(filepath.Dir(clone), "clone", "-q", "-b", from, r.remote, clone)
 	r.git(clone, "commit", "-q", "--allow-empty", "-m", "later")
 	r.git(clone, "push", "-q", "origin", "HEAD:refs/heads/"+to)
+}
+
+// at gives the clone's remote an address at host. Git's ssh command answers from the folder on this computer, so that
+// nothing leaves it.
+func (r *pushRig) at(host string) {
+	r.t.Helper()
+	ssh := filepath.Join(r.t.TempDir(), "ssh")
+	script := "#!/bin/sh\nfor a in \"$@\"; do cmd=$a; done\nexec ${cmd%% *} " + r.remote + "\n"
+	if err := os.WriteFile(ssh, []byte(script), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	r.git(r.work, "config", "core.sshCommand", ssh)
+	r.git(r.work, "remote", "set-url", "origin", "ssh://git@"+host+"/acme/app.git")
+}
+
+// squash merges ton/fix as GitHub does it: one new commit on main, the branch deleted, its last commit kept for pull request 7.
+func squash(r *pushRig) {
+	r.at("github.com")
+	r.git(r.remote, "update-ref", "refs/pull/7/head", "refs/heads/ton/fix")
+	tree := r.git(r.remote, "rev-parse", "refs/heads/ton/fix^{tree}")
+	r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
+	r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
 }

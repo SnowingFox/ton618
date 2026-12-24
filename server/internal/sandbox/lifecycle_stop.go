@@ -16,7 +16,12 @@ import (
 type Actor struct {
 	Kind string // user | policy | system
 	ID   string
+	// Person is who a turn acts for, when ID is its thread.
+	Person string
 }
+
+// person is who has to be allowed to use Cloud for this.
+func (a Actor) person() string { return firstNonEmpty(a.Person, a.ID) }
 
 // Pause pauses a running sandbox (filesystem or memory, as the service supports).
 // Refuses with db.ErrConflict while any turn holds a lease on the sandbox (except max-run policy).
@@ -29,7 +34,7 @@ func (s *Service) Pause(ctx context.Context, id string, actor Actor, reason stri
 func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, actor Actor, reason string, keep bool) (db.CloudSandboxRow, error) {
 	unlockOp := s.lockSandboxOp(id)
 	r, err := s.db.GetCloudSandbox(ctx, id)
-	force := reason == protocol.CloudEndMaxRun || (keep && reason != protocol.CloudEndIdle)
+	force := reason == protocol.CloudEndMaxRun || (keep && reason != protocol.CloudEndIdle && reason != pausedToSave)
 	e := s.entry(r.ServiceID)
 	switch {
 	case err != nil:

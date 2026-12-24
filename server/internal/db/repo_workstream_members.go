@@ -92,6 +92,9 @@ func (d *DB) ChangeWorkstreamMembers(ctx context.Context, expected protocol.Thre
 	if err != nil {
 		return nil, false, err
 	}
+	if err := dropUserNotes(ctx, tx, room.WorkspaceID, room.ID, removed); err != nil {
+		return nil, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, false, err
 	}

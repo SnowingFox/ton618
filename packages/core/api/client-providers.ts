@@ -152,6 +152,11 @@ export const providerClientMethods = {
     return asArray<NodeInfo>(data);
   },
 
+  /** Keep a Mac awake while agents work on it (TON-473). Its owner only. */
+  setKeepAwake(this: Ton618ApiTransport, nodeId: string, on: boolean): Promise<NodeInfo> {
+    return this.request<NodeInfo>(`/api/nodes/${enc(nodeId)}/keep-awake`, { method: "PUT", body: { on } });
+  },
+
   // Providers
   async listProviders(this: Ton618ApiTransport, signal?: AbortSignal): Promise<ProviderConfig[]> {
     const data = await this.request<unknown>("/api/providers", { signal });

@@ -12,9 +12,29 @@ import (
 
 // Resume resumes a paused sandbox on request (user action; turns resume through Ensure).
 func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
+	return s.wake(ctx, id, actor, false)
+}
+
+// Restart pauses a sandbox and starts it again, without its programs when the service can do that. It refuses like Pause
+// while a turn runs there. A paused one is only started.
+func (s *Service) Restart(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err == nil {
-		err = s.refuse(actor.ID, r.OwnerUserID)
+		err = s.refuse(actor.person(), r.OwnerUserID) // before it pauses: whoever may not wake it would leave it asleep
+	}
+	if err == nil && r.State != protocol.CloudSandboxPaused {
+		r, err = s.Pause(ctx, id, actor, "restart")
+	}
+	if err != nil {
+		return r, err
+	}
+	return s.wake(ctx, id, actor, true)
+}
+
+func (s *Service) wake(ctx context.Context, id string, actor Actor, fresh bool) (db.CloudSandboxRow, error) {
+	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.person(), r.OwnerUserID)
 	}
 	if err != nil {
 		return r, err
@@ -36,7 +56,7 @@ func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudS
 	if r.State != protocol.CloudSandboxPaused {
 		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
-	st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID}, r)
+	st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID, Fresh: fresh}, r)
 	if err != nil {
 		return r, err
 	}
@@ -212,7 +232,7 @@ func (s *Service) TouchInteractive(ctx context.Context, id string) error {
 func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err == nil {
-		err = s.refuse(actor.ID, r.OwnerUserID)
+		err = s.refuse(actor.person(), r.OwnerUserID)
 	}
 	if err != nil {
 		return r, err

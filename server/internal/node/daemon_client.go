@@ -11,14 +11,17 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/keepawake"
 	"github.com/SnowingFox/ton618/server/internal/savedwork"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -120,6 +123,9 @@ type DaemonClient struct {
 	draining   map[*daemonSession]struct{} // sessions of a draining server generation (node.drain)
 
 	cloudSync cloudsync.Endpoint
+
+	keepAwake atomic.Bool  // the owner's switch, as the server last said (TON-473)
+	running   atomic.Int32 // streamed processes: agents and long jobs, never one-shot commands
 }
 
 // NewDaemonClient constructs a DaemonClient with safe defaults.
@@ -144,10 +150,7 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 		cfg.Kind = "daemon"
 	}
 	if len(cfg.Capabilities) == 0 {
-		cfg.Capabilities = append([]string(nil), DefaultCapabilities...)
-		if ptySupportedOnOS() {
-			cfg.Capabilities = append(cfg.Capabilities, CapabilityPTY)
-		}
+		cfg.Capabilities = append(append([]string(nil), DefaultCapabilities...), hostCapabilities()...)
 	}
 	if cfg.MetricsInterval <= 0 {
 		cfg.MetricsInterval = 15 * time.Second
@@ -183,6 +186,9 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 	backoff := time.Second
 	const maxBackoff = 30 * time.Second
 	defer c.killDetached()
+	if slices.Contains(c.cfg.Capabilities, CapabilityKeepAwake) {
+		go keepawake.New(c.wantsAwake, c.cfg.Logger.Printf).Run(ctx)
+	}
 
 	for {
 		if ctx.Err() != nil {
@@ -225,6 +231,9 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 		}
 	}
 }
+
+// wantsAwake: the switch is on and an agent runs here, with or without a connection.
+func (c *DaemonClient) wantsAwake() bool { return c.keepAwake.Load() && c.running.Load() > 0 }
 
 // RunOnce establishes a single session with ton618-server and processes frames until disconnect or ctx cancel.
 func (c *DaemonClient) RunOnce(ctx context.Context) error { return c.runSession(ctx, "") }
@@ -790,6 +799,12 @@ func (s *daemonSession) dispatch(f Frame) {
 
 	case FrameCloudSync:
 		go s.handleCloudSync(f)
+
+	case FrameKeepAwake:
+		var p KeepAwakePayload
+		if json.Unmarshal(f.Payload, &p) == nil {
+			s.client.keepAwake.Store(p.On)
+		}
 
 	case FrameCredentialResult, FrameGitIdentityResult, FrameError, FramePong:
 		s.deliver(f)

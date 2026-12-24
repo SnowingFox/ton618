@@ -34,7 +34,7 @@ func newHoldEnv(t *testing.T) *holdEnv {
 	if err := store.SeedLocalDefaults(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"thread_queued_messages", "crew_updates", "turn_hold_log"} {
+	for _, table := range []string{"thread_queued_messages", "crew_updates", "turn_hold_log", "thread_notes"} {
 		if _, err := store.Pool().Exec(ctx, `DELETE FROM `+table); err != nil {
 			t.Fatal(err)
 		}

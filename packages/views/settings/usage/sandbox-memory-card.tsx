@@ -18,6 +18,7 @@ import {
 } from "@ton618/ui";
 import { CLOUD_STATES, gbText } from "../../cloud/cloud-model";
 import { CloudSizePicker } from "../../cloud/cloud-size-picker";
+import { CrewPerSandboxPicker } from "../../cloud/crew-per-sandbox-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
 import { SharedSandboxThreads } from "../../cloud/shared-sandbox-threads";
@@ -88,9 +89,17 @@ export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: strin
         </div>
       )}
       {config?.canSetDefaultSize && config.sizes.length > 0 && (
-        <div className="-mb-1 flex min-h-7 items-center justify-between gap-3 border-t-[0.5px] border-border-1 pt-2 text-caption text-muted-foreground-2">
-          <span>Default size</span>
-          <CloudSizePicker config={config} />
+        <div className="-mb-1 flex flex-col border-t-[0.5px] border-border-1 pt-2 text-caption text-muted-foreground-2">
+          <div className="flex min-h-7 items-center justify-between gap-3">
+            <span>Default size</span>
+            <CloudSizePicker config={config} />
+          </div>
+          {(config.maxCrewPerSandbox ?? 0) > 1 && (
+            <div className="flex min-h-7 items-center justify-between gap-3">
+              <span>Crew per sandbox</span>
+              <CrewPerSandboxPicker config={config} />
+            </div>
+          )}
         </div>
       )}
     </UsageCard>

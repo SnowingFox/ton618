@@ -7,12 +7,27 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/keepawake"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // CapabilityPTY is advertised in RegisterPayload.Capabilities by daemons (v0.2.6+) and
 // EmbeddedLocalNode on platforms that support interactive PTY shell sessions (TON-246).
 const CapabilityPTY = "pty"
+
+// CapabilityKeepAwake is advertised by a Mac that can stay awake while agents work (TON-473).
+const CapabilityKeepAwake = "keep-awake"
+
+// hostCapabilities are what this computer can do besides the defaults.
+func hostCapabilities() (caps []string) {
+	if ptySupportedOnOS() {
+		caps = append(caps, CapabilityPTY)
+	}
+	if keepawake.Supported() {
+		caps = append(caps, CapabilityKeepAwake)
+	}
+	return caps
+}
 
 const (
 	// DefaultPTYIdleTimeout closes an interactive device PTY if no input/resize/signal arrives.

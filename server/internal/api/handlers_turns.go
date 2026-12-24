@@ -208,7 +208,9 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	var in struct {
 		Message     string                    `json:"message"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
-		Done        bool                      `json:"done"` // the crew's job for its captain is finished
+		Done        bool                      `json:"done"`    // the crew's job for its captain is finished
+		NoReply     bool                      `json:"noReply"` // one-way: it never starts a turn
+		Now         bool                      `json:"now"`     // urgent: an idle captain gets it at once
 		messageShares
 	}
 	if err := decodeJSON(r, &in); err != nil {
@@ -220,6 +222,17 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	if in.Done && source.Report != protocol.CrewReportDone {
 		writeError(w, http.StatusBadRequest, "not_your_captain", "only crew can report a job as done, to its own captain")
 		return
+	}
+	if in.NoReply && (in.Done || in.Now) {
+		writeError(w, http.StatusBadRequest, "validation_error", "a message that needs no reply can't be --done or --now")
+		return
+	}
+	if in.NoReply && (len(in.Attachments) > 0 || !in.empty()) {
+		writeError(w, http.StatusBadRequest, "validation_error", "a message that needs no reply carries text only: send files and quotes without --no-reply")
+		return
+	}
+	if source.NoReply = in.NoReply; in.NoReply && target.IsCaptain && !sender.IsCaptain {
+		source.Report = protocol.CrewReportRoutine // nobody has to answer it, so its owner isn't told either
 	}
 	body := strings.TrimSpace(in.Message)
 	if body == "" && len(in.Attachments) == 0 && in.empty() {
@@ -246,7 +259,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// Starting a turn on an idle crew thread counts toward its captain's maxConcurrentCrew.
-	if target.CaptainID != "" && target.Status == protocol.ThreadStatusIdle {
+	if !in.NoReply && target.CaptainID != "" && target.Status == protocol.ThreadStatusIdle {
 		if bot, err := s.db.GetThread(r.Context(), target.CaptainID); err == nil && bot.IsCaptain {
 			unlock, ok := s.crewLimitAllowsExcluding(w, r, bot, target.ID)
 			if !ok {
@@ -263,14 +276,22 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 	if in.Done {
 		message += "\n" + turn.CrewDoneNote
 	}
+	mode := turn.TellRoutine
+	switch {
+	case in.NoReply:
+		mode = turn.TellNoReply
+		message += "\n" + turn.NoReplyNote
+	case in.Done, in.Now:
+		mode = turn.TellNow
+	}
 	_, callerUserID := s.machineWorkspace(r)
-	res, err := s.coordinator.SendOrSteer(r.Context(), target.ID, turn.StartTurnInput{
+	res, err := s.coordinator.Tell(r.Context(), target.ID, turn.StartTurnInput{
 		Message:     message,
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
 		AutoWake:    true,
 		Source:      source,
-	})
+	}, mode)
 	if err != nil {
 		writeSendTurnError(w, err)
 		return

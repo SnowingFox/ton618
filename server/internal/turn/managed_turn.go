@@ -35,6 +35,8 @@ type managedTurn struct {
 	// agents are the processes of this turn's agent. When the server ends the turn, it writes down whether
 	// the agent has ended.
 	agents harness.AgentProcesses
+	// tookNotes: messages that waited for a turn are in its prompt (notes.go).
+	tookNotes atomic.Bool
 	// stopped: somebody pressed Stop.
 	stopped atomic.Bool
 	// storesMessages: what is sent to the turn is stored and becomes the next turn. A Cloud turn does that until it
@@ -377,6 +379,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	// Messages queued during setup were never run: the composer takes them back, and chat
 	// connectors clear any typing reactions left on them (plus on a cancelled turn itself).
 	pendingDropped := l.m.drainPending()
+	c.notesUnread(l)
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {

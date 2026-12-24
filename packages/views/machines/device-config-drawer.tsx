@@ -30,6 +30,7 @@ import {
 import { DeviceAudienceRows, DeviceScopeTrack, scopeCaption } from "./device-audience-controls";
 import { isImeEnter, shareDialogAfterRevision } from "./device-settings-model";
 import { DeviceFacts, DeviceSheetHeader } from "./device-settings-cards";
+import { KeepAwakeSetting } from "./keep-awake-setting";
 import { SshKeyForm } from "./ssh-host-form";
 
 export function DeviceSheet({
@@ -181,6 +182,8 @@ export function DeviceConfigDrawer({ device, onClose }: { device: PairedDevice; 
           </FactRow>
         )}
       </SettingsGroup>
+
+      <KeepAwakeSetting nodeId={device.nodeId} />
 
       <SettingsGroup label="Access & visibility">
         {configurable ? (

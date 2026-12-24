@@ -108,6 +108,8 @@ type SavedWork struct {
 	// exists only in the sandbox, except NotSaved. Doubt says what is missing for it.
 	Complete bool
 	Doubt    string
+	// Pulls: the pull requests on GitHub that have the work, where no branch has it any more (TON-469).
+	Pulls []int
 }
 
 type checkoutHintKey struct{}
@@ -141,6 +143,20 @@ func WithOwnWorkOnly(ctx context.Context, others []db.CloudMember) context.Conte
 func OwnWorkOnly(ctx context.Context) (others []db.CloudMember, ok bool) {
 	others, ok = ctx.Value(ownWorkKey{}).([]db.CloudMember)
 	return others, ok
+}
+
+type sharedDiskKey struct{}
+
+// withSharedDisk tells a WorkSaver that several threads work or worked on this disk. The thread whose work it saves may no
+// longer be one of them, so the save does not depend on what a command in the sandbox may do.
+func withSharedDisk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sharedDiskKey{}, true)
+}
+
+// OnSharedDisk: see withSharedDisk.
+func OnSharedDisk(ctx context.Context) bool {
+	shared, _ := ctx.Value(sharedDiskKey{}).(bool)
+	return shared
 }
 
 // SetWorkSaver wires the WIP saver used before timeout/idle kills.
