@@ -51,7 +51,6 @@ export interface UseComposerMenusParams {
   caretPos: number;
   setCaretPos: (pos: number) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
-  slashMenuRef: React.RefObject<HTMLDivElement | null>;
   focusInputAt: (pos: number) => void;
   resolvedThreadId?: string | null;
   target?: ExecutionTarget;
@@ -84,7 +83,6 @@ export function useComposerMenus({
   onChange,
   caretPos,
   textareaRef,
-  slashMenuRef,
   focusInputAt,
   resolvedThreadId,
   target,
@@ -267,14 +265,6 @@ export function useComposerMenus({
   React.useEffect(() => {
     setMenuIndex(0);
   }, [slashToken?.query, mentionSearch, mentionCategory, slashSubmenu]);
-
-  React.useEffect(() => {
-    if (!slashOpen) return;
-    const active = slashMenuRef.current?.querySelector<HTMLElement>(
-      `[data-slash-idx="${menuIndex}"]`,
-    );
-    active?.scrollIntoView({ block: "nearest" });
-  }, [slashOpen, menuIndex, slashMenuRef]);
 
   const syncPlanModeFromText = (nextText: string) => {
     const nextHasPlan = hasLeadingPlanToken(nextText);
@@ -520,7 +510,14 @@ export function useComposerMenus({
     setSlashSubmenu,
     slashRows,
     slashOpen,
-    menuIndex,
+    /** What both menus take. */
+    menuProps: {
+      highlighted: Math.min(menuIndex, Math.max(0, (slashOpen ? slashRows : mentionRows).length - 1)),
+      /** Changes with what the open menu lists: the text after `@` or `/`, or the submenu. */
+      listKey: `${slashSubmenu ?? ""}/${slashToken?.query ?? mentionToken?.query ?? ""}`,
+      onHighlight: setMenuIndex,
+      onDismiss: () => setMenuDismissed(true),
+    },
     setMenuIndex,
     setMenuDismissed,
     executeSlash,

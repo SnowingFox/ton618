@@ -21,7 +21,10 @@ export function loadRecentMentions(): MentionEntity[] {
   try {
     const raw = JSON.parse(store.getItem(KEY) ?? "[]") as unknown;
     if (!Array.isArray(raw)) return [];
-    return raw.filter((e): e is MentionEntity => Boolean(e && typeof e === "object" && "key" in e && "token" in e));
+    return raw
+      .filter((e): e is MentionEntity => Boolean(e && typeof e === "object" && "key" in e && "token" in e))
+      // Captains picked before TON-465 were stored as "active now ago".
+      .map((e) => (e.subtitle?.endsWith(" now ago") ? { ...e, subtitle: e.subtitle.slice(0, -" ago".length) } : e));
   } catch {
     return [];
   }
