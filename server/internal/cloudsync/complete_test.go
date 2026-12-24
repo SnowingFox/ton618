@@ -94,6 +94,8 @@ func TestCompletePush(t *testing.T) {
 		"squashed on a host that is not GitHub":      {func(r *pushRig, _ string) { squash(r); r.at("git.example.com") }, false, nil, false},
 		"squashed on a host with GitHub in its path": {func(r *pushRig, _ string) { squash(r); r.at("git.example.com/github.com") }, false, nil, false},
 		"squashed in a folder here with the name of GitHub": {func(r *pushRig, _ string) {
+			r.write(".gitignore", "node_modules/\nbuild/\n.env\ngithub.com\n")
+			r.save()
 			squash(r)
 			if err := os.Symlink(filepath.Dir(r.remote), filepath.Join(r.work, "github.com")); err != nil {
 				r.t.Fatal(err)
@@ -107,6 +109,7 @@ func TestCompletePush(t *testing.T) {
 			r.git(r.remote, "update-ref", "-d", "refs/pull/7/head")
 		}, false, nil, false},
 		"its branch moved back, and the pull request has its commit": {func(r *pushRig, _ string) {
+			r.at("github.com")
 			r.git(r.remote, "update-ref", "refs/pull/7/head", "refs/heads/ton/fix")
 			r.git(r.remote, "update-ref", "refs/heads/ton/fix", "refs/heads/main")
 		}, false, nil, false},
