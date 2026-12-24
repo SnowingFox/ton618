@@ -87,7 +87,7 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 			save_until     = CASE WHEN use_count = $2 AND $12::boolean AND save_use = $2 AND save_until > clock_timestamp() THEN save_until WHEN use_count = $2 THEN clock_timestamp() + make_interval(secs => CASE WHEN `+late+` THEN $11::float8 ELSE $7::float8 END) ELSE save_until END,
 			save_use       = CASE WHEN use_count = $2 THEN $2 ELSE save_use END,
 			state_version = state_version + 1, updated_at = NOW()
-		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed')`,
+		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed') AND (use_count = $2 OR NOT $12::boolean)`,
 		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)

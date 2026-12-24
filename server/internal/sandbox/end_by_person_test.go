@@ -274,3 +274,150 @@ func TestEndOfASandboxThatChangesDuringEverySave(t *testing.T) {
 	}
 	e.wantKeptAsleep(sv, r, err, "the work changed while it was being saved")
 }
+
+// afterSave runs then once a save has stored its result.
+type afterSave struct {
+	*db.DB
+	then func()
+}
+
+func (s *afterSave) FinishCloudSave(ctx context.Context, id string, res db.CloudSaveResult) (db.CloudSandboxRow, error) {
+	row, err := s.DB.FinishCloudSave(ctx, id, res)
+	once(&s.then)
+	return row, err
+}
+
+// A preview writes after the save and before the end. The save doesn't have that, and the database knows it (TH-2784).
+func TestEndKeepsWhatAPreviewWroteAfterTheSave(t *testing.T) {
+	ctx := context.Background()
+	for name, running := range map[string]bool{"it was paused": false, "it was running": true} {
+		t.Run(name, func(t *testing.T) {
+			e, sv, r := pausedByHand(t)
+			if running {
+				e.wake(r.ID)
+				r = e.get(r.ID)
+			}
+			other, _ := e.sweeper(&wakeBeforeEnd{DB: e.store, wake: func() {
+				if err := e.svc.MayChange(ctx, e.get(r.ID)); err != nil {
+					t.Error(err)
+				}
+			}})
+			other.SetWorkSaver(sv)
+			_, err := other.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest)
+			e.wantKeptAsleep(sv, r, err, "the work changed after it was saved")
+		})
+	}
+}
+
+// startTurn wakes the sandbox for a turn, which then holds it.
+func (e *env) startTurn(r db.CloudSandboxRow) {
+	e.work()
+	if got := e.get(r.ID); got.State != protocol.CloudSandboxRunning || got.BusyHolder == "" || got.UseCount != r.UseCount+1 {
+		e.t.Fatalf("no turn: %s, use %d, holder %q", got.State, got.UseCount, got.BusyHolder)
+	}
+}
+
+// Somebody sends a message while an old End is on its way. Whatever its save does, it leaves that turn alone (TH-2784).
+func TestEndLeavesATurnThatStartedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		err    error
+		before bool // the End wakes the sandbox; else the turn comes after the save
+	}{
+		"before the wake, the save fails":  {errors.New("offline"), true},
+		"before the wake, it can be saved": {nil, true},
+		"after a save that failed":         {errors.New("offline"), false},
+		"after a save that was refused":    {sandbox.ErrProtectedBranch, false},
+		"after a save that worked":         {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, sv, r := pausedByHand(t)
+			sv.mu.Lock()
+			sv.err = tc.err
+			sv.mu.Unlock()
+			started := false
+			turn := func() { e.startTurn(r); started = true }
+			var store sandbox.Store = &afterSave{DB: e.store, then: turn}
+			if tc.before {
+				store = &beforeWake{DB: e.store, then: turn}
+			}
+			other, _ := e.sweeper(store)
+			other.SetWorkSaver(sv)
+			_, err := other.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest)
+			got := e.get(r.ID)
+			if !started || !errors.Is(err, db.ErrCloudStateConflict) || got.State != protocol.CloudSandboxRunning || got.BusyHolder == "" || got.UseCount != r.UseCount+1 ||
+				e.drivers[r.ServiceID].State(r.ProviderRef) != sandbox.ProviderRunning {
+				t.Fatalf("started %v, %v: %s, holder %q, use %d", started, err, got.State, got.BusyHolder, got.UseCount)
+			}
+			if got.SaveFailedAt != nil && tc.before {
+				t.Errorf("the new use carries the failure of the old End: %q", got.Error)
+			}
+		})
+	}
+}
+
+// beforeWake runs then after End has read the sandbox and before it wakes it.
+type beforeWake struct {
+	*db.DB
+	then func()
+}
+
+func (s *beforeWake) GetCloudSandbox(ctx context.Context, id string) (db.CloudSandboxRow, error) {
+	row, err := s.DB.GetCloudSandbox(ctx, id)
+	once(&s.then)
+	return row, err
+}
+
+// A heartbeat or the meter changes the row too. That says nothing about the work.
+func TestEndGoesOnAfterAHeartbeat(t *testing.T) {
+	ctx := context.Background()
+	beat := func(e *env, id string) func() {
+		return func() { e.sql(`UPDATE cloud_sandboxes SET state_version = state_version + 1 WHERE id = $1`, id) }
+	}
+	t.Run("before the end", func(t *testing.T) {
+		e, sv, r := pausedByHand(t)
+		other, _ := e.sweeper(&wakeBeforeEnd{DB: e.store, wake: beat(e, r.ID)})
+		other.SetWorkSaver(sv)
+		if out, err := other.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest); err != nil || out.State != protocol.CloudSandboxKilled || sv.count() != 1 {
+			t.Fatalf("%s, %d saves, %v", out.State, sv.count(), err)
+		}
+	})
+	t.Run("before the pause", func(t *testing.T) {
+		e, sv, r := pausedByHand(t)
+		sv.mu.Lock()
+		sv.err = sandbox.ErrProtectedBranch
+		sv.mu.Unlock()
+		other, _ := e.sweeper(&afterSave{DB: e.store, then: beat(e, r.ID)})
+		other.SetWorkSaver(sv)
+		_, err := other.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest)
+		e.wantKeptAsleep(sv, r, err, sandbox.ErrProtectedBranch.Error())
+	})
+}
+
+// beforeReason runs then before End records why it could not save.
+type beforeReason struct {
+	*db.DB
+	then func()
+}
+
+func (s *beforeReason) FinishCloudSave(ctx context.Context, id string, res db.CloudSaveResult) (db.CloudSandboxRow, error) {
+	once(&s.then)
+	return s.DB.FinishCloudSave(ctx, id, res)
+}
+
+// End couldn't wake it, and a turn could a moment later. The reason belongs to the use before that turn.
+func TestAnEndThatCouldNotWakeSaysNothingAboutANewTurn(t *testing.T) {
+	e, sv, r := pausedByHand(t)
+	started := false
+	other, _ := e.sweeper(&beforeReason{DB: e.store, then: func() {
+		e.bill.deny = false
+		e.startTurn(r)
+		started = true
+	}})
+	other.SetWorkSaver(sv)
+	e.bill.deny = true
+	_, err := other.Kill(context.Background(), r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest)
+	if got := e.get(r.ID); !started || !errors.Is(err, db.ErrCloudStateConflict) || got.State != protocol.CloudSandboxRunning || got.BusyHolder == "" || got.SaveFailedAt != nil || got.Error != "" {
+		t.Fatalf("started %v, %v: %s, holder %q, failed %v, %q", started, err, got.State, got.BusyHolder, got.SaveFailedAt, got.Error)
+	}
+}
