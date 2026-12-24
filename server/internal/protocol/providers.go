@@ -30,6 +30,7 @@ type ModelCatalogEntry struct {
 	RouteID         string         `json:"routeId"`
 	RouteKind       ModelRouteKind `json:"routeKind"`
 	RouteLabel      string         `json:"routeLabel"`
+	RouteScope      string         `json:"routeScope,omitempty"`
 	Harnesses       []HarnessID    `json:"harnesses"`
 	ContextWindow   int            `json:"contextWindow"`
 	MaxOutputTokens *int           `json:"maxOutputTokens,omitempty"`

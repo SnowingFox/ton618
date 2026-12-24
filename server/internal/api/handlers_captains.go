@@ -92,6 +92,7 @@ func (s *Server) BuildFleetSummaryForViewer(ctx context.Context, workspaceID, vi
 		}
 	}
 
+	s.hidePersonalRoutes(ctx, viewerUserID, allThreads, nil, nil)
 	targets, _ := s.db.ListTargets(ctx, workspaceID)
 	targetNames := make(map[string]string, len(targets))
 	for _, tgt := range s.visibleTargets(ctx, auth.Principal{WorkspaceID: workspaceID, UserID: viewerUserID}, targets) {
@@ -297,7 +298,7 @@ func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, 
 		}
 	}
 	return protocol.CaptainCard{
-		Thread:     captain,
+		Thread:     s.db.PersonalRouteOwners(ctx, captain.AppendRouteIDs(nil)).ThreadFor(viewerUserID, captain),
 		TargetName: tName,
 		NeedsYou:   threadNeedsAttention(captain.Status),
 		Preview:    truncatePreview(captain.CaptainDescription, 140),
@@ -432,7 +433,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	if in.Effort == "" {
 		in.Effort = protocol.EffortHigh
 	}
-	if !s.refuseOfficialOff(w, in.RouteID, in.ModelKey) {
+	if !s.allowCaptainRoutes(w, r, routeID, in.BotConfig) || !s.refuseOfficialOff(w, in.RouteID, in.ModelKey) {
 		return
 	}
 	modelKey, routeID = s.dropOfficialDefault(modelKey, routeID) // TON-200: inherited from a project
@@ -652,6 +653,9 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	if in.RouteID != nil {
 		existing.RouteID = strings.TrimSpace(*in.RouteID)
 	}
+	if (in.RouteID != nil || in.BotConfig != nil) && !s.allowCaptainRoutes(w, r, existing.RouteID, in.BotConfig) {
+		return
+	}
 	if in.Effort != nil {
 		existing.Effort = *in.Effort
 	}
@@ -813,7 +817,7 @@ func (s *Server) handleListCaptainCrew(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, crew)
+	writeJSON(w, http.StatusOK, s.threadsForViewer(r, crew))
 }
 
 // handleRecruitCaptainCrew puts an existing thread in a captain's crew. The captain's agent then
@@ -892,7 +896,7 @@ func (s *Server) handleRecruitCaptainCrew(w http.ResponseWriter, r *http.Request
 			Thread:      &cp,
 		})
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.threadForViewer(r, updated))
 }
 
 func (s *Server) handleReleaseCaptainCrew(w http.ResponseWriter, r *http.Request) {

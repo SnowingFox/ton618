@@ -6,7 +6,7 @@ import {
   useDiscoverProviders,
   useProbeQuotas,
 } from "@ton618/core";
-import { cn, toast } from "@ton618/ui";
+import { Button, cn, toast } from "@ton618/ui";
 import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
@@ -26,7 +26,7 @@ export function ModelsSettings(): React.JSX.Element {
   const refreshing = discoverProviders.isPending || probeQuotas.isPending;
   const nav = useNavigation();
   const connectTarget = parseConnectTarget(nav.searchParams.get("connect"));
-  const gatewayRef = React.useRef<HTMLDivElement>(null);
+  const gatewayRef = React.useRef<HTMLElement>(null);
 
   // `official` scrolls to the Official gateway card; codex/claude open the connect sheet
   // (ConnectionsSection). The param is dropped once handled so a refresh doesn't reopen it.
@@ -66,13 +66,14 @@ export function ModelsSettings(): React.JSX.Element {
     <div className="flex flex-col gap-8">
       <SettingsPageHeader
         title="Models"
-        description="Manage provider connections, local relay status, and available models."
+        description={<span className="block text-balance max-sm:max-w-[calc(100vw-96px)]">Your models are private. Workspace models are shared.</span>}
         actions={
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             disabled={refreshing}
             onClick={handleRefresh}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-secondary/75 px-3 text-label font-medium text-foreground transition-colors hover:bg-secondary disabled:pointer-events-none disabled:opacity-50"
           >
             <RefreshCw
               className={cn(
@@ -80,17 +81,15 @@ export function ModelsSettings(): React.JSX.Element {
                 refreshing && "animate-spin",
               )}
             />
-            <span>{refreshing ? "Refreshing…" : "Refresh"}</span>
-          </button>
+            <span className="max-sm:sr-only">{refreshing ? "Refreshing…" : "Refresh"}</span>
+          </Button>
         }
       />
       <ConnectionsSection
         connectTarget={connectTarget === "codex" || connectTarget === "claude" ? connectTarget : null}
         onConnectHandled={clearConnectParam}
       />
-      <div ref={gatewayRef} className="scroll-mt-6">
-        <GatewaySection />
-      </div>
+      <GatewaySection ref={gatewayRef} />
       <ModelCatalogSection />
     </div>
   );

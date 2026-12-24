@@ -1,6 +1,5 @@
 import * as React from "react";
 import { Laptop, Search, X } from "lucide-react";
-import { ADMIN_ONLY_HINT } from "@ton618/core";
 import { Button, Input, Pressable, ProviderLogo, SheetTitle } from "@ton618/ui";
 import type { SubscriptionView } from "./model-catalog";
 import {
@@ -22,7 +21,7 @@ export interface ConnectionPickerStepProps {
     items: readonly ProviderPreset[];
   }[];
   isDesktop: boolean;
-  canShare: boolean;
+  scope: "personal" | "workspace";
   subscriptionByKey: ReadonlyMap<string, SubscriptionView>;
   disconnectedProviders?: ReadonlySet<string>;
   magpieDisconnected: boolean;
@@ -36,7 +35,7 @@ export function ConnectionPickerStep({
   onSearchChange,
   filteredGroups,
   isDesktop,
-  canShare,
+  scope,
   subscriptionByKey,
   disconnectedProviders,
   magpieDisconnected,
@@ -48,7 +47,7 @@ export function ConnectionPickerStep({
     <>
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border-1 px-6 py-4">
         <SheetTitle className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
-          Add a connection
+          {scope === "workspace" ? "Add workspace endpoint" : "Add personal connection"}
         </SheetTitle>
         <Button
           type="button"
@@ -170,7 +169,7 @@ export function ConnectionPickerStep({
                           <ProviderLogo provider={preset.logo} size={16} mono />
                         </span>
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-[13px] font-medium text-foreground">
                               {preset.name}
                             </span>
@@ -190,11 +189,6 @@ export function ConnectionPickerStep({
                     );
                   })}
                 </div>
-                {!canShare && (
-                  <span className="text-[11.5px] text-muted-foreground-3">
-                    {ADMIN_ONLY_HINT}
-                  </span>
-                )}
               </div>
             ))}
           </div>

@@ -147,13 +147,13 @@ export function SubscriptionConnectionRow({
     <div ref={rowRef} data-slot="subscription-row" data-highlighted={highlighted || undefined}>
       <div
         data-on={highlighted || undefined}
-        className="flex flex-col gap-2 px-4 py-3.5 transition-colors duration-700 hover:bg-card-hover/50 data-[on]:bg-secondary/70 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] sm:items-center sm:gap-2.5"
+        className="flex flex-col gap-2 rounded-(--radius-card) px-3 py-2.5 transition-colors duration-700 hover:bg-card-hover/50 data-[on]:bg-secondary/70 sm:grid sm:grid-cols-[minmax(0,1fr)_80px_80px_58px_104px] sm:items-center sm:gap-2.5"
       >
         {/* Account */}
         <div className="flex min-w-0 items-center gap-3">
           <span
             className={cn(
-              "flex size-9 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
+              "flex size-6 shrink-0 items-center justify-center text-muted-foreground-1 transition-opacity",
               !connected && "opacity-50",
             )}
           >
@@ -357,7 +357,7 @@ export function SubscriptionConnectionRow({
 
         {/* Mobile compact quota strip */}
         {connected && (win5h || win7d) && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-12 sm:hidden">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pl-9 sm:hidden">
             {win5h && (
               <span className="inline-flex items-center gap-1.5 text-caption">
                 <span className="text-muted-foreground-3">5h</span>

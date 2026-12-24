@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  useCanChangeWorkspaceConfig,
   useCreateProvider,
   usePlatform,
   useProbeProvider,
@@ -13,6 +12,7 @@ import { toast } from "@ton618/ui";
 import type { SubscriptionView } from "./model-catalog";
 import {
   PROVIDER_PRESETS,
+  WORKSPACE_PRESETS,
   connectionCheckFingerprint,
   filterProviderPresets,
   findPresetForProvider,
@@ -38,6 +38,7 @@ interface ProbeState {
 }
 
 export interface UseConnectionSheetParams {
+  scope: "personal" | "workspace";
   open: boolean;
   onOpenChange: (open: boolean) => void;
   editingProvider: ProviderConfig | null;
@@ -49,6 +50,7 @@ export interface UseConnectionSheetParams {
 
 export function useConnectionSheet({
   open,
+  scope,
   onOpenChange,
   editingProvider,
   initialPresetId,
@@ -60,8 +62,6 @@ export function useConnectionSheet({
   const isDesktop = platform.isDesktop;
   const createProvider = useCreateProvider();
   const updateProvider = useUpdateProvider();
-  // TON-126: a workspace connection is in every member's model routes; members keep personal ones.
-  const { canChange: canShare } = useCanChangeWorkspaceConfig();
   const probeProvider = useProbeProvider();
 
   const isEdit = Boolean(editingProvider);
@@ -74,7 +74,6 @@ export function useConnectionSheet({
   // Endpoint configuration fields
   const [name, setName] = React.useState("");
   const [kind, setKind] = React.useState<string>("custom");
-  const [scope, setScope] = React.useState<"personal" | "workspace">("personal");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [wireApi, setWireApi] =
     React.useState<ProviderWireApi>("chat_completions");
@@ -86,7 +85,7 @@ export function useConnectionSheet({
   const [selectedModels, setSelectedModels] = React.useState<string[]>([]);
   const [modelFilter, setModelFilter] = React.useState("");
   const [newModelInput, setNewModelInput] = React.useState("");
-  // "More options" of the API-key form (scope, name, URL, format, headers, models).
+  // "More options" of the API-key form (name, URL, format, headers, models).
   const [moreOpen, setMoreOpen] = React.useState(false);
 
   // Verification state
@@ -102,12 +101,12 @@ export function useConnectionSheet({
   });
   const { setSubChecked, resetTransient } = subMagpie;
 
+  const presets = scope === "workspace" ? WORKSPACE_PRESETS : PROVIDER_PRESETS;
   const applyPreset = React.useCallback(
     (preset: ProviderPreset, forceConfigure = false) => {
       setSelectedPreset(preset);
       setName(preset.defaultName);
       setKind(preset.kind);
-      setScope("personal");
       setBaseUrl(preset.defaultBaseUrl);
       setWireApi(preset.defaultWireApi);
       setApiKey("");
@@ -155,7 +154,6 @@ export function useConnectionSheet({
       setMoreOpen(true);
       setName(editingProvider.name);
       setKind(editingProvider.kind || "custom");
-      setScope(editingProvider.scope === "workspace" ? "workspace" : "personal");
       setBaseUrl(editingProvider.baseUrl ?? "");
       setWireApi(
         (editingProvider.wireApi as ProviderWireApi) || "chat_completions",
@@ -170,7 +168,7 @@ export function useConnectionSheet({
 
     if (initialPresetId) {
       const matched =
-        PROVIDER_PRESETS.find(
+        presets.find(
           (p) =>
             p.id === initialPresetId ||
             p.subscriptionKey === initialPresetId ||
@@ -186,7 +184,6 @@ export function useConnectionSheet({
     setStep("picker");
     setName("");
     setKind("custom");
-    setScope("personal");
     setBaseUrl("");
     setWireApi("chat_completions");
     setApiKey("");
@@ -194,7 +191,7 @@ export function useConnectionSheet({
     setHeaders([]);
     setAvailableModels([]);
     setSelectedModels([]);
-  }, [open, editingProvider, initialPresetId, applyPreset, resetTransient]);
+  }, [open, editingProvider, initialPresetId, applyPreset, resetTransient, presets]);
 
   const switchSubscriptionToApiKey = React.useCallback(() => {
     if (!selectedPreset) return;
@@ -429,8 +426,12 @@ export function useConnectionSheet({
   };
 
   const filteredGroups = React.useMemo(
-    () => groupProviderPresets(filterProviderPresets(search)),
-    [search],
+    () => {
+      const items = filterProviderPresets(search, presets);
+      if (scope === "personal") return groupProviderPresets(items);
+      return items.length ? [{ id: "api_keys" as const, label: "API endpoints", items }] : [];
+    },
+    [search, presets, scope],
   );
 
   const visibleModels = React.useMemo(() => {
@@ -463,7 +464,6 @@ export function useConnectionSheet({
   return {
     ...subMagpie,
     isDesktop,
-    canShare,
     isEdit,
     step,
     setStep,
@@ -487,8 +487,6 @@ export function useConnectionSheet({
     probeResult: probeState?.result ?? null,
     name,
     setName,
-    scope,
-    setScope,
     baseUrl,
     setBaseUrl,
     wireApi,

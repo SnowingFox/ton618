@@ -65,7 +65,7 @@ func (d *DB) UsageSummaryTurns(ctx context.Context, workspaceID, viewerUserID st
 		INNER JOIN threads th ON th.id = u.thread_id
 		LEFT JOIN users us ON us.id = COALESCE(NULLIF(tr.user_id, ''), th.created_by_user_id)
 		WHERE th.workspace_id = $1
-			AND ($4 = '' OR th.visibility = 'workspace' OR th.created_by_user_id = $4 OR $4 = ANY(th.editor_user_ids))
+			AND `+visibleUsageSQL("$4")+`
 			AND u.created_at >= $2 AND u.created_at < $3
 		GROUP BY 1, 2, 3, 4, 6
 		ORDER BY 1

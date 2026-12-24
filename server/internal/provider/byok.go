@@ -53,6 +53,11 @@ func (b *BYOKSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string)
 		return nil, err
 	}
 
+	return BYOKDiscovery(configs), nil
+}
+
+// BYOKDiscovery builds the rows and rollup from the same authorized set.
+func BYOKDiscovery(configs []protocol.ProviderConfig) *DiscoveryResult {
 	models := make([]protocol.ModelCatalogEntry, 0)
 	modelKeys := make([]string, 0)
 	enabledCount := 0
@@ -92,7 +97,7 @@ func (b *BYOKSource) Discover(ctx context.Context, _ node.NodeRuntime, _ string)
 		Models: models,
 		Quotas: []protocol.QuotaStatus{},
 		Meta:   map[string]any{"configuredProviders": enabledCount},
-	}, nil
+	}
 }
 
 func harnessesForBYOKKind(kind string) []protocol.HarnessID {
@@ -125,6 +130,7 @@ func BYOKModelEntry(cfg protocol.ProviderConfig, mid string) protocol.ModelCatal
 		RouteID:         cfg.ID,
 		RouteKind:       routeKind,
 		RouteLabel:      cfg.Name,
+		RouteScope:      cfg.Scope,
 		Harnesses:       harnessesForBYOKKind(cfg.Kind),
 		ContextWindow:   200000,
 		Efforts:         []protocol.EffortLevel{protocol.EffortLow, protocol.EffortMedium, protocol.EffortHigh},

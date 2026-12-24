@@ -107,6 +107,7 @@ func (h *Hub) subscribeAndReplay(ctx context.Context, client *wsClient, threadID
 		}
 
 		if len(allEvents) > 0 {
+			h.replayRoutes(ctx, allEvents, client.userID)
 			fromSeq := allEvents[0].Seq
 			toSeq := allEvents[len(allEvents)-1].Seq
 			_ = client.sendJSON(protocol.WSServerMessage{

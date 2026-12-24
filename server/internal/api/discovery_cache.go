@@ -73,17 +73,10 @@ func (s *Server) nodeLookup() node.NodeLookup {
 	return s.nodeHub
 }
 
-func (s *Server) getOrDiscover(ctx context.Context, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
-	return s.getOrDiscoverForCaller(ctx, s.workspaceID, "", nodeID, targetID, force)
-}
-
 func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID, nodeID, targetID string, force bool) *provider.AggregatedDiscovery {
 	const cacheTTL = 30 * time.Second
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
-	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
 	}
 	cacheKey := workspaceID + "|" + userID + "|" + nodeID + "|" + targetID
 	// Read before looking: a device that connects while we look makes the answer stale (TON-374:
@@ -116,7 +109,7 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	if nodeID != "" {
 		// TON-104: only probe a node the caller may see (its workspace; personal devices only
 		// their owner's). Unknown or foreign nodes fall back to the server-side catalog.
-		if s.nodeVisibleTo(ctx, workspaceID, userID, nodeID) {
+		if s.modelNodeVisibleTo(ctx, workspaceID, userID, nodeID) {
 			rt, ok = s.resolveNodeRuntime(nodeID)
 		}
 	} else if s.cfg.AuthMode == "jwt" && s.nodeHub != nil && s.db != nil {
@@ -155,44 +148,8 @@ func (s *Server) getOrDiscoverForCaller(ctx context.Context, workspaceID, userID
 	// Filter any BYOK models/providers to only those belonging to (workspaceID, userID) so
 	// Aggregator's workspace-default BYOK source never leaks across tenants or users.
 	if s.db != nil && disc != nil {
-		allowed := make(map[string]protocol.ProviderConfig)
-		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID); err == nil {
-			for _, cfg := range cfgs {
-				allowed[cfg.ID] = cfg
-			}
-		}
-		filteredModels := make([]protocol.ModelCatalogEntry, 0, len(disc.Models))
-		seenBYOK := make(map[string]bool)
-		for _, m := range disc.Models {
-			if m.RouteKind == protocol.RouteKindMagpie && disabled["magpie"] {
-				continue
-			}
-			if strings.HasPrefix(m.RouteID, "subscription:") && disabled[provider.NormalizeProviderKey(m.RouteID)] {
-				continue
-			}
-			if m.RouteKind == protocol.RouteKindBYOK {
-				cfg, ok := allowed[m.RouteID]
-				if !ok || !cfg.Enabled || cfg.Discovered {
-					continue
-				}
-				seenBYOK[m.RouteID] = true
-			}
-			filteredModels = append(filteredModels, m)
-		}
-		// Append enabled workspace/personal BYOK models that Aggregator didn't include (multi-tenant workspace).
-		for _, cfg := range allowed {
-			if !cfg.Enabled || cfg.Discovered || seenBYOK[cfg.ID] {
-				continue
-			}
-			for _, mid := range cfg.Models {
-				if strings.TrimSpace(mid) == "" {
-					continue
-				}
-				// One row builder for both paths (TON-148): efforts, context, harnesses by kind.
-				filteredModels = append(filteredModels, provider.BYOKModelEntry(cfg, strings.TrimSpace(mid)))
-			}
-		}
-		disc.Models = filteredModels
+		configs, _ := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID)
+		disc = scopedCatalog(disc, configs, disabled)
 	}
 	if disc != nil && !(ok && rt != nil) {
 		// No paired computer ran discovery (a fresh hosted server, or the user's device is offline).

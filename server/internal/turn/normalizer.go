@@ -25,6 +25,7 @@ type Normalizer struct {
 	targetID    string
 	nodeID      string
 	workspaceID string
+	actingUser  string
 	modelKey    string
 	provider    string
 	harness     string
@@ -64,6 +65,7 @@ func NewNormalizer(
 		targetID:    thread.TargetID,
 		nodeID:      nodeID,
 		workspaceID: thread.WorkspaceID,
+		actingUser:  thread.CreatedByUserID,
 		modelKey:    thread.ModelKey,
 		provider:    providerName,
 		harness:     string(thread.Harness),
@@ -229,12 +231,14 @@ func (n *Normalizer) storeEvent(ctx context.Context, e *emitted) (protocol.Threa
 
 	if n.broadcaster != nil {
 		n.broadcaster.BroadcastThreadEvent(rec)
-		if e.quota != nil {
+		if e.quota != nil && n.actingUser != "" {
 			n.broadcaster.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				Type:     "quota.updated",
-				TargetID: e.quota.TargetID,
-				Provider: e.quota.Provider,
-				Quota:    e.quota,
+				WorkspaceID: n.workspaceID,
+				Type:        "quota.updated",
+				OnlyUserID:  n.actingUser,
+				TargetID:    e.quota.TargetID,
+				Provider:    e.quota.Provider,
+				Quota:       e.quota,
 			})
 		}
 	}

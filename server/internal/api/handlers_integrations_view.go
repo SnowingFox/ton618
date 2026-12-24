@@ -236,6 +236,7 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, integrationWork{}, err
 	}
+	s.hidePersonalRoutes(ctx, viewerUserID, threads, nil, nil)
 	byID := make(map[string]protocol.Thread, len(threads))
 	for _, t := range threads {
 		byID[t.ID] = t
@@ -246,6 +247,7 @@ func (s *Server) integrationRows(
 	if err != nil {
 		return nil, integrationWork{}, err
 	}
+	s.hidePersonalRoutes(ctx, viewerUserID, crew, nil, nil)
 	crewByOrigin := map[string][]protocol.Thread{}
 	var turns []string
 	for _, t := range crew {

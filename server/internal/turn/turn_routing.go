@@ -29,15 +29,6 @@ func TurnActingUser(thread protocol.Thread, senderUserID string) string {
 	return strings.TrimSpace(thread.CreatedByUserID)
 }
 
-// preflightUser is whose access the pre-launch route check looks at: the acting user, except
-// for subscription routes, which run on the owner's sign-in or the CLI login of the computer.
-func preflightUser(route RouteInfo, threadRouteID, actingUserID, subscriptionOwner string) string {
-	if route.RouteKind == protocol.RouteKindSubscription || strings.HasPrefix(strings.TrimSpace(threadRouteID), "subscription:") {
-		return subscriptionOwner
-	}
-	return actingUserID
-}
-
 // SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
 // owner's, and only when the owner sent the turn (or nobody did: crew updates, wakes). A turn
 // another member or a linked chat user sent never gets the owner's token, which the agent could

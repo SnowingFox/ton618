@@ -162,7 +162,7 @@ export function useSubscriptionMagpieActions({
   const magpieModels = React.useMemo(
     () =>
       (modelsQuery.data ?? []).filter(
-        (m) => m.routeKind === "magpie" || m.routeId === "magpie",
+        (m) => m.routeId === "magpie",
       ),
     [modelsQuery.data],
   );

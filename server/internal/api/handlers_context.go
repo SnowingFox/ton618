@@ -68,11 +68,19 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Do not read a peer or cached probe for another member's personal route.
+	if _, foreign := s.foreignPersonalRoute(ctx, thread.WorkspaceID, s.callerUserID(r), thread.RouteID); foreign {
+		usage := s.estimateThreadContextUsage(ctx, thread, s.callerUserID(r))
+		usage.Model = ""
+		writeJSON(w, http.StatusOK, usage)
+		return
+	}
+
 	// Check cloud route eligibility before consulting the shared per-thread cache so a refused
 	// cloud route (subscription, missing route, or another member's personal key) never serves
 	// another caller's cached live probe or poisons the cache with an estimate.
 	if s.cloudContextProbeRefused(ctx, r, thread) {
-		writeJSON(w, http.StatusOK, s.estimateThreadContextUsage(ctx, thread))
+		writeJSON(w, http.StatusOK, s.estimateThreadContextUsage(ctx, thread, s.callerUserID(r)))
 		return
 	}
 
@@ -121,7 +129,7 @@ func (s *Server) handleGetThreadContext(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Codex / OpenCode / fallback: derive estimate from last turn usage + catalog contextWindow (default 200k).
-	usage := s.estimateThreadContextUsage(ctx, thread)
+	usage := s.estimateThreadContextUsage(ctx, thread, s.callerUserID(r))
 	s.setCachedThreadContext(threadID, usage)
 	writeJSON(w, http.StatusOK, usage)
 }
@@ -152,11 +160,11 @@ func (s *Server) cloudContextProbeRefused(ctx context.Context, r *http.Request, 
 	}
 }
 
-func (s *Server) estimateThreadContextUsage(ctx context.Context, thread protocol.Thread) protocol.ThreadContextUsage {
+func (s *Server) estimateThreadContextUsage(ctx context.Context, thread protocol.Thread, viewer string) protocol.ThreadContextUsage {
 	maxTokens := defaultContextLimit
 
 	// Check catalog contextWindow for thread.ModelKey.
-	if disc := s.getOrDiscover(ctx, "", "", false); disc != nil && thread.ModelKey != "" {
+	if disc := s.getOrDiscoverForCaller(ctx, thread.WorkspaceID, viewer, "", "", false); disc != nil && thread.ModelKey != "" {
 		for _, m := range disc.Models {
 			if m.Key == thread.ModelKey && m.ContextWindow > 0 {
 				maxTokens = int64(m.ContextWindow)

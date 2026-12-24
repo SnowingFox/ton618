@@ -20,11 +20,9 @@ func (s *Server) ResolveModelRoute(ctx context.Context, workspaceID, routeID, mo
 // ResolveModelRouteForUser resolves a model route strictly scoped to (workspaceID, userID)
 // so personal BYOK keys and personal Desktop Magpie are never exposed across users.
 func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, userID, routeID, modelKey string) turn.RouteInfo {
+	routeID = strings.TrimSpace(routeID)
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
-	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
 	}
 
 	// Another user's personal provider (BYOK key, personal gateway) serves only that user: say
@@ -166,15 +164,14 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 	}
 }
 
-// foreignPersonalRoute reports routeID as withheld when it is a personal provider of this
-// workspace owned by someone other than userID (or by anyone, for a caller with no user).
+// Withhold a saved route outside this workspace, and a personal one without its owner.
 func (s *Server) foreignPersonalRoute(ctx context.Context, workspaceID, userID, routeID string) (turn.RouteInfo, bool) {
 	routeID = strings.TrimSpace(routeID)
 	if routeID == "" || s.db == nil || isDiscoveredRouteID(routeID) || routeID == provider.OfficialRouteID {
 		return turn.RouteInfo{}, false
 	}
 	cfg, err := s.db.GetProviderConfig(ctx, routeID)
-	if err != nil || cfg.WorkspaceID != workspaceID || !personalOfOther(cfg, userID) {
+	if err != nil || (cfg.WorkspaceID == workspaceID && !personalOfOther(cfg, userID)) {
 		return turn.RouteInfo{}, false
 	}
 	return turn.ForeignPersonalRoute(routeID), true
@@ -183,7 +180,7 @@ func (s *Server) foreignPersonalRoute(ctx context.Context, workspaceID, userID, 
 // personalOfOther: cfg is a personal provider that userID does not own.
 func personalOfOther(cfg protocol.ProviderConfig, userID string) bool {
 	owner := strings.TrimSpace(cfg.OwnerUserID)
-	return cfg.Scope == "personal" && owner != "" && owner != strings.TrimSpace(userID)
+	return cfg.Scope == "personal" && (owner == "" || owner != strings.TrimSpace(userID))
 }
 
 // routeAvailabilityForTurn fails a turn fast when its model's route can't run for the owner:

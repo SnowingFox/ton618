@@ -346,6 +346,11 @@ export function wireApiLabel(wire?: string): string {
   }
 }
 
+// Magpie also has a URL form, but it belongs to the personal relay flow.
+export const WORKSPACE_PRESETS = PROVIDER_PRESETS.filter(
+  (preset) => preset.mode === "endpoint" && preset.group !== "subscriptions",
+).sort((a, b) => Number(b.id === "custom") - Number(a.id === "custom"));
+
 export function filterProviderPresets(
   query: string,
   presets: readonly ProviderPreset[] = PROVIDER_PRESETS,

@@ -55,25 +55,17 @@ func (c *Coordinator) resolveLaunchRoute(
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, input.UserID)
 	// Subscriptions keep the TON-70 rule: only the owner's own turns carry the owner's web
-	// sign-in, and the subscription check looks at the owner's computer the target runs on.
+	// sign-in. Availability, like route selection, is checked for the acting user.
 	subscriptionOwner := ownerUserID
 	if subscriptionOwner == "" {
 		subscriptionOwner = actingUserID
 	}
-	c.cfgMu.RLock()
-	userRouteFn := c.userRouteFn
-	c.cfgMu.RUnlock()
-	var routeInfo RouteInfo
-	if userRouteFn != nil {
-		routeInfo = userRouteFn(ctx, thread.WorkspaceID, actingUserID, thread.RouteID, thread.ModelKey)
-	} else {
-		routeInfo = c.resolveRoute(ctx, thread.WorkspaceID, thread.RouteID, thread.ModelKey)
-	}
+	routeInfo := c.resolveRouteForActor(ctx, thread, input.UserID)
 	// Pickers never gate on connection state: a route that can't run fails here, before the
 	// harness starts, with a classified error the thread renders with a fix action.
 	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
 		WorkspaceID:   thread.WorkspaceID,
-		UserID:        preflightUser(routeInfo, thread.RouteID, actingUserID, subscriptionOwner),
+		UserID:        actingUserID,
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,

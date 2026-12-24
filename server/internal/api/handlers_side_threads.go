@@ -54,7 +54,7 @@ func (s *Server) handleListSideThreads(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, list)
+	writeJSON(w, http.StatusOK, s.threadsForViewer(r, list))
 }
 
 // handleCreateSideThread: POST /api/threads/{id}/side-threads — open a side thread of thread
@@ -154,10 +154,8 @@ func (s *Server) createSideThread(ctx context.Context, r *http.Request, parent p
 	}
 	// A picked route must be the caller's own or shared (TON-107), and the model must run on
 	// it with the parent's harness (TON-144).
-	if routeID != parent.RouteID {
-		if st, code, msg := s.foreignPersonalRouteError(ctx, r, wsID, routeID); st != 0 {
-			return protocol.Thread{}, st, code, msg
-		}
+	if st, code, msg := s.foreignPersonalRouteError(ctx, r, wsID, routeID); st != 0 {
+		return protocol.Thread{}, st, code, msg
 	}
 	if st, code, msg := s.incompatibleModelError(r, parent.Harness, routeID, modelKey); st != 0 {
 		return protocol.Thread{}, st, code, msg

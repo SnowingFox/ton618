@@ -194,7 +194,14 @@ func TestMemberTurnNeverUsesOwnersPersonalBYOKKey(t *testing.T) {
 		t.Fatalf("bob's turn = %s %q %q, want failed personal_route_not_yours", tr.Status, tr.ErrorCode, tr.ErrorMessage)
 	}
 
+	// Neither side questions nor an inherited side thread may borrow Alice's route.
+	if rec := do(bobTok, http.MethodPost, "/api/threads/"+thread.ID+"/btw", map[string]any{"question": "What changed?"}); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), turn.ErrorCodePersonalRouteNotYours) {
+		t.Fatalf("side question on a foreign route: %d %s", rec.Code, rec.Body)
+	}
 	// 2. Bob can't point a thread or a send at alice's personal provider.
+	if rec := do(bobTok, http.MethodPost, "/api/threads/"+thread.ID+"/side-threads", map[string]any{}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), turn.ErrorCodePersonalRouteNotYours) {
+		t.Fatalf("inherited a foreign personal key in a side thread: %d %s", rec.Code, rec.Body)
+	}
 	if rec := do(bobTok, http.MethodPost, "/api/threads", map[string]any{"title": "bob", "targetId": tgt.ID, "harness": "claude-code", "modelKey": "claude-opus-5-5", "routeId": alicePersonal.ID}); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), turn.ErrorCodePersonalRouteNotYours) {
 		t.Fatalf("bob create thread on alice's route: %d %s", rec.Code, rec.Body)
 	}
