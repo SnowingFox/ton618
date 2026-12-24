@@ -123,7 +123,7 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 		at = *r.PausedAt
 	}
 	if at.IsZero() && (info.State == ProviderPaused || info.State == ProviderStopped) {
-		at = lastSeen(r, now) // it was asleep when we looked, and the provider doesn't say since when
+		at = s.lastSeen(r, now) // it was asleep when we looked, and the provider doesn't say since when
 	}
 	if at.IsZero() || at.After(now) {
 		at = now
@@ -216,7 +216,7 @@ func (s *Service) markKilled(ctx context.Context, id string, version int64, reas
 	}
 	now, runMS := s.now(), int64(0)
 	if ranUntilNow(r) {
-		until := lastSeen(r, now)
+		until := s.lastSeen(r, now)
 		s.meter(ctx, r, until)
 		runMS = runMillis(r, until)
 	}

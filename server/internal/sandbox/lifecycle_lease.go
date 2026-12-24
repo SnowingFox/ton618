@@ -146,7 +146,7 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 				fcancel()
 				return nil, serr
 			}
-			exp := s.now().Add(s.cfg.TurnLeaseTTL)
+			exp := now.Add(s.cfg.TurnLeaseTTL)
 			patch.ExpiresAt = timepp(&exp)
 		}
 		row, terr := s.forceTransition(ctx, st.Row.ID, "", patch, nil)
@@ -266,11 +266,12 @@ func (l *sandboxLease) tick(requestID string) bool {
 	}
 	l.s.endLongTurns(ctx, r)
 	if e := l.s.entry(r.ServiceID); e != nil && e.driver != nil {
+		asked := l.s.now() // the provider counts from a moment after this
 		if _, err := e.driver.SetTimeout(ctx, CallMeta{RequestID: requestID}, r.ProviderRef, l.s.cfg.TurnLeaseTTL); err == nil {
 			if l.ctx.Err() == nil && l.s.isLeaseCurrent(l) {
 				// Broadcast the new deadline: the footer's "Ends in" follows the keep-alive
 				// (TON-209; it used to be written silently and the popover froze).
-				exp := l.s.now().Add(l.s.cfg.TurnLeaseTTL)
+				exp := asked.Add(l.s.cfg.TurnLeaseTTL)
 				_, _ = l.s.forceTransition(ctx, l.id, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp)}, nil)
 			}
 		} else if !errors.Is(ctx.Err(), context.Canceled) && l.ctx.Err() == nil {
@@ -351,12 +352,13 @@ func (s *Service) release(ctx context.Context, l *sandboxLease, tok uint64, turn
 			tctx, tcancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			_, serr := e.driver.SetTimeout(tctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, s.cfg.IdleAfter+s.idleGrace())
 			tcancel()
-			if serr != nil {
+			if serr != nil { // the deadline stays: the provider lets it run until then, or it sleeps already (TON-487)
 				s.logSandbox(r, "set idle timeout: %v", serr)
+			} else {
+				exp := now.Add(s.cfg.IdleAfter)
+				patch.ExpiresAt = timepp(&exp)
 			}
 		}
-		exp := now.Add(s.cfg.IdleAfter)
-		patch.ExpiresAt = timepp(&exp)
 	}
 	l.giveBack(ctx, hold, patch)
 	writeCtx, writeCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)

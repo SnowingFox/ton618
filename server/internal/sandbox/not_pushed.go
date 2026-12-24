@@ -119,18 +119,21 @@ func (s *Service) keepUsed(ctx context.Context, r db.CloudSandboxRow, version in
 		return out, perr // used, paused or ended meanwhile, or nobody knows yet
 	}
 	s.logSandbox(out, "used, and it can't be paused (%v): kept running (save: %v)", perr, why)
-	exp := s.now().Add(s.cfg.IdleAfter)
-	if next, err := s.transition(ctx, out, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), PauseError: strp(perr.Error())}, nil); err != nil {
+	exp, patch := s.now().Add(s.cfg.IdleAfter), db.CloudSandboxPatch{PauseError: strp(perr.Error())}
+	if e := s.entry(out.ServiceID); e != nil && e.driver != nil {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		_, err := e.driver.SetTimeout(cctx, CallMeta{RequestID: out.RequestID}, out.ProviderRef, s.cfg.IdleAfter+s.idleGrace())
+		cancel()
+		if err != nil { // the deadline stays (TON-487), and the next pass tries again
+			s.logSandbox(out, "keep it running: %v", err)
+		} else {
+			patch.ExpiresAt = timepp(&exp)
+		}
+	}
+	if next, err := s.transition(ctx, out, "", patch, nil); err != nil {
 		return out, err
 	} else {
 		out = next
-	}
-	if e := s.entry(out.ServiceID); e != nil && e.driver != nil {
-		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		if _, err := e.driver.SetTimeout(cctx, CallMeta{RequestID: out.RequestID}, out.ProviderRef, s.cfg.IdleAfter+s.idleGrace()); err != nil {
-			s.logSandbox(out, "keep it running: %v", err)
-		}
 	}
 	if why == nil {
 		return out, fmt.Errorf("the sandbox keeps running, because it can't be paused now: %w", perr)
