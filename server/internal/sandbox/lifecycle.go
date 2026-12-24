@@ -166,7 +166,21 @@ func (s *Service) ensure(ctx context.Context, req StartRequest) (*Started, error
 		for attempt := 0; attempt < 3; attempt++ {
 			live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID)
 			if err == nil {
+				// Other threads may work in it too. Always after the lock of the thread.
+				unlockShared, lerr := s.lockThread(ctx, live.ID)
+				if lerr != nil {
+					return nil, lerr
+				}
+				moved, merr := s.moveOut(ctx, req, live)
+				if merr != nil || moved {
+					unlockShared()
+					if merr != nil {
+						return nil, merr
+					}
+					break // it starts one of its own
+				}
 				started, rerr := s.resume(ctx, req, live)
+				unlockShared()
 				if rerr == nil {
 					return started, nil
 				}

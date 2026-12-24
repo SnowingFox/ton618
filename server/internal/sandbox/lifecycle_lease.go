@@ -79,6 +79,7 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 		gerr = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
 	}
 	hold := s.holdRow(st.Row.ID, tok, label)
+	hold.Side = sideThread
 	if gerr == nil {
 		cur, gerr = s.db.TakeCloudHold(ctx, hold, cur.Kind == string(protocol.CloudSandboxKindThread))
 		if gerr == nil && cur.State != protocol.CloudSandboxRunning { // ended or paused by force since

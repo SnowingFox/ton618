@@ -214,10 +214,10 @@ func (d *DB) GetCloudSandboxByRequestID(ctx context.Context, requestID string) (
 	return d.scanCloudSandbox(d.pool.QueryRow(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+` WHERE s.request_id = $1`, requestID))
 }
 
-// GetLiveThreadSandbox returns the thread's live sandbox, or ErrNotFound.
+// GetLiveThreadSandbox returns the live sandbox the thread works in, its own or a shared one, or ErrNotFound.
 func (d *DB) GetLiveThreadSandbox(ctx context.Context, threadID string) (CloudSandboxRow, error) {
 	return d.scanCloudSandbox(d.pool.QueryRow(ctx, `SELECT `+cloudSandboxCols+cloudSandboxFrom+`
-		WHERE s.thread_id = $1 AND s.kind = 'thread' AND s.state NOT IN ('killed','failed') AND NOT s.spare
+		WHERE `+cloudWorksIn+` AND s.kind = 'thread' AND s.state NOT IN ('killed','failed') AND NOT s.spare
 		ORDER BY s.requested_at DESC LIMIT 1`, threadID))
 }
 
@@ -526,7 +526,10 @@ func (d *DB) ListCloudSandboxes(ctx context.Context, f CloudSandboxFilter) ([]Cl
 		where = append(where, "s.unavailable = "+arg(*f.Unavailable))
 	}
 	if f.ThreadID != "" {
-		where = append(where, "s.thread_id = "+arg(f.ThreadID))
+		// Also a shared one that it works in, or worked in when it ended, or left without a proven save: it has to hear when that
+		// work is lost. Whoever left with everything saved has nothing there any more.
+		p := arg(f.ThreadID)
+		where = append(where, "(s.thread_id = "+p+" OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = "+p+" AND (m.left_at IS NULL OR m.saved_at IS NULL)))")
 	}
 	if f.ProjectID != "" {
 		where = append(where, "s.project_id = "+arg(f.ProjectID))

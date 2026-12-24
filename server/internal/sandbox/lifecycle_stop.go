@@ -231,8 +231,17 @@ func (s *Service) EndThreadNoSave(ctx context.Context, threadID, reason string) 
 
 func (s *Service) endThread(ctx context.Context, threadID, reason string, saveFirst bool) {
 	live, err := s.db.GetLiveThreadSandbox(ctx, threadID)
-	if err != nil || (live.UseCount > 0 && live.State != protocol.CloudSandboxRunning) {
-		return // there is none, or it is kept already
+	if err != nil {
+		return // there is none
+	}
+	if left, err := s.leaveShared(ctx, live, threadID, saveFirst); err != nil || left {
+		if err != nil {
+			s.logSandbox(live, "a thread leaves it: %v", err) // it stays a member, and the disk stays
+		}
+		return
+	}
+	if live.UseCount > 0 && live.State != protocol.CloudSandboxRunning {
+		return // it is kept already
 	}
 	system := Actor{Kind: protocol.CloudActorSystem}
 	if live.UseCount == 0 {

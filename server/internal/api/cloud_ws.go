@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -44,6 +47,7 @@ type cloudWSEntry struct {
 	workspaceID string
 	userID      string
 	threadID    string
+	sandboxID   string // its disk can hold the work of other threads too
 	nodeID      string
 	credential  string
 	recheck     func(context.Context) error
@@ -78,7 +82,7 @@ func (r *cloudWSRegistry) add(e *cloudWSEntry) func() {
 }
 
 func (r *cloudWSRegistry) register(
-	workspaceID, userID, credential, threadID string,
+	workspaceID, userID, credential, threadID, sandboxID string,
 	recheck func(ctx context.Context) error,
 	revoke func(),
 ) func() {
@@ -87,6 +91,7 @@ func (r *cloudWSRegistry) register(
 		userID:      userID,
 		credential:  credential,
 		threadID:    threadID,
+		sandboxID:   sandboxID,
 		recheck:     recheck,
 		revoke:      revoke,
 	})
@@ -162,7 +167,8 @@ func (r *cloudWSRegistry) disconnectUserSessions(userID, keepCredential string) 
 
 // recheckThread re-runs each open socket's thread access check (used when visibility, editor list,
 // or thread existence changes) and closes sockets whose access or edit rights were revoked.
-func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string) int {
+// recheckThread asks again for every socket of a thread, and of the sandboxes with its work on their disk.
+func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string, sandboxIDs []string) int {
 	threadID = strings.TrimSpace(threadID)
 	if threadID == "" {
 		return 0
@@ -170,7 +176,7 @@ func (r *cloudWSRegistry) recheckThread(ctx context.Context, threadID string) in
 	r.mu.Lock()
 	var targets []*cloudWSEntry
 	for e := range r.entries {
-		if e.threadID == threadID && e.recheck != nil {
+		if (e.threadID == threadID || (e.sandboxID != "" && slices.Contains(sandboxIDs, e.sandboxID))) && e.recheck != nil {
 			targets = append(targets, e)
 		}
 	}
@@ -247,47 +253,44 @@ func (s *Server) authorizeCloudSandboxWS(w http.ResponseWriter, r *http.Request,
 		return db.CloudSandboxRow{}, c, false, false
 	}
 	viewOnly := realtime.IsViewOnly(r.Context())
-	if row.ThreadID != "" {
-		th, err := s.db.GetThread(r.Context(), row.ThreadID)
-		if err == nil {
-			if !s.canAccessThread(c.p, th) {
-				writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
-				return db.CloudSandboxRow{}, c, false, false
-			}
-			mayWrite := !viewOnly && s.canWriteThread(r.Context(), writerPrincipal(r), th)
-			return row, c, mayWrite, true
-		}
-		if !errors.Is(err, db.ErrNotFound) {
-			handleDBError(w, err, "could not verify thread access")
-			return db.CloudSandboxRow{}, c, false, false
-		}
+	opens, err := s.onEverySandboxThread(r.Context(), row, func(th protocol.Thread) bool { return s.canAccessThread(c.p, th) })
+	mayWrite := false
+	if err == nil && opens {
+		writerP := writerPrincipal(r)
+		mayWrite, err = s.onEverySandboxThread(r.Context(), row, func(th protocol.Thread) bool { return s.canWriteThread(r.Context(), writerP, th) })
+	}
+	if err != nil {
+		handleDBError(w, err, "could not verify thread access")
+		return db.CloudSandboxRow{}, c, false, false
+	}
+	if opens {
+		return row, c, !viewOnly && mayWrite, true
 	}
 	// Without a thread, or with a deleted one, nobody has the right to write in it.
 	writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
 	return db.CloudSandboxRow{}, c, false, false
 }
 
-// cloudWSThreadRevalidator returns a Revalidator that verifies the caller may still write in row's thread.
+// cloudWSThreadRevalidator returns a Revalidator that verifies the caller may still write in every thread on row's disk, as
+// it is then: another thread may have joined or taken over since.
 func (s *Server) cloudWSThreadRevalidator(r *http.Request, row db.CloudSandboxRow, c cloudCaller) realtime.Revalidator {
 	if s.db == nil {
 		return nil
 	}
 	writerP := writerPrincipal(r)
 	return func(ctx context.Context) error {
-		th, err := s.db.GetThread(ctx, row.ThreadID)
+		now, err := s.db.GetCloudSandbox(ctx, row.ID)
+		if errors.Is(err, db.ErrNotFound) {
+			return realtime.ErrAccessRevoked
+		}
 		if err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				return realtime.ErrAccessRevoked
-			}
 			return err
 		}
-		if !s.canAccessThread(c.p, th) {
-			return realtime.ErrAccessRevoked
+		ok, err := s.onEverySandboxThread(ctx, now, func(th protocol.Thread) bool { return s.canAccessThread(c.p, th) && s.canWriteThread(ctx, writerP, th) })
+		if err == nil && !ok {
+			err = realtime.ErrAccessRevoked
 		}
-		if !s.canWriteThread(ctx, writerP, th) {
-			return realtime.ErrAccessRevoked
-		}
-		return nil
+		return err
 	}
 }
 
@@ -313,11 +316,12 @@ func (s *Server) recheckCloudSandboxAccess(ctx context.Context, r *http.Request,
 
 // registerCloudWS tracks an active interactive socket so revoking its credential, removing the
 // user from the workspace, or revoking thread access/edit closes it immediately (TON-124).
-func (s *Server) registerCloudWS(r *http.Request, c cloudCaller, threadID string, recheck realtime.Revalidator, revoke func()) func() {
+func (s *Server) registerCloudWS(r *http.Request, c cloudCaller, threadID, sandboxID string, recheck realtime.Revalidator, revoke func()) func() {
 	return s.cloudWS.add(&cloudWSEntry{
 		workspaceID: c.workspaceID,
 		userID:      c.userID,
 		threadID:    threadID,
+		sandboxID:   sandboxID,
 		credential:  realtime.CredentialFromContext(r.Context()),
 		recheck:     recheck,
 		revoke:      revoke,
@@ -337,7 +341,15 @@ func (s *Server) disconnectCloudWSUserSessions(userID, keepCredential string) in
 }
 
 func (s *Server) recheckCloudWSThread(threadID string) int {
-	return s.cloudWS.recheckThread(context.Background(), threadID)
+	ctx := context.Background()
+	var disks []string
+	if s.db != nil {
+		var err error
+		if disks, err = s.db.CloudDisksOfThread(ctx, threadID); err != nil { // the check every 30 seconds finds them
+			log.Printf("thread %s: its sandboxes: %s", threadID, errkind.Of(err))
+		}
+	}
+	return s.cloudWS.recheckThread(ctx, threadID, disks)
 }
 
 // startCloudWSRevalidator runs wsAuthMiddleware's periodic credential check AND optional extra

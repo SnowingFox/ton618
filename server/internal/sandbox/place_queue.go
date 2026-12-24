@@ -191,7 +191,7 @@ func (s *Service) idle(r db.CloudSandboxRow) bool {
 
 // pauseIdle rests r when nothing runs in it.
 func (s *Service) pauseIdle(ctx context.Context, r db.CloudSandboxRow) bool {
-	unlock, err := s.tryLockThread(ctx, r.ThreadID)
+	unlock, err := s.tryLockThreads(ctx, r)
 	if err != nil {
 		return false // a turn is starting there
 	}

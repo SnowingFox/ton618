@@ -283,12 +283,14 @@ func (s *Server) credentialThread(ctx context.Context, id node.NodeIdentity, wor
 		if err != nil || sb.WorkspaceID != workspaceID || sb.Kind != string(protocol.CloudSandboxKindThread) || sb.ThreadID == "" || sb.State != protocol.CloudSandboxRunning {
 			return ""
 		}
-		if sb.ThreadID == th.ID {
+		if works, err := s.db.ThreadWorksInSandbox(ctx, sb.ID, th.ID); err == nil && works {
 			return th.ID
 		}
 		if strings.TrimSpace(th.ParentThreadID) != "" {
-			if parent, ok := s.sideThreadParent(ctx, th); ok && parent.ID == sb.ThreadID {
-				return parent.ID
+			if parent, ok := s.sideThreadParent(ctx, th); ok {
+				if works, err := s.db.ThreadWorksInSandbox(ctx, sb.ID, parent.ID); err == nil && works {
+					return parent.ID
+				}
 			}
 		}
 		return ""

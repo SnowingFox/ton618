@@ -128,10 +128,12 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 }
 
 // permitThreadSandboxesTx locks the sandboxes of locked threads and permits their end. One that is being created has no
-// disk yet that anybody knows: it only loses its thread, and ends as soon as its create is over.
+// disk yet that anybody knows: it only loses its thread, and ends as soon as its create is over. A shared one stays for the
+// others, and as long as work of others is only there.
 func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []string, confirmed []CloudDiskUse) (ending []string, err error) {
 	rows, err := tx.Query(ctx, `SELECT s.id, s.use_count, `+cloudSaveFailure+`, s.provider_ref = '' FROM cloud_sandboxes s
-		WHERE thread_id = ANY($1) AND kind = 'thread' AND NOT spare AND state NOT IN ('killed','failed') ORDER BY id FOR UPDATE`, threads)
+		WHERE (thread_id = ANY($1) OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = ANY($1)))
+			AND kind = 'thread' AND NOT spare AND state NOT IN ('killed','failed') ORDER BY id FOR UPDATE OF s`, threads)
 	if err != nil {
 		return nil, fmt.Errorf("lock sandboxes of deleted threads: %w", err)
 	}
@@ -146,7 +148,16 @@ func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []s
 		return nil, fmt.Errorf("lock sandboxes of deleted threads: %w", err)
 	}
 	var used []CloudDiskUse
+	ends := boxes[:0]
 	for _, b := range boxes {
+		keep, err := deleteCloudMembersTx(ctx, tx, b.ID, threads)
+		if err != nil {
+			return nil, fmt.Errorf("take deleted threads out of a sandbox: %w", err)
+		}
+		if keep {
+			continue
+		}
+		ends = append(ends, b)
 		if b.Use > 0 {
 			used = append(used, b.CloudDiskUse)
 		}
@@ -154,7 +165,7 @@ func (d *DB) permitThreadSandboxesTx(ctx context.Context, tx pgx.Tx, threads []s
 	if !coversDisks(confirmed, used) {
 		return nil, &CloudDisksInUse{Disks: used}
 	}
-	for _, b := range boxes {
+	for _, b := range ends {
 		if b.creating {
 			spare := true
 			if err := d.transitionCloudSandboxTx(ctx, tx, b.ID, -1, "", CloudSandboxPatch{Spare: &spare}, nil, nil); err != nil {
