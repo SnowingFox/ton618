@@ -18,15 +18,27 @@ afterAll(async () => {
 
 const CONFIG = {
   enabled: true, defaultSize: "small", deploymentDefaultSize: "small", canSetDefaultSize: true, crewPerSandbox: 3, maxCrewPerSandbox: 5, running: 1, ratePerHourMicros: 0,
-  sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }],
+  sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }, { id: "large", label: "Large", vcpu: 8, memoryMb: 16384, diskMb: 20480 }],
   limits: { maxRunning: 0, idleAction: "pause", idleAfterSeconds: 600, pausedRetentionSeconds: 604800, maxRunSeconds: 86400, snapshotExpireAfterSeconds: 604800 },
 };
 const MEMORY = { usedMb: 4096, allowedMb: 16384, sandboxes: [{ id: "sbx_1", threadId: "t1", threadCode: "TH-12", threadTitle: "Build the settings page", memoryMb: 4096, state: "running", working: true, since: "2026-12-24T02:00:00Z" }] };
 
-async function open(config, { width = 800, dark = false } = {}) {
+/** `hold`: the first answer of this kind ("GET", "size" or "crew") after `held()` waits for `release()`. */
+async function open(config, { width = 800, dark = false, hold } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 520 } });
   page.setDefaultTimeout(5000);
   const saved = [];
+  const state = { now: config, waits: false, holding: false };
+  let release;
+  const released = new Promise((resolve) => (release = resolve));
+  const setting = async (route, kind) => {
+    const json = { ...state.now };
+    if (state.holding && !state.waits && kind === hold) {
+      state.waits = true;
+      await released;
+    }
+    return route.fulfill({ json }).catch(() => undefined);
+  };
   await page.route("**/*", (route) => {
     const { pathname: path } = new URL(route.request().url());
     if (path === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
@@ -37,15 +49,32 @@ async function open(config, { width = 800, dark = false } = {}) {
     if (path === "/api/cloud/crew-per-sandbox") {
       const { crew } = route.request().postDataJSON();
       saved.push(crew);
-      return route.fulfill({ json: { ...config, crewPerSandbox: crew, crewPerSandboxSet: true } });
+      state.now = { ...state.now, crewPerSandbox: crew, crewPerSandboxSet: true };
+      return setting(route, "crew");
     }
-    if (path === "/api/cloud") return route.fulfill({ json: config });
+    if (path === "/api/cloud/default-size") {
+      const { size } = route.request().postDataJSON();
+      state.now = { ...state.now, defaultSize: size, workspaceDefaultSize: size };
+      return setting(route, "size");
+    }
+    if (path === "/api/cloud") return setting(route, "GET");
     if (path === "/api/cloud/memory") return route.fulfill({ json: MEMORY });
     return route.fulfill({ json: path === "/api/workspaces" ? [] : {} });
   });
   await page.goto("https://fixture.invalid/");
   await page.getByText("Build the settings page").waitFor();
-  return { page, saved };
+  const size = page.locator('[data-slot="cloud-size-picker"]'), crew = page.locator('[data-slot="crew-per-sandbox-picker"]');
+  return {
+    page, saved, state, release, size, crew,
+    choose: async (picker, name) => {
+      await picker.click();
+      await page.getByRole("menuitemradio", { name }).click();
+    },
+    waits: async () => {
+      for (let i = 0; !state.waits && i < 200; i++) await page.waitForTimeout(20);
+      expect(state.waits).toBe(true);
+    },
+  };
 }
 
 describe.skipIf(!hasChromium())("crew per sandbox", () => {
@@ -54,6 +83,7 @@ describe.skipIf(!hasChromium())("crew per sandbox", () => {
     try {
       const picker = page.getByRole("button", { name: "Crew per sandbox: Up to 3" });
       await picker.click();
+      await page.getByRole("menuitemradio").nth(4).waitFor();
       expect(await page.getByRole("menuitemradio").allInnerTexts()).toEqual(["1, never share", "Up to 2", "Up to 3", "Up to 4", "Up to 5"]);
       await page.getByRole("menuitemradio", { name: "1, never share" }).click();
       await page.getByRole("button", { name: "Crew per sandbox: 1, never share" }).waitFor();
@@ -69,6 +99,49 @@ describe.skipIf(!hasChromium())("crew per sandbox", () => {
       try {
         expect(await page.getByText("Crew per sandbox").count()).toBe(0);
       } finally {
+        await page.close();
+      }
+    }, 20_000);
+  }
+
+  // Found by TH-2764 in the review of #442.
+  for (const hold of ["GET", "size", "crew"]) {
+    test(`an answer (${hold}) from before the last save takes nothing back`, async () => {
+      const { page, state, release, size, crew, choose, waits } = await open(CONFIG, { hold });
+      try {
+        state.holding = true;
+        if (hold === "GET") await page.evaluate(() => window.readAgain());
+        if (hold === "size") await choose(size, /Large/);
+        if (hold === "crew") await choose(crew, "1, never share");
+        await waits();
+        await (hold === "crew" ? choose(size, /Large/) : choose(crew, "1, never share"));
+        await page.waitForTimeout(200);
+        release();
+        await page.waitForTimeout(500);
+        expect([await size.innerText(), await crew.innerText()]).toEqual([hold === "GET" ? "Small" : "Large", "1, never share"]);
+      } finally {
+        release();
+        await page.close();
+      }
+    }, 20_000);
+  }
+
+  for (const hold of ["size", "crew"]) {
+    test(`a late answer (${hold}) of another workspace changes nothing`, async () => {
+      const { page, state, release, size, crew, choose, waits } = await open(CONFIG, { hold });
+      try {
+        state.holding = true;
+        await (hold === "size" ? choose(size, /Large/) : choose(crew, "1, never share"));
+        await waits();
+        state.now = { ...CONFIG, canSetDefaultSize: false, crewPerSandbox: 2 };
+        await page.evaluate(() => window.switchWorkspace());
+        await crew.waitFor({ state: "detached" });
+        release();
+        await page.waitForTimeout(500);
+        expect([await size.count(), await crew.count()]).toEqual([0, 0]);
+        expect(await page.locator("body").innerText()).not.toContain("Large");
+      } finally {
+        release();
         await page.close();
       }
     }, 20_000);

@@ -1,7 +1,6 @@
 import * as React from "react";
-import { disksInUse, sharedWorkUnsaved, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
-import { askAboutSharedWork } from "../cloud/shared-work-dialog";
 
 /**
  * Deleting a thread or a captain also deletes its cloud sandbox. While that one was used, the server refuses
@@ -26,8 +25,11 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const thread = useDeleteThread();
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
+  const askAboutSharedWork = useAskAboutSharedWork();
   const remove = (id: string, onDeleted?: () => void) => {
-    const run = (disks?: CloudDiskUse[]) =>
+    const stillHere = sameScope();
+    const run = (disks?: CloudDiskUse[]) => {
+      if (!stillHere()) return;
       mutation.mutate(
         { id, disks },
         {
@@ -36,6 +38,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
             onDeleted?.();
           },
           onError: (err) => {
+            if (!stillHere()) return;
             const used = disksInUse(err);
             const work = sharedWorkUnsaved(err);
             if (work) {
@@ -49,6 +52,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
           },
         },
       );
+    };
     run();
   };
   return { remove, isPending: mutation.isPending };

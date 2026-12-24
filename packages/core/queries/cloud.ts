@@ -43,6 +43,7 @@ import {
   markCloudThreadManuallySlept,
 } from "./cloud-manual-sleep";
 import { nextThreadSandbox, queryKeys } from "./keys";
+import { useWorkspaceMutation } from "./workspace-mutation";
 
 export {
   CLOUD_MANUAL_SLEEP_TTL_MS,
@@ -225,28 +226,44 @@ export function useApplyThreadCloudChanges() {
   });
 }
 
-/** Set the workspace's default sandbox size (owners/admins; "" = the deployment default). */
-export function useSetCloudDefaultSize() {
+/**
+ * Saves one Cloud setting of the workspace. An answer has the other settings as they were when the server made it, and a read
+ * that began before the save has the old one. So only the changed fields count, reads under way are dropped, and the settings
+ * are read again. The answer of another workspace, or of the person before, changes nothing.
+ */
+function useCloudSetting<TVars>(save: (api: ReturnType<typeof useApi>, vars: TVars) => Promise<CloudConfig>, changed: (now: CloudConfig) => Partial<CloudConfig>) {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudConfig, Error, { size: string }>({
-    mutationFn: ({ size }) => api.setCloudDefaultSize(size),
-    onSuccess: (cfg) => {
-      queryClient.setQueryData(queryKeys.cloud.config(), cfg);
+  const queryKey = queryKeys.cloud.config();
+  return useWorkspaceMutation<CloudConfig, Error, TVars>({
+    mutationFn: async (vars, assertCurrent) => {
+      const now = await save(api, vars);
+      assertCurrent();
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      return now;
     },
+    onSuccess: (now) => {
+      queryClient.setQueryData<CloudConfig>(queryKey, (prev) => (prev ? { ...prev, ...changed(now) } : now));
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    },
+    onError: () => void queryClient.invalidateQueries({ queryKey, exact: true }),
   });
+}
+
+/** Set the workspace's default sandbox size (owners/admins; "" = the deployment default). */
+export function useSetCloudDefaultSize() {
+  return useCloudSetting<{ size: string }>(
+    (api, { size }) => api.setCloudDefaultSize(size),
+    ({ defaultSize, workspaceDefaultSize, ratePerHourMicros }) => ({ defaultSize, workspaceDefaultSize, ratePerHourMicros }),
+  );
 }
 
 /** Set how many crew may work in one sandbox of the workspace (owners/admins; 0 = unset, TON-430). */
 export function useSetCrewPerSandbox() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<CloudConfig, Error, { crew: number }>({
-    mutationFn: ({ crew }) => api.setCrewPerSandbox(crew),
-    onSuccess: (cfg) => {
-      queryClient.setQueryData(queryKeys.cloud.config(), cfg);
-    },
-  });
+  return useCloudSetting<{ crew: number }>(
+    (api, { crew }) => api.setCrewPerSandbox(crew),
+    ({ crewPerSandbox, crewPerSandboxSet }) => ({ crewPerSandbox, crewPerSandboxSet }),
+  );
 }
 
 /** Write a sandbox into every cached place it appears. */

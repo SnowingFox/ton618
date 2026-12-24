@@ -1,7 +1,9 @@
 import * as React from "react";
 import {
   ADMIN_ONLY_HINT,
+  sameScope,
   sharedWorkUnsaved,
+  useAskAboutSharedWork,
   useCanChangeWorkspaceConfig,
   useDeleteProject,
   useUpdateProject,
@@ -26,7 +28,6 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
-import { askAboutSharedWork } from "../cloud/shared-work-dialog";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { ProjectAccessRow } from "./project-access-row";
@@ -61,6 +62,7 @@ export function ProjectSettingsTab({
 }: ProjectSettingsTabProps): React.JSX.Element {
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
+  const askAboutSharedWork = useAskAboutSharedWork();
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
   const canDelete = isAdmin || Boolean(project.onlyUserId); // no admin sees a project of one person
@@ -98,7 +100,8 @@ export function ProjectSettingsTab({
     );
   };
 
-  const handleDelete = () => {
+  const handleDelete = (stillHere = sameScope()) => {
+    if (!stillHere()) return;
     deleteProject.mutate(project.id, {
       onSuccess: () => {
         setConfirmDeleteOpen(false);
@@ -106,10 +109,11 @@ export function ProjectSettingsTab({
         onDeleted();
       },
       onError: (err) => {
+        if (!stillHere()) return;
         const work = sharedWorkUnsaved(err);
         if (!work) return toast.error(err.message);
         setConfirmDeleteOpen(false);
-        askAboutSharedWork({ work, what: "project", retry: handleDelete });
+        askAboutSharedWork({ work, what: "project", retry: () => handleDelete(stillHere) });
       },
     });
   };
@@ -331,7 +335,7 @@ export function ProjectSettingsTab({
               variant="destructive"
               size="sm"
               disabled={deleteProject.isPending}
-              onClick={handleDelete}
+              onClick={() => handleDelete()}
             >
               {deleteProject.isPending ? "Deleting…" : "Delete project"}
             </Button>

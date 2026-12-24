@@ -215,14 +215,10 @@ export function resetClientStateForWorkspaceSwitch(
 
   dropThreadRefreshes(options.queryClient);
   void options.queryClient.cancelQueries({ predicate: isWorkspaceScopedQuery });
-  options.queryClient.removeQueries({
-    predicate: isWorkspaceScopedQuery,
-    type: "inactive",
-  });
-  void options.queryClient.resetQueries({
-    predicate: isWorkspaceScopedQuery,
-    type: "active",
-  });
+  // A disabled query counts as inactive also while a page shows its data. Removing it would leave that on screen.
+  const shown = (query: Query) => query.getObserversCount() > 0;
+  options.queryClient.removeQueries({ predicate: (query) => isWorkspaceScopedQuery(query) && !shown(query) });
+  void options.queryClient.resetQueries({ predicate: (query) => isWorkspaceScopedQuery(query) && shown(query) });
 
   useThreadStreamStore.getState().reset();
   useShellStore.getState().closeRightPanel();
