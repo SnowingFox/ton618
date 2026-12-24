@@ -49,6 +49,9 @@ async function open(path, sharing) {
       return json({ usedMb: 4096, allowedMb: 32768, sandboxes: [{ ...disk, thread: undefined, threadCode: OWNER.code, threadTitle: OWNER.title, memoryMb: 4096, working: true, since: at }] });
     }
     if (p === "/api/cloud/sandboxes") return json({ sandboxes: [disk] });
+    if (p === "/api/admin/cloud") return json({ providers: [], sizes: CONFIG.sizes, defaultSize: "small" });
+    if (p === "/api/admin/cloud/sandboxes") return json({ sandboxes: [disk] });
+    if (p === "/api/admin/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: EVENTS, canManage: true, provider: PROVIDER });
     if (p === "/api/usage/sandboxes") return json({ from: at, to: at, seconds: 0, unitSeconds: 0, freeUnitSeconds: 0, planUnitSeconds: 0, paidUnitSeconds: 0, started: 0, peakMemoryMb: 0, micros: 0, days: [], threads: [], sizes: [] });
     if (p === "/api/cloud/sandboxes/sbx_1" && server.details) return json({ sandbox: await server.details(), events: EVENTS, canManage: true, provider: PROVIDER });
     if (p === "/api/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: EVENTS, canManage: true, provider: PROVIDER });
@@ -79,6 +82,10 @@ const row = (t) => t.page.locator('[data-slot="sandbox-memory-row"]').first();
 const PLACES = {
   "the memory row": ["/settings/usage", async (t) => { await row(t).getByRole("button", { name: "Actions for Checkout" }).click(); await t.item("End").click(); }],
   "the details": ["/settings/usage?sandbox=sbx_1#sandboxes", async (t) => { await t.page.getByRole("button", { name: "More sandbox actions" }).click(); await t.item("End sandbox").click(); }],
+  "the operator's page": ["/admin/cloud", async (t) => {
+    if (!(await t.page.locator('[data-slot="cloud-sandbox-detail"]').count())) await t.page.locator('[data-slot="admin-cloud-sandbox-row"]').click();
+    await PLACES["the details"][1](t);
+  }],
   "the thread's Cloud popover": ["/threads/owner", async (t) => { await t.page.locator('[data-slot="composer-target-footer"][data-cloud-state]').first().click(); await t.page.locator('[data-slot="footer-cloud-menu"]').click(); await t.item("End sandbox").click(); }],
 };
 
@@ -95,6 +102,19 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
       await t.close();
     }, 30_000);
   }
+
+  test("the operator's page: a name that was hidden while the connection was gone leaves the open question", async () => {
+    const t = await open("/admin/cloud", named);
+    await PLACES["the operator's page"][1](t);
+    await t.page.getByText('It also holds work of "Prices".').waitFor();
+    await t.page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    t.server.sharing = hidden;
+    await t.page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await t.page.waitForFunction((name) => !document.body.innerText.includes(name), GUEST.title);
+    await t.page.locator('[data-slot="cloud-sandbox-detail"]').getByText("1 more you can't open").waitFor();
+    expect(t.kills).toEqual([]);
+    await t.close();
+  }, 30_000);
 
   test("the first guest of a sandbox is named, although the event brings only its use", async () => {
     const t = await open("/threads/owner", {});

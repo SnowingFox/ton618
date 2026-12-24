@@ -258,6 +258,8 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
     prev?.id === sb.id ? (sb.noThread ? null : nextThreadSandbox(prev, sb)) : prev,
   );
   queryClient.setQueriesData<CloudThreadUsage>({ queryKey: ["cloud", "thread-usage"] }, (prev) => (prev?.latest?.id === sb.id ? { ...prev, latest: sb } : prev));
+  // The operator reads another view of it.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(sb.id) });
 }
 
 interface SandboxActionVars {
@@ -296,6 +298,7 @@ function useSandboxAction(
       }
       // It is not what the person saw any more: show what it is now.
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
       if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
     // Its event says so too, when one comes.

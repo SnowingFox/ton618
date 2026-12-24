@@ -243,6 +243,7 @@ export function applyMachineOrCloudWorkspaceEvent(
           predicate: ({ queryKey: [, , thread], state }) => thread !== sb.threadId && (state.data as CloudSandbox | null | undefined)?.id === sb.id,
         });
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(sb.id) });
       } else if (event.threadId) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(event.threadId) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(event.threadId) });
