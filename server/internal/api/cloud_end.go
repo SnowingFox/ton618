@@ -53,12 +53,13 @@ func writeCloudActionError(w http.ResponseWriter, err error, full bool) {
 	}
 	status := http.StatusConflict
 	var ge *sandbox.GateError
-	if errors.As(err, &ge) && (ge.Code == protocol.CloudErrUnavailable || ge.Code == protocol.CloudErrFull) {
+	var kept *sandbox.KeptError
+	isKept := errors.As(err, &kept) // also when it was kept because it can't be woken
+	if !isKept && errors.As(err, &ge) && (ge.Code == protocol.CloudErrUnavailable || ge.Code == protocol.CloudErrFull) {
 		status = http.StatusServiceUnavailable
 	}
 	text := err.Error()
-	var kept *sandbox.KeptError
-	if errors.As(err, &kept) && !full {
+	if isKept && !full {
 		text = "Not everything in it is saved. " + kept.How
 	}
 	writeError(w, status, "cloud_action_failed", text)

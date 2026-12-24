@@ -210,6 +210,28 @@ func TestEndExplainsAKeptSandbox(t *testing.T) {
 	k.wait(r.ID, protocol.CloudSandboxKilled)
 }
 
+// A paused sandbox that can't be woken for its save stays, and the answer is the reason, not an outage of ton618 (TON-451).
+func TestEndExplainsAPausedSandboxThatCannotBeWoken(t *testing.T) {
+	k := newKeptWork(t)
+	k.svc.SetWorkSaver(provenSaver{})
+	r := k.sandboxFor(k.thread("workspace", false), true)
+	if _, err := k.svc.Pause(k.ctx, r.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: k.creator.ID}, "user"); err != nil {
+		t.Fatal(err)
+	}
+	k.drv.FailNext("connect", &sandbox.ProviderError{Op: "connect", Status: 429, Kind: sandbox.ErrNoRoom})
+	end := "/api/cloud/sandboxes/" + r.ID + "/kill"
+	seen := protocol.CloudEndSeen{CloudDiskUse: protocol.CloudDiskUse{Use: 1}}
+	if body := k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusConflict); !strings.Contains(body, "can't be woken to save its work") || !strings.Contains(body, "It stays paused and keeps the work at least until ") {
+		t.Fatal(body)
+	}
+	if got := k.row(r.ID); got.State != protocol.CloudSandboxPaused || got.SaveFailedAt == nil {
+		t.Fatalf("sandbox %s, failed %v", got.State, got.SaveFailedAt)
+	}
+	seen.NoSave, seen.Failure = true, k.row(r.ID).SaveFailure
+	k.send(k.creatorTok, http.MethodPost, end, seen, http.StatusOK)
+	k.wait(r.ID, protocol.CloudSandboxKilled)
+}
+
 // Only the sandbox's own person can say that they have seen the warning, and only while there is one.
 func TestSeeingTheWarningCountsForTheOwnerOnly(t *testing.T) {
 	k := newKeptWork(t)
