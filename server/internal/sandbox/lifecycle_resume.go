@@ -91,8 +91,9 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	t0 := s.now()
-	connectTTL := s.cfg.TurnLeaseTTL
+	connectTTL, woken := s.cfg.TurnLeaseTTL, func() {}
 	if !wasPaused {
+		woken = s.meterBeforeWake(ctx, r)
 		if r.ExpiresAt != nil {
 			if rem := r.ExpiresAt.Sub(t0); rem > 0 {
 				if candidate := rem + s.idleGrace(); candidate > connectTTL {
@@ -149,6 +150,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		return nil, &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: fmt.Errorf("resume: %w", err), transient: true}
 	}
 	now = s.now()
+	woken()
 	expires := now.Add(s.cfg.TurnLeaseTTL)
 	if !wasPaused && s.cfg.MaxRun > 0 && r.LastRunningAt != nil {
 		if maxExp := r.LastRunningAt.Add(s.cfg.MaxRun); maxExp.After(now) && maxExp.Before(expires) {

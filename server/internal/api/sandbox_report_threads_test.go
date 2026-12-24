@@ -66,8 +66,8 @@ func usedSandboxes(t *testing.T, f *sharingFixture) (shared, private protocol.Th
 			t.Fatalf("no sandbox: %v, %v", err, rerr)
 		}
 		now := time.Now().UTC()
-		if err := f.store.MeterCloudSandbox(f.ctx, row.ID, 60, micros, now); err != nil {
-			t.Fatal(err)
+		if ours, err := f.store.MeterCloudSandbox(f.ctx, row.ID, row.MeteredAt, 60, micros, now); err != nil || !ours {
+			t.Fatal(ours, err)
 		}
 		if err := cb.RecordSandboxUsage(f.ctx, sandbox.SandboxUsage{WorkspaceID: f.teamWS.ID, SandboxID: row.ID, OwnerUserID: f.creator.ID, ThreadID: th.ID,
 			Seconds: 60, VCPU: 2, MemoryMB: 4096, Micros: micros, From: now.Add(-time.Minute), To: now}); err != nil {

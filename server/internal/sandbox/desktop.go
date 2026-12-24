@@ -197,10 +197,14 @@ func (s *Service) ensureDesktopConn(ctx context.Context, r db.CloudSandboxRow, e
 	if err != nil {
 		return Conn{}, err
 	}
+	woken := s.meterBeforeWake(ctx, r)
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	fresh, _, _, err := drv.Connect(cctx, CallMeta{RequestID: r.RequestID}, fallback.Ref, ttl)
 	cancel()
 	done()
+	if err == nil {
+		woken()
+	}
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
 			s.dropConn(r.ID)

@@ -94,10 +94,9 @@ func (s *Service) markGone(ctx context.Context, r db.CloudSandboxRow, version in
 	now := s.now()
 	runMS := int64(0)
 	if ranUntilNow(r) {
-		s.meter(ctx, r, now)
-		if r.LastRunningAt != nil {
-			runMS = now.Sub(*r.LastRunningAt).Milliseconds()
-		}
+		until := lastSeen(r, now)
+		s.meter(ctx, r, until)
+		runMS = runMillis(r, until)
 	}
 	data := map[string]any{"run_ms": runMS, "used": r.UseCount > 0}
 	if cause != nil {

@@ -126,9 +126,9 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 
 	conn, _, _, err := fresh.StartFresh(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, copyTime+s.idleGrace())
 	var saved *db.CloudSave
-	started := err == nil
+	started, began := err == nil, s.now()
 	if started {
-		_ = s.db.SetCloudSandboxMetered(ctx, r.ID, s.now()) // it runs from here on, not since it was asked for
+		_ = s.db.SetCloudSandboxMetered(ctx, r.ID, began) // it runs from here on, not since it was asked for
 		st := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: true, forCopy: true}
 		if err = s.startAgent(cctx, StartRequest{}, st, true); err == nil {
 			var made db.CloudSave
@@ -142,7 +142,7 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 			s.recordCallFailure(ctx, e, err)
 		}
 		s.settleFailedStart(ctx, e, r, err)
-	} else if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
+	} else if perr := s.restAfterCopy(ctx, e, r, began, saved); err == nil {
 		err = perr
 	}
 	if errors.Is(err, ErrUnsupported) && !started {
@@ -211,7 +211,7 @@ func (s *Service) watchCopy(ctx context.Context, r db.CloudSandboxRow, stop cont
 // restAfterCopy pauses the sandbox again. Only when the provider confirms that at once, the copy saved becomes the one that
 // counts, in the same transaction. Without a clear answer it may have run on: then nobody uses that copy, the former one
 // stays, and the reconciler settles the sandbox like every open wake. The error says why saved doesn't count.
-func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, saved *db.CloudSave) error {
+func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, began time.Time, saved *db.CloudSave) error {
 	ctx = context.WithoutCancel(ctx)
 	system := Actor{Kind: protocol.CloudActorSystem}
 	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil {
@@ -228,7 +228,7 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		return fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
 	}
 	if err != nil {
-		s.meter(ctx, cur, asked) // nobody knows for how long it ran after that
+		s.meter(ctx, ranFrom(cur, began), asked) // nobody knows for how long it ran after that
 		s.recordCallFailure(ctx, e, err)
 		s.logSandbox(r, "pause after a copy of its disk: %v", err)
 		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
@@ -236,7 +236,7 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		}
 		return fmt.Errorf("the pause after the copy has no clear answer: %w", err)
 	}
-	s.meter(ctx, cur, s.now())
+	s.meter(ctx, ranFrom(cur, began), s.now())
 	info := Info{PauseMode: pr.Mode}
 	var why error
 	if saved != nil {
@@ -281,8 +281,7 @@ func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.Cloud
 		if info.PausedAt.After(info.StartedAt) && info.PausedAt.Before(until) {
 			until = info.PausedAt
 		}
-		r.MeteredAt = &info.StartedAt
-		s.meter(ctx, r, until)
+		s.meter(ctx, ranFrom(r, info.StartedAt), until)
 	}
 	s.sleepsOn(ctx, r)
 }
