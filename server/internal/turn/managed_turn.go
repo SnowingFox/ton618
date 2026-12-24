@@ -85,6 +85,8 @@ type managedTurn struct {
 	nodeID string
 	// device: whether the turn waits for its device to reconnect, and why it was given up.
 	device deviceConnection
+	// answers: how the turn's model calls were answered (ModelAnswered).
+	answers modelAnswers
 	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
 	// servers are that user's. Set when the slot is reserved and never changed.
 	actingUser string

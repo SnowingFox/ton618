@@ -105,3 +105,46 @@ func TestTheWaitEndsWithTheTurn(t *testing.T) {
 	w.c.ModelAnswered("th", "tu", 429, 10*time.Minute)
 	w.want(0, "", false)
 }
+
+// Answers can come faster than the database stores an event. Whatever was still on its way, the last one counts.
+func TestTheNewestAnswerCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		later []int // after a first answer that asks to wait ten minutes. A 429 here asks for twenty
+		until bool  // a time is shown in the end
+	}{{"the model answers", []int{200}, false}, {"the next try fails without a wait", []int{503}, false}, {"it asks again", []int{200, 503, 200, 429}, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWaitingTurn(t, protocol.HarnessCodex)
+			idle := func() (taken, done bool) {
+				w.m.answers.mu.Lock()
+				defer w.m.answers.mu.Unlock()
+				return w.m.answers.newest == nil, !w.m.answers.busy
+			}
+			w.m.normalizer.emitMu.Lock() // an earlier event is being stored
+			w.c.ModelAnswered("th", "tu", 429, 10*time.Minute)
+			waitUntil(t, func() bool { taken, _ := idle(); return taken })
+			for _, status := range tc.later {
+				w.c.ModelAnswered("th", "tu", status, map[int]time.Duration{429: 20 * time.Minute}[status])
+			}
+			time.Sleep(20 * time.Millisecond)
+			if taken, _ := idle(); taken {
+				t.Error("the last answer didn't wait for the one before it")
+			}
+			w.m.normalizer.emitMu.Unlock()
+			waitUntil(t, func() bool { _, done := idle(); return done })
+			r := w.c.ActiveTurnRetrying("th")
+			if (r != nil && r.RetryAt != "") != tc.until || tc.until && *r.RetryAfterMS != (20*time.Minute).Milliseconds() {
+				t.Fatalf("%+v, events %v", r, w.events())
+			}
+		})
+	}
+}
+
+func waitUntil(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("it never happened")
+		}
+	}
+}
