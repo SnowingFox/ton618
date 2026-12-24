@@ -124,13 +124,17 @@ type PullFact struct {
 	Quoted string // GitHub's text, cut
 	Wakes  bool   // false: it waits until the thread works anyway
 	OfHead bool   // it holds only while GitHub says so about the present head
+	Known  bool   // the thread knows it already
+	// Rest is how long after a wake another fact of the same kind (the first line of Key) doesn't wake. It waits then.
+	Rest time.Duration
 }
 
 // SavePullRequestSeen stores GitHub's answer and what is to be told to threadID about it ("" = nobody), as read
-// with the access of readerID. What was read for another thread or person and not told yet is deleted. known:
-// the thread knows all of it already. Facts that were told stay told. Facts about the head that aren't among facts any more are dropped: there is a new push, or the check
-// passed now. next nil: it is never read again.
-func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSeen, threadID, readerID string, facts []PullFact, known bool, now time.Time, next *time.Time) error {
+// with the access of readerID. What was read for another thread or person and not told yet is deleted. Facts
+// that were told stay told. Facts about the head that aren't among facts any more are dropped: there is a new push,
+// or the check passed now. Whether a waiting fact wakes is decided anew each time: a draft can become ready. next
+// nil: it is never read again.
+func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSeen, threadID, readerID string, facts []PullFact, now time.Time, next *time.Time) error {
 	if s.FailedChecks == nil {
 		s.FailedChecks = []FailedCheck{}
 	}
@@ -166,10 +170,14 @@ func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSe
 	}
 	for _, f := range facts {
 		if _, err := tx.Exec(ctx, `INSERT INTO pull_request_facts (id, pull_request_id, thread_id, key, says, quoted, wakes, of_head, delivered_at, reader_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7 AND NOT $9, $8, CASE WHEN $9 THEN NOW() END, $10)
-			ON CONFLICT (pull_request_id, thread_id, key) DO UPDATE SET dropped_at = NULL, reader_id = EXCLUDED.reader_id, says = EXCLUDED.says, quoted = EXCLUDED.quoted
-				WHERE pull_request_facts.dropped_at IS NOT NULL AND pull_request_facts.delivered_at IS NULL AND pull_request_facts.of_head`,
-			uuid.NewString(), id, threadID, f.Key, f.Says, f.Quoted, f.Wakes, f.OfHead, known, readerID); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7 AND NOT $9 AND NOT EXISTS (SELECT 1 FROM pull_request_facts o
+					WHERE o.pull_request_id = $2 AND o.thread_id = $3 AND o.wakes AND split_part(o.key, E'\n', 1) = split_part($4, E'\n', 1)
+						AND o.delivered_at > clock_timestamp() - make_interval(secs => $11::float8)),
+				$8, CASE WHEN $9 THEN NOW() END, $10)
+			ON CONFLICT (pull_request_id, thread_id, key) DO UPDATE SET dropped_at = NULL, reader_id = EXCLUDED.reader_id, says = EXCLUDED.says, quoted = EXCLUDED.quoted, wakes = EXCLUDED.wakes,
+				delivered_at = EXCLUDED.delivered_at
+				WHERE pull_request_facts.delivered_at IS NULL AND pull_request_facts.of_head`,
+			uuid.NewString(), id, threadID, f.Key, f.Says, f.Quoted, f.Wakes, f.OfHead, f.Known, readerID, f.Rest.Seconds()); err != nil {
 			return fmt.Errorf("save pull request fact: %w", err)
 		}
 	}

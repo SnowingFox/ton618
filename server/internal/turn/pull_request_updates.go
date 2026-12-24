@@ -66,5 +66,5 @@ func (c *Coordinator) StartIdle(ctx context.Context, threadID string, input Star
 	return err
 }
 
-const pullRequestUpdatesNote = " Your pull request: ton618 watches the open one of this thread, when it can read the repository, and writes `[pull request]` here when a check fails, it conflicts with its base, or a person reviews or comments. " +
+const pullRequestUpdatesNote = " Your pull request: ton618 watches the open one of this thread, when it can read the repository, and writes `[pull request]` here when a check fails, it conflicts with its base, or a person reviews or comments. On a draft only a review or comment wakes you, the rest waits for your next turn. " +
 	"So don't ask `gh pr checks` in a loop, and don't pass such results on to your captain or other threads. Look once when you need to know that all checks are green."
