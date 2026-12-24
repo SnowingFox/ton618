@@ -160,7 +160,7 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 		instance:   uuid.NewString(),
 		cfg:        cfg,
 		factory:    target.NewFactory(cfg.SSHControlDir, cfg.WorktreeRoot),
-		cloudSync:  cloudsync.Endpoint{ListWork: savedwork.WriteInventory},
+		cloudSync:  cloudsync.Endpoint{ListWork: savedwork.WriteInventory, SaveWork: savedwork.PrepareSave},
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
 		},

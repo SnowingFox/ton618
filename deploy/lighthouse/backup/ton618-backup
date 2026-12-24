@@ -13,7 +13,8 @@
 #     db/<name>.pgdump   pg_dump -Fc of every ton618 database (ton618, ton618_telemetry)
 #     files.tar.gz       /var/lib/ton618: secret.key (stored secrets are sealed with it; a dump
 #                        without it cannot unseal them), local-secret, blobs/ (attachments),
-#                        not worktrees/; /etc/ton618 (env, postgres.env, gateway.env, supply.json,
+#                        not worktrees/ and not saves/ (checked saves of cloud sandboxes: each is
+#                        there once, and a restored host starts without them); /etc/ton618 (env, postgres.env, gateway.env, supply.json,
 #                        backup.pass, compose, nft); /etc/cloudflared (tunnel config + credentials,
 #                        managed outside the repo). Everything a rebuilt host needs.
 #     INFO               time, release, Postgres version, sizes, row count of every table
@@ -152,7 +153,7 @@ cmd_backup() {
 
   local paths=(var/lib/ton618 etc/ton618)
   [ -d /etc/cloudflared ] && paths+=(etc/cloudflared)
-  tar -C / --numeric-owner --exclude=var/lib/ton618/worktrees -czf "$WORK/files.tar.gz" "${paths[@]}" || rc=$?
+  tar -C / --numeric-owner --exclude=var/lib/ton618/worktrees --exclude=var/lib/ton618/saves -czf "$WORK/files.tar.gz" "${paths[@]}" || rc=$?
   # 1 = a file changed while it was read (a blob being written); anything else is fatal.
   [ "$rc" -le 1 ] || die "tar of ${paths[*]} (exit $rc)"
   [ "$rc" -eq 0 ] || log "warning: a file changed while it was archived"

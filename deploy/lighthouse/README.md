@@ -160,7 +160,7 @@ GRAVITY_API_KEY=…
   - `TON618_ENV=production`.
   - Embedded local node, machines and the machine listener are all off. Agents don't run on
     this box; users pair their own computers or devboxes.
-  - State lives in `/var/lib/ton618`: `secret.key`, `blobs/`, `worktrees/`.
+  - State lives in `/var/lib/ton618`: `secret.key`, `blobs/`, `worktrees/`, `saves/`.
 - The units run as the unprivileged `ton618` user with `ProtectSystem=strict`.
 
 ## SSH through the tunnel (TON-111)
@@ -230,7 +230,7 @@ sudo docker exec -it ton618-postgres psql -U ton618 ton618
 | In the tar | What |
 |---|---|
 | `db/ton618.pgdump`, `db/ton618_telemetry.pgdump` | `pg_dump -Fc` of every ton618 database in `ton618-postgres` |
-| `files.tar.gz` | `/var/lib/ton618` (`secret.key`, `local-secret`, `blobs/`; not `worktrees/`), `/etc/ton618` (env files, Postgres password, gateway keys, `backup.pass`), `/etc/cloudflared` (tunnel config and credentials) |
+| `files.tar.gz` | `/var/lib/ton618` (`secret.key`, `local-secret`, `blobs/`; not `worktrees/` and not `saves/`, the checked saves of cloud sandboxes, which exist once), `/etc/ton618` (env files, Postgres password, gateway keys, `backup.pass`), `/etc/cloudflared` (tunnel config and credentials) |
 | `INFO` | time, release, Postgres version, sizes and the row count of every table, read from the same snapshot as the dump |
 | `SHA256SUMS` | checksums of the above |
 

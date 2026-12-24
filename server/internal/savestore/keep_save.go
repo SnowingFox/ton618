@@ -1,0 +1,123 @@
+package savestore
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/savedwork"
+)
+
+// Rows are the saves in the database (db.DB).
+type Rows interface {
+	BeginCloudSaveCopy(ctx context.Context, id string, r db.CloudSandboxRow, bytes, all int64, takes time.Duration) (db.CloudSave, error)
+	KeepCloudSave(ctx context.Context, s db.CloudSave) (replaced []string, err error)
+	DropCloudSaveCopy(ctx context.Context, id string) (dropped bool, err error)
+	CloudSaveIDs(ctx context.Context) (map[string]bool, error)
+}
+
+// Keeper stores saves. One Keeper checks one save at a time: a check needs room on the disk and in the memory.
+type Keeper struct {
+	Rows  Rows
+	Files Files
+	Limit savedwork.Limits // of one save
+	All   int64            // of all saves together
+	Takes time.Duration    // how long an attempt may take
+
+	one chan struct{}
+}
+
+// NewKeeper returns a Keeper.
+func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes time.Duration) *Keeper {
+	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1)}
+}
+
+// Keep stores the save that write sends for the sandbox r, whose operation the caller holds, reads it back from the disk and
+// brings it back once. Only then it is the thread's save. After any error there is no new save, and the former one stays.
+func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, write func(ctx context.Context, w io.Writer) error) (out db.CloudSave, err error) {
+	select {
+	case k.one <- struct{}{}:
+		defer func() { <-k.one }()
+	case <-ctx.Done():
+		return out, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, k.Takes)
+	defer cancel()
+	out, err = k.Rows.BeginCloudSaveCopy(ctx, "sav_"+randomName(), r, k.Limit.Packed(), k.All, k.Takes+time.Minute)
+	if err != nil {
+		return db.CloudSave{}, err
+	}
+	id := out.ID
+	defer func() {
+		if err == nil {
+			return
+		}
+		out = db.CloudSave{}
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		// A lost answer can hide that the save is kept: its file stays then. What nobody knows any more, the sweep finds.
+		if dropped, _ := k.Rows.DropCloudSaveCopy(cctx, id); dropped {
+			_ = k.Files.Remove(id)
+		}
+	}()
+	in, pw := io.Pipe()
+	go func() { pw.CloseWithError(write(ctx, pw)) }()
+	out.Bytes, out.SHA256, err = k.Files.Store(ctx, id, in, k.Limit.Packed())
+	_ = in.CloseWithError(errors.New("nobody reads it any more"))
+	if err != nil {
+		return out, err
+	}
+	proof, err := k.Files.Check(ctx, id, out.Bytes, out.SHA256, k.Limit)
+	if err != nil {
+		return out, err
+	}
+	out.Complete, out.Report = proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
+	replaced, err := k.Rows.KeepCloudSave(ctx, out)
+	if err != nil {
+		return out, err
+	}
+	for _, old := range replaced {
+		_ = k.Files.Remove(old) // else the sweep finds it
+	}
+	out.Kept = true
+	return out, nil
+}
+
+// Sweep deletes files that belong to no save any more.
+func (k *Keeper) Sweep(ctx context.Context) (int, error) {
+	return k.Files.Sweep(time.Now(), func() (map[string]bool, error) { return k.Rows.CloudSaveIDs(ctx) })
+}
+
+func randomName() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", b)
+}
+
+// sweepEvery is how often the files are compared with the rows.
+const sweepEvery = time.Hour
+
+// Start sweeps now and then until ctx ends.
+func (k *Keeper) Start(ctx context.Context, logf func(format string, args ...any)) {
+	go func() {
+		for {
+			if n, err := k.Sweep(ctx); err != nil {
+				logf("cloud saves: sweep: %s", errkind.Of(err))
+			} else if n > 0 {
+				logf("cloud saves: %d files without a save deleted", n)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(sweepEvery):
+			}
+		}
+	}()
+}

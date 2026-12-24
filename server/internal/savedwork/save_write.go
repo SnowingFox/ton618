@@ -22,6 +22,9 @@ import (
 // Limits of one save. Bytes counts what is in it, before the compression.
 type Limits struct{ Bytes, FileBytes int64 }
 
+// Packed is how large the file of a save may be: the work compressed badly, its list, and the heads of its parts.
+func (l Limits) Packed() int64 { return l.Bytes + l.Bytes/64 + maxListWire }
+
 // ErrSaveTooLarge: a save that doesn't fit is no save.
 var ErrSaveTooLarge = errors.New("the work is larger than a save may be")
 

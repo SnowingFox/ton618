@@ -1,0 +1,275 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// saveRig is a thread with a sandbox whose operation somebody holds.
+type saveRig struct {
+	t      *testing.T
+	store  *db.DB
+	thread protocol.Thread
+	box    db.CloudSandboxRow
+}
+
+const roomForAll = 1 << 40
+
+func newSaveRig(t *testing.T, store *db.DB) *saveRig {
+	t.Helper()
+	ctx := context.Background()
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, Title: "saves", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+	g := &saveRig{t: t, store: store, thread: th}
+	g.newBox()
+	return g
+}
+
+func (g *saveRig) newBox() {
+	g.t.Helper()
+	ctx, id := context.Background(), "sbx_"+uuid.NewString()
+	if _, err := g.store.CreateCloudSandbox(ctx, db.CloudSandboxRow{ID: id, RequestID: "req_" + id, WorkspaceID: db.DefaultWorkspaceID, Kind: string(protocol.CloudSandboxKindThread), ThreadID: g.thread.ID, State: protocol.CloudSandboxCreating}, db.CloudEventRow{}); err != nil {
+		g.t.Fatal(err)
+	}
+	g.t.Cleanup(func() {
+		_, _ = g.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, id)
+	})
+	ref, hold := "p-"+id, time.Hour
+	if _, err := g.store.TransitionCloudSandbox(ctx, id, -1, protocol.CloudSandboxRunning, db.CloudSandboxPatch{ProviderRef: &ref}, nil); err != nil {
+		g.t.Fatal(err)
+	}
+	if _, err := g.store.UseCloudSandbox(ctx, id); err != nil {
+		g.t.Fatal(err)
+	}
+	box, err := g.store.TransitionCloudSandbox(ctx, id, -1, "", db.CloudSandboxPatch{ClaimFor: &hold}, nil)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.box = box
+}
+
+func (g *saveRig) sql(q string, args ...any) {
+	g.t.Helper()
+	if _, err := g.store.Pool().Exec(context.Background(), q, args...); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+func (g *saveRig) begin() db.CloudSave {
+	g.t.Helper()
+	s, err := g.store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return s
+}
+
+func (g *saveRig) keep(s db.CloudSave, complete bool) ([]string, error) {
+	s.Bytes, s.SHA256, s.Complete = 40, "ab", complete
+	s.Report = db.CloudSaveReport{NotSaved: []string{"app/.env"}}
+	return g.store.KeepCloudSave(context.Background(), s)
+}
+
+func (g *saveRig) kept() (ids []string) {
+	g.t.Helper()
+	all, err := g.store.CloudSaves(context.Background(), g.thread.ID)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	for _, s := range all {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
+// The newest checked save counts. A complete one stays until another complete one is there.
+func TestWhichCloudSavesStay(t *testing.T) {
+	g := newSaveRig(t, openTestDB(t))
+	step := func(what string, complete bool, replaced, kept []string) string {
+		t.Helper()
+		s := g.begin()
+		got, err := g.keep(s, complete)
+		slices.Sort(got)
+		slices.Sort(replaced)
+		if err != nil || !slices.Equal(got, replaced) || !slices.Equal(g.kept(), append([]string{s.ID}, kept...)) {
+			t.Fatalf("%s: replaced %q, kept %q, %v; want %q and it with %q", what, got, g.kept(), err, replaced, kept)
+		}
+		return s.ID
+	}
+	a := step("the first, not complete", false, nil, nil)
+	b := step("another one, not complete", false, []string{a}, nil)
+	c := step("a complete one", true, []string{b}, nil)
+	d := step("one that isn't, after it", false, nil, []string{c})
+	e := step("and one more", false, []string{d}, []string{c})
+	step("a complete one again", true, []string{c, e}, nil)
+	all, err := g.store.CloudSaves(context.Background(), g.thread.ID)
+	if err != nil || len(all) != 1 || all[0].Number != 6 || all[0].Bytes != 40 || !all[0].Kept || !all[0].Complete || all[0].CheckedAt == nil || !slices.Equal(all[0].Report.NotSaved, []string{"app/.env"}) {
+		t.Errorf("%+v, %v", all, err)
+	}
+}
+
+// A result that comes late, or for another state of the sandbox, changes nothing.
+func TestALateCloudSaveCountsForNothing(t *testing.T) {
+	store := openTestDB(t)
+	for name, change := range map[string]func(g *saveRig){
+		"a newer one has ended": func(g *saveRig) {
+			if _, err := g.keep(g.begin(), true); err != nil {
+				g.t.Fatal(err)
+			}
+		},
+		"it was used": func(g *saveRig) {
+			g.sql(`UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`, g.box.ID)
+		},
+		"another server has it": func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET op_seq = op_seq + 1 WHERE id = $1`, g.box.ID) },
+		"the claim has run out": func(g *saveRig) {
+			g.sql(`UPDATE cloud_sandboxes SET op_until = NOW() - INTERVAL '1 second' WHERE id = $1`, g.box.ID)
+		},
+		"the claim was given back":     func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET op_until = NULL WHERE id = $1`, g.box.ID) },
+		"it belongs to another thread": func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET thread_id = 'another' WHERE id = $1`, g.box.ID) },
+		"its thread was deleted":       func(g *saveRig) { g.sql(`DELETE FROM threads WHERE id = $1`, g.thread.ID) },
+		"nobody made it any more":      func(g *saveRig) { g.sql(`DELETE FROM cloud_saves WHERE thread_id = $1`, g.thread.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newSaveRig(t, store)
+			s := g.begin()
+			change(g)
+			before := g.kept()
+			if replaced, err := g.keep(s, true); !errors.Is(err, db.ErrCloudSaveLate) || replaced != nil {
+				t.Errorf("replaced %q, %v", replaced, err)
+			}
+			if got := g.kept(); !slices.Equal(got, before) {
+				t.Errorf("kept %q, want %q", got, before)
+			}
+			if name == "a newer one has ended" || name == "nobody made it any more" {
+				return // the sandbox itself is as it was
+			}
+			if _, err := store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveLate) && !errors.Is(err, db.ErrNotFound) {
+				t.Errorf("a new attempt: %v", err)
+			}
+		})
+	}
+}
+
+// What is under way takes its room before its first byte, and gives it back.
+func TestCloudSavesShareTheirRoom(t *testing.T) {
+	ctx := context.Background()
+	g := newSaveRig(t, openTestDB(t))
+	var taken int64
+	if err := g.store.Pool().QueryRow(ctx, `SELECT COALESCE(SUM(bytes), 0)::bigint FROM cloud_saves WHERE state = 'kept' OR storing_until > clock_timestamp()`).Scan(&taken); err != nil {
+		t.Fatal(err)
+	}
+	try := func(all int64) error {
+		s, err := g.store.BeginCloudSaveCopy(ctx, "sav_"+uuid.NewString(), g.box, 100, taken+all, time.Hour)
+		if err == nil {
+			_, _ = g.store.DropCloudSaveCopy(ctx, s.ID)
+		}
+		return err
+	}
+	first := g.begin()
+	if err := try(199); !errors.Is(err, db.ErrCloudSavesFull) {
+		t.Errorf("beside one that is under way: %v", err)
+	}
+	if err := try(200); err != nil {
+		t.Errorf("exactly enough: %v", err)
+	}
+	if _, err := g.keep(first, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := try(140); err != nil {
+		t.Errorf("a kept one takes only what it has: %v", err)
+	}
+	if err := try(139); !errors.Is(err, db.ErrCloudSavesFull) {
+		t.Errorf("one byte too few: %v", err)
+	}
+	dead := g.begin()
+	g.sql(`UPDATE cloud_saves SET storing_until = NOW() - INTERVAL '1 second' WHERE id = $1`, dead.ID)
+	if err := try(140); err != nil {
+		t.Errorf("an attempt that nobody makes any more takes room: %v", err)
+	}
+	ids, err := g.store.CloudSaveIDs(ctx)
+	if err != nil || ids[dead.ID] || !ids[first.ID] {
+		t.Errorf("known: the dead one %v, the kept one %v, %v", ids[dead.ID], ids[first.ID], err)
+	}
+}
+
+// 30 days after its sandbox ended, and never before.
+func TestCloudSavesEndAfterTheirSandbox(t *testing.T) {
+	store := openTestDB(t)
+	for name, tc := range map[string]struct {
+		ended string // how long ago; "" = it is still there
+		stays bool
+	}{
+		"its sandbox sleeps for months": {"", true},
+		"it ended 29 days ago":          {"29 days", true},
+		"it ended 31 days ago":          {"31 days", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newSaveRig(t, store)
+			s := g.begin()
+			if _, err := g.keep(s, true); err != nil {
+				t.Fatal(err)
+			}
+			g.sql(`UPDATE cloud_saves SET checked_at = NOW() - INTERVAL '60 days' WHERE id = $1`, s.ID)
+			if tc.ended == "" {
+				g.sql(`UPDATE cloud_sandboxes SET state = 'paused', paused_at = NOW() - INTERVAL '90 days' WHERE id = $1`, g.box.ID)
+			} else {
+				ctx, r := context.Background(), g.box
+				if _, err := store.PermitCloudSandboxEnd(ctx, r.ID, -1, db.CloudPermitPerson, r.Disk(), db.CloudSandboxPatch{}, nil); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := store.TransitionCloudSandbox(ctx, r.ID, -1, protocol.CloudSandboxKilled, db.CloudSandboxPatch{}, nil); err != nil {
+					t.Fatal(err)
+				}
+				g.sql(`UPDATE cloud_sandboxes SET ended_at = NOW() - $2::interval WHERE id = $1`, r.ID, tc.ended)
+			}
+			if ids, err := store.CloudSaveIDs(context.Background()); err != nil || ids[s.ID] != tc.stays || (len(g.kept()) == 1) != tc.stays {
+				t.Errorf("it stays: %v, %v, want %v", ids[s.ID], err, tc.stays)
+			}
+		})
+	}
+}
+
+// A save belongs to one thread, so a disk with the work of several gets none, also when another one joined during the save.
+func TestASharedDiskGetsNoCloudSave(t *testing.T) {
+	g := newSaveRig(t, openTestDB(t))
+	s := g.begin()
+	g.sql(`INSERT INTO cloud_sandbox_members (sandbox_id, thread_id) VALUES ($1, $2)`, g.box.ID, "th-"+uuid.NewString())
+	if _, err := g.keep(s, true); !errors.Is(err, db.ErrCloudSaveShared) || len(g.kept()) != 0 {
+		t.Errorf("one that was under way: %v", err)
+	}
+	if _, err := g.store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveShared) {
+		t.Errorf("a new one: %v", err)
+	}
+}
+
+func TestDroppingACloudSave(t *testing.T) {
+	ctx := context.Background()
+	g := newSaveRig(t, openTestDB(t))
+	s := g.begin()
+	if dropped, err := g.store.DropCloudSaveCopy(ctx, s.ID); err != nil || !dropped {
+		t.Errorf("an attempt: %v, %v", dropped, err)
+	}
+	s = g.begin()
+	if _, err := g.keep(s, true); err != nil {
+		t.Fatal(err)
+	}
+	if dropped, err := g.store.DropCloudSaveCopy(ctx, s.ID); err != nil || dropped || len(g.kept()) != 1 {
+		t.Errorf("a kept one: %v, %v", dropped, err)
+	}
+	larger := g.begin()
+	larger.Bytes = 101
+	if _, err := g.store.KeepCloudSave(ctx, larger); !errors.Is(err, db.ErrCloudSaveLate) {
+		t.Errorf("more than it reserved: %v", err)
+	}
+}

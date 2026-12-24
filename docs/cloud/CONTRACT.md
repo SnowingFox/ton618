@@ -260,6 +260,9 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace, on Agent37 no limit |
 | `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace, on Agent37 no limit. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
 | `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 no limit: running and paused sandboxes per person, over all workspaces |
+| `TON618_CLOUD_SAVES_DIR` | empty: this server stores no checked saves. The folder for them, one file each. The server's backup has to leave it out, and it must not be in the folder for attachments |
+| `TON618_CLOUD_SAVE_MAX_MB`, `TON618_CLOUD_SAVE_FILE_MAX_MB` | `500`, `500`: one save, and one file in it, before the compression |
+| `TON618_CLOUD_SAVES_MAX_MB`, `TON618_CLOUD_SAVES_MIN_FREE_MB` | `5120`, `15360`: all saves together, with those under way at their full size, and the free disk space below which nothing new is stored |
 | `TON618_CLOUD_MAX_KEPT_SERVICE` | `60` per service. At the limit nobody gets a new one there: somebody with sandboxes of their own reads that ending one helps (`kept_limit_reached`), everybody else that Cloud is full (`cloud_full`). Set it to what the host's disk holds, below the provider's own limit for paused sandboxes |
 | `TON618_CLOUD_SNAPSHOT_EXPIRE_AFTER` | `168h` (7 days unused, then deleted) |
 | `TON618_CLOUD_FOLDER_MAX_FILES` | `20000` (non-git folder upload file count cap after ignores) |

@@ -58,7 +58,7 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	if err != nil {
 		return Proof{}, err
 	}
-	defer removeRestored(dir)
+	defer RemoveRestored(dir)
 	m, err := ReadSave(ctx, in, dir, limit)
 	if err != nil {
 		return Proof{}, err
@@ -73,8 +73,8 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	return m.proof(), nil
 }
 
-// removeRestored deletes a folder that can have folders in it that nobody may write to.
-func removeRestored(dir string) {
+// RemoveRestored deletes a folder that can have folders in it that nobody may write to.
+func RemoveRestored(dir string) {
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
 			_ = os.Chmod(p, 0o700)

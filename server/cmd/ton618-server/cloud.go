@@ -24,6 +24,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/agent37"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/savedwork"
+	"github.com/SnowingFox/ton618/server/internal/savestore"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
@@ -284,4 +286,32 @@ func startCloudEventRetention(ctx context.Context, store *db.DB, logger *log.Log
 			}
 		}
 	}()
+}
+
+// saveTakes is how long one save may take, with its way to this server and its check.
+const saveTakes = 15 * time.Minute
+
+// newCloudSaves returns what keeps the checked saves of sandboxes, or nil when this server has no folder for them. The
+// folder must not be the one for attachments, or inside it: the backup and the storage sweep would take it for theirs.
+func newCloudSaves(cfg config.Config, sc sandbox.Config, store *db.DB) (*savestore.Keeper, error) {
+	if sc.SavesDir == "" || store == nil {
+		return nil, nil
+	}
+	dir, err := filepath.Abs(config.ExpandHome(sc.SavesDir))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BlobDir != "" {
+		blobs, err := filepath.Abs(config.ExpandHome(cfg.BlobDir))
+		if err != nil {
+			return nil, err
+		}
+		if in, err := filepath.Rel(blobs, dir); err != nil || in == "." || !strings.HasPrefix(in, "..") {
+			return nil, fmt.Errorf("TON618_CLOUD_SAVES_DIR must not be in the folder for attachments")
+		}
+	}
+	const mb = 1 << 20
+	files := savestore.Files{Dir: dir, MinFree: int64(sc.SavesMinFreeMB) * mb}
+	limit := savedwork.Limits{Bytes: int64(sc.SaveMaxMB) * mb, FileBytes: int64(min(sc.SaveFileMaxMB, sc.SaveMaxMB)) * mb}
+	return savestore.NewKeeper(store, files, limit, int64(sc.SavesMaxMB)*mb, saveTakes), nil
 }
