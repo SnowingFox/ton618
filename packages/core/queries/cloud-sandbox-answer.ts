@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type { CloudSandbox, CloudSandboxDetail, CloudSandboxPage, CloudThreadUsage } from "../protocol/cloud";
 import { useWorkspaceStore } from "../stores/workspace-store";
@@ -74,21 +74,26 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   queryClient.setQueriesData<CloudThreadUsage>({ queryKey: ["cloud", "thread-usage"] }, (prev) => (prev?.latest ? { ...prev, latest: answered(prev.latest) } : prev));
 }
 
-/** Every place that shows the sandbox reads it again, once. `threadId`: the thread that the person acted for. */
-export function rereadCloudSandbox(queryClient: QueryClient, id: string, threadId?: string) {
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
-  void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
-  void queryClient.invalidateQueries({
-    queryKey: ["cloud", "thread"],
-    predicate: ({ queryKey: [, , thread], state }) => thread === threadId || (state.data as CloudSandbox | null | undefined)?.id === id,
-  });
-  void queryClient.invalidateQueries({
-    queryKey: ["cloud", "thread-usage"],
-    predicate: ({ queryKey: [, , thread], state }) => thread === threadId || (state.data as CloudThreadUsage | undefined)?.latest?.id === id,
-  });
+/**
+ * Every place that shows the sandbox reads it again, once. `threadId`: the thread that the person acted for. A refused wake
+ * knows only that one, and no `id`.
+ */
+export function rereadCloudSandbox(queryClient: QueryClient, id: string | undefined, threadId?: string) {
+  const reread = (queryKey: QueryKey, shows: (query: Query) => boolean = () => true) => {
+    // A first read that is still on its way can be from before the action, and invalidateQueries would settle for it.
+    void queryClient.cancelQueries({ queryKey, predicate: (query) => query.state.data === undefined && shows(query) });
+    void queryClient.invalidateQueries({ queryKey, predicate: shows });
+  };
+  const shown = (sb: CloudSandbox | null | undefined) => Boolean(id) && sb?.id === id;
+  if (id) {
+    reread(queryKeys.cloud.detail(id));
+    reread(queryKeys.cloud.adminSandbox(id));
+  }
+  reread(queryKeys.cloud.memory());
+  reread(queryKeys.cloud.lists());
+  reread(["cloud", "admin-sandboxes"]);
+  reread(["cloud", "thread"], ({ queryKey: [, , thread], state }) => thread === threadId || shown(state.data as CloudSandbox | null | undefined));
+  reread(["cloud", "thread-usage"], ({ queryKey: [, , thread], state }) => thread === threadId || shown((state.data as CloudThreadUsage | undefined)?.latest));
 }
 
 interface Asked<TContext> {
@@ -131,7 +136,7 @@ export function useCloudSandboxAnswer<TVars, TContext = unknown>({ run, onMutate
     onError: (_error, vars, asked) => {
       if (counts(asked)) onRefused?.(asked?.own);
       const { id, threadId } = about(vars, asked?.own);
-      if (id) rereadCloudSandbox(queryClient, id, threadId);
+      rereadCloudSandbox(queryClient, id, threadId);
     },
   });
 }
