@@ -292,14 +292,16 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(sb.id) });
 }
 
-/** The server refused an action: the sandbox is not what the page shows, so every place that shows it reads it again. */
-function rereadSandbox(queryClient: QueryClient, id: string) {
+/** The server refused an action: the sandbox is not what the page shows, so every place that shows it reads it again, once. */
+function rereadSandbox(queryClient: QueryClient, id: string, threadId?: string) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
   void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
+  void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
   void queryClient.invalidateQueries({
     queryKey: ["cloud", "thread"],
-    predicate: ({ state }) => (state.data as CloudSandbox | null | undefined)?.id === id,
+    predicate: ({ queryKey: [, , thread], state }) => thread === threadId || (state.data as CloudSandbox | null | undefined)?.id === id,
   });
 }
 
@@ -344,8 +346,7 @@ function useSandboxAction(
       if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
         clearCloudThreadManuallySlept(ctx.threadId);
       }
-      rereadSandbox(queryClient, id);
-      if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
+      rereadSandbox(queryClient, id, ctx?.threadId);
     },
     onSuccess: (sb, _vars, ctx) => {
       if (sb.threadId && sleepEffect === "mark") {
