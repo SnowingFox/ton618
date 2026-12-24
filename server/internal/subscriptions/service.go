@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +19,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// Providers with a web sign-in.
-const (
-	ProviderCodex  = "codex"
-	ProviderClaude = "claude"
-)
+const ProviderCodex = "codex"
 
 // Connection statuses.
 const (
@@ -82,8 +77,7 @@ func (s *Service) Available() bool { return s != nil && s.store != nil && s.box 
 
 // secret is the sealed payload of a connection.
 type secret struct {
-	Codex       *CodexTokens `json:"codex,omitempty"`
-	ClaudeToken string       `json:"claudeToken,omitempty"`
+	Codex *CodexTokens `json:"codex,omitempty"`
 }
 
 func (s *Service) seal(id string, sec secret) ([]byte, error) {
@@ -121,7 +115,7 @@ func (s *Service) List(ctx context.Context, userID string) ([]protocol.ModelConn
 	if s == nil || s.store == nil || userID == "" {
 		return []protocol.ModelConnection{}, nil
 	}
-	rows, err := s.store.ListModelConnections(ctx, userID, "")
+	rows, err := s.store.ListModelConnections(ctx, userID, ProviderCodex)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +128,9 @@ func (s *Service) List(ctx context.Context, userID string) ([]protocol.ModelConn
 
 // HasConnection reports whether the user has a usable connection for provider.
 func (s *Service) HasConnection(ctx context.Context, userID, provider string) bool {
+	if provider != ProviderCodex {
+		return false
+	}
 	if s == nil || s.store == nil || userID == "" {
 		return false
 	}
@@ -155,50 +152,6 @@ func (s *Service) Delete(ctx context.Context, id, userID string) error {
 		return db.ErrNotFound
 	}
 	return s.store.DeleteModelConnection(ctx, id, userID)
-}
-
-// --- Claude: setup token ---
-
-// claudeTokenRe matches what `claude setup-token` prints: a long-lived OAuth token
-// (sk-ant-oat01-…) for the user's Claude subscription.
-var claudeTokenRe = regexp.MustCompile(`^sk-ant-oat\d{2}-[A-Za-z0-9_\-]{20,}$`)
-
-// ErrInvalidClaudeToken is returned for anything that isn't a setup token.
-var ErrInvalidClaudeToken = errors.New("paste the token `claude setup-token` prints (it starts with sk-ant-oat01-)")
-
-// claudeSetupTokenTTL is how long a `claude setup-token` token lasts (one year).
-const claudeSetupTokenTTL = 365 * 24 * time.Hour
-
-// ConnectClaude stores a Claude setup token for the user.
-func (s *Service) ConnectClaude(ctx context.Context, workspaceID, userID, token, label string) (protocol.ModelConnection, error) {
-	if !s.Available() {
-		return protocol.ModelConnection{}, ErrUnavailable
-	}
-	token = strings.TrimSpace(token)
-	if !claudeTokenRe.MatchString(token) {
-		return protocol.ModelConnection{}, ErrInvalidClaudeToken
-	}
-	id := "mc_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	enc, err := s.seal(id, secret{ClaudeToken: token})
-	if err != nil {
-		return protocol.ModelConnection{}, err
-	}
-	if strings.TrimSpace(label) == "" {
-		label = "Claude subscription"
-	}
-	exp := s.now().Add(claudeSetupTokenTTL)
-	row := db.ModelConnectionRow{
-		ID: id, WorkspaceID: workspaceID, UserID: userID, Provider: ProviderClaude, Label: strings.TrimSpace(label),
-		AccountLabel: "…" + token[len(token)-4:], Status: StatusConnected, SecretEnc: enc, ExpiresAt: &exp,
-	}
-	if err := s.store.UpsertModelConnection(ctx, row); err != nil {
-		return protocol.ModelConnection{}, err
-	}
-	saved, err := s.store.GetModelConnection(ctx, id)
-	if err != nil {
-		return View(row), nil
-	}
-	return View(saved), nil
 }
 
 // --- Codex: device code ---
@@ -415,16 +368,10 @@ func (s *Service) CredentialFor(ctx context.Context, userID string, harness prot
 	if !s.Available() || userID == "" {
 		return nil, nil
 	}
-	var provider string
-	switch {
-	case harness == protocol.HarnessCodex && routeID == "subscription:codex":
-		provider = ProviderCodex
-	case harness == protocol.HarnessClaudeCode && routeID == "subscription:claude":
-		provider = ProviderClaude
-	default:
+	if harness != protocol.HarnessCodex || routeID != "subscription:codex" {
 		return nil, nil
 	}
-	rows, err := s.store.ListModelConnections(ctx, userID, provider)
+	rows, err := s.store.ListModelConnections(ctx, userID, ProviderCodex)
 	if err != nil {
 		return nil, err
 	}
@@ -449,16 +396,6 @@ func (s *Service) credential(ctx context.Context, r db.ModelConnectionRow) (*Cre
 		return nil, err
 	}
 	switch r.Provider {
-	case ProviderClaude:
-		if sec.ClaudeToken == "" {
-			return nil, errors.New("connection has no token")
-		}
-		return &Credential{ConnectionID: r.ID, Provider: r.Provider, Env: map[string]string{
-			// Claude Code reads a subscription OAuth token from CLAUDE_CODE_OAUTH_TOKEN. Clear any
-			// API key so the CLI doesn't prefer it over the subscription.
-			"CLAUDE_CODE_OAUTH_TOKEN": sec.ClaudeToken,
-			"ANTHROPIC_API_KEY":       "",
-		}}, nil
 	case ProviderCodex:
 		if sec.Codex == nil {
 			return nil, errors.New("connection has no tokens")

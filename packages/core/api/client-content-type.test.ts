@@ -28,14 +28,12 @@ describe("api client Content-Type", () => {
     const { client, seen } = recordingClient();
     await client.startCodexDevice();
     await client.cancelCodexDevice("s1");
-    await client.connectClaude({ token: "sk-ant-oat01-x" });
     await client.deleteModelConnection("c1");
     assert.deepEqual(
       seen.map((s) => [s.method, s.path, s.contentType]),
       [
         ["POST", "/api/model-connections/codex/device", "application/json"],
         ["DELETE", "/api/model-connections/codex/device/s1", "application/json"],
-        ["POST", "/api/model-connections/claude", "application/json"],
         ["DELETE", "/api/model-connections/c1", "application/json"],
       ],
     );

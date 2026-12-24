@@ -21,7 +21,7 @@ import {
   cn,
 } from "@ton618/ui";
 import { Disclosure, OtherWayRow } from "../common/disclosure";
-import { ClaudeWebSignIn, CodexWebSignIn } from "../settings/models/web-sign-in";
+import { CodexWebSignIn } from "../settings/models/web-sign-in";
 import { openMagpieGuide } from "../setup/use-setup-state";
 import { StepHeader } from "./bare-route-chrome";
 import { MagpieOnboardingRow } from "./magpie-onboarding-row";
@@ -207,7 +207,11 @@ export function OnboardingModelsStep({
                     </div>
                   </div>
                   <div className="px-4 pb-3.5 pl-[60px]">
-                    {row.id === "codex" ? <CodexWebSignIn /> : <ClaudeWebSignIn />}
+                    {row.id === "codex" ? <CodexWebSignIn /> : (
+                      <p className="text-[12px] text-muted-foreground-2">
+                        Run <code>claude auth login</code> on your computer, then connect Claude Code in Settings → Models.
+                      </p>
+                    )}
                   </div>
                 </div>
               ))}
@@ -220,7 +224,7 @@ export function OnboardingModelsStep({
               title="Use CLI logins from your computer"
               detail={
                 <>
-                  Sign in with <code className="font-mono">claude login</code> or{" "}
+                  Sign in with <code className="font-mono">claude auth login</code> or{" "}
                   <code className="font-mono">codex login</code>, then connect TON 618
                   Desktop to relay them. They stay on your machine.
                 </>

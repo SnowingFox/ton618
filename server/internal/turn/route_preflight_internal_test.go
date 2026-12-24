@@ -8,6 +8,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 )
 
 func TestClassifyRouteFailure(t *testing.T) {
@@ -202,3 +203,42 @@ type offlineNodes struct{}
 
 func (offlineNodes) GetNode(string) (node.NodeRuntime, bool) { return nil, false }
 func (offlineNodes) DefaultNode() (node.NodeRuntime, bool)   { return nil, false }
+
+func TestClaudeCodeMagpieAndLocalLoginKeepTheirRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		kind             protocol.ModelRouteKind
+		route, key, base string
+	}{
+		{protocol.RouteKindMagpie, "magpie", "magpie", "http://127.0.0.1:3425"},
+		{protocol.RouteKindBYOK, "anthropic-personal", "fake-api-key", "https://api.anthropic.com"},
+		{protocol.RouteKindSubscription, "subscription:claude", "", ""},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			c := &Coordinator{}
+			c.SetSubscriptionCredentials(rejectWebLogin{t})
+			env := map[string]string{}
+			if c.applySubscriptionCredential(context.Background(), protocol.HarnessClaudeCode, tc.kind, tc.route, "alice", nil, env, nil) {
+				t.Fatal("placed a web sign-in")
+			}
+			req := harness.TurnRequest{
+				RouteKind: tc.kind, ExtraEnv: env,
+				RouteMeta: harness.RouteMeta{RouteID: tc.route, BaseURL: tc.base, ProviderModelID: "claude-opus-5-5"},
+			}
+			// A Magpie turn gets its local relay placeholder from BuildRouteEnv.
+			if tc.kind == protocol.RouteKindBYOK {
+				req.RouteMeta.APIKey = tc.key
+			}
+			out := harness.BuildRouteEnv(protocol.HarnessClaudeCode, req)
+			if out["CLAUDE_CODE_OAUTH_TOKEN"] != "" || out["ANTHROPIC_BASE_URL"] != tc.base || out["ANTHROPIC_API_KEY"] != req.RouteMeta.APIKey || out["ANTHROPIC_AUTH_TOKEN"] != tc.key || harness.EffectiveModelID(req) != "claude-opus-5-5" {
+				t.Fatal("Claude Code route changed")
+			}
+		})
+	}
+}
+
+type rejectWebLogin struct{ t *testing.T }
+
+func (s rejectWebLogin) CredentialFor(context.Context, string, protocol.HarnessID, string) (*subscriptions.Credential, error) {
+	s.t.Fatal("Claude Code requested a stored sign-in")
+	return nil, nil
+}

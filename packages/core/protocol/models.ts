@@ -95,12 +95,6 @@ export interface CodexDeviceSession {
   connection?: ModelConnection;
 }
 
-export interface ConnectClaudeInput {
-  /** The token `claude setup-token` prints (sk-ant-oat01-…). */
-  token: string;
-  label?: string;
-}
-
 export interface QuotaWindow {
   id: string;
   label: string;

@@ -112,7 +112,10 @@ func (s *Server) Router() http.Handler {
 		// Models, Quotas & Usage Analytics
 		api.Get("/models", s.handleListModels)
 		api.Get("/model-connections", s.handleListModelConnections)
-		api.Post("/model-connections/claude", s.handleConnectClaude)
+		// Retired endpoint. Reject old clients before decoding any credentials.
+		api.Post("/model-connections/claude", func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusGone, "claude_token_removed", "Claude tokens are no longer accepted. Sign in to Claude Code on your computer, then connect it in Settings > Models.")
+		})
 		api.Post("/model-connections/codex/device", s.handleStartCodexDevice)
 		api.Get("/model-connections/codex/device/{sessionId}", s.handleGetCodexDevice)
 		api.Delete("/model-connections/codex/device/{sessionId}", s.handleCancelCodexDevice)
