@@ -1,6 +1,9 @@
 -- 113_cloud_saves.sql (TON-362): saves of a cloud sandbox's work that the server has read back and checked. The files are in
 -- a folder of their own (TON618_CLOUD_SAVES_DIR), one per row, named by its id.
 --
+-- storing: its bytes are on their way. staged: read back and checked, but its sandbox may still run on. kept: its sandbox was
+-- paused right after it, so nothing has changed since; only this one is a save of the thread.
+--
 -- An attempt takes its number before its first byte, so a late result can never take the place of a newer one, and what is
 -- under way counts for the limits. A row goes with its thread, its project or its person. A file without a row is deleted.
 CREATE TABLE IF NOT EXISTS cloud_saves (
@@ -13,7 +16,7 @@ CREATE TABLE IF NOT EXISTS cloud_saves (
     use_count     BIGINT NOT NULL,                       -- the use of the sandbox whose work it has
     op_seq        BIGINT NOT NULL,                       -- the claim it was made under
     number        BIGINT NOT NULL,                       -- grows with every attempt for the thread
-    state         TEXT NOT NULL DEFAULT 'storing' CHECK (state IN ('storing', 'kept')),
+    state         TEXT NOT NULL DEFAULT 'storing' CHECK (state IN ('storing', 'staged', 'kept')),
     bytes         BIGINT NOT NULL,                       -- reserved while storing, then what the file has
     sha256        TEXT NOT NULL DEFAULT '',
     complete      BOOLEAN NOT NULL DEFAULT FALSE,        -- everything came back when it was checked

@@ -79,7 +79,27 @@ func (g *saveRig) begin() db.CloudSave {
 func (g *saveRig) keep(s db.CloudSave, complete bool) ([]string, error) {
 	s.Bytes, s.SHA256, s.Complete = 40, "ab", complete
 	s.Report = db.CloudSaveReport{NotSaved: []string{"app/.env"}}
-	return g.store.KeepCloudSave(context.Background(), s)
+	if err := g.store.StageCloudSave(context.Background(), s); err != nil {
+		return nil, err
+	}
+	return g.pause(s)
+}
+
+// pause is the confirmed pause of the sandbox after s. Then somebody claims the sandbox again, for the next step of a test.
+func (g *saveRig) pause(s db.CloudSave) ([]string, error) {
+	g.t.Helper()
+	r, replaced, err := g.store.PauseWithCloudSave(context.Background(), s, db.CloudSandboxPatch{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if r.State != protocol.CloudSandboxPaused || r.OpOpen {
+		g.t.Errorf("after the save: %s, claimed %v", r.State, r.OpOpen)
+	}
+	hold := time.Hour
+	if g.box, err = g.store.TransitionCloudSandbox(context.Background(), g.box.ID, -1, "", db.CloudSandboxPatch{ClaimFor: &hold}, nil); err != nil {
+		g.t.Fatal(err)
+	}
+	return replaced, nil
 }
 
 func (g *saveRig) kept() (ids []string) {
@@ -313,6 +333,60 @@ func TestACloudSaveWhoseClaimRunsOutWhileItWaits(t *testing.T) {
 	}
 }
 
+// Until the pause after it is confirmed, a checked save is no save of the thread, and the former one stays (TH-2784).
+func TestAStagedCloudSaveIsNotCurrent(t *testing.T) {
+	ctx := context.Background()
+	store := openTestDB(t)
+	stage := func(g *saveRig) (former string, s db.CloudSave) {
+		t.Helper()
+		first := g.begin()
+		if _, err := g.keep(first, true); err != nil {
+			t.Fatal(err)
+		}
+		s = g.begin()
+		s.Bytes, s.SHA256, s.Complete = 40, "ab", true
+		if err := store.StageCloudSave(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+		return first.ID, s
+	}
+	g := newSaveRig(t, store)
+	former, s := stage(g)
+	ids, err := store.CloudSaveIDs(ctx)
+	if err != nil || !slices.Equal(g.kept(), []string{former}) || !ids[s.ID] || !ids[former] {
+		t.Errorf("staged: current %q, known %v and %v, %v", g.kept(), ids[s.ID], ids[former], err)
+	}
+	if dropped, err := store.DropCloudSaveCopy(ctx, s.ID); err != nil || dropped {
+		t.Errorf("a staged one was dropped: %v, %v", dropped, err)
+	}
+	if replaced, err := g.pause(s); err != nil || !slices.Equal(replaced, []string{former}) || !slices.Equal(g.kept(), []string{s.ID}) {
+		t.Errorf("after the pause: replaced %q, current %q, %v", replaced, g.kept(), err)
+	}
+	for name, change := range map[string]string{
+		"it was used":               `UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`,
+		"another server settles it": `UPDATE cloud_sandboxes SET op_seq = op_seq + 1 WHERE id = $1`,
+		"the claim has run out":     `UPDATE cloud_sandboxes SET op_until = NOW() - INTERVAL '1 second' WHERE id = $1`,
+	} {
+		g := newSaveRig(t, store)
+		former, s := stage(g)
+		g.sql(change, g.box.ID)
+		if _, _, err := store.PauseWithCloudSave(ctx, s, db.CloudSandboxPatch{}, nil); !errors.Is(err, db.ErrCloudSaveLate) || !slices.Equal(g.kept(), []string{former}) {
+			t.Errorf("%s: %v, current %q", name, err, g.kept())
+		}
+		if r, err := store.GetCloudSandbox(ctx, g.box.ID); err != nil || r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxRunning || r.StateVersion < g.box.StateVersion {
+			t.Errorf("%s: sandbox %s, %v", name, r.State, err)
+		}
+	}
+	g = newSaveRig(t, store)
+	storing := g.begin()
+	if _, _, err := store.PauseWithCloudSave(ctx, storing, db.CloudSandboxPatch{}, nil); !errors.Is(err, db.ErrCloudSaveLate) || len(g.kept()) != 0 {
+		t.Errorf("one that nobody has checked: %v, current %q", err, g.kept())
+	}
+	if r, err := store.GetCloudSandbox(ctx, g.box.ID); err != nil || r.State != protocol.CloudSandboxRunning {
+		t.Errorf("the pause was written without its save: %s, %v", r.State, err)
+	}
+}
+
 func TestDroppingACloudSave(t *testing.T) {
 	ctx := context.Background()
 	g := newSaveRig(t, openTestDB(t))
@@ -329,7 +403,7 @@ func TestDroppingACloudSave(t *testing.T) {
 	}
 	larger := g.begin()
 	larger.Bytes = 101
-	if _, err := g.store.KeepCloudSave(ctx, larger); !errors.Is(err, db.ErrCloudSaveLate) {
+	if err := g.store.StageCloudSave(ctx, larger); !errors.Is(err, db.ErrCloudSaveLate) {
 		t.Errorf("more than it reserved: %v", err)
 	}
 }

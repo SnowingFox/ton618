@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // CloudSave is one stored copy of a sandbox's work (migration 113). Only a kept one was read back and checked.
@@ -125,47 +127,94 @@ func lockSavedSandbox(ctx context.Context, tx pgx.Tx, id, thread string, use, op
 	return nil
 }
 
-// KeepCloudSave makes s, whose file was read back and checked, the current save of its thread, and returns the ids of those
-// that it replaces: their files can go. A complete save stays beside a newer one that isn't, so there are never more than two.
-func (d *DB) KeepCloudSave(ctx context.Context, s CloudSave) (replaced []string, err error) {
+// StageCloudSave notes that the file of s was read back and checked. It is not a save of the thread yet: its sandbox still runs,
+// and what it had before stays. It keeps its room and its deadline.
+func (d *DB) StageCloudSave(ctx context.Context, s CloudSave) error {
 	report, err := json.Marshal(s.Report)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM threads WHERE id = $1 FOR UPDATE`, s.ThreadID).Scan(new(string)); errors.Is(err, pgx.ErrNoRows) {
-			return ErrCloudSaveLate
-		} else if err != nil {
+		if err := lockCloudSave(ctx, tx, s); err != nil {
 			return err
 		}
-		if err := lockSavedSandbox(ctx, tx, s.SandboxID, s.ThreadID, s.Use, s.Op); err != nil {
-			return err
+		tag, err := tx.Exec(ctx, `UPDATE cloud_saves SET state = 'staged', bytes = $2, sha256 = $3, complete = $4, report = $5, checked_at = clock_timestamp()
+			WHERE id = $1 AND state = 'storing' AND $2 <= bytes`, s.ID, s.Bytes, s.SHA256, s.Complete, report)
+		if err == nil && tag.RowsAffected() == 0 {
+			err = ErrCloudSaveLate
 		}
-		tag, err := tx.Exec(ctx, `UPDATE cloud_saves s SET state = 'kept', bytes = $2, sha256 = $3, complete = $4, report = $5, storing_until = NULL, checked_at = clock_timestamp()
-			WHERE id = $1 AND state = 'storing' AND $2 <= bytes AND storing_until > clock_timestamp()
-				AND number = (SELECT last FROM cloud_save_numbers n WHERE n.thread_id = s.thread_id)`,
-			s.ID, s.Bytes, s.SHA256, s.Complete, report)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrCloudSaveLate
-		}
-		rows, err := tx.Query(ctx, `DELETE FROM cloud_saves WHERE thread_id = $1 AND number < $2 AND state = 'kept' AND ($3 OR id IS DISTINCT FROM
-			(SELECT id FROM cloud_saves WHERE thread_id = $1 AND number < $2 AND state = 'kept' AND complete ORDER BY number DESC LIMIT 1)) RETURNING id`, s.ThreadID, s.Number, s.Complete)
-		if err != nil {
-			return err
-		}
-		replaced, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("keep cloud save: %w", err)
+		return fmt.Errorf("stage cloud save: %w", err)
 	}
-	return replaced, nil
+	return nil
 }
 
-// DropCloudSaveCopy forgets an attempt that has failed. dropped is false when it is a kept save after all.
+// lockCloudSave locks the thread, the sandbox and the attempt s, and fails unless s is the newest one, in time, and made for
+// the sandbox as it is now.
+func lockCloudSave(ctx context.Context, tx pgx.Tx, s CloudSave) error {
+	if err := tx.QueryRow(ctx, `SELECT id FROM threads WHERE id = $1 FOR UPDATE`, s.ThreadID).Scan(new(string)); errors.Is(err, pgx.ErrNoRows) {
+		return ErrCloudSaveLate
+	} else if err != nil {
+		return err
+	}
+	if err := lockSavedSandbox(ctx, tx, s.SandboxID, s.ThreadID, s.Use, s.Op); err != nil {
+		return err
+	}
+	var newest bool
+	err := tx.QueryRow(ctx, `SELECT s.storing_until > clock_timestamp() AND s.number = n.last FROM cloud_saves s JOIN cloud_save_numbers n USING (thread_id)
+		WHERE s.id = $1 AND s.state <> 'kept'`, s.ID).Scan(&newest)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if !newest {
+		return ErrCloudSaveLate
+	}
+	return nil
+}
+
+// keepCloudSaveTx makes the staged save s the current one of its thread, in the transaction that writes the confirmed pause of
+// its sandbox: both or neither. It returns the ids of the saves that it replaces; their files can go once this is committed. A
+// complete save stays beside a newer one that isn't, so there are never more than two.
+func keepCloudSaveTx(ctx context.Context, tx pgx.Tx, s CloudSave) (replaced []string, err error) {
+	if err := lockCloudSave(ctx, tx, s); err != nil {
+		return nil, err
+	}
+	var complete bool
+	err = tx.QueryRow(ctx, `UPDATE cloud_saves SET state = 'kept', storing_until = NULL WHERE id = $1 AND state = 'staged' RETURNING complete`, s.ID).Scan(&complete)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCloudSaveLate
+	} else if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM cloud_saves WHERE thread_id = $1 AND number < $2 AND state = 'kept' AND ($3 OR id IS DISTINCT FROM
+		(SELECT id FROM cloud_saves WHERE thread_id = $1 AND number < $2 AND state = 'kept' AND complete ORDER BY number DESC LIMIT 1)) RETURNING id`, s.ThreadID, s.Number, complete)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// PauseWithCloudSave writes the pause that the provider has confirmed, and makes the staged save s the current one with it. The
+// sandbox is still the one that s was made for, under the same claim, or neither happens.
+func (d *DB) PauseWithCloudSave(ctx context.Context, s CloudSave, patch CloudSandboxPatch, ev *CloudEventRow) (r CloudSandboxRow, replaced []string, err error) {
+	patch.Op = &s.Op // the end of the claim
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if replaced, err = keepCloudSaveTx(ctx, tx, s); err != nil {
+			return err
+		}
+		return d.transitionCloudSandboxTx(ctx, tx, s.SandboxID, -1, protocol.CloudSandboxPaused, patch, ev, nil)
+	})
+	if err != nil {
+		return CloudSandboxRow{}, nil, fmt.Errorf("pause with cloud save: %w", err)
+	}
+	r, err = d.GetCloudSandbox(ctx, s.SandboxID)
+	return r, replaced, err
+}
+
+// DropCloudSaveCopy forgets an attempt that has failed. dropped is false when it is a kept save after all, or staged: then only
+// whoever settles the pause of its sandbox knows what it is worth. Without that it goes when its time is over.
 func (d *DB) DropCloudSaveCopy(ctx context.Context, id string) (dropped bool, err error) {
 	tag, err := d.pool.Exec(ctx, `DELETE FROM cloud_saves WHERE id = $1 AND state = 'storing'`, id)
 	if err != nil {
@@ -189,7 +238,7 @@ const CloudSaveKept = 30 * 24 * time.Hour
 // CloudSaveIDs are all saves whose files have to stay. It first forgets attempts that nobody makes any more, and saves whose
 // time is over. While its sandbox is there, a save has no date.
 func (d *DB) CloudSaveIDs(ctx context.Context) (map[string]bool, error) {
-	if _, err := d.pool.Exec(ctx, `DELETE FROM cloud_saves s WHERE (s.state = 'storing' AND s.storing_until <= clock_timestamp())
+	if _, err := d.pool.Exec(ctx, `DELETE FROM cloud_saves s WHERE (s.state <> 'kept' AND s.storing_until <= clock_timestamp())
 		OR (s.state = 'kept' AND EXISTS (SELECT 1 FROM cloud_sandboxes b WHERE b.id = s.sandbox_id AND b.state IN ('killed', 'failed')
 			AND GREATEST(b.ended_at, s.checked_at) <= clock_timestamp() - make_interval(secs => $1)))`, CloudSaveKept.Seconds()); err != nil {
 		return nil, fmt.Errorf("forget old cloud saves: %w", err)

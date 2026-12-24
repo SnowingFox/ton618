@@ -16,7 +16,7 @@ import (
 // Rows are the saves in the database (db.DB).
 type Rows interface {
 	BeginCloudSaveCopy(ctx context.Context, id string, r db.CloudSandboxRow, bytes, all int64, takes time.Duration) (db.CloudSave, error)
-	KeepCloudSave(ctx context.Context, s db.CloudSave) (replaced []string, err error)
+	StageCloudSave(ctx context.Context, s db.CloudSave) error
 	DropCloudSaveCopy(ctx context.Context, id string) (dropped bool, err error)
 	CloudSaveIDs(ctx context.Context) (map[string]bool, error)
 }
@@ -55,10 +55,11 @@ func look(ctx context.Context, work Work) (string, error) {
 	return inv.Digest()
 }
 
-// Keep stores the work of the sandbox r, whose operation the caller holds, reads it back from the disk and brings it back
-// once. It looks at the work itself before and after: a save can bring back all that it lists, and still list too little.
-// Only when all three are the same it is the thread's save. After any error there is no new save, and the former one stays.
-func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, work Work) (out db.CloudSave, err error) {
+// Stage stores the work of the sandbox r, whose operation the caller holds, reads it back from the disk and brings it back
+// once. It looks at the work itself before and after: a save can bring back all that it lists, and still list too little. Only
+// when all three are the same it is staged. It becomes the thread's save with the pause that the caller confirms next
+// (db.PauseWithCloudSave), and until then the former one stays. After any error there is nothing new.
+func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (out db.CloudSave, err error) {
 	select {
 	case k.one <- struct{}{}:
 		defer func() { <-k.one }()
@@ -79,7 +80,7 @@ func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, work Work) (out
 		out = db.CloudSave{}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		// A lost answer can hide that the save is kept: its file stays then. What nobody knows any more, the sweep finds.
+		// A lost answer can hide that it is staged: its file stays then. What nobody knows any more, the sweep finds.
 		if dropped, _ := k.Rows.DropCloudSaveCopy(cctx, id); dropped {
 			_ = k.Files.Remove(id)
 		}
@@ -110,15 +111,14 @@ func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, work Work) (out
 		return out, ErrChanged
 	}
 	out.Complete, out.Report = proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
-	replaced, err := k.Rows.KeepCloudSave(ctx, out)
-	if err != nil {
-		return out, err
+	return out, k.Rows.StageCloudSave(ctx, out)
+}
+
+// Forget deletes the files of saves that a newer one has replaced. What it misses, the sweep finds.
+func (k *Keeper) Forget(ids []string) {
+	for _, id := range ids {
+		_ = k.Files.Remove(id)
 	}
-	for _, old := range replaced {
-		_ = k.Files.Remove(old) // else the sweep finds it
-	}
-	out.Kept = true
-	return out, nil
 }
 
 // Sweep deletes files that belong to no save any more.

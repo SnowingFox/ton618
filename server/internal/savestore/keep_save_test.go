@@ -17,12 +17,11 @@ import (
 
 // rows is the database for one thread.
 type rows struct {
-	begun, kept []db.CloudSave
-	beginErr    error
-	keep        func(s db.CloudSave) error
-	replaces    []string
-	dropped     []string
-	isKept      bool // the drop finds a kept one
+	begun, staged []db.CloudSave
+	beginErr      error
+	stage         func(s db.CloudSave) error
+	dropped       []string
+	isStaged      bool // the drop finds a staged one
 }
 
 func (r *rows) BeginCloudSaveCopy(_ context.Context, id string, _ db.CloudSandboxRow, bytes, _ int64, _ time.Duration) (db.CloudSave, error) {
@@ -33,19 +32,19 @@ func (r *rows) BeginCloudSaveCopy(_ context.Context, id string, _ db.CloudSandbo
 	return s, r.beginErr
 }
 
-func (r *rows) KeepCloudSave(_ context.Context, s db.CloudSave) ([]string, error) {
-	if r.keep != nil {
-		if err := r.keep(s); err != nil {
-			return nil, err
+func (r *rows) StageCloudSave(_ context.Context, s db.CloudSave) error {
+	if r.stage != nil {
+		if err := r.stage(s); err != nil {
+			return err
 		}
 	}
-	r.kept = append(r.kept, s)
-	return r.replaces, nil
+	r.staged = append(r.staged, s)
+	return nil
 }
 
 func (r *rows) DropCloudSaveCopy(_ context.Context, id string) (bool, error) {
 	r.dropped = append(r.dropped, id)
-	return !r.isKept, nil
+	return !r.isStaged, nil
 }
 
 func (r *rows) CloudSaveIDs(context.Context) (map[string]bool, error) { return nil, nil }
@@ -90,28 +89,31 @@ func (b *box) Send(ctx context.Context, w io.Writer) error {
 func from(work string) *box { return &box{dir: work} }
 
 func TestKeepingASave(t *testing.T) {
-	r := &rows{replaces: []string{"sav_00000000000000aa"}}
+	r := &rows{}
 	k, work := newKeeper(t, r)
 	if err := errors.Join(os.MkdirAll(k.Files.Dir, 0o700), os.WriteFile(filepath.Join(k.Files.Dir, "sav_00000000000000aa.save"), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	r.keep = func(s db.CloudSave) error { // only now, after the check, it may count
+	r.stage = func(s db.CloudSave) error { // only now, after the check, it may count
 		if _, err := os.Stat(filepath.Join(k.Files.Dir, s.ID+".save")); err != nil {
 			t.Error("the row before the file")
 		}
 		return nil
 	}
-	s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, from(work))
-	if err != nil || !s.Kept || !s.Complete || len(r.kept) != 1 || r.kept[0].SHA256 != s.SHA256 || s.Bytes >= r.begun[0].Bytes {
+	s, err := k.Stage(context.Background(), db.CloudSandboxRow{}, from(work))
+	if err != nil || s.Kept || !s.Complete || len(r.staged) != 1 || r.staged[0].SHA256 != s.SHA256 || s.Bytes >= r.begun[0].Bytes {
 		t.Fatalf("%+v, %v", s, err)
 	}
-	if got := names(t, k.Files.Dir); !slices.Equal(got, []string{s.ID + ".save"}) {
-		t.Errorf("files %q", got)
+	if got := names(t, k.Files.Dir); !slices.Equal(got, []string{"sav_00000000000000aa.save", s.ID + ".save"}) {
+		t.Errorf("before the pause: files %q", got)
+	}
+	if k.Forget([]string{"sav_00000000000000aa"}); !slices.Equal(names(t, k.Files.Dir), []string{s.ID + ".save"}) {
+		t.Errorf("after it: files %q", names(t, k.Files.Dir))
 	}
 	if err := os.WriteFile(filepath.Join(work, ".env"), []byte("A=1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if s, err = k.Keep(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.NotSaved, []string{".env"}) {
+	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.NotSaved, []string{".env"}) {
 		t.Errorf("with a secret file: %+v, %v", s, err)
 	}
 }
@@ -136,8 +138,8 @@ func TestASaveThatIsNotKept(t *testing.T) {
 			k.Files.MinFree = 1
 			k.Files.Free = func(string) (int64, error) { n++; return map[bool]int64{true: 1 << 40, false: 1000}[n < 3], nil }
 		}, want: ErrNoSpace},
-		"the sandbox was used meanwhile":      {spoil: func(_ *Keeper, r *rows) { r.keep = func(db.CloudSave) error { return db.ErrCloudSaveLate } }, want: db.ErrCloudSaveLate},
-		"the answer was lost, and it is kept": {spoil: func(_ *Keeper, r *rows) { r.isKept, r.keep = true, func(db.CloudSave) error { return lost } }, want: lost, files: 1},
+		"the sandbox was used meanwhile":        {spoil: func(_ *Keeper, r *rows) { r.stage = func(db.CloudSave) error { return db.ErrCloudSaveLate } }, want: db.ErrCloudSaveLate},
+		"the answer was lost, and it is staged": {spoil: func(_ *Keeper, r *rows) { r.isStaged, r.stage = true, func(db.CloudSave) error { return lost } }, want: lost, files: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &rows{}
@@ -147,8 +149,8 @@ func TestASaveThatIsNotKept(t *testing.T) {
 			}
 			b := from(work)
 			b.send = tc.write
-			s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b)
-			if err == nil || tc.want != nil && !errors.Is(err, tc.want) || s.ID != "" || len(r.kept) != 0 || len(r.dropped) != len(r.begun) {
+			s, err := k.Stage(context.Background(), db.CloudSandboxRow{}, b)
+			if err == nil || tc.want != nil && !errors.Is(err, tc.want) || s.ID != "" || len(r.staged) != 0 || len(r.dropped) != len(r.begun) {
 				t.Errorf("%+v, %v, %d dropped of %d", s, err, len(r.dropped), len(r.begun))
 			}
 			if got := names(t, k.Files.Dir); len(got) != tc.files {
@@ -170,17 +172,17 @@ func TestOneSaveAtATime(t *testing.T) {
 			<-goOn
 			return from(work).Send(ctx, w)
 		}
-		_, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b)
+		_, err := k.Stage(context.Background(), db.CloudSandboxRow{}, b)
 		ended <- err
 	}()
 	<-inside
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := k.Keep(ctx, db.CloudSandboxRow{}, from(work)); !errors.Is(err, context.DeadlineExceeded) || len(r.begun) != 1 {
+	if _, err := k.Stage(ctx, db.CloudSandboxRow{}, from(work)); !errors.Is(err, context.DeadlineExceeded) || len(r.begun) != 1 {
 		t.Errorf("a second one: %v, %d begun", err, len(r.begun))
 	}
 	close(goOn)
-	if err := <-ended; err != nil || len(r.kept) != 1 {
+	if err := <-ended; err != nil || len(r.staged) != 1 {
 		t.Errorf("the first one: %v", err)
 	}
 }
@@ -209,14 +211,14 @@ func TestASaveIsBoundToWhatTheServerSaw(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := &rows{replaces: []string{"sav_00000000000000aa"}}
+			r := &rows{}
 			k, work := newKeeper(t, r)
 			if err := errors.Join(os.MkdirAll(k.Files.Dir, 0o700), os.WriteFile(filepath.Join(k.Files.Dir, "sav_00000000000000aa.save"), nil, 0o600)); err != nil {
 				t.Fatal(err)
 			}
 			b := from(work)
 			change(t, b)
-			if s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, ErrChanged) || len(r.kept) != 0 {
+			if s, err := k.Stage(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, ErrChanged) || len(r.staged) != 0 {
 				t.Errorf("%+v, %v", s, err)
 			}
 			if got := names(t, k.Files.Dir); !slices.Equal(got, []string{"sav_00000000000000aa.save"}) {
@@ -235,7 +237,7 @@ func TestASaveIsBoundToWhatTheServerSaw(t *testing.T) {
 			}
 			return nil
 		}
-		if _, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, gone) || len(r.kept) != 0 {
+		if _, err := k.Stage(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, gone) || len(r.staged) != 0 {
 			t.Errorf("without look %d: %v", n, err)
 		}
 	}
