@@ -19,6 +19,7 @@ const (
 	CloudPermitUnused CloudEndPermit = "unused" // nobody ever used it
 	CloudPermitPerson CloudEndPermit = "person" // a person chose to delete exactly this disk and use
 	CloudPermitDate   CloudEndPermit = "date"   // its date has passed, and so has its last save
+	CloudPermitMoved  CloudEndPermit = "moved"  // the last of the threads that shared it has moved out, right after everything on it was saved
 	CloudPermitGone   CloudEndPermit = "gone"   // the provider no longer has it: nothing is deleted
 )
 
@@ -134,6 +135,11 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
 					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE) -- right after a save (TON-467)
 					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))
+				WHEN 'moved' THEN NOT nobodys AND state = 'running' AND thread_id = '' AND `+cloudHolder+` = '' AND NOT `+cloudPublishes+`
+					AND NOT COALESCE(op_until > clock_timestamp(), FALSE) AND save_outcome = 'saved' AND save_use = use_count
+					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)
+					AND EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id)
+					AND NOT EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.saved_at IS NULL)
 				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)
 		if err != nil {
 			return fmt.Errorf("store end permit: %w", err)

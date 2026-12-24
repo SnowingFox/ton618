@@ -156,7 +156,7 @@ func (s *Service) savesFirst(r db.CloudSandboxRow) bool {
 	}
 	switch r.State {
 	case protocol.CloudSandboxRunning:
-		return true
+		return r.UseCount == 0 || r.Kind != string(protocol.CloudSandboxKindThread) || r.ThreadID != "" // nobody can save for a thread that isn't there
 	case protocol.CloudSandboxPaused, protocol.CloudSandboxPausing, protocol.CloudSandboxResuming:
 		return r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread) && r.ThreadID != "" && s.workSaver() != nil
 	}

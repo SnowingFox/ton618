@@ -269,6 +269,7 @@ func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 		return th.ID
 	}
 	works, left := join(), join()
+	f.sql(`UPDATE threads SET branch = 'ton/a', worktree_path = '/workspace/.worktrees/a' WHERE id = $1`, f.owner.ID)
 	if _, err := f.store.UseCloudSandbox(ctx, f.sandbox); err != nil {
 		t.Fatal(err)
 	}
@@ -329,6 +330,9 @@ func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, m := range members {
+		if m.ThreadID == f.owner.ID && (m.Folder != "/workspace/.worktrees/a" || m.Branch != "ton/a") {
+			t.Errorf("where its work is: %q on %q", m.Folder, m.Branch)
+		}
 		if gone := m.ThreadID == f.owner.ID; (m.DeletedAt != nil) != gone || (m.SavedAt != nil) != gone || (m.RecoverBy == f.person) != gone {
 			t.Errorf("member %+v", m)
 		}

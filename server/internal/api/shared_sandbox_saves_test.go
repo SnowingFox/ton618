@@ -419,6 +419,48 @@ func TestNoThreadIsDeletedWhileWorkIsOnlyOnTheSharedDisk(t *testing.T) {
 	if r := d.row(); r.State != protocol.CloudSandboxPaused || r.ThreadID != d.joined.ID {
 		t.Errorf("the disk of the other thread is %s, of %s", r.State, r.ThreadID)
 	}
+	// The other thread can't stay on that disk. It takes its work along, and the disk ends instead of keeping a place (TH-2829).
+	d.write(d.joinDir, "later.md", "of b\n")
+	own, err := d.ensure(d.joined)
+	if err != nil || own.Row.ID == d.st.Row.ID {
+		t.Fatalf("the next turn of the other thread: %v", err)
+	}
+	if got := d.at("ton/b", "later.md"); got != "of b\n" {
+		t.Errorf("it left without its work: %q", got)
+	}
+	if r := d.row(); r.State != protocol.CloudSandboxKilled || r.EndPermit != db.CloudPermitMoved {
+		t.Errorf("the old disk is %s, permit %q", r.State, r.EndPermit)
+	}
+}
+
+// The disk that the last thread leaves can have the only copy of what a deleted thread made: the remote lost its branch after
+// the save for the deletion. Then the disk stays, and the thread moves out all the same.
+func TestADiskWithTheOnlyCopyOfADeletedThreadStays(t *testing.T) {
+	for name, lost := range map[string]bool{"the remote still has it": false, "the remote lost it": true} {
+		t.Run(name, func(t *testing.T) {
+			d := newSavedDisk(t)
+			d.write(d.ownerDir, "report.md", "of a\n")
+			d.write(d.joinDir, "notes.md", "of b\n")
+			rec := d.do(d.creatorTok, d.teamWS.ID, http.MethodDelete, "/api/threads/"+d.owner.ID+"?save=1", nil)
+			if rec.Code >= 300 || d.at("ton/a", "report.md") != "of a\n" {
+				t.Fatalf("setup: %d %s", rec.Code, rec.Body)
+			}
+			if lost {
+				d.git(d.remote, "update-ref", "-d", "refs/heads/ton/a")
+			}
+			own, err := d.ensure(d.joined)
+			if err != nil || own.Row.ID == d.st.Row.ID || d.at("ton/b", "notes.md") != "of b\n" {
+				t.Fatalf("the next turn of the other thread: %v", err)
+			}
+			r := d.row()
+			if ended := r.State == protocol.CloudSandboxKilled; ended == lost || (r.EndPermit != "") == lost {
+				t.Errorf("the old disk is %s, permit %q, save %q", r.State, r.EndPermit, r.SaveOutcome)
+			}
+			if lost && d.git(d.ownerDir, "show", "ton/a:report.md") != "of a" {
+				t.Error("the only copy is gone")
+			}
+		})
+	}
 }
 
 // A save takes minutes. Who can't delete the thread any more when it is over deletes nothing, and reads no title.

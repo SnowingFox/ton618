@@ -85,11 +85,15 @@ func (c *Coordinator) proofOf(ctx context.Context, tgt target.ExecutionTarget, t
 }
 
 // otherCheckouts is where the other threads of a shared sandbox work. One that left keeps its folder, also when it runs
-// somewhere else now. Without a folder and a branch of its own nothing is known to be its: then it counts as thread's.
+// somewhere else now, and so does a deleted one: its commits must not count as unsaved work of thread. Without a folder and a branch of its own nothing is known to be its: then it counts as thread's.
 func (c *Coordinator) otherCheckouts(ctx context.Context, thread protocol.Thread, members []db.CloudMember) ([]cloudsync.Checkout, error) {
 	var out []cloudsync.Checkout
 	for _, m := range members {
-		if m.ThreadID == thread.ID || m.DeletedAt != nil {
+		if m.ThreadID == thread.ID {
+			continue
+		}
+		if m.DeletedAt != nil {
+			out = append(out, cloudsync.Checkout{Dir: strings.TrimSpace(m.Folder), Branch: strings.TrimSpace(m.Branch)})
 			continue
 		}
 		th, err := c.store.GetThread(ctx, m.ThreadID)
