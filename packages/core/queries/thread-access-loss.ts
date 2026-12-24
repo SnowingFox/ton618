@@ -93,7 +93,7 @@ export function forgetThread(client: QueryClient, threadId: string, refused?: Qu
 }
 
 /** The Cloud reads that name threads. */
-const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "thread", "thread-usage", "sandbox-usage", "end-question", "admin-sandbox", "admin-sandboxes", "kept"]);
+const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
 
 /**
  * A thread's detail was refused, for example because the notice was missed while the computer slept.

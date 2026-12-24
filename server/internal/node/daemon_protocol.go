@@ -72,6 +72,10 @@ const (
 	FrameCloudSync       = "node.cloud_sync"
 	FrameCloudSyncResult = "node.cloud_sync.result"
 
+	// FrameKeepAwake (server → daemon, no reply, TON-473): the owner's switch, after every connect
+	// and every change. Older daemons ignore it.
+	FrameKeepAwake = "node.keep_awake"
+
 	// Interactive device PTY frames (TON-246): server ⇄ daemon interactive terminal over /ws/nodes.
 	// Frame.ID identifies one PTY session; payloads carrying terminal bytes are NEVER logged.
 	FramePTYStart   = "node.pty.start"
@@ -162,6 +166,11 @@ type RegisterPayload struct {
 	DaemonInstance string `json:"daemonInstance,omitempty"`
 	// Drops is this daemon's own record of lost connections.
 	Drops *ConnectionDrops `json:"drops,omitempty"`
+}
+
+// KeepAwakePayload is node.keep_awake (server → daemon).
+type KeepAwakePayload struct {
+	On bool `json:"on"`
 }
 
 // UpdateCheckPayload is node.update_check (server → daemon).

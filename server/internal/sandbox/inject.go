@@ -145,6 +145,20 @@ func OwnWorkOnly(ctx context.Context) (others []db.CloudMember, ok bool) {
 	return others, ok
 }
 
+type sharedDiskKey struct{}
+
+// withSharedDisk tells a WorkSaver that several threads work or worked on this disk. The thread whose work it saves may no
+// longer be one of them, so the save does not depend on what a command in the sandbox may do.
+func withSharedDisk(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sharedDiskKey{}, true)
+}
+
+// OnSharedDisk: see withSharedDisk.
+func OnSharedDisk(ctx context.Context) bool {
+	shared, _ := ctx.Value(sharedDiskKey{}).(bool)
+	return shared
+}
+
 // SetWorkSaver wires the WIP saver used before timeout/idle kills.
 func (s *Service) SetWorkSaver(w WorkSaver) {
 	s.mu.Lock()

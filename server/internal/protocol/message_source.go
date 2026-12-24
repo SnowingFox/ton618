@@ -75,6 +75,8 @@ type MessageSource struct {
 	Relation string `json:"relation,omitempty"`
 	// TurnID (thread): the sender's turn that sent it. It leads a crew to what a person wrote there (TON-428).
 	TurnID string `json:"turnId,omitempty"`
+	// NoReply (thread): a one-way message (`ton threads tell --no-reply`). It never started a turn.
+	NoReply bool `json:"noReply,omitempty"`
 	// Report: set by the server on a message from the captain's own crew (thread, crew_update) and on a reminder
 	// the captain set for itself (timer: routine). Empty means that it can't tell: a question or a plan, a
 	// reminder of anybody else, an older message, any other sender.

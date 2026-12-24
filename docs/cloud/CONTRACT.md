@@ -256,6 +256,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_IDLE_AFTER` | `5m` (E2B's default timeout) |
 | `TON618_CLOUD_TURN_TTL` | `5m` (kept alive by a heartbeat while a turn runs) |
 | `TON618_CLOUD_PAUSED_RETENTION` | `168h`: how long a used sandbox is kept at least after its last use. The provider itself keeps it without an end |
+| `TON618_CLOUD_SHARE_CREW` | `off`. `on` lets a captain's crew share a sandbox, up to the workspace's limit (Settings > Usage > Sandboxes). Only the server's operator can switch it. Off, nobody joins a sandbox, and the setting is not there. Threads that share one already go on |
 | `TON618_CLOUD_MAX_RUN` | `24h`: how long a sandbox runs without a pause. Then its turns end with `run_limit_reached`, push their branch, and the sandbox is saved and paused. The next message wakes it. Turns that have not ended after 5 minutes lose it |
 | `TON618_CLOUD_MAX_RUN_FREE` | unset = like everybody; `2h` on Agent37. The same for a workspace that has no plan, credits or balance left, so that only free time pays |
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace, on Agent37 no limit |

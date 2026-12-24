@@ -401,6 +401,11 @@ type CloudConfig struct {
 	WorkspaceDefaultSize  string `json:"workspaceDefaultSize,omitempty"`
 	// CanSetDefaultSize: the caller is a workspace owner or admin.
 	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
+	// CrewPerSandbox is how many crew threads may work in one sandbox, 1 = never share, up to MaxCrewPerSandbox (TON-430).
+	// CrewPerSandboxSet: an owner or admin has set it. Whoever may set the default size may set it.
+	CrewPerSandbox    int  `json:"crewPerSandbox,omitempty"`
+	CrewPerSandboxSet bool `json:"crewPerSandboxSet,omitempty"`
+	MaxCrewPerSandbox int  `json:"maxCrewPerSandbox,omitempty"`
 	// RatesSet: the deployment has per-second rates, so sizes may show a price.
 	RatesSet bool        `json:"ratesSet,omitempty"`
 	Limits   CloudLimits `json:"limits"`
@@ -436,6 +441,7 @@ type CloudThreadRef struct {
 
 // CloudSandbox is one sandbox record (GET /api/cloud/sandboxes[/{id}]).
 type CloudSandbox struct {
+	CloudSharedThreads
 	ID          string           `json:"id"` // sbx_<ulid>
 	WorkspaceID string           `json:"workspaceId,omitempty"`
 	OwnerUserID string           `json:"ownerUserId,omitempty"`
@@ -539,7 +545,9 @@ type CloudSandboxEvent struct {
 	ActorID   string `json:"actorId,omitempty"`
 	ActorName string `json:"actorName,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
-	Run       int    `json:"run,omitempty"`
+	// Thread is that of a turn that started, when the reader can open it: a shared sandbox has several.
+	Thread *CloudThreadRef `json:"thread,omitempty"`
+	Run    int             `json:"run,omitempty"`
 	// RequestID: the ton618 request id of the call that caused the event (the sandbox's own,
 	// or the per-call id for admin/user actions). ProviderRequestID: the provider's own request
 	// or trace id from the response, when it returns one.

@@ -57,6 +57,8 @@ export interface QueuedMessage {
    * agent has ended (TON-374). It starts when a person sends it.
    */
   afterCut?: string;
+  /** Only in the answer to a sent message: it waits for other messages to a captain, or for the thread's next turn (TON-471). */
+  waits?: "window" | "next_turn";
 }
 
 export interface WorkstreamMember {

@@ -45,6 +45,11 @@ export const cloudClientMethods = {
     return this.request<CloudConfig>("/api/cloud/default-size", { method: "PATCH", body: { size } });
   },
 
+  /** How many crew may work in one sandbox (owners/admins; 0 = unset, TON-430). */
+  setCrewPerSandbox(this: Ton618ApiTransport, crew: number): Promise<CloudConfig> {
+    return this.request<CloudConfig>("/api/cloud/crew-per-sandbox", { method: "PATCH", body: { crew } });
+  },
+
   /** Every sandbox the thread used and its newest one, live or ended (TON-209). */
   getThreadCloudUsage(this: Ton618ApiTransport, threadId: string, signal?: AbortSignal): Promise<CloudThreadUsage> {
     return this.request<CloudThreadUsage>(`/api/threads/${enc(threadId)}/cloud-usage`, { signal });
@@ -119,6 +124,16 @@ export const cloudClientMethods = {
 
   resumeCloudSandbox(this: Ton618ApiTransport, id: string): Promise<CloudSandbox> {
     return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/resume`, { method: "POST", body: {} });
+  },
+
+  /** Pauses it and starts it again, without its programs where the service can do that. Refused while a turn runs in it. */
+  restartCloudSandbox(this: Ton618ApiTransport, id: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/restart`, { method: "POST", body: {} });
+  },
+
+  /** Saves the work of everybody in it and pauses it. Refused while a turn runs in it, or with what can't be saved. */
+  saveCloudSandbox(this: Ton618ApiTransport, id: string): Promise<CloudSandbox> {
+    return this.request<CloudSandbox>(`/api/cloud/sandboxes/${enc(id)}/save`, { method: "POST", body: {} });
   },
 
   /** `seen`: what the person decided about. Refused with `sandbox_has_work` when that has changed. */

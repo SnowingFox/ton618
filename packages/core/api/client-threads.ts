@@ -28,7 +28,7 @@ import {
 import {
   notifyApiRequestListeners,
 } from "./request-listeners";
-import type { CloudDiskUse } from "../protocol/cloud";
+import type { CloudDiskUse, CrewSandbox } from "../protocol/cloud";
 import { disksQuery } from "./disks-in-use";
 import {
   type Ton618ApiTransport,
@@ -133,7 +133,12 @@ export interface CreateThreadInput {
   /** Files of the captain's Drive, and chat messages, handed over with the message (TON-428). */
   drive?: string[];
   quotes?: string[];
+  /** Cloud crew: "new" (default), "share", or the crew thread (TH-n) whose sandbox it works in (TON-430). */
+  sandbox?: string;
 }
+
+/** A created thread; `crewSandbox` answers `sandbox`. */
+export type CreatedThread = Thread & { crewSandbox?: CrewSandbox };
 
 export interface UpdateThreadInput {
   title?: string;
@@ -219,8 +224,8 @@ export const threadClientMethods = {
     return asArray<Thread>(data);
   },
 
-  createThread(this: Ton618ApiTransport, input: CreateThreadInput): Promise<Thread> {
-    return this.request<Thread>("/api/threads", {
+  createThread(this: Ton618ApiTransport, input: CreateThreadInput): Promise<CreatedThread> {
+    return this.request<CreatedThread>("/api/threads", {
       method: "POST",
       body: input.attachments
         ? { ...input, attachments: toWireAttachments(input.attachments) }

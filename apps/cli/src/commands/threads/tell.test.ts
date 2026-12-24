@@ -49,6 +49,27 @@ describe('ton threads tell', () => {
     expect(ctx.requests.find((r) => r.path.endsWith('/messages'))?.body).toEqual({ message: 'PR is ready', done: true });
   });
 
+  test('--no-reply and --now', async () => {
+    const saved = (waits: string) => ({ status: 202, body: { queued: { id: 'q-1', threadId: TARGET_ID, senderUserId: '', message: 'x', createdAt: '', waits } } });
+    for (const [flag, body, said] of [
+      ['--no-reply', { message: 'it is live', noReply: true }, 'with its next turn'],
+      ['--now', { message: 'it is live', now: true }, 'within two minutes'],
+    ] as const) {
+      const ctx = createTestRuntime(
+        ({ path }) => (path === `/api/threads/${TARGET_ID}/messages` ? saved(flag === '--now' ? 'window' : 'next_turn') : notFound),
+        { env: { TON618_THREAD_ID: SELF_ID } }
+      );
+      expect(await runCli(['node', 'ton', 'threads', 'tell', TARGET_ID, 'it is live', flag], '/repo', ctx.runtime)).toBe(0);
+      expect(ctx.requests.find((r) => r.path.endsWith('/messages'))?.body).toEqual(body);
+      expect(stripAnsi(ctx.output.stdout)).toContain(said);
+    }
+    for (const other of [['--done'], ['--now'], ['--quote', 'x']]) {
+      const ctx = createTestRuntime(() => notFound, { env: { TON618_THREAD_ID: SELF_ID } });
+      expect(await runCli(['node', 'ton', 'threads', 'tell', TARGET_ID, 'x', '--no-reply', ...other], '/repo', ctx.runtime)).toBe(1);
+      expect(ctx.requests.length).toBe(0);
+    }
+  });
+
   test('reports a steer when the recipient is running', async () => {
     const ctx = createTestRuntime(
       ({ path }) =>

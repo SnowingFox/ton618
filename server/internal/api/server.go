@@ -54,6 +54,7 @@ type Server struct {
 	storageAt       time.Time
 	storageInFlight chan struct{}
 	nodeHub         *node.NodeHub
+	keepAwakeMu     sync.Mutex // SendKeepAwake
 	aggregator      *provider.Aggregator
 	realtimeHub     *realtime.Hub
 	coordinator     *turn.Coordinator
@@ -111,6 +112,7 @@ type Server struct {
 	cloud *sandbox.Service
 	// TON-224/225/246: active interactive Cloud & Device WS sessions (tracked for immediate revoke/removal disconnect).
 	cloudWS       cloudWSRegistry
+	sharedStates  sync.Map // sandbox id -> what the readers of its other threads were last told (sandbox_shared_threads.go)
 	shellSessions shellSessionTracker
 	// workstreamChat reports a workstream's bound chat group (TON-229); nil = no chat connectors.
 	workstreamChat          WorkstreamChatFunc

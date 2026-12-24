@@ -87,6 +87,7 @@ func (s *Server) Router() http.Handler {
 		// Nodes & Gateway Relay
 		api.Get("/nodes", s.handleListNodes)
 		api.Get("/nodes/{nodeId}", s.handleGetNode)
+		api.Put("/nodes/{nodeId}/keep-awake", s.handleSetKeepAwake)
 		api.Get("/devices/{nodeId}", s.handleGetDevice)
 		api.Put("/nodes/{nodeId}/members", s.handleUpdateDevice)
 		api.Put("/devices/{nodeId}/members", s.handleUpdateDevice)

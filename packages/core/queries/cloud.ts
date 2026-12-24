@@ -4,7 +4,6 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
-  type QueryClient,
   type QueryKey,
   type UseQueryOptions,
 } from "@tanstack/react-query";
@@ -42,7 +41,9 @@ import {
   isCloudThreadManuallySlept,
   markCloudThreadManuallySlept,
 } from "./cloud-manual-sleep";
-import { nextThreadSandbox, queryKeys } from "./keys";
+import { useCloudSandboxAnswer } from "./cloud-sandbox-answer";
+import { queryKeys } from "./keys";
+import { useWorkspaceMutation } from "./workspace-mutation";
 
 export {
   CLOUD_MANUAL_SLEEP_TTL_MS,
@@ -51,6 +52,7 @@ export {
   markCloudThreadManuallySlept,
   resetCloudManualSleepState,
 } from "./cloud-manual-sleep";
+export { rereadCloudSandbox, useCloudSandboxAnswer, writeCloudSandbox } from "./cloud-sandbox-answer";
 
 // ==================== Cloud sandboxes (TON-203) ====================
 // Contract: docs/cloud/CONTRACT.md. Live updates arrive as `cloud_sandbox.updated`,
@@ -225,54 +227,44 @@ export function useApplyThreadCloudChanges() {
   });
 }
 
-/** Set the workspace's default sandbox size (owners/admins; "" = the deployment default). */
-export function useSetCloudDefaultSize() {
+/**
+ * Saves one Cloud setting of the workspace. An answer has the other settings as they were when the server made it, and a read
+ * that began before the save has the old one. So only the changed fields count, reads under way are dropped, and the settings
+ * are read again. The answer of another workspace, or of the person before, changes nothing.
+ */
+function useCloudSetting<TVars>(save: (api: ReturnType<typeof useApi>, vars: TVars) => Promise<CloudConfig>, changed: (now: CloudConfig) => Partial<CloudConfig>) {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudConfig, Error, { size: string }>({
-    mutationFn: ({ size }) => api.setCloudDefaultSize(size),
-    onSuccess: (cfg) => {
-      queryClient.setQueryData(queryKeys.cloud.config(), cfg);
+  const queryKey = queryKeys.cloud.config();
+  return useWorkspaceMutation<CloudConfig, Error, TVars>({
+    mutationFn: async (vars, assertCurrent) => {
+      const now = await save(api, vars);
+      assertCurrent();
+      await queryClient.cancelQueries({ queryKey, exact: true });
+      return now;
     },
+    onSuccess: (now) => {
+      queryClient.setQueryData<CloudConfig>(queryKey, (prev) => (prev ? { ...prev, ...changed(now) } : now));
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    },
+    onError: () => void queryClient.invalidateQueries({ queryKey, exact: true }),
   });
 }
 
-/** Write a sandbox into every cached place it appears. */
-export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
-  queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
-    prev && Array.isArray(prev.sandboxes)
-      ? { ...prev, sandboxes: prev.sandboxes.map((item) => (item.id === sb.id ? sb : item)) }
-      : prev,
+/** Set the workspace's default sandbox size (owners/admins; "" = the deployment default). */
+export function useSetCloudDefaultSize() {
+  return useCloudSetting<{ size: string }>(
+    (api, { size }) => api.setCloudDefaultSize(size),
+    ({ defaultSize, workspaceDefaultSize, ratePerHourMicros }) => ({ defaultSize, workspaceDefaultSize, ratePerHourMicros }),
   );
-  queryClient.setQueryData<CloudSandboxDetail>(queryKeys.cloud.detail(sb.id), (prev) =>
-    prev ? { ...prev, sandbox: sb } : prev,
-  );
-  if (sb.threadId) {
-    queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
-      nextThreadSandbox(prev, sb),
-    );
-    void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
-  }
-  // The other threads of a shared sandbox show the same one (TON-430), until no thread uses it any more.
-  queryClient.setQueriesData<CloudSandbox | null>({ queryKey: ["cloud", "thread"] }, (prev) =>
-    prev?.id === sb.id ? (sb.noThread ? null : nextThreadSandbox(prev, sb)) : prev,
-  );
-  queryClient.setQueriesData<CloudThreadUsage>({ queryKey: ["cloud", "thread-usage"] }, (prev) => (prev?.latest?.id === sb.id ? { ...prev, latest: sb } : prev));
-  // The operator reads another view of it.
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(sb.id) });
 }
 
-/** The server refused an action: the sandbox is not what the page shows, so every place that shows it reads it again, once. */
-function rereadSandbox(queryClient: QueryClient, id: string, threadId?: string) {
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(id) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.adminSandbox(id) });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
-  void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
-  void queryClient.invalidateQueries({ queryKey: ["cloud", "admin-sandboxes"] });
-  void queryClient.invalidateQueries({
-    queryKey: ["cloud", "thread"],
-    predicate: ({ queryKey: [, , thread], state }) => thread === threadId || (state.data as CloudSandbox | null | undefined)?.id === id,
-  });
+/** Set how many crew may work in one sandbox of the workspace (owners/admins; 0 = unset, TON-430). */
+export function useSetCrewPerSandbox() {
+  return useCloudSetting<{ crew: number }>(
+    (api, { crew }) => api.setCrewPerSandbox(crew),
+    ({ crewPerSandbox, crewPerSandboxSet }) => ({ crewPerSandbox, crewPerSandboxSet }),
+  );
 }
 
 interface SandboxActionVars {
@@ -289,85 +281,50 @@ interface SandboxActionContext {
 
 function useSandboxAction(
   run: (api: ReturnType<typeof useApi>, id: string, seen?: CloudEndSeen) => Promise<CloudSandbox>,
-  sleepEffect?: "mark" | "clear",
+  sleepEffect: "mark" | "clear",
 ) {
-  const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
-    mutationFn: ({ id, seen }) => run(api, id, seen),
+  const setSlept = (threadId: string) => (sleepEffect === "mark" ? markCloudThreadManuallySlept(threadId) : clearCloudThreadManuallySlept(threadId));
+  return useCloudSandboxAnswer<SandboxActionVars, SandboxActionContext>({
+    run: (api, { id, seen }) => run(api, id, seen),
     onMutate: (vars) => {
       const threadId = vars.threadId ?? findCachedSandboxThreadId(queryClient, vars.id);
       const wasManuallySlept = Boolean(threadId && isCloudThreadManuallySlept(threadId));
-      if (threadId && sleepEffect === "mark") {
-        markCloudThreadManuallySlept(threadId);
-      } else if (threadId && sleepEffect === "clear") {
-        clearCloudThreadManuallySlept(threadId);
-      }
+      if (threadId) setSlept(threadId);
       return { threadId, wasManuallySlept };
     },
-    onError: (_err, { id }, ctx) => {
-      if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
-        clearCloudThreadManuallySlept(ctx.threadId);
-      }
-      rereadSandbox(queryClient, id, ctx?.threadId);
+    onAnswer: (sb) => {
+      if (sb.threadId) setSlept(sb.threadId);
     },
-    onSuccess: (sb) => {
-      if (sb.threadId && sleepEffect === "mark") {
-        markCloudThreadManuallySlept(sb.threadId);
-      } else if (sb.threadId && sleepEffect === "clear") {
-        clearCloudThreadManuallySlept(sb.threadId);
-      }
-      writeCloudSandbox(queryClient, sb);
-      // Its event says so too, when one comes.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    onRefused: (context) => {
+      if (context?.threadId && sleepEffect === "mark" && !context.wasManuallySlept) clearCloudThreadManuallySlept(context.threadId);
     },
+    about: ({ id }, context) => ({ id, threadId: context?.threadId }),
   });
 }
 
 /** Owner / admin actions (never from turn tokens). */
 export const usePauseCloudSandbox = () => useSandboxAction((api, id) => api.pauseCloudSandbox(id), "mark");
 export const useResumeCloudSandbox = () => useSandboxAction((api, id) => api.resumeCloudSandbox(id), "clear");
+export const useSaveCloudSandbox = () => useSandboxAction((api, id) => api.saveCloudSandbox(id), "mark");
 export const useKillCloudSandbox = () => useSandboxAction((api, id, seen) => api.killCloudSandbox(id, seen), "mark");
 
 /** Wake a cloud thread's sandbox (or start a fresh one) for interactive Shell / Desktop or auto-wake. */
 export function useWakeThreadSandbox() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { threadId: string; source?: "manual" | "auto" }>({
-    mutationFn: ({ threadId, source }) => api.wakeThreadSandbox(threadId, source),
+  return useCloudSandboxAnswer<{ threadId: string; source?: "manual" | "auto" }>({
+    run: (api, { threadId, source }) => api.wakeThreadSandbox(threadId, source),
     onMutate: ({ threadId, source }) => {
-      if (source !== "auto") {
-        clearCloudThreadManuallySlept(threadId);
-      }
+      if (source !== "auto") clearCloudThreadManuallySlept(threadId);
     },
-    onSuccess: (sb, { threadId, source }) => {
-      if (source !== "auto") {
-        clearCloudThreadManuallySlept(sb.threadId || threadId);
-      }
-      writeCloudSandbox(queryClient, sb);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
+    onAnswer: (sb, { threadId, source }) => {
+      if (source !== "auto") clearCloudThreadManuallySlept(sb.threadId || threadId);
     },
+    about: ({ threadId }) => ({ threadId }),
   });
 }
 
-export function useExtendCloudSandbox() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { id: string; minutes?: number }>({
-    mutationFn: ({ id, minutes }) => api.extendCloudSandbox(id, minutes),
-    onError: (_err, { id }) => rereadSandbox(queryClient, id),
-    onSuccess: (sb) => {
-      writeCloudSandbox(queryClient, sb);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
-    },
-  });
-}
+export const useExtendCloudSandbox = () =>
+  useCloudSandboxAnswer<{ id: string; minutes?: number }>({ run: (api, { id, minutes }) => api.extendCloudSandbox(id, minutes), about: ({ id }) => ({ id }) });
 
 /** Start (or attach read-only to) the sandbox's on-demand XFCE/VNC desktop stack (TON-225). */
 export function useStartCloudDesktop() {

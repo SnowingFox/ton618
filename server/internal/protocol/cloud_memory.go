@@ -14,6 +14,7 @@ type CloudMemory struct {
 // CloudMemoryUse is one sandbox. A paused one has its size and doesn't count. The thread and the workspace are left out
 // when the caller can't open the thread (any more).
 type CloudMemoryUse struct {
+	CloudSharedThreads
 	ID          string            `json:"id"`
 	ThreadID    string            `json:"threadId,omitempty"`
 	ThreadCode  string            `json:"threadCode,omitempty"`

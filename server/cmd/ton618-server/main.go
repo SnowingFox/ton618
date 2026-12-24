@@ -142,6 +142,9 @@ func main() {
 		// TON-130 F5: a device that comes online gets its harnesses probed (paired or reconnected).
 		if srv := apiServerRef.Load(); srv != nil {
 			srv.ProbeDeviceOnConnect(info)
+			if info.Status == protocol.NodeStatusOnline {
+				go srv.SendKeepAwake(info)
+			}
 		}
 	})
 
@@ -289,6 +292,7 @@ func main() {
 	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
+	coordinator.SetMergeWindow(turn.MergeWindow(os.Getenv))
 	coordinatorRef.Store(coordinator)
 	coordinator.SetBlobStore(blobStore)
 	// TON-114: a thread only ever runs on a node of its own workspace (and a personal device
@@ -439,6 +443,11 @@ func main() {
 	})
 	watchCtx, cancelWatch := context.WithCancel(context.Background())
 	defer cancelWatch()
+	if cfg.EmbeddedLocalNode {
+		awakeCtx, sleepAgain := context.WithCancel(context.Background())
+		defer sleepAgain()
+		keepThisMacAwake(awakeCtx, store, coordinator, logger)
+	}
 	apiServer.StartAttachmentCleanup(watchCtx)
 	apiServer.StartCloudSyncCleanup(watchCtx)
 	apiServer.StartOutcomeBudgetWatcher(watchCtx)

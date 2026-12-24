@@ -43,6 +43,7 @@ import type {
   SSHHostTest,
   UpdateEnvironmentInput,
 } from "../protocol/machines";
+import type { NodeInfo } from "../protocol/targets";
 import {
   ingestMachine,
   mergePrebuild,
@@ -358,6 +359,20 @@ export function useUpdateDevice() {
     },
     onError: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
+    },
+  });
+}
+
+/** Keep a Mac awake while agents work on it (TON-473). */
+export function useSetKeepAwake() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useWorkspaceMutation<NodeInfo, Error, { nodeId: string; on: boolean }>({
+    mutationFn: ({ nodeId, on }) => api.setKeepAwake(nodeId, on),
+    onSuccess: (node) => {
+      queryClient.setQueryData<NodeInfo[]>(queryKeys.nodes.all, (prev) =>
+        Array.isArray(prev) ? prev.map((n) => (n.id === node.id ? { ...n, keepAwake: node.keepAwake } : n)) : prev,
+      );
     },
   });
 }

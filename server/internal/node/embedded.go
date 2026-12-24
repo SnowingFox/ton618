@@ -37,9 +37,7 @@ func NewEmbeddedLocalNode(nodeID, workspaceID, sshControlDir, worktreeRoot strin
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	caps := []string{"local", "ssh", "docker", "magpie", "worktrees"}
-	if ptySupportedOnOS() {
-		caps = append(caps, CapabilityPTY)
-	}
+	caps = append(caps, hostCapabilities()...)
 	return &EmbeddedLocalNode{
 		info: protocol.NodeInfo{
 			ID:           nodeID,

@@ -1,0 +1,241 @@
+package db
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+)
+
+// Notes are messages that a thread reads with its next turn (TON-471, table thread_notes).
+
+const (
+	// MaxNotesPerThread bounds what waits for one thread.
+	MaxNotesPerThread = 500
+	// maxNotesPerTurn is how many of them one turn reads. The rest waits for the one after it.
+	maxNotesPerTurn = 50
+	noteKeptFor     = 90 * 24 * time.Hour
+)
+
+// Note is a message for a thread's next turn.
+type Note struct {
+	ThreadID, WorkspaceID string
+	UserID                string // the person the sending agent acts for ("" = the server)
+	Message               string
+	Attachments           []protocol.TurnAttachment
+	Source                *protocol.MessageSource
+	// Wakes: it starts a turn of its own when none has started Within the first one that waits.
+	Wakes  bool
+	Within time.Duration
+}
+
+// freeNote: nobody has read the note, and no running turn has claimed it.
+const freeNote = `n.read_at IS NULL AND (n.turn_id = '' OR NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = n.turn_id AND t.status IN ('queued', 'running')))`
+
+// noteCols reads a note as a message.
+const noteCols = `n.id, n.thread_id, n.user_id, n.message, n.attachments, n.source, '', NULL::jsonb, n.created_at, FALSE, NULL::jsonb, '', ''`
+
+// PutNote stores a note. Crew updates in its source are delivered by it (ErrCrewUpdateGone: one was already).
+func (d *DB) PutNote(ctx context.Context, n Note) (msg protocol.QueuedMessage, err error) {
+	atts := n.Attachments
+	if atts == nil {
+		atts = []protocol.TurnAttachment{}
+	}
+	attJSON, err := json.Marshal(atts)
+	if err != nil {
+		return msg, fmt.Errorf("marshal attachments: %w", err)
+	}
+	var sourceJSON []byte
+	if n.Source != nil && n.Source.Kind != "" {
+		if sourceJSON, err = json.Marshal(n.Source); err != nil {
+			return msg, fmt.Errorf("marshal source: %w", err)
+		}
+	}
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockThread(ctx, tx, n.ThreadID); err != nil {
+			return fmt.Errorf("lock the thread of a note: %w", err)
+		}
+		var waiting int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_notes WHERE thread_id = $1 AND read_at IS NULL`, n.ThreadID).Scan(&waiting); err != nil {
+			return fmt.Errorf("count notes: %w", err)
+		}
+		if waiting >= MaxNotesPerThread {
+			return ErrQueueFull
+		}
+		if err := settleCrewUpdates(ctx, tx, n.Source); err != nil {
+			return err
+		}
+		msg, err = scanQueuedMessage(tx.QueryRow(ctx, `
+			INSERT INTO thread_notes AS n (id, thread_id, workspace_id, user_id, message, attachments, source, due_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8 THEN COALESCE(
+				(SELECT MIN(w.due_at) FROM thread_notes w WHERE w.thread_id = $2 AND w.read_at IS NULL AND w.turn_id = ''),
+				clock_timestamp() + make_interval(secs => $9)) END)
+			RETURNING `+noteCols,
+			uuid.NewString(), n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, n.Wakes, n.Within.Seconds()))
+		if err != nil {
+			return fmt.Errorf("store note: %w", err)
+		}
+		return nil
+	})
+	return msg, err
+}
+
+// TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
+// actingUser sent. Nobody else's words run with that person's rights (TON-107).
+func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string) ([]protocol.QueuedMessage, error) {
+	rows, err := d.pool.Query(ctx, `
+		WITH mine AS (UPDATE thread_notes SET turn_id = $2 WHERE id = ANY(ARRAY(
+			SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND `+freeNote+` AND (n.user_id = '' OR $3 = '' OR n.user_id = $3)
+			ORDER BY n.seq LIMIT $4 FOR UPDATE SKIP LOCKED)) RETURNING *)
+		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, turnID, strings.TrimSpace(actingUser), maxNotesPerTurn)
+	if err != nil {
+		return nil, fmt.Errorf("take notes: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (protocol.QueuedMessage, error) { return scanQueuedMessage(row) })
+	if err != nil {
+		return nil, fmt.Errorf("take notes: %w", err)
+	}
+	return out, nil
+}
+
+// NotesRead: the notes that turnID claimed are in its agent's prompt.
+func (d *DB) NotesRead(ctx context.Context, threadID, turnID string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET read_at = clock_timestamp() WHERE thread_id = $1 AND turn_id = $2 AND read_at IS NULL`, threadID, turnID); err != nil {
+		return fmt.Errorf("mark notes as read: %w", err)
+	}
+	return nil
+}
+
+// GiveNotesBack: turnID ended before its agent read them. They wait for a turn that starts anyway: one that
+// they start would only fail again, or follow right after a Stop.
+func (d *DB) GiveNotesBack(ctx context.Context, threadID, turnID string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE thread_notes SET turn_id = '', due_at = NULL WHERE thread_id = $1 AND turn_id = $2 AND read_at IS NULL`, threadID, turnID); err != nil {
+		return fmt.Errorf("give notes back: %w", err)
+	}
+	return nil
+}
+
+// FindNote says what became of a note: it still waits, or the turn that read it. found is false for one that
+// started a turn itself: FindQueuedMessage knows it.
+func (d *DB) FindNote(ctx context.Context, threadID, id string) (found, waiting bool, turnID string, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT read_at IS NULL, turn_id FROM thread_notes WHERE thread_id = $1 AND id = $2 AND (read_at IS NULL OR turn_id <> '')`, threadID, id).Scan(&waiting, &turnID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, false, "", nil
+	}
+	if err != nil {
+		return false, false, "", fmt.Errorf("find note: %w", err)
+	}
+	return true, waiting, turnID, nil
+}
+
+// ToldLately reports whether every one of these crew turns has sent the thread a message Within the last
+// minutes that asked to be read: as a note, as a turn, or into a running turn.
+func (d *DB) ToldLately(ctx context.Context, threadID string, crewTurns []string, within time.Duration) (bool, error) {
+	var told int
+	err := d.pool.QueryRow(ctx, `
+		WITH since AS (SELECT clock_timestamp() - make_interval(secs => $3) AS at),
+		heard AS (
+			SELECT source AS s FROM thread_notes, since WHERE thread_id = $1 AND created_at > since.at
+			UNION ALL SELECT source FROM turns, since WHERE thread_id = $1 AND created_at > since.at
+			UNION ALL SELECT payload->'source' FROM (SELECT event_type, payload, created_at FROM thread_events WHERE thread_id = $1 ORDER BY seq DESC LIMIT 5000) e, since
+				WHERE e.event_type = 'turn_steered' AND e.created_at > since.at)
+		SELECT COUNT(DISTINCT s->>'turnId') FROM heard WHERE s->>'kind' = 'thread' AND s->>'turnId' = ANY($2) AND COALESCE(s->>'noReply', '') <> 'true'`,
+		threadID, crewTurns, within.Seconds()).Scan(&told)
+	if err != nil {
+		return false, fmt.Errorf("look for messages of crew: %w", err)
+	}
+	return told > 0 && told == len(crewTurns), nil
+}
+
+// ThreadsWithDueNotes lists the threads whose notes have waited long enough.
+func (d *DB) ThreadsWithDueNotes(ctx context.Context) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT n.thread_id FROM thread_notes n JOIN threads th ON th.id = n.thread_id
+		WHERE n.due_at <= clock_timestamp() AND NOT th.archived AND `+freeNote+` GROUP BY n.thread_id ORDER BY MIN(n.seq)`)
+	if err != nil {
+		return nil, fmt.Errorf("list due notes: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list due notes: %w", err)
+	}
+	return ids, nil
+}
+
+// QueueDueNote moves the oldest due note into the thread's queue, where it becomes a turn that takes the others
+// along. It does nothing while a message waits there, which starts the turn, or while a turn runs, on any server:
+// one that still starts takes them all. crewUpdate: one of them all is a crew update.
+func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error) {
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if err := lockThread(ctx, tx, threadID); err != nil {
+			return fmt.Errorf("lock the thread of a note: %w", err)
+		}
+		if err := refuseBusyThread(ctx, tx, threadID); errors.Is(err, ErrThreadBusy) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = $1 AND n.source->>'kind' = 'crew_update' AND `+freeNote+`)`, threadID).Scan(&crewUpdate); err != nil {
+			return fmt.Errorf("look for crew updates: %w", err)
+		}
+		options, err := queuedOptionsJSON(&protocol.QueuedTurnOptions{AutoWake: true})
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `
+			WITH head AS (UPDATE thread_notes SET read_at = clock_timestamp(), turn_id = '' WHERE id = (
+				SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+`
+					AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = $1 AND q.start_error = '' AND q.after_cut = '')
+				ORDER BY n.seq LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *)
+			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at, held, options)
+			SELECT id, thread_id, workspace_id, user_id, message, attachments, source, '', clock_timestamp(), FALSE, $2 FROM head`, threadID, options)
+		if err != nil {
+			return fmt.Errorf("queue a due note: %w", err)
+		}
+		queued = tag.RowsAffected() == 1
+		return nil
+	})
+	return queued && err == nil, crewUpdate, err
+}
+
+// NoteAgain takes queued messages that could not start back as notes for a turn that starts anyway. It returns
+// those that never were notes.
+func (d *DB) NoteAgain(ctx context.Context, threadID string, ids []string) (rest []string, err error) {
+	rows, err := d.pool.Query(ctx, `
+		WITH back AS (UPDATE thread_notes SET read_at = NULL, due_at = NULL WHERE thread_id = $1 AND id = ANY($2) AND read_at IS NOT NULL AND turn_id = ''
+				AND EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.id = thread_notes.id) RETURNING id),
+		gone AS (DELETE FROM thread_queued_messages WHERE id IN (SELECT id FROM back))
+		SELECT id FROM back`, threadID, ids)
+	if err != nil {
+		return ids, fmt.Errorf("take queued messages back as notes: %w", err)
+	}
+	back, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return ids, fmt.Errorf("take queued messages back as notes: %w", err)
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(back, id) }), nil
+}
+
+// DropOldNotes removes notes that were read long ago.
+func (d *DB) DropOldNotes(ctx context.Context) error {
+	if _, err := d.pool.Exec(ctx, `DELETE FROM thread_notes WHERE read_at < clock_timestamp() - make_interval(secs => $1)`, noteKeptFor.Seconds()); err != nil {
+		return fmt.Errorf("remove old notes: %w", err)
+	}
+	return nil
+}
+
+// dropUserNotes removes what the agents of people who left have sent and nobody has read.
+func dropUserNotes(ctx context.Context, tx pgx.Tx, workspaceID, threadID string, userIDs []string) error {
+	userIDs = slices.DeleteFunc(slices.Clone(userIDs), func(id string) bool { return strings.TrimSpace(id) == "" })
+	if _, err := tx.Exec(ctx, `DELETE FROM thread_notes WHERE workspace_id = $1 AND ($2 = '' OR thread_id = $2) AND user_id = ANY($3) AND read_at IS NULL`, workspaceID, threadID, userIDs); err != nil {
+		return fmt.Errorf("remove notes of people who left: %w", err)
+	}
+	return nil
+}

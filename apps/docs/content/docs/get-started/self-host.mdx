@@ -124,6 +124,7 @@ The sleep, hibernate and reclaim timings and the local CPU and memory caps are o
 
 | Variable | Default | What it does |
 | --- | --- | --- |
+| `TON618_CAPTAIN_MERGE_WINDOW` | `90s` | How long routine crew updates and messages to an idle captain wait for each other, so one turn takes them all. `0` turns it off, `10m` is the most. A Go duration. |
 | `TON618_DRAIN_TIMEOUT` | `30m` | During a hot reload (`make reload`) or a zero-downtime deploy, how long the old server keeps running its turns. Turns still running then end and can be resumed. A Go duration. |
 | `TON618_CONTINUE_AFTER_RESTART` | `on` | When the server stops as planned and an agent has ended for sure, its thread goes on by itself after the restart: in the same session, as the same person, two threads every 5 seconds, at most 3 times in a row, and only within 3 hours. **Stop** also stops this. After a crash, and in every case of doubt, the thread waits for a person. Not for answers to a chat (Lark or GitHub), cloud sandboxes, SSH hosts and Docker targets. `off` leaves every such thread to a person, also after it is on again. |
 | `TON618_HOTRELOAD_DIR` | A directory under the system temp directory, one per address and database | Sockets for handing turns to the next server. Use an absolute path (`~` isn't expanded). Set a stable path so a server started after a hard restart still finds the turns an older one is draining. |
