@@ -20,7 +20,7 @@ func (k *Keeper) Has(s db.CloudSave) bool {
 	return err == nil && st.Mode().IsRegular() && st.Size() == s.Bytes
 }
 
-// WriteZip writes a save as a ZIP file while it reads it. After an error what was written is no whole ZIP. One at a time: the
+// WriteZip writes a save as a ZIP file while it reads it. After an error what was written is no whole ZIP. Two at a time: the
 // list of a large workspace takes memory.
 func (k *Keeper) WriteZip(ctx context.Context, s db.CloudSave, w io.Writer) error {
 	select {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -19,6 +18,8 @@ type Rows interface {
 	StageCloudSave(ctx context.Context, s db.CloudSave) error
 	DropCloudSaveCopy(ctx context.Context, id string) (gone bool, err error)
 	CloudSavesTaken(ctx context.Context) (int64, error)
+	KeptCloudSaves(ctx context.Context) ([]string, error)
+	ForgetCloudSaves(ctx context.Context, ids []string) error
 	CloudSaveIDs(ctx context.Context) (map[string]bool, error)
 }
 
@@ -36,12 +37,12 @@ type Keeper struct {
 
 // NewKeeper returns a Keeper.
 func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes time.Duration) *Keeper {
-	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1), reads: make(chan struct{}, 1)}
+	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1), reads: make(chan struct{}, 2)}
 }
 
 // Ready says why no save can be stored now, before a sandbox is started for one.
 func (k *Keeper) Ready(ctx context.Context) error {
-	if err := os.MkdirAll(k.Files.Dir, 0o700); err != nil {
+	if err := k.takeFolder(ctx); err != nil {
 		return err
 	}
 	if err := k.Files.room(k.Limit.Packed() + k.Limit.Bytes); err != nil { // the file, and beside it what the check unpacks
@@ -138,8 +139,15 @@ func (k *Keeper) Forget(ids []string) {
 	}
 }
 
-// Sweep deletes files that belong to no save any more.
+// Sweep deletes files that belong to no save any more, and forgets saves whose files are lost. Without its mark the folder is
+// another one, and nothing is decided.
 func (k *Keeper) Sweep(ctx context.Context) (int, error) {
+	if there, err := k.Files.marked(); err != nil || !there {
+		return 0, err
+	}
+	if err := k.forgetLost(ctx); err != nil {
+		return 0, err
+	}
 	return k.Files.Sweep(time.Now(), func() (map[string]bool, error) { return k.Rows.CloudSaveIDs(ctx) })
 }
 

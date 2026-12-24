@@ -81,6 +81,14 @@ test("an ended sandbox says which pull request has its commits when no branch do
   expect(text({ ...ended, savedPulls: [7, 9, 7] })).toContain("kept on GitHub in pull requests #7 and #9.");
 });
 
+test("an ended sandbox says until when a copy of its files is kept (TON-362)", () => {
+  const ended: Partial<CloudSandbox> = { state: "killed", display: "ended", used: true, endReason: "request" };
+  expect(text({ ...ended, copyUntil: DATE })).toBe(
+    "The sandbox ended. A copy of its files is kept until Dec 29, 14:02. Your next message starts a fresh one from the snapshot.",
+  );
+  expect(text({ ...ended, copyUntil: "2020-01-01T00:00:00Z" })).not.toContain("copy");
+});
+
 describe("after its date", () => {
   const passed = new Date(2026, 0, 1).toISOString();
   test("a message still goes on in it, and nothing asks to delete it", () => {

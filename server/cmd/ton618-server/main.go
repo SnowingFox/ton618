@@ -31,6 +31,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/savestore"
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/telemetry"
@@ -315,7 +316,8 @@ func main() {
 		coordinator.SetMachineGate(machineController.Gate()) // W2
 	}
 	// TON-203: Cloud = sandboxes (off unless a provider is configured).
-	cloudSvc = newCloudService(cfg, store, authSvc, nodeHub, billingLedger, logger, serverBaseURL)
+	var diskCopies *savestore.Keeper
+	cloudSvc, diskCopies = newCloudService(cfg, store, authSvc, nodeHub, billingLedger, logger, serverBaseURL)
 	if cloudSvc != nil {
 		billingLedger.SetCloudEnabled(func(userID string) bool { return cloudSvc.Enabled() && cloudSvc.Allows(userID) })
 	}
@@ -476,6 +478,9 @@ func main() {
 	if cloudSvc != nil {
 		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
 		apiServer.SetCloud(cloudSvc)
+		if diskCopies != nil {
+			apiServer.SetDiskCopies(diskCopies)
+		}
 		coordinator.SetCloud(cloudSvc, apiServer.CloudRepoInfo)
 		cloudSvc.RecoverBuilds(context.Background())
 		cloudSvc.Start() // reconciler (advisory-locked), health checks, snapshot expiry, event pruning

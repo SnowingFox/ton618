@@ -123,13 +123,13 @@ func isEnvTruthy(s string) bool {
 // newCloudService builds the sandbox service from config, or nil when Cloud can't run here.
 // The fake provider runs agents as child processes of this server: only in local auth mode
 // without a public URL (a developer's own computer).
-func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub *node.NodeHub, ledger *billing.Ledger, logger *log.Logger, serverBaseURL string) *sandbox.Service {
+func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub *node.NodeHub, ledger *billing.Ledger, logger *log.Logger, serverBaseURL string) (*sandbox.Service, *savestore.Keeper) {
 	sc, err := sandbox.LoadConfig(os.Getenv)
 	if err != nil {
 		logger.Printf("cloud: %v", err)
 	}
 	if sc.Provider == "off" {
-		return nil
+		return nil, nil
 	}
 	base := cfg.CloudBaseURL()
 	daemonCmd := []string{"ton618-daemon", "sandbox"}
@@ -137,7 +137,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	if sc.Provider == string(sandbox.ProviderFake) {
 		if cfg.AuthMode == "jwt" || strings.TrimSpace(cfg.PublicURL) != "" {
 			logger.Printf("cloud: the fake provider runs agents on this server's own host; refused (jwt mode or a public URL). Use e2b.")
-			return nil
+			return nil, nil
 		}
 		if base == "" {
 			base = serverBaseURL
@@ -205,7 +205,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	if base == "" && sc.Provider != string(sandbox.ProviderFake) && svc.Enabled() {
 		logger.Printf("cloud: no TON618_CLOUD_SERVER_URL or TON618_PUBLIC_URL: sandboxes can't reach this server; Cloud reports unavailable")
 	}
-	return svc
+	return svc, saves
 }
 
 func fileExists(p string) bool {

@@ -39,7 +39,7 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 	switch {
 	case err != nil:
 	case r.State != protocol.CloudSandboxRunning:
-		err = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+		err = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.ShownState())
 	case version != anyVersion && r.StateVersion != version:
 		err = db.ErrCloudStateConflict
 	case !force && (s.Busy(id) || r.BusyHolder != ""): // here, or on another server

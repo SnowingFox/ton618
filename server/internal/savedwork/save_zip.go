@@ -86,6 +86,9 @@ func ZipSave(ctx context.Context, in io.Reader, tmp string, limit Limits, out io
 	if _, err := r.next(); err != io.EOF {
 		return errBadSave
 	}
+	if n, err := io.Copy(io.Discard, io.LimitReader(z, 1<<20)); err != nil || n == 1<<20 { // the end of gzip has a checksum
+		return errBadSave
+	}
 	if _, err := io.Copy(io.Discard, in); err != nil { // the reader compares the checksum of the whole file at its end
 		return err
 	}

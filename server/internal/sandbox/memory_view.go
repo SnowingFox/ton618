@@ -34,7 +34,7 @@ func (s *Service) MemoryView(ctx context.Context, userID string, account bool) (
 			out.UsedMB += r.MemoryMB
 		}
 		out.Sandboxes = append(out.Sandboxes, protocol.CloudMemoryUse{ID: r.ID, ThreadID: r.ThreadID, ThreadCode: r.ThreadCode, ThreadTitle: r.ThreadTitle,
-			WorkspaceID: r.WorkspaceID, Size: r.Size, MemoryMB: r.MemoryMB, State: r.State, Working: r.BusyHolder != "" || s.Busy(r.ID),
+			WorkspaceID: r.WorkspaceID, Size: r.Size, MemoryMB: r.MemoryMB, State: r.ShownState(), Working: r.BusyHolder != "" || s.Busy(r.ID),
 			Since: rfc(stateSince(r)), KeepUntil: s.View(r).KeepUntil,
 			Used: r.UseCount > 0, UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: s.savesFirst(r)})
 	}

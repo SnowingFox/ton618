@@ -66,6 +66,18 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - `pausing` and `resuming` belong to one server at a time. While its claim is open, a turn or shell waits. When it runs out, another server asks the provider and finishes the operation.
 - `GET /api/health` has `cloudNeedsOperator`: how many sandboxes `GET /api/admin/cloud/kept` lists. Those in `waiting` are not among them. A monitor can raise an alert on it.
 
+**Copies of the files** (TON-362, off by default)
+
+- With `TON618_CLOUD_COPIES=on` the server copies `/workspace` of a used sandbox after it was paused, once for each pause that something came before: a wake counts too, because programs may have changed files. The sandbox is started once more for it, without the programs that ran before and with ton618's agent only. For everybody it still shows as paused, and nobody gets in.
+- **Whoever needs it comes first.** A message, a shell, a wake or an End stops the copy of that sandbox. A start that finds no place stops all copies. A hold on new turns does the same.
+- **Only a checked copy counts.** The server lists the files itself before and after, reads the stored copy back, brings it back once into an empty folder without a network, and compares. The copy becomes the current one in the same transaction as the confirmed pause after it. When that answer is lost, the former one stays and the next pass copies again.
+- **It permits no end.** A copy changes nothing about dates, warnings or what ends a sandbox.
+- **What is not in it:** secret files like `.env`, installed packages and caches, files over the limit, and what is outside `/workspace`. The copy names them (`notSaved`, `doubts`, `installed`).
+- **One copy for the whole disk.** It names every thread that ever worked there. Only somebody who can open all of them sees it or gets it, and no agent. When one of these threads or its project is deleted, the copy is deleted with it, and that disk gets no other one.
+- It is kept as long as the sandbox, and 30 days after its end (`copyUntil`). A complete one stays beside a newer one that isn't.
+- Only a service whose start runs nothing that somebody wrote in the sandbox gets this (`CleanStart`). Agent37 runs scripts from the home folder at every start, so its sandboxes get no copies yet.
+- The folder has a file `ton618-saves`. Without it the server takes the folder for away: it stores nothing and forgets nothing. When the files are lost for good, make that file by hand; then copies without a file are forgotten.
+
 **What is saved**
 
 - At the end of each cloud turn the daemon makes sure the thread branch is pushed. The agent is told to commit and push before it finishes a turn.
@@ -129,9 +141,10 @@ Event types:
 - Lifecycle: `requested`, `admission_refused`, `creating`, `created`, `create_failed`, `create_attempt_failed`, `pausing`, `paused`, `pause_refused`, `resuming`, `resumed`, `killing`, `killed`, `updated`.
 - Agent and service: `agent_connected`, `agent_disconnected`, `service_unavailable`, `service_available`.
 - Turns and user actions: `turn_started`, `turn_ended`, `extended`, `wip_pushed`, `wip_failed`.
+- Copies of the files: `disk_copied`, `copy_failed`.
 - Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
-Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`, `not_saved`, `not_saved_count`, `pulls`.
+Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`, `not_saved`, `not_saved_count`, `pulls`, `bytes`, `complete`, `threads`, `doubts`.
 
 ## Routes (all under `/api`, JSON, errors `{code, error, message}`)
 
@@ -142,6 +155,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud` | member | read | `CloudConfig` |
 | `GET /cloud/sandboxes?state=&threadId=&projectId=&ownerId=&kind=&from=&to=&cursor=&limit=` | member (own) / admin | read (own thread only) | `CloudSandboxPage` |
 | `GET /cloud/sandboxes/{id}` | owner / admin / thread readers | own thread only | `CloudSandboxDetail` |
+| `GET /cloud/sandboxes/{id}/copies/{copyId}/download` | who can open every thread in it | **no** | the copy as a ZIP file. 404 for everybody else, 503 `copy_unavailable` while its file is away |
 | `GET /cloud/sandboxes/{id}/events?cursor=&limit=` | owner / admin | own thread only | `{events, next?}` |
 | `GET /cloud/sandboxes/{id}/metrics?range=15m\|1h\|6h\|24h` | owner / admin | no | `CloudSandboxMetric[]` |
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
@@ -263,6 +277,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_MAX_RUNNING` | `5` per workspace, on Agent37 no limit |
 | `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace, on Agent37 no limit. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
 | `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 no limit: running and paused sandboxes per person, over all workspaces |
+| `TON618_CLOUD_COPIES` | `off`. `on` copies the files of paused sandboxes into `TON618_CLOUD_SAVES_DIR` (see "Copies of the files"). Off, no new ones are made; those that are there keep their date |
 | `TON618_CLOUD_SAVES_DIR` | empty: this server stores no checked saves. The folder for them, one file each. The server's backup has to leave it out, and it must not be in the folder for attachments |
 | `TON618_CLOUD_SAVE_MAX_MB`, `TON618_CLOUD_SAVE_FILE_MAX_MB` | `500`, `500`: one save, and one file in it, before the compression |
 | `TON618_CLOUD_SAVES_MAX_MB`, `TON618_CLOUD_SAVES_MIN_FREE_MB` | `5120`, `15360`: all saves together, with those under way at their full size, and the free disk space below which nothing new is stored |

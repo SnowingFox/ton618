@@ -87,6 +87,11 @@ export const cloudClientMethods = {
     return this.request<CloudSandboxDetail>(`/api/cloud/sandboxes/${enc(id)}`, { signal });
   },
 
+  /** A copy of its files as a ZIP file, for a plain link. */
+  diskCopyUrl(this: Ton618ApiTransport, sandboxId: string, copyId: string): string {
+    return this.buildUrl(`/api/cloud/sandboxes/${enc(sandboxId)}/copies/${enc(copyId)}/download`);
+  },
+
   async listCloudSandboxEvents(
     this: Ton618ApiTransport,
     id: string,

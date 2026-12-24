@@ -22,6 +22,7 @@ type rows struct {
 	stage         func(s db.CloudSave) error
 	dropped       []string
 	isStaged      bool // the drop finds a staged one
+	kept, forgot  []string
 }
 
 func (r *rows) BeginCloudSaveCopy(_ context.Context, id string, _ db.CloudSandboxRow, bytes, _ int64, _ time.Duration) (db.CloudSave, error) {
@@ -45,6 +46,12 @@ func (r *rows) StageCloudSave(_ context.Context, s db.CloudSave) error {
 func (r *rows) DropCloudSaveCopy(_ context.Context, id string) (bool, error) {
 	r.dropped = append(r.dropped, id)
 	return !r.isStaged, nil
+}
+
+func (r *rows) KeptCloudSaves(context.Context) ([]string, error) { return r.kept, nil }
+func (r *rows) ForgetCloudSaves(_ context.Context, ids []string) error {
+	r.forgot = append(r.forgot, ids...)
+	return nil
 }
 
 func (r *rows) CloudSavesTaken(context.Context) (int64, error) { return 0, nil }

@@ -7,7 +7,11 @@ import type {
   CloudUsage,
 } from "@ton618/core";
 import { formatDuration } from "@ton618/ui";
+import { formatBytes } from "./byte-size";
+import { copyEventLine } from "./disk-copies-model";
 import { savedWorkLine } from "./saved-work-line";
+
+export { formatBytes };
 
 /**
  * Pure view model for Cloud (TON-204): sandbox state chips, live run time, cost, the lifecycle
@@ -557,9 +561,12 @@ export function cloudTimeline(
         break;
       }
       case "wip_pushed":
-      case "work_saved":
       case "wip_failed":
         ({ label, detail, tone } = savedWorkLine(e));
+        break;
+      case "disk_copied":
+      case "copy_failed":
+        ({ label, detail, tone } = copyEventLine(e));
         break;
       case "snapshot_failed":
         label = "Snapshot failed";
@@ -634,17 +641,6 @@ function humanize(s: string): string {
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : s;
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let v = bytes;
-  let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i += 1;
-  }
-  return `${v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-}
 
 // ---------------------------------------------------------------------------
 // Turns (from the timeline's turn_started / turn_ended pairs)

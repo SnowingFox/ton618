@@ -271,6 +271,23 @@ func (d *DB) DropCloudSaveCopy(ctx context.Context, id string) (gone bool, err e
 	return gone, nil
 }
 
+// KeptCloudSaves are the ids of all saves that count.
+func (d *DB) KeptCloudSaves(ctx context.Context) ([]string, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id FROM cloud_saves WHERE state = 'kept'`)
+	if err != nil {
+		return nil, fmt.Errorf("list kept cloud saves: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ForgetCloudSaves forgets saves whose files are lost.
+func (d *DB) ForgetCloudSaves(ctx context.Context, ids []string) error {
+	if _, err := d.pool.Exec(ctx, `DELETE FROM cloud_saves WHERE id = ANY($1)`, ids); err != nil {
+		return fmt.Errorf("forget lost cloud saves: %w", err)
+	}
+	return nil
+}
+
 // CloudSavesTaken is the room that all saves take now, with those under way at their full size.
 func (d *DB) CloudSavesTaken(ctx context.Context) (bytes int64, err error) {
 	if err = d.pool.QueryRow(ctx, cloudSavesTaken).Scan(&bytes); err != nil {

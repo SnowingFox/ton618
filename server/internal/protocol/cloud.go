@@ -191,10 +191,6 @@ const (
 	// CloudEventWIPFailed: the WIP push before a kill, or the push at the end of a turn, did not
 	// happen (data: branch, error, and not_saved, not_saved_count as above).
 	CloudEventWIPFailed = "wip_failed"
-	// CloudEventDiskCopied / CloudEventCopyFailed: the server copied the disk of a paused sandbox and checked the copy, or could
-	// not (data: bytes, complete, threads, not_saved, not_saved_count, doubts, error).
-	CloudEventDiskCopied = "disk_copied"
-	CloudEventCopyFailed = "copy_failed"
 	// CloudStateNotPushed (stateReason; error says why): ton618 refused to push the thread's branch,
 	// for example because its commits contain a secret file. The sandbox has the only copy of the
 	// work, so it is paused instead of ended.
@@ -576,20 +572,6 @@ type CloudSandboxDetail struct {
 	Provider *CloudProviderInfo `json:"provider,omitempty"`
 	// Copies are the checked copies of its disk, the newest first. Only for somebody who can open every thread in them.
 	Copies []CloudDiskCopy `json:"copies,omitempty"`
-}
-
-// CloudDiskCopy is one checked copy of a sandbox's /workspace on the server (TON-362).
-type CloudDiskCopy struct {
-	ID        string           `json:"id"`
-	At        string           `json:"at"`
-	Bytes     int64            `json:"bytes"`
-	Complete  bool             `json:"complete"`           // everything in /workspace is in it
-	NotSaved  []string         `json:"notSaved,omitempty"` // by name, at most 50
-	NotSavedN int              `json:"notSavedCount,omitempty"`
-	Doubts    []string         `json:"doubts,omitempty"`    // why the list itself may not be all
-	Installed []string         `json:"installed,omitempty"` // packages and caches, never copied
-	Threads   []CloudThreadRef `json:"threads"`             // whose work is in it
-	KeptUntil string           `json:"keptUntil,omitempty"` // "" while the sandbox is there
 }
 
 // CloudSandboxPage is a list page (cursor = opaque "next").

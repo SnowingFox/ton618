@@ -55,6 +55,8 @@ export type CloudSandboxEndReason =
 /** Lifecycle event types (design §4.4). */
 export type CloudSandboxEventType =
   | "requested"
+  | "disk_copied"
+  | "copy_failed"
   | "admission_refused"
   | "creating"
   | "created"
@@ -433,6 +435,9 @@ export interface CloudSandbox extends CloudSharedThreads {
   savedAt?: string;
   /** The pull requests on GitHub that have its work, where no branch has it any more. */
   savedPulls?: number[];
+  /** The newest checked copy of its files on the server, and until when it is kept once the sandbox has ended. */
+  copiedAt?: string;
+  copyUntil?: string;
   /** Why it can't be paused now: it runs on until `keepUntil`. */
   pauseError?: string;
   /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */
@@ -488,6 +493,25 @@ export interface CloudSandboxDetail {
   /** The caller may Pause / Extend / End it (owner or workspace admin). */
   canManage: boolean;
   provider?: CloudProviderInfo;
+  /** Checked copies of its files, the newest first. Only for a reader who can open every thread in them. */
+  copies?: CloudDiskCopy[];
+}
+
+/** One checked copy of a sandbox's /workspace on the server (TON-362). */
+export interface CloudDiskCopy {
+  id: string;
+  at: string;
+  bytes: number;
+  complete: boolean;
+  notSaved?: string[];
+  notSavedCount?: number;
+  /** Why the list of the files itself may not be all. */
+  doubts?: string[];
+  /** Packages and caches, which are never copied. */
+  installed?: string[];
+  threads: CloudThreadRef[];
+  /** Missing while the sandbox is there: then the copy has no date. */
+  keptUntil?: string;
 }
 
 /** GET /api/cloud/sandboxes */
