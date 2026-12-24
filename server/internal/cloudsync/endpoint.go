@@ -21,6 +21,7 @@ const (
 	Changes  = "changes"
 	Git      = "git"
 	GitPatch = "git_patch"
+	Work     = "work" // the list of everything in a sandbox's workspace (package savedwork)
 	// PartSize is the resumable chunk size stored in the server's blob store (16 MB),
 	// well under edge 100 MB request limits.
 	PartSize = 16 << 20
@@ -35,7 +36,7 @@ const (
 type Request struct {
 	Action   string `json:"action"` // pack | receive | read | write | finish | close
 	ID       string `json:"id,omitempty"`
-	Kind     string `json:"kind,omitempty"` // folder | changes | git
+	Kind     string `json:"kind,omitempty"` // folder | changes | git | git_patch | work
 	Dir      string `json:"dir,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Default  string `json:"default,omitempty"`
@@ -46,6 +47,9 @@ type Request struct {
 	Original bool   `json:"original,omitempty"` // secondary stream: base archive for apply(), or changes archive for restoreWithChanges()
 	Data     []byte `json:"data,omitempty"`
 }
+
+// UnknownKind is the answer of an agent that is older than the kind it is asked for.
+const UnknownKind = "unknown archive kind"
 
 // Response is returned by a daemon for one Request.
 type Response struct {
@@ -64,6 +68,9 @@ type Call func(context.Context, Request) (Response, error)
 
 // Endpoint manages active local pack/receive transfers inside one daemon or embedded node.
 type Endpoint struct {
+	// ListWork writes the list of the Work kind for the workspace at dir. Without it this agent has no such list.
+	ListWork func(ctx context.Context, dir string, w io.Writer) error
+
 	transfers sync.Map
 }
 
@@ -104,8 +111,11 @@ func rootDir(path string) (string, error) {
 func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Response, error) {
 	var out Response
 	if q.Action == "pack" || q.Action == "receive" {
-		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch {
-			return out, errors.New("unknown archive kind")
+		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch && (q.Kind != Work || ep.ListWork == nil) {
+			return out, errors.New(UnknownKind)
+		}
+		if q.Kind == Work && (!sandbox || q.Action != "pack") { // what is on a person's device stays unlisted
+			return out, errors.New("handoff direction not allowed")
 		}
 		// Enforce direction invariants:
 		// - A device may pack(Folder), pack(Git), or receive(Changes). It NEVER runs receive(Git) or receive(Folder).
@@ -130,7 +140,11 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 		out.ID = uuid.NewString()
 		if q.Action == "pack" {
 			out.Kind, out.Full = q.Kind, q.Full
-			err = t.pack(ctx, q, &out.Summary)
+			if q.Kind == Work {
+				err = ep.listWork(ctx, q.Dir, t.file(false))
+			} else {
+				err = t.pack(ctx, q, &out.Summary)
+			}
 			if err != nil {
 				_ = os.RemoveAll(tmp)
 				if out.Summary.Over != "" {
@@ -226,6 +240,14 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 		return out, err
 	}
 	return out, errors.New("invalid transfer action")
+}
+
+func (ep *Endpoint) listWork(ctx context.Context, dir, file string) error {
+	f, err := os.Create(file)
+	if err != nil {
+		return err
+	}
+	return errors.Join(ep.ListWork(ctx, dir, f), f.Close())
 }
 
 // CloseAll removes every active transfer temp directory (called on daemon disconnect/shutdown).

@@ -1,0 +1,186 @@
+package savedwork
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+)
+
+// Inventory is everything that one look at a workspace found.
+type Inventory struct {
+	Version int      `json:"version"`
+	Files   FileList `json:"files"`
+	Git     GitState `json:"git"`
+}
+
+// inventoryVersion changes when an older server would read a list wrongly.
+const inventoryVersion = 1
+
+// Limits of a list on its way. The unpacked one is held in memory, and the server has little of it.
+const (
+	maxListWire  = 64 << 20
+	maxListBytes = 96 << 20
+)
+
+var (
+	// ErrOldAgent: the sandbox runs an agent from before these lists.
+	ErrOldAgent = errors.New("the sandbox's agent can't list its work yet")
+	// ErrListTooLarge: so many files that this server doesn't take the list.
+	ErrListTooLarge = errors.New("there are too many files to list")
+	errBadList      = errors.New("the list of the work can't be read")
+)
+
+// Doubts are all reasons why the inventory may not be complete.
+func (i Inventory) Doubts() []string {
+	return append(append([]string(nil), i.Files.Doubts...), i.Git.Doubts...)
+}
+
+// Same reports whether two looks found the same work. One with a doubt is like no other.
+func (i Inventory) Same(other Inventory) bool {
+	return i.Version == other.Version && i.Files.Same(other.Files) && i.Git.Same(other.Git)
+}
+
+// TakeInventory looks at the workspace at dir.
+func TakeInventory(ctx context.Context, dir string) (Inventory, error) {
+	files, err := ListFiles(ctx, dir)
+	if err != nil {
+		return Inventory{}, err
+	}
+	git, err := ReadGit(ctx, dir, files.Repositories)
+	return Inventory{Version: inventoryVersion, Files: files, Git: git}, err
+}
+
+// WriteInventory runs in the sandbox's agent (cloudsync.Endpoint.ListWork).
+func WriteInventory(ctx context.Context, dir string, w io.Writer) error {
+	inv, err := TakeInventory(ctx, dir)
+	if err != nil {
+		return err
+	}
+	z := gzip.NewWriter(w)
+	return errors.Join(json.NewEncoder(z).Encode(inv), z.Close())
+}
+
+// FetchInventory asks the agent of a sandbox for the inventory of the workspace at dir. The answer comes from a computer
+// that somebody else controls, so nothing in it is taken as it is.
+func FetchInventory(ctx context.Context, call cloudsync.Call, dir string) (Inventory, error) {
+	resp, err := call(ctx, cloudsync.Request{Action: "pack", Kind: cloudsync.Work, Dir: dir})
+	if err != nil {
+		if strings.Contains(err.Error(), cloudsync.UnknownKind) {
+			return Inventory{}, ErrOldAgent
+		}
+		return Inventory{}, fmt.Errorf("list the work: %w", err)
+	}
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _ = call(cctx, cloudsync.Request{Action: "close", ID: resp.ID})
+	}()
+	if resp.Size > maxListWire {
+		return Inventory{}, ErrListTooLarge
+	}
+	f, err := os.CreateTemp("", "work-list-*")
+	if err != nil {
+		return Inventory{}, err
+	}
+	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }()
+	h, got := sha256.New(), int64(0)
+	for got < resp.Size {
+		part, err := call(ctx, cloudsync.Request{Action: "read", ID: resp.ID, Offset: got})
+		if err != nil {
+			return Inventory{}, fmt.Errorf("list the work: %w", err)
+		}
+		if len(part.Data) == 0 {
+			return Inventory{}, errBadList
+		}
+		if _, err := io.MultiWriter(f, h).Write(part.Data); err != nil {
+			return Inventory{}, err
+		}
+		got += int64(len(part.Data))
+	}
+	if hex.EncodeToString(h.Sum(nil)) != resp.ArchiveSHA256 {
+		return Inventory{}, errBadList
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return Inventory{}, err
+	}
+	return readInventory(f, maxListBytes)
+}
+
+// readInventory unpacks a list of at most limit bytes.
+func readInventory(r io.Reader, limit int64) (Inventory, error) {
+	var inv Inventory
+	z, err := gzip.NewReader(r)
+	if err != nil {
+		return inv, errBadList
+	}
+	limited := &io.LimitedReader{R: z, N: limit + 1}
+	dec := json.NewDecoder(limited)
+	err = dec.Decode(&inv)
+	if limited.N <= 0 {
+		return Inventory{}, ErrListTooLarge
+	}
+	if err != nil || inv.Version != inventoryVersion || !inv.wellFormed() {
+		return Inventory{}, errBadList
+	}
+	if _, err := dec.Token(); err != io.EOF { // also reads the end of the gzip stream with its checksum
+		return Inventory{}, errBadList
+	}
+	return inv, nil
+}
+
+// wellFormed reports whether every path stays in the workspace, is there once, and every entry has what its kind needs.
+func (i Inventory) wellFormed() bool {
+	last := ""
+	for _, e := range i.Files.Entries {
+		if !fs.ValidPath(e.Path) || e.Path == "." || e.Path <= last || e.Size < 0 || e.Mode&^uint32(fs.ModePerm) != 0 {
+			return false
+		}
+		last = e.Path
+		raw, err := hex.DecodeString(e.SHA256)
+		switch e.Kind {
+		case KindFile:
+			if err != nil || len(raw) != sha256.Size || e.Target != "" {
+				return false
+			}
+		case KindFolder:
+			if e.SHA256 != "" || e.Size != 0 || e.Target != "" {
+				return false
+			}
+		case KindLink:
+			if e.SHA256 != "" || e.Size != 0 || e.Mode != 0 || e.Target == "" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	for _, names := range [][]string{i.Files.Repositories, i.Files.Secret, i.Files.Installed} {
+		for _, p := range names {
+			if !fs.ValidPath(p) {
+				return false
+			}
+		}
+	}
+	for _, c := range i.Git.Clones {
+		if !fs.ValidPath(c.Path) {
+			return false
+		}
+		for _, w := range c.Worktrees {
+			if !fs.ValidPath(w.Path) {
+				return false
+			}
+		}
+	}
+	return true
+}

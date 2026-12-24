@@ -1,0 +1,153 @@
+package savedwork
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+)
+
+// agent is a sandbox's agent as the server reaches it. change can spoil an answer.
+func agent(t *testing.T, change func(q cloudsync.Request, r *cloudsync.Response)) (cloudsync.Call, *[]string) {
+	t.Helper()
+	ep, asked := &cloudsync.Endpoint{ListWork: WriteInventory}, &[]string{}
+	t.Cleanup(ep.CloseAll)
+	return func(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+		*asked = append(*asked, q.Action)
+		r, err := ep.Handle(ctx, q, true)
+		if err == nil && change != nil {
+			change(q, &r)
+		}
+		return r, err
+	}, asked
+}
+
+func TestTheServerGetsWhatTheAgentFound(t *testing.T) {
+	r := newRepo(t)
+	put(t, r.dir, "notes 10:30.md", "x")
+	put(t, r.dir, "r/.env", "A=1")
+	put(t, r.dir, "big.bin", strings.Repeat("0123456789", 100))
+	want, err := TakeInventory(context.Background(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, asked := agent(t, nil)
+	got, err := FetchInventory(context.Background(), call, r.dir)
+	if err != nil || !got.Same(want) || len(got.Doubts()) != 0 || len(got.Files.Secret) != 1 || len(got.Git.Clones) != 1 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if n := len(*asked); (*asked)[n-1] != "close" {
+		t.Errorf("the transfer stays open: %q", *asked)
+	}
+	put(t, r.dir, "r/a.txt", "two\n")
+	if again, err := FetchInventory(context.Background(), call, r.dir); err != nil || again.Same(want) {
+		t.Errorf("a change is not seen, %v", err)
+	}
+}
+
+func TestAListThatIsNotWhole(t *testing.T) {
+	for name, change := range map[string]func(q cloudsync.Request, r *cloudsync.Response){
+		"another byte": func(q cloudsync.Request, r *cloudsync.Response) {
+			if q.Action == "read" {
+				r.Data[len(r.Data)/2] ^= 1
+			}
+		},
+		"another checksum": func(_ cloudsync.Request, r *cloudsync.Response) { r.ArchiveSHA256 = strings.Repeat("0", 64) },
+		"no more bytes": func(q cloudsync.Request, r *cloudsync.Response) {
+			if q.Action == "read" {
+				r.Data = nil
+			}
+		},
+		"more bytes than it said": func(q cloudsync.Request, r *cloudsync.Response) {
+			if q.Action == "read" {
+				r.Data = append(r.Data, 'x')
+			}
+		},
+		"nothing at all": func(q cloudsync.Request, r *cloudsync.Response) { r.Size, r.ArchiveSHA256 = 0, "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, "a.txt", "x")
+			call, _ := agent(t, change)
+			if got, err := FetchInventory(context.Background(), call, dir); err == nil {
+				t.Errorf("taken: %+v", got)
+			}
+		})
+	}
+	call, _ := agent(t, func(_ cloudsync.Request, r *cloudsync.Response) { r.Size = maxListWire + 1 })
+	if _, err := FetchInventory(context.Background(), call, t.TempDir()); !errors.Is(err, ErrListTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+	if _, err := FetchInventory(context.Background(), call, filepath.Join(t.TempDir(), "gone")); err == nil {
+		t.Error("a missing workspace has a list")
+	}
+}
+
+// Whoever controls the sandbox controls the list.
+func TestAListIsNotTrusted(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	good := Entry{Path: "a", Kind: KindFile, Mode: 0o644, Size: 1, SHA256: sum}
+	pack := func(v any) *bytes.Buffer {
+		var b bytes.Buffer
+		z := gzip.NewWriter(&b)
+		must(t, json.NewEncoder(z).Encode(v))
+		must(t, z.Close())
+		return &b
+	}
+	with := func(entries ...Entry) Inventory { return Inventory{Version: 1, Files: FileList{Entries: entries}} }
+	if _, err := readInventory(pack(with(good)), 1000); err != nil {
+		t.Fatalf("a good one: %v", err)
+	}
+	for name, inv := range map[string]Inventory{
+		"out of the workspace":      with(Entry{Path: "../a", Kind: KindFile, SHA256: sum}),
+		"an absolute path":          with(Entry{Path: "/etc/passwd", Kind: KindFile, SHA256: sum}),
+		"the same path twice":       with(good, good),
+		"not in order":              with(Entry{Path: "b", Kind: KindFolder}, good),
+		"no hash":                   with(Entry{Path: "a", Kind: KindFile}),
+		"an unknown kind":           with(Entry{Path: "a", Kind: "device"}),
+		"a link to nothing":         with(Entry{Path: "a", Kind: KindLink}),
+		"a set-user-id bit":         with(Entry{Path: "a", Kind: KindFolder, Mode: 0o4755}),
+		"a repository outside":      {Version: 1, Files: FileList{Repositories: []string{"../r"}}},
+		"a worktree outside":        {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "../w"}}}}}},
+		"a version from the future": {Version: 2},
+	} {
+		if _, err := readInventory(pack(inv), 1000); !errors.Is(err, errBadList) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	cut := pack(with(good)).Bytes()
+	if _, err := readInventory(bytes.NewReader(cut[:len(cut)-4]), 1000); !errors.Is(err, errBadList) {
+		t.Errorf("a cut one: %v", err)
+	}
+	if _, err := readInventory(pack(Inventory{Version: 1, Files: FileList{Doubts: []string{strings.Repeat("x", 1000)}}}), 1000); !errors.Is(err, ErrListTooLarge) {
+		t.Errorf("a bomb: %v", err)
+	}
+}
+
+// An agent from before these lists, and a person's own device, list nothing.
+func TestWhoListsNothing(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	dir := t.TempDir()
+	old := &cloudsync.Endpoint{}
+	if _, err := FetchInventory(context.Background(), func(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+		return old.Handle(ctx, q, true)
+	}, dir); !errors.Is(err, ErrOldAgent) {
+		t.Errorf("an old agent: %v", err)
+	}
+	device := &cloudsync.Endpoint{ListWork: WriteInventory}
+	if _, err := FetchInventory(context.Background(), func(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+		return device.Handle(ctx, q, false)
+	}, dir); err == nil || errors.Is(err, ErrOldAgent) {
+		t.Errorf("a device: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "work-list-*")); len(left) != 0 {
+		t.Errorf("left over: %q", left)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/savedwork"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
@@ -159,6 +160,7 @@ func NewDaemonClient(cfg DaemonConfig) *DaemonClient {
 		instance:   uuid.NewString(),
 		cfg:        cfg,
 		factory:    target.NewFactory(cfg.SSHControlDir, cfg.WorktreeRoot),
+		cloudSync:  cloudsync.Endpoint{ListWork: savedwork.WriteInventory},
 		httpClient: &http.Client{
 			Timeout: 8 * time.Second,
 		},
