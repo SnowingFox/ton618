@@ -260,6 +260,9 @@ func (c *Coordinator) RunQueueSweeper(ctx context.Context) {
 			if time.Since(leftAt) >= leftUpdatesEvery && !c.crewWakeForwardSet() {
 				leftAt = time.Now()
 				c.sendLeftCrewUpdates(ctx)
+				if ns, ok := c.store.(NoteStore); ok {
+					_ = ns.DropOldNotes(ctx)
+				}
 			}
 			c.sweepQueues(ctx, retryAt, queueSweepGap)
 			timer.Reset(queueSweepEvery)
@@ -275,6 +278,9 @@ func (c *Coordinator) sweepQueues(ctx context.Context, retryAt map[string]time.T
 		return
 	}
 	held := c.noticeHold(ctx)
+	if !held {
+		c.queueDueNotes(ctx)
+	}
 	ids, err := qs.ThreadsWithQueuedMessages(ctx)
 	if err != nil {
 		return

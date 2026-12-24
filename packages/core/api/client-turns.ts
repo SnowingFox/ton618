@@ -88,6 +88,10 @@ export interface TellThreadInput {
   message: string;
   /** From crew to its own captain: the whole job is finished, so the captain's owner hears about it (TON-357). */
   done?: boolean;
+  /** One-way: it never starts a turn, the thread reads it with its next one (TON-471). Text only. */
+  noReply?: boolean;
+  /** Urgent: an idle captain gets it at once instead of together with other messages. */
+  now?: boolean;
   attachments?: TurnAttachment[];
   /** Files of the sender's captain's Drive, by path (TON-428). */
   drive?: string[];

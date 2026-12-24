@@ -182,7 +182,13 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 			}
 			source = left
 		}
-		res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, AutoWake: true, Source: source})
+		var held bool
+		if held, err = c.holdCrewUpdate(ctx, botID, message, source); held {
+			return false // stored, and settled with it
+		}
+		if err == nil {
+			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, AutoWake: true, Source: source})
+		}
 		if err == nil {
 			break
 		}

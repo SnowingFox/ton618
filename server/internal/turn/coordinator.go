@@ -61,6 +61,7 @@ type Coordinator struct {
 	pushIdentity          PushIdentitySource // whose identity git uses (TON-371)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
+	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck
 	crewWakeForward       func(botID, message string, source *protocol.MessageSource)

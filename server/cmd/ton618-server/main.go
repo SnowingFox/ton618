@@ -289,6 +289,7 @@ func main() {
 	}
 
 	coordinator := turn.NewCoordinator(store, nodeHub, registry, relayBroadcaster, routeResolver)
+	coordinator.SetMergeWindow(turn.MergeWindow(os.Getenv))
 	coordinatorRef.Store(coordinator)
 	coordinator.SetBlobStore(blobStore)
 	// TON-114: a thread only ever runs on a node of its own workspace (and a personal device
