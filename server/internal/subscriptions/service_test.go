@@ -243,42 +243,32 @@ func TestCodexTokensRefreshNearExpiry(t *testing.T) {
 	}
 }
 
-func TestClaudeSetupToken(t *testing.T) {
+func TestLegacyClaudeRowIsInert(t *testing.T) {
+	ctx := context.Background()
 	store := newMemStore()
+	store.rows["old"] = db.ModelConnectionRow{ID: "old", UserID: "u1", Provider: "claude", Status: StatusConnected}
 	svc := NewService(Options{Store: store, Box: testBox(t)})
-	if _, err := svc.ConnectClaude(context.Background(), "ws1", "u1", "sk-ant-api03-notasetuptoken", ""); err != ErrInvalidClaudeToken {
-		t.Fatalf("API key accepted as a setup token: %v", err)
+	if list, err := svc.List(ctx, "u1"); err != nil || len(list) != 0 || svc.HasConnection(ctx, "u1", "claude") {
+		t.Fatal("retired login advertised")
 	}
-	tok := "sk-ant-oat01-" + strings.Repeat("A", 40) + "wxyz"
-	conn, err := svc.ConnectClaude(context.Background(), "ws1", "u1", "  "+tok+"\n", "")
-	if err != nil {
-		t.Fatal(err)
+	if cred, err := svc.CredentialFor(ctx, "u1", protocol.HarnessClaudeCode, "subscription:claude"); err != nil || cred != nil {
+		t.Fatal("retired login used")
 	}
-	if conn.Provider != ProviderClaude || conn.AccountLabel != "…wxyz" || conn.Status != StatusConnected || conn.ExpiresAt == "" {
-		t.Fatalf("connection %+v", conn)
+	if row, ok := store.rows["old"]; !ok || row.Status != StatusConnected {
+		t.Fatal("existing row was changed")
 	}
-	if b, _ := json.Marshal(conn); strings.Contains(string(b), "oat01") {
-		t.Fatal("API view leaks the token")
-	}
-	cred, err := svc.CredentialFor(context.Background(), "u1", protocol.HarnessClaudeCode, "subscription:claude")
-	if err != nil || cred == nil || cred.Env["CLAUDE_CODE_OAUTH_TOKEN"] != tok {
-		t.Fatalf("credential %+v %v", cred, err)
-	}
-	if !svc.HasConnection(context.Background(), "u1", ProviderClaude) || svc.HasConnection(context.Background(), "u1", ProviderCodex) {
-		t.Fatal("HasConnection")
-	}
-	if err := svc.Delete(context.Background(), conn.ID, "u2"); err == nil {
+	if err := svc.Delete(ctx, "old", "u2"); err == nil {
 		t.Fatal("another user deleted the connection")
 	}
-	if err := svc.Delete(context.Background(), conn.ID, "u1"); err != nil {
+	if err := svc.Delete(ctx, "old", "u1"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestUnavailableWithoutSecretKey(t *testing.T) {
 	svc := NewService(Options{Store: newMemStore()})
-	if _, err := svc.ConnectClaude(context.Background(), "ws", "u", "sk-ant-oat01-"+strings.Repeat("a", 30), ""); err != ErrUnavailable {
-		t.Fatalf("err %v", err)
+	if _, err := svc.StartCodexDevice(context.Background(), "ws", "u"); err != ErrUnavailable {
+		t.Fatal(err)
 	}
 	if c, err := svc.CredentialFor(context.Background(), "u", protocol.HarnessClaudeCode, "subscription:claude"); c != nil || err != nil {
 		t.Fatalf("%v %v", c, err)

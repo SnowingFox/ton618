@@ -12,12 +12,12 @@ import { QuotaWindows } from "../quota-windows";
 import { describeSubscription, type SubscriptionView } from "./model-catalog";
 import type { ProviderPreset } from "./provider-presets";
 import { Disclosure, OtherWayRow } from "./disclosure";
-import { ClaudeWebSignIn, CodexWebSignIn, PRIMARY_BUTTON } from "./web-sign-in";
+import { CodexWebSignIn, PRIMARY_BUTTON } from "./web-sign-in";
 import { ConnectionStatusPill } from "./connection-status-pill";
 
 /** Subscriptions with a web sign-in (stored server-side, user-level). */
 function hasWebSignIn(presetId: string): boolean {
-  return presetId === "codex" || presetId === "claude";
+  return presetId === "codex";
 }
 
 export interface ConnectionSubscriptionStepProps {
@@ -224,7 +224,15 @@ export function ConnectionSubscriptionStep({
               onPendingChange={onSignInPendingChange}
             />
           ) : selectedPreset.id === "claude" ? (
-            <ClaudeWebSignIn hasOtherConnection={activeSubConnected} />
+            !activeSubConnected && !activeSubFound && !activeSubDisconnected && (
+              <>
+                <p className="text-[13px] text-muted-foreground-2">
+                  Run <code>claude auth login</code> on your computer, then check the connection here.
+                </p>
+                {renderCliCheckButton(true)}
+                {renderCliCheckResult()}
+              </>
+            )
           ) : (
             /* CLI-only subscriptions (OpenCode): on desktop the local CLI check is the
                primary; on the web an API key works everywhere, the paired-device check
@@ -258,7 +266,7 @@ export function ConnectionSubscriptionStep({
           <Disclosure label="Other ways to connect">
             <div className="flex flex-col divide-y divide-border-1">
               {(hasWebSignIn(selectedPreset.id) ||
-                (!isDesktop && !activeSubConnected)) && (
+                (selectedPreset.id !== "claude" && !isDesktop && !activeSubConnected)) && (
                 <OtherWayRow
                   title="CLI on a paired device"
                   detail={

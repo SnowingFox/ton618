@@ -1,6 +1,5 @@
 import type {
   CodexDeviceSession,
-  ConnectClaudeInput,
   ModelCatalogEntry,
   ModelConnection,
   ModelRouteKind,
@@ -283,14 +282,6 @@ export const providerClientMethods = {
   cancelCodexDevice(this: Ton618ApiTransport, sessionId: string): Promise<void> {
     return this.request<void>(`/api/model-connections/codex/device/${enc(sessionId)}`, {
       method: "DELETE",
-    });
-  },
-
-  /** Save a Claude subscription from a `claude setup-token` token. */
-  connectClaude(this: Ton618ApiTransport, input: ConnectClaudeInput): Promise<ModelConnection> {
-    return this.request<ModelConnection>("/api/model-connections/claude", {
-      method: "POST",
-      body: input,
     });
   },
 

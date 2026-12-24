@@ -1,7 +1,4 @@
-// Package subscriptions holds model subscriptions a user signs in to on the web, with no local
-// CLI: Codex (ChatGPT) by OpenAI's device-code flow and Claude by a `claude setup-token` token.
-// A connection is user-level and reused by every thread, bot and crew the user runs; its tokens
-// are sealed at rest, refreshed by the server and injected into harness runs on any machine.
+// Package subscriptions manages Codex device-code sign-ins for personal turns on devices.
 package subscriptions
 
 import (

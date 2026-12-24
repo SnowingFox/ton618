@@ -216,7 +216,7 @@ type Dependencies struct {
 	// /api/api-keys.
 	KV           kv.Store
 	ModelGateway *gateway.ModelGateway
-	// Subscriptions holds users' web-signed-in model subscriptions (Codex, Claude).
+	// Subscriptions holds users' web-signed-in model subscriptions (Codex).
 	Subscriptions *subscriptions.Service
 	// W14: the platform GitHub App and GitHub sign-in (nil = /api/github-app returns 503).
 	GitHub     *githubapp.Platform

@@ -236,8 +236,7 @@ type TurnTracer interface {
 	StartTurn(thread protocol.Thread, turnID string) (traceID string, span func(name string, start time.Time, err error, attrs map[string]any), finish func(status, errMsg string))
 }
 
-// SubscriptionCredentials resolves a user's web-signed-in subscription (Codex device code,
-// Claude setup token) for a subscription-route turn (subscriptions.Service).
+// SubscriptionCredentials resolves a user's Codex device-code sign-in.
 type SubscriptionCredentials interface {
 	CredentialFor(ctx context.Context, userID string, harness protocol.HarnessID, routeID string) (*subscriptions.Credential, error)
 }

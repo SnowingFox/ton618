@@ -69,16 +69,14 @@ func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
 	return owner
 }
 
-// applySubscriptionCredential adds the owner's web-signed-in subscription to a subscription-route
-// turn: Claude gets CLAUDE_CODE_OAUTH_TOKEN, Codex a private CODEX_HOME with auth.json placed on
-// the target. Without a connection the harness uses the target's own CLI login, as before.
-// Reports whether a web sign-in was applied.
+// applySubscriptionCredential places only a Codex device-code sign-in. Claude Code
+// continues to use its own local login, or the configured API key or Magpie route.
 func (c *Coordinator) applySubscriptionCredential(ctx context.Context, harnessID protocol.HarnessID, routeKind protocol.ModelRouteKind,
 	routeID, ownerUserID string, execTarget target.ExecutionTarget, extraEnv map[string]string, res *turnResources) bool {
 	c.cfgMu.RLock()
 	src := c.subscriptionCreds
 	c.cfgMu.RUnlock()
-	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" {
+	if src == nil || routeKind != protocol.RouteKindSubscription || ownerUserID == "" || harnessID != protocol.HarnessCodex || routeID != "subscription:codex" {
 		return false
 	}
 	credCtx, cancel := context.WithTimeout(ctx, 30*time.Second)

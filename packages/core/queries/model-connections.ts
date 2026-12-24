@@ -2,16 +2,11 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tansta
 import { useApi } from "../platform/context";
 import type {
   CodexDeviceSession,
-  ConnectClaudeInput,
   ModelConnection,
 } from "../protocol/models";
 import { queryKeys } from "./keys";
 
-// Web sign-in for subscriptions (Settings → Models). A connection is user-level: every thread,
-// bot and subagent of the user runs on it. Codex signs in with an OpenAI device code (started by
-// `useStartCodexDevice`, polled by `useCodexDeviceSession`); Claude saves a `claude setup-token`
-// token. Any change refreshes the model catalog, providers and the connection list.
-
+// Codex device-code sign-in and connection management.
 function invalidateModelState(queryClient: QueryClient) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.all });
   void queryClient.invalidateQueries({ queryKey: queryKeys.models.all });
@@ -68,15 +63,6 @@ export function useCancelCodexDevice() {
     onSettled: (_void, _err, sessionId) => {
       queryClient.removeQueries({ queryKey: queryKeys.modelConnections.codexDevice(sessionId) });
     },
-  });
-}
-
-export function useConnectClaude() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  return useMutation<ModelConnection, Error, ConnectClaudeInput>({
-    mutationFn: (input) => api.connectClaude(input),
-    onSuccess: () => invalidateModelState(queryClient),
   });
 }
 

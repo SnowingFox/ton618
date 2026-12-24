@@ -3,7 +3,6 @@ import { Check, Copy, ExternalLink, Unplug } from "lucide-react";
 import {
   useCancelCodexDevice,
   useCodexDeviceSession,
-  useConnectClaude,
   useDeleteModelConnection,
   useModelConnections,
   useStartCodexDevice,
@@ -12,7 +11,6 @@ import {
 } from "@ton618/core";
 import {
   Pressable, DotGridLoader,
-  Input,
   ProviderLogo,
   Skeleton,
   cn,
@@ -23,13 +21,6 @@ import {
 import { formatRelativeTimeAgo } from "../../common/format";
 import { ConnectionStatusPill } from "./add-connection-sheet";
 import { codexPrerequisiteHint, type CodexPrerequisiteHint } from "./codex-device-hint";
-
-/*
- * Web sign-in for subscriptions (Settings → Models → Connect Codex / Claude). The connection is
- * user-level and stored encrypted on the server; every thread, bot and subagent of the user runs
- * on it, on any device. Codex signs in with OpenAI's device code; Claude takes the token
- * `claude setup-token` prints (Anthropic has no web OAuth for third-party apps).
- */
 
 /**
  * Sign-in sheet buttons (TON-171, owner: no black fills). The main step is a hairline outline
@@ -138,7 +129,7 @@ function WebConnectionRow({
           </span>
         ) : null}
       </div>
-      <button
+      <Pressable
         type="button"
         disabled={removing}
         onClick={onRemove}
@@ -146,7 +137,7 @@ function WebConnectionRow({
       >
         {removing ? <DotGridLoader size={11} /> : <Unplug className="size-3.5" />}
         <span>Disconnect</span>
-      </button>
+      </Pressable>
     </div>
   );
 }
@@ -337,9 +328,9 @@ export function CodexWebSignIn({
             <DotGridLoader size={11} />
             <span className="ton-shimmer">Waiting for approval</span>
           </span>
-          <button type="button" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
+          <Pressable type="button" onClick={stop} className={cn(QUIET_BUTTON, "-mr-3 h-7")}>
             Cancel
-          </button>
+          </Pressable>
         </div>
       </div>
     );
@@ -357,7 +348,7 @@ export function CodexWebSignIn({
         </div>
       ) : null}
       {connected && !errorText ? (
-        <button
+        <Pressable
           type="button"
           disabled={start.isPending}
           onClick={begin}
@@ -371,7 +362,7 @@ export function CodexWebSignIn({
                 ? "Sign in another ChatGPT account"
                 : "Sign in with ChatGPT"}
           </span>
-        </button>
+        </Pressable>
       ) : (
         <>
           {!connected && !errorText && (
@@ -379,7 +370,7 @@ export function CodexWebSignIn({
               Use your ChatGPT plan in every thread, on any device.
             </p>
           )}
-          <button
+          <Pressable
             type="button"
             disabled={start.isPending}
             onClick={begin}
@@ -389,132 +380,7 @@ export function CodexWebSignIn({
             <span>
               {start.isPending ? "Starting…" : errorText ? "Try again" : "Sign in with ChatGPT"}
             </span>
-          </button>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Claude: paste the long-lived token `claude setup-token` prints. */
-export function ClaudeWebSignIn({
-  hasOtherConnection = false,
-}: {
-  /** A paired-device CLI session already connects Claude: offer the paste as a quiet action. */
-  hasOtherConnection?: boolean;
-}): React.JSX.Element {
-  const connect = useConnectClaude();
-  const connections = useProviderConnections("claude");
-  const [editing, setEditing] = React.useState(false);
-  const [token, setToken] = React.useState("");
-  const trimmed = token.trim();
-  const looksValid = trimmed.startsWith("sk-ant-");
-
-  const save = () => {
-    connect.mutate(
-      { token: trimmed },
-      {
-        onSuccess: () => {
-          setToken("");
-          setEditing(false);
-          toast.success("Claude connected");
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
-  };
-
-  if (connections.loading) return <SignInSkeleton />;
-  const connected = connections.count > 0 || hasOtherConnection;
-
-  if (editing) {
-    return (
-      <div className="flex flex-col gap-2">
-        <form
-          className="flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (looksValid && !connect.isPending) save();
-          }}
-        >
-          <Input
-            type="password"
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Claude setup token"
-            placeholder="sk-ant-oat01-…"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            className="h-9 flex-1 rounded-lg font-mono text-[12.5px]"
-          />
-          <button
-            type="submit"
-            disabled={!looksValid || connect.isPending}
-            className={PRIMARY_BUTTON}
-          >
-            {connect.isPending && <DotGridLoader size={11} />}
-            <span>{connect.isPending ? "Saving…" : "Save"}</span>
-          </button>
-        </form>
-        <div className="flex items-center justify-between gap-2">
-          {trimmed && !looksValid ? (
-            <p className="text-[12.5px] text-destructive">
-              Tokens start with <code className="font-mono">sk-ant-</code>.
-            </p>
-          ) : (
-            <p className="flex min-w-0 items-center gap-1 text-[12.5px] text-muted-foreground-2">
-              <span>Run</span>
-              <code className="rounded bg-secondary/75 px-1 py-px font-mono text-[12px] text-foreground">
-                claude setup-token
-              </code>
-              <CopyButton
-                text="claude setup-token"
-                label="Copy command"
-                className="size-6 rounded-md"
-                iconClassName="size-3"
-              />
-              <span>and paste the result.</span>
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(false);
-              setToken("");
-            }}
-            className={cn(QUIET_BUTTON, "-mr-3 h-7 shrink-0")}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <WebConnectionList provider="claude" compact />
-      {connected ? (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className={cn(QUIET_BUTTON, "-ml-3 w-fit")}
-        >
-          {connections.count > 0 ? "Paste another token" : "Paste token"}
-        </button>
-      ) : (
-        <>
-          <p className="text-[13px] text-muted-foreground-2">
-            Use your Pro or Max plan in every thread, on any device.
-          </p>
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className={cn(PRIMARY_BUTTON, "w-fit")}
-          >
-            Paste token
-          </button>
+          </Pressable>
         </>
       )}
     </div>

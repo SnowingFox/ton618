@@ -14,10 +14,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/subscriptions"
 )
 
-// Web sign-in for model subscriptions: a user connects Codex (OpenAI device code) or Claude
-// (`claude setup-token`) once, and every thread, bot and crew they run uses it. Tokens never
-// leave the server except into the user's own harness runs.
-
 // connectionsCaller returns the signed-in user for connection endpoints (people only: API keys
 // and agents can't add or read subscriptions).
 func (s *Server) connectionsCaller(w http.ResponseWriter, r *http.Request) (workspaceID, userID string, ok bool) {
@@ -66,37 +62,6 @@ func (s *Server) handleListModelConnections(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
-}
-
-// POST /api/model-connections/claude {token, label?} → ModelConnection.
-func (s *Server) handleConnectClaude(w http.ResponseWriter, r *http.Request) {
-	workspaceID, userID, ok := s.connectionsCaller(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Token string `json:"token"`
-		Label string `json:"label"`
-		Scope string `json:"scope"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
-		return
-	}
-	if !personalConnectionOnly(w, r, in.Scope) || !s.subscriptionsReady(w) {
-		return
-	}
-	conn, err := s.subscriptions.ConnectClaude(r.Context(), workspaceID, userID, in.Token, in.Label)
-	if errors.Is(err, subscriptions.ErrInvalidClaudeToken) {
-		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "connect_failed", "the connection couldn't be saved")
-		return
-	}
-	s.afterConnectionChange()
-	writeJSON(w, http.StatusCreated, conn)
 }
 
 // POST /api/model-connections/codex/device → CodexDeviceSession (pending, with the user code).
