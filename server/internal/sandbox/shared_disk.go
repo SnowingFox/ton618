@@ -67,11 +67,18 @@ func (s *Service) saveDisk(ctx context.Context, r db.CloudSandboxRow) (out Saved
 		out, err = s.workSaver().SaveWork(ctx, st, r.ThreadID)
 		return out, until, err
 	}
+	if len(unsaved) == 0 {
+		return SavedWork{Doubt: "no thread works there whose save could show it"}, until, nil
+	}
+	all, err := s.db.CloudSandboxMembers(ctx, r.ID)
+	if err != nil {
+		return SavedWork{}, until, err
+	}
 	out = SavedWork{Complete: true}
 	var failed []error
 	for i, m := range unsaved {
 		if m.DeletedAt != nil {
-			out.Complete, out.Doubt = false, "the work of a deleted thread may be only here"
+			out.Complete, out.Doubt = false, firstNonEmpty(out.Doubt, "the work of a deleted thread may be only here")
 			continue
 		}
 		if i > 0 { // the reservation is for one save
@@ -83,32 +90,41 @@ func (s *Service) saveDisk(ctx context.Context, r db.CloudSandboxRow) (out Saved
 		}
 		mctx, cancel := context.WithTimeout(ctx, saveBudget)
 		if i < len(unsaved)-1 { // the others are not saved yet. The last save proves the whole disk
-			mctx = WithOwnWorkOnly(mctx)
+			mctx = WithOwnWorkOnly(mctx, all)
 		}
 		saved, err := s.workSaver().SaveWork(WithCheckoutHint(mctx, m.Folder), st, m.ThreadID)
 		cancel()
-		if err != nil {
-			failed = append(failed, err)
-		}
 		if saved.Commit != "" {
 			out.Branch, out.Commit = saved.Branch, saved.Commit
 		}
-		if !saved.Complete {
-			out.Complete, out.Doubt = false, firstNonEmpty(out.Doubt, saved.Doubt)
-		}
 		out.NotSaved = append(out.NotSaved, saved.NotSaved...)
+		switch {
+		case err != nil:
+			failed = append(failed, err)
+		case !saved.Complete:
+			out.Complete, out.Doubt = false, firstNonEmpty(out.Doubt, saved.Doubt, "nothing shows that this was everything")
+		}
 	}
-	return out, until, worstSave(failed)
+	return out, until, diskFailure(failed, out)
 }
 
-// worstSave is the failure that counts for the disk: one that may go away by itself is tried again, whatever else failed.
-func worstSave(failed []error) error {
+// diskFailure is what stands against the save of a shared disk. One that may go away by itself comes first, whatever else
+// failed: it is tried again. A refusal is the last word about one thread's work, and its person is warned about that. It is
+// never the last word about a disk where nobody can tell about the work of another thread.
+func diskFailure(failed []error, saved SavedWork) error {
 	for _, err := range failed {
 		if saveOutcome(err, 0) == db.CloudSaveNoResult {
 			return err
 		}
 	}
-	return errors.Join(failed...)
+	if len(failed) == 0 {
+		return nil
+	}
+	refused := errors.Join(failed...)
+	if !saved.Complete {
+		return unproven{fmt.Errorf("%s. And %s", saved.Doubt, refused)}
+	}
+	return refused
 }
 
 // stopCommandsScript stops what the threads named in its arguments left running: an agent's commands inherit
@@ -179,7 +195,7 @@ func (s *Service) leaveShared(ctx context.Context, r db.CloudSandboxRow, threadI
 	done := false
 	if saveFirst && s.canSave(r) {
 		sctx, cancel := context.WithTimeout(ctx, saveBudget)
-		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, threadID)
+		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, threadID)
 		cancel()
 		s.recordSavedWork(ctx, r, saved, serr)
 		done = serr == nil && saved.Complete && len(saved.NotSaved) == 0
@@ -222,8 +238,12 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 		if err := s.stopCommands(ctx, r, req.ThreadID); err != nil {
 			return false, refuse(fmt.Errorf("its commands can't be stopped: %w", err)) // they could change what is saved
 		}
+		all, merr := s.db.CloudSandboxMembers(ctx, r.ID)
+		if merr != nil {
+			return false, merr
+		}
 		sctx, cancel := context.WithTimeout(ctx, saveBudget)
-		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
+		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
 		cancel()
 		s.recordSavedWork(ctx, r, saved, serr)
 		if res, why := judgeSave(saved, serr, 0); !res.Complete {

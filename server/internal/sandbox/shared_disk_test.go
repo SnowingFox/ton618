@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -286,5 +287,63 @@ func TestADiskWokenForAMoveRestsAgain(t *testing.T) {
 	}
 	if got := f.get(f.box.ID); got.State.Terminal() && got.SaveOutcome != db.CloudSaveSaved {
 		t.Fatalf("a disk without a proof ended: %s, save %q", got.State, got.SaveOutcome)
+	}
+}
+
+// Found by TH-2784 in the review of #434: a refusal is the last word about one thread's work, and its person is warned about
+// that. It must not cover that nobody can tell about the work of another one: then the disk never ends by itself.
+func TestARefusalNeverHidesTheDoubtAboutAnotherThread(t *testing.T) {
+	refused := fixedSaver{err: sandbox.ErrProtectedBranch}
+	for name, tc := range map[string]struct {
+		other   fixedSaver
+		deleted bool
+		want    db.CloudSaveOutcome
+		again   bool // it is tried again
+	}{
+		"a stash":                    {fixedSaver{saved: sandbox.SavedWork{Doubt: "there is a stash"}}, false, db.CloudSaveUnproven, false},
+		"a deleted thread":           {fixedSaver{}, true, db.CloudSaveUnproven, false},
+		"the connection was lost":    {fixedSaver{err: errors.New("connection lost")}, false, db.CloudSaveNoResult, true},
+		"another refusal":            {fixedSaver{err: sandbox.ErrNoAccess}, false, db.CloudSaveRefused, false},
+		"a secret file is left out":  {fixedSaver{saved: sandbox.SavedWork{Complete: true, NotSaved: []string{".env"}}}, false, db.CloudSaveRefused, false},
+		"everything of it is on Git": {fixedSaver{saved: sandbox.SavedWork{Complete: true}}, false, db.CloudSaveRefused, false},
+	} {
+		for _, first := range []int{0, 1} { // in either order
+			t.Run(name+map[int]string{0: ", refusal first", 1: ", refusal last"}[first], func(t *testing.T) {
+				f := newSharedEnv(t, 3)
+				a, b := f.crew[1], f.crew[2]
+				if first == 1 {
+					a, b = b, a
+				}
+				f.saver.answers[a] = refused
+				f.saver.answers[b] = tc.other
+				if tc.deleted {
+					if _, err := f.store.LeaveCloudSandbox(context.Background(), f.box.ID, b, "", false); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.store.DeleteThreadTree(context.Background(), b, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got := f.rest()
+				if got.SaveOutcome != tc.want || got.State != protocol.CloudSandboxPaused {
+					t.Fatalf("sandbox %s, save %q, why %q, want %q", got.State, got.SaveOutcome, got.Error, tc.want)
+				}
+				if tc.want != db.CloudSaveUnproven {
+					return
+				}
+				if !strings.Contains(got.Error, sandbox.ErrProtectedBranch.Error()) {
+					t.Errorf("the person does not hear about the refusal: %q", got.Error)
+				}
+				// Long after the warning and its date, with every last save made.
+				for range 4 {
+					f.sql(`UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '40 days', paused_at = NOW() - INTERVAL '30 days', expires_at = NOW() - INTERVAL '20 days',
+						warned_at = NOW() - INTERVAL '10 days', save_until = NOW() - INTERVAL '1 day' WHERE id = $1`, f.box.ID)
+					f.svc.Reconcile(context.Background())
+				}
+				if r := f.get(f.box.ID); r.State.Terminal() || r.State == protocol.CloudSandboxKilling {
+					t.Fatalf("the disk ended with permit %q, although nobody can tell about one thread's work", r.EndPermit)
+				}
+			})
+		}
 	}
 }

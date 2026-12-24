@@ -131,14 +131,17 @@ func CheckoutHint(ctx context.Context) string {
 
 type ownWorkKey struct{}
 
-// WithOwnWorkOnly asks a WorkSaver for the proof of one thread's work, beside threads that go on working in the same
-// sandbox (TON-430). Such a proof says nothing about the disk as a whole.
-func WithOwnWorkOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, ownWorkKey{}, true)
+// WithOwnWorkOnly asks a WorkSaver for the proof of one thread's work, beside the threads others that work or worked in the
+// same sandbox (TON-430). Such a proof says nothing about the disk as a whole.
+func WithOwnWorkOnly(ctx context.Context, others []db.CloudMember) context.Context {
+	return context.WithValue(ctx, ownWorkKey{}, others)
 }
 
-// OwnWorkOnly reports whether WithOwnWorkOnly was used.
-func OwnWorkOnly(ctx context.Context) bool { return ctx.Value(ownWorkKey{}) != nil }
+// OwnWorkOnly returns the others of WithOwnWorkOnly. ok: it was used.
+func OwnWorkOnly(ctx context.Context) (others []db.CloudMember, ok bool) {
+	others, ok = ctx.Value(ownWorkKey{}).([]db.CloudMember)
+	return others, ok
+}
 
 // SetWorkSaver wires the WIP saver used before timeout/idle kills.
 func (s *Service) SetWorkSaver(w WorkSaver) {

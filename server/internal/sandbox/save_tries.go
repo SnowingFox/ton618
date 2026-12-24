@@ -51,6 +51,8 @@ func saveOutcome(why error, fullDays int) db.CloudSaveOutcome {
 // none. why is the reason a person hears when the work may be only in the sandbox. fullDays: see saveOutcome.
 func judgeSave(saved SavedWork, err error, fullDays int) (res db.CloudSaveResult, why error) {
 	switch {
+	case errors.As(err, &unproven{}): // of a shared disk (diskFailure)
+		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(err)}, err
 	case err != nil:
 		return db.CloudSaveResult{Outcome: saveOutcome(err, fullDays), Why: notSavedText(err)}, err
 	case !saved.Complete:

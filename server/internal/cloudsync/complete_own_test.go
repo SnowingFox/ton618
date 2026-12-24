@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
 // Two crew threads work in one clone, each in its own worktree on its own branch (TON-430). Own asks about one of them.
@@ -32,6 +34,29 @@ func TestOwnWorkIsProvenBesideTheWorkOfOthers(t *testing.T) {
 		"its own secret file":   {func(r *pushRig, _ string) { r.write(".env", "x") }, false, false},
 		"its own merge is open": {func(r *pushRig, _ string) { gitFile(r, "MERGE_HEAD", r.git(r.work, "rev-parse", "HEAD")+"\n") }, false, false},
 		"a branch of nobody":    {func(r *pushRig, _ string) { looseBranch(r) }, false, false},
+		// Found by TH-2784 in the review of #434: nobody but this thread can have made these.
+		"a draft in a detached worktree of nobody": {func(r *pushRig, other string) {
+			scratch := filepath.Join(filepath.Dir(other), "scratch")
+			r.git(r.work, "worktree", "add", "-q", "--detach", scratch)
+			writeFile(r.t, scratch, "draft.md", "x")
+		}, false, false},
+		"a commit in a detached worktree of nobody": {func(r *pushRig, other string) {
+			scratch := filepath.Join(filepath.Dir(other), "scratch")
+			r.git(r.work, "worktree", "add", "-q", "--detach", scratch)
+			commitIn(r, scratch, "more.txt", "x")
+		}, false, false},
+		"a new branch in a worktree of nobody": {func(r *pushRig, other string) {
+			scratch := filepath.Join(filepath.Dir(other), "scratch")
+			r.git(r.work, "worktree", "add", "-q", "-b", "try", scratch)
+			commitIn(r, scratch, "more.txt", "x")
+		}, false, false},
+		"a clean detached worktree of nobody": {func(r *pushRig, other string) {
+			r.git(r.work, "worktree", "add", "-q", "--detach", filepath.Join(filepath.Dir(other), "scratch"))
+		}, true, true},
+		"the other thread's folder is on another branch": {func(r *pushRig, other string) {
+			r.git(other, "checkout", "-q", "-b", "elsewhere")
+			commitIn(r, other, "more.txt", "x")
+		}, false, false},
 		"a file outside, whose is it": {func(r *pushRig, _ string) {
 			writeFile(r.t, filepath.Dir(r.work), "notes.md", "x")
 		}, false, false},
@@ -63,7 +88,9 @@ func TestOwnWorkIsProvenBesideTheWorkOfOthers(t *testing.T) {
 			for scope, want := range map[string]bool{"own": tc.own, "whole": tc.whole} {
 				check := r.push().Complete
 				if scope == "own" {
-					check = r.push().CompleteOwn
+					check = func(ctx context.Context, root string) ([]string, string, error) {
+						return r.push().CompleteOwn(ctx, root, []cloudsync.Checkout{{Dir: other, Branch: "ton/other"}})
+					}
 				}
 				left, doubt, err := check(context.Background(), root)
 				if err != nil || (doubt == "" && len(left) == 0) != want {

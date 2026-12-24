@@ -16,21 +16,34 @@ import (
 // not to look at. doubt says what else stands against the proof, or what can't be told ("" = proven); a scan that could
 // not read everything proves nothing. err: the check itself did not work, so another try can.
 func (p BranchPush) Complete(ctx context.Context, root string) (left []string, doubt string, err error) {
-	return p.complete(ctx, root, "whole")
+	return p.complete(ctx, root, nil, false)
 }
 
-// CompleteOwn is Complete for this checkout only, where others work in worktrees of the same clone (TON-430). What is in
-// another worktree, on its branch or in a stash made there is theirs. What nobody can be named for still counts: the main
-// checkout on the default branch or on none, a branch that is checked out nowhere, a file outside the repository.
-func (p BranchPush) CompleteOwn(ctx context.Context, root string) (left []string, doubt string, err error) {
-	return p.complete(ctx, root, "own")
+// Checkout is the worktree of another thread in the same clone, and the branch that is its own.
+type Checkout struct{ Dir, Branch string }
+
+// CompleteOwn is Complete for one thread, where others work in worktrees of the same clone (TON-430). Only what is in the
+// checkout of one of others, while it is on that thread's branch, on that branch, or in a stash made there is not looked
+// at. Everything else counts, whoever made it: another worktree, a branch or a commit that belongs to nobody, a file outside.
+func (p BranchPush) CompleteOwn(ctx context.Context, root string, others []Checkout) (left []string, doubt string, err error) {
+	return p.complete(ctx, root, others, true)
 }
 
-func (p BranchPush) complete(ctx context.Context, root, scope string) (left []string, doubt string, err error) {
+func (p BranchPush) complete(ctx context.Context, root string, others []Checkout, own bool) (left []string, doubt string, err error) {
 	if root == "" {
 		return nil, "", errors.New("the sandbox's workspace is unknown")
 	}
-	out, err := p.run(ctx, "root="+shQuote(root)+"\nscope="+scope+"\n"+completeScript, nil)
+	scope, theirs := "whole", ""
+	if own {
+		scope = "own"
+		for _, o := range others {
+			if o.Dir == "" || o.Branch == "" || o.Branch == p.Branch || o.Branch == p.Default || strings.ContainsAny(o.Dir+o.Branch, "\n\t") {
+				continue // nothing that is surely theirs
+			}
+			theirs += o.Branch + "\t" + o.Dir + "\n"
+		}
+	}
+	out, err := p.run(ctx, "root="+shQuote(root)+"\nscope="+scope+"\nothers="+shQuote(theirs)+"\n"+completeScript, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -104,15 +117,24 @@ reads() {
 if [ -z "$sha" ]; then no "nothing is committed"; fi
 reads git worktree list --porcelain > "$tmp/list"
 sed -n 's/^worktree //p' "$tmp/list" > "$tmp/trees"
-cp "$tmp/trees" "$tmp/scan"
+# theirs: branches of other threads whose worktree git has at exactly their folder, on exactly their branch.
 : > "$tmp/theirs"
-if [ "$scope" = own ]; then
-  printf '%s\n' "$top" > "$tmp/scan"
-  first=$(head -n 1 "$tmp/trees")
-  firstbranch=$(sed -n '1,/^$/s|^branch refs/heads/||p' "$tmp/list")
-  if [ "$first" != "$top" ] && { [ -z "$firstbranch" ] || [ "$firstbranch" = "$default" ]; }; then printf '%s\n' "$first" >> "$tmp/scan"; fi
-  { sed -n 's|^branch refs/heads/||p' "$tmp/list" | grep -vxF -e "$cur" -e "$default" || :; } > "$tmp/theirs"
-fi
+: > "$tmp/skip"
+printf '%s' "$others" > "$tmp/others.in"
+tab=$(printf '\t')
+while IFS="$tab" read -r obranch odir; do
+  up=$(dirname "$odir")
+  if [ -d "$odir" ]; then odir=$(cd "$odir" && pwd -P)
+  elif [ -d "$up" ]; then odir=$(cd "$up" && pwd -P)/$(basename "$odir"); fi # it was removed
+  at=$(awk -v want="$obranch" '/^worktree /{ dir = substr($0, 10) } $0 == "branch refs/heads/" want { print dir }' "$tmp/list")
+  if [ -z "$at" ]; then continue; fi
+  real=$at; if [ -d "$at" ]; then real=$(cd "$at" && pwd -P); fi
+  if [ "$real" = "$odir" ] && [ "$real" != "$top" ]; then
+    printf '%s\n' "$obranch" >> "$tmp/theirs"
+    printf '%s\n' "$at" >> "$tmp/skip"
+  fi
+done < "$tmp/others.in"
+grep -vxF -f "$tmp/skip" "$tmp/trees" > "$tmp/scan" || :
 : > "$tmp/ignored"
 : > "$tmp/status"
 : > "$tmp/hidden"
@@ -122,7 +144,7 @@ fi
 : > "$tmp/headshas"
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then
-    if [ "$scope" = own ] && ! grep -qxF -e "$tree" "$tmp/scan"; then continue; fi
+    if grep -qxF -e "$tree" "$tmp/skip"; then continue; fi
     no "a worktree is missing"
   fi
   tree=$(cd "$tree" && pwd -P)
@@ -132,7 +154,7 @@ done < "$tmp/trees"
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then no "a worktree is missing"; fi
   tree=$(cd "$tree" && pwd -P)
-  git -C "$tree" rev-parse -q --verify HEAD >> "$tmp/headshas" || :
+  if ! git -C "$tree" symbolic-ref -q HEAD > /dev/null; then git -C "$tree" rev-parse -q --verify HEAD >> "$tmp/headshas" || :; fi
   reads git -C "$tree" -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
@@ -152,7 +174,7 @@ if git rev-parse -q --verify refs/stash > /dev/null; then
     awk -v a="On $other: " -v b="WIP on $other: " 'index($0, a) != 1 && index($0, b) != 1' "$tmp/stashes" > "$tmp/rest"
     mv "$tmp/rest" "$tmp/stashes"
   done < "$tmp/theirs"
-  if [ "$scope" != own ] || [ -s "$tmp/stashes" ]; then no "there is a stash"; fi
+  if [ -s "$tmp/stashes" ] || ! [ -s "$tmp/theirs" ]; then no "there is a stash"; fi
 fi
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
@@ -163,7 +185,7 @@ set -- --exclude='refs/remotes/*'
 if [ "$scope" = own ]; then
   set -- --single-worktree "$@" --exclude=refs/stash
   while IFS= read -r other; do set -- "$@" --exclude="refs/heads/$other"; done < "$tmp/theirs"
-  cat "$tmp/headshas" >> "$tmp/range"
+  cat "$tmp/headshas" >> "$tmp/range" # detached: --single-worktree looks only at the HEAD of this one
 fi
 git rev-list --ignore-missing "$@" --all --max-count=1 --stdin < "$tmp/range" > "$tmp/commits"
 if [ -s "$tmp/commits" ]; then no "there are commits that are not on the remote"; fi
