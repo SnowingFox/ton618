@@ -1,7 +1,7 @@
 import * as React from "react";
-import { useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
-import type { CloudMemory, CloudMemorySandbox, CloudSandbox, CloudSandboxDetail } from "../protocol/cloud";
+import type { CloudMemory, CloudMemorySandbox, CloudSandbox, CloudSandboxDetail, CloudSandboxPage } from "../protocol/cloud";
 import { queryKeys } from "./query-key-factory";
 
 type Shown = CloudSandbox | CloudMemorySandbox;
@@ -19,12 +19,25 @@ export function endDecisionKey(sb: Shown): string {
   ]);
 }
 
-/** Sandbox `id` in an answer that is on screen: the memory list, a sandbox's details, or a thread's own sandbox. */
-function shownIn({ queryKey: [root, kind], state: { data } }: Query, id: string): Shown | undefined {
-  if (root !== "cloud" || !data) return undefined;
-  if (kind === "memory") return (data as CloudMemory).sandboxes?.find((sb) => sb.id === id);
-  const sb = kind === "sandbox" ? (data as CloudSandboxDetail).sandbox : kind === "thread" ? (data as CloudSandbox) : undefined;
-  return sb?.id === id ? sb : undefined;
+/**
+ * The sandboxes in each Cloud answer that a page can show, as far as that answer says all that endDecisionKey needs. Not
+ * here: "thread-usage" leaves the use out for some readers, and the popover has no End while it shows that one; "kept" has
+ * its own question, for a disk that no thread uses.
+ */
+const SANDBOXES_IN: Readonly<Record<string, (data: never) => readonly (Shown | null | undefined)[] | undefined>> = {
+  memory: (data: CloudMemory) => data.sandboxes,
+  sandbox: (data: CloudSandboxDetail) => [data.sandbox],
+  "admin-sandbox": (data: CloudSandboxDetail) => [data.sandbox],
+  thread: (data: CloudSandbox) => [data],
+  sandboxes: (data: CloudSandboxPage | InfiniteData<CloudSandboxPage>) => ("pages" in data ? data.pages.flatMap((page) => page.sandboxes) : data.sandboxes),
+  "admin-sandboxes": (data: CloudSandboxPage) => data.sandboxes,
+};
+
+/** Sandbox `id` as an answer on screen shows it. */
+export function sandboxInAnswer(queryKey: readonly unknown[], data: unknown, id: string): Shown | undefined {
+  const [root, kind] = queryKey;
+  if (root !== "cloud" || !data || typeof kind !== "string") return undefined;
+  return SANDBOXES_IN[kind]?.(data as never)?.find((sb) => sb?.id === id) ?? undefined;
 }
 
 const MAX_READS = 3;
@@ -78,7 +91,7 @@ export function useCloudEndQuestion(shown: Pick<Shown, "id"> | null | undefined,
     if (!id) return;
     return cache.subscribe((event) => {
       if (event.type !== "updated" || event.action.type !== "success" || event.query.getObserversCount() === 0) return;
-      const now = shownIn(event.query, id);
+      const now = sandboxInAnswer(event.query.queryKey, event.query.state.data, id);
       if (!now) return;
       since.current = endDecisionKey(now);
       const asked = cache.find<CloudSandbox>({ queryKey: queryKeys.cloud.endQuestion(id, instance), exact: true })?.state.data;
