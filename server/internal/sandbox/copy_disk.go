@@ -138,6 +138,9 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 		}
 	}
 	if !started {
+		if cctx.Err() == nil { // a start that we cut off ourselves says nothing about the service
+			s.recordCallFailure(ctx, e, err)
+		}
 		s.settleFailedStart(ctx, e, r, err)
 	} else if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
 		err = perr
@@ -255,7 +258,6 @@ const pausedAfterCopy = "copy"
 // own times say whether the sandbox ran, and since when. Nobody pays for a run that the provider doesn't confirm.
 func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, why error) {
 	ctx = context.WithoutCancel(ctx)
-	s.recordCallFailure(ctx, e, why)
 	if !errors.Is(why, ErrConflict) && (errors.Is(why, errNotAsked) || !unclear(why)) { // a conflict: it doesn't sleep
 		s.sleepsOn(ctx, r)
 		return

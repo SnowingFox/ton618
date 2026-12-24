@@ -80,15 +80,20 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 		host           *oneBoxHost
 		starts, pauses int
 		ran            bool
+		stopped        bool // somebody needs the sandbox during the start
 	}{
-		"no room":                        {&oneBoxHost{state: "paused", connect: refuse(503, `{"error_code":"sandbox_capacity_unavailable","reason":"memory"}`)}, 1, 0, false},
-		"the look before it fails":       {&oneBoxHost{state: "paused", lookFails: true}, 0, 0, false},
-		"refused, and nobody knows more": {&oneBoxHost{state: "paused", connect: refuse(500, `{}`)}, 1, 1, false},
+		"no room":                        {&oneBoxHost{state: "paused", connect: refuse(503, `{"error_code":"sandbox_capacity_unavailable","reason":"memory"}`)}, 1, 0, false, false},
+		"the look before it fails":       {&oneBoxHost{state: "paused", lookFails: true}, 0, 0, false, false},
+		"refused, and nobody knows more": {&oneBoxHost{state: "paused", connect: refuse(500, `{}`)}, 1, 1, false, false},
 		"it ran, and the answer is lost": {&oneBoxHost{state: "paused", connect: func(h *oneBoxHost, w http.ResponseWriter) {
 			h.state, h.started = "running", time.Now()
 			refuse(500, `{}`)(h, w)
-		}}, 1, 1, true},
-		"somebody else has started it": {&oneBoxHost{state: "running"}, 0, 1, false},
+		}}, 1, 1, true, false},
+		"stopped while it starts": {&oneBoxHost{state: "paused", connect: func(_ *oneBoxHost, w http.ResponseWriter) {
+			time.Sleep(2500 * time.Millisecond) // the copy looks every second whether it is still wanted
+			w.WriteHeader(500)
+		}}, 1, 1, false, true},
+		"somebody else has started it": {&oneBoxHost{state: "running"}, 0, 1, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -115,6 +120,15 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 				t.Fatal(err)
 			}
 			svc.SetDiskCopier(c)
+			if tc.stopped {
+				answer := h.connect
+				h.connect = func(h *oneBoxHost, w http.ResponseWriter) {
+					if _, err := e.store.StopCloudCopies(ctx, r.ID); err != nil {
+						t.Error(err)
+					}
+					answer(h, w)
+				}
+			}
 			before, cost := e.billed(r.ID)
 			svc.CopyDisks(ctx)
 			first := e.get(r.ID)
@@ -122,6 +136,9 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 			got := e.get(r.ID)
 			if h.starts != tc.starts || h.pauses != tc.pauses || h.state != "paused" || c.begun.Load() != 0 || first.State != protocol.CloudSandboxPaused || first.OpOpen || got.State != protocol.CloudSandboxPaused {
 				t.Fatalf("%d starts, %d pauses, provider %s, %d copies begun, sandbox %s then %s", h.starts, h.pauses, h.state, c.begun.Load(), first.State, got.State)
+			}
+			if s, err := e.store.GetCloudService(ctx, r.ServiceID); err != nil || tc.stopped && (s.ConsecutiveFailures != 0 || hasEvent(e.events(r.ID), protocol.CloudEventCopyFailed, nil)) {
+				t.Errorf("a stopped start counts as a failure: %d of the service, %v", s.ConsecutiveFailures, err)
 			}
 			after, price := e.billed(r.ID)
 			if seconds := after - before; got.RunSeconds-r.RunSeconds != seconds || (seconds > 0) != tc.ran || (price > cost) != tc.ran || seconds > 5 {
