@@ -75,14 +75,13 @@ export function useDeleteModelConnection() {
   });
 }
 
-export const computerConnectionsKey = [...queryKeys.modelConnections.all, "computers"] as const;
-
 export function useSubscriptionComputers() {
   const api = useApi();
   return useQuery({
-    queryKey: computerConnectionsKey,
+    queryKey: queryKeys.modelConnections.computers,
     queryFn: ({ signal }) => api.subscriptionComputers(signal),
-    refetchOnWindowFocus: true,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
     retry: false,
   });
 }

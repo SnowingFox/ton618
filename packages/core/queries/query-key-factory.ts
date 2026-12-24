@@ -140,6 +140,7 @@ export const queryKeys = {
   },
   modelConnections: {
     all: ["modelConnections"] as const,
+    computers: ["modelConnections", "computers"] as const,
     codexDevice: (sessionId: string) => ["modelConnections", "codex-device", sessionId] as const,
   },
   preferences: {

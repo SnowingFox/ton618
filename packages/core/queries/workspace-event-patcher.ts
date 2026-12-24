@@ -149,6 +149,7 @@ export function applyWorkspaceEventToQueryClient(
       // project lists and detail headers refetch too (TON-331 L3).
       for (const queryKey of [
         queryKeys.devices.list(),
+        queryKeys.modelConnections.computers,
         queryKeys.targets.all,
         queryKeys.nodes.all,
         queryKeys.bootstrap(),
@@ -190,6 +191,7 @@ export function applyWorkspaceEventToQueryClient(
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
       // Paired devices report online/offline through their node.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.computers });
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
       break;
@@ -295,6 +297,7 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "providers.updated": {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.computers });
       void queryClient.invalidateQueries({
         queryKey: queryKeys.providers.all,
       });

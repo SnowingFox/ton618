@@ -133,7 +133,10 @@ func (s *Server) handleComputerAction(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "invalid_request", "Unknown action.")
 			return
 		}
-		s.afterConnectionChange()
+		// A failed provider revocation still removes the local session.
+		if err == nil || errors.Is(err, subscriptions.ErrRevoke) {
+			s.afterSubscriptionConnectChange(ws, user, key.provider)
+		}
 		if err != nil {
 			writeError(w, 409, "computer_connection", err.Error())
 			return
@@ -186,7 +189,9 @@ func (s *Server) handleComputerAction(w http.ResponseWriter, r *http.Request) {
 				err = s.connectCLI(loginCtx, key, id, models)
 			}
 		}
-		s.afterConnectionChange()
+		if err == nil {
+			s.afterSubscriptionConnectChange(ws, user, key.provider)
+		}
 		s.signIns.finish(a, err)
 	}()
 }

@@ -1,6 +1,6 @@
 import * as React from "react";
 import {
-  queryKeys, sameScope, useCore, usePlatform, useSubscriptionComputers,
+  queryKeys, sameScope, useCore, usePlatform, useSubscriptionComputers, useWorkspaceStore,
   type ComputerProvider, type ComputerSignIn as SignIn, type SubscriptionComputer,
 } from "@ton618/core";
 import {
@@ -55,9 +55,9 @@ export function ComputerSignIn({
       .map((queryKey) => queryClient.invalidateQueries({ queryKey })));
   }, [queryClient]);
   const cancel = React.useCallback(() => {
-    if (active.current) void api.cancelComputerSignIn(active.current).catch(() => {});
+    if (active.current && current()) void api.cancelComputerSignIn(active.current).catch(() => {});
     active.current = null;
-  }, [api]);
+  }, [api, current]);
   React.useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; cancel(); };
@@ -70,6 +70,7 @@ export function ComputerSignIn({
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
+      if (controller.signal.aborted || !current() || session !== active.current) return;
       try {
         const result = await api.computerSignIn(session!, controller.signal);
         if (controller.signal.aborted || !current() || session !== active.current) return;
@@ -112,8 +113,15 @@ export function ComputerSignIn({
         await refresh();
       }
     } catch (e) {
-      if (!current() || !mounted.current) return;
-      setError(e instanceof Error ? e.message : "Couldn’t change this connection.");
+      if (!current()) return;
+      const message = e instanceof Error ? e.message : "Couldn’t change this connection.";
+      // Removing a local sign-in can unmount Manage before the server
+      // reports that the person still needs to revoke it at OpenAI.
+      if (kind === "disconnect" && provider === "chatgpt" && (initialId || !mounted.current)) {
+        connectionNotices(current).persistentError(message);
+      } else if (mounted.current) {
+        setError(message);
+      }
       await refresh();
     } finally { setBusy(false); }
   }
@@ -152,9 +160,16 @@ export function ComputerSignIn({
   );
 }
 
-export function ComputerConnection({
-  provider, device,
-}: { provider: ComputerProvider; device?: SubscriptionComputer }) {
+type ComputerConnectionProps = { provider: ComputerProvider; device?: SubscriptionComputer };
+
+export function ComputerConnection(props: ComputerConnectionProps) {
+  // Onboarding can stay mounted through an account or workspace change.
+  // Drop the sheet itself, including its prompt, poll and consent draft.
+  const revision = useWorkspaceStore((state) => state.scopeRevision);
+  return <ReaderComputerConnection key={revision} {...props} />;
+}
+
+function ReaderComputerConnection({ provider, device }: ComputerConnectionProps) {
   const [open, setOpen] = React.useState(false);
   const close = () => setOpen(false);
   return <>

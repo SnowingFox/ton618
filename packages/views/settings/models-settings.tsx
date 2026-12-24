@@ -58,6 +58,7 @@ function ReaderModelsSettings(): React.JSX.Element {
   const handleRefresh = () => {
     const sameReader = sameScope();
     const notices = connectionNotices(sameReader);
+    void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.computers });
     discoverProviders.mutate(undefined, {
       onSuccess: (found) => {
         if (!sameReader()) return;
