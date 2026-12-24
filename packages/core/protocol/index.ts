@@ -16,6 +16,7 @@ export * from "./thread-code";
 export * from "./thread-detail";
 export * from "./machines";
 export * from "./cloud";
+export * from "./cloud-shared-threads";
 export * from "./billing";
 export * from "./auth";
 export * from "./admin";

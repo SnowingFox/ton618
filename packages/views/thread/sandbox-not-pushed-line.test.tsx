@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CoreProvider, createDefaultQueryClient, type CloudSandbox, type PlatformAdapter } from "@ton618/core";
-import { endSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
+import { EndSandboxWarning, endSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { idleSandboxOf, unsavedWork } from "./sandbox-not-pushed-line";
 
@@ -149,6 +149,14 @@ describe("the End confirmation", () => {
   test("the decision carries the disk, the use, the failure and what the person was told", () => {
     expect(endSeen(running)).toEqual({ id: "sbx_1", use: 4, failure: 0, noSave: false });
     expect(endSeen({ ...running, savesFirst: undefined, failure: 2 })).toEqual({ id: "sbx_1", use: 4, failure: 2, noSave: true });
+  });
+  test("a shared one names whose work is in it, and that every turn stops (TON-430)", () => {
+    const thread = { id: "th-1", code: "TH-1", title: "Checkout" }, prices = { id: "th-2", code: "TH-2", title: "Prices" };
+    const text = (sb: CloudSandbox, from?: string) => renderToStaticMarkup(<EndSandboxWarning sandbox={sb} from={from} />).replace(/<[^>]+>/g, "").replaceAll("&#x27;", "'").replaceAll("&quot;", '"');
+    const shared = { ...running, busy: true, thread, sharedWith: [prices] };
+    expect(text(shared)).toStartWith('It also holds work of "Prices". Every turn that runs in it stops. Its work is saved first.');
+    expect(text(shared, "th-2")).toStartWith('It also holds work of "Checkout". Every turn');
+    expect(text({ ...running, thread })).toStartWith("Its work is saved first.");
   });
   test("one that nobody used has nothing to lose", () => {
     expect(endSandboxWarning({ id: "sbx_1" })).toStartWith("Nothing ran in it yet.");

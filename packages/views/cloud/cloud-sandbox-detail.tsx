@@ -1,6 +1,7 @@
 import * as React from "react";
 import { FileText, MoreHorizontal, Pause, Play, Square, TimerReset } from "lucide-react";
 import {
+  isSharedSandbox,
   useAuthMe,
   useCloudConfig,
   useCloudSandboxLogs,
@@ -71,6 +72,7 @@ import {
 import { CloudProblemLine } from "./cloud-problem-line";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 import { KeptChips } from "./kept-chips";
+import { SharedSandboxThreads } from "./shared-sandbox-threads";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
@@ -179,6 +181,13 @@ export function CloudSandboxDetailView({
                   isCloudSandboxLive(sb) ? "running" : sb.setupSteps?.some((x) => x.status === "error") ? "error" : "ready",
                 )}
               />
+            </section>
+          )}
+
+          {isSharedSandbox(sb) && (
+            <section data-slot="cloud-shared-threads" className="flex flex-col gap-2">
+              <SectionLabel>Also in this sandbox</SectionLabel>
+              <SharedSandboxThreads sandbox={sb} className="gap-1.5 px-0.5" />
             </section>
           )}
 
@@ -635,24 +644,29 @@ function CloudTurnList({
       </div>
     );
   }
+  // The server names the thread of each turn (TON-430). One without a name is another thread's, not the sandbox's own.
+  const named = turns.some((t) => t.thread);
+  const several = named && turns.some((t) => t.thread?.id !== sb.threadId);
   return (
     <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       {turns.map((t) => {
         const ms = t.running ? Math.max(0, now - Date.parse(t.startedAt)) : (t.durationMs ?? 0);
-        const href = sb.threadId ? `/threads/${sb.threadId}` : undefined;
+        const threadId = t.thread?.id ?? (named || isSharedSandbox(sb) ? undefined : sb.threadId);
+        const href = threadId ? `/threads/${threadId}` : undefined;
         const body = (
           <>
             <span className="w-14 shrink-0 text-foreground tabular-nums">Turn {t.index}</span>
             {t.running ? (
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground-1">
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground-1">
                 <DotGridLoader size={9} label="Running" className="text-muted-foreground-1" />
                 <span>Running</span>
                 <span className="text-muted-foreground-3">·</span>
                 <DurationRoll ms={ms} />
               </span>
             ) : (
-              <span className="min-w-0 truncate text-muted-foreground-1 tabular-nums">{formatCloudRunTime(ms)}</span>
+              <span className="shrink-0 text-muted-foreground-1 tabular-nums">{formatCloudRunTime(ms)}</span>
             )}
+            {several && <span className="min-w-0 truncate text-muted-foreground-2">{t.thread ? t.thread.title || t.thread.code : "A thread you can't open"}</span>}
             <span className="ml-auto shrink-0 text-micro text-muted-foreground-3 tabular-nums">
               {formatClock(t.startedAt)}
             </span>

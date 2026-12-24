@@ -253,8 +253,8 @@ export function CloudFooterSummary({
             {showMenu && (
               <CloudOwnerMenu
                 threadId={thread.id}
-                sandbox={live}
-                config={config}
+                from={thread.parentThreadId || thread.id}
+                sandbox={live} config={config}
                 canDownload={canDownload}
                 readOnly={readOnly}
               />
@@ -325,13 +325,13 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 /** ⋯ in the popover header: sandbox controls for owners/admins + Download changes (works offline). */
 function CloudOwnerMenu({
-  threadId,
+  threadId, from,
   sandbox,
   config,
   canDownload = false,
   readOnly = false,
 }: {
-  threadId?: string;
+  threadId?: string; from?: string;
   sandbox: CloudSandbox | null;
   config: CloudConfig | undefined;
   canDownload?: boolean;
@@ -463,7 +463,7 @@ function CloudOwnerMenu({
             <span className="flex-1">End sandbox</span>
           </DropdownMenuItem>
         ))}
-        {canManage && asked && <EndSandboxWarning sandbox={asked} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
+        {canManage && asked && <EndSandboxWarning sandbox={asked} from={from} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

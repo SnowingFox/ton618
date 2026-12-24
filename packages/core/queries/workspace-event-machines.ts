@@ -14,6 +14,7 @@ import type {
   MachineDetail,
   Prebuild,
 } from "../protocol/machines";
+import { SHARED_THREAD_FIELDS, isSharedSandbox } from "../protocol/cloud-shared-threads";
 import type { ExecutionTarget } from "../protocol/targets";
 import {
   applyPairingToList,
@@ -117,6 +118,17 @@ function applyPairingEvent(
   }
 }
 
+/** The event says nothing about the other threads of a shared sandbox (TON-430): what was read before stays until the next read. */
+function keepSharedThreads(prev: CloudSandbox | null | undefined, sb: CloudSandbox): CloudSandbox {
+  if (prev?.id !== sb.id) return sb;
+  const known = SHARED_THREAD_FIELDS.filter((key) => prev[key] !== undefined).map((key) => [key, prev[key]] as const);
+  if (known.length === 0) return sb;
+  const out: CloudSandbox = { ...sb, ...Object.fromEntries(known) };
+  // It passed to one of the others: that one is not beside itself.
+  if (sb.threadId) return { ...out, sharedWith: out.sharedWith?.filter((t) => t.id !== sb.threadId), noThread: undefined };
+  return out;
+}
+
 /**
  * The thread's live sandbox after a cloud_sandbox.updated (TON-209). A thread has one live
  * sandbox at a time, so a live sandbox always wins (a new one after an idle kill whose end we
@@ -134,7 +146,7 @@ export function nextThreadSandbox(
     if (older && prevLive) return prev;
     return sb;
   }
-  return ended ? null : sb;
+  return ended ? null : keepSharedThreads(prev, sb);
 }
 
 export function applyMachineOrCloudWorkspaceEvent(
@@ -200,11 +212,11 @@ export function applyMachineOrCloudWorkspaceEvent(
       if (sb) {
         queryClient.setQueriesData<CloudSandboxPage>({ queryKey: ["cloud", "sandboxes"] }, (prev) =>
           prev && Array.isArray(prev.sandboxes)
-            ? { ...prev, sandboxes: prev.sandboxes.map((item) => (item.id === sb.id ? sb : item)) }
+            ? { ...prev, sandboxes: prev.sandboxes.map((item) => (item.id === sb.id ? keepSharedThreads(item, sb) : item)) }
             : prev,
         );
         queryClient.setQueryData<CloudSandboxDetail>(queryKeys.cloud.detail(sb.id), (prev) =>
-          prev ? { ...prev, sandbox: sb } : prev,
+          prev ? { ...prev, sandbox: keepSharedThreads(prev.sandbox, sb) } : prev,
         );
         if (sb.threadId) {
           // The thread's live sandbox follows the newest one (a new sandbox after an idle kill
@@ -217,11 +229,16 @@ export function applyMachineOrCloudWorkspaceEvent(
             if (!prev) return prev;
             const latest = prev.latest;
             if (latest && latest.id !== sb.id && Date.parse(sb.requestedAt) < Date.parse(latest.requestedAt)) return prev;
-            return { ...prev, latest: sb };
+            return { ...prev, latest: keepSharedThreads(latest, sb) };
           });
           void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
+          const now = queryClient.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId));
+          if (now && isSharedSandbox(now)) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(sb.threadId) });
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
+      } else if (event.threadId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(event.threadId) });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(event.threadId) });
       }
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });

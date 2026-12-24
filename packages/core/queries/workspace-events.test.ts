@@ -186,4 +186,41 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
 
     wsClient.close();
   });
+
+  it("keeps the other threads of a shared sandbox, which the event leaves out, and reads them again (TON-430)", () => {
+    const client = new QueryClient();
+    const thread = (id: string) => ({ id, code: id.toUpperCase(), title: `Title of ${id}` });
+    const shared = makeSandbox({ thread: thread("th-1"), sharedWith: [thread("th-2"), thread("th-3")], sharedHidden: 1 });
+    client.setQueryData(queryKeys.cloud.thread("th-1"), shared);
+    client.setQueryData(queryKeys.cloud.detail("sb-1"), { sandbox: shared, events: [], canManage: true });
+    const send = (sandbox: CloudSandbox) => applyWorkspaceEventToQueryClient(client, { type: "cloud_sandbox.updated", threadId: sandbox.threadId, sandbox });
+    const at = (id: string) => client.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(id));
+
+    send(makeSandbox({ thread: thread("th-1"), busy: true }));
+    assert.equal(at("th-1")?.busy, true);
+    assert.deepEqual(at("th-1")?.sharedWith?.map((t) => t.id), ["th-2", "th-3"]);
+    assert.equal(at("th-1")?.sharedHidden, 1);
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-1"))?.isInvalidated, true);
+
+    // It passes to one of the others, which is then not beside itself.
+    send(makeSandbox({ threadId: "th-2", thread: thread("th-2") }));
+    const detail = client.getQueryData<{ sandbox: CloudSandbox }>(queryKeys.cloud.detail("sb-1"))?.sandbox;
+    assert.equal(detail?.threadId, "th-2");
+    assert.deepEqual(detail?.sharedWith?.map((t) => t.id), ["th-3"]);
+
+    // One that was never shared stays as the event says, and is not read again.
+    client.setQueryData(queryKeys.cloud.thread("th-9"), makeSandbox({ id: "sb-9", threadId: "th-9" }));
+    send(makeSandbox({ id: "sb-9", threadId: "th-9", busy: true }));
+    assert.equal(Object.keys(at("th-9") ?? {}).some((k) => k.startsWith("shared")), false);
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-9"))?.isInvalidated, false);
+  });
+
+  it("reads a thread's sandbox again when the event names only the thread (TON-430)", () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.cloud.thread("th-2"), makeSandbox());
+    client.setQueryData(queryKeys.cloud.thread("th-7"), makeSandbox({ id: "sb-7" }));
+    applyWorkspaceEventToQueryClient(client, { type: "cloud_sandbox.updated", threadId: "th-2" });
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-2"))?.isInvalidated, true);
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-7"))?.isInvalidated, false);
+  });
 });

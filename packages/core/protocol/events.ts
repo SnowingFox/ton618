@@ -652,7 +652,10 @@ export type WorkspaceEvent =
       ts?: string;
     }
   | {
-      /** A cloud sandbox changed state, busy, cost or run time (TON-203). Owner + admins only. */
+      /**
+       * A cloud sandbox changed state, busy, cost or run time (TON-203). Owner + admins only. Without `sandbox`: read the
+       * sandbox of `threadId` again, it works in a shared one or has just left it (TON-430).
+       */
       type: "cloud_sandbox.updated";
       sandbox?: import("./cloud").CloudSandbox;
       threadId?: string;

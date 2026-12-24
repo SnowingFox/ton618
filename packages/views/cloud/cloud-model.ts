@@ -52,8 +52,8 @@ export function cloudRecordState(sandbox: Pick<CloudSandbox, "display" | "busy" 
 }
 
 /** Whose sandbox it is. The server leaves the thread out when it is deleted, or not the reader's to open. */
-export function cloudThreadName(sandbox: Pick<CloudSandbox, "thread" | "endReason">): string {
-  return sandbox.thread?.title || sandbox.thread?.code || (sandbox.endReason === "thread_deleted" ? "Thread deleted" : "A thread you can't open");
+export function cloudThreadName(sandbox: Pick<CloudSandbox, "thread" | "endReason" | "noThread">): string {
+  return sandbox.thread?.title || sandbox.thread?.code || (sandbox.endReason === "thread_deleted" ? "Thread deleted" : sandbox.noThread ? "No thread uses it any more" : "A thread you can't open");
 }
 
 /** The only folder a provider's disk number counts. Agent37 leaves out the image and the home folder (measured 2026-12-24). */
@@ -652,6 +652,7 @@ export function formatBytes(bytes: number): string {
 
 export interface CloudTurnRow {
   turnId: string;
+  thread?: CloudSandboxEvent["thread"];
   index: number;
   startedAt: string;
   endedAt?: string;
@@ -669,7 +670,7 @@ export function cloudTurns(events: readonly CloudSandboxEvent[]): CloudTurnRow[]
     if (!e.turnId) continue;
     if (e.type === "turn_started" && !byId.has(e.turnId)) {
       index += 1;
-      byId.set(e.turnId, { turnId: e.turnId, index, startedAt: e.at, running: true });
+      byId.set(e.turnId, { turnId: e.turnId, thread: e.thread, index, startedAt: e.at, running: true });
     } else if (e.type === "turn_ended") {
       const row = byId.get(e.turnId);
       if (row) {
