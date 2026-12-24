@@ -6,6 +6,8 @@
 // environment prebuild (kind "prebuild"). Records are history: they are never deleted.
 // ---------------------------------------------------------------------------
 
+import type { CloudSharedThreads } from "./cloud-shared-threads";
+
 /** Lifecycle state (design §4.2). `killed` and `failed` are terminal. */
 export type CloudSandboxState =
   | "requested"
@@ -338,7 +340,7 @@ export interface CloudThreadRef {
 }
 
 /** One sandbox record. */
-export interface CloudSandbox {
+export interface CloudSandbox extends CloudSharedThreads {
   /** sbx_<ulid> */
   id: string;
   workspaceId?: string;
@@ -444,6 +446,8 @@ export interface CloudSandboxEvent {
   actorId?: string;
   actorName?: string;
   turnId?: string;
+  /** turn_started: whose turn it is. Left out when the reader can't open that thread. */
+  thread?: CloudThreadRef;
   run?: number;
   /** ton618 request id of the call that caused the event. */
   requestId?: string;
@@ -666,7 +670,7 @@ export interface CloudMemory {
   service?: { name: string; usedMb: number; allowedMb: number; balanceMicros: number; readAt?: string };
 }
 
-export interface CloudMemorySandbox extends Pick<CloudSandbox, "id" | "state" | "used" | "useCount" | "failure" | "savesFirst"> {
+export interface CloudMemorySandbox extends CloudSharedThreads, Pick<CloudSandbox, "id" | "state" | "used" | "useCount" | "failure" | "savesFirst"> {
   /** The thread's fields are missing when the caller can't open it any more. */
   threadId?: string;
   threadCode?: string;

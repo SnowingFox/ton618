@@ -76,11 +76,11 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  * A read that started before can still answer with the thread. Refetching is not enough, because the
  * query library reuses a first read that is still running: a reset cancels it and starts a new one.
  */
-export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>): void {
+export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>, where: (query: Query) => boolean = (query) => canShow(query, threadId)): void {
   dropKeptText(threadId);
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
-      if (query.queryHash === refused?.queryHash || !canShow(query, threadId)) continue;
+      if (query.queryHash === refused?.queryHash || !where(query)) continue;
       const { data, dataUpdatedAt, fetchStatus } = query.state;
       const shows = data !== undefined && (query.queryKey.includes(threadId) || names(data, threadId));
       if (!shows && fetchStatus === "idle") continue;
@@ -91,6 +91,9 @@ export function forgetThread(client: QueryClient, threadId: string, refused?: Qu
     }
   });
 }
+
+/** The Cloud reads that name threads. */
+const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "thread", "thread-usage", "sandbox-usage", "end-question"]);
 
 /**
  * A thread's detail was refused, for example because the notice was missed while the computer slept.
@@ -105,8 +108,9 @@ export function dropRefusedThread(client: QueryClient, error: unknown, query: Qu
   if (shown) {
     forgetThread(client, id, query);
   } else {
-    // Nothing on screen yet, but a copy on disk may be on its way there.
-    dropKeptText(id);
+    // Nothing of it on screen yet, but a copy on disk may be on its way there. A shared sandbox can name it beside the
+    // thread it belongs to (TON-430), and that is where this read came from.
+    forgetThread(client, id, query, ({ queryKey: [area, part] }) => area === "cloud" && CLOUD_NAMES.has(part));
   }
 }
 

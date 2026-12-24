@@ -135,14 +135,15 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 40_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
-    const t = await open("/settings/usage#sandboxes");
+    const now = sandbox("sbx_0", { state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
+    const t = await open("/settings/usage#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_0": { sandbox: now, events: [], canManage: true } } });
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
     expect(await t.page.getByRole("menuitem", { name: /Pause/ }).getAttribute("aria-disabled")).toBe("true");
     await t.page.getByRole("menuitem", { name: "End" }).click();
     expect(t.posts.filter(([p]) => p.includes("/kill"))).toEqual([]);
     await t.page.getByRole("menuitem", { name: "Confirm: end" }).click();
     await t.page.waitForFunction(() => !document.querySelector('[role="menu"]'));
-    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 3, failure: 0, noSave: false }]]);
+    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 4, failure: 0, noSave: false }]]);
     await t.close();
   }, 30_000);
 
@@ -215,6 +216,45 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(t.posts.map(([p, , ws]) => [p, ws])).toEqual([["/api/workspaces/switch", "ws-a"], ["/api/cloud/sandboxes/sbx_2/pause", "ws-b"]]);
     await t.close();
   }, 30_000);
+
+  test("a shared sandbox is one row with its other threads below it, and End names whose work goes too", async () => {
+    const thread = (i) => ({ id: `th-${i}`, code: `TH-${i}`, title: TITLES[i] });
+    const long = { ...thread(1), title: "Check the wording of all empty states against the design rules" };
+    const shared = row(1, { working: true, sharedWith: [thread(2), thread(3)], sharedHidden: 1, leftUnsaved: [thread(4)] });
+    const alone = row(5, { threadId: undefined, threadCode: undefined, threadTitle: undefined, noThread: true, leftUnsaved: [thread(6)], leftUnsavedHidden: 1 });
+    const record = sandbox("sbx_1", { state: "running", display: "running", endedAt: undefined, endReason: undefined, busy: true, used: true, savesFirst: true, sharedWith: shared.sharedWith, sharedHidden: 1, leftUnsaved: shared.leftUnsaved });
+    const turn = (id, i, over = {}) => ({ id, sandboxId: "sbx_1", type: "turn_started", turnId: `t${id}`, at: at(60 - id), ...(i ? { thread: thread(i) } : {}), ...over });
+    const events = [turn(1, 1, { thread: long }), turn(2, 2), turn(3)];
+    for (const width of [1440, 390, 320]) {
+      const t = await open("/settings/usage", { width, answers: { "/api/cloud/memory": { ...MEMORY, sandboxes: [shared, alone, row(0)] }, "/api/cloud/sandboxes/sbx_1": { sandbox: record, events, canManage: true, provider: CONFIG.provider } } });
+      const rows = t.section.locator('[data-slot="sandbox-memory-row"]');
+      const first = rows.filter({ hasText: "Checkout" });
+      await first.getByText("shared by 4 threads, its time counts for the first").waitFor();
+      expect(await rows.count()).toBe(3);
+      expect(await first.getByRole("listitem").allTextContents()).toEqual(["Prices", "Search", "1 more you can't open", "Paymentsleft, its work isn't saved yet"]);
+      expect(await first.getByRole("link").evaluateAll((l) => l.map((a) => a.getAttribute("href")))).toEqual(["/threads/th-1", "/threads/th-2", "/threads/th-3", "/threads/th-4"]);
+      await rows.filter({ hasText: "No thread uses it any more" }).getByText("1 more left, work isn't saved yet").waitFor();
+      expect(await rows.filter({ hasText: "Readme" }).getByRole("listitem").count()).toBe(0);
+      expect([width, await t.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), await first.getByRole("listitem").evaluateAll((l) => l.every((el) => [el, ...el.children].every((c) => c.getBoundingClientRect().right <= el.closest("ul").parentElement.getBoundingClientRect().right + 0.5)))]).toEqual([width, true, true]);
+      if (width === 1440) {
+        await first.getByRole("button", { name: "Actions for Checkout" }).click();
+        await t.page.getByRole("menuitem", { name: "End" }).click();
+        await t.page.getByText('It also holds work of "Prices", "Search", "Payments" and 1 more thread. Every turn that runs in it stops.').waitFor();
+        await t.page.getByRole("menuitem", { name: "Details" }).click();
+        const drawer = t.page.locator('[data-slot="cloud-sandbox-detail"]');
+        await drawer.getByText("Also in this sandbox").waitFor();
+        const turns = drawer.locator('[data-slot="cloud-turns"]');
+        await turns.getByText("Prices").waitFor();
+        expect(await turns.getByRole("link").evaluateAll((l) => l.map((a) => a.getAttribute("href")))).toEqual(["/threads/th-2", "/threads/th-1"]);
+        expect(await turns.getByText("A thread you can't open").count()).toBe(1);
+        // The time of a running turn doesn't run into the name beside it.
+        const gaps = await turns.locator(".h-9").evaluateAll((l) => l.map((el) => { const boxes = [...el.children].map((c) => { return [c.getBoundingClientRect().left, Math.max(...[...c.querySelectorAll("*"), c].map((x) => x.getBoundingClientRect().right))]; }); return Math.min(...boxes.slice(1).map(([left], i) => left - boxes[i][1])); }));
+        expect([gaps.length, gaps.every((g) => g >= 0)]).toEqual([3, true]);
+      }
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
+  }, 40_000);
 
   test("the list is read again after Pause, also when no event comes", async () => {
     const t = await open("/settings/usage");
