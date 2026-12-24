@@ -250,6 +250,25 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
     assert.equal(client.getQueryData<CloudSandbox>(queryKeys.cloud.thread("th-7"))?.id, "sb-7");
   });
 
+  it("a full answer of a sandbox that no thread uses any more leaves it in none of them (TON-430)", () => {
+    const client = new QueryClient();
+    const shared = makeSandbox({ sharedWith: [{ id: "th-2", title: "Prices" }] });
+    for (const id of ["th-1", "th-2"]) client.setQueryData(queryKeys.cloud.thread(id), shared);
+    client.setQueryData(queryKeys.cloud.threadUsage("th-2"), { sandboxes: 1, runs: 1, runSeconds: 0, costMicros: 0, latest: shared });
+    writeCloudSandbox(client, makeSandbox({ threadId: undefined, noThread: true, wasShared: true }));
+    for (const id of ["th-1", "th-2"]) assert.equal(client.getQueryData(queryKeys.cloud.thread(id)), null);
+    assert.equal(JSON.stringify(client.getQueryData(queryKeys.cloud.threadUsage("th-2"))).includes("Prices"), false);
+  });
+
+  it("reads the sandbox again in every other thread that shows it (TON-430)", () => {
+    const client = new QueryClient();
+    client.setQueryData(queryKeys.cloud.thread("th-2"), makeSandbox({ sharedWith: [{ id: "th-2", title: "Prices" }] }));
+    client.setQueryData(queryKeys.cloud.thread("th-7"), makeSandbox({ id: "sb-7", threadId: "th-7" }));
+    applyWorkspaceEventToQueryClient(client, { type: "cloud_sandbox.updated", threadId: "th-1", sandbox: makeSandbox() });
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-2"))?.isInvalidated, true);
+    assert.equal(client.getQueryState(queryKeys.cloud.thread("th-7"))?.isInvalidated, false);
+  });
+
   it("a thread that is refused on its first read leaves the Cloud answers that name it, and only those (TON-430)", () => {
     const client = new QueryClient();
     const shared = makeSandbox({ sharedWith: [{ id: "th-refused", title: "Prices" }] });

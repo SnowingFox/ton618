@@ -21,6 +21,7 @@ import {
   useApi,
   useCloudConfig,
   useExtendCloudSandbox,
+  useCloudEndQuestion,
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
@@ -57,7 +58,6 @@ import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-
 import { CloudStateMark } from "../cloud/cloud-state";
 import { CloudMemoryLink } from "../cloud/cloud-memory-link";
 import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
-import { useEndQuestion } from "../cloud/use-end-question";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { waitsForPlace } from "./setup-environment-model";
@@ -344,7 +344,8 @@ function CloudOwnerMenu({
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
-  const { asked, reading, ask, clear } = useEndQuestion(sandbox);
+  const onErr = (e: Error) => toast.error(e.message);
+  const { asked, reading, ask, clear } = useCloudEndQuestion(sandbox, onErr);
   const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
     !readOnly &&
@@ -357,7 +358,6 @@ function CloudOwnerMenu({
   const paused = canManage && sandbox!.state === "paused";
   const unavailable = Boolean(sandbox?.unavailable);
   const canPause = running && !sandbox!.busy && !unavailable && config?.provider?.pause !== false;
-  const onErr = (e: Error) => toast.error(e.message);
   const download = async (format: "zip" | "patch") => {
     if (!threadId || downloading) return;
     setDownloading(format);

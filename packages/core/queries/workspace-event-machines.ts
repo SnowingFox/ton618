@@ -237,6 +237,11 @@ export function applyMachineOrCloudWorkspaceEvent(
           // A new use can be the first one of another thread, and this event doesn't say whose it is.
           if (before && (wasSharedSandbox(before) || (before.id === sb.id && before.useCount !== sb.useCount))) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(sb.threadId) });
         }
+        // Another thread still shows it: it can have moved out, and this event names only the one it belongs to now.
+        void queryClient.invalidateQueries({
+          queryKey: ["cloud", "thread"],
+          predicate: ({ queryKey: [, , thread], state }) => thread !== sb.threadId && (state.data as CloudSandbox | null | undefined)?.id === sb.id,
+        });
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       } else if (event.threadId) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(event.threadId) });

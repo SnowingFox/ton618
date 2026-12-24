@@ -25,7 +25,7 @@ async function open(path, sharing) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
   await context.addInitScript(() => { window.liveWorkspace = true; });
   const kills = [], asked = [], errors = [];
-  const server = { sharing, refuses: undefined, slowMemory: 0 };
+  const server = { sharing, refuses: undefined, slowMemory: 0, details: undefined };
   let events;
   await context.routeWebSocket(/.*/, (socket) => { if (new URL(socket.url()).pathname === "/ws/events") events = socket; });
   await context.route("**/*", async (route) => {
@@ -50,6 +50,7 @@ async function open(path, sharing) {
     }
     if (p === "/api/cloud/sandboxes") return json({ sandboxes: [disk] });
     if (p === "/api/usage/sandboxes") return json({ from: at, to: at, seconds: 0, unitSeconds: 0, freeUnitSeconds: 0, planUnitSeconds: 0, paidUnitSeconds: 0, started: 0, peakMemoryMb: 0, micros: 0, days: [], threads: [], sizes: [] });
+    if (p === "/api/cloud/sandboxes/sbx_1" && server.details) return json({ sandbox: await server.details(), events: EVENTS, canManage: true, provider: PROVIDER });
     if (p === "/api/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: EVENTS, canManage: true, provider: PROVIDER });
     if (/^\/api\/threads\/[^/]+\/sandbox$/.test(p)) return json(disk);
     if (p === "/api/threads") return json([THREADS[OWNER.id]]);
@@ -132,6 +133,58 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.page.getByText('It also holds work of "Prices". Its work is saved first, and it may have to wake up for that.').waitFor();
     expect(t.kills).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  /** End is clicked in the thread's popover, and the server's answer waits until `release`. */
+  async function held(t, answer) {
+    let release, reads = 0;
+    const gate = new Promise((done) => { release = done; });
+    await t.page.locator('[data-slot="composer-target-footer"][data-cloud-state]').first().click();
+    await t.page.locator('[data-slot="footer-cloud-menu"]').click();
+    await t.item("End sandbox").waitFor();
+    t.server.details = async () => { reads += 1; await gate; return answer; };
+    await t.item("End sandbox").click();
+    for (let i = 0; i < 100 && reads === 0; i++) await t.page.waitForTimeout(20);
+    return { release, reads: () => reads };
+  }
+
+  test("a thread that moves to another sandbox during the read is not asked about the old one", async () => {
+    const t = await open("/threads/guest", named);
+    const old = await held(t, { ...DISK, wasShared: true, useCount: 3 });
+    const next = { ...DISK, id: "sbx_2", threadId: GUEST.id, thread: GUEST, requestId: "req_2", requestedAt: new Date().toISOString(), vcpu: 4, memoryMb: 8192, useCount: 1 };
+    t.server.sharing = next;
+    t.send({ type: "cloud_sandbox.updated", threadId: GUEST.id, sandbox: next });
+    await t.page.locator('[data-slot="footer-cloud-summary"]').getByText(/4 vCPU/).waitFor();
+    old.release();
+    await t.page.waitForTimeout(400);
+    expect([old.reads(), await t.item("Confirm: end sandbox").count(), await t.item("End sandbox").count(), t.kills]).toEqual([1, 0, 1, []]);
+    await t.close();
+  }, 30_000);
+
+  test("a thread that is lost during the read is not named by its late answer", async () => {
+    const t = await open("/threads/owner", {});
+    const late = await held(t, { ...DISK, ...named });
+    t.server.sharing = hidden;
+    t.send({ type: "thread.updated", threadId: GUEST.id });
+    await t.page.waitForTimeout(200);
+    late.release();
+    await t.page.waitForTimeout(400);
+    expect([(await t.text()).includes(GUEST.title), t.kills]).toEqual([false, []]);
+    await t.close();
+  }, 30_000);
+
+  test("a name that only the question shows goes when that thread is lost, or when the list still only counts it", async () => {
+    for (const [before, lose] of [[{}, (t) => { t.server.sharing = hidden; t.send({ type: "thread.updated", threadId: GUEST.id }); }], [hidden, (t) => t.change(hidden)]]) {
+      const t = await open("/settings/usage", before);
+      await row(t).waitFor();
+      t.server.sharing = named;
+      await PLACES["the memory row"][1](t);
+      await t.page.getByText('It also holds work of "Prices".').waitFor();
+      lose(t);
+      await t.page.waitForFunction((name) => !document.body.innerText.includes(name), GUEST.title);
+      expect(t.kills).toEqual([]);
+      await t.close();
+    }
   }, 30_000);
 
   test("End asks nothing when the sandbox can't be read", async () => {

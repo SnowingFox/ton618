@@ -190,6 +190,8 @@ export const queryKeys = {
     logs: (id: string, level = "") => ["cloud", "logs", id, level] as const,
     thread: (threadId: string) => ["cloud", "thread", threadId] as const,
     memory: () => ["cloud", "memory"] as const,
+    /** What a person is asked before a sandbox ends, for each place that asks. */
+    endQuestion: (id: string, place: string) => ["cloud", "end-question", id, place] as const,
     sandboxUsage: (query: { from?: string; to?: string; tz?: string }) => ["cloud", "sandbox-usage", query] as const,
     threadUsage: (threadId: string) => ["cloud", "thread-usage", threadId] as const,
     threadChanges: (threadId: string) => ["cloud", "thread-changes", threadId] as const,

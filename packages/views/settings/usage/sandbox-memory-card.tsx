@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeftRight, Ellipsis, Info, Pause, Square, SquareArrowOutUpRight } from "lucide-react";
-import { isSharedSandbox, useCloudConfig, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
+import { isSharedSandbox, useCloudConfig, useCloudEndQuestion, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
 import {
   Button,
   DropdownMenu,
@@ -21,7 +21,6 @@ import { CloudSizePicker } from "../../cloud/cloud-size-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
 import { SharedSandboxThreads } from "../../cloud/shared-sandbox-threads";
-import { useEndQuestion } from "../../cloud/use-end-question";
 import { AppLink, useNavigation } from "../../navigation";
 import { useSettingsWorkspace } from "../settings-workspace";
 import { UsageCard } from "./usage-parts";
@@ -197,8 +196,8 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
   const nav = useNavigation();
   const pause = usePauseCloudSandbox();
   const end = useKillCloudSandbox();
-  const { asked, reading, ask, clear } = useEndQuestion(sb);
   const onError = (e: Error) => toast.error(e.message);
+  const { asked, reading, ask, clear } = useCloudEndQuestion(sb, onError);
   return (
     <DropdownMenu onOpenChange={(open) => { if (!open) clear(); }}>
       <MenuTrigger sandbox={sb} />

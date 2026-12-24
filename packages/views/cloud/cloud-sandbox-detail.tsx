@@ -8,6 +8,7 @@ import {
   useCloudSandboxLogs,
   useCloudSandboxMetrics,
   useExtendCloudSandbox,
+  useCloudEndQuestion,
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
@@ -74,7 +75,6 @@ import { CloudProblemLine } from "./cloud-problem-line";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 import { KeptChips } from "./kept-chips";
 import { SharedSandboxThreads } from "./shared-sandbox-threads";
-import { useEndQuestion } from "./use-end-question";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
@@ -322,12 +322,12 @@ function CloudSandboxActions({
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
-  const { asked, reading, ask } = useEndQuestion(sb);
+  const onErr = (e: Error) => toast.error(e.message);
+  const { asked, reading, ask } = useCloudEndQuestion(sb, onErr);
   if (!isCloudSandboxLive(sb) || sb.state === "killing") return null;
   const running = sb.state === "running";
   const paused = sb.state === "paused";
   const canPause = running && provider?.pause !== false && !sb.busy;
-  const onErr = (e: Error) => toast.error(e.message);
 
   return (
     <div data-slot="cloud-sandbox-actions" className="flex items-center gap-0.5">
