@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import type { CloudSandbox } from "../protocol/cloud";
-import { withAnsweredState, writeCloudSandbox } from "./cloud-sandbox-answer";
+import { rereadCloudSandbox, withAnsweredState, writeCloudSandbox } from "./cloud-sandbox-answer";
 import { queryKeys } from "./query-key-factory";
 
 /** Where each field of a sandbox comes from after an action. A new field has to say it here. */
@@ -47,5 +47,24 @@ describe("the answer of an action on a sandbox (TON-468)", () => {
     assert.deepEqual([at("th-1")?.id, at("th-1")?.state, at("th-1")?.thread], ["sbx_2", "running", undefined]);
     writeCloudSandbox(client, sandbox("sbx_3", { threadId: "th-7" }));
     assert.equal(at("th-7"), undefined);
+  });
+
+  it("reads again what is on its way for the first time, and leaves other threads alone", async () => {
+    const client = new QueryClient();
+    const reads: Record<string, ((id: string) => void)[]> = { "th-1": [], "th-2": [] };
+    const observers = Object.keys(reads).map((id) =>
+      new QueryObserver(client, { queryKey: queryKeys.cloud.thread(id), queryFn: () => new Promise<unknown>((done) => { reads[id]!.push((sandbox) => done({ id: sandbox })); }) }).subscribe(() => undefined));
+    const settle = () => new Promise((done) => setTimeout(done, 10));
+    await settle();
+    rereadCloudSandbox(client, undefined, "th-1");
+    await settle();
+    assert.deepEqual([reads["th-1"]!.length, reads["th-2"]!.length], [2, 1]);
+    reads["th-1"]![1]!("after the action");
+    await settle();
+    reads["th-1"]![0]!("before the action");
+    await settle();
+    assert.deepEqual(client.getQueryData(queryKeys.cloud.thread("th-1")), { id: "after the action" });
+    for (const stop of observers) stop();
+    client.clear();
   });
 });
