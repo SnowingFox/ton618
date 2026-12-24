@@ -290,6 +290,8 @@ func TestNoServerSaveWhileASideChatReads(t *testing.T) {
 	if _, err := d.store.TakeCloudHold(ctx, hold, true); err != nil {
 		t.Fatal(err)
 	}
+	// Its server shows every 10 seconds that it is alive. Here nobody does, and the step below can take longer than a hold counts.
+	d.sql(`UPDATE cloud_sandbox_holds SET seen_at = clock_timestamp() + INTERVAL '10 minutes' WHERE sandbox_id = $1 AND side`, d.st.Row.ID)
 	if _, err := d.ensure(d.joined); !errors.Is(err, sandbox.ErrWorkElsewhere) || d.pushes.Load() != 0 {
 		t.Errorf("during the side chat: %v, %d pushes", err, d.pushes.Load())
 	}
