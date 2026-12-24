@@ -172,44 +172,6 @@ type Seen struct {
 	NoSave bool
 }
 
-// Kill ends a sandbox for the person who asked, or for this server. seen is what the person decided about. The work of a running one is saved first. When that fails, they hear why and it is paused;
-// ending it again is their choice to delete it without saving. A used one that no person decided about is kept.
-func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, reason string) (db.CloudSandboxRow, error) {
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil || r.State.Terminal() {
-		return r, err
-	}
-	if reason == protocol.CloudEndIdle && s.Busy(id) {
-		return r, fmt.Errorf("%w: sandbox is busy with an active turn", db.ErrConflict)
-	}
-	person := actor.Kind == protocol.CloudActorUser
-	switch {
-	case r.UseCount == 0:
-		return s.endAt(ctx, id, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, actor, reason)
-	case !person:
-		return s.keepUsed(ctx, r, anyVersion, actor, reason, nil)
-	case !seen.Disk.Covers(r.Disk()), !savesFirst(r) && !seen.NoSave && r.SaveOutcome != db.CloudSaveSaved: // the save they counted on can't run any more
-		return r, &DisksInUseError{Disks: []db.CloudDiskUse{r.Disk()}}
-	case savesFirst(r):
-		out, why := s.saveWork(ctx, r, anyVersion)
-		if errors.Is(why, db.ErrConflict) || errors.Is(why, db.ErrCloudStateConflict) {
-			return out, why
-		}
-		if why != nil {
-			return s.keepUsed(ctx, out, anyVersion, actor, reason, why)
-		}
-	}
-	return s.endAt(ctx, id, anyVersion, db.CloudPermitPerson, seen.Disk, actor, reason)
-}
-
-// savesFirst reports whether the work of a running sandbox is saved before a person ends it. Not when a full save of it
-// has shown that something stays behind: then they know that, and ending it is their choice. A failed push at the end of
-// a turn is no such save.
-func savesFirst(r db.CloudSandboxRow) bool {
-	return r.State == protocol.CloudSandboxRunning && !r.Spare && r.SaveOutcome != db.CloudSaveRefused && r.SaveOutcome != db.CloudSaveUnproven &&
-		(r.SaveFailure == 0 || r.SaveTries == 0 || r.StateReason == protocol.CloudStateLeftOut)
-}
-
 // DisksInUseError: the person has not decided about these disks, or about work that came later.
 type DisksInUseError struct{ Disks []db.CloudDiskUse }
 

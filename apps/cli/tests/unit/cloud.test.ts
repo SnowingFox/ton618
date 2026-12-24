@@ -330,6 +330,24 @@ describe('ton cloud', () => {
     expect(plain(yes.output.stdout)).toContain(`Ending sandbox ${SBX_RUN} (E2B · default · ${REQ_RUN})`);
   });
 
+  test('kill says that a paused sandbox may wake up to be saved', async () => {
+    const asked: string[] = [];
+    const paused: MockRouteHandler = (req) =>
+      req.method === 'GET' && req.path === `/api/cloud/sandboxes/${SBX_RUN}`
+        ? { body: { ...detail, sandbox: { ...running, state: 'paused', display: 'paused', busy: false } } }
+        : handler(req);
+    const { runtime, requests } = createTestRuntime(paused, {
+      isTTY: true,
+      confirm: async (question) => {
+        asked.push(question);
+        return false;
+      },
+    });
+    expect(await runCli(ton('cloud', 'kill', SBX_RUN), '/repo', runtime)).toBe(1);
+    expect(asked.join()).toContain('it may have to wake up for that');
+    expect(requests.some((r) => r.method === 'POST')).toBe(false);
+  });
+
   test('extend posts {minutes} and validates the range', async () => {
     const { runtime, output, requests } = createTestRuntime(handler);
     expect(await runCli(ton('cloud', 'extend', SBX_RUN, '--minutes', '90'), '/repo', runtime)).toBe(0);
