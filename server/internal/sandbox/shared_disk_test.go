@@ -347,3 +347,36 @@ func TestARefusalNeverHidesTheDoubtAboutAnotherThread(t *testing.T) {
 		}
 	}
 }
+
+// A person ends a shared sandbox that sleeps (TON-451): it is woken, and the work of everybody is saved before it goes.
+// When one thread's can't be saved, it stays.
+func TestEndSavesTheWorkOfEveryThreadFirst(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		answer fixedSaver
+		ends   bool
+	}{
+		"all can be saved":  {fixedSaver{saved: sandbox.SavedWork{Complete: true}}, true},
+		"one is refused":    {fixedSaver{err: sandbox.ErrNoAccess}, false},
+		"one is not proven": {fixedSaver{saved: sandbox.SavedWork{Doubt: "there is a stash"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSharedEnv(t, 3)
+			f.rest()
+			f.sql(`UPDATE cloud_sandboxes SET save_outcome = '', save_tries = 0, save_until = NULL WHERE id = $1`, f.box.ID) // it sleeps, and no save counts
+			paused := f.get(f.box.ID)
+			if paused.State != protocol.CloudSandboxPaused || paused.SaveFailure != 0 {
+				t.Fatalf("setup: %s, save %q", paused.State, paused.SaveOutcome)
+			}
+			f.saver.reset()
+			f.saver.answers[f.crew[1]] = tc.answer
+			out, err := f.svc.Kill(ctx, f.box.ID, sandbox.Seen{Disk: paused.Disk()}, sandbox.Actor{Kind: protocol.CloudActorUser, ID: f.box.OwnerUserID}, protocol.CloudEndRequest)
+			if asked := f.saver.reset(); len(asked) < 3 || !slices.Equal(asked[:3], f.crew) {
+				t.Fatalf("saved %v before the end, want everybody: %v", asked, f.crew)
+			}
+			if got := f.get(f.box.ID); got.State.Terminal() != tc.ends || (err == nil) != tc.ends {
+				t.Fatalf("sandbox %s (answer %s, %v), want ended %v", got.State, out.State, err, tc.ends)
+			}
+		})
+	}
+}
