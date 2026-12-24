@@ -61,7 +61,7 @@ func (g *ModelGateway) ServeRoute(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusBadGateway, "route_unavailable", err.Error())
 		return
 	}
-	if strings.EqualFold(strings.TrimSpace(tgt.Scope), "personal") && strings.TrimSpace(tgt.OwnerUserID) != "" && strings.TrimSpace(p.UserID) != strings.TrimSpace(tgt.OwnerUserID) {
+	if strings.EqualFold(strings.TrimSpace(tgt.Scope), "personal") && (strings.TrimSpace(tgt.OwnerUserID) == "" || strings.TrimSpace(p.UserID) != strings.TrimSpace(tgt.OwnerUserID)) {
 		writeGatewayError(w, http.StatusForbidden, "forbidden", "personal model route belongs to another user")
 		return
 	}

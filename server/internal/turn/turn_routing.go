@@ -29,19 +29,38 @@ func TurnActingUser(thread protocol.Thread, senderUserID string) string {
 	return strings.TrimSpace(thread.CreatedByUserID)
 }
 
-// preflightUser is whose access the pre-launch route check looks at: the acting user, except
-// for subscription routes, which run on the owner's sign-in or the CLI login of the computer.
-func preflightUser(route RouteInfo, threadRouteID, actingUserID, subscriptionOwner string) string {
-	if route.RouteKind == protocol.RouteKindSubscription || strings.HasPrefix(strings.TrimSpace(threadRouteID), "subscription:") {
-		return subscriptionOwner
+// modelDeviceAccess applies to main and auxiliary requests. Sharing a device
+// grants execution, not access to its CLI logins. A thread can also be created
+// by a guest on a shared device, so its creator alone cannot identify the host.
+func (c *Coordinator) modelDeviceAccess(ctx context.Context, tgt protocol.ExecutionTarget, actor, creator string, kind protocol.ModelRouteKind) (relay bool, denied *RouteError) {
+	if kind == protocol.RouteKindOfficial || remoteTarget(tgt) {
+		return true, nil
 	}
-	return actingUserID
+	foreignDevice := false
+	if ns, ok := c.store.(NodeStore); ok && tgt.NodeID != "" {
+		n, err := ns.GetNode(ctx, tgt.NodeID)
+		if err != nil && c.strictNodeTenancyEnabled() {
+			return false, &RouteError{Code: "route_unavailable", Message: "Could not verify the computer’s owner. Try again."}
+		}
+		foreignDevice = (n.Kind == "device" || n.Kind == "ssh") && (actor == "" || actor != n.OwnerUserID)
+	}
+	if kind == protocol.RouteKindBYOK || kind == protocol.RouteKindMagpie {
+		// Never put a key or a loopback gateway address on a teammate's computer.
+		return foreignDevice || (creator != "" && actor != creator), nil
+	}
+	if foreignDevice {
+		return false, &RouteError{
+			Code:    ErrorCodePersonalRouteNotYours,
+			Message: "Only this computer’s owner can use its model login. Pick an endpoint or use your own computer.",
+		}
+	}
+	return false, nil
 }
 
 // SubscriptionCredentialUser is whose web-signed-in subscription a turn may carry: the thread
 // owner's, and only when the owner sent the turn (or nobody did: crew updates, wakes). A turn
 // another member or a linked chat user sent never gets the owner's token, which the agent could
-// otherwise read from its environment; it runs on the target's own CLI login instead.
+// otherwise read from its environment. A device login is also owner-only.
 func SubscriptionCredentialUser(ownerUserID, senderUserID string) string {
 	owner, sender := strings.TrimSpace(ownerUserID), strings.TrimSpace(senderUserID)
 	if sender != "" && sender != owner {

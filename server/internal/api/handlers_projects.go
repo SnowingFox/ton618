@@ -76,7 +76,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		return
 	}
 
-	if !s.refuseOfficialOff(w, in.DefaultRouteID, in.DefaultModelKey) {
+	if !s.refuseForeignPersonalRoute(w, r, s.callerWorkspaceID(r), in.DefaultRouteID) || !s.refuseOfficialOff(w, in.DefaultRouteID, in.DefaultModelKey) {
 		return
 	}
 
@@ -504,7 +504,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if (in.DefaultRouteID != nil || in.DefaultModelKey != nil) &&
-		!s.refuseOfficialOff(w, wanted.DefaultRouteID, wanted.DefaultModelKey) {
+		(!s.refuseForeignPersonalRoute(w, r, wanted.WorkspaceID, wanted.DefaultRouteID) || !s.refuseOfficialOff(w, wanted.DefaultRouteID, wanted.DefaultModelKey)) {
 		return
 	}
 	if projectSharedConfigChanged(before, wanted) && !s.requireWorkspaceConfigAdmin(w, r) {

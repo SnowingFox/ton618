@@ -39,9 +39,6 @@ func (s *Server) connectedSubscriptionKeys(ctx context.Context, workspaceID, use
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
-	}
 	out := map[string]bool{}
 	if s.db != nil {
 		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, workspaceID, userID); err == nil {
@@ -85,9 +82,6 @@ func (s *Server) setSubscriptionConnected(ctx context.Context, workspaceID, user
 	if workspaceID == "" {
 		workspaceID = s.workspaceID
 	}
-	if userID == "" && s.cfg.AuthMode != "jwt" {
-		userID = s.userID
-	}
 	if userID == "" {
 		return errNoUserForConnect
 	}
@@ -108,10 +102,6 @@ func (s *Server) setSubscriptionConnected(ctx context.Context, workspaceID, user
 	stateID := discoveredStateConfigID(workspaceID, userID, norm)
 	if !connected {
 		if err := s.db.DeleteProviderConfig(ctx, stateID); err != nil && !errors.Is(err, db.ErrNotFound) {
-			return err
-		}
-		// Old workspace-scope opt-out rows (no user) mean nothing for a found subscription.
-		if err := s.db.DeleteProviderConfig(ctx, discoveredStateConfigID(workspaceID, "", norm)); err != nil && !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
 		return nil

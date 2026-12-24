@@ -45,7 +45,7 @@ func getThreadUsageSummary(ctx context.Context, q rowQuerier, threadID string, t
 	rows, err := q.Query(ctx, `
 		SELECT
 			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), $2) AS model_key,
-			COALESCE(MAX(NULLIF(TRIM(t.route_id), '')), '') AS route_id,
+			COALESCE(NULLIF(TRIM(t.route_id), ''), $3) AS route_id,
 			COUNT(u.id) AS usage_turns,
 			COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
 			COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
@@ -62,9 +62,9 @@ func getThreadUsageSummary(ctx context.Context, q rowQuerier, threadID string, t
 		FROM turns t
 		LEFT JOIN turn_usage u ON u.turn_id = t.id
 		WHERE t.thread_id = $1 AND u.id IS NOT NULL
-		GROUP BY COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), $2)
+		GROUP BY 1, 2
 		ORDER BY total_tokens DESC, cost_usd DESC, model_key ASC
-	`, threadID, fallbackModel)
+	`, threadID, fallbackModel, thread.RouteID)
 	if err != nil {
 		return nil, fmt.Errorf("summarize thread usage: %w", err)
 	}
@@ -164,7 +164,7 @@ func (d *DB) ThreadUsageSummaries(ctx context.Context, ids []string, price Usage
 		SELECT
 			u.thread_id,
 			COALESCE(NULLIF(TRIM(t.model_key), ''), NULLIF(TRIM(u.model_key), ''), NULLIF(TRIM(th.model_key), ''), '') AS model_key,
-			COALESCE(MAX(NULLIF(TRIM(t.route_id), '')), '') AS route_id,
+			COALESCE(NULLIF(TRIM(t.route_id), ''), th.route_id) AS route_id,
 			COUNT(u.id) AS usage_turns,
 			COALESCE(SUM(u.input_tokens), 0),
 			COALESCE(SUM(u.output_tokens), 0),
@@ -178,7 +178,7 @@ func (d *DB) ThreadUsageSummaries(ctx context.Context, ids []string, price Usage
 		JOIN turns t ON t.id = u.turn_id
 		JOIN threads th ON th.id = u.thread_id
 		WHERE u.thread_id = ANY($1)
-		GROUP BY 1, 2
+		GROUP BY 1, 2, 3
 		ORDER BY 1, 10 DESC, 11 DESC, 2 ASC
 	`, ids)
 	if err != nil {

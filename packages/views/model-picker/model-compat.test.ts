@@ -1,3 +1,4 @@
+import { buildPickerGroups } from "./model-picker-groups";
 import { describe, expect, test } from "bun:test";
 import type { ModelCatalogEntry } from "@ton618/core";
 import {
@@ -332,5 +333,20 @@ describe("TON-144 found subscriptions", () => {
   test("never auto-picks a found subscription as a default", () => {
     const pick = pickCompatibleModel([found, official], "codex", null);
     expect(pick?.routeId).toBe("official");
+  });
+});
+
+describe("connection scope in the model picker", () => {
+  test("only otherwise identical rows from different groups need a label", () => {
+    const mine = entry({ key: "sonnet", routeKind: "byok", routeId: "mine", routeLabel: "Proxy", routeScope: "personal", harnesses: ["opencode"] });
+    const team = { ...mine, id: "team", routeId: "team", routeScope: "workspace" as const };
+    const other = { ...team, id: "other", routeId: "other", routeLabel: "Other proxy" };
+    for (const query of ["", "sonnet"]) {
+      for (const modelGrouping of ["route", "provider"] as const) {
+        const { groups } = buildPickerGroups({ harnessModels: [mine, team, other], favorites: [], modelGrouping, query });
+        const labels = Object.fromEntries(groups.flatMap((g) => g.rows.map((r) => [r.entry.routeId, r.scopeLabel])));
+        expect(labels).toEqual({ mine: "Personal", team: "Workspace", other: undefined });
+      }
+    }
   });
 });

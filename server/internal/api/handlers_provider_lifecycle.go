@@ -16,8 +16,15 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 	var in struct {
 		NodeID   string `json:"nodeId"`
 		TargetID string `json:"targetId"`
+		Scope    string `json:"scope"`
 	}
-	_ = decodeJSON(r, &in)
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !personalConnectionOnly(w, r, in.Scope) {
+		return
+	}
 	wsID := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
 
@@ -31,22 +38,8 @@ func (s *Server) handleDiscoverProviders(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, []protocol.DiscoveredProvider{})
 		return
 	}
-	if s.realtimeHub != nil {
-		s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-			WorkspaceID: wsID,
-			Type:        "providers.updated",
-		})
-		for i := range disc.Quotas {
-			q := disc.Quotas[i]
-			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				WorkspaceID: wsID,
-				Type:        "quota.updated",
-				TargetID:    q.TargetID,
-				Provider:    q.Provider,
-				Quota:       &q,
-			})
-		}
-	}
+	s.broadcastProvidersUpdated(wsID, "personal", uid, "")
+	s.broadcastPersonalQuotas(wsID, uid, disc.Quotas)
 	writeJSON(w, http.StatusOK, disc.Providers)
 }
 
@@ -60,8 +53,15 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		NodeID   string `json:"nodeId"`
 		TargetID string `json:"targetId"`
+		Scope    string `json:"scope"`
 	}
-	_ = decodeJSON(r, &in)
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !personalConnectionOnly(w, r, in.Scope) {
+		return
+	}
 
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
@@ -169,7 +169,7 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 	if key == "magpie" && s.db != nil {
 		if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
 			for _, cfg := range cfgs {
-				if cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+				if cfg.Scope != "personal" || cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
 					continue
 				}
 				customMagpieIDs[cfg.ID] = true
@@ -207,7 +207,7 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 		for _, m := range disc.Models {
 			switch key {
 			case "magpie":
-				if m.RouteKind == protocol.RouteKindMagpie || m.RouteID == "magpie" || customMagpieIDs[m.RouteID] {
+				if m.RouteID == "magpie" || customMagpieIDs[m.RouteID] {
 					matchedModels = append(matchedModels, m)
 				}
 			case provider.OfficialRouteID:
@@ -220,23 +220,8 @@ func (s *Server) handleRefreshProvider(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if s.realtimeHub != nil {
-			s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-				WorkspaceID: wsID,
-				Type:        "providers.updated",
-				ProviderID:  key,
-			})
-			for i := range disc.Quotas {
-				q := disc.Quotas[i]
-				s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-					WorkspaceID: wsID,
-					Type:        "quota.updated",
-					TargetID:    q.TargetID,
-					Provider:    q.Provider,
-					Quota:       &q,
-				})
-			}
-		}
+		s.broadcastProvidersUpdated(wsID, "personal", uid, key)
+		s.broadcastPersonalQuotas(wsID, uid, disc.Quotas)
 	}
 
 	ok := len(matchedModels) > 0 || (matchedProvider != nil && matchedProvider.Available)
@@ -323,7 +308,7 @@ func (s *Server) handleDisconnectProvider(w http.ResponseWriter, r *http.Request
 				handleDBError(w, uErr, "provider not found")
 				return
 			}
-			if !existing.Discovered && strings.EqualFold(existing.Kind, "magpie") {
+			if existing.Scope == "personal" && !existing.Discovered && strings.EqualFold(existing.Kind, "magpie") {
 				_ = s.setDiscoveredProviderDisconnected(ctx, wsID, uid, "magpie", true)
 			}
 			resultID = existing.ID
@@ -347,7 +332,7 @@ func (s *Server) handleDisconnectProvider(w http.ResponseWriter, r *http.Request
 		if key == "magpie" && s.db != nil {
 			if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
 				for _, cfg := range cfgs {
-					if cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+					if cfg.Scope != "personal" || cfg.Discovered || !cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
 						continue
 					}
 					if !s.canModifyProvider(principal, cfg) {
@@ -386,6 +371,16 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	var in struct {
+		Scope string `json:"scope"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !personalConnectionOnly(w, r, in.Scope) {
+		return
+	}
 	ctx := r.Context()
 	wsID := s.callerWorkspaceID(r)
 	uid := s.callerUserID(r)
@@ -430,7 +425,7 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 					handleDBError(w, uErr, "provider not found")
 					return
 				}
-				if strings.EqualFold(existing.Kind, "magpie") {
+				if existing.Scope == "personal" && strings.EqualFold(existing.Kind, "magpie") {
 					targetKey = "magpie"
 					_ = s.setDiscoveredProviderDisconnected(ctx, wsID, uid, "magpie", false)
 				}
@@ -454,7 +449,7 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 		if targetKey == "magpie" && s.db != nil {
 			if cfgs, err := s.db.ListProviderConfigsForUser(ctx, wsID, uid); err == nil {
 				for _, cfg := range cfgs {
-					if cfg.Discovered || cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
+					if cfg.Scope != "personal" || cfg.Discovered || cfg.Enabled || !strings.EqualFold(cfg.Kind, "magpie") {
 						continue
 					}
 					if !s.canModifyProvider(principal, cfg) {
@@ -486,7 +481,7 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 		for _, m := range disc.Models {
 			switch targetKey {
 			case "magpie":
-				if m.RouteKind == protocol.RouteKindMagpie || m.RouteID == "magpie" {
+				if m.RouteID == "magpie" {
 					matchedModels = append(matchedModels, m)
 				}
 			case provider.OfficialRouteID:
@@ -499,18 +494,7 @@ func (s *Server) handleReconnectProvider(w http.ResponseWriter, r *http.Request)
 				}
 			}
 		}
-		if s.realtimeHub != nil {
-			for i := range disc.Quotas {
-				q := disc.Quotas[i]
-				s.realtimeHub.BroadcastWorkspaceEvent(protocol.WorkspaceEvent{
-					WorkspaceID: wsID,
-					Type:        "quota.updated",
-					TargetID:    q.TargetID,
-					Provider:    q.Provider,
-					Quota:       &q,
-				})
-			}
-		}
+		s.broadcastPersonalQuotas(wsID, uid, disc.Quotas)
 	}
 
 	s.broadcastProvidersUpdated(wsID, broadcastScope, broadcastOwner, resultID)

@@ -71,15 +71,19 @@ func (s *Server) handleListModelConnections(w http.ResponseWriter, r *http.Reque
 // POST /api/model-connections/claude {token, label?} → ModelConnection.
 func (s *Server) handleConnectClaude(w http.ResponseWriter, r *http.Request) {
 	workspaceID, userID, ok := s.connectionsCaller(w, r)
-	if !ok || !s.subscriptionsReady(w) {
+	if !ok {
 		return
 	}
 	var in struct {
 		Token string `json:"token"`
 		Label string `json:"label"`
+		Scope string `json:"scope"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !personalConnectionOnly(w, r, in.Scope) || !s.subscriptionsReady(w) {
 		return
 	}
 	conn, err := s.subscriptions.ConnectClaude(r.Context(), workspaceID, userID, in.Token, in.Label)
@@ -98,7 +102,17 @@ func (s *Server) handleConnectClaude(w http.ResponseWriter, r *http.Request) {
 // POST /api/model-connections/codex/device → CodexDeviceSession (pending, with the user code).
 func (s *Server) handleStartCodexDevice(w http.ResponseWriter, r *http.Request) {
 	workspaceID, userID, ok := s.connectionsCaller(w, r)
-	if !ok || !s.subscriptionsReady(w) {
+	if !ok {
+		return
+	}
+	var in struct {
+		Scope string `json:"scope"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return
+	}
+	if !personalConnectionOnly(w, r, in.Scope) || !s.subscriptionsReady(w) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

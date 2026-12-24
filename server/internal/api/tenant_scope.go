@@ -520,19 +520,11 @@ func (s *Server) wsThreadCaller(ctx context.Context, workspaceID, userID, thread
 
 // canAccessProvider checks whether caller may read or use a provider_configs row.
 func (s *Server) canAccessProvider(p auth.Principal, cfg protocol.ProviderConfig) bool {
-	ws := p.WorkspaceID
-	if ws == "" && s.cfg.AuthMode != "jwt" {
-		ws = s.workspaceID
-	}
-	if ws != "" && cfg.WorkspaceID != ws {
+	if !s.inCallerWorkspace(p, cfg.WorkspaceID) {
 		return false
 	}
 	if cfg.Scope == "personal" {
-		uid := p.UserID
-		if uid == "" && s.cfg.AuthMode != "jwt" {
-			uid = s.userID
-		}
-		return cfg.OwnerUserID == "" || cfg.OwnerUserID == uid
+		return !personalOfOther(cfg, s.principalUserID(p))
 	}
 	return true
 }

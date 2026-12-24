@@ -25,6 +25,7 @@ import {
   resolveModelBrandLogo,
 } from "../common/format";
 import { modelEntryKey, unpickableReason } from "./model-compat";
+import { scopeLabels } from "./model-picker-groups";
 import { resolveQuotaRows } from "./model-quota";
 
 export interface ModelDetailCardProps {
@@ -148,6 +149,7 @@ export function ModelDetailCard({
   const effectiveEffort = efforts.length > 0 ? clampEffort(efforts, effort) : effort;
   const { rows: quotaRows, earliestReset } = resolveQuotaRows(quota);
   const resetDisplay = formatResetTime(earliestReset);
+  const scopeLabel = scopeLabels(alternateRoutes);
   const routeMeta = getModelRouteMeta(model);
   const runsOn =
     model.routeKind === "magpie" && routeMeta !== "Magpie"
@@ -295,7 +297,7 @@ export function ModelDetailCard({
                 >
                   {alternateRoutes.map((route) => {
                     const active = modelEntryKey(route) === identity;
-                    const meta = getModelRouteMeta(route);
+                    const meta = scopeLabel(route) ?? getModelRouteMeta(route);
                     // A found-but-not-connected subscription is shown, muted, not switchable (TON-144).
                     const blocked = active ? undefined : unpickableReason(route);
                     return (

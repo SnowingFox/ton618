@@ -364,6 +364,10 @@ func (s *Server) createAutomationRunThread(ctx context.Context, a db.AutomationR
 		th.Harness = harnessOrDefault(protocol.HarnessID(a.Harness), string(th.Harness))
 		th.ModelKey, th.RouteID = a.ModelKey, a.RouteID
 	}
+	// Check the final selection too: an unpinned run inherits its crew or project route.
+	if _, foreign := s.foreignPersonalRoute(ctx, a.WorkspaceID, a.RunAsUserID, th.RouteID); foreign {
+		return protocol.Thread{}, errors.New("The selected model uses another member's personal key")
+	}
 	th.Visibility = s.resolveRunVisibility(ctx, a.WorkspaceID, visibility)
 	if p, ok := s.runAsPrincipal(ctx, a.WorkspaceID, a.RunAsUserID); ok && machineID == "" {
 		if tgt, err := s.db.GetTarget(ctx, th.TargetID); err == nil && !s.targetUsableBy(ctx, p, tgt) {

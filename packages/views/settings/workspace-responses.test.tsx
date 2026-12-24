@@ -3,7 +3,7 @@ import {
   CoreProvider, createDefaultQueryClient, createMemoryStorage, queryKeys,
   resetClientStateForAuthChange, setCoreStorageAdapter,
   useApiKeys, useBillingAccount, useChangePlan, useCreateApiKey, useCreateMachine,
-  useMachines, useSwitchWorkspace, useWakeMachine, useWhoAmI, useWorkspaceStore,
+  useMachines, useSwitchWorkspace, useUpdatePreferences, useWakeMachine, useWhoAmI, useWorkspaceStore,
 } from "@ton618/core";
 import { mountHeadless, useHeadlessReactRoot } from "@ton618/ui/lib/headless-react-root";
 
@@ -40,9 +40,10 @@ function mountSettings(start: string, deferLists = false) {
       const next = JSON.parse(String(init?.body)).workspaceId;
       return Response.json({ id: next, role: role(next) });
     }
-    if (init?.method === "POST") {
-      if (++pending === 4) started.open();
+    if (init?.method === "POST" || init?.method === "PATCH") {
+      if (++pending === 5) started.open();
       await release.ready;
+      if (path === "/api/preferences") return Response.json(JSON.parse(String(init.body)));
       if (path === "/api/api-keys") {
         return Response.json({ key: { id: "late-key", workspaceId: id }, secret: "shown-once" });
       }
@@ -75,11 +76,13 @@ function mountSettings(start: string, deferLists = false) {
     const createKey = useCreateApiKey();
     const createMachine = useCreateMachine();
     const wake = useWakeMachine();
+    const preferences = useUpdatePreferences();
     submit = () => Promise.allSettled([
       createKey.mutateAsync({ name: "Test key" }),
       createMachine.mutateAsync({ name: "Test machine" }),
       wake.mutateAsync("wake-me"),
       changePlan({ planId: "pro" }),
+      preferences.mutateAsync({ defaultRouteId: "alex-private", defaultModelKey: "alex-model" }),
     ]);
     return null;
   }
@@ -177,9 +180,11 @@ describe("Settings responses after a workspace change", () => {
       await app.started.ready;
       resetClientStateForAuthChange({ queryClient: app.client, nextSession: { userId: "sam", workspaceId: "a" } });
       app.client.setQueryData(queryKeys.apiKeys.all, [{ id: "sam-key" }]);
+      app.client.setQueryData(queryKeys.preferences.all, { defaultRouteId: "sam-private" });
       app.release.open();
       await pending;
       expect(app.client.getQueryData(queryKeys.apiKeys.all)).toEqual([{ id: "sam-key" }]);
+      expect(app.client.getQueryData(queryKeys.preferences.all)).toEqual({ defaultRouteId: "sam-private" });
     } finally {
       app.close();
     }

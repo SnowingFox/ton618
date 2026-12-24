@@ -36,7 +36,7 @@ func (s *Server) handleUpdatePreferences(w http.ResponseWriter, r *http.Request)
 		if patch.DefaultModelKey != nil {
 			mk = *patch.DefaultModelKey
 		}
-		if !s.refuseOfficialOff(w, rid, mk) {
+		if !s.refuseForeignPersonalRoute(w, r, s.callerWorkspaceID(r), rid) || !s.refuseOfficialOff(w, rid, mk) {
 			return
 		}
 	}

@@ -72,6 +72,7 @@ func (s *Server) withProjectLocations(r *http.Request, projects []protocol.Proje
 	ctx := r.Context()
 	usable := s.callerLocationTargets(ctx, auth.FromContext(ctx), s.callerWorkspaceID(r))
 	projects = append([]protocol.Project(nil), projects...)
+	s.hideProjectRoutes(r, projects)
 	ids := make([]string, 0, len(projects))
 	for _, p := range projects {
 		ids = append(ids, p.ID)
