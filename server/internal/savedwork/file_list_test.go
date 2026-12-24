@@ -2,6 +2,7 @@ package savedwork
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,5 +132,49 @@ func TestTwoScansSeeEveryChange(t *testing.T) {
 	}
 	if doubtful := (FileList{Doubts: []string{"x"}}); doubtful.Same(doubtful) {
 		t.Error("a scan with a doubt proves something")
+	}
+}
+
+// A file that is replaced or written to while the scan reads it has no hash that anybody can trust.
+func TestAFileThatChangesWhileItIsRead(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, p string){
+		"another file in its place": func(t *testing.T, p string) {
+			must(t, os.WriteFile(p+".new", []byte("12345"), 0o644))
+			must(t, os.Rename(p+".new", p))
+		},
+		"another mode": func(t *testing.T, p string) { must(t, os.Chmod(p, 0o600)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, "a.txt", strings.Repeat("x", 1<<20))
+			root, err := os.OpenRoot(dir)
+			must(t, err)
+			defer root.Close()
+			st, err := root.Lstat("a.txt")
+			must(t, err)
+			change(t, filepath.Join(dir, "a.txt"))
+			if _, sum, err := hashFile(root, "a.txt", st); !errors.Is(err, errChanged) {
+				t.Errorf("%q, %v", sum, err)
+			}
+		})
+	}
+}
+
+// endless is a file that somebody writes to all the time.
+type endless struct{ read int64 }
+
+func (e *endless) Read(p []byte) (int, error) { e.read += int64(len(p)); return len(p), nil }
+
+// The scan has to end, also when a log grows faster than it is read.
+func TestAFileThatGrowsWhileItIsRead(t *testing.T) {
+	log := &endless{}
+	if _, _, err := hashExactly(log, 1000); !errors.Is(err, errChanged) || log.read > 1<<20 {
+		t.Errorf("%v after %d bytes", err, log.read)
+	}
+	if n, sum, err := hashExactly(strings.NewReader("12345"), 5); err != nil || n != 5 || len(sum) != 64 {
+		t.Errorf("%d, %q, %v", n, sum, err)
+	}
+	if _, _, err := hashExactly(strings.NewReader("123"), 5); !errors.Is(err, errChanged) {
+		t.Errorf("a file that got shorter: %v", err)
 	}
 }

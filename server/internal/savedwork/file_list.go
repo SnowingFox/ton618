@@ -182,8 +182,7 @@ func hashFile(dir *os.Root, name string, st fs.FileInfo) (int64, string, error) 
 	if !os.SameFile(st, before) || !before.Mode().IsRegular() {
 		return 0, "", errChanged
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, sum, err := hashExactly(f, before.Size())
 	if err != nil {
 		return 0, "", err
 	}
@@ -191,8 +190,21 @@ func hashFile(dir *os.Root, name string, st fs.FileInfo) (int64, string, error) 
 	if err != nil {
 		return 0, "", err
 	}
-	if n != after.Size() || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || st.Mode() != after.Mode() {
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || st.Mode() != after.Mode() {
 		return 0, "", errChanged
+	}
+	return n, sum, nil
+}
+
+// hashExactly reads size bytes and looks whether there is one more. A log that somebody writes all the time has no end.
+func hashExactly(r io.Reader, size int64) (int64, string, error) {
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(r, size+1))
+	if err == nil && n != size {
+		err = errChanged
+	}
+	if err != nil {
+		return 0, "", err
 	}
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
