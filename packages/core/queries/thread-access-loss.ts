@@ -2,7 +2,6 @@ import { notifyManager, type Query, type QueryCache, type QueryClient } from "@t
 import { useComposerStore } from "../stores/composer-store";
 import { useThreadInteractionStore } from "../stores/thread-interaction-store";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
-import { noteLostThread } from "./reader-scope";
 import { isWorkspaceScopedQuery } from "./session-isolation";
 import { isSharedFrom, SHARED_REFS_ROOT } from "./shared-refs-keys";
 import { discardThreadSnapshot } from "./thread-snapshots";
@@ -78,7 +77,6 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  * query library reuses a first read that is still running: a reset cancels it and starts a new one.
  */
 export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>, where: (query: Query) => boolean = (query) => canShow(query, threadId)): void {
-  noteLostThread();
   dropKeptText(threadId);
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
