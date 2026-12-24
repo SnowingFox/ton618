@@ -139,6 +139,26 @@ func (d *Driver) Connect(ctx context.Context, meta sandbox.CallMeta, ref string,
 	return conn, info, res, nil
 }
 
+// StartFresh implements sandbox.FreshStarter. An endpoint that paused only the disk has no memory to wake up. With memory
+// there is no call that drops it.
+func (d *Driver) StartFresh(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	const op = "start sandbox without its memory"
+	info, err := d.Info(ctx, meta, ref)
+	switch {
+	case err != nil:
+	case info.State == sandbox.ProviderGone:
+		err = &sandbox.ProviderError{Op: op, Status: http.StatusNotFound, Message: "it no longer exists", Kind: sandbox.ErrNotFound}
+	case info.State != sandbox.ProviderPaused:
+		err = &sandbox.ProviderError{Op: op, Status: http.StatusConflict, Message: "it is not paused", Kind: sandbox.ErrConflict}
+	case info.PauseMode != "filesystem":
+		err = &sandbox.ProviderError{Op: op, Message: "it was paused with its memory", Kind: sandbox.ErrUnsupported}
+	}
+	if err != nil {
+		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, err
+	}
+	return d.Connect(ctx, meta, ref, timeout)
+}
+
 // SetTimeout implements sandbox.Driver.
 func (d *Driver) SetTimeout(ctx context.Context, meta sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.CallResult, error) {
 	res, _, err := d.do(ctx, meta, "set timeout", http.MethodPost, "/sandboxes/"+url.PathEscape(ref)+"/timeout", nil,
