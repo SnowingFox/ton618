@@ -14,7 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { EffortLevel, ModelCatalogEntry, SkillEntry } from "@ton618/core";
-import { ProviderLogo, cn } from "@ton618/ui";
+import { Pressable, ProviderLogo, cn } from "@ton618/ui";
 import { resolveModelBrandLogo } from "../common/format";
 import type { SlashCommandId, SlashCommandItem } from "./composer-logic";
 import { ComposerMenu, type ComposerMenuProps } from "./composer-menu";
@@ -54,14 +54,12 @@ export function SlashMenu({
   rows,
   highlighted,
   submenuTitle,
-  onHighlight,
   onSelect,
   ...menu
-}: Pick<ComposerMenuProps, "anchorRef" | "highlighted" | "listKey" | "onBack" | "onDismiss"> & {
+}: Pick<ComposerMenuProps, "anchorRef" | "highlighted" | "onHighlight" | "listKey" | "onBack" | "onDismiss"> & {
   rows: readonly SlashRow[];
   /** Shown as a back header while a submenu (Model, Reasoning) is open. */
   submenuTitle?: string;
-  onHighlight: (index: number) => void;
   onSelect: (row: SlashRow) => void;
 }): React.JSX.Element {
   const firstSkill = rows.findIndex((r) => r.kind === "skill");
@@ -81,8 +79,6 @@ export function SlashMenu({
           role: "option",
           "aria-selected": active,
           "data-menu-idx": idx,
-          // Not on enter: rows that scroll under a resting pointer don't take the highlight.
-          onMouseMove: () => !active && onHighlight(idx),
           onMouseDown: (e: React.MouseEvent) => {
             e.preventDefault();
             onSelect(row);
@@ -92,12 +88,12 @@ export function SlashMenu({
         if (row.kind === "command") {
           const Icon = COMMAND_ICONS[row.command.id] ?? SquareTerminal;
           return (
-            <button key={`cmd:${row.command.id}`} {...props} title={row.command.description}>
+            <Pressable key={`cmd:${row.command.id}`} {...props} title={row.command.description}>
               <Icon strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground-1" />
               <span className="min-w-0 flex-1 truncate">{row.command.label}</span>
               <span className="shrink-0 font-mono text-[12px] text-muted-foreground-3">{row.command.command}</span>
               {row.command.submenu && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />}
-            </button>
+            </Pressable>
           );
         }
         if (row.kind === "skill") {
@@ -106,30 +102,30 @@ export function SlashMenu({
               {idx === firstSkill && (
                 <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground-3">Skills</div>
               )}
-              <button {...props} title={row.skill.description}>
+              <Pressable {...props} title={row.skill.description}>
                 <Sparkles strokeWidth={1.6} className="size-4 shrink-0 text-token-skill" />
                 <span className="min-w-0 flex-1 truncate">{row.skill.name}</span>
                 <span className="max-w-[45%] shrink truncate text-[12px] text-muted-foreground-3">{row.skill.description}</span>
-              </button>
+              </Pressable>
             </React.Fragment>
           );
         }
         if (row.kind === "model") {
           return (
-            <button key={`model:${row.model.key}:${row.model.routeId}`} {...props}>
+            <Pressable key={`model:${row.model.key}:${row.model.routeId}`} {...props}>
               <ProviderLogo provider={resolveModelBrandLogo(row.model)} size={14} className="shrink-0" />
               <span className="min-w-0 flex-1 truncate">{row.model.name}</span>
               <span className="shrink-0 text-[12px] text-muted-foreground-3">{row.model.routeLabel}</span>
               {row.active && <Check className="size-3.5 shrink-0 text-foreground" />}
-            </button>
+            </Pressable>
           );
         }
         return (
-          <button key={`effort:${row.effort}`} {...props}>
+          <Pressable key={`effort:${row.effort}`} {...props}>
             <Brain strokeWidth={1.6} className="size-4 shrink-0 text-muted-foreground-1" />
             <span className="min-w-0 flex-1 truncate">{row.label}</span>
             {row.active && <Check className="size-3.5 shrink-0 text-foreground" />}
-          </button>
+          </Pressable>
         );
       })}
     </ComposerMenu>

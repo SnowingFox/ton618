@@ -29,6 +29,7 @@ export interface ComposerMenuProps {
   anchorRef: React.RefObject<HTMLElement | null>;
   /** Index of the highlighted row; the rows carry it as `data-menu-idx`. */
   highlighted: number;
+  onHighlight: (index: number) => void;
   /** What the rows answer to. When it changes, the list goes back to the highlighted row. */
   listKey: string;
   /** Title of the open category or submenu: a header that leads back. */
@@ -43,12 +44,16 @@ export interface ComposerMenuProps {
 /**
  * The popup of the `@` and `/` menus (TON-465). It is never taller than the room it has, scrolls
  * inside with the edge fades, and keeps the highlighted row in view. The composer keeps the focus.
+ *
+ * Only the keys and a changed list scroll it. The pointer never does: the row under it would move
+ * away before the click, and the click would hit another one.
  */
 export function ComposerMenu({
   slot,
   label,
   anchorRef,
   highlighted,
+  onHighlight,
   listKey,
   backTitle,
   onBack,
@@ -59,11 +64,31 @@ export function ComposerMenu({
   const listRef = React.useRef<HTMLDivElement>(null);
   const [side] = React.useState(() => sideWithRoom(anchorRef.current));
 
+  /** The row the pointer highlighted last, until that highlight is drawn. */
+  const pointedRef = React.useRef<number | null>(null);
+  /** The pointer moved or turned its wheel since the list last scrolled or changed by itself. */
+  const pointingRef = React.useRef(false);
+
   React.useEffect(() => {
+    const pointed = pointedRef.current === highlighted;
+    pointedRef.current = null;
+    if (pointed) return;
+    pointingRef.current = false;
     listRef.current
       ?.querySelector<HTMLElement>(`[data-menu-idx="${highlighted}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [highlighted, listKey]);
+
+  const highlightPointed = (event: React.MouseEvent) => {
+    if (event.type === "mousemove") pointingRef.current = true;
+    // A row that came under a resting pointer by itself doesn't take the highlight.
+    if (!pointingRef.current || !(event.target instanceof Element)) return;
+    const row = event.target.closest<HTMLElement>("[data-menu-idx]");
+    const index = Number(row?.dataset.menuIdx);
+    if (!row || index === highlighted) return;
+    pointedRef.current = index;
+    onHighlight(index);
+  };
 
   return (
     <Popover
@@ -112,7 +137,17 @@ export function ComposerMenu({
           // The highlighted row stops short of the fades.
           viewportClassName="scroll-py-7"
         >
-          <div ref={listRef} role="listbox" aria-label={label} className="p-1">
+          <div
+            ref={listRef}
+            role="listbox"
+            aria-label={label}
+            onMouseMove={highlightPointed}
+            onMouseOver={highlightPointed}
+            onWheel={() => {
+              pointingRef.current = true;
+            }}
+            className="p-1"
+          >
             {children}
           </div>
         </EdgeFadeScrollArea>

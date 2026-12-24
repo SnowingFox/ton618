@@ -162,6 +162,53 @@ describe.skipIf(!hasChromium())("the @ and / menus fit in the window (TON-465)",
     expect(await look()).toMatchObject({ active: 14, activeSeen: true });
   }), TIMEOUT);
 
+  for (const height of [440, 580, 640]) {
+    test.concurrent(`rows stay where they are while the pointer moves over them, ${height} px high`, () => run({ width: 1280, height }, async ({ page, type, menu, look }) => {
+      const tops = () => menu.getByRole("option").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().top));
+      for (const key of ["@", "/"]) {
+        await page.mouse.move(5, 5);
+        await type(key);
+        const before = await tops();
+        const list = await menu.locator('[data-slot="composer-menu-viewport"]').boundingBox();
+        // Every row in sight, also the last one that is only half there.
+        const inSight = before.flatMap((top, i) => (top + 6 < list.y + list.height ? [i] : []));
+        expect(inSight.length).toBeGreaterThan(3);
+        for (const i of inSight) {
+          await page.mouse.move(list.x + 60, before[i] + 5);
+          await Bun.sleep(60);
+          expect((await look()).active).toBe(i);
+          expect(await tops()).toEqual(before);
+        }
+        // The keys go on from the row under the pointer, and scroll again.
+        await page.keyboard.press("ArrowDown");
+        expect(await look()).toMatchObject({ active: inSight.at(-1) + 1, activeSeen: true });
+      }
+    }), TIMEOUT);
+  }
+
+  test.concurrent("the highlight follows the wheel, so it never stays on a row out of sight", () => run({ width: 1280, height: 440 }, async ({ page, type, menu, look }) => {
+    await type("/");
+    const list = await menu.locator('[data-slot="composer-menu-viewport"]').boundingBox();
+    await page.mouse.move(list.x + 60, list.y + 80);
+    await page.mouse.wheel(0, 200);
+    for (let i = 0; i < 40 && (await look()).active < 5; i += 1) await Bun.sleep(25);
+    expect((await look()).active).toBeGreaterThanOrEqual(5);
+    expect((await look()).activeSeen).toBe(true);
+  }), TIMEOUT);
+
+  test.concurrent("a click picks the row the pointer rests on, and the draft stays", () => run({ width: 1280, height: 440 }, async ({ page, box, menu }) => {
+    await box.fill(" Check the outstanding release tasks for me.");
+    await box.evaluate((el) => el.setSelectionRange(0, 0));
+    await page.keyboard.type("/");
+    const row = await menu.getByRole("option", { name: /Outcomes/ }).boundingBox();
+    await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+    await Bun.sleep(160);
+    await page.mouse.down();
+    await page.mouse.up();
+    for (let i = 0; i < 40 && (await box.inputValue()).startsWith("/ "); i += 1) await Bun.sleep(25);
+    expect(await box.inputValue()).toBe("/outcomes Check the outstanding release tasks for me.");
+  }), TIMEOUT);
+
   test.concurrent("Escape goes one step back, a click elsewhere closes, and a click on a row picks it", () => run({ width: 900, height: 560, path: "/threads/th-a", side: true }, async ({ page, box, type, menu }) => {
     await type("/reasoning");
     await page.keyboard.press("Enter");

@@ -31,9 +31,7 @@ packages/views/composer/composer-attachments.tsx 4
 packages/views/composer/context-usage-popover.tsx 3
 packages/views/composer/harness-menu.tsx 4
 packages/views/composer/mention-hover-card.tsx 1
-packages/views/composer/mention-menu.tsx 2
 packages/views/composer/permission-menu.tsx 3
-packages/views/composer/slash-menu.tsx 4
 packages/views/devboxes/job-progress.tsx 1
 packages/views/devtool/controls.tsx 3
 packages/views/devtool/devtool.tsx 2

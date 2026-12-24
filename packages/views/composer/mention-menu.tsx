@@ -12,7 +12,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { FolderTypeIcon, Skeleton, cn } from "@ton618/ui";
+import { FolderTypeIcon, Pressable, Skeleton, cn } from "@ton618/ui";
 import type { CaptainAvatar as CaptainAvatarValue } from "@ton618/core";
 import { CaptainAvatar } from "../captains/captain-avatar";
 import { fileIconForName } from "../thread/file-workspace";
@@ -119,13 +119,12 @@ function EntityIcon({ entity }: { entity: MentionEntity }): React.JSX.Element {
   }
 }
 
-export interface MentionMenuProps extends Pick<ComposerMenuProps, "anchorRef" | "highlighted" | "listKey" | "onBack" | "onDismiss"> {
+export interface MentionMenuProps extends Pick<ComposerMenuProps, "anchorRef" | "highlighted" | "onHighlight" | "listKey" | "onBack" | "onDismiss"> {
   rows: readonly MentionRow[];
   /** Category drilled into (shows a back header), or null at the root. */
   category: MentionCategoryId | null;
   loading: boolean;
   fileNotice?: string;
-  onHighlight: (index: number) => void;
   onSelectRow: (row: MentionRow) => void;
 }
 
@@ -136,7 +135,6 @@ export function MentionMenu({
   highlighted,
   loading,
   fileNotice,
-  onHighlight,
   onSelectRow,
   ...menu
 }: MentionMenuProps): React.JSX.Element {
@@ -165,8 +163,6 @@ export function MentionMenu({
           role: "option",
           "aria-selected": active,
           "data-menu-idx": idx,
-          // Not on enter: rows that scroll under a resting pointer don't take the highlight.
-          onMouseMove: () => !active && onHighlight(idx),
           onMouseDown: (e: React.MouseEvent) => {
             e.preventDefault();
             onSelectRow(row);
@@ -188,14 +184,14 @@ export function MentionMenu({
           return (
             <React.Fragment key={rowKey}>
             {headerNode}
-            <button {...common}>
+            <Pressable {...common}>
               <CategoryIcon id={row.category.id} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-[13px] leading-[18px] text-foreground">{row.category.label}</span>
                 <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{row.category.description}</span>
               </span>
               <ChevronRight className="size-3.5 shrink-0 text-muted-foreground-3" />
-            </button>
+            </Pressable>
             </React.Fragment>
           );
         }
@@ -203,13 +199,13 @@ export function MentionMenu({
         return (
           <React.Fragment key={rowKey}>
           {headerNode}
-          <button {...common}>
+          <Pressable {...common}>
             <EntityIcon entity={e} />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-[13px] leading-[18px] text-foreground">{e.label}</span>
               {e.subtitle && <span className="truncate text-[12px] leading-4 text-muted-foreground-2">{e.subtitle}</span>}
             </span>
-          </button>
+          </Pressable>
           </React.Fragment>
         );
       })}
