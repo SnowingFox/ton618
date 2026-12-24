@@ -149,7 +149,7 @@ func TestAFileThatChangesWhileItIsRead(t *testing.T) {
 			must(t, os.WriteFile(p+".new", []byte("12345"), 0o644))
 			must(t, os.Rename(p+".new", p))
 		},
-		"another mode": func(t *testing.T, p string) { must(t, os.Chmod(p, 0o600)) },
+		"another mode": func(t *testing.T, p string) { must(t, os.Chmod(p, 0o700)) }, // no umask gives a new file this one
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
