@@ -21,9 +21,9 @@ func lastRun(r db.CloudSandboxRow, at time.Time) (from, to time.Time) {
 	return *r.LastRunningAt, at
 }
 
-// lastSeen is until when r counts as running, when nobody knows whether it ran up to now. A pass meters only what it saw run,
-// and ExpiresAt moves only when the provider has confirmed that it lets r run until then. Not every provider does: Agent37
-// sleeps after an hour without use, however long a person has extended it. So without a pass that counts for idleGrace only.
+// lastSeen is until when r counts as running, when nobody knows whether it ran up to now. A pass meters only what it saw run.
+// ExpiresAt moves only when the provider has confirmed that it lets r run until then, and without a pass that counts for
+// idleGrace at most. With a timer of its own (Agent37) even that proves nothing, so only what was metered counts.
 func (s *Service) lastSeen(r db.CloudSandboxRow, now time.Time) time.Time {
 	last := now
 	if r.ExpiresAt != nil && r.ExpiresAt.Before(last) {
@@ -33,7 +33,7 @@ func (s *Service) lastSeen(r db.CloudSandboxRow, now time.Time) time.Time {
 		if longest := r.MeteredAt.Add(s.idleGrace()); longest.Before(last) {
 			last = longest
 		}
-		if r.MeteredAt.After(last) {
+		if r.MeteredAt.After(last) || s.ownTimer(r) {
 			last = *r.MeteredAt
 		}
 	}
@@ -41,6 +41,29 @@ func (s *Service) lastSeen(r db.CloudSandboxRow, now time.Time) time.Time {
 		return now
 	}
 	return last
+}
+
+func (s *Service) ownTimer(r db.CloudSandboxRow) bool {
+	e := s.entry(r.ServiceID)
+	return e != nil && e.driver != nil && e.driver.Capabilities().OwnTimer
+}
+
+// ranUntil is lastSeen before a call that wakes or deletes r: after it, nobody can tell any more that r slept. A provider with
+// a timer of its own is asked first. No clear answer in time: only what was metered counts.
+func (s *Service) ranUntil(ctx context.Context, r db.CloudSandboxRow, now time.Time) time.Time {
+	if e := s.entry(r.ServiceID); s.ownTimer(r) && r.ProviderRef != "" && s.reachable(e, now) {
+		actx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		info, err := s.providerInfo(actx, e, r)
+		switch {
+		case err != nil:
+		case info.State == ProviderRunning:
+			return now
+		case (info.State == ProviderPaused || info.State == ProviderStopped) && info.PausedAt.Before(now):
+			return info.PausedAt // when it doesn't say since when, that is before everything, and nothing is billed
+		}
+	}
+	return s.lastSeen(r, now)
 }
 
 // meter bills the time from metered_at to at, and never more than the last run, whatever led here (TON-487). Every stretch
@@ -84,7 +107,7 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 // last seen: the next stretch begins now, and again with the answer (woken).
 func (s *Service) meterBeforeWake(ctx context.Context, r db.CloudSandboxRow) (woken func()) {
 	now := s.now()
-	seen := s.lastSeen(r, now)
+	seen := s.ranUntil(ctx, r, now)
 	if !seen.Before(now) {
 		return func() {}
 	}

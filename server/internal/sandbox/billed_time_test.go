@@ -15,6 +15,13 @@ import (
 type timedDriver struct {
 	*fake.Driver
 	started, paused time.Time
+	ownTimer        bool
+}
+
+func (d timedDriver) Capabilities() sandbox.Capabilities {
+	c := d.Driver.Capabilities()
+	c.OwnTimer = d.ownTimer
+	return c
 }
 
 func (d timedDriver) Info(ctx context.Context, m sandbox.CallMeta, ref string) (sandbox.Info, error) {
@@ -34,10 +41,15 @@ func (timedDriver) ConnectPTY(context.Context, sandbox.CallMeta, sandbox.Conn, u
 // says is the service with a provider that names these times.
 func (e *env) says(started, paused time.Time) *sandbox.Service {
 	e.t.Helper()
+	return e.serves(func(d *fake.Driver) sandbox.Driver { return timedDriver{d, started, paused, false} })
+}
+
+func (e *env) serves(driver func(*fake.Driver) sandbox.Driver) *sandbox.Service {
+	e.t.Helper()
 	svc := sandbox.New(sandbox.Options{Store: e.store, Config: e.cfg, Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope(), ServerWSURL: "ws://test/ws/nodes",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
 			if d := e.drivers[row.ID]; d != nil {
-				return timedDriver{d, started, paused}, nil
+				return driver(d), nil
 			}
 			return nil, sandbox.ErrUnsupported
 		}}})
@@ -95,6 +107,15 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 		e.drivers[r.ServiceID].Expire(r.ProviderRef)
 		time.Sleep(60 * time.Millisecond)
 		return release
+	}
+	// Its provider has a timer of its own. The last pass was 3 minutes ago, and it may run for another hour.
+	ownTimer := func(e *env, r db.CloudSandboxRow, sleeps bool, since time.Time) {
+		e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '3 minutes', expires_at = NOW() + INTERVAL '1 hour' WHERE id = $1`, r.ID)
+		if sleeps {
+			e.drivers[r.ServiceID].Expire(r.ProviderRef)
+			time.Sleep(60 * time.Millisecond)
+		}
+		e.svc = e.serves(func(d *fake.Driver) sandbox.Driver { return timedDriver{d, time.Time{}, since, true} })
 	}
 	const all, unseen = 5 * 60, 2
 	for name, tc := range map[string]struct {
@@ -196,10 +217,53 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 			}
 			e.deleteThread(r)
 		}, 1, protocol.CloudSandboxKilled},
-		"somebody extended it, and the provider has its own timer": {func(e *env, r db.CloudSandboxRow) {
+		"its end comes long after the last pass": {func(e *env, r db.CloudSandboxRow) {
 			e.sql(`UPDATE cloud_sandboxes SET expires_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
 			e.deleteThread(r)
 		}, unseen, protocol.CloudSandboxKilled},
+		"it slept by its provider's own timer, then the next turn": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, ago(2*time.Minute))
+			if _, err := e.ensure(); err != nil {
+				e.t.Fatal(err)
+			}
+			e.svc.Reconcile(ctx)
+		}, 1, protocol.CloudSandboxRunning},
+		"it slept by its provider's own timer, then its thread is deleted": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, ago(2*time.Minute))
+			e.deleteThread(r)
+		}, 1, protocol.CloudSandboxKilled},
+		"the provider with its own timer doesn't say since when it sleeps": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, time.Time{})
+			e.deleteThread(r)
+		}, 0, protocol.CloudSandboxKilled},
+		"a pass finds it asleep by its provider's own timer, without a time": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, time.Time{})
+			e.svc.Reconcile(ctx)
+		}, 0, protocol.CloudSandboxPaused},
+		"the provider with its own timer gives no answer before a wake": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, ago(2*time.Minute))
+			e.drivers[r.ServiceID].FailNext("info", noAnswer())
+			if _, err := e.ensure(); err != nil {
+				e.t.Fatal(err)
+			}
+			e.svc.Reconcile(ctx)
+		}, 0, protocol.CloudSandboxRunning},
+		"the provider with its own timer has lost it": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, true, time.Time{})
+			e.drivers[r.ServiceID].Forget(r.ProviderRef)
+			e.svc.Reconcile(ctx)
+		}, 0, protocol.CloudSandboxKilled},
+		"it runs at a provider with its own timer, then the next turn": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, false, time.Time{})
+			if _, err := e.ensure(); err != nil {
+				e.t.Fatal(err)
+			}
+			e.svc.Reconcile(ctx)
+		}, 3, protocol.CloudSandboxRunning},
+		"it runs at a provider with its own timer, then its thread is deleted": {func(e *env, r db.CloudSandboxRow) {
+			ownTimer(e, r, false, time.Time{})
+			e.deleteThread(r)
+		}, 3, protocol.CloudSandboxKilled},
 		"its end is confirmed hours later": {func(e *env, r db.CloudSandboxRow) {
 			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
 			e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'unproven', save_use = use_count, save_tries = 1 WHERE id = $1`, r.ID)
@@ -253,11 +317,11 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 			got := e.get(r.ID)
 			var seconds, longest int64
 			for _, u := range e.bill.usages {
-				if u.SandboxID == r.ID && u.Seconds > 60 { // what the setup metered is less
+				if u.SandboxID == r.ID && u.Seconds > 30 { // what the setup metered is less
 					seconds, longest = seconds+u.Seconds, max(longest, u.Seconds)
 				}
 			}
-			if got.State != tc.state || (seconds+20)/60 != tc.minutes || got.RunSeconds/60 != seconds/60 {
+			if got.State != tc.state || (seconds+20)/60 != tc.minutes || (got.RunSeconds+20)/60 != tc.minutes {
 				t.Errorf("%s, %d seconds were billed, the longest window has %d, the row says %d; want %d minutes and %s", got.State, seconds, longest, got.RunSeconds, tc.minutes, tc.state)
 			}
 		})

@@ -86,6 +86,7 @@ type Capabilities struct {
 	MemoryPause    bool          // pause keeps RAM + processes
 	TimeoutAction  bool          // provider pauses/kills on its own at the TTL
 	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
+	OwnTimer       bool          // it also pauses by a timer of its own, whatever SetTimeout has confirmed
 	MaxRun         time.Duration // 0 = unlimited
 	Isolation      Isolation
 	RootApart      bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
