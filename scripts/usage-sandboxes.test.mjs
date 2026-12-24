@@ -129,7 +129,8 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
         expect([width, "above the bar", Math.max(await bottom(left), await bottom(of)) <= 0]).toEqual([width, "above the bar", true]);
       }
       await card.getByText(hint).waitFor();
-      expect(await t.page.getByText(/\b(19\.9|20)\b.*hours/).count()).toBe(0);
+      // The counted minutes / 60, as before. Only next to the unit: a row can say "Idle since 12:20".
+      expect(await t.page.locator("body").innerText()).not.toMatch(/\b(19\.9|20) ?(free )?(h|hours)\b/);
       await t.close();
     }
   }, 40_000);
