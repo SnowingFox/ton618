@@ -69,13 +69,7 @@ func (s *Service) ranUntil(ctx context.Context, r db.CloudSandboxRow, now time.T
 // meter bills the time from metered_at to at, and never more than the last run, whatever led here (TON-487). Every stretch
 // counts once: when somebody else has metered since r was read, nothing happens. It reports whether the cost has changed.
 func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time) bool {
-	if r.Kind == string(protocol.CloudSandboxKindTest) {
-		return false
-	}
-	if r.MeteredAt == nil { // nobody knows since when it runs: it counts from here on
-		if _, err := s.db.MeterCloudSandbox(ctx, r.ID, nil, 0, 0, at); err != nil {
-			s.logSandbox(r, "meter: %v", err)
-		}
+	if r.Kind == string(protocol.CloudSandboxKindTest) || r.MeteredAt == nil { // nobody knows since when it runs
 		return false
 	}
 	from, to := lastRun(r, at)
@@ -102,27 +96,55 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 	return micros != 0
 }
 
-// meterBeforeWake is for a call that wakes r in case its provider has paused it meanwhile. It comes before that call, so that
-// a server that dies in between leaves no sleep to be billed. When r can have slept, nobody pays for the time since it was
-// last seen: the next stretch begins now, and again with the answer (woken).
-func (s *Service) meterBeforeWake(ctx context.Context, r db.CloudSandboxRow) (woken func()) {
-	now := s.now()
-	seen := s.ranUntil(ctx, r, now)
-	if !seen.Before(now) {
-		return func() {}
+// meterBeforeWake is for a call that wakes r in case it sleeps. Even a look right before it can't tell, because r can fall
+// asleep before the call arrives, and the call can take minutes. So the bill ends here, and from here on nobody knows since
+// when r runs: that is what an empty metered_at says to every server, also after this one died. The next stretch begins with
+// a good answer, or when a pass sees it run. answered has to be called with what came back.
+func (s *Service) meterBeforeWake(ctx context.Context, r db.CloudSandboxRow) (answered func(error)) {
+	if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
+		r = cur
 	}
-	begin := func() {
-		if err := s.db.SetCloudSandboxMetered(ctx, r.ID, s.now()); err != nil {
-			s.logSandbox(r, "meter: %v", err)
+	if r.State != protocol.CloudSandboxRunning {
+		return func(error) {}
+	}
+	s.countWake(r.ID, 1) // first, so that no pass begins a stretch while the call is under way
+	s.meter(ctx, r, s.ranUntil(ctx, r, s.now()))
+	if err := s.db.ForgetCloudSandboxMetered(ctx, r.ID); err != nil {
+		s.logSandbox(r, "meter: %v", err)
+	}
+	return func(err error) {
+		if err == nil {
+			if err := s.db.SetCloudSandboxMetered(ctx, r.ID, s.now()); err != nil {
+				s.logSandbox(r, "meter: %v", err)
+			}
 		}
+		s.countWake(r.ID, -1)
 	}
-	s.meter(ctx, r, seen)
-	begin()
-	return begin
+}
+
+// countWake counts the calls of this server that may wake a sandbox now.
+func (s *Service) countWake(id string, by int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.wakes[id] += by; s.wakes[id] == 0 {
+		delete(s.wakes, id)
+	}
 }
 
 // meterRunning meters r, which its provider says is running, and tells viewers (run time and cost on the footer).
 func (s *Service) meterRunning(ctx context.Context, r db.CloudSandboxRow, now time.Time) {
+	s.mu.Lock()
+	waking := s.wakes[r.ID] > 0
+	s.mu.Unlock()
+	if waking {
+		return // it may have been asleep a moment ago, and the call knows more
+	}
+	if r.MeteredAt == nil { // it runs, and nobody knows since when: it counts from here on
+		if _, err := s.db.MeterCloudSandbox(ctx, r.ID, nil, 0, 0, s.now()); err != nil {
+			s.logSandbox(r, "meter: %v", err)
+		}
+		return
+	}
 	if s.meter(ctx, r, now) {
 		if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
 			s.emit(cur)
