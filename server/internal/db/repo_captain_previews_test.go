@@ -45,6 +45,12 @@ func TestCaptainPreviewLeavesOutRoutineTurns(t *testing.T) {
 		"only wide blanks":                {protocol.TurnRecord{}, []protocol.ChatBlock{text("\u00a0\u2003")}, "Earlier.", true},
 		"a message without a mark":        {protocol.TurnRecord{Source: from("")}, []protocol.ChatBlock{text("Told TH-7.")}, "Told TH-7.", true},
 		"a person":                        {protocol.TurnRecord{}, []protocol.ChatBlock{text("All good."), text("[no-reply]")}, "All good.", true},
+		"a note to itself":                {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("All is out.\n\n[no-reply]")}, "Earlier.", true},
+		"a note, a person only got that":  {protocol.TurnRecord{}, []protocol.ChatBlock{text("Looking."), text("All is out.\n\n[no-reply]")}, "All is out.", true},
+		"a note after a person's answer":  {protocol.TurnRecord{}, []protocol.ChatBlock{text("Yes."), steer(from(done)), text("All is out.\n[no-reply]")}, "Yes.", true},
+		"a note, a person wrote later":    {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("PR 1 is ready."), steer(nil), text("All is out.\n[no-reply]")}, "All is out.", true},
+		"a note, marked for the owner":    {protocol.TurnRecord{Source: from(routine)}, []protocol.ChatBlock{{Kind: protocol.BlockKindToolCall, ToolName: protocol.ForOwnerToolName}, text("It is 7.\n[no-reply]")}, "It is 7.", true},
+		"a mention of the marker":         {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("I end with [no-reply]")}, "I end with [no-reply]", true},
 		"another thread is as before":     {protocol.TurnRecord{Source: from(routine)}, []protocol.ChatBlock{text("Told TH-7.")}, "Told TH-7.", false},
 	} {
 		t.Run(name, func(t *testing.T) {

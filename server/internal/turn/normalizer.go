@@ -302,3 +302,20 @@ func (n *Normalizer) AccumulatedText() string {
 	defer n.mu.Unlock()
 	return n.finalText.String()
 }
+
+// Answer is what the turn says to its reader (protocol.AnswerOf). text is the harness's text of the whole turn: it stays
+// as it is when no part of it is silent. personAsked: whoever started the turn is owed an answer.
+func (n *Normalizer) Answer(personAsked bool, text string) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	ends, asked, marked := n.blocks.Said(personAsked)
+	if len(ends) == 0 { // a harness that streamed nothing
+		ends = []protocol.TurnText{{Seq: max(asked, 0) + 1, Text: text}}
+		_, marked = protocol.SilentReply(text)
+	}
+	if !marked {
+		return text
+	}
+	answer, _ := protocol.AnswerOf(ends, asked)
+	return answer.Text
+}

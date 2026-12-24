@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { TextBlock, TurnRecord } from "@ton618/core";
-import { isSilentReplyText, mayBecomeSilentReply } from "./chat-silent-turn-model";
+import cases from "../../../server/internal/protocol/testdata/silent_replies.json";
+import { isSilentReplyText, mayBecomeSilentReply, silentReplyNote, withoutArrivingMarker } from "./chat-silent-turn-model";
 import { crewTurnView } from "./crew-update-visibility";
 import { partitionTurnBlocks, splitTurnIntoSegments } from "./transcript-segments";
 
@@ -22,6 +23,21 @@ describe("text that could still become [no-reply]", () => {
     }
     // "[" alone waits; the next character decides.
     expect([mayBecomeSilentReply("["), mayBecomeSilentReply("[t")]).toEqual([true, false]);
+  });
+});
+
+describe("a text whose last line is only the marker (TON-484)", () => {
+  test("is silent as a whole, by the same cases as on the server", () => {
+    for (const { text, silent, note } of cases) expect([text, silentReplyNote(text)]).toEqual([text, silent ? note : null]);
+  });
+
+  test("the marker never shows while it arrives, and the words above it do", () => {
+    const text = "The release is out.\n\n`[no-reply]`\n[no-reply]";
+    for (let end = 1; end <= text.length; end += 1) {
+      const shown = withoutArrivingMarker(text.slice(0, end));
+      expect([end, shown.trimEnd()]).toEqual([end, text.slice(0, Math.min(end, 19)).trimEnd()]);
+    }
+    for (const other of ["See [no", "One.\n[note] two", "One.\n[no-reply] is a marker", "One.\n\n"]) expect(withoutArrivingMarker(other)).toBe(other);
   });
 });
 

@@ -118,3 +118,8 @@ type MessageSource struct {
 	// restart: the turn it goes on with.
 	CutTurnID string `json:"cutTurnId,omitempty"`
 }
+
+// FromPerson: a person wrote the message, here or in a connected chat.
+func (s *MessageSource) FromPerson() bool {
+	return s == nil || s.Kind == "" || s.Kind == MessageSourceConnector
+}
