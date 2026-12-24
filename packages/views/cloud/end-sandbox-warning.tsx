@@ -13,8 +13,9 @@ export function endSeen(sb: Seen): CloudEndSeen {
 export function endSandboxWarning(sb: Seen): string {
   const fresh = "The next message starts a fresh sandbox.";
   if (!sb.used) return `Nothing ran in it yet. ${fresh}`;
-  if (!sb.savesFirst) return `It is deleted with all work in it that isn't pushed. ${fresh}`;
-  return `${sb.busy ? (isSharedSandbox(sb) ? "Every turn that runs in it stops. " : "The running turn stops. ") : ""}Its work is saved first. If something can't be saved, the sandbox is paused instead, and you can decide again.`;
+  const all = sb.busy && isSharedSandbox(sb) ? "Every turn that runs in it stops. " : "";
+  if (!sb.savesFirst) return `${all}It is deleted with all work in it that isn't pushed. ${fresh}`;
+  return `${all || (sb.busy ? "The running turn stops. " : "")}Its work is saved first. If something can't be saved, the sandbox is paused instead, and you can decide again.`;
 }
 
 export function EndSandboxWarning({

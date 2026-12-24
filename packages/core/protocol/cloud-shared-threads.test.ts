@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isSharedSandbox, otherThreadsWork } from "./cloud-shared-threads";
+import { allThreadsWork, isSharedSandbox, otherThreadsWork, wasSharedSandbox } from "./cloud-shared-threads";
 
 const main = { id: "th-1", code: "TH-1", title: "Checkout" }, prices = { id: "th-2", code: "TH-2", title: "Prices" }, search = { id: "th-3", code: "TH-3" };
 
@@ -29,5 +29,17 @@ describe("whose work a shared sandbox holds (TON-430)", () => {
 
   it("the memory list names its thread in other fields", () => {
     assert.equal(otherThreadsWork({ threadId: "th-1", threadCode: "TH-1", threadTitle: "Checkout", sharedWith: [prices] }, "th-2"), 'It also holds work of "Checkout".');
+  });
+
+  it("a question that names only the sandbox names all its threads", () => {
+    assert.equal(allThreadsWork({ thread: main }), "");
+    assert.equal(allThreadsWork({ thread: main, sharedWith: [prices], sharedHidden: 1 }), 'It holds work of "Checkout", "Prices" and 1 more thread.');
+    assert.equal(allThreadsWork({ sharedHidden: 1 }), "It holds work of 2 other threads.");
+    assert.equal(allThreadsWork({ noThread: true, leftUnsaved: [prices] }), 'It holds work of "Prices".');
+  });
+
+  it("knows one that was shared before, also when nobody else is left", () => {
+    for (const sb of [{ wasShared: true }, { sharedClosed: true }, { noThread: true }, { sharedHidden: 1 }]) assert.equal(wasSharedSandbox(sb), true);
+    assert.equal(wasSharedSandbox({}), false);
   });
 });

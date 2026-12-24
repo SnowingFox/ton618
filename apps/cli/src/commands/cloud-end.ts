@@ -1,4 +1,4 @@
-import { otherThreadsWork, type CloudSandbox } from '@ton618/core/protocol';
+import { allThreadsWork, isSharedSandbox, type CloudSandbox } from '@ton618/core/protocol';
 import { confirmDestructive } from '../cli/confirm';
 import type { GlobalCliOptions, TonCommandRuntime } from '../runtime';
 
@@ -18,12 +18,13 @@ export const endSandboxAsSeen = async (
     : sandbox.savesFirst
       ? "Its work is saved first. If something can't be saved, it is paused instead, and you can end it again."
       : "It is deleted with all work in it that isn't pushed.";
-  const others = otherThreadsWork(sandbox);
+  const threads = allThreadsWork(sandbox);
+  const stops = sandbox.busy && isSharedSandbox(sandbox) ? 'Every turn that runs in it stops. ' : '';
   await confirmDestructive(
     runtime,
     options,
-    `End sandbox ${id}? ${others && `${others} `}${work} The next message starts a fresh sandbox.`,
-    `end sandbox ${id}`
+    `End sandbox ${id}? ${threads && `${threads} `}${stops}${work} The next message starts a fresh sandbox.`,
+    `end sandbox ${id}${threads && ` (${threads.slice(0, -1)})`}`
   );
   return client.killCloudSandbox(id, { id, use: sandbox.useCount ?? 0, failure: sandbox.failure ?? 0, noSave: !sandbox.savesFirst });
 };

@@ -14,7 +14,7 @@ import type {
   MachineDetail,
   Prebuild,
 } from "../protocol/machines";
-import { SHARED_THREAD_FIELDS, isSharedSandbox } from "../protocol/cloud-shared-threads";
+import { SHARED_THREAD_FIELDS, wasSharedSandbox } from "../protocol/cloud-shared-threads";
 import type { ExecutionTarget } from "../protocol/targets";
 import {
   applyPairingToList,
@@ -146,7 +146,7 @@ export function nextThreadSandbox(
     if (older && prevLive) return prev;
     return sb;
   }
-  return ended ? null : keepSharedThreads(prev, sb);
+  return ended ? null : sb;
 }
 
 export function applyMachineOrCloudWorkspaceEvent(
@@ -222,9 +222,11 @@ export function applyMachineOrCloudWorkspaceEvent(
           // The thread's live sandbox follows the newest one (a new sandbox after an idle kill
           // replaces the ended one without a reload, TON-209). A late event about an older
           // sandbox never overwrites a newer one; its end clears only itself.
-          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
-            nextThreadSandbox(prev, sb),
-          );
+          const before = queryClient.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId));
+          queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) => {
+            const next = nextThreadSandbox(prev, sb);
+            return next && next !== prev ? keepSharedThreads(prev, next) : next;
+          });
           queryClient.setQueryData<CloudThreadUsage>(queryKeys.cloud.threadUsage(sb.threadId), (prev) => {
             if (!prev) return prev;
             const latest = prev.latest;
@@ -232,8 +234,8 @@ export function applyMachineOrCloudWorkspaceEvent(
             return { ...prev, latest: keepSharedThreads(latest, sb) };
           });
           void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
-          const now = queryClient.getQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId));
-          if (now && isSharedSandbox(now)) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(sb.threadId) });
+          // A new use can be the first one of another thread, and this event doesn't say whose it is.
+          if (before && (wasSharedSandbox(before) || (before.id === sb.id && before.useCount !== sb.useCount))) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(sb.threadId) });
         }
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       } else if (event.threadId) {

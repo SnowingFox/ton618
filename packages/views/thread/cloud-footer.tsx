@@ -57,6 +57,7 @@ import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-
 import { CloudStateMark } from "../cloud/cloud-state";
 import { CloudMemoryLink } from "../cloud/cloud-memory-link";
 import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
+import { useEndQuestion } from "../cloud/use-end-question";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { waitsForPlace } from "./setup-environment-model";
@@ -343,8 +344,7 @@ function CloudOwnerMenu({
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
-  // What the person saw when they were asked. Their answer is about that, not about what the sandbox is by then.
-  const [asked, setAsked] = React.useState<CloudSandbox | null>(null);
+  const { asked, reading, ask, clear } = useEndQuestion(sandbox);
   const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
     !readOnly &&
@@ -373,7 +373,7 @@ function CloudOwnerMenu({
   return (
     <DropdownMenu
       onOpenChange={(o) => {
-        if (!o) setAsked(null);
+        if (!o) clear();
       }}
     >
       <DropdownMenuTrigger
@@ -443,26 +443,17 @@ function CloudOwnerMenu({
           </DropdownMenuItem>
         )}
         {(running || paused) && <DropdownMenuSeparator />}
-        {canManage && sandbox && (asked ? (
+        {canManage && sandbox && (
           <DropdownMenuItem
-            closeOnClick
-            disabled={kill.isPending}
-            onClick={() => kill.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr })}
+            closeOnClick={Boolean(asked)}
+            disabled={reading || kill.isPending}
+            onClick={() => (asked ? kill.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr }) : void ask())}
             className="text-destructive data-[highlighted]:text-destructive"
           >
             <Square className="size-3.5" />
-            <span className="flex-1">Confirm: end sandbox</span>
+            <span className="flex-1">{asked ? "Confirm: end sandbox" : "End sandbox"}</span>
           </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            closeOnClick={false}
-            onClick={() => setAsked(sandbox)}
-            className="text-destructive data-[highlighted]:text-destructive"
-          >
-            <Square className="size-3.5" />
-            <span className="flex-1">End sandbox</span>
-          </DropdownMenuItem>
-        ))}
+        )}
         {canManage && asked && <EndSandboxWarning sandbox={asked} from={from} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>

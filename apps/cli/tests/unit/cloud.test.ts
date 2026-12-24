@@ -345,7 +345,7 @@ describe('ton cloud', () => {
     await ask({});
     await ask({ sharedWith: [{ id: 'th-2', code: 'TH-13', title: 'Prices' }], sharedHidden: 1 });
     expect(asked[0]).toStartWith(`End sandbox ${SBX_RUN}? Its work is saved first.`);
-    expect(asked[1]).toStartWith(`End sandbox ${SBX_RUN}? It also holds work of "Prices" and 1 more thread. Its work is saved first.`);
+    expect(asked[1]).toStartWith(`End sandbox ${SBX_RUN}? It holds work of "Fix login", "Prices" and 1 more thread. Every turn that runs in it stops. Its work is saved first.`);
   });
 
   test('extend posts {minutes} and validates the range', async () => {

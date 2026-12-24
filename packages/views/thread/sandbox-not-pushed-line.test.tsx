@@ -157,6 +157,7 @@ describe("the End confirmation", () => {
     expect(text(shared)).toStartWith('It also holds work of "Prices". Every turn that runs in it stops. Its work is saved first.');
     expect(text(shared, "th-2")).toStartWith('It also holds work of "Checkout". Every turn');
     expect(text({ ...running, thread })).toStartWith("Its work is saved first.");
+    expect(text({ ...shared, savesFirst: undefined })).toStartWith('It also holds work of "Prices". Every turn that runs in it stops. It is deleted with all work');
   });
   test("one that nobody used has nothing to lose", () => {
     expect(endSandboxWarning({ id: "sbx_1" })).toStartWith("Nothing ran in it yet.");

@@ -251,6 +251,8 @@ export function writeCloudSandbox(queryClient: QueryClient, sb: CloudSandbox) {
     queryClient.setQueryData<CloudSandbox | null>(queryKeys.cloud.thread(sb.threadId), (prev) =>
       nextThreadSandbox(prev, sb),
     );
+    // The other threads of a shared sandbox show the same one (TON-430).
+    queryClient.setQueriesData<CloudSandbox | null>({ queryKey: ["cloud", "thread"] }, (prev) => (prev?.id === sb.id ? nextThreadSandbox(prev, sb) : prev));
     void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.threadUsage(sb.threadId) });
   }
 }

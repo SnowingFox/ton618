@@ -21,6 +21,7 @@ import { CloudSizePicker } from "../../cloud/cloud-size-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
 import { SharedSandboxThreads } from "../../cloud/shared-sandbox-threads";
+import { useEndQuestion } from "../../cloud/use-end-question";
 import { AppLink, useNavigation } from "../../navigation";
 import { useSettingsWorkspace } from "../settings-workspace";
 import { UsageCard } from "./usage-parts";
@@ -196,11 +197,10 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
   const nav = useNavigation();
   const pause = usePauseCloudSandbox();
   const end = useKillCloudSandbox();
-  // What the person saw when they were asked: their answer is about that.
-  const [asked, setAsked] = React.useState<CloudMemorySandbox | null>(null);
+  const { asked, reading, ask, clear } = useEndQuestion(sb);
   const onError = (e: Error) => toast.error(e.message);
   return (
-    <DropdownMenu onOpenChange={(open) => { if (!open) setAsked(null); }}>
+    <DropdownMenu onOpenChange={(open) => { if (!open) clear(); }}>
       <MenuTrigger sandbox={sb} />
       <DropdownMenuContent align="end" className="w-52 flat-overlay">
         {sb.threadId && (
@@ -221,13 +221,13 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
         <DropdownMenuItem
           variant="destructive"
           closeOnClick={Boolean(asked)}
-          disabled={end.isPending || sb.state === "killing"}
+          disabled={reading || end.isPending || sb.state === "killing"}
           className="data-[variant=destructive]:data-[highlighted]:bg-popover-hover"
-          onClick={() => (asked ? end.mutate({ id: asked.id, seen: endSeen(asked) }, { onError }) : setAsked(sb))}
+          onClick={() => (asked ? end.mutate({ id: asked.id, seen: endSeen(asked) }, { onError }) : void ask())}
         >
           <Square /> {asked ? "Confirm: end" : "End"}
         </DropdownMenuItem>
-        {asked && <EndSandboxWarning sandbox={{ ...asked, busy: asked.working }} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
+        {asked && <EndSandboxWarning sandbox={asked} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

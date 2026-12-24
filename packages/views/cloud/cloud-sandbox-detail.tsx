@@ -2,6 +2,7 @@ import * as React from "react";
 import { FileText, MoreHorizontal, Pause, Play, Square, TimerReset } from "lucide-react";
 import {
   isSharedSandbox,
+  wasSharedSandbox,
   useAuthMe,
   useCloudConfig,
   useCloudSandboxLogs,
@@ -73,6 +74,7 @@ import { CloudProblemLine } from "./cloud-problem-line";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 import { KeptChips } from "./kept-chips";
 import { SharedSandboxThreads } from "./shared-sandbox-threads";
+import { useEndQuestion } from "./use-end-question";
 import { SetupStepRows } from "../thread/setup-environment-block";
 import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
@@ -320,8 +322,7 @@ function CloudSandboxActions({
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
   const [confirmOpen, setConfirmOpen] = React.useState(false);
-  // What the person saw when they were asked. Their answer is about that, not about what the sandbox is by then.
-  const [asked, setAsked] = React.useState(sb);
+  const { asked, reading, ask } = useEndQuestion(sb);
   if (!isCloudSandboxLive(sb) || sb.state === "killing") return null;
   const running = sb.state === "running";
   const paused = sb.state === "paused";
@@ -367,7 +368,7 @@ function CloudSandboxActions({
           <span className="max-sm:sr-only">+1h</span>
         </Button>
       )}
-      <Popover open={confirmOpen} onOpenChange={setConfirmOpen}>
+      <Popover open={confirmOpen && Boolean(asked)} onOpenChange={setConfirmOpen}>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button variant="ghost" size="icon-sm" aria-label="More sandbox actions" />}
@@ -376,10 +377,8 @@ function CloudSandboxActions({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44 flat-overlay">
             <DropdownMenuItem
-              onClick={() => {
-                setAsked(sb);
-                setConfirmOpen(true);
-              }}
+              disabled={reading}
+              onClick={() => void ask().then((ok) => ok && setConfirmOpen(true))}
               className="text-destructive data-[highlighted]:text-destructive"
             >
               <Square className="size-3.5" />
@@ -413,9 +412,9 @@ function CloudSandboxActions({
               variant="outline"
               intent="danger"
               size="sm"
-              disabled={kill.isPending}
+              disabled={kill.isPending || !asked}
               onClick={() =>
-                kill.mutate(
+                asked && kill.mutate(
                   { id: asked.id, seen: endSeen(asked) },
                   {
                     onSuccess: () => toast.success("Ending sandbox"),
@@ -651,7 +650,7 @@ function CloudTurnList({
     <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
       {turns.map((t) => {
         const ms = t.running ? Math.max(0, now - Date.parse(t.startedAt)) : (t.durationMs ?? 0);
-        const threadId = t.thread?.id ?? (named || isSharedSandbox(sb) ? undefined : sb.threadId);
+        const threadId = t.thread?.id ?? (named || wasSharedSandbox(sb) ? undefined : sb.threadId);
         const href = threadId ? `/threads/${threadId}` : undefined;
         const body = (
           <>

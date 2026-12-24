@@ -4,7 +4,9 @@ import { QueryClient } from "@tanstack/react-query";
 import { WorkspaceWSClient } from "../api/ws-client";
 import type { CloudProjectSnapshots, CloudSandbox, CloudSnapshot } from "../protocol/cloud";
 import type { ThreadDetail } from "../protocol/targets";
+import { writeCloudSandbox } from "./cloud";
 import { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
+import { dropRefusedThread } from "./thread-access-loss";
 
 function makeControllableSocket() {
   const sockets: FakeSocket[] = [];
@@ -222,5 +224,43 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
     applyWorkspaceEventToQueryClient(client, { type: "cloud_sandbox.updated", threadId: "th-2" });
     assert.equal(client.getQueryState(queryKeys.cloud.thread("th-2"))?.isInvalidated, true);
     assert.equal(client.getQueryState(queryKeys.cloud.thread("th-7"))?.isInvalidated, false);
+  });
+
+  it("reads the thread's sandbox again after a new use: it can be another thread's first one (TON-430)", () => {
+    const client = new QueryClient();
+    const key = queryKeys.cloud.thread("th-1");
+    client.setQueryData(key, makeSandbox({ useCount: 2 }));
+    const send = (useCount: number) => applyWorkspaceEventToQueryClient(client, { type: "cloud_sandbox.updated", threadId: "th-1", sandbox: makeSandbox({ useCount, busy: true }) });
+    send(2);
+    assert.equal(client.getQueryState(key)?.isInvalidated, false);
+    send(3);
+    assert.equal(client.getQueryState(key)?.isInvalidated, true);
+  });
+
+  it("a full answer replaces the other threads of a shared sandbox, in each of its threads (TON-430)", () => {
+    const client = new QueryClient();
+    const shared = makeSandbox({ sharedWith: [{ id: "th-2", title: "Prices" }] });
+    for (const id of ["th-1", "th-2"]) client.setQueryData(queryKeys.cloud.thread(id), shared);
+    client.setQueryData(queryKeys.cloud.thread("th-7"), makeSandbox({ id: "sb-7", threadId: "th-7" }));
+    writeCloudSandbox(client, makeSandbox({ sharedHidden: 1 }));
+    for (const id of ["th-1", "th-2"]) {
+      const now = client.getQueryData<CloudSandbox>(queryKeys.cloud.thread(id));
+      assert.deepEqual([now?.sharedWith, now?.sharedHidden], [undefined, 1]);
+    }
+    assert.equal(client.getQueryData<CloudSandbox>(queryKeys.cloud.thread("th-7"))?.id, "sb-7");
+  });
+
+  it("a thread that is refused on its first read leaves the Cloud answers that name it, and only those (TON-430)", () => {
+    const client = new QueryClient();
+    const shared = makeSandbox({ sharedWith: [{ id: "th-2", title: "Prices" }] });
+    client.setQueryData(queryKeys.cloud.memory(), { usedMb: 1, allowedMb: 0, sandboxes: [shared] });
+    client.setQueryData(queryKeys.cloud.thread("th-1"), shared);
+    client.setQueryData(queryKeys.cloud.thread("th-7"), makeSandbox({ id: "sb-7", threadId: "th-7" }));
+    client.setQueryData(queryKeys.threads.detail("th-7"), { thread: { id: "th-7" } });
+    dropRefusedThread(client, { status: 404 }, client.getQueryCache().build(client, { queryKey: queryKeys.threads.detail("th-2") as readonly unknown[] }));
+    assert.equal(client.getQueryData(queryKeys.cloud.memory()), undefined);
+    assert.equal(client.getQueryData(queryKeys.cloud.thread("th-1")), undefined);
+    assert.equal(client.getQueryData<CloudSandbox>(queryKeys.cloud.thread("th-7"))?.id, "sb-7");
+    assert.notEqual(client.getQueryData(queryKeys.threads.detail("th-7")), undefined);
   });
 });

@@ -135,14 +135,15 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 40_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
-    const t = await open("/settings/usage#sandboxes");
+    const now = sandbox("sbx_0", { state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
+    const t = await open("/settings/usage#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_0": { sandbox: now, events: [], canManage: true } } });
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
     expect(await t.page.getByRole("menuitem", { name: /Pause/ }).getAttribute("aria-disabled")).toBe("true");
     await t.page.getByRole("menuitem", { name: "End" }).click();
     expect(t.posts.filter(([p]) => p.includes("/kill"))).toEqual([]);
     await t.page.getByRole("menuitem", { name: "Confirm: end" }).click();
     await t.page.waitForFunction(() => !document.querySelector('[role="menu"]'));
-    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 3, failure: 0, noSave: false }]]);
+    expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 4, failure: 0, noSave: false }]]);
     await t.close();
   }, 30_000);
 
