@@ -44,11 +44,10 @@ func (m Manifest) files() (out []Entry) {
 	return out
 }
 
-// clones are the repositories whose Git state is in the save, in its order. One with a secret file in its history stays out,
-// and so does one with a doubt: nothing could check what comes back. Their files are there all the same.
+// clones are the repositories whose Git state is in the save, in its order.
 func (m Manifest) clones() (out []Clone) {
 	for _, c := range m.Inventory.Git.Clones {
-		if !c.Doubtful && len(c.Secret) == 0 {
+		if c.saved() {
 			out = append(out, c)
 		}
 	}
@@ -121,7 +120,8 @@ func putFile(t *tar.Writer, root *os.Root, e Entry) error {
 	if err != nil {
 		return err
 	}
-	if n != e.Size || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
+	more, _ := f.Read(make([]byte, 1)) // a log that somebody has written to since
+	if n != e.Size || more > 0 || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
 		return errChanged
 	}
 	return nil

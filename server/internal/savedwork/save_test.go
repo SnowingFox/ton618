@@ -275,6 +275,10 @@ func TestAChangeBeforeTheSave(t *testing.T) {
 	if err := WriteSave(context.Background(), r.dir, inv, roomy, io.Discard); !errors.Is(err, errChanged) {
 		t.Errorf("a file: %v", err)
 	}
+	put(t, r.dir, "r/a.txt", "one\nand one more line\n")
+	if err := WriteSave(context.Background(), r.dir, inv, roomy, io.Discard); !errors.Is(err, errChanged) {
+		t.Errorf("a longer file that begins the same: %v", err)
+	}
 	put(t, r.dir, "r/a.txt", "one\n")
 	put(t, r.dir, "x", "staged")
 	object := r.git("r", "hash-object", "-w", "../x")
@@ -314,5 +318,42 @@ func TestTheReaderRefusesASpoiledSave(t *testing.T) {
 	}
 	if _, err := ReadSave(context.Background(), bytes.NewReader(raw), t.TempDir(), Limits{Bytes: 1 << 20, FileBytes: 4}); !errors.Is(err, errBadSave) {
 		t.Errorf("a file over the limit of the reader: %v", err)
+	}
+}
+
+// After a reset only the log knows the commit. It has to be there after the second restore as well (TH-2784).
+func TestACommitThatOnlyALogNamesStays(t *testing.T) {
+	r := newRepo(t)
+	put(t, r.dir, "r/report.csv", "local only\n")
+	lost := r.commit("report")
+	r.git("r", "reset", "-q", "--hard", "HEAD~1")
+	head := r.git("r", "rev-parse", "HEAD")
+	for n := 1; n <= 3; n++ {
+		raw := save(t, r.dir, roomy)
+		if p, err := check(t, raw); err != nil || !p.Complete {
+			t.Fatalf("save %d: %+v, %v", n, p, err)
+		}
+		r = repo{t, t.TempDir()}
+		_, err := ReadSave(context.Background(), bytes.NewReader(raw), r.dir, roomy)
+		must(t, err)
+		if got := r.git("r", "show", lost+":report.csv"); got != "local only" {
+			t.Errorf("restore %d: %q", n, got)
+		}
+		if log := r.git("r", "reflog", "--format=%H"); !strings.Contains(log, lost) || !strings.HasPrefix(log, head) {
+			t.Errorf("restore %d, the log:\n%s", n, log)
+		}
+		r.git("r", "fsck", "--full")
+	}
+}
+
+// What a save leaves out, it only names: no messages of stashes and no branches of a repository that nobody gets back.
+func TestARepositoryThatIsLeftOutIsOnlyNamed(t *testing.T) {
+	r := newRepo(t)
+	put(t, r.dir, "r/a.txt", "x")
+	r.git("r", "stash", "push", "-q", "-m", "a private word")
+	put(t, r.dir, "r/.git/NOTES", "x")
+	raw := save(t, r.dir, roomy)
+	if manifest := string(parts(t, raw)[0].data); strings.Contains(manifest, "a private word") || strings.Contains(manifest, "refs/heads") || !strings.Contains(manifest, "NOTES") {
+		t.Errorf("the save says %s", manifest)
 	}
 }

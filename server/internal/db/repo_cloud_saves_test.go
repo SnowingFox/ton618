@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,6 +129,16 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 				g.t.Fatal(err)
 			}
 		},
+		"a newer one has begun": func(g *saveRig) { g.begin() },
+		"a newer one has failed": func(g *saveRig) {
+			if _, err := g.store.DropCloudSaveCopy(context.Background(), g.begin().ID); err != nil {
+				g.t.Fatal(err)
+			}
+		},
+		"its time is over": func(g *saveRig) {
+			g.sql(`UPDATE cloud_saves SET storing_until = NOW() - INTERVAL '1 second' WHERE thread_id = $1`, g.thread.ID)
+		},
+		"another sandbox took its place": func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET spare = TRUE WHERE id = $1`, g.box.ID) },
 		"it was used": func(g *saveRig) {
 			g.sql(`UPDATE cloud_sandboxes SET use_count = use_count + 1 WHERE id = $1`, g.box.ID)
 		},
@@ -151,7 +162,7 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 			if got := g.kept(); !slices.Equal(got, before) {
 				t.Errorf("kept %q, want %q", got, before)
 			}
-			if name == "a newer one has ended" || name == "nobody made it any more" {
+			if strings.HasPrefix(name, "a newer one") || name == "nobody made it any more" || name == "its time is over" {
 				return // the sandbox itself is as it was
 			}
 			if _, err := store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveLate) && !errors.Is(err, db.ErrNotFound) {
@@ -165,12 +176,13 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 func TestCloudSavesShareTheirRoom(t *testing.T) {
 	ctx := context.Background()
 	g := newSaveRig(t, openTestDB(t))
+	other := newSaveRig(t, g.store) // another attempt for the same thread would make the first one late
 	var taken int64
 	if err := g.store.Pool().QueryRow(ctx, `SELECT COALESCE(SUM(bytes), 0)::bigint FROM cloud_saves WHERE state = 'kept' OR storing_until > clock_timestamp()`).Scan(&taken); err != nil {
 		t.Fatal(err)
 	}
 	try := func(all int64) error {
-		s, err := g.store.BeginCloudSaveCopy(ctx, "sav_"+uuid.NewString(), g.box, 100, taken+all, time.Hour)
+		s, err := g.store.BeginCloudSaveCopy(ctx, "sav_"+uuid.NewString(), other.box, 100, taken+all, time.Hour)
 		if err == nil {
 			_, _ = g.store.DropCloudSaveCopy(ctx, s.ID)
 		}
@@ -192,7 +204,7 @@ func TestCloudSavesShareTheirRoom(t *testing.T) {
 	if err := try(139); !errors.Is(err, db.ErrCloudSavesFull) {
 		t.Errorf("one byte too few: %v", err)
 	}
-	dead := g.begin()
+	dead := other.begin()
 	g.sql(`UPDATE cloud_saves SET storing_until = NOW() - INTERVAL '1 second' WHERE id = $1`, dead.ID)
 	if err := try(140); err != nil {
 		t.Errorf("an attempt that nobody makes any more takes room: %v", err)
@@ -250,6 +262,54 @@ func TestASharedDiskGetsNoCloudSave(t *testing.T) {
 	}
 	if _, err := g.store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveShared) {
 		t.Errorf("a new one: %v", err)
+	}
+}
+
+// A number that was given is never given again, or a late result could pass for a newer one.
+func TestCloudSaveNumbersOnlyGrow(t *testing.T) {
+	g := newSaveRig(t, openTestDB(t))
+	for want := int64(1); want <= 3; want++ {
+		s := g.begin()
+		if s.Number != want {
+			t.Errorf("number %d, want %d", s.Number, want)
+		}
+		if _, err := g.store.DropCloudSaveCopy(context.Background(), s.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Somebody else holds the row, and the claim runs out while the result waits for it. The time counts that it is then (TH-2784).
+func TestACloudSaveWhoseClaimRunsOutWhileItWaits(t *testing.T) {
+	g := newSaveRig(t, openTestDB(t))
+	s := g.begin()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	g.sql(`UPDATE cloud_sandboxes SET op_until = clock_timestamp() + INTERVAL '1500 milliseconds' WHERE id = $1`, g.box.ID)
+	tx, err := g.store.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	var pid int
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid() FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, g.box.ID).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := g.keep(s, true); done <- err }()
+	waited := false
+	for open := true; open; time.Sleep(20 * time.Millisecond) {
+		var waits bool
+		if err := g.store.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))), op_until > clock_timestamp() FROM cloud_sandboxes WHERE id = $2`, pid, g.box.ID).Scan(&waits, &open); err != nil {
+			t.Fatal(err)
+		}
+		waited = waited || waits && open
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !waited || !errors.Is(err, db.ErrCloudSaveLate) || len(g.kept()) != 0 {
+		t.Errorf("it waited: %v, %v, kept %q", waited, err, g.kept())
 	}
 }
 

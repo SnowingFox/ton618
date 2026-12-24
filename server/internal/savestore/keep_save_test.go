@@ -59,15 +59,35 @@ func newKeeper(t *testing.T, r *rows) (*Keeper, string) {
 	return NewKeeper(r, Files{Dir: filepath.Join(t.TempDir(), "saves"), Free: plenty}, savedwork.Limits{Bytes: 1 << 20, FileBytes: 1 << 19}, 1<<30, time.Minute), work
 }
 
-func from(work string) func(context.Context, io.Writer) error {
-	return func(ctx context.Context, w io.Writer) error {
-		inv, err := savedwork.TakeInventory(ctx, work)
-		if err != nil {
-			return err
-		}
-		return savedwork.WriteSave(ctx, work, inv, savedwork.Limits{Bytes: 1 << 20, FileBytes: 1 << 19}, w)
-	}
+// box is a sandbox with its workspace at dir. send takes the place of a normal save.
+type box struct {
+	dir   string
+	looks int
+	look  func(n int) error // before the n-th look
+	send  func(ctx context.Context, w io.Writer) error
 }
+
+func (b *box) Look(ctx context.Context) (savedwork.Inventory, error) {
+	if b.looks++; b.look != nil {
+		if err := b.look(b.looks); err != nil {
+			return savedwork.Inventory{}, err
+		}
+	}
+	return savedwork.TakeInventory(ctx, b.dir)
+}
+
+func (b *box) Send(ctx context.Context, w io.Writer) error {
+	if b.send != nil {
+		return b.send(ctx, w)
+	}
+	inv, err := savedwork.TakeInventory(ctx, b.dir)
+	if err != nil {
+		return err
+	}
+	return savedwork.WriteSave(ctx, b.dir, inv, savedwork.Limits{Bytes: 1 << 20, FileBytes: 1 << 19}, w)
+}
+
+func from(work string) *box { return &box{dir: work} }
 
 func TestKeepingASave(t *testing.T) {
 	r := &rows{replaces: []string{"sav_00000000000000aa"}}
@@ -125,10 +145,9 @@ func TestASaveThatIsNotKept(t *testing.T) {
 			if tc.spoil != nil {
 				tc.spoil(k, r)
 			}
-			if tc.write == nil {
-				tc.write = from(work)
-			}
-			s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, tc.write)
+			b := from(work)
+			b.send = tc.write
+			s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b)
 			if err == nil || tc.want != nil && !errors.Is(err, tc.want) || s.ID != "" || len(r.kept) != 0 || len(r.dropped) != len(r.begun) {
 				t.Errorf("%+v, %v, %d dropped of %d", s, err, len(r.dropped), len(r.begun))
 			}
@@ -145,11 +164,13 @@ func TestOneSaveAtATime(t *testing.T) {
 	k, work := newKeeper(t, r)
 	inside, goOn, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() {
-		_, err := k.Keep(context.Background(), db.CloudSandboxRow{}, func(ctx context.Context, w io.Writer) error {
+		b := from(work)
+		b.send = func(ctx context.Context, w io.Writer) error {
 			close(inside)
 			<-goOn
-			return from(work)(ctx, w)
-		})
+			return from(work).Send(ctx, w)
+		}
+		_, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b)
 		ended <- err
 	}()
 	<-inside
@@ -161,5 +182,61 @@ func TestOneSaveAtATime(t *testing.T) {
 	close(goOn)
 	if err := <-ended; err != nil || len(r.kept) != 1 {
 		t.Errorf("the first one: %v", err)
+	}
+}
+
+// A save brings back all that it lists. Whether it lists everything, only a look of the server's own can tell (TH-2784).
+func TestASaveIsBoundToWhatTheServerSaw(t *testing.T) {
+	for name, change := range map[string]func(t *testing.T, b *box){
+		"a file is away only while the save is made": func(t *testing.T, b *box) {
+			here, away := filepath.Join(b.dir, "report.csv"), filepath.Join(t.TempDir(), "r")
+			b.send = func(ctx context.Context, w io.Writer) error {
+				if err := os.Rename(here, away); err != nil {
+					return err
+				}
+				err := from(b.dir).Send(ctx, w)
+				return errors.Join(err, os.Rename(away, here))
+			}
+		},
+		"the save is of another folder": func(t *testing.T, b *box) { b.send = from(t.TempDir()).Send },
+		"it changed after the save": func(t *testing.T, b *box) {
+			b.look = func(n int) error {
+				if n == 2 {
+					return os.Rename(filepath.Join(b.dir, "report.csv"), filepath.Join(b.dir, "other.csv"))
+				}
+				return nil
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &rows{replaces: []string{"sav_00000000000000aa"}}
+			k, work := newKeeper(t, r)
+			if err := errors.Join(os.MkdirAll(k.Files.Dir, 0o700), os.WriteFile(filepath.Join(k.Files.Dir, "sav_00000000000000aa.save"), nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			b := from(work)
+			change(t, b)
+			if s, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, ErrChanged) || len(r.kept) != 0 {
+				t.Errorf("%+v, %v", s, err)
+			}
+			if got := names(t, k.Files.Dir); !slices.Equal(got, []string{"sav_00000000000000aa.save"}) {
+				t.Errorf("files %q, want only the former save", got)
+			}
+		})
+	}
+	gone := errors.New("the agent is away")
+	for n := 1; n <= 2; n++ {
+		r := &rows{}
+		k, work := newKeeper(t, r)
+		b := from(work)
+		b.look = func(i int) error {
+			if i == n {
+				return gone
+			}
+			return nil
+		}
+		if _, err := k.Keep(context.Background(), db.CloudSandboxRow{}, b); !errors.Is(err, gone) || len(r.kept) != 0 {
+			t.Errorf("without look %d: %v", n, err)
+		}
 	}
 }

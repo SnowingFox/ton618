@@ -16,6 +16,9 @@ var ErrNotTheSame = errors.New("the save doesn't bring back what was there")
 
 // Proof is what a save has shown after it was brought back once.
 type Proof struct {
+	// Digest is of the inventory that the save says it has. Whoever sent it wrote that: compare it with a look of your own.
+	Digest string
+
 	Complete  bool     // everything that the save promises came back
 	NotSaved  []string // by name: secret files, files over the limit, and the Git state of a repository
 	Doubts    []string // why the list itself may not be all
@@ -42,7 +45,7 @@ func (m Manifest) restored() Inventory {
 func (m Manifest) proof() Proof {
 	p := Proof{NotSaved: slices.Concat(m.Inventory.Files.Secret, m.TooLarge), Doubts: m.Inventory.Doubts(), Installed: m.Inventory.Files.Installed}
 	for _, c := range m.Inventory.Git.Clones {
-		if c.Doubtful || len(c.Secret) > 0 {
+		if !c.saved() {
 			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git"))
 		}
 	}
@@ -70,7 +73,9 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	if !m.restored().Same(got) {
 		return Proof{}, ErrNotTheSame
 	}
-	return m.proof(), nil
+	p := m.proof()
+	p.Digest, err = m.Inventory.Digest()
+	return p, err
 }
 
 // RemoveRestored deletes a folder that can have folders in it that nobody may write to.

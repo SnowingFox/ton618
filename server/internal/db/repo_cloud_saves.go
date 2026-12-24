@@ -33,8 +33,8 @@ type CloudSaveReport struct {
 var (
 	// ErrCloudSavesFull: with this save all of them would take more room than they may.
 	ErrCloudSavesFull = errors.New("there is no room for another save")
-	// ErrCloudSaveLate: the sandbox was used, woken or replaced since this attempt began, or a newer one has ended. Its
-	// result counts for nothing.
+	// ErrCloudSaveLate: the sandbox was used, woken or replaced since this attempt began, a newer attempt has begun, or its
+	// time is over. Its result counts for nothing.
 	ErrCloudSaveLate = errors.New("the sandbox has changed since this save began")
 	// ErrCloudSaveShared: several threads worked on this disk (TON-430). A save belongs to one thread, and whoever reads that
 	// one may not see the work of the others.
@@ -77,10 +77,14 @@ func (d *DB) BeginCloudSaveCopy(ctx context.Context, id string, r CloudSandboxRo
 		if taken+bytes > all {
 			return ErrCloudSavesFull
 		}
+		var number int64
+		if err := tx.QueryRow(ctx, `INSERT INTO cloud_save_numbers (thread_id, last) VALUES ($1, 1)
+			ON CONFLICT (thread_id) DO UPDATE SET last = cloud_save_numbers.last + 1 RETURNING last`, r.ThreadID).Scan(&number); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `INSERT INTO cloud_saves (id, workspace_id, thread_id, project_id, owner_user_id, sandbox_id, use_count, op_seq, number, bytes, storing_until)
-			SELECT $1, t.workspace_id, t.id, t.project_id, (SELECT u.id FROM users u WHERE u.id = $3), $2, $4, $5,
-				1 + COALESCE((SELECT MAX(number) FROM cloud_saves WHERE thread_id = t.id), 0), $6, clock_timestamp() + make_interval(secs => $7)
-			FROM threads t WHERE t.id = $8 RETURNING `+cloudSaveCols, id, r.ID, r.OwnerUserID, r.UseCount, r.OpSeq, bytes, takes.Seconds(), r.ThreadID)
+			SELECT $1, t.workspace_id, t.id, t.project_id, (SELECT u.id FROM users u WHERE u.id = $3), $2, $4, $5, $9, $6, clock_timestamp() + make_interval(secs => $7)
+			FROM threads t WHERE t.id = $8 RETURNING `+cloudSaveCols, id, r.ID, r.OwnerUserID, r.UseCount, r.OpSeq, bytes, takes.Seconds(), r.ThreadID, number)
 		if err != nil {
 			return err
 		}
@@ -93,12 +97,19 @@ func (d *DB) BeginCloudSaveCopy(ctx context.Context, id string, r CloudSandboxRo
 	return out, nil
 }
 
-// lockSavedSandbox locks a sandbox and fails unless it is still the thread's, with this use and this claim.
+// lockSavedSandbox locks a sandbox and fails unless it is still the thread's own, with this use and this claim. A spare one was
+// replaced: what is on it is older than the work of the sandbox that took its place.
 func lockSavedSandbox(ctx context.Context, tx pgx.Tx, id, thread string, use, op int64) error {
+	// The lock first: a time that is read while this waits for it is an old one.
+	if err := tx.QueryRow(ctx, `SELECT id FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(new(string)); errors.Is(err, pgx.ErrNoRows) {
+		return ErrCloudSaveLate
+	} else if err != nil {
+		return err
+	}
 	var same bool
-	err := tx.QueryRow(ctx, `SELECT thread_id = $2 AND use_count = $3 AND op_seq = $4 AND COALESCE(op_until > clock_timestamp(), FALSE) AND state NOT IN ('killing', 'killed', 'failed')
-		FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id, thread, use, op).Scan(&same)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	err := tx.QueryRow(ctx, `SELECT thread_id = $2 AND NOT spare AND use_count = $3 AND op_seq = $4 AND COALESCE(op_until > clock_timestamp(), FALSE) AND state NOT IN ('killing', 'killed', 'failed')
+		FROM cloud_sandboxes WHERE id = $1`, id, thread, use, op).Scan(&same)
+	if err != nil {
 		return err
 	}
 	if !same {
@@ -131,7 +142,8 @@ func (d *DB) KeepCloudSave(ctx context.Context, s CloudSave) (replaced []string,
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE cloud_saves s SET state = 'kept', bytes = $2, sha256 = $3, complete = $4, report = $5, storing_until = NULL, checked_at = clock_timestamp()
-			WHERE id = $1 AND state = 'storing' AND $2 <= bytes AND NOT EXISTS (SELECT 1 FROM cloud_saves n WHERE n.thread_id = s.thread_id AND n.number > s.number AND n.state = 'kept')`,
+			WHERE id = $1 AND state = 'storing' AND $2 <= bytes AND storing_until > clock_timestamp()
+				AND number = (SELECT last FROM cloud_save_numbers n WHERE n.thread_id = s.thread_id)`,
 			s.ID, s.Bytes, s.SHA256, s.Complete, report)
 		if err != nil {
 			return err

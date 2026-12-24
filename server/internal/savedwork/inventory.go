@@ -54,6 +54,15 @@ func (i Inventory) Same(other Inventory) bool {
 	return i.Version == other.Version && i.Files.Same(other.Files) && i.Git.Same(other.Git)
 }
 
+// Digest names everything that a look found, its doubts too. Two looks with the same digest found the same.
+func (i Inventory) Digest() (string, error) {
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(i); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // TakeInventory looks at the workspace at dir.
 func TakeInventory(ctx context.Context, dir string) (Inventory, error) {
 	files, err := ListFiles(ctx, dir)
@@ -199,6 +208,14 @@ func (i Inventory) wellFormed() bool {
 
 // wellFormed is the same for the Git state of one repository.
 func (c Clone) wellFormed() bool {
+	if !c.saved() { // only named: nothing else of it may be there
+		for _, w := range c.Worktrees {
+			if !fs.ValidPath(w.Path) || w.Head != "" || w.Branch != "" || len(w.Index) > 0 {
+				return false
+			}
+		}
+		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged) == 0 && len(c.Worktrees) > 0
+	}
 	for _, r := range c.Refs {
 		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
 			return false
@@ -208,6 +225,9 @@ func (c Clone) wellFormed() bool {
 		if !objectName(s.Object) {
 			return false
 		}
+	}
+	if !slices.IsSorted(c.Logged) || slices.ContainsFunc(c.Logged, func(s string) bool { return !objectName(s) }) {
+		return false
 	}
 	for _, w := range c.Worktrees {
 		if !fs.ValidPath(w.Path) || (w.Head != "" && !objectName(w.Head)) || (w.Branch != "" && !refName(w.Branch)) || (w.Head == "" && w.Branch == "") {

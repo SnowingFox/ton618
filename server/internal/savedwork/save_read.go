@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 var errBadSave = errors.New("the save can't be read")
@@ -251,7 +252,29 @@ func (r *saveReader) clone(ctx context.Context, dir string, i int, c Clone) erro
 			return err
 		}
 	}
-	return nil
+	return writeLogged(filepath.Join(at, ".git", "logs", "HEAD"), c.Logged)
+}
+
+// writeLogged puts commits that only a log names before what is in the log of HEAD, so git reflog shows them, and the next
+// save has them too. Git keeps such an entry for 30 days, counted from now.
+func writeLogged(file string, commits []string) error {
+	if len(commits) == 0 {
+		return nil
+	}
+	had, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var b strings.Builder
+	last := strings.Repeat("0", len(commits[0]))
+	for _, c := range commits {
+		fmt.Fprintf(&b, "%s %s ton618 <noreply@ton618.dev> %d +0000\trestored: only a log had this commit\n", last, c, time.Now().Unix())
+		last = c
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, append([]byte(b.String()), had...), 0o644)
 }
 
 func (r *saveReader) worktree(ctx context.Context, dir string, i, j int, c Clone, w Worktree) error {

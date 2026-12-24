@@ -23,6 +23,11 @@ CREATE TABLE IF NOT EXISTS cloud_saves (
     checked_at    TIMESTAMPTZ,
     UNIQUE (thread_id, number)
 );
+-- The last number that a thread has given to an attempt. It is never given again, also when that attempt has failed.
+CREATE TABLE IF NOT EXISTS cloud_save_numbers (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    last      BIGINT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_cloud_saves_sandbox ON cloud_saves(sandbox_id);
 CREATE INDEX IF NOT EXISTS idx_cloud_saves_project ON cloud_saves(project_id);
 CREATE INDEX IF NOT EXISTS idx_cloud_saves_owner ON cloud_saves(owner_user_id);

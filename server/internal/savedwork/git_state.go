@@ -15,11 +15,14 @@ import (
 
 // Clone is Git's own state of one repository with all its worktrees. The objects themselves are in the pack of a save.
 type Clone struct {
-	Path      string     `json:"path"`               // of the folder that has the .git folder
-	Format    string     `json:"format"`             // of the names of its objects: sha1 or sha256
-	Doubtful  bool       `json:"doubtful,omitempty"` // one of the doubts is about it
-	Refs      []Ref      `json:"refs,omitempty"`
-	Stashes   []Stash    `json:"stashes,omitempty"` // the newest first
+	Path     string  `json:"path"`               // of the folder that has the .git folder
+	Format   string  `json:"format"`             // of the names of its objects: sha1 or sha256
+	Doubtful bool    `json:"doubtful,omitempty"` // one of the doubts is about it
+	Refs     []Ref   `json:"refs,omitempty"`
+	Stashes  []Stash `json:"stashes,omitempty"` // the newest first
+	// Logged are commits that only a log still names, as after a reset. A save brings them back in the log of HEAD, without
+	// the words of the old logs: those can hold an address with a password.
+	Logged    []string   `json:"logged,omitempty"`
 	Worktrees []Worktree `json:"worktrees"`
 	Secret    []string   `json:"secret,omitempty"` // names on the deny list, anywhere in the history
 }
@@ -29,6 +32,20 @@ type Ref struct {
 	Name   string `json:"name"`
 	Object string `json:"object"`
 	Target string `json:"target,omitempty"`
+}
+
+// saved reports whether a save has the Git state of c. Not with a secret file in its history, and not with a doubt: nothing
+// could check what comes back. The files of its checkouts are saved all the same.
+func (c Clone) saved() bool { return !c.Doubtful && len(c.Secret) == 0 }
+
+// onlyNamed is what a save says about a repository that it leaves out: where it was, and why. Not its branches, its staged
+// files or the messages of its stashes, which would be all that is there of them.
+func (c Clone) onlyNamed() Clone {
+	out := Clone{Path: c.Path, Format: c.Format, Doubtful: c.Doubtful, Secret: c.Secret}
+	for _, w := range c.Worktrees {
+		out.Worktrees = append(out.Worktrees, Worktree{Path: w.Path})
+	}
+	return out
 }
 
 type Stash struct {
@@ -100,7 +117,9 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 		} else if err != nil {
 			return g, err
 		}
-		c.Doubtful = len(g.Doubts) > before
+		if c.Doubtful = len(g.Doubts) > before; !c.saved() {
+			c = c.onlyNamed()
+		}
 		g.Clones = append(g.Clones, c)
 	}
 	slices.SortFunc(g.Clones, func(a, b Clone) int { return strings.Compare(a.Path, b.Path) })
@@ -163,6 +182,9 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 	if odd {
 		g.doubt(c.Path, "has a name that can't be saved")
 	}
+	if c.Logged, err = onlyLogged(ctx, at, c.Stashes); err != nil {
+		return err
+	}
 	if err := g.readWorktrees(ctx, dir, c, trees); err != nil {
 		return err
 	}
@@ -171,6 +193,29 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 		g.doubt(c.Path, "keeps the content of files outside Git (LFS)")
 	}
 	return err
+}
+
+// onlyLogged are the commits that a log names, and that no name, no checkout and no stash leads to.
+func onlyLogged(ctx context.Context, at string, stashes []Stash) ([]string, error) {
+	args := []string{"rev-list", "--reflog", "--not", "--all"}
+	for _, s := range stashes {
+		args = append(args, s.Object)
+	}
+	alone, _, err := git(ctx, at, args...)
+	if err != nil || alone == "" {
+		return nil, err
+	}
+	named, _, err := git(ctx, at, "rev-list", "--no-walk=unsorted", "--reflog") // it fails when there is no log at all
+	if err != nil {
+		return nil, err
+	}
+	unreached := map[string]bool{}
+	for _, c := range strings.Fields(alone) {
+		unreached[c] = true
+	}
+	out := slices.DeleteFunc(strings.Fields(named), func(c string) bool { return !unreached[c] })
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
 // readWorktrees reads every checkout of c. Git and the scan have to know the same ones.

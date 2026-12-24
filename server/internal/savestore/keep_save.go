@@ -37,9 +37,28 @@ func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes 
 	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1)}
 }
 
-// Keep stores the save that write sends for the sandbox r, whose operation the caller holds, reads it back from the disk and
-// brings it back once. Only then it is the thread's save. After any error there is no new save, and the former one stays.
-func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, write func(ctx context.Context, w io.Writer) error) (out db.CloudSave, err error) {
+// Work is a sandbox's workspace as the server reaches it.
+type Work interface {
+	Look(ctx context.Context) (savedwork.Inventory, error)
+	Send(ctx context.Context, w io.Writer) error
+}
+
+// ErrChanged: the save doesn't have what the server saw before and after it.
+var ErrChanged = errors.New("the work changed while it was being saved")
+
+// look returns only the digest: a list can be large, and there are two of them.
+func look(ctx context.Context, work Work) (string, error) {
+	inv, err := work.Look(ctx)
+	if err != nil {
+		return "", err
+	}
+	return inv.Digest()
+}
+
+// Keep stores the work of the sandbox r, whose operation the caller holds, reads it back from the disk and brings it back
+// once. It looks at the work itself before and after: a save can bring back all that it lists, and still list too little.
+// Only when all three are the same it is the thread's save. After any error there is no new save, and the former one stays.
+func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, work Work) (out db.CloudSave, err error) {
 	select {
 	case k.one <- struct{}{}:
 		defer func() { <-k.one }()
@@ -65,16 +84,30 @@ func (k *Keeper) Keep(ctx context.Context, r db.CloudSandboxRow, write func(ctx 
 			_ = k.Files.Remove(id)
 		}
 	}()
+	before, err := look(ctx, work)
+	if err != nil {
+		return out, err
+	}
 	in, pw := io.Pipe()
-	go func() { pw.CloseWithError(write(ctx, pw)) }()
+	go func() { pw.CloseWithError(work.Send(ctx, pw)) }()
 	out.Bytes, out.SHA256, err = k.Files.Store(ctx, id, in, k.Limit.Packed())
 	_ = in.CloseWithError(errors.New("nobody reads it any more"))
 	if err != nil {
 		return out, err
 	}
+	after, err := look(ctx, work)
+	if err != nil {
+		return out, err
+	}
+	if before != after {
+		return out, ErrChanged
+	}
 	proof, err := k.Files.Check(ctx, id, out.Bytes, out.SHA256, k.Limit)
 	if err != nil {
 		return out, err
+	}
+	if proof.Digest != before {
+		return out, ErrChanged
 	}
 	out.Complete, out.Report = proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
 	replaced, err := k.Rows.KeepCloudSave(ctx, out)
