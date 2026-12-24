@@ -237,6 +237,11 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 		return out
 	}
 	if kept, err := s.keepUsed(ctx, out, out.StateVersion, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndIdle, nil); err == nil {
+		if began && s.endPastDate(ctx, kept) { // in the same step, or not at all: later the remote may have lost it
+			if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
+				kept = cur
+			}
+		}
 		return kept
 	}
 	return out

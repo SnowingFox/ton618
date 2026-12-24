@@ -114,6 +114,7 @@ func storePermit(id string, permit CloudEndPermit, confirmed CloudDiskUse) func(
 				WHEN 'person' THEN use_count = 0 OR (s.id = $3 AND use_count = $4 AND `+cloudSaveFailure+` IN (0, $5))
 				WHEN 'date' THEN NOT nobodys AND `+cloudDate+` <= clock_timestamp() AND `+cloudHolder+` = '' AND save_use = use_count
 					AND NOT COALESCE(op_until > clock_timestamp(), FALSE)
+					AND COALESCE(save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE) -- right after a save (TON-467)
 					AND (save_outcome = 'saved' OR (save_outcome = 'refused' AND warned_at <= clock_timestamp() - make_interval(secs => $6::float8) AND NOT `+cloudRefusalOld+`))
 				END, FALSE)`, id, string(permit), confirmed.ID, confirmed.Use, confirmed.Failure, CloudWarnTime.Seconds()).Scan(&ok)
 		if err != nil {
