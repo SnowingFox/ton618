@@ -5,6 +5,8 @@ import { CoreProvider, createDefaultQueryClient, resetClientStateForAuthChange, 
 import { forgetThread } from "../../../core/queries/thread-access-loss";
 import { Button, Toaster } from "@ton618/ui";
 import { DeleteSandboxDialogHost, useDeleteAskingAboutSandbox } from "../../thread/delete-with-sandbox";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
+import { SandboxDrawer } from "../sandbox-drawer";
 import { SharedWorkDialogHost } from "../shared-work-dialog";
 
 const platform = { isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: "wss://fixture.invalid", openExternal: () => undefined };
@@ -15,19 +17,29 @@ function Page(): React.JSX.Element {
   return <Button variant="outline" size="sm" className="m-4" onClick={() => thread.remove("t1", () => setDeleted(true))}>{deleted ? "It is deleted" : "Delete the thread"}</Button>;
 }
 
+const nav: NavigationAdapter = { pathname: "/settings/usage", searchParams: new URLSearchParams(), hash: "", push: () => undefined, replace: () => undefined, back: () => undefined, forward: () => undefined };
+
+/** The details of the sandbox, once the test opens them. */
+function Details(): React.JSX.Element | null {
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => void Object.assign(window, { showDetails: () => setOpen(true) }), []);
+  return open ? <NavigationProvider adapter={nav}><SandboxDrawer sandboxId="sbx_1" onOpen={() => undefined} onClose={() => setOpen(false)} /></NavigationProvider> : null;
+}
+
 const queryClient = createDefaultQueryClient();
 const root = createRoot(document.getElementById("root")!);
 const show = () =>
   root.render(
     <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
       <Page />
+      <Details />
       <DeleteSandboxDialogHost />
       <SharedWorkDialogHost />
       <Toaster />
     </CoreProvider>,
   );
 const signIn = (userId: string) => {
-  resetClientStateForAuthChange({ queryClient, nextSession: { userId, workspaceId: `of-${userId}` } });
+  resetClientStateForAuthChange({ queryClient, nextSession: { userId, workspaceId: "common" } });
   show();
 };
 Object.assign(window, {

@@ -12,6 +12,7 @@ export * from "./machines";
 export * from "./cloud";
 export * from "./cloud-end-question";
 export * from "./shared-work";
+export { sameScope } from "./reader-scope";
 export * from "./admin";
 export * from "./turn-hold";
 export * from "./github";

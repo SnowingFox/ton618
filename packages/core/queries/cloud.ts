@@ -43,6 +43,7 @@ import {
   markCloudThreadManuallySlept,
 } from "./cloud-manual-sleep";
 import { nextThreadSandbox, queryKeys } from "./keys";
+import { sameThreads } from "./reader-scope";
 import { useWorkspaceMutation } from "./workspace-mutation";
 
 export {
@@ -312,6 +313,13 @@ interface SandboxActionVars {
 interface SandboxActionContext {
   threadId?: string;
   wasManuallySlept: boolean;
+  threadsAreKnown: () => boolean;
+}
+
+/** Shows the answer of an action. When the person lost a thread meanwhile, it can name that one, so it is read again instead. */
+function showSandboxAnswer(queryClient: QueryClient, sb: CloudSandbox, threadsAreKnown: (() => boolean) | undefined) {
+  if (threadsAreKnown?.()) writeCloudSandbox(queryClient, sb);
+  else rereadSandbox(queryClient, sb.id);
 }
 
 function useSandboxAction(
@@ -320,7 +328,7 @@ function useSandboxAction(
 ) {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
+  return useWorkspaceMutation<CloudSandbox, Error, SandboxActionVars, SandboxActionContext>({
     mutationFn: ({ id, seen }) => run(api, id, seen),
     onMutate: (vars) => {
       const threadId = vars.threadId ?? findCachedSandboxThreadId(queryClient, vars.id);
@@ -330,7 +338,7 @@ function useSandboxAction(
       } else if (threadId && sleepEffect === "clear") {
         clearCloudThreadManuallySlept(threadId);
       }
-      return { threadId, wasManuallySlept };
+      return { threadId, wasManuallySlept, threadsAreKnown: sameThreads() };
     },
     onError: (_err, { id }, ctx) => {
       if (ctx?.threadId && sleepEffect === "mark" && !ctx.wasManuallySlept) {
@@ -339,15 +347,14 @@ function useSandboxAction(
       rereadSandbox(queryClient, id);
       if (ctx?.threadId) void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(ctx.threadId) });
     },
-    // Its event says so too, when one comes.
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() }),
-    onSuccess: (sb) => {
+    onSuccess: (sb, _vars, ctx) => {
       if (sb.threadId && sleepEffect === "mark") {
         markCloudThreadManuallySlept(sb.threadId);
       } else if (sb.threadId && sleepEffect === "clear") {
         clearCloudThreadManuallySlept(sb.threadId);
       }
-      writeCloudSandbox(queryClient, sb);
+      showSandboxAnswer(queryClient, sb, ctx?.threadsAreKnown);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() }); // its event says so too, when one comes
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
@@ -365,18 +372,19 @@ export const useKillCloudSandbox = () => useSandboxAction((api, id, seen) => api
 export function useWakeThreadSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { threadId: string; source?: "manual" | "auto" }>({
+  return useWorkspaceMutation<CloudSandbox, Error, { threadId: string; source?: "manual" | "auto" }, Pick<SandboxActionContext, "threadsAreKnown">>({
     mutationFn: ({ threadId, source }) => api.wakeThreadSandbox(threadId, source),
     onMutate: ({ threadId, source }) => {
       if (source !== "auto") {
         clearCloudThreadManuallySlept(threadId);
       }
+      return { threadsAreKnown: sameThreads() };
     },
-    onSuccess: (sb, { threadId, source }) => {
+    onSuccess: (sb, { threadId, source }, ctx) => {
       if (source !== "auto") {
         clearCloudThreadManuallySlept(sb.threadId || threadId);
       }
-      writeCloudSandbox(queryClient, sb);
+      showSandboxAnswer(queryClient, sb, ctx?.threadsAreKnown);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.lists() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.config() });
@@ -387,11 +395,12 @@ export function useWakeThreadSandbox() {
 export function useExtendCloudSandbox() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<CloudSandbox, Error, { id: string; minutes?: number }>({
+  return useWorkspaceMutation<CloudSandbox, Error, { id: string; minutes?: number }, Pick<SandboxActionContext, "threadsAreKnown">>({
+    onMutate: () => ({ threadsAreKnown: sameThreads() }),
     mutationFn: ({ id, minutes }) => api.extendCloudSandbox(id, minutes),
     onError: (_err, { id }) => rereadSandbox(queryClient, id),
-    onSuccess: (sb) => {
-      writeCloudSandbox(queryClient, sb);
+    onSuccess: (sb, _vars, ctx) => {
+      showSandboxAnswer(queryClient, sb, ctx?.threadsAreKnown);
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.detail(sb.id) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.memory() });
     },

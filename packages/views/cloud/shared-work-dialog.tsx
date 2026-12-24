@@ -1,13 +1,7 @@
 import * as React from "react";
-import { useCloudEndQuestion, useKillCloudSandbox, useSaveCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal, type SharedWorkUnsaved } from "@ton618/core";
+import { useCloudEndQuestion, useKillCloudSandbox, useSaveCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
-
-function whose({ threads, hidden }: SharedWorkUnsaved): string {
-  const names = threads.map((t) => (t.title ? `"${t.title}"` : t.code || "a thread without a name"));
-  if (hidden > 0) names.push(`${hidden} ${names.length > 0 ? "more" : "other"} thread${hidden === 1 ? "" : "s"}`);
-  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "another thread");
-}
 
 /**
  * A deletion that would close a shared sandbox while work is only there is refused (TON-430). The person can save that work
@@ -39,7 +33,7 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
       <DialogContent forceBackdrop className="sm:max-w-[420px]" data-slot="shared-work-dialog">
         <DialogTitle className="pr-6">Save the shared sandbox first</DialogTitle>
         <DialogDescription>
-          Work of {whose(work)} is only in a sandbox that several threads share. After the {what} is deleted, nobody could get it out of there, so nothing was deleted.
+          Work of {work.threads === 1 ? "1 thread" : `${work.threads} threads`} is only in a sandbox that several threads share. After the {what} is deleted, nobody could get it out of there, so nothing was deleted.
         </DialogDescription>
         {asked && <EndSandboxWarning sandbox={asked} className="text-sm" />}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}

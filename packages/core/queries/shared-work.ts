@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SharedWorkUnsaved } from "../api/shared-work-unsaved";
-import { useWorkspaceStore } from "../stores/workspace-store";
 import { queryKeys } from "./query-key-factory";
 
 /**
- * A deletion that was refused because work is only in a shared sandbox (TON-430). It names threads, so it lives in the query
- * cache: it goes with the account, with the workspace, and when the person loses one of these threads (forgetThread).
+ * A deletion that was refused because work is only in a shared sandbox (TON-430). It lives in the query cache, so it goes with
+ * the account, with the workspace, and when the person loses one of the threads (forgetThread, by their ids). It has no names:
+ * those stand in the question before the sandbox ends, which is read when it is asked (useCloudEndQuestion).
  */
 export interface SharedWorkRefusal {
   work: SharedWorkUnsaved;
@@ -37,10 +37,4 @@ export function useAskAboutSharedWork() {
   return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "retry">) => {
     client.setQueryData<SharedWorkRefusal>(queryKeys.cloud.sharedWork(), { ...refusal, open: true, at: ++count });
   };
-}
-
-/** Whether the person and the workspace are still those of now, for an answer that comes later. */
-export function sameScope(): () => boolean {
-  const { scopeRevision } = useWorkspaceStore.getState();
-  return () => useWorkspaceStore.getState().scopeRevision === scopeRevision;
 }
