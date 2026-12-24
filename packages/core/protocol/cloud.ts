@@ -431,6 +431,8 @@ export interface CloudSandbox extends CloudSharedThreads {
   workLost?: boolean;
   /** The last push, or copy to the server, of its work. */
   savedAt?: string;
+  /** The pull requests on GitHub that have its work, where no branch has it any more. */
+  savedPulls?: number[];
   /** Why it can't be paused now: it runs on until `keepUntil`. */
   pauseError?: string;
   /** Prebuild sandboxes: the build's steps (TON-209), the same rows as the project's snapshot list. */

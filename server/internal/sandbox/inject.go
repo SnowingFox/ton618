@@ -108,6 +108,8 @@ type SavedWork struct {
 	// exists only in the sandbox, except NotSaved. Doubt says what is missing for it.
 	Complete bool
 	Doubt    string
+	// Pulls: the pull requests on GitHub that have the work, where no branch has it any more (TON-469).
+	Pulls []int
 }
 
 type checkoutHintKey struct{}

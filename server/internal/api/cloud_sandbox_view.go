@@ -132,7 +132,7 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		Busy: v.Busy, StartedFrom: v.StartedFrom, ProviderLabel: v.ProviderLabel, ServiceName: v.ServiceName, Size: v.Size,
 		RequestID: v.RequestID, Unavailable: v.Unavailable, RequestedAt: v.RequestedAt, StartedAt: v.StartedAt, EndedAt: v.EndedAt,
 		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt,
-		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt}
+		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
 	switch v.StateReason {
 	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateUnproven:
 		out.StateReason = v.StateReason

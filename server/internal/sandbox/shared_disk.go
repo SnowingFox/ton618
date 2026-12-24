@@ -97,7 +97,7 @@ func (s *Service) saveDisk(ctx context.Context, r db.CloudSandboxRow) (out Saved
 		if saved.Commit != "" {
 			out.Branch, out.Commit = saved.Branch, saved.Commit
 		}
-		out.NotSaved = append(out.NotSaved, saved.NotSaved...)
+		out.NotSaved, out.Pulls = append(out.NotSaved, saved.NotSaved...), append(out.Pulls, saved.Pulls...)
 		switch {
 		case err != nil:
 			failed = append(failed, err)

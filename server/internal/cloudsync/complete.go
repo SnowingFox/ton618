@@ -4,18 +4,30 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 )
 
-// Complete is the proof that a push saved everything that a person or an agent made: the remote has this branch at
-// exactly the checkout's commit, no worktree has a change or an unfinished git operation, there is no stash and no other
+// Proof is what a look at a checkout says about a push.
+type Proof struct {
+	// Left names the files that are only here, when they are all that is missing: secret ones, and those that git was told
+	// not to look at.
+	Left []string
+	// Doubt says what else stands against the proof, or what can't be told ("" = proven). A scan that could not read
+	// everything proves nothing.
+	Doubt string
+	// Pull is the pull request on GitHub that has the commit, when no branch has it any more (0 = a branch has it).
+	Pull int
+}
+
+// Complete: nothing that a person or an agent made is only here.
+func (p Proof) Complete() bool { return p.Doubt == "" && len(p.Left) == 0 }
+
+// Complete is the proof that a push saved everything that a person or an agent made: the remote has the checkout's commit in
+// this branch or the default one, or GitHub has it as the last one of a pull request, no worktree has a change or an unfinished git operation, there is no stash and no other
 // local commit that the remote lacks, and root has no file outside the repository except ton618's own. Files that the
-// project ignores don't count, except secret ones.
-//
-// left names the files that are only here, when they are all that is missing: secret ones, and those that git was told
-// not to look at. doubt says what else stands against the proof, or what can't be told ("" = proven); a scan that could
-// not read everything proves nothing. err: the check itself did not work, so another try can.
-func (p BranchPush) Complete(ctx context.Context, root string) (left []string, doubt string, err error) {
+// project ignores don't count, except secret ones. An error: the check itself did not work, so another try can.
+func (p BranchPush) Complete(ctx context.Context, root string) (Proof, error) {
 	return p.complete(ctx, root, nil, false)
 }
 
@@ -25,13 +37,13 @@ type Checkout struct{ Dir, Branch string }
 // CompleteOwn is Complete for one thread, where others work in worktrees of the same clone (TON-430). Only what is in the
 // checkout of one of others, while it is on that thread's branch, on that branch, or in a stash made there is not looked
 // at. Everything else counts, whoever made it: another worktree, a branch or a commit that belongs to nobody, a file outside.
-func (p BranchPush) CompleteOwn(ctx context.Context, root string, others []Checkout) (left []string, doubt string, err error) {
+func (p BranchPush) CompleteOwn(ctx context.Context, root string, others []Checkout) (Proof, error) {
 	return p.complete(ctx, root, others, true)
 }
 
-func (p BranchPush) complete(ctx context.Context, root string, others []Checkout, own bool) (left []string, doubt string, err error) {
+func (p BranchPush) complete(ctx context.Context, root string, others []Checkout, own bool) (Proof, error) {
 	if root == "" {
-		return nil, "", errors.New("the sandbox's workspace is unknown")
+		return Proof{}, errors.New("the sandbox's workspace is unknown")
 	}
 	scope, theirs := "whole", ""
 	if own {
@@ -45,35 +57,46 @@ func (p BranchPush) complete(ctx context.Context, root string, others []Checkout
 	}
 	if p.Remote != nil { // what it had when the save began can be gone, also when there was nothing to push
 		if err := p.Remote.Refresh(ctx); err != nil {
-			return nil, "", err
+			return Proof{}, err
 		}
 	}
 	heads, err := p.remoteHeads(ctx)
 	if err != nil {
-		return nil, "", err
+		return Proof{}, err
 	}
 	out, err := p.run(ctx, p.source()+"root="+shQuote(root)+"\nscope="+scope+"\nothers="+shQuote(theirs)+"\n"+completeScript, heads)
 	if err != nil {
-		return nil, "", err
+		return Proof{}, err
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
+	proven, number, pulled := lines[0] == "complete", "", false
+	if number, pulled = strings.CutPrefix(lines[0], "complete "); pulled {
+		proven = true
+	}
+	var proof Proof
+	if pulled {
+		if proof.Pull, err = strconv.Atoi(number); err != nil || proof.Pull <= 0 {
+			return Proof{}, errors.New("the check named no pull request")
+		}
+	}
 	switch {
-	case lines[0] == "" || lines[0] == "complete" && len(lines) != 4: // no answer is no proof
-		return nil, "", errors.New("the check gave no full answer")
-	case lines[0] != "complete":
-		return nil, lines[0], nil
+	case lines[0] == "" || proven && len(lines) != 4: // no answer is no proof
+		return Proof{}, errors.New("the check gave no full answer")
+	case !proven:
+		return Proof{Doubt: lines[0]}, nil
 	}
 	changed, err := decodeNames(lines[1])
 	if err != nil {
-		return nil, "", err
+		return Proof{}, err
 	}
 	ignored, err := decodeNames(lines[2])
 	if err != nil {
-		return nil, "", err
+		return Proof{}, err
 	}
+	var left []string
 	for _, entry := range changed { // "XY name"
 		if len(entry) < 4 || !IsSecretPath(entry[3:]) {
-			return nil, "files are not committed", nil
+			return Proof{Doubt: "files are not committed"}, nil
 		}
 		left = append(left, entry[3:])
 	}
@@ -81,14 +104,14 @@ func (p BranchPush) complete(ctx context.Context, root string, others []Checkout
 		switch {
 		case installed(name):
 		case strings.HasSuffix(name, "/"): // git doesn't look into a repository inside this one
-			return nil, "there is another repository in " + name, nil
+			return Proof{Doubt: "there is another repository in " + name}, nil
 		case IsSecretPath(name):
 			left = append(left, name)
 		}
 	}
 	hidden, err := decodeNames(lines[3])
 	if err != nil {
-		return nil, "", err
+		return Proof{}, err
 	}
 	for _, name := range hidden {
 		if !installed(name) {
@@ -96,7 +119,8 @@ func (p BranchPush) complete(ctx context.Context, root string, others []Checkout
 		}
 	}
 	slices.Sort(left)
-	return slices.Compact(left), "", nil
+	proof.Left = slices.Compact(left)
+	return proof, nil
 }
 
 // installed reports whether a package manager put the file there. Test keys and the like are in many packages, and
@@ -110,7 +134,8 @@ func installed(name string) bool {
 	return false
 }
 
-// completeScript prints what stands against a complete push, or "complete" and three lists: the changes, the ignored
+// completeScript prints what stands against a complete push, or "complete", with the number of a pull request when only
+// that has the commit, and three lists: the changes, the ignored
 // files, and what only this checkout hides from git (TON-419): tracked files marked skip-worktree or assume-unchanged,
 // and new files that only .git/info/exclude or a personal ignore file names. A git command that fails ends it, and so
 // does a file that vanishes while it looks.
@@ -203,9 +228,26 @@ contains() {
   fi
   git merge-base --is-ancestor "$sha" "$tip"
 }
+# findPull sets pull to the pull request on GitHub whose last commit is exactly this one. GitHub keeps that commit, also after
+# a squash merge and without its branch (TON-469). GitLab deletes its own such names after two weeks, and what other hosts do
+# is not known: there it finds nothing. Neither when the server pushes: then nothing here talks to the host.
+pull=
+findPull() {
+  if [ "${from:-origin}" = server ]; then return 0; fi
+  case "$url" in https://* | ssh://* | *@*:*) ;; *) return 0 ;; esac # a folder here can have any name
+  host=$(printf '%s\n' "$url" | sed -e 's|^[A-Za-z][A-Za-z0-9+.-]*://||' -e 's|/.*||' -e 's|.*@||' -e 's|:.*||' | tr 'A-Z' 'a-z')
+  case "$host" in
+  github.com | www.github.com | ssh.github.com) ;;
+  *) return 0 ;;
+  esac
+  git ls-remote -- "$url" 'refs/pull/*/head' > "$tmp/pulls"
+  pull=$(awk -v sha="$sha" '$1 == sha && $2 ~ /^refs\/pull\/[0-9]+\/head$/ { split($2, ref, "/"); if (ref[3] + 0 > last) last = ref[3] + 0 } END { if (last) print last }' "$tmp/pulls")
+}
 if [ "$(at "$cur")" != "$sha" ] && ! contains "$cur" && ! contains "$default"; then
-  if [ -z "$(at "$cur")" ]; then no "the remote does not have this commit: the branch $cur is gone there, and $default does not contain it, as after a squash merge"; fi
-  no "the remote does not have this commit"
+  if [ -n "$(at "$cur")" ]; then no "the remote does not have this commit"; fi
+  findPull
+  if [ -z "$pull" ]; then no "the remote does not have this commit: the branch $cur is gone there, and $default does not contain it, as after a squash merge"; fi
+  printf '%s\t%s\n' "$sha" "refs/pull/$pull/head" >> "$tmp/heads" # what comes before it is there too
 fi
 awk '$1 ~ /^[0-9a-f]+$/ { print "^" $1 }' "$tmp/heads" > "$tmp/range"
 set -- --exclude='refs/remotes/*'
@@ -222,7 +264,7 @@ set -- "$root" -path "$root/.drive" -prune -o -path "$root/.ton618" -prune
 while IFS= read -r tree; do set -- "$@" -o -path "$tree" -prune; done < "$tmp/roots"
 reads find "$@" -o ! -type d -print > "$tmp/others"
 if [ -s "$tmp/others" ]; then no "there are files outside the repository"; fi
-echo complete
+echo "complete${pull:+ $pull}"
 emit "$tmp/status"
 emit "$tmp/ignored"
 emit "$tmp/hidden"

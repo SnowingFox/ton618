@@ -12,7 +12,7 @@ const FROM: Record<keyof CloudSandbox, "answer" | "read" | "counted"> = {
   id: "read", workspaceId: "read", ownerUserId: "read", ownerName: "read", kind: "read", projectId: "read", projectName: "read", provider: "read", providerLabel: "read",
   serviceId: "read", serviceName: "read", requestId: "read", providerRef: "read", serviceProblem: "read", attempts: "read", region: "read", template: "read", startedFrom: "read",
   size: "read", vcpu: "read", memoryMb: "read", diskMb: "read", stateReason: "read", pauseMode: "read", agentConnected: "read", requestedAt: "read", lastActiveAt: "read",
-  costMicros: "read", runs: "read", error: "read", spare: "read", warned: "read", workLost: "read", savedAt: "read", pauseError: "read", setupSteps: "read",
+  costMicros: "read", runs: "read", error: "read", spare: "read", warned: "read", workLost: "read", savedAt: "read", savedPulls: "read", pauseError: "read", setupSteps: "read",
   threadId: "counted", thread: "counted", sharedWith: "counted", sharedHidden: "counted", sharedClosed: "counted", leftUnsaved: "counted", leftUnsavedHidden: "counted", noThread: "counted", wasShared: "counted",
 };
 const all = (value: string) => Object.fromEntries(Object.entries(FROM).filter(([, from]) => from !== "counted").map(([key]) => [key, `${value} ${key}`])) as unknown as CloudSandbox;

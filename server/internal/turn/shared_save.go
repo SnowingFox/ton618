@@ -103,12 +103,12 @@ func (w cloudWorkSaver) pushShared(ctx context.Context, thread protocol.Thread, 
 	if err = c.sharedPushProblem(ctx, thread, res, err); err != nil {
 		return saved, err
 	}
-	left, doubt, err := c.proofOf(ctx, tgt, thread, push)
+	proof, err := c.proofOf(ctx, tgt, thread, push)
 	if err != nil {
 		return saved, fmt.Errorf("can't check that everything is saved: %w", err)
 	}
-	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, left...))))
-	saved.Complete, saved.Doubt = doubt == "", doubt
+	saved.NotSaved = slices.Compact(slices.Sorted(slices.Values(append(saved.NotSaved, proof.Left...))))
+	saved.Complete, saved.Doubt = proof.Doubt == "", proof.Doubt
 	return saved, nil
 }
 

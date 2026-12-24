@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
 // By TH-2784, from the review of #434. Only mine is a member checkout here. An unnamed worktree is not proof
@@ -47,13 +49,13 @@ func TestOwnWorkIncludesAnUnassignedWorktree(t *testing.T) {
 			for _, scope := range []string{"own", "whole"} {
 				check := r.push().Complete
 				if scope == "own" {
-					check = func(ctx context.Context, root string) ([]string, string, error) {
+					check = func(ctx context.Context, root string) (cloudsync.Proof, error) {
 						return r.push().CompleteOwn(ctx, root, nil)
 					}
 				}
-				left, doubt, err := check(t.Context(), root)
-				t.Logf("%s: left=%q doubt=%q err=%v", scope, left, doubt, err)
-				if err != nil || (len(left) == 0 && doubt == "") != (extra == "clean") {
+				proof, err := check(t.Context(), root)
+				t.Logf("%s: %+v err=%v", scope, proof, err)
+				if err != nil || proof.Complete() != (extra == "clean") {
 					t.Errorf("%s: unexpected proof for %s", scope, extra)
 				}
 			}

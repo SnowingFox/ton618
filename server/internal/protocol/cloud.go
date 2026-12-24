@@ -184,6 +184,7 @@ const (
 	CloudEventSnapshotExpired = "snapshot_expired"
 	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
 	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
+	// pulls instead of commit: no branch has the work any more, but these pull requests on GitHub have it.
 	// Files on the secret deny list never go along: not_saved (at most 50 names, never content)
 	// and not_saved_count say what stayed behind.
 	CloudEventWIPPushed = "wip_pushed"
@@ -431,40 +432,11 @@ type CloudDefaultSizeInput struct {
 	Size string `json:"size"`
 }
 
-// CrewPerSandboxInput is PATCH /api/cloud/crew-per-sandbox {crew} (0 = back to unset).
-type CrewPerSandboxInput struct {
-	Crew int `json:"crew"`
-}
-
-// CrewSandbox is where a new crew thread works, in the answer to a create with sandbox "share" or a crew's code (TON-430).
-type CrewSandbox struct {
-	Shared bool   `json:"shared"`
-	With   string `json:"with,omitempty"` // the crew thread whose sandbox it shares (code)
-	Why    string `json:"why,omitempty"`  // not shared: it gets a sandbox of its own, because of this
-}
-
 // CloudThreadRef is the thread a sandbox serves, for rows and the detail header.
 type CloudThreadRef struct {
 	ID    string `json:"id"`
 	Code  string `json:"code,omitempty"` // TH-123
 	Title string `json:"title,omitempty"`
-}
-
-// CloudSharedThreads is what a reader learns about the other threads of a sandbox (TON-430). Everything is left out when it
-// was never shared, and never in an event, because it depends on who reads.
-type CloudSharedThreads struct {
-	// SharedWith are the other threads that work there now and that the reader can open, SharedHidden how many more.
-	SharedWith   []CloudThreadRef `json:"sharedWith,omitempty"`
-	SharedHidden int              `json:"sharedHidden,omitempty"`
-	// SharedClosed: nobody new may join, and the threads move out before their next turn.
-	SharedClosed bool `json:"sharedClosed,omitempty"`
-	// LeftUnsaved left, and their work is not proven saved. LeftUnsavedHidden counts deleted threads too.
-	LeftUnsaved       []CloudThreadRef `json:"leftUnsaved,omitempty"`
-	LeftUnsavedHidden int              `json:"leftUnsavedHidden,omitempty"`
-	// NoThread: no thread uses it any more, it belongs only to its person.
-	NoThread bool `json:"noThread,omitempty"`
-	// WasShared: it has had more than one thread, also when only one is left.
-	WasShared bool `json:"wasShared,omitempty"`
 }
 
 // CloudSandbox is one sandbox record (GET /api/cloud/sandboxes[/{id}]).
@@ -539,6 +511,8 @@ type CloudSandbox struct {
 	KeepUntil  string `json:"keepUntil,omitempty"`
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
+	// SavedPulls: the pull requests on GitHub that have its work, where no branch has it any more (TON-469).
+	SavedPulls []int  `json:"savedPulls,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`

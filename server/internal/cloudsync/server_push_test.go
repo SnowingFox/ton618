@@ -92,8 +92,8 @@ func (r *serverRig) save() (res cloudsync.PushResult, left []string, doubt strin
 	if res, err = p.SaveAndPush(r.t.Context(), "WIP"); err != nil {
 		return res, nil, "", err
 	}
-	left, doubt, err = p.Complete(r.t.Context(), filepath.Dir(r.work)+"/work")
-	return res, left, doubt, err
+	proof, err := p.Complete(r.t.Context(), filepath.Dir(r.work)+"/work")
+	return res, proof.Left, proof.Doubt, err
 }
 
 func (r *serverRig) remoteTip(branch string) string {
@@ -387,7 +387,8 @@ func TestServerProofReadsTheHostAgain(t *testing.T) {
 		t.Log("refused", err)
 		return
 	}
-	left, doubt, err := p.CompleteOwn(t.Context(), r.work, nil)
+	proof, err := p.CompleteOwn(t.Context(), r.work, nil)
+	left, doubt := proof.Left, proof.Doubt
 	now := r.remoteTip("ton/fix")
 	t.Logf("commit=%q host=%q work=%q left=%v doubt=%q err=%v writes=%d", res.Commit, now, tip, left, doubt, err, r.pushes.Load())
 	if now != tip && err == nil && doubt == "" && len(left) == 0 {
