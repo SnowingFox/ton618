@@ -228,6 +228,8 @@ func messageSourceLabel(src *protocol.MessageSource) string {
 		return "reminder"
 	case protocol.MessageSourceRestart:
 		return "server restart"
+	case protocol.MessageSourcePullRequest:
+		return "pull request " + src.Title
 	case protocol.MessageSourceFlow:
 		if src.Title != "" {
 			return "idle flow steps " + src.Title
