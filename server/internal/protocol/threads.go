@@ -249,6 +249,16 @@ type TurnReplyRef struct {
 	Preview    string `json:"preview"`
 }
 
+// TurnRetry is a turn_retrying as the turn keeps it: a model call failed, and the agent asks again at RetryAt.
+type TurnRetry struct {
+	Attempt      *int   `json:"attempt,omitempty"`
+	MaxRetries   *int   `json:"maxRetries,omitempty"`
+	ErrorStatus  *int   `json:"errorStatus,omitempty"`
+	RetryAt      string `json:"retryAt,omitempty"`
+	RetryAfterMS *int64 `json:"retryAfterMs,omitempty"`
+	Message      string `json:"message,omitempty"`
+}
+
 // TurnRecord matches @ton618/core/protocol TurnRecord.
 type TurnRecord struct {
 	ID        string `json:"id"`
@@ -282,6 +292,8 @@ type TurnRecord struct {
 	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
 	// Reconnecting (live only): the turn waits for its device to reconnect (turn_waiting).
 	Reconnecting              bool             `json:"reconnecting,omitempty"`
+	// Retrying (live only): the agent waits before it asks the model again (turn_retrying).
+	Retrying                  *TurnRetry       `json:"retrying,omitempty"`
 	HarnessUserMessageID      string           `json:"-"`
 	HarnessAssistantMessageID string           `json:"-"`
 	// BlocksThroughSeq is the last event the turn's stored blocks contain, set only by reads that

@@ -145,7 +145,9 @@ Two looks, by what the error is about (owner, 2026-12-23):
   waiting and paused are `neutral`.
 - **Model calls, gateways, routes and permissions: the error card** (`llm-error-notice.tsx`,
   `route-error-notice.tsx`, `bypass-permission-notice.tsx`), with the provider's own words in it and
-  Retry below. Fields and pages in Settings keep their own errors.
+  Retry below. Fields and pages in Settings keep their own errors. A provider that only asks to
+  wait a minute or longer is no error: the turn goes on by itself, so it is the quiet line with the
+  time and Stop (`model-wait-line.tsx`).
 
 For the quiet line:
 

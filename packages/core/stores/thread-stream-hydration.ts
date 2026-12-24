@@ -58,6 +58,8 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
     a.errorMessage === b.errorMessage &&
     a.waitingOnTasks === b.waitingOnTasks &&
     a.reconnecting === b.reconnecting &&
+    !a.retrying === !b.retrying &&
+    a.retrying?.retryAt === b.retrying?.retryAt &&
     a.usage?.outputTokens === b.usage?.outputTokens &&
     a.usage?.totalTokens === b.usage?.totalTokens &&
     (a.steers?.length ?? 0) === (b.steers?.length ?? 0) &&
