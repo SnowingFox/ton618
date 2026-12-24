@@ -30,13 +30,7 @@ func TestUnknownWorkOfAMemberOutlivesTheDate(t *testing.T) {
 				unknown = f.crew[0]
 			}
 			if tc.deleted {
-				if _, err := f.store.DeleteThreadTree(t.Context(), unknown, nil); err != nil {
-					t.Fatal(err)
-				}
-				m := f.member(unknown)
-				if m.DeletedAt == nil || m.SavedAt != nil {
-					t.Fatalf("setup: %+v", m)
-				}
+				f.deletedUnsaved(unknown)
 			} else {
 				f.saver.answers[unknown] = fixedSaver{saved: sandbox.SavedWork{Doubt: "there is a stash"}}
 			}

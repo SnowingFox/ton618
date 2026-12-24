@@ -93,6 +93,19 @@ func (e *env) addPerson() string {
 	return id
 }
 
+// deletedUnsaved puts a member into the state that an older version left: its thread is deleted, and its work was never proven
+// saved. No deletion does that any more, and such a disk still must not end by its date.
+func (f *sharedEnv) deletedUnsaved(thread string) {
+	f.t.Helper()
+	f.sql(`UPDATE cloud_sandboxes SET thread_id = (SELECT m.thread_id FROM cloud_sandbox_members m WHERE m.sandbox_id = $1 AND m.thread_id <> $2 AND m.left_at IS NULL
+		ORDER BY m.joined_at, m.thread_id LIMIT 1) WHERE id = $1 AND thread_id = $2`, f.box.ID, thread)
+	f.sql(`UPDATE cloud_sandbox_members SET left_at = COALESCE(left_at, NOW()), deleted_at = NOW(), saved_at = NULL WHERE sandbox_id = $1 AND thread_id = $2`, f.box.ID, thread)
+	f.sql(`DELETE FROM threads WHERE id = $1`, thread)
+	if m := f.member(thread); m.DeletedAt == nil || m.LeftAt == nil || m.SavedAt != nil {
+		f.t.Fatalf("setup: %+v", m)
+	}
+}
+
 func (f *sharedEnv) member(thread string) db.CloudMember {
 	f.t.Helper()
 	all, err := f.store.CloudSandboxMembers(context.Background(), f.box.ID)
@@ -326,9 +339,7 @@ func TestARefusalNeverHidesTheDoubtAboutAnotherThread(t *testing.T) {
 					if _, err := f.store.LeaveCloudSandbox(context.Background(), f.box.ID, b, "", false); err != nil {
 						t.Fatal(err)
 					}
-					// No deletion does that any more while its work is unsaved. A disk from before that rule can have it.
-					f.sql(`UPDATE cloud_sandbox_members SET deleted_at = NOW() WHERE thread_id = $1`, b)
-					f.sql(`DELETE FROM threads WHERE id = $1`, b)
+					f.deletedUnsaved(b)
 				}
 				got := f.rest()
 				if got.SaveOutcome != tc.want || got.State != protocol.CloudSandboxPaused {

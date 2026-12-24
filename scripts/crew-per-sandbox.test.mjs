@@ -109,6 +109,8 @@ describe.skipIf(!hasChromium())("crew per sandbox", () => {
     test(`an answer (${hold}) from before the last save takes nothing back`, async () => {
       const { page, state, release, size, crew, choose, waits } = await open(CONFIG, { hold });
       try {
+        await crew.waitFor();
+        await size.waitFor();
         state.holding = true;
         if (hold === "GET") await page.evaluate(() => window.readAgain());
         if (hold === "size") await choose(size, /Large/);
@@ -130,6 +132,8 @@ describe.skipIf(!hasChromium())("crew per sandbox", () => {
     test(`a late answer (${hold}) of another workspace changes nothing`, async () => {
       const { page, state, release, size, crew, choose, waits } = await open(CONFIG, { hold });
       try {
+        await crew.waitFor();
+        await size.waitFor();
         state.holding = true;
         await (hold === "size" ? choose(size, /Large/) : choose(crew, "1, never share"));
         await waits();

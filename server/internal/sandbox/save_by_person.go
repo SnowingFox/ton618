@@ -13,14 +13,15 @@ import (
 const pausedToSave = "save"
 
 // SaveNow saves the work of everybody in a sandbox for the person who asks, and pauses it, so that the proof stays true
-// (TON-430). It wakes a paused one. It counts as a use: what an earlier save could not take is tried again. It never stops a
+// (TON-430). It wakes a paused one. It counts as a use: what an earlier save found, good or bad, is
+// looked at again. It never stops a
 // turn (db.ErrConflict). A *KeptError says what can't be saved.
 func (s *Service) SaveNow(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	switch {
 	case err != nil:
 		return r, err
-	case r.UseCount == 0, r.State == protocol.CloudSandboxPaused && r.SaveOutcome == db.CloudSaveSaved:
+	case r.UseCount == 0:
 		return r, nil
 	case s.Busy(id) || r.BusyHolder != "":
 		return r, fmt.Errorf("%w: a turn runs in the sandbox", db.ErrConflict)

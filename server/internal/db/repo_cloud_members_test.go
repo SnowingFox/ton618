@@ -232,7 +232,7 @@ func TestADiskFitsOnlyWhileAllItsThreadsAreOpenToTheSamePeople(t *testing.T) {
 // proven makes the disk one that is paused with everything saved.
 func (f *memberFixture) proven() {
 	f.t.Helper()
-	f.sql(`UPDATE cloud_sandboxes SET state = 'paused', save_outcome = 'saved', save_use = use_count, op_until = NULL WHERE id = $1`, f.sandbox)
+	f.sql(`UPDATE cloud_sandboxes SET state = 'paused', save_outcome = 'saved', save_use = use_count, save_until = NOW(), op_until = NULL WHERE id = $1`, f.sandbox)
 }
 
 // refuses asks for a deletion that has to be refused with the threads whose work is not saved, and that changes nothing.
@@ -299,6 +299,9 @@ func TestNoDeletionSealsUnsavedWorkOfASharedDisk(t *testing.T) {
 	f.proven()
 	f.sql(`UPDATE cloud_sandboxes SET op_until = NOW() + INTERVAL '1 minute' WHERE id = $1`, f.sandbox)
 	each("it is being woken")
+	f.proven()
+	f.sql(`UPDATE cloud_sandboxes SET save_until = NOW() - INTERVAL '6 minutes' WHERE id = $1`, f.sandbox)
+	each("the save was some time ago")
 
 	f.proven()
 	if err := remove(f.owner.ID)(); err != nil {

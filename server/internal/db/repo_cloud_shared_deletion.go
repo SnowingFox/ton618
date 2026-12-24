@@ -18,8 +18,10 @@ func (e *SharedWorkUnsavedError) Error() string {
 	return fmt.Sprintf("the work of %d threads in a shared cloud sandbox is not saved", len(e.Threads))
 }
 
-// cloudProvenAtRest: everything on the disk of s is proven saved, and nothing can have changed it since.
+// cloudProvenAtRest: everything on the disk of s has just been proven saved, and nothing can have changed it since. An older
+// proof doesn't count: the remote can have lost the branch since then (TON-467).
 const cloudProvenAtRest = `(s.use_count = 0 OR (s.state = 'paused' AND s.save_outcome = 'saved' AND s.save_use = s.use_count
+	AND COALESCE(s.save_until >= clock_timestamp() - INTERVAL '5 minutes', FALSE)
 	AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE) AND ` + cloudHolder + ` = ''))`
 
 // unsavedSharedWorkTx looks at a locked sandbox: nil when it was never shared, or when the work of everybody who ever worked
