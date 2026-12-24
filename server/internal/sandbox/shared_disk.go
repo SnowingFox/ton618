@@ -247,7 +247,8 @@ var ErrWorkElsewhere = errors.New("this thread needs a sandbox of its own, and i
 
 // moveOut takes the thread of req out of the shared sandbox r before its turn, when somebody who may see one of the threads
 // there may not see them all any more. Its work is saved first. moved: the turn starts in a sandbox of its own. The disk
-// stays as it is, for the others and until everything on it is saved.
+// stays as it is for the others. The last one that leaves ends it, when everything on it is proven saved at that moment:
+// nobody can work there again, so it would only keep a place at the provider.
 func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandboxRow) (moved bool, err error) {
 	fits, err := s.db.CloudDiskFits(ctx, r.ID, req.ThreadID)
 	if err != nil || fits {
@@ -256,6 +257,7 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 	refuse := func(why error) error {
 		return &GateError{Code: protocol.CloudErrWorkElsewhere, SandboxID: r.ID, RequestID: r.RequestID, Err: fmt.Errorf("%w: %s", ErrWorkElsewhere, notSavedText(why)), transient: true}
 	}
+	var whole *time.Time // of the save that proved the whole disk
 	if r.UseCount > 0 {
 		if r.State != protocol.CloudSandboxRunning { // its work can only be read while it runs
 			st, rerr := s.resume(ctx, req, r)
@@ -274,19 +276,47 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 		if merr != nil {
 			return false, merr
 		}
-		sctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
-		saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
-		cancel()
-		s.recordSavedWork(ctx, r, saved, serr)
-		if res, why := judgeSave(saved, serr, 0); !res.Complete {
-			return false, refuse(why)
+		if !slices.ContainsFunc(all, func(m db.CloudMember) bool { return m.ThreadID != req.ThreadID && m.LeftAt == nil }) {
+			whole = s.saveWholeDisk(ctx, r)
+		}
+		if whole == nil {
+			sctx, cancel := context.WithTimeout(withSharedDisk(ctx), saveBudget)
+			saved, serr := s.workSaver().SaveWork(WithOwnWorkOnly(sctx, all), &Started{Row: r, Conn: s.conn(r), NodeID: NodeIDFor(r.ID)}, req.ThreadID)
+			cancel()
+			s.recordSavedWork(ctx, r, saved, serr)
+			if res, why := judgeSave(saved, serr, 0); !res.Complete {
+				return false, refuse(why)
+			}
 		}
 	}
-	if err := s.db.RetireFromCloudSandbox(ctx, r.ID, req.ThreadID); err != nil {
+	ends, err := s.db.RetireFromCloudSandbox(ctx, r.ID, req.ThreadID, whole)
+	if err != nil {
 		return false, err
 	}
-	if cur, gerr := s.db.GetCloudSandbox(ctx, r.ID); gerr == nil {
-		s.emit(cur)
+	cur, gerr := s.db.GetCloudSandbox(ctx, r.ID)
+	if gerr != nil {
+		return true, nil // the reconciler goes on with an end that is permitted
+	}
+	s.emit(cur)
+	if ends {
+		s.releaseLease(r.ID)
+		s.teardownNode(ctx, r.ID)
+		_, _ = s.finishEnd(ctx, cur, Actor{Kind: protocol.CloudActorSystem}, cur.RequestID) // before the new one starts: it needs the place
 	}
 	return true, nil
+}
+
+// saveWholeDisk makes one save of everything on the running shared disk r, for the last thread there. It returns the time of
+// that save when it proved everything saved. nil: something is not proven, or a side chat still reads there. Then the disk stays.
+func (s *Service) saveWholeDisk(ctx context.Context, r db.CloudSandboxRow) *time.Time {
+	r, err := s.db.UseCloudSandboxAlone(ctx, r.ID) // a use of its own: whatever an earlier save found is looked at again
+	if err != nil {
+		return nil
+	}
+	sctx, cancel := context.WithTimeout(ctx, s.saveTime(ctx, r))
+	defer cancel()
+	if out, why, began := s.saveOnce(sctx, r, anyVersion, false); began && why == nil && out.UseCount == r.UseCount && out.SaveOutcome == db.CloudSaveSaved {
+		return out.SaveUntil
+	}
+	return nil
 }

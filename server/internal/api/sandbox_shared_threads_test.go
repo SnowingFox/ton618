@@ -93,7 +93,7 @@ func TestAnswersSayWhoElseWorksInASandbox(t *testing.T) {
 	if s := detail.Sandbox; s.LeftUnsavedHidden != 1 || s.LeftUnsaved != nil || !s.SharedClosed {
 		t.Errorf("a deleted thread: %+v", s.CloudSharedThreads)
 	}
-	if err := d.store.RetireFromCloudSandbox(ctx, d.st.Row.ID, d.owner.ID); err != nil {
+	if _, err := d.store.RetireFromCloudSandbox(ctx, d.st.Row.ID, d.owner.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	var mem protocol.CloudMemory

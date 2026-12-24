@@ -51,7 +51,7 @@ type Store interface {
 	SetWorkspaceCrewPerSandbox(ctx context.Context, workspaceID string, n int) error
 	ThreadWorksInSandbox(ctx context.Context, sandboxID, threadID string) (bool, error)
 	ThreadWithSideThreads(ctx context.Context, threadID string) ([]string, error)
-	RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string) error
+	RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string, whole *time.Time) (ends bool, err error)
 	LeaveCloudSandbox(ctx context.Context, sandboxID, threadID, folder string, saved bool) (bool, error)
 	ExtendCloudSave(ctx context.Context, id string, use int64, until *time.Time, takes time.Duration) (*time.Time, error)
 	CloudMembersSaved(ctx context.Context, sandboxID string, use int64) error
