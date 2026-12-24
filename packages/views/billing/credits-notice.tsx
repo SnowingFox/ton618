@@ -85,7 +85,7 @@ export function ComposerCreditsNotice({
 export function UsageCreditsNotice({ className }: { className?: string }): React.JSX.Element | null {
   const accountQuery = useBillingAccount();
   const cloud = useCloudConfig();
-  const notice = usageCreditsNotice(accountQuery.data, cloud.data?.enabled !== false);
+  const notice = usageCreditsNotice(accountQuery.data, cloud.data?.enabled);
   // Not before Cloud's answer: the text would change under the reader's eyes.
   if (!notice || cloud.isLoading) return null;
   return (
