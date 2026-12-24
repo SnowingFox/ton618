@@ -167,8 +167,10 @@ func TestAnEndedSandboxNamesThePullRequestWithItsWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			e.use(st)
-			e.svc.EndThread(context.Background(), st.Row.ThreadID, protocol.CloudEndMoved)
-			r := e.get(st.Row.ID)
+			r, err := e.end(st.Row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if v := e.svc.View(r); r.State != protocol.CloudSandboxKilled || !slices.Equal(v.SavedPulls, pulls) {
 				t.Fatalf("sandbox %s, pull requests %v, want %v", r.State, v.SavedPulls, pulls)
 			}
