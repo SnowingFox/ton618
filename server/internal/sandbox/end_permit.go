@@ -93,7 +93,7 @@ func (s *Service) markGone(ctx context.Context, r db.CloudSandboxRow, version in
 	defer unlockOp()
 	now := s.now()
 	runMS := int64(0)
-	if r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling {
+	if ranUntilNow(r) {
 		s.meter(ctx, r, now)
 		if r.LastRunningAt != nil {
 			runMS = now.Sub(*r.LastRunningAt).Milliseconds()
