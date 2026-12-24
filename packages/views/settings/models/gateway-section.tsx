@@ -30,8 +30,8 @@ import {
   Ton618Mark,
   cn,
   copyText,
-  toast,
 } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
 import { formatMicros } from "../../admin/admin-format";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
@@ -261,18 +261,19 @@ export function PersonalRelay(): React.JSX.Element {
     }
   };
 
+  const notices = connectionNotices();
   const handleRefreshMagpie = async () => {
     try {
       const res = await refreshProvider("magpie");
       if (res.ok) {
-        toast.success(
+        notices.success(
           `Refreshed Magpie · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
         );
       } else {
-        toast.error(res.error || "Unable to reach local Magpie gateway");
+        notices.error(res.error || "Unable to reach local Magpie gateway");
       }
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to refresh Magpie models",
       );
     }
@@ -281,9 +282,9 @@ export function PersonalRelay(): React.JSX.Element {
   const handleDisconnectMagpie = async () => {
     try {
       await disconnectProvider("magpie");
-      toast.success("Disconnected Magpie");
+      notices.success("Disconnected Magpie");
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to disconnect Magpie",
       );
     }
@@ -293,13 +294,13 @@ export function PersonalRelay(): React.JSX.Element {
     try {
       const res = await reconnectProvider("magpie");
       const count = res.modelCount ?? 0;
-      toast.success(
+      notices.success(
         count > 0
           ? `Reconnected Magpie · ${count} ${count === 1 ? "model" : "models"}`
           : "Reconnected Magpie",
       );
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to reconnect Magpie",
       );
     }

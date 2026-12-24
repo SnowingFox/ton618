@@ -2,11 +2,14 @@ import * as React from "react";
 import { RefreshCw } from "lucide-react";
 import {
   queryKeys,
+  sameScope,
   useCore,
   useDiscoverProviders,
   useProbeQuotas,
+  useWorkspaceStore,
 } from "@ton618/core";
-import { Button, cn, toast } from "@ton618/ui";
+import { Button, cn } from "@ton618/ui";
+import { connectionNotices } from "./models/connection-notices";
 import { ConnectionsSection } from "./models/connections-section";
 import { GatewaySection } from "./models/gateway-section";
 import { ModelCatalogSection } from "./models/model-catalog-section";
@@ -20,6 +23,12 @@ function parseConnectTarget(raw: string | null): ModelConnectTarget | null {
 }
 
 export function ModelsSettings(): React.JSX.Element {
+  // Provider drafts and open menus belong to this reader, even within one workspace.
+  const revision = useWorkspaceStore((state) => state.scopeRevision);
+  return <ReaderModelsSettings key={revision} />;
+}
+
+function ReaderModelsSettings(): React.JSX.Element {
   const { queryClient } = useCore();
   const discoverProviders = useDiscoverProviders();
   const probeQuotas = useProbeQuotas();
@@ -47,17 +56,20 @@ export function ModelsSettings(): React.JSX.Element {
   }, [nav]);
 
   const handleRefresh = () => {
+    const sameReader = sameScope();
+    const notices = connectionNotices(sameReader);
     discoverProviders.mutate(undefined, {
       onSuccess: (found) => {
+        if (!sameReader()) return;
         const activeCount = found.filter((p) => p.available).length;
-        toast.success(
+        notices.success(
           `Refreshed · ${activeCount} active ${activeCount === 1 ? "provider" : "providers"}`,
         );
         void queryClient.invalidateQueries({
           queryKey: queryKeys.gateway.status(),
         });
       },
-      onError: (err) => toast.error(err.message),
+      onError: (err) => notices.error(err.message),
     });
     probeQuotas.mutate(undefined);
   };

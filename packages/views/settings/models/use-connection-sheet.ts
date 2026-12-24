@@ -1,14 +1,20 @@
 import * as React from "react";
 import {
+  canChangeWorkspaceConfig,
+  queryKeys,
+  sameScope,
+  useCore,
+  useCanChangeWorkspaceConfig,
   useCreateProvider,
   usePlatform,
   useProbeProvider,
   useUpdateProvider,
+  type AuthMe,
   type ProbeProviderResult,
   type ProviderConfig,
   type ProviderWireApi,
 } from "@ton618/core";
-import { toast } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
 import type { SubscriptionView } from "./model-catalog";
 import {
   PROVIDER_PRESETS,
@@ -58,6 +64,8 @@ export function useConnectionSheet({
   magpieReachable,
   disconnectedProviders,
 }: UseConnectionSheetParams) {
+  const sameReader = sameScope();
+  const notices = connectionNotices(sameReader);
   const platform = usePlatform();
   const isDesktop = platform.isDesktop;
   const createProvider = useCreateProvider();
@@ -70,6 +78,24 @@ export function useConnectionSheet({
   const [search, setSearch] = React.useState("");
   const [selectedPreset, setSelectedPreset] =
     React.useState<ProviderPreset | null>(null);
+
+  const { canChange } = useCanChangeWorkspaceConfig();
+  const { queryClient } = useCore();
+  const allowed = open && (scope === "personal" || canChange);
+  // A check can outlive this particular form even without a change of reader
+  // (close and reopen, Back, a different preset, or loss of admin access).
+  const generation = React.useRef(0);
+  React.useLayoutEffect(() => () => {
+    generation.current++;
+  }, [allowed, editingProvider?.id, scope, selectedPreset, step]);
+  const captureForm = () => {
+    const started = generation.current;
+    return () => {
+      if (!allowed || !sameReader() || generation.current !== started) return false;
+      // A role update may have reached the cache before React closes the sheet.
+      return scope === "personal" || canChangeWorkspaceConfig(queryClient.getQueryData<AuthMe>(queryKeys.auth.me()));
+    };
+  };
 
   // Endpoint configuration fields
   const [name, setName] = React.useState("");
@@ -251,7 +277,7 @@ export function useConnectionSheet({
   const isSubmitting = createProvider.isPending || updateProvider.isPending;
   const isChecking = probeProvider.isPending;
   // The primary button checks unverified details itself, then saves.
-  const canStart = Boolean(baseUrl.trim()) && !isSubmitting && !isChecking;
+  const canStart = allowed && Boolean(baseUrl.trim()) && !isSubmitting && !isChecking;
   // Key-only presets keep the URL under "More options"; custom endpoints and Magpie show it.
   const showUrlUpFront =
     selectedPreset?.id === "custom" ||
@@ -291,9 +317,11 @@ export function useConnectionSheet({
 
   /** Runs the connection check; resolves to the models to save when it passes, else null. */
   const handleCheckConnection = async (): Promise<string[] | null> => {
+    const current = captureForm();
+    if (!current()) return null;
     const trimmedUrl = baseUrl.trim();
     if (!trimmedUrl) {
-      toast.error("Enter a Base URL first");
+      notices.error("Enter a Base URL first");
       setMoreOpen(true);
       return null;
     }
@@ -312,6 +340,7 @@ export function useConnectionSheet({
         headers: headersListToRecord(headers),
       });
 
+      if (!current()) return null;
       setProbeState({ fingerprint: fp, result });
 
       if (!result.ok) return null;
@@ -326,6 +355,7 @@ export function useConnectionSheet({
       setSelectedModels(nextSelected);
       return nextSelected;
     } catch (err) {
+      if (!current()) return null;
       setProbeState({
         fingerprint: fp,
         result: {
@@ -357,12 +387,13 @@ export function useConnectionSheet({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canStart) return;
+    const current = captureForm();
+    if (!canStart || !current()) return;
     // One primary action: check the connection first when it hasn't passed for these details.
     let models = selectedModels;
     if (!isVerified) {
       const checked = await handleCheckConnection();
-      if (!checked) return;
+      if (!checked || !current()) return;
       models = checked;
     }
 
@@ -392,10 +423,11 @@ export function useConnectionSheet({
         },
         {
           onSuccess: (saved) => {
-            toast.success(`Updated ${saved.name}`);
+            if (!current()) return;
+            notices.success(`Updated ${saved.name}`);
             onOpenChange(false);
           },
-          onError: (err) => toast.error(err.message),
+          onError: (err) => { if (current()) notices.error(err.message); },
         },
       );
       return;
@@ -417,10 +449,11 @@ export function useConnectionSheet({
       },
       {
         onSuccess: (created) => {
-          toast.success(`Connected ${created.name}`);
+          if (!current()) return;
+          notices.success(`Connected ${created.name}`);
           onOpenChange(false);
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => { if (current()) notices.error(err.message); },
       },
     );
   };

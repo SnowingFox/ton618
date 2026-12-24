@@ -20,7 +20,7 @@ func (s *Server) modelNodeVisibleTo(ctx context.Context, ws, uid, id string) boo
 	if err != nil {
 		return s.cfg.AuthMode != "jwt" && errors.Is(err, db.ErrNotFound)
 	}
-	if n.Kind == "device" && (uid == "" || n.OwnerUserID != uid) {
+	if (n.Kind == "device" || n.Kind == "ssh") && (uid == "" || n.OwnerUserID != uid) {
 		return false
 	}
 	return s.canAccessNode(ctx, auth.Principal{WorkspaceID: ws, UserID: uid}, n)

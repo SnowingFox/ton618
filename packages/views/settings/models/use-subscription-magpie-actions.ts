@@ -1,10 +1,12 @@
 import * as React from "react";
 import {
+  sameScope,
   useDiscoverProviders,
   useModels,
   useProbeQuotas,
 } from "@ton618/core";
-import { copyText, toast } from "@ton618/ui";
+import { copyText } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
 import type { SubscriptionView } from "./model-catalog";
 import type { ProviderPreset } from "./provider-presets";
 import { useProviderActions } from "./use-provider-actions";
@@ -47,25 +49,29 @@ export function useSubscriptionMagpieActions({
     setSignInPending(false);
   }, []);
 
+  const sameReader = sameScope();
+  const notices = connectionNotices(sameReader);
   const handleSubscriptionCheck = async () => {
     try {
       await Promise.all([
         discoverProviders.mutateAsync(undefined),
         probeQuotas.mutateAsync(undefined),
       ]);
+      if (!sameReader()) return;
       setSubChecked(true);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to check status");
+      notices.error(err instanceof Error ? err.message : "Failed to check status");
     }
   };
 
   const handleDisconnectSubscription = async (key: string, label: string) => {
     try {
       await disconnectProvider(key);
+      if (!sameReader()) return;
       setSubChecked(false);
-      toast.success(`Disconnected ${label}`);
+      notices.success(`Disconnected ${label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to disconnect ${label}`,
       );
     }
@@ -74,11 +80,13 @@ export function useSubscriptionMagpieActions({
   const handleReconnectSubscription = async (key: string, label: string) => {
     try {
       await reconnectProvider(key);
+      if (!sameReader()) return;
       await probeQuotas.mutateAsync(undefined).catch(() => {});
+      if (!sameReader()) return;
       setSubChecked(true);
-      toast.success(`Reconnected ${label}`);
+      notices.success(`Reconnected ${label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to reconnect ${label}`,
       );
     }
@@ -88,14 +96,14 @@ export function useSubscriptionMagpieActions({
     try {
       const res = await refreshProvider("magpie");
       if (res.ok) {
-        toast.success(
+        notices.success(
           `Refreshed Magpie · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
         );
       } else {
-        toast.error(res.error || "Unable to reach local Magpie gateway");
+        notices.error(res.error || "Unable to reach local Magpie gateway");
       }
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to refresh Magpie models",
       );
     }
@@ -104,9 +112,9 @@ export function useSubscriptionMagpieActions({
   const handleDisconnectMagpie = async () => {
     try {
       await disconnectProvider("magpie");
-      toast.success("Disconnected Magpie");
+      notices.success("Disconnected Magpie");
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to disconnect Magpie",
       );
     }
@@ -116,13 +124,13 @@ export function useSubscriptionMagpieActions({
     try {
       const res = await reconnectProvider("magpie");
       const count = res.modelCount ?? 0;
-      toast.success(
+      notices.success(
         count > 0
           ? `Reconnected Magpie · ${count} ${count === 1 ? "model" : "models"}`
           : "Reconnected Magpie",
       );
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : "Failed to reconnect Magpie",
       );
     }

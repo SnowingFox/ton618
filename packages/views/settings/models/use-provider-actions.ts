@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   queryKeys,
+  sameScope,
   useCore,
   type DisconnectProviderResult,
   type ReconnectProviderResult,
@@ -37,13 +38,14 @@ export function useProviderActions() {
       id: string,
       opts?: { nodeId?: string; targetId?: string },
     ): Promise<RefreshProviderResult> => {
+      const current = sameScope();
       setRefreshingId(id);
       try {
         const res = await api.refreshProvider(id, opts);
-        await invalidateProviderCaches();
+        if (current()) await invalidateProviderCaches();
         return res;
       } finally {
-        setRefreshingId((cur) => (cur === id ? null : cur));
+        if (current()) setRefreshingId((cur) => (cur === id ? null : cur));
       }
     },
     [api, invalidateProviderCaches],
@@ -51,13 +53,14 @@ export function useProviderActions() {
 
   const disconnectProvider = React.useCallback(
     async (id: string): Promise<DisconnectProviderResult> => {
+      const current = sameScope();
       setDisconnectingId(id);
       try {
         const res = await api.disconnectProvider(id);
-        await invalidateProviderCaches();
+        if (current()) await invalidateProviderCaches();
         return res;
       } finally {
-        setDisconnectingId((cur) => (cur === id ? null : cur));
+        if (current()) setDisconnectingId((cur) => (cur === id ? null : cur));
       }
     },
     [api, invalidateProviderCaches],
@@ -65,13 +68,14 @@ export function useProviderActions() {
 
   const reconnectProvider = React.useCallback(
     async (id: string): Promise<ReconnectProviderResult> => {
+      const current = sameScope();
       setReconnectingId(id);
       try {
         const res = await api.reconnectProvider(id);
-        await invalidateProviderCaches();
+        if (current()) await invalidateProviderCaches();
         return res;
       } finally {
-        setReconnectingId((cur) => (cur === id ? null : cur));
+        if (current()) setReconnectingId((cur) => (cur === id ? null : cur));
       }
     },
     [api, invalidateProviderCaches],

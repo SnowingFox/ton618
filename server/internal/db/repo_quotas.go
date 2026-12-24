@@ -345,17 +345,6 @@ func (d *DB) UpdateProviderConfig(ctx context.Context, p protocol.ProviderConfig
 	return d.hydrateProviderConfig(r), nil
 }
 
-func (d *DB) DeleteProviderConfig(ctx context.Context, id string) error {
-	ct, err := d.pool.Exec(ctx, `DELETE FROM provider_configs WHERE id = $1`, id)
-	if err != nil {
-		return fmt.Errorf("delete provider config: %w", err)
-	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // hydrateProviderConfig opens a row's sealed secrets: each of the API key and the headers
 // comes from the sealed value when it has one and from the plaintext column otherwise.
 func (d *DB) hydrateProviderConfig(r providerRow) protocol.ProviderConfig {

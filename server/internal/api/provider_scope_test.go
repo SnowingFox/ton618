@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -175,24 +176,27 @@ func TestPersonalRouteInSharedCaptainCrewAndUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{
-		"threads", "threads/" + crew.ID, "threads/" + crew.ID + "/history?beforeTurnIndex=10",
-		"threads/" + crew.ID + "/context", "captains", "bots/" + captain.ID,
-		"captains/" + captain.ID + "/crew?usage=true", "fleet/summary",
-		"usage?range=all", "usage/summary", "bootstrap",
-	} {
-		peer := f.expect(200, f.memberSess, "GET", "/api/"+path, nil).Body.String()
-		if strings.Contains(peer, "only-ada") || strings.Contains(peer, saved.ID) {
-			t.Errorf("%s showed another person's model", path)
-		}
-		admin := f.expect(200, f.adminSess, "GET", "/api/"+path, nil).Body.String()
-		if !strings.Contains(admin, "only-ada") {
-			t.Errorf("%s missing own model", path)
-		}
-		if strings.HasPrefix(path, "usage") && !strings.Contains(peer, "team-model") {
-			t.Errorf("%s missing shared usage", path)
+	checkViews := func(t *testing.T) {
+		for _, path := range []string{
+			"threads", "threads/" + crew.ID, "threads/" + crew.ID + "/history?beforeTurnIndex=10",
+			"threads/" + crew.ID + "/activity", "threads/" + crew.ID + "/context", "captains", "bots/" + captain.ID,
+			"captains/" + captain.ID + "/crew?usage=true", "fleet/summary",
+			"usage?range=all", "usage/summary", "bootstrap",
+		} {
+			peer := f.expect(200, f.memberSess, "GET", "/api/"+path, nil).Body.String()
+			if strings.Contains(peer, "only-ada") || strings.Contains(peer, saved.ID) {
+				t.Errorf("%s showed another person's model", path)
+			}
+			admin := f.expect(200, f.adminSess, "GET", "/api/"+path, nil).Body.String()
+			if !strings.Contains(admin, "only-ada") {
+				t.Errorf("%s missing own model", path)
+			}
+			if strings.HasPrefix(path, "usage") && !strings.Contains(peer, "team-model") {
+				t.Errorf("%s missing shared usage", path)
+			}
 		}
 	}
+	t.Run("enabled", checkViews)
 	for _, body := range []map[string]any{{"targetId": tgt.ID, "routeId": saved.ID}, {"targetId": tgt.ID, "botConfig": map[string]any{"crewRouteId": saved.ID}}} {
 		f.expect(403, f.memberSess, "POST", "/api/captains", body)
 	}
@@ -209,6 +213,17 @@ func TestPersonalRouteInSharedCaptainCrewAndUsage(t *testing.T) {
 		}
 	}
 	f.expect(403, f.memberSess, "POST", "/api/threads", map[string]any{"captainId": captain.ID, "targetId": tgt.ID})
+
+	f.expect(200, f.adminSess, "PATCH", "/api/providers/"+saved.ID, map[string]any{"enabled": false})
+	t.Run("disabled", checkViews)
+	f.expect(204, f.adminSess, "DELETE", "/api/providers/"+saved.ID, nil)
+	t.Run("removed", checkViews)
+	if _, err := f.store.GetProviderConfig(ctx, saved.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("deleted connection still present: %v", err)
+	}
+	if !f.srv.ResolveModelRouteForUser(ctx, f.team.ID, f.member.ID, saved.ID, "only-ada").ForeignPersonal {
+		t.Fatal("deleted personal route fell back to a teammate's login")
+	}
 }
 
 func TestPersonalRouteOnSharedComputer(t *testing.T) {

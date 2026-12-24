@@ -170,8 +170,7 @@ func (s *Server) foreignPersonalRoute(ctx context.Context, workspaceID, userID, 
 	if routeID == "" || s.db == nil || isDiscoveredRouteID(routeID) || routeID == provider.OfficialRouteID {
 		return turn.RouteInfo{}, false
 	}
-	cfg, err := s.db.GetProviderConfig(ctx, routeID)
-	if err != nil || (cfg.WorkspaceID == workspaceID && !personalOfOther(cfg, userID)) {
+	if !s.db.RouteHiddenFrom(ctx, workspaceID, strings.TrimSpace(userID), routeID) {
 		return turn.RouteInfo{}, false
 	}
 	return turn.ForeignPersonalRoute(routeID), true

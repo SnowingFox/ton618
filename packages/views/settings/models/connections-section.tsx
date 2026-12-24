@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Plus } from "lucide-react";
 import {
+  sameScope,
   useCanChangeWorkspaceConfig,
   useDeleteProvider,
   useDiscoverProviders,
@@ -14,7 +15,8 @@ import {
   useUpdateProvider,
   type ProviderConfig,
 } from "@ton618/core";
-import { Button, Skeleton, toast } from "@ton618/ui";
+import { Button, Skeleton } from "@ton618/ui";
+import { connectionNotices } from "./connection-notices";
 import { ListGroup } from "../../common/scoped-list";
 import { AddConnectionSheet } from "./add-connection-sheet";
 import { foundOnLabel } from "./connection-row-format";
@@ -60,13 +62,11 @@ export function ConnectionsSection({
   } = useProviderActions();
 
   const { canChange } = useCanChangeWorkspaceConfig();
-  const [scope, setScope] = React.useState<"personal" | "workspace">("personal");
-  const [sheetOpen, setSheetOpen] = React.useState(false);
-  const [editingProvider, setEditingProvider] =
-    React.useState<ProviderConfig | null>(null);
-  const [initialPresetId, setInitialPresetId] = React.useState<string | null>(
-    null,
-  );
+  const [editor, setEditor] = React.useState<{
+    scope: "personal" | "workspace";
+    provider?: ProviderConfig;
+    presetId?: string;
+  } | null>(null);
   const [expandedKeys, setExpandedKeys] = React.useState<
     Record<string, boolean>
   >({});
@@ -123,10 +123,7 @@ export function ConnectionsSection({
   };
 
   const openAddSheet = (presetId?: string, group: "personal" | "workspace" = "personal") => {
-    setScope(group);
-    setEditingProvider(null);
-    setInitialPresetId(presetId ?? null);
-    setSheetOpen(true);
+    setEditor({ scope: group, presetId });
   };
 
   // `?connect=<provider>` (a thread's "Connect Claude", a picker row): when this user's login
@@ -148,21 +145,27 @@ export function ConnectionsSection({
   }, [connectTarget, quotasQuery.isLoading]);
 
   const openEditSheet = (prov: ProviderConfig) => {
-    setScope(prov.scope === "personal" ? "personal" : "workspace");
-    setEditingProvider(prov);
-    setInitialPresetId(null);
-    setSheetOpen(true);
+    setEditor({ scope: prov.scope === "personal" ? "personal" : "workspace", provider: prov });
   };
 
+  // Keep the starting snapshot stable during background refetches, but discard
+  // the draft immediately if the connection or the right to edit it disappears.
+  const editing = editor?.provider;
+  const allowed = editor && (editor.scope === "personal" || canChange) &&
+    (!editing || configured.some((p) => p.id === editing.id && p.scope === editing.scope));
+  if (editor && !allowed) setEditor(null);
+
+  const sameReader = sameScope();
+  const notices = connectionNotices(sameReader);
   const handleRefreshSubscription = async (sub: SubscriptionView) => {
     try {
       await Promise.all([
         discoverProviders.mutateAsync(undefined),
         probeQuotas.mutateAsync(undefined),
       ]);
-      toast.success(`Refreshed ${sub.label}`);
+      notices.success(`Refreshed ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to refresh ${sub.label}`,
       );
     }
@@ -171,9 +174,9 @@ export function ConnectionsSection({
   const handleDisconnectSubscription = async (sub: SubscriptionView) => {
     try {
       await disconnectProvider(sub.key);
-      toast.success(`Disconnected ${sub.label}`);
+      notices.success(`Disconnected ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error
           ? err.message
           : `Failed to disconnect ${sub.label}`,
@@ -184,10 +187,11 @@ export function ConnectionsSection({
   const handleReconnectSubscription = async (sub: SubscriptionView) => {
     try {
       await reconnectProvider(sub.key);
+      if (!sameReader()) return;
       await probeQuotas.mutateAsync(undefined).catch(() => {});
-      toast.success(`Connected ${sub.label}`);
+      notices.success(`Connected ${sub.label}`);
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Couldn't connect ${sub.label}`,
       );
     }
@@ -199,13 +203,13 @@ export function ConnectionsSection({
       { id: prov.id, input: { enabled } },
       {
         onSuccess: (saved) => {
-          toast.success(
+          notices.success(
             saved.enabled
               ? `Enabled ${saved.name}`
               : `Disabled ${saved.name}`,
           );
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => notices.error(err.message),
         onSettled: () =>
           setTogglingId((cur) => (cur === prov.id ? null : cur)),
       },
@@ -216,16 +220,16 @@ export function ConnectionsSection({
     try {
       const res = await refreshProvider(prov.id);
       if (res.ok) {
-        toast.success(
+        notices.success(
           `Refreshed ${prov.name} · ${res.modelCount} ${res.modelCount === 1 ? "model" : "models"}`,
         );
       } else {
-        toast.error(
+        notices.error(
           `${prov.name}: ${res.error || "Unable to refresh models"}`,
         );
       }
     } catch (err) {
-      toast.error(
+      notices.error(
         err instanceof Error ? err.message : `Failed to refresh ${prov.name}`,
       );
     }
@@ -238,16 +242,16 @@ export function ConnectionsSection({
       {
         onSuccess: (res) => {
           if (res.ok) {
-            toast.success(
+            notices.success(
               `${prov.name} connected · ${res.latencyMs}ms · ${res.models.length} ${res.models.length === 1 ? "model" : "models"}`,
             );
           } else {
-            toast.error(
+            notices.error(
               `${prov.name}: ${res.error || "Connection check failed"}`,
             );
           }
         },
-        onError: (err) => toast.error(err.message),
+        onError: (err) => notices.error(err.message),
         onSettled: () =>
           setProbingId((cur) => (cur === prov.id ? null : cur)),
       },
@@ -256,8 +260,8 @@ export function ConnectionsSection({
 
   const handleDelete = (prov: ProviderConfig) => {
     deleteProvider.mutate(prov.id, {
-      onSuccess: () => toast.success(`Removed ${prov.name}`),
-      onError: (err) => toast.error(err.message),
+      onSuccess: () => notices.success(`Removed ${prov.name}`),
+      onError: (err) => notices.error(err.message),
     });
   };
 
@@ -359,18 +363,12 @@ export function ConnectionsSection({
       </ListGroup>
 
       <AddConnectionSheet
-        key={scope}
-        scope={scope}
-        open={sheetOpen}
-        onOpenChange={(next) => {
-          setSheetOpen(next);
-          if (!next) {
-            setEditingProvider(null);
-            setInitialPresetId(null);
-          }
-        }}
-        editingProvider={editingProvider}
-        initialPresetId={initialPresetId}
+        key={editor?.scope ?? "personal"}
+        scope={editor?.scope}
+        open={Boolean(allowed)}
+        onOpenChange={(next) => { if (!next) setEditor(null); }}
+        editingProvider={editor?.provider}
+        initialPresetId={editor?.presetId}
         subscriptions={subscriptions}
         magpieReachable={Boolean(gatewayQuery.data?.magpieReachable)}
         magpieUrl={gatewayQuery.data?.magpieUrl}
