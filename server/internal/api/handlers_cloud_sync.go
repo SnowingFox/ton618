@@ -115,7 +115,7 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 				workdir = strings.TrimSpace(before.Cwd)
 			}
 			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			handled, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
+			handled, _, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
 			cancel()
 			capturedSync = handled
 			if cerr != nil {
