@@ -95,6 +95,17 @@ func (d *DB) KeepCloudCopy(ctx context.Context, id string, op int64) (goesOn boo
 	return tag.RowsAffected() > 0, nil
 }
 
+// LastClaimOfCopy takes the time for the pause at the end of a copy, also of one that was stopped. ours is false when the claim
+// op is lost: somebody else may have woken the sandbox since, and a pause would hit their work.
+func (d *DB) LastClaimOfCopy(ctx context.Context, id string, op int64) (ours bool, err error) {
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET op_until = clock_timestamp() + make_interval(secs => $3::float8)
+		WHERE id = $1 AND op_seq = $2 AND state = 'resuming' AND op_until > clock_timestamp()`, id, op, CloudCopyClaim.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("is this copy still ours: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // CloudCopyFailed says when the disk may be tried again. again <= 0: not before its next use. stopped: somebody ended it, so it
 // was no failed try.
 func (d *DB) CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error {

@@ -30,12 +30,13 @@ type Keeper struct {
 	All   int64            // of all saves together
 	Takes time.Duration    // how long an attempt may take
 
-	one chan struct{}
+	one   chan struct{}
+	reads chan struct{} // WriteZip
 }
 
 // NewKeeper returns a Keeper.
 func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes time.Duration) *Keeper {
-	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1)}
+	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1), reads: make(chan struct{}, 1)}
 }
 
 // Ready says why no save can be stored now, before a sandbox is started for one.
@@ -84,7 +85,7 @@ func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (ou
 	}
 	ctx, cancel := context.WithTimeout(ctx, k.Takes)
 	defer cancel()
-	out, err = k.Rows.BeginCloudSaveCopy(ctx, "sav_"+randomName(), r, k.Limit.Packed(), k.All, k.Takes+time.Minute)
+	out, err = k.Rows.BeginCloudSaveCopy(ctx, "sav_"+randomName(), r, k.Limit.Packed(), k.All, k.Takes+3*time.Minute) // with the pause that makes it count
 	if err != nil {
 		return db.CloudSave{}, err
 	}

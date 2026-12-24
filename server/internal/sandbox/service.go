@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,6 +104,7 @@ type Store interface {
 	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits) (db.CloudAdmissionOutcome, error)
 	StopCloudCopies(ctx context.Context, id string) ([]string, error)
 	KeepCloudCopy(ctx context.Context, id string, op int64) (bool, error)
+	LastClaimOfCopy(ctx context.Context, id string, op int64) (bool, error)
 	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error
 	PauseWithCloudSave(ctx context.Context, s db.CloudSave, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, []string, error)
 
@@ -250,6 +252,7 @@ type Service struct {
 	ender          TurnEnder
 	copier         DiskCopier // nil: this server copies no disks
 	sweepCopies    func(ctx context.Context) (int, error)
+	copyProblem    atomic.Pointer[error] // why there are no copies now, as it was logged
 	places         placeQueue
 	uses           openUses
 	terminals      terminals
@@ -486,7 +489,7 @@ func (s *Service) Start() {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()
-			s.loop(ctx, s.cfg.CopyEvery, s.copyDisks)
+			s.loop(ctx, s.cfg.CopyEvery, s.CopyDisks)
 		}()
 	}
 	s.mu.Unlock()

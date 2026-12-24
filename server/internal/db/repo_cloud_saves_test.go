@@ -313,9 +313,7 @@ func TestACloudSaveOfASharedDisk(t *testing.T) {
 				t.Errorf("another one joined meanwhile: %v, kept %q", err, g.kept())
 			}
 			g.sql(`UPDATE cloud_sandbox_members SET left_at = NOW(), deleted_at = NOW() WHERE thread_id = $1`, other.ID)
-			if err := store.DeleteThread(ctx, other.ID); err != nil {
-				t.Fatal(err)
-			}
+			g.sql(`DELETE FROM threads WHERE id = $1`, other.ID) // once its work is proven saved, its deletion is permitted
 			if ids, err := store.CloudSaveIDs(ctx); err != nil || ids[s.ID] || len(g.kept()) != 0 {
 				t.Errorf("one of them was deleted: known %v, kept %q, %v", ids[s.ID], g.kept(), err)
 			}

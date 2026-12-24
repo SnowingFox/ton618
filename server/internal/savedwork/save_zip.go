@@ -1,0 +1,191 @@
+package savedwork
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+// zipFolder is where the workspace is in a ZIP. The note about what is missing lies beside it, so it can't hide a file.
+const zipFolder = "workspace"
+
+// ZipSave writes a save as a ZIP file for a person, while it reads it: only Git's own state needs room, in a new folder in tmp.
+// An error in the middle leaves a file that no program opens, because a ZIP has its list at the end.
+func ZipSave(ctx context.Context, in io.Reader, tmp string, limit Limits, out io.Writer) error {
+	z, err := gzip.NewReader(in)
+	if err != nil {
+		return errBadSave
+	}
+	r := &saveReader{t: tar.NewReader(z), left: maxListBytes}
+	if _, err := r.take("manifest.json"); err != nil {
+		return err
+	}
+	var m Manifest
+	if err := json.NewDecoder(r.t).Decode(&m); err != nil || m.Inventory.Version != inventoryVersion || !m.Inventory.wellFormed() {
+		return errBadSave
+	}
+	r.left = limit.Bytes
+	w := zip.NewWriter(out)
+	add := func(name string, mode fs.FileMode, from io.Reader) error {
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		if h.SetMode(mode); mode.IsDir() {
+			h.Name, h.Method = name+"/", zip.Store
+		}
+		f, err := w.CreateHeader(h)
+		if err == nil && from != nil {
+			_, err = io.Copy(f, from)
+		}
+		return err
+	}
+	if note := m.proof().note(); note != "" {
+		if err := add("NOT IN THIS COPY.txt", 0o644, strings.NewReader(note)); err != nil {
+			return err
+		}
+	}
+	if err := add(zipFolder, fs.ModeDir|0o755, nil); err != nil {
+		return err
+	}
+	for _, e := range m.Inventory.Files.Entries {
+		switch e.Kind {
+		case KindFolder:
+			err = add(path.Join(zipFolder, e.Path), fs.ModeDir|fs.FileMode(e.Mode), nil)
+		case KindLink:
+			err = add(path.Join(zipFolder, e.Path), fs.ModeSymlink|0o777, strings.NewReader(e.Target))
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, e := range m.files() {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if n, err := r.take("files/" + e.Path); err != nil {
+			return err
+		} else if n != e.Size {
+			return errBadSave
+		}
+		if err := add(path.Join(zipFolder, e.Path), fs.FileMode(e.Mode), r.t); err != nil {
+			return err
+		}
+	}
+	for i, c := range m.clones() {
+		if err := r.zipClone(ctx, tmp, i, c, add); err != nil {
+			return err
+		}
+	}
+	if _, err := r.next(); err != io.EOF {
+		return errBadSave
+	}
+	if _, err := io.Copy(io.Discard, in); err != nil { // the reader compares the checksum of the whole file at its end
+		return err
+	}
+	return w.Close()
+}
+
+// zipClone makes the .git folders of the repository c again and adds them.
+func (r *saveReader) zipClone(ctx context.Context, tmp string, i int, c Clone, add func(string, fs.FileMode, io.Reader) error) error {
+	dir, err := os.MkdirTemp(tmp, "check-*")
+	if err != nil {
+		return err
+	}
+	defer RemoveRestored(dir)
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return err
+	}
+	for _, w := range c.Worktrees {
+		if err := os.MkdirAll(filepath.Join(dir, w.Path), 0o755); err != nil {
+			return err
+		}
+	}
+	if err := r.clone(ctx, dir, i, c); err != nil {
+		return err
+	}
+	if err := relativeWorktrees(dir, c); err != nil {
+		return err
+	}
+	for _, w := range c.Worktrees {
+		git := filepath.Join(dir, w.Path, ".git")
+		err := filepath.WalkDir(git, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			st, err := d.Info()
+			if err != nil {
+				return err
+			}
+			name := path.Join(zipFolder, filepath.ToSlash(rel))
+			if d.IsDir() {
+				return add(name, fs.ModeDir|0o755, nil)
+			}
+			if !st.Mode().IsRegular() {
+				return fmt.Errorf("%s: not a file", rel)
+			}
+			f, err := os.Open(p)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return add(name, st.Mode().Perm()|0o200, f)
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// relativeWorktrees lets the checkouts of a repository find each other wherever the folder with all of them is put.
+func relativeWorktrees(dir string, c Clone) error {
+	for j, w := range c.Worktrees {
+		if w.Path == c.Path {
+			continue
+		}
+		own := filepath.Join(dir, c.Path, ".git", "worktrees", fmt.Sprintf("w%d", j))
+		link := filepath.Join(dir, w.Path, ".git")
+		to, err := filepath.Rel(filepath.Dir(link), own)
+		if err != nil {
+			return err
+		}
+		back, err := filepath.Rel(own, link)
+		if err != nil {
+			return err
+		}
+		for file, text := range map[string]string{link: "gitdir: " + filepath.ToSlash(to), filepath.Join(own, "gitdir"): filepath.ToSlash(back)} {
+			if err := os.WriteFile(file, []byte(text+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// note names for a person what a save doesn't have, "" when it has everything.
+func (p Proof) note() string {
+	var b strings.Builder
+	list := func(title string, names []string) {
+		if len(names) > 0 {
+			b.WriteString(title + "\n\n  " + strings.Join(names, "\n  ") + "\n\n")
+		}
+	}
+	list("These are not in this copy:", p.NotSaved)
+	list("ton618 can't tell whether these are complete:", p.Doubts)
+	list("Installed packages and caches are never copied:", p.Installed)
+	return b.String()
+}

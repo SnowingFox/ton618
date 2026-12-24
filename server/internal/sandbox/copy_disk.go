@@ -69,8 +69,11 @@ func (s *Service) copyServices() (ids []string) {
 	return ids
 }
 
-// copyDisks copies every disk that waits for it, one after the other, while nobody waits for a place.
-func (s *Service) copyDisks(ctx context.Context) {
+// CopyDisks copies every disk that waits for it, one after the other, while nobody waits for a place.
+func (s *Service) CopyDisks(ctx context.Context) {
+	if s.copier == nil {
+		return
+	}
 	skip := []string{} // no nil: SQL compares nothing with it
 	for ctx.Err() == nil {
 		s.places.mu.Lock()
@@ -88,9 +91,12 @@ func (s *Service) copyDisks(ctx context.Context) {
 			err = s.copier.Ready(ctx)
 		}
 		if err != nil {
-			s.logf("cloud: no copies of disks now: %v", err)
+			if last := s.copyProblem.Swap(&err); last == nil || (*last).Error() != err.Error() { // once, not every minute
+				s.logf("cloud: no copies of disks now: %v", err)
+			}
 			return
 		}
+		s.copyProblem.Store(nil)
 		skip = append(skip, r.ID)
 		s.copyDisk(ctx, r)
 	}
@@ -151,6 +157,9 @@ func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxR
 		return r, false // a turn is starting. Later ones end the copy (waitForOperation)
 	}
 	defer unlock()
+	if s.refuse(r.OwnerUserID) != nil { // no Cloud for this person any more
+		return r, false
+	}
 	if _, err := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID); err != nil {
 		return r, false
 	}
@@ -198,6 +207,11 @@ func (s *Service) watchCopy(ctx context.Context, r db.CloudSandboxRow, stop cont
 func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, began time.Time, saved *db.CloudSave) error {
 	ctx = context.WithoutCancel(ctx)
 	system := Actor{Kind: protocol.CloudActorSystem}
+	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil {
+		return err // not known is not ours. The reconciler settles it when the claim runs out
+	} else if !ours {
+		return fmt.Errorf("%w: the sandbox ends, or another server has it", errCopyStopped)
+	}
 	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	pr, res, err := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
 	cancel()
