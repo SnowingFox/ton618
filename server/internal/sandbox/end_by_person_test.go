@@ -79,11 +79,27 @@ func TestEndSavesAPausedSandboxFirst(t *testing.T) {
 	}
 }
 
-func TestEndDoesNotWakeOneThatSleptSinceItsSave(t *testing.T) {
+// The save before its pause says what the remote had then. It can have lost the branch since (TON-467).
+func TestEndSavesAgainAfterAnOldSave(t *testing.T) {
 	e, sv, r := savedAndAsleep(t)
 	saves := sv.count()
-	if out, err := e.end(r.ID); err != nil || out.State != protocol.CloudSandboxKilled || sv.count() != saves || out.ExecutionSeq != r.ExecutionSeq {
+	if out, err := e.end(r.ID); err != nil || out.State != protocol.CloudSandboxKilled || sv.count() != saves+1 || out.ExecutionSeq != r.ExecutionSeq+1 {
 		t.Fatalf("%s, %d saves, woken %d times, %v", out.State, sv.count()-saves, out.ExecutionSeq-r.ExecutionSeq, err)
+	}
+	for name, spoil := range map[string]func(sv *countingSaver){
+		"the branch is gone": func(sv *countingSaver) {
+			sv.saved = sandbox.SavedWork{Branch: "own", Doubt: "the branch is gone there"}
+		},
+		"no answer": func(sv *countingSaver) { sv.err = errors.New("the branch is gone there, or the host is away") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, sv, r := savedAndAsleep(t)
+			sv.mu.Lock()
+			spoil(sv)
+			sv.mu.Unlock()
+			_, err := e.end(r.ID)
+			e.wantKeptAsleep(sv, r, err, "the branch is gone there")
+		})
 	}
 }
 
@@ -238,18 +254,6 @@ type wakeBeforeEnd struct {
 func (s *wakeBeforeEnd) PermitCloudSandboxEnd(ctx context.Context, id string, version int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
 	once(&s.wake)
 	return s.DB.PermitCloudSandboxEnd(ctx, id, version, permit, confirmed, patch, ev)
-}
-
-func TestEndTakesAnOldSaveOnlyWhileItSleeps(t *testing.T) {
-	e, sv, r := savedAndAsleep(t)
-	other, _ := e.sweeper(&wakeBeforeEnd{DB: e.store, wake: func() { e.wake(r.ID) }})
-	other.SetWorkSaver(sv)
-	if _, err := other.Kill(context.Background(), r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest); !errors.Is(err, db.ErrCloudStateConflict) {
-		t.Fatalf("End = %v", err)
-	}
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxRunning || e.drivers[r.ServiceID].State(r.ProviderRef) == "" {
-		t.Fatalf("sandbox %s", got.State)
-	}
 }
 
 // changingSaver: an open preview writes during every save.
