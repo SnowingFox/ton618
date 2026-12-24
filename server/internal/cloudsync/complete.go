@@ -43,7 +43,16 @@ func (p BranchPush) complete(ctx context.Context, root string, others []Checkout
 			theirs += o.Branch + "\t" + o.Dir + "\n"
 		}
 	}
-	out, err := p.run(ctx, "root="+shQuote(root)+"\nscope="+scope+"\nothers="+shQuote(theirs)+"\n"+completeScript, nil)
+	if p.Remote != nil { // what it had when the save began can be gone, also when there was nothing to push
+		if err := p.Remote.Refresh(ctx); err != nil {
+			return nil, "", err
+		}
+	}
+	heads, err := p.remoteHeads(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	out, err := p.run(ctx, p.source()+"root="+shQuote(root)+"\nscope="+scope+"\nothers="+shQuote(theirs)+"\n"+completeScript, heads)
 	if err != nil {
 		return nil, "", err
 	}
@@ -106,6 +115,7 @@ func installed(name string) bool {
 // and new files that only .git/info/exclude or a personal ignore file names. A git command that fails ends it, and so
 // does a file that vanishes while it looks.
 const completeScript = `exec 3>&1
+if [ "$from" = server ]; then cat > "$tmp/heads"; fi
 no() { echo "$1" >&3; exit 0; }
 # reads runs a command that reads the disk. A warning means that it didn't see everything, also when it ends well.
 reads() {
@@ -176,12 +186,16 @@ if git rev-parse -q --verify refs/stash > /dev/null; then
   done < "$tmp/theirs"
   if [ -s "$tmp/stashes" ] || ! [ -s "$tmp/theirs" ]; then no "there is a stash"; fi
 fi
-url=$(git remote get-url --push --all origin)
-if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
-git ls-remote -- "$url" 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
+if [ "$from" = origin ]; then
+  url=$(git remote get-url --push --all origin)
+  if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
+  git ls-remote -- "$url" 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
+fi
 at() { awk -v ref="refs/heads/$1" '$2 == ref { print $1 }' "$tmp/heads"; }
 # contains: the branch $1 of the remote has this commit in its history. Its tip is fetched when this clone doesn't know it.
+# When the server pushes, it has looked itself (ServerPush.Heads): nothing here talks to the host.
 contains() {
+  if [ "$from" = server ]; then awk -v id="$sha" '$1 == id && $2 == "contained" { found = 1 } END { exit !found }' "$tmp/heads"; return; fi
   tip=$(at "$1")
   if [ -z "$tip" ]; then return 1; fi
   if ! git cat-file -e "$tip^{commit}" 2> /dev/null; then

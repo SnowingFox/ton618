@@ -48,6 +48,7 @@ export type ThreadsCreateOptions = GlobalCliOptions & ThreadsShareOptions & {
   branch?: string | number;
   base?: string | number;
   worktree?: boolean;
+  sandbox?: string | number;
   issue?: string | number;
   /** Flow code (FL-n) whose step the new crew thread takes (create, with --step). */
   flow?: string | number;

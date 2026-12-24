@@ -35,6 +35,7 @@ import {
   renderTable,
   truncate,
 } from '../ui/format';
+import { runSandboxAction } from './cloud-actions';
 import { endSandboxAsSeen } from './cloud-end';
 import { resolveEnvProjectId } from './env';
 
@@ -60,7 +61,7 @@ export type CloudCommandOptions = GlobalCliOptions & {
 type Client = ReturnType<TonCommandRuntime['createClient']>;
 
 export const CLOUD_USAGE =
-  'ton cloud [list|show|kill|extend|logs|snapshot|size] [...args]';
+  'ton cloud [list|show|wake|pause|restart|kill|extend|logs|snapshot|size] [...args]';
 
 const STATE_FILTERS: readonly CloudSandboxStateFilter[] = [
   'starting',
@@ -634,6 +635,12 @@ export const runCloudCommand = async (
         writeLine(runtime, `Ending sandbox ${s.id || id} (${formatSandboxWhere({ ...s, id: s.id || id })}).`);
         return 0;
       }
+
+      case 'wake':
+      case 'resume':
+      case 'pause':
+      case 'restart':
+        return runSandboxAction(subcommand, await resolveSandboxRef(client, ref, runtime, options, true), client, runtime, json);
 
       case 'extend': {
         const id = await resolveSandboxRef(client, ref, runtime, options, true);

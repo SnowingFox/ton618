@@ -186,6 +186,9 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 	if ws := s.WorkspaceDefaultSize(ctx, workspaceID); ws != "" {
 		out.WorkspaceDefaultSize, out.DefaultSize = ws, ws
 	}
+	if n, set, err := s.CrewPerSandbox(ctx, workspaceID); err == nil && s.SharesCrew() {
+		out.CrewPerSandbox, out.CrewPerSandboxSet, out.MaxCrewPerSandbox = n, set, MaxCrewPerSandbox
+	}
 	if def, ok := cfg.SizeByID(out.DefaultSize); ok {
 		out.RatePerHourMicros = cfg.RatePerHourMicros(def)
 	}

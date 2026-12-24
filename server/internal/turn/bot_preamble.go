@@ -12,7 +12,9 @@ import (
 
 // BotPreambleInput is what a bot (captain thread) session is told before its first message.
 type BotPreambleInput struct {
-	Bot protocol.Thread
+	// SharesSandboxes: this server lets crew share a Cloud sandbox (TON-430).
+	SharesSandboxes bool
+	Bot             protocol.Thread
 	// Home is the bot's home folder on its target (absolute); empty when it couldn't be prepared.
 	Home string
 	// Cwd is where the session runs; existing captains keep their old cwd, new bots run in Home.
@@ -350,6 +352,12 @@ const botCrewReplyRule = "- Answer crew in its thread (`ton threads tell|answer|
 const botHandOverRule = "- Briefs: crew also see what people wrote in the turn you send from; hand over more with `--quote <ref>` (`ton threads chat me`), `--drive <path>`, `--attach <file>`. " +
 	"Leave nothing out that was asked for without telling your owner. Before you call work done, open their reference (image, HTML) next to the result and name every difference."
 
+// botCrewSandboxRule (TON-430): only for a captain whose crew run in Cloud. The workspace's limit, the memory in use and who
+// may see the threads are checked by the server.
+const botCrewSandboxRule = "- Crew sandboxes: each crew gets its own. Only for reading, reviews and small edits next to work that is running, share one: `ton threads create --crew --sandbox share` (or `--sandbox TH-n`). " +
+	"Not for builds, long test runs, fixed ports or risky changes: crew in one sandbox share its CPU and memory and stop together. Subagents always work in the crew's own sandbox. " +
+	"Look with `ton cloud show TH-n`; when one hangs, `ton cloud restart TH-n` (also `wake`, `pause`): refused while any crew's turn runs there. A sandbox pauses after its longest run (`ton cloud`), so split longer work."
+
 const botReactRule = "- For bare acknowledgments ('ok', 'thanks', '收到') react via `ton threads react 👍` (👍 🎉 👀 ✅) and end silently (`[no-reply]`)."
 
 // BotOutcomesTool is the Tools entry for outcomes: a measurable goal you own (TON-169), one-time
@@ -482,6 +490,10 @@ func BuildBotPreamble(in BotPreambleInput) string {
 		setup = ResolveBotSetup(in.Bot, nil, protocol.ExecutionTarget{})
 	}
 
+	rules := botRules(home, in.HasConnectors)
+	if in.SharesSandboxes && (db.IsCloudTargetID(setup.CrewTargetID) || (setup.CrewTargetID == "" && setup.CrewMachineID == "" && setup.TargetKind == protocol.TargetKindCloud)) {
+		rules = append(rules, botCrewSandboxRule)
+	}
 	sections := []string{
 		head.String(),
 		botSetupSection(in.Bot, name, setup),
@@ -489,7 +501,7 @@ func BuildBotPreamble(in BotPreambleInput) string {
 		"## SOUL.md\n\n" + soul,
 		BotNameLine(name),
 		memoryHeading + memory,
-		"## Rules\n\n" + strings.Join(botRules(home, in.HasConnectors), "\n"),
+		"## Rules\n\n" + strings.Join(rules, "\n"),
 	}
 	if in.FilesErr == "" {
 		if crewRules := strings.TrimSpace(in.CrewRules); crewRules != "" {

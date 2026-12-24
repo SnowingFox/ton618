@@ -59,6 +59,7 @@ type Coordinator struct {
 	checkouts             projectCheckouts   // per foreign target: where a project's repo is checked out
 	gitAccessSource       GitAccessSource    // the turn's person's own access to its repository (TON-371)
 	pushIdentity          PushIdentitySource // whose identity git uses (TON-371)
+	sharedSaves           SharedSaves        // the server's own save of a shared sandbox (TON-430)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged

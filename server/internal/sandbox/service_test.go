@@ -227,7 +227,10 @@ func assertRequestIDs(t *testing.T, r db.CloudSandboxRow, evs []db.CloudEventRow
 }
 
 func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
-	e := newEnv(t, func(c *sandbox.Config) { c.IdleAction = sandbox.IdlePause }, "a")
+	e := newEnv(t, func(c *sandbox.Config) {
+		c.IdleAction = sandbox.IdlePause
+		c.PausedRetention = 3 * time.Second // on a busy computer a shorter one is over before the test has seen the pause
+	}, "a")
 	st, err := e.ensure()
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
@@ -240,12 +243,12 @@ func TestReclaimIdlePauseThenRetentionKill(t *testing.T) {
 	release(context.Background())
 	// Idle → ton618 pauses at IdleAfter (the provider's own timeout trails it, for when ton618
 	// is down).
-	r := e.waitState(st.Row.ID, protocol.CloudSandboxPaused, 3*time.Second)
+	r := e.waitState(st.Row.ID, protocol.CloudSandboxPaused, 10*time.Second)
 	if r.PauseMode == "" || r.ExpiresAt == nil || r.RunSeconds < 0 {
 		t.Fatalf("paused row: %+v", r)
 	}
 	// Paused past retention → killed with end_reason retention.
-	r = e.waitState(st.Row.ID, protocol.CloudSandboxKilled, 3*time.Second)
+	r = e.waitState(st.Row.ID, protocol.CloudSandboxKilled, 15*time.Second)
 	if r.EndReason != protocol.CloudEndRetention {
 		t.Fatalf("end reason = %q, want retention", r.EndReason)
 	}

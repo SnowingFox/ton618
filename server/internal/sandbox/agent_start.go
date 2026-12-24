@@ -95,6 +95,30 @@ func (s *Service) claimAgent(ctx context.Context, id string) (db.CloudSandboxRow
 	return s.db.ClaimCloudAgent(ctx, id, s.agentClaim())
 }
 
+// branchClaim is longer than a switch of the branch may take.
+const branchClaim = 2 * time.Minute
+
+// KeepTurnsOut lets nobody start a turn in a running sandbox until done, on any server. db.ErrConflict: one runs there, or
+// something else changes the sandbox.
+func (s *Service) KeepTurnsOut(ctx context.Context, id string) (done func(), err error) {
+	unlockOp := s.lockSandboxOp(id)
+	defer unlockOp()
+	if s.Busy(id) {
+		return nil, fmt.Errorf("%w: the sandbox is in use", db.ErrConflict)
+	}
+	claim, err := s.db.ClaimCloudAgent(ctx, id, branchClaim)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if _, err := s.forceTransition(bg, id, "", db.CloudSandboxPatch{Op: &claim.OpSeq}, nil); err != nil && !errors.Is(err, db.ErrCloudStateConflict) {
+			s.logSandbox(claim, "let turns in again: %v", err) // the claim ends by itself
+		}
+	}, nil
+}
+
 // replaceAgent starts the agent under claim and gives the claim back. What was true before the claim is looked at again.
 func (s *Service) replaceAgent(ctx context.Context, req StartRequest, st *Started, claim db.CloudSandboxRow) error {
 	defer func() {

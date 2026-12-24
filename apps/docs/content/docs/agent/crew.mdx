@@ -31,6 +31,21 @@ Each crew turn gets:
 - A note to open PRs as drafts when the captain's *Open PRs as draft* is on.
 - How to work as a stacked layer: `ton prs restack` after the parent moves, push an interface early when others build on it, and `ton prs land` when the captain ships the batch as one PR.
 
+### Share a Cloud sandbox
+
+In Cloud, each crew thread gets a sandbox of its own. For reading, reviews and small edits, the captain can let a new crew work in the sandbox of another one:
+
+```bash
+ton threads create --crew --sandbox share --message "Review the diff of TH-12"   # any of its crew's
+ton threads create --crew --sandbox TH-12 --message "Fix the typo in the README"  # that of one crew thread
+```
+
+- Each crew keeps its own branch and folder. They share the CPU and memory, and they stop together.
+- Only crew of the same captain, person and project, open to the same people, can share one. Work that a Lark message or a comment on GitHub asked for never does.
+- When sharing isn't possible, the crew gets its own sandbox and the captain hears why, for example because the other one already uses more than 60% of its memory.
+- Owners and admins set how many crew may share one in **Settings > Usage > Sandboxes**: 1 means never, up to 5. Until somebody sets it, the limit is 3.
+- The size is the one you chose as default. Subagents always work in the sandbox of their crew.
+
 ### Hand over the original
 
 A brief is the captain's summary. With `create` and `tell` the captain can also hand over the sources:

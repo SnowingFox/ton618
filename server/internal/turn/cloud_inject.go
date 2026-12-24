@@ -180,6 +180,11 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 				rep.cloudStep(protocol.CheckoutStepGitCheckout, "Switch to "+branch, protocol.CheckoutStepRunning, detail, "", "Switching to "+branch)
 			}
 		}
+		if saves := c.sharedSaver(); saves != nil && !in.isSide { // before anything is made there
+			if err := saves.BindWork(ctx, cl.started.Row.ID, *owner); err != nil {
+				return fmt.Errorf("note where the work belongs: %w", err)
+			}
+		}
 		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
 		if err != nil {
 			safeErr := sanitizeSetupDetail(err.Error())

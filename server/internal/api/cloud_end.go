@@ -88,7 +88,9 @@ func confirmedDisks(r *http.Request) []db.CloudDiskUse {
 func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
 	gone, err := s.db.DeleteThreadTree(r.Context(), th.ID, confirmedDisks(r))
 	var used *db.CloudDisksInUse
-	if errors.As(err, &used) {
+	if s.refusedForSharedWork(w, r, err) {
+		return false
+	} else if errors.As(err, &used) {
 		writeDisksInUse(w, "Its cloud sandbox would be deleted too, with all work that isn't pushed. Nothing was deleted", used.Disks)
 		return false
 	} else if err != nil {

@@ -11,6 +11,8 @@ import (
 
 // StartRequest asks for a thread's sandbox (the turn gate) or a prebuild sandbox.
 type StartRequest struct {
+	// Fresh: a paused sandbox starts without the programs that ran before its pause, when its service can do that.
+	Fresh bool
 	WorkspaceID string
 	OwnerUserID string
 	ThreadID    string // "" for prebuilds

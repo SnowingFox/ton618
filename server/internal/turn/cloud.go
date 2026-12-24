@@ -329,6 +329,14 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			l.m.storesMessages.Store(false) // before this it may have to wait (again)
 			break
 		}
+		if errors.Is(err, db.ErrCloudPublishing) && ctx.Err() == nil && time.Since(t0) < publishWait {
+			attempt-- // the server saves the work there. It takes seconds
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			continue
+		}
 		if !errors.Is(err, db.ErrConflict) || ctx.Err() != nil {
 			break
 		}

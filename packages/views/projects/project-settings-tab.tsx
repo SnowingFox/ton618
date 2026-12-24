@@ -1,6 +1,9 @@
 import * as React from "react";
 import {
   ADMIN_ONLY_HINT,
+  sameScope,
+  sharedWorkUnsaved,
+  useAskAboutSharedWork,
   useCanChangeWorkspaceConfig,
   useDeleteProject,
   useUpdateProject,
@@ -59,6 +62,7 @@ export function ProjectSettingsTab({
 }: ProjectSettingsTabProps): React.JSX.Element {
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
+  const askAboutSharedWork = useAskAboutSharedWork();
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
   const canDelete = isAdmin || Boolean(project.onlyUserId); // no admin sees a project of one person
@@ -96,14 +100,21 @@ export function ProjectSettingsTab({
     );
   };
 
-  const handleDelete = () => {
+  const handleDelete = (stillHere = sameScope()) => {
+    if (!stillHere()) return;
     deleteProject.mutate(project.id, {
       onSuccess: () => {
         setConfirmDeleteOpen(false);
         toast.success(`Deleted project "${project.name}"`);
         onDeleted();
       },
-      onError: (err) => toast.error(err.message),
+      onError: (err) => {
+        if (!stillHere()) return;
+        const work = sharedWorkUnsaved(err);
+        if (!work) return toast.error(err.message);
+        setConfirmDeleteOpen(false);
+        askAboutSharedWork({ work, what: "project", retry: () => handleDelete(stillHere) });
+      },
     });
   };
 
@@ -324,7 +335,7 @@ export function ProjectSettingsTab({
               variant="destructive"
               size="sm"
               disabled={deleteProject.isPending}
-              onClick={handleDelete}
+              onClick={() => handleDelete()}
             >
               {deleteProject.isPending ? "Deleting…" : "Delete project"}
             </Button>

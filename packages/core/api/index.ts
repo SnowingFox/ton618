@@ -1,5 +1,6 @@
 export * from "./client";
 export * from "./disks-in-use";
+export * from "./shared-work-unsaved";
 export * from "./git-hosts";
 export * from "./memory";
 export * from "./previews";

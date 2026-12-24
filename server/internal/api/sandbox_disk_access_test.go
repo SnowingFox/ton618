@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +30,10 @@ type sharedDisk struct {
 	st            *sandbox.Started
 	owner, joined protocol.Thread
 	stranger      protocol.Thread // the same captain's, with a sandbox of its own
+	onlyUsers     string          // the file that says who may use Cloud, not there = everybody
 }
 
-func newSharedDisk(t *testing.T, repoURL string) *sharedDisk {
+func newSharedDisk(t *testing.T, repoURL string, driver ...func(*fake.Driver) sandbox.Driver) *sharedDisk {
 	t.Helper()
 	d := &sharedDisk{sharingFixture: newSharingFixture(t)}
 	ctx := context.Background()
@@ -46,12 +48,17 @@ func newSharedDisk(t *testing.T, repoURL string) *sharedDisk {
 		_, _ = d.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
-	cfg.Provider = "e2b"
+	cfg.Provider, cfg.ShareCrew = "e2b", true
+	d.onlyUsers = filepath.Join(t.TempDir(), "only-users")
+	cfg.OnlyUsersFile = d.onlyUsers
 	d.svc = sandbox.New(sandbox.Options{Store: d.store, Config: cfg, Scope: svcID, Tokens: d.authn, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
 		Nodes: hubSandboxNodes{hub: d.srv.nodeHub},
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != svcID {
 				return nil, errors.New("unrelated test service")
+			}
+			if len(driver) > 0 && driver[0] != nil {
+				return driver[0](drv), nil
 			}
 			return drv, nil
 		}}})
@@ -469,7 +476,7 @@ func TestTheTurnOfOneThreadDoesNotHoldTheOthersOfASharedSandbox(t *testing.T) {
 			t.Errorf("%s works: the one that joined is held %v, want %v", name, got, tc.joined)
 		}
 		for _, th := range []protocol.Thread{d.owner, d.joined} {
-			if got := d.srv.othersRunInSandbox(ctx, th); got != tc.others {
+			if got := !d.mayChangeFolder(th); got != tc.others {
 				t.Errorf("%s works: a branch of %s waits %v, want %v", name, th.Title, got, tc.others)
 			}
 		}
@@ -500,5 +507,74 @@ func TestTheTurnOfOneThreadDoesNotHoldTheOthersOfASharedSandbox(t *testing.T) {
 	}
 	if r := d.row(); r.State != protocol.CloudSandboxRunning || r.BusyHolder == "" {
 		t.Errorf("the turn of the other thread lost its sandbox: %s, held by %q", r.State, r.BusyHolder)
+	}
+}
+
+// A turn that another server runs in the shared sandbox counts like one of this server.
+func TestTurnsOfAnotherServerCountInASharedSandbox(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	ctx := context.Background()
+	turn, err := d.store.CreateTurn(ctx, protocol.TurnRecord{ID: "tu-" + randomHex(6), ThreadID: d.owner.ID, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := db.CloudHold{SandboxID: d.st.Row.ID, Server: "second", Number: 1, Holder: turn.ID}
+	if _, err := d.store.TakeCloudHold(ctx, hold, true); err != nil {
+		t.Fatal(err)
+	}
+	look := func(when string, owner, joined, checkout bool) {
+		t.Helper()
+		if got := d.srv.hasActiveTurnOrSideTurn(ctx, d.owner); got != owner {
+			t.Errorf("%s: the owner is held %v, want %v", when, got, owner)
+		}
+		if got := d.srv.hasActiveTurnOrSideTurn(ctx, d.joined); got != joined {
+			t.Errorf("%s: the one that joined is held %v, want %v", when, got, joined)
+		}
+		if got := !d.mayChangeFolder(d.joined); got != checkout {
+			t.Errorf("%s: a branch waits %v, want %v", when, got, checkout)
+		}
+	}
+	look("it runs", true, false, true)
+	d.sql(`UPDATE cloud_sandbox_holds SET seen_at = NOW() - INTERVAL '1 minute' WHERE sandbox_id = $1`, d.st.Row.ID)
+	look("that server is gone", false, false, false)
+}
+
+// mayChangeFolder asks for the right to switch a branch in the sandbox of a thread, and gives it back.
+func (d *sharedDisk) mayChangeFolder(th protocol.Thread) bool {
+	d.t.Helper()
+	done, err := d.srv.keepTurnsOutOfSandbox(context.Background(), th)
+	if err != nil && !errors.Is(err, db.ErrConflict) {
+		d.t.Fatal(err)
+	}
+	if err == nil {
+		done()
+	}
+	return err == nil
+}
+
+// A switch of the branch and a new turn never overlap, whoever comes first and on whichever server.
+func TestABranchSwitchKeepsNewTurnsOut(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	ctx := context.Background()
+	hold := db.CloudHold{SandboxID: d.st.Row.ID, Server: "second", Number: 1, Holder: "tu-1"}
+	done, err := d.srv.keepTurnsOutOfSandbox(ctx, d.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.store.TakeCloudHold(ctx, hold, true); !errors.Is(err, db.ErrConflict) {
+		t.Errorf("a turn on another server starts during the switch: %v", err)
+	}
+	if _, err := d.svc.HoldChecked(ctx, &sandbox.Started{Row: d.row()}, "tu-2", ""); !errors.Is(err, db.ErrConflict) {
+		t.Errorf("a turn on this server starts during the switch: %v", err)
+	}
+	if d.mayChangeFolder(d.joined) {
+		t.Error("two switches at once")
+	}
+	done()
+	if _, err := d.store.TakeCloudHold(ctx, hold, true); err != nil {
+		t.Errorf("a turn after the switch: %v", err)
+	}
+	if d.mayChangeFolder(d.joined) {
+		t.Error("a switch while a turn on another server runs")
 	}
 }
