@@ -86,9 +86,8 @@ func TestAnswersSayWhoElseWorksInASandbox(t *testing.T) {
 	if s := detail.Sandbox; names(s.LeftUnsaved) != "secret" || s.SharedWith != nil || !s.WasShared {
 		t.Errorf("it left without a proven save: %+v", s.CloudSharedThreads)
 	}
-	if _, err := d.store.DeleteThreadTree(ctx, d.joined.ID, nil); err != nil {
-		t.Fatal(err)
-	}
+	d.sql(`UPDATE cloud_sandbox_members SET deleted_at = NOW() WHERE thread_id = $1`, d.joined.ID) // no deletion does that any more while work is unsaved
+	d.sql(`DELETE FROM threads WHERE id = $1`, d.joined.ID)
 	detail = protocol.CloudSandboxDetail{}
 	d.get(d.creatorTok, "/api/cloud/sandboxes/"+d.st.Row.ID, &detail)
 	if s := detail.Sandbox; s.LeftUnsavedHidden != 1 || s.LeftUnsaved != nil || !s.SharedClosed {

@@ -362,3 +362,35 @@ func TestServerProofIsForTheCommitThatArrived(t *testing.T) {
 		})
 	}
 }
+
+// The server has read the host once. Another client deletes a topic branch
+// before our no-op save checks whether it still has a durable copy.
+func TestServerProofReadsTheHostAgain(t *testing.T) {
+	t.Parallel()
+	r := newServerRig(t)
+	r.write("report.csv", "work\n")
+	tip := r.commit("report")
+	r.git(r.work, "push", "-q", r.remote, tip+":refs/heads/ton/fix")
+	remote, err := r.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	p := r.push()
+	p.Remote = remote
+	r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
+	if r.remoteTip("ton/fix") != "" {
+		t.Fatal("setup: branch still exists")
+	}
+	res, err := p.SaveAndPush(t.Context(), "WIP")
+	if err != nil {
+		t.Log("refused", err)
+		return
+	}
+	left, doubt, err := p.CompleteOwn(t.Context(), r.work, nil)
+	now := r.remoteTip("ton/fix")
+	t.Logf("commit=%q host=%q work=%q left=%v doubt=%q err=%v writes=%d", res.Commit, now, tip, left, doubt, err, r.pushes.Load())
+	if now != tip && err == nil && doubt == "" && len(left) == 0 {
+		t.Error("saved even though no branch holds report.csv")
+	}
+}

@@ -399,6 +399,10 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 		return fmt.Errorf("delete project: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// First, so that no thread of it joins a sandbox after the look at them (JoinCloudSandbox).
+	if err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, id).Scan(new(string)); err != nil {
+		return mapNotFound(err)
+	}
 	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id); err != nil {
 		return err
 	}

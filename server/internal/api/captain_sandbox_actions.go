@@ -78,7 +78,7 @@ func (s *Server) handleCaptainSandboxAction(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusForbidden, "forbidden", "a message from outside can't change a sandbox")
 		return
 	}
-	actor := sandbox.Actor{Kind: protocol.CloudActorTurn, ID: captain.ID}
+	actor := sandbox.Actor{Kind: protocol.CloudActorTurn, ID: captain.ID, Person: firstNonEmpty(s.callerUserID(r), captain.CreatedByUserID)}
 	var out db.CloudSandboxRow
 	switch action {
 	case "pause":

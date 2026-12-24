@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -134,4 +135,37 @@ func TestOnlyTheirOwnCaptainOperatesTheSandboxesOfACrew(t *testing.T) {
 	d.sql(`UPDATE threads SET captain_id = $2 WHERE id = $1`, d.joined.ID, other.ID)
 	refused("the captain of only one of them", d.agentToken(captain, nil), false)
 	refused("the captain of only the other one", d.agentToken(other.ID, nil), false)
+}
+
+// Cloud can be open only for named people (TH-2829's finding in #442). A captain's turn acts for its person, so that one is
+// asked for. Whoever may not wake a sandbox does not pause it with a restart either.
+func TestACaptainRestartsWhereCloudIsOnlyForNamedPeople(t *testing.T) {
+	for name, allowed := range map[string]bool{"their person is one": true, "their person is none": false} {
+		t.Run(name, func(t *testing.T) {
+			box := &wakingBox{}
+			d := newSharedDisk(t, "https://github.com/acme/widgets.git", func(f *fake.Driver) sandbox.Driver { box.Driver = f; return box })
+			box.connect = func(node string) {
+				d.srv.nodeHub.RegisterEmbedded(nodes.NewEmbeddedLocalNode(node, d.teamWS.ID, "", ""))
+			}
+			captain, person := d.agentToken(d.owner.CaptainID, nil), d.creator.ID
+			if !allowed {
+				person = d.viewer.ID
+			}
+			if err := os.WriteFile(d.onlyUsers, []byte(person), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for end := time.Now().Add(10 * time.Second); d.svc.Allows("nobody"); time.Sleep(50 * time.Millisecond) { // the file is read every few seconds
+				if time.Now().After(end) {
+					t.Fatal("the list of people is not read")
+				}
+			}
+			rec := d.do(captain, d.teamWS.ID, http.MethodPost, "/api/cloud/sandboxes/"+d.st.Row.ID+"/restart", map[string]any{})
+			if (rec.Code == http.StatusOK) != allowed {
+				t.Errorf("restart: %d %s", rec.Code, rec.Body)
+			}
+			if got := d.row().State; got != protocol.CloudSandboxRunning {
+				t.Errorf("afterwards it is %s", got)
+			}
+		})
+	}
 }

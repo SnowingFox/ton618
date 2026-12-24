@@ -326,9 +326,9 @@ func TestARefusalNeverHidesTheDoubtAboutAnotherThread(t *testing.T) {
 					if _, err := f.store.LeaveCloudSandbox(context.Background(), f.box.ID, b, "", false); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := f.store.DeleteThreadTree(context.Background(), b, nil); err != nil {
-						t.Fatal(err)
-					}
+					// No deletion does that any more while its work is unsaved. A disk from before that rule can have it.
+					f.sql(`UPDATE cloud_sandbox_members SET deleted_at = NOW() WHERE thread_id = $1`, b)
+					f.sql(`DELETE FROM threads WHERE id = $1`, b)
 				}
 				got := f.rest()
 				if got.SaveOutcome != tc.want || got.State != protocol.CloudSandboxPaused {

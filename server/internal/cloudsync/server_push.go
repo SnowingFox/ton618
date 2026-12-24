@@ -19,6 +19,8 @@ type Remote interface {
 	// Heads is what the remote has of ids, commits of the checkout: "id<tab>known" for the newest ones, and "id<tab>ref" for
 	// the branch itself. Nothing else about the repository gets into the sandbox.
 	Heads(ctx context.Context, ids []string) ([]byte, error)
+	// Refresh reads the remote again, so that what Heads says next is true now.
+	Refresh(ctx context.Context) error
 	// Publish makes the commit sha the tip of the branch, or fails.
 	Publish(ctx context.Context, sha string) error
 }
@@ -158,8 +160,12 @@ func (s *ServerPush) fetch(ctx context.Context) error {
 	if _, err := s.git(ctx, false, nil, "remote", "add", "origin", s.relay.url); err != nil {
 		return err
 	}
+	return s.Refresh(ctx)
+}
+
+func (s *ServerPush) Refresh(ctx context.Context) error {
 	// Files come later, and only those that a check looks at.
-	if _, err := s.git(ctx, false, nil, "fetch", "-q", "--no-tags", "--filter=blob:none", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
+	if _, err := s.git(ctx, false, nil, "fetch", "-q", "--prune", "--no-tags", "--filter=blob:none", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"); err != nil {
 		return fmt.Errorf("read the repository: %w", err)
 	}
 	out, err := s.git(ctx, false, nil, "for-each-ref", "--format=%(objectname)%09%(refname)", "refs/heads/")

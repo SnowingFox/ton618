@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ type sharedDisk struct {
 	st            *sandbox.Started
 	owner, joined protocol.Thread
 	stranger      protocol.Thread // the same captain's, with a sandbox of its own
+	onlyUsers     string          // the file that says who may use Cloud, not there = everybody
 }
 
 func newSharedDisk(t *testing.T, repoURL string, driver ...func(*fake.Driver) sandbox.Driver) *sharedDisk {
@@ -47,6 +49,8 @@ func newSharedDisk(t *testing.T, repoURL string, driver ...func(*fake.Driver) sa
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
 	cfg.Provider, cfg.ShareCrew = "e2b", true
+	d.onlyUsers = filepath.Join(t.TempDir(), "only-users")
+	cfg.OnlyUsersFile = d.onlyUsers
 	d.svc = sandbox.New(sandbox.Options{Store: d.store, Config: cfg, Scope: svcID, Tokens: d.authn, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
 		Nodes: hubSandboxNodes{hub: d.srv.nodeHub},
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {

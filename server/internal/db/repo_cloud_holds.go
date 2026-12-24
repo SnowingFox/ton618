@@ -88,7 +88,8 @@ func (d *DB) GiveBackCloudHold(ctx context.Context, h CloudHold, idle CloudSandb
 
 // RenewCloudHolds is the sign of life for the holds a server has now, also for one that counted as dead while the
 // database was away. It never brings one back that a pause, an end or its own server removed, and never waits for them:
-// a row that is being removed now is skipped.
+// a row that is being removed now is skipped. The hold of a read-only side thread that counted as dead, or soon does, comes
+// back only while nobody publishes from the sandbox: somebody may have got that claim because it was dead.
 func (d *DB) RenewCloudHolds(ctx context.Context, holds []CloudHold) error {
 	var ids, servers []string
 	var numbers []int64
@@ -101,11 +102,22 @@ func (d *DB) RenewCloudHolds(ctx context.Context, holds []CloudHold) error {
 	_, err := d.pool.Exec(ctx, `WITH mine AS (
 			SELECT h.sandbox_id, h.server, h.hold FROM cloud_sandbox_holds h
 			JOIN unnest($1::text[], $2::text[], $3::bigint[]) AS x(id, server, hold) ON (h.sandbox_id, h.server, h.hold) = (x.id, x.server, x.hold)
+			WHERE NOT h.side OR h.seen_at > clock_timestamp() - INTERVAL '20 seconds'
 			FOR UPDATE OF h SKIP LOCKED)
 		UPDATE cloud_sandbox_holds h SET seen_at = clock_timestamp() FROM mine
 		WHERE (h.sandbox_id, h.server, h.hold) = (mine.sandbox_id, mine.server, mine.hold)`, ids, servers, numbers)
 	if err != nil {
 		return fmt.Errorf("renew cloud holds: %w", err)
+	}
+	_, err = d.pool.Exec(ctx, `WITH late AS (
+			SELECT h.sandbox_id, h.server, h.hold FROM cloud_sandbox_holds h
+			JOIN unnest($1::text[], $2::text[], $3::bigint[]) AS x(id, server, hold) ON (h.sandbox_id, h.server, h.hold) = (x.id, x.server, x.hold)
+			WHERE h.side AND h.seen_at <= clock_timestamp() - INTERVAL '20 seconds'),
+		free AS (SELECT s.id FROM cloud_sandboxes s WHERE s.id IN (SELECT sandbox_id FROM late) AND NOT `+cloudPublishes+` FOR UPDATE OF s SKIP LOCKED)
+		UPDATE cloud_sandbox_holds h SET seen_at = clock_timestamp() FROM late JOIN free ON free.id = late.sandbox_id
+		WHERE (h.sandbox_id, h.server, h.hold) = (late.sandbox_id, late.server, late.hold)`, ids, servers, numbers)
+	if err != nil {
+		return fmt.Errorf("renew cloud holds of side threads: %w", err)
 	}
 	return nil
 }

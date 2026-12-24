@@ -43,6 +43,11 @@ func (p BranchPush) complete(ctx context.Context, root string, others []Checkout
 			theirs += o.Branch + "\t" + o.Dir + "\n"
 		}
 	}
+	if p.Remote != nil { // what it had when the save began can be gone, also when there was nothing to push
+		if err := p.Remote.Refresh(ctx); err != nil {
+			return nil, "", err
+		}
+	}
 	heads, err := p.remoteHeads(ctx)
 	if err != nil {
 		return nil, "", err

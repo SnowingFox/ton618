@@ -182,6 +182,9 @@ func (x sharedSaves) check(ctx context.Context, sandboxID, threadID, refused str
 	if now != bound || th.WorkspaceID != row.WorkspaceID || proj.WorkspaceID != row.WorkspaceID {
 		return fail(unprovenWork("the thread has another project, repository or branch now than when this work was made"))
 	}
+	if bound.Branch == firstNonEmpty(strings.TrimSpace(proj.DefaultBranch), "main") {
+		return fail(sandbox.ErrProtectedBranch)
+	}
 	mayReach, err := s.personMayReachWork(ctx, row, th, proj)
 	if err != nil {
 		return fail(err)

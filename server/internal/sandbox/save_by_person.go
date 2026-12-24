@@ -9,6 +9,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// pausedToSave is the reason of the pause after SaveNow. It never stops a turn (pauseSandbox).
+const pausedToSave = "save"
+
 // SaveNow saves the work of everybody in a sandbox for the person who asks, and pauses it, so that the proof stays true
 // (TON-430). It wakes a paused one. It counts as a use: what an earlier save could not take is tried again. It never stops a
 // turn (db.ErrConflict). A *KeptError says what can't be saved.
@@ -30,7 +33,7 @@ func (s *Service) SaveNow(ctx context.Context, id string, actor Actor) (db.Cloud
 			return r, err
 		}
 	}
-	if r, err = s.db.UseCloudSandbox(ctx, id); err != nil {
+	if r, err = s.db.UseCloudSandboxAlone(ctx, id); err != nil { // also when a turn began after the look above
 		return r, err
 	}
 	use := r.UseCount
@@ -39,12 +42,12 @@ func (s *Service) SaveNow(ctx context.Context, id string, actor Actor) (db.Cloud
 		return out, why
 	}
 	if why != nil {
-		return s.keepUnsaved(ctx, use, out, why, actor, protocol.CloudEndRequest)
+		return s.keepUnsaved(ctx, use, out, why, actor, pausedToSave)
 	}
 	saved := func(cur db.CloudSandboxRow) bool {
 		return cur.State == protocol.CloudSandboxRunning && cur.SaveOutcome == db.CloudSaveSaved
 	}
 	return s.whileSame(ctx, use, out, saved, func(version int64) (db.CloudSandboxRow, error) {
-		return s.keepUsed(ctx, out, version, actor, protocol.CloudEndRequest, nil)
+		return s.keepUsed(ctx, out, version, actor, pausedToSave, nil)
 	})
 }

@@ -76,13 +76,31 @@ func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, e
 	return r, err
 }
 
+// UseCloudSandboxAlone is UseCloudSandbox while no turn holds the sandbox, on any server, decided on the locked row. A turn that
+// starts later counts a use of its own, so whoever has this one sees that.
+func (d *DB) UseCloudSandboxAlone(ctx context.Context, id string) (CloudSandboxRow, error) {
+	now := time.Now().UTC()
+	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{LastActiveAt: &now}, nil, func(ctx context.Context, tx pgx.Tx) error {
+		var free bool
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE) AND `+cloudHolder+` = '' FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
+		if err == nil && !free {
+			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
+		return cloudGuardError(err)
+	})
+}
+
 // ClaimCloudAgent lets this server replace the agent of a running sandbox, for that long. Decided on the locked row,
 // like a hold: while the claim is open no turn gets one, and nobody gets the claim while a turn holds the sandbox, on
-// this server or another. ErrConflict: a turn holds it, or somebody else has the claim.
+// this server or another. ErrConflict: a turn holds it, somebody else has the claim, or work is being published from it.
 func (d *DB) ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (CloudSandboxRow, error) {
 	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{ClaimFor: &takes}, nil, func(ctx context.Context, tx pgx.Tx) error {
 		var free bool
-		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE) AND `+cloudHolder+` = ''
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND COALESCE(s.op_until <= clock_timestamp(), TRUE) AND NOT `+cloudPublishes+` AND `+cloudHolder+` = ''
 			FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
 		if err == nil && !free {
 			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)

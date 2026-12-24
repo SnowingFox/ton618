@@ -56,6 +56,7 @@ type Store interface {
 	ExtendCloudSave(ctx context.Context, id string, use int64, until *time.Time, takes time.Duration) (*time.Time, error)
 	CloudMembersSaved(ctx context.Context, sandboxID string, use int64) error
 	ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (db.CloudSandboxRow, error)
+	UseCloudSandboxAlone(ctx context.Context, id string) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)
 	FinishCloudSave(ctx context.Context, id string, r db.CloudSaveResult) (db.CloudSandboxRow, error)

@@ -19,6 +19,9 @@ func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudS
 // while a turn runs there. A paused one is only started.
 func (s *Service) Restart(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
+	if err == nil {
+		err = s.refuse(actor.person(), r.OwnerUserID) // before it pauses: whoever may not wake it would leave it asleep
+	}
 	if err == nil && r.State != protocol.CloudSandboxPaused {
 		r, err = s.Pause(ctx, id, actor, "restart")
 	}
@@ -31,7 +34,7 @@ func (s *Service) Restart(ctx context.Context, id string, actor Actor) (db.Cloud
 func (s *Service) wake(ctx context.Context, id string, actor Actor, fresh bool) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err == nil {
-		err = s.refuse(actor.ID, r.OwnerUserID)
+		err = s.refuse(actor.person(), r.OwnerUserID)
 	}
 	if err != nil {
 		return r, err
@@ -229,7 +232,7 @@ func (s *Service) TouchInteractive(ctx context.Context, id string) error {
 func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	if err == nil {
-		err = s.refuse(actor.ID, r.OwnerUserID)
+		err = s.refuse(actor.person(), r.OwnerUserID)
 	}
 	if err != nil {
 		return r, err

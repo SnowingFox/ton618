@@ -34,11 +34,26 @@ type CloudMember struct {
 }
 
 // JoinCloudSandbox lets a crew thread work in the sandbox of another one (TON-430). limit is how many may work there at a
-// time. It locks the thread before the sandbox, like a deletion, and a create for the same thread waits for it.
+// time. It locks the thread before the sandbox, like a deletion, and a create for the same thread waits for it. Before both
+// it holds on to the project and the captain, so that neither is deleted beside it (refuseUnsavedSharedWorkTx).
 func (d *DB) JoinCloudSandbox(ctx context.Context, sandboxID, threadID string, limit int) error {
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT id FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(new(string)); err != nil {
+		var project, captain, project2, captain2 string
+		const belongs = `SELECT COALESCE(project_id, ''), COALESCE(captain_id, '') FROM threads WHERE id = $1`
+		if err := tx.QueryRow(ctx, belongs, threadID).Scan(&project, &captain); err != nil {
 			return mapNotFound(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR KEY SHARE`, project); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR KEY SHARE`, captain); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, belongs+` FOR UPDATE`, threadID).Scan(&project2, &captain2); err != nil {
+			return mapNotFound(err)
+		}
+		if project != project2 || captain != captain2 {
+			return ErrCloudNotShared // one of them has just been deleted, or changed
 		}
 		var owner string
 		if err := tx.QueryRow(ctx, `SELECT thread_id FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, sandboxID).Scan(&owner); err != nil {

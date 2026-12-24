@@ -444,3 +444,26 @@ func TestAServerSaveAsksAgainRightBeforeItWrites(t *testing.T) {
 		})
 	}
 }
+
+// A project can switch its default while the worker is receiving the pack.
+// Check the actual project default immediately before permitting publication.
+func TestNothingIsPushedToABranchThatHasBecomeTheDefault(t *testing.T) {
+	d := newSavedDisk(t)
+	ctx := t.Context()
+	b, err := (sharedSaves{d.srv}).OpenSave(ctx, d.st.Row.ID, d.joined, turn.SharedSave{})
+	if err != nil || b.Branch == b.Default {
+		t.Fatal("setup", err)
+	}
+	d.sql("UPDATE projects SET default_branch=$2 WHERE id=$1", d.joined.ProjectID, b.Branch)
+	project, err := d.store.GetProject(ctx, d.joined.ProjectID)
+	if err != nil || project.DefaultBranch != b.Branch {
+		t.Fatal("setup", err)
+	}
+	done, err := b.MayWrite(ctx)
+	if done != nil {
+		done()
+	}
+	if err == nil {
+		t.Errorf("write approved for %s, now the project's default branch", b.Branch)
+	}
+}
