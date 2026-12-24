@@ -74,6 +74,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
   - After such a refusal, or a save that failed for another reason, the sandbox has `stateReason: "not_pushed"` and `error` says why, until a push is complete. A person's End then pauses it and says so, also when files were left out or nothing proves that all is saved. Ending it again deletes it, because they know that now.
   - End on a paused sandbox does the same: ton618 wakes it, saves, and only then ends it. It isn't woken when it slept since a save that found everything saved. When it can't be woken, it stays paused, and `error` says why. Ending it again deletes it without a save.
   - What an agent or a person pushes is not affected.
+- **A project without Git** is copied to the server instead, and nothing checks that copy yet, so it is *unproven*. The save names what the copy left out ("Not copied: …"): secret files, ignored files except installed packages and caches, links, files over the limit, names that can't be stored, folders that can't be read. The copy is always about the folder as it is now, so an older version of a file that was left out is not kept. The newest one is in the sandbox, which doesn't end by itself without a proof.
 - The next sandbox gets everything back through injection.
 
 ## Model routes

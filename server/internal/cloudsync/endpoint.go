@@ -255,6 +255,7 @@ func (t *transfer) pack(ctx context.Context, q Request, s *Summary) error {
 		return err
 	}
 	defer f.Close()
+	s.names = q.Kind == Changes // names of files on a device stay there
 	return pack(ctx, q.Dir, base, q.Limits, s, f)
 }
 
