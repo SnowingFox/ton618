@@ -24,6 +24,7 @@ type execRequest struct {
 	User       string `json:"user,omitempty"`
 	Background bool   `json:"background,omitempty"`
 	Name       string `json:"name,omitempty"` // the same name again doesn't run it twice
+	userEnv    bool   // root keeps the sandbox user's environment (ExecSpec.UserEnv)
 }
 
 type execReply struct {
@@ -33,8 +34,12 @@ type execReply struct {
 	PID      int    `json:"pid"`
 }
 
+// run sends every command there is, so root always has rootEnv, unless the caller says otherwise.
 func (d *Driver) run(ctx context.Context, meta sandbox.CallMeta, op, ref string, r execRequest) (execReply, sandbox.CallResult, error) {
 	r.Name = sandbox.NewRequestID()
+	if r.User == "root" && !r.userEnv {
+		r.Command = rootEnv + r.Command
+	}
 	var out execReply
 	res, _, err := d.send(ctx, meta, call{op: op, method: http.MethodPost, url: d.exec + "/instances/" + url.PathEscape(ref) + "/exec", body: r, out: &out, onInstance: true}, 20*d.retryGap)
 	if err == nil {
@@ -44,6 +49,13 @@ func (d *Driver) run(ctx context.Context, meta sandbox.CallMeta, op, ref string,
 	}
 	return out, res, err
 }
+
+// rootEnv gives root a home and a PATH of its own. Without it, root has those of the sandbox user.
+const rootEnv = "export HOME=/root NPM_CONFIG_PREFIX=/usr/local PATH=" + systemPath + "\n"
+
+// systemPath is also the PATH that a sandbox is created with: their own wrapper around a command uses that one. It can't
+// be changed later. The agent adds the folders in the user's home for what it runs.
+const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // Exec implements sandbox.Driver. The command takes the place of the shell ("exec"), so the environment, which can hold
 // the node token, doesn't stay in the list of processes.
@@ -59,12 +71,11 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 		ctx, cancel = context.WithTimeout(ctx, spec.Timeout+10*time.Second)
 		defer cancel()
 	}
-	user, script := "", ""
+	user := ""
 	if spec.User == "root" {
-		// Their root has the home of the sandbox user. What it installs there would belong to root.
-		user, script = "root", "export HOME=/root NPM_CONFIG_PREFIX=/usr/local\n"
+		user = "root"
 	}
-	script += exports(spec.Env)
+	script := exports(spec.Env)
 	if spec.Cwd != "" {
 		script += "cd " + quote(spec.Cwd) + " || exit 1\n"
 	}
@@ -75,13 +86,17 @@ func (d *Driver) Exec(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn
 	cmd := strings.Join(words, " ")
 	switch {
 	case spec.Background:
-		script += "exec " + cmd + " >/tmp/ton618-bg.log 2>&1 </dev/null"
+		log := "/tmp/ton618-bg.log"
+		if user == "root" {
+			log = "/var/log/ton618-bg.log"
+		}
+		script += "exec " + cmd + " >" + log + " 2>&1 </dev/null"
 	case spec.Timeout > 0: // when we stop waiting, the command would go on
 		script += fmt.Sprintf("exec timeout -k 5 %d %s", int(spec.Timeout/time.Second)+1, cmd)
 	default:
 		script += "exec " + cmd
 	}
-	out, _, err := d.run(ctx, meta, "exec", c.Ref, execRequest{Command: script, User: user, Background: spec.Background})
+	out, _, err := d.run(ctx, meta, "exec", c.Ref, execRequest{Command: script, User: user, Background: spec.Background, userEnv: spec.UserEnv})
 	if err != nil {
 		return sandbox.ExecResult{}, err
 	}

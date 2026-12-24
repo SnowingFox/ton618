@@ -14,7 +14,7 @@ import {
   evenFractions,
   nearestIndex,
 } from "@ton618/ui";
-import { formatBytes, formatClock, formatMiB } from "./cloud-model";
+import { countedDiskFolder, formatBytes, formatClock, formatMiB } from "./cloud-model";
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -333,10 +333,12 @@ function MiniMetricSparkline({
  */
 export function CloudMetricsPanel({
   sandboxId,
+  provider,
   hardware,
   enabled,
 }: {
   sandboxId: string;
+  provider?: string;
   hardware: CloudPopoverHardware;
   enabled: boolean;
 }): React.JSX.Element | null {
@@ -383,7 +385,8 @@ export function CloudMetricsPanel({
   const times = samples.map((s) => s.at);
   const memYMax = memTotal > 0 ? memTotal : Math.max(...memValues, 1);
   const diskPct = diskTotal > 0 ? Math.max(0, Math.min(100, (latest.diskUsed / diskTotal) * 100)) : 0;
-  const showDisk = diskTotal > 0 || latest.diskUsed > 0;
+  // 0 is a disk nobody has measured yet: the image alone fills some of it.
+  const showDisk = latest.diskUsed > 0;
 
   return (
     <div
@@ -411,7 +414,7 @@ export function CloudMetricsPanel({
       {showDisk && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-baseline justify-between gap-2 text-caption">
-            <span className="text-muted-foreground-2">Disk</span>
+            <span className="text-muted-foreground-2">{["Disk", countedDiskFolder(provider)].filter(Boolean).join(" · ")}</span>
             <span className="text-muted-foreground-1 tabular-nums">
               {formatGiBOf(latest.diskUsed, diskTotal)}
             </span>

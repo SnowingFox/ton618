@@ -24,13 +24,15 @@ type newInstance struct {
 	AutoDelete  *int              `json:"auto_delete_seconds"` // always null: only Kill deletes
 }
 
-// noSpending replaces what Agent37 puts into every sandbox to spend our balance on models, search and other paid
-// services: the token under all its names, and the addresses.
-func noSpending(env map[string]string) map[string]string {
+// sandboxEnv is the environment of a new sandbox: a PATH without the user's own folders (systemPath), and nothing of what
+// Agent37 puts into every sandbox to spend our balance on models, search and other paid services: the token under all its
+// names, and the addresses.
+func sandboxEnv(env map[string]string) map[string]string {
 	out := map[string]string{}
 	for k, v := range env {
 		out[k] = v
 	}
+	out["PATH"] = systemPath
 	for _, k := range []string{"AGENT37_MANAGED_TOKEN", "AGENT37_STARTER_TOKEN", "OPENCLAW_STARTER_TOKEN"} {
 		out[k] = "off"
 	}
@@ -51,7 +53,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	if err := d.checkKey(ctx, meta); err != nil {
 		return sandbox.Conn{}, sandbox.Info{}, sandbox.CallResult{}, err
 	}
-	body := newInstance{Template: spec.Template, Name: d.cfg.NamePrefix + spec.Key, MountPath: workspaceDir, Metadata: spec.Metadata, Env: noSpending(spec.Env),
+	body := newInstance{Template: spec.Template, Name: d.cfg.NamePrefix + spec.Key, MountPath: workspaceDir, Metadata: spec.Metadata, Env: sandboxEnv(spec.Env),
 		Resources: resources{CPU: spec.Size.VCPU, Memory: spec.Size.MemoryMB / 1024, Disk: spec.Size.DiskMB / 1024},
 		Budget:    map[string]int64{"monthly_cap_micros": 0, "credit_micros": 0}, AutoSleep: true, IdleTimeout: int(sleepNet / time.Second)}
 	if body.Template == "" {
@@ -70,6 +72,7 @@ func (d *Driver) Create(ctx context.Context, meta sandbox.CallMeta, spec sandbox
 	}
 	d.wokeUp(made.ID)
 	info, err := d.info(made)
+	info.SettingsVersion = 1 // sandboxEnv
 	return sandbox.Conn{Ref: made.ID}, info, res, err
 }
 

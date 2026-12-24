@@ -79,7 +79,7 @@ func (s *Service) MarkDesktopUnavailable(ctx context.Context, serviceID string) 
 		}
 		rowSnap := cur.row
 		s.mu.Unlock()
-		ci := capsInfo(rowSnap, caps, s.reachable(e, now), rowSnap.HealthError)
+		ci := s.capsInfo(rowSnap, caps, s.reachable(e, now), rowSnap.HealthError)
 		if ci.Template == "" {
 			ci.Template = s.serviceTemplate(e)
 		}
@@ -357,68 +357,6 @@ func (s *Service) EnsureDesktop(ctx context.Context, id string, width, height in
 	st.Running = true
 	_ = s.TouchInteractive(ctx, r.ID)
 	return st, nil
-}
-
-// CheckDesktopStatus reports whether a running sandbox already has its desktop stack running,
-// without starting anything (used for read-only viewers).
-func (s *Service) CheckDesktopStatus(ctx context.Context, id string) (DesktopStatus, error) {
-	r, err := s.db.GetCloudSandbox(ctx, id)
-	if err != nil {
-		return DesktopStatus{}, err
-	}
-	e := s.entry(r.ServiceID)
-	if e == nil || e.driver == nil {
-		return DesktopStatus{}, errors.New(s.serviceProblem(e))
-	}
-	caps := s.sandboxCapabilities(ctx, r, e)
-	if !caps.Desktop || !caps.Ports {
-		return DesktopStatus{}, ErrDesktopUnsupported
-	}
-	if r.State != protocol.CloudSandboxRunning {
-		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
-	}
-	conn, err := s.ensureDesktopConn(ctx, r, e)
-	if err != nil {
-		return DesktopStatus{}, err
-	}
-	port := desktopPortOf(caps)
-	if ds, ok := e.driver.(DesktopStarter); ok {
-		st, serr := ds.DesktopStatus(ctx, CallMeta{RequestID: r.RequestID}, conn)
-		if serr != nil {
-			return DesktopStatus{}, serr
-		}
-		if !st.Running {
-			return DesktopStatus{}, ErrDesktopNotRunning
-		}
-		if st.WSPort <= 0 || st.WSPort > 65535 || st.WSPort == EnvdPort {
-			st.WSPort = port
-		}
-		if st.WSPath == "" {
-			st.WSPath = DefaultDesktopWSPath
-		}
-		return st, nil
-	}
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	res, eerr := e.driver.Exec(cctx, CallMeta{RequestID: r.RequestID}, conn, ExecSpec{
-		Cmd:     []string{DesktopCommand, "status"},
-		Cwd:     "/workspace",
-		User:    "user",
-		Timeout: 15 * time.Second,
-	})
-	cancel()
-	if eerr != nil {
-		return DesktopStatus{}, eerr
-	}
-	if res.ExitCode == 127 {
-		return DesktopStatus{}, ErrDesktopUnsupported
-	}
-	if res.ExitCode != 0 {
-		return DesktopStatus{}, ErrDesktopNotRunning
-	}
-	if parsed, ok := parseDesktopStatusJSON(res.Stdout, port); ok && parsed.Running {
-		return parsed, nil
-	}
-	return DesktopStatus{}, ErrDesktopNotRunning
 }
 
 // ResizeDesktop resizes an already-running remote desktop to match the user's pane dimensions

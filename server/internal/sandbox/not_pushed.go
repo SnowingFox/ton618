@@ -166,7 +166,13 @@ func (s *Service) restUnless(ctx context.Context, r db.CloudSandboxRow, reason s
 	if errors.Is(why, db.ErrCloudStateConflict) || errors.Is(why, db.ErrConflict) {
 		return // somebody uses it, or another server is at it
 	}
-	if inUse() {
+	if inUse() { // it runs on after the save
+		if err := s.db.LookAtCloudWorkAgain(ctx, r.ID); err != nil {
+			s.logSandbox(r, "%v", err)
+		}
+		return
+	}
+	if why == nil && out.PauseError != "" && s.endPastDate(ctx, out) { // see lastSave
 		return
 	}
 	_, _ = s.keepUsed(ctx, out, out.StateVersion, policy, reason, why)

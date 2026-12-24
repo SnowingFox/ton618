@@ -668,36 +668,6 @@ func (d *Driver) StartDesktop(ctx context.Context, meta sandbox.CallMeta, c sand
 	}, nil
 }
 
-// DesktopStatus implements sandbox.DesktopStarter for the fake provider.
-func (d *Driver) DesktopStatus(ctx context.Context, meta sandbox.CallMeta, c sandbox.Conn) (sandbox.DesktopStatus, error) {
-	if !d.opts.Desktop {
-		return sandbox.DesktopStatus{}, sandbox.ErrDesktopUnsupported
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	b, ok := d.box[c.Ref]
-	if !ok {
-		return sandbox.DesktopStatus{}, &sandbox.ProviderError{Op: "desktop status", Status: 404, Kind: sandbox.ErrNotFound}
-	}
-	port := d.opts.DesktopPort
-	if port <= 0 {
-		port = sandbox.DefaultDesktopPort
-	}
-	if b.vnc == nil {
-		return sandbox.DesktopStatus{Running: false, WSPort: port, WSPath: sandbox.DefaultDesktopWSPath}, nil
-	}
-	st := b.vnc.Stats()
-	return sandbox.DesktopStatus{
-		Running: true,
-		Display: ":1",
-		VNCPort: 5900,
-		WSPort:  port,
-		WSPath:  sandbox.DefaultDesktopWSPath,
-		Width:   st.Width,
-		Height:  st.Height,
-	}, nil
-}
-
 // PortTarget implements sandbox.PortRouter for the fake provider: routes the desktop port to
 // the sandbox's in-process FakeVNCServer.
 func (d *Driver) PortTarget(c sandbox.Conn, meta sandbox.CallMeta, port int, path string, websocket bool) (sandbox.PortTarget, error) {

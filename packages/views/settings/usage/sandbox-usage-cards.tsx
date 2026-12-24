@@ -1,11 +1,11 @@
 import * as React from "react";
 import { PanelRight } from "lucide-react";
-import type { CloudSandboxUsage, UsageSummary } from "@ton618/core";
-import { Pressable, buildSeriesPoints, evenFractions, nearestIndex } from "@ton618/ui";
+import { useCloudConfig, type CloudConfig, type CloudSandboxUsage, type UsageSummary } from "@ton618/core";
+import { Pressable, buildSeriesPoints } from "@ton618/ui";
 import { formatCloudCost, gbText } from "../../cloud/cloud-model";
 import { ThreadGlyph } from "../../entities/thread-glyph";
 import { AppLink } from "../../navigation";
-import { COUNTING, freeHours } from "./cloud-period-lines";
+import { countingHint, freeCloudTime, freeHoursHint } from "./free-cloud-time";
 import { formatDay, formatRunningTime } from "./usage-model";
 import { DailyCard, MixCard, ShareCard, StatTiles, UsageCard } from "./usage-parts";
 import { formatAllowance } from "./usage-summary-model";
@@ -23,6 +23,7 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
   onOpenSandbox: (id: string) => void;
 }): React.JSX.Element {
   const loading = !usage;
+  const config = useCloudConfig().data;
   if (usage && usage.seconds === 0 && usage.started === 0) {
     return (
       <UsageCard title="Running time">
@@ -34,16 +35,16 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
     <>
       <StatTiles
         stats={[
-          { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: COUNTING, loading },
+          { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: countingHint(config), loading },
           { label: "Sandboxes started", value: String(usage?.started ?? 0), sub: "new or woken up", loading },
           { label: "Peak memory", value: GB(usage?.peakMemoryMb ?? 0), sub: "at once", loading },
-          { ...leftThisPeriod(period), loading: !period },
+          { ...leftThisPeriod(period, config), loading: !period },
           { label: "Est. cost", value: formatCloudCost(usage?.micros ?? 0), sub: "at the provider's prices", loading },
         ]}
       />
       <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
         <SourceCard usage={usage} />
-        <MemoryOverTimeCard points={usage?.memory ?? []} peakMb={usage?.peakMemoryMb ?? 0} />
+        <MemoryOverTimeCard points={usage?.memory ?? []} to={usage?.to} peakMb={usage?.peakMemoryMb ?? 0} />
       </div>
       <SandboxDaysCard usage={usage} rangeLabel={rangeLabel} />
       <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
@@ -54,14 +55,18 @@ export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: 
   );
 }
 
-function leftThisPeriod(period: UsageSummary | undefined): { label: string; value: string; sub?: string } {
+function leftThisPeriod(period: UsageSummary | undefined, config: CloudConfig | undefined): { label: string; value: string; sub?: string; hint?: string } {
   const label = "Left this period";
   const plan = period?.allowances.find((a) => a.key === "machine_minutes");
   if (plan && plan.remaining > 0) {
     return { label, value: formatAllowance(plan.remaining, "minutes"), sub: `of ${formatAllowance(plan.total, "minutes")} minutes` };
   }
   const free = period?.cloudPeriod?.free;
-  if (free) return { label, value: `${freeHours(free.allowedMinutes - free.usedMinutes)}h`, sub: `of ${freeHours(free.allowedMinutes)} free hours` };
+  if (free) {
+    const time = freeCloudTime(free, config);
+    if (time.unit === "minutes") return { label, value: time.left, sub: `of ${time.total} free minutes` };
+    return { label, value: `${time.left}h`, sub: `of ${time.total}h free, ${time.sizeLabel}`, hint: freeHoursHint(config) };
+  }
   return { label, value: "0", sub: plan?.total ? `of ${formatAllowance(plan.total, "minutes")} minutes` : "no Cloud time in your plan" };
 }
 
@@ -166,13 +171,16 @@ function BySizeCard({ usage }: { usage: CloudSandboxUsage | undefined }): React.
 const LINE = { width: 400, height: 44 };
 
 /** The most memory at once, as a line of steps. Its top is the peak: against the cap of 200 GB it would lie on the floor. */
-function MemoryOverTimeCard({ points, peakMb }: { points: CloudSandboxUsage["memory"]; peakMb: number }): React.JSX.Element {
+function MemoryOverTimeCard({ points, to, peakMb }: { points: CloudSandboxUsage["memory"]; to?: string; peakMb: number }): React.JSX.Element {
   const [at, setAt] = React.useState<number | null>(null);
   const values = (points ?? []).map((p) => p.usedMb);
-  const xs = evenFractions(values.length);
+  // A point holds until the next one, and the last until the range ends.
+  const xs = values.map((_, i) => i / values.length);
   const dots = buildSeriesPoints(values, { ...LINE, yMax: peakMb, xs });
-  const path = dots.map((p, i) => (p ? `${i ? `H${p.x}V${p.y}` : `M${p.x},${p.y}`}` : "")).join("");
+  const path = `${dots.map((p, i) => (p ? `${i ? `H${p.x}V${p.y}` : `M${p.x},${p.y}`}` : "")).join("")}H${LINE.width}`;
   const hovered = at === null ? undefined : points?.[at];
+  // The range ends at a full hour, which can be the next day's midnight.
+  const last = to ? new Date(Date.parse(to) - 1).toISOString() : points?.at(-1)?.at ?? "";
   const day = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return (
     <UsageCard title="Memory over time" aside={hovered ? `${day(hovered.at)} · ${GB(hovered.usedMb)}` : `peak ${GB(peakMb)}`}>
@@ -183,7 +191,7 @@ function MemoryOverTimeCard({ points, peakMb }: { points: CloudSandboxUsage["mem
             onMouseLeave={() => setAt(null)}
             onMouseMove={(e) => {
               const box = e.currentTarget.getBoundingClientRect();
-              setAt(nearestIndex((e.clientX - box.left) / box.width, xs));
+              setAt(Math.max(0, Math.min(values.length - 1, Math.floor(((e.clientX - box.left) / box.width) * values.length))));
             }}
           >
             <svg viewBox={`0 -1 ${LINE.width} ${LINE.height + 2}`} preserveAspectRatio="none" aria-label={`Memory over time, peak ${GB(peakMb)}`} className="block size-full text-foreground/60">
@@ -194,7 +202,7 @@ function MemoryOverTimeCard({ points, peakMb }: { points: CloudSandboxUsage["mem
           </div>
           <div className="flex justify-between text-micro text-muted-foreground-3 tabular-nums">
             <span>{day(points![0]!.at).split(",")[0]}</span>
-            <span>{day(points!.at(-1)!.at).split(",")[0]}</span>
+            <span>{day(last).split(",")[0]}</span>
           </div>
         </div>
       ) : (

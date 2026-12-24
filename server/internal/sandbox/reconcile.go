@@ -52,6 +52,9 @@ func (s *Service) Reconcile(ctx context.Context) {
 	if s.db == nil {
 		return
 	}
+	if !s.lookedAtOldSaves(ctx) {
+		return // nothing ends on a result that may be old
+	}
 	now := s.now()
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
@@ -204,10 +207,18 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			return
 		}
 	}
+	if !busy && r.KeepUntil != nil && !s.now().Before(*r.KeepUntil) {
+		// Whatever a save found, this one ran on after it. It ends only right after another save (lastSave).
+		if err := s.MayChange(ctx, r); err != nil {
+			return
+		}
+		if r, err = s.db.GetCloudSandbox(ctx, r.ID); err != nil || r.State != protocol.CloudSandboxRunning || r.BusyHolder != "" {
+			return
+		}
+	}
 	switch {
 	case s.lastSaveDue(r):
 		s.lastSave(ctx, r)
-	case !busy && s.endPastDate(ctx, r):
 	case tooLong:
 		s.rest(ctx, r, protocol.CloudEndMaxRun)
 	default:

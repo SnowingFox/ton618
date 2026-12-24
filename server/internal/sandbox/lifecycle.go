@@ -48,6 +48,8 @@ type Started struct {
 	RestartedAgent bool
 	// Reused: the sandbox was already running (a later turn on the same sandbox).
 	Reused bool
+	// agentFile is the version that the agent's file was settled for in this start ("" = it wasn't), see uploadAgent.
+	agentFile string
 }
 
 func (r *StartRequest) progress(stage, msg string, sb *db.CloudSandboxRow) {

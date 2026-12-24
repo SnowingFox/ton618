@@ -88,6 +88,7 @@ type Capabilities struct {
 	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
 	MaxRun         time.Duration // 0 = unlimited
 	Isolation      Isolation
+	RootApart      bool // the sandbox user can't become root: the agent gets its key from root (TON-436)
 	Snapshots      bool
 	MemorySnapshot bool
 	Metrics        bool
@@ -162,6 +163,8 @@ type Info struct {
 	PausedAt     time.Time // since when it is paused (zero = the provider does not say)
 	DeletesAt    time.Time // when the provider itself would delete it (zero = never, or it does not say)
 	Metadata     map[string]string
+	// SettingsVersion counts the changes of the settings that Create makes a sandbox with. Only from Create.
+	SettingsVersion int
 }
 
 // Conn is how the service reaches a sandbox after Create/Connect.
@@ -178,6 +181,7 @@ type ExecSpec struct {
 	Env        map[string]string // may hold secrets (node token); never logged
 	Cwd        string
 	User       string
+	UserEnv    bool // with User root: the environment of the sandbox user, for a program that becomes that user. Cmd needs a full path
 	Background bool
 	Timeout    time.Duration
 }
@@ -468,7 +472,6 @@ type DesktopStatus struct {
 // a desktop stack directly rather than invoking DesktopCommand via Exec.
 type DesktopStarter interface {
 	StartDesktop(ctx context.Context, meta CallMeta, c Conn, width, height int) (DesktopStatus, error)
-	DesktopStatus(ctx context.Context, meta CallMeta, c Conn) (DesktopStatus, error)
 }
 
 // DesktopResizer is an optional interface for drivers that handle remote desktop resize directly.

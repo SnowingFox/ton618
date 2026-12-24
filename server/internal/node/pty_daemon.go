@@ -188,6 +188,8 @@ func (s *daemonSession) handlePTYStart(f Frame) {
 		Env:             req.Env,
 		IdleTimeout:     idleTimeout,
 		HomeDirOverride: s.client.cfg.HomeDirOverride,
+
+		KeepWhileRunning: req.KeepWhileRunning,
 	})
 	if err != nil {
 		releaseSlot()

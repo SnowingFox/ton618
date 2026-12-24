@@ -56,6 +56,11 @@ export function cloudThreadName(sandbox: Pick<CloudSandbox, "thread" | "endReaso
   return sandbox.thread?.title || sandbox.thread?.code || (sandbox.endReason === "thread_deleted" ? "Thread deleted" : "A thread you can't open");
 }
 
+/** The only folder a provider's disk number counts. Agent37 leaves out the image and the home folder (measured 2026-12-24). */
+export function countedDiskFolder(provider: string | undefined): string | undefined {
+  return provider === "agent37" ? "/workspace" : undefined;
+}
+
 /** A sandbox still holds (or is about to hold) provider resources. */
 export function isCloudSandboxLive(sandbox: Pick<CloudSandbox, "state">): boolean {
   return sandbox.state !== "killed" && sandbox.state !== "failed";

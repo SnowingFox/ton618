@@ -58,6 +58,9 @@ func TestCreateSettings(t *testing.T) {
 	create(t, d, "sbx_1-1")
 	b := s.Calls("POST", "/instances")[0].Body
 	env, budget := b["env"].(map[string]any), b["budget"].(map[string]any)
+	if env["PATH"] != systemPath {
+		t.Errorf("PATH of a new sandbox: %v", env["PATH"])
+	}
 	if env["AGENT37_MANAGED_TOKEN"] != "off" || env["AGENT37_LLM_PROXY_URL"] != "http://127.0.0.1:9" || budget["monthly_cap_micros"] != 0.0 || budget["credit_micros"] != 0.0 {
 		t.Errorf("it can spend: %v %v", env, budget)
 	}
@@ -265,6 +268,18 @@ func TestExec(t *testing.T) {
 	if last["user"] != "root" || !strings.Contains(last["command"].(string), "NPM_CONFIG_PREFIX=/usr/local") || calls[0].Body["user"] != nil {
 		t.Fatalf("root: %v", last)
 	}
+	if !strings.Contains(last["command"].(string), "PATH=/usr/local/sbin:") || strings.Contains(last["command"].(string), "/home/") {
+		t.Errorf("root has no PATH of its own: %v", last["command"])
+	}
+	// A program of root that becomes the sandbox user: their environment, and a log of root's own.
+	if _, err := d.Exec(ctx, meta, c, sandbox.ExecSpec{Cmd: []string{"/bin/sleep", "9"}, User: "root", UserEnv: true, Background: true}); err == nil {
+		calls = s.Calls("POST", "/exec")
+		if cmd := calls[len(calls)-1].Body["command"].(string); strings.Contains(cmd, "HOME=") || strings.Contains(cmd, "/tmp/") || !strings.Contains(cmd, "/var/log/") {
+			t.Errorf("a background program of root: %s", cmd)
+		}
+	} else if !strings.Contains(err.Error(), "/var/log") {
+		t.Fatal(err)
+	}
 }
 
 func TestWriteFile(t *testing.T) {
@@ -298,6 +313,25 @@ func TestWriteFile(t *testing.T) {
 	left, _ := os.ReadDir(filepath.Dir(path))
 	if got, _ := os.ReadFile(path); !bytes.Equal(got, data) || len(left) != 1 {
 		t.Errorf("%d bytes, %d files", len(got), len(left))
+	}
+	// Every step of both, and the removal of what was left, ran with root's own settings.
+	steps := s.Calls("POST", "/exec")
+	for i, call := range steps {
+		if cmd, _ := call.Body["command"].(string); call.Body["user"] != "root" || !strings.HasPrefix(cmd, rootEnv) {
+			t.Errorf("step %d of %d: user %v, %.80q", i+1, len(steps), call.Body["user"], cmd)
+		}
+	}
+	if last, _ := steps[len(steps)-1].Body["command"].(string); !strings.Contains(last, "rm -f ") {
+		t.Errorf("the last step doesn't clean up: %.80q", last)
+	}
+	s.Fail = nil
+	if err := d.WriteFile(ctx, meta, c, path, data, "user"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range s.Calls("POST", "/exec")[len(steps):] {
+		if cmd, _ := call.Body["command"].(string); call.Body["user"] != nil || strings.Contains(cmd, "HOME=/root") {
+			t.Errorf("a file of the sandbox user: user %v, %.80q", call.Body["user"], cmd)
+		}
 	}
 }
 

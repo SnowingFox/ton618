@@ -41,6 +41,9 @@ func (tokens) LiveNodeTokens(context.Context, string) (int, error) { return 0, n
 func (tokens) IssueSandboxNodeToken(context.Context, string, string, string, int64, time.Duration) (string, error) {
 	return "ton_nt_test", nil
 }
+func (tokens) AcceptSandboxNodeToken(context.Context, string, string, string, int64, time.Duration, string) error {
+	return nil
+}
 func (tokens) RevokeNodeTokens(context.Context, string) error { return nil }
 
 type billing struct {
@@ -1158,7 +1161,7 @@ func TestServiceDesktopCapabilitiesConnRefreshAndEnvdPort(t *testing.T) {
 	}
 
 	// Finding 38a: Under headless default service, a sandbox created with the "desktop" size override
-	// (Template="ubuntu-desktop", DesktopPort=6090) MUST succeed on EnsureDesktop, CheckDesktopStatus,
+	// (Template="ubuntu-desktop", DesktopPort=6090) MUST succeed on EnsureDesktop,
 	// ResizeDesktop, and DesktopPortTarget (targeting port 6090).
 	thDesk, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: wsRow.ID, Title: "th-desk", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
@@ -1177,9 +1180,6 @@ func TestServiceDesktopCapabilitiesConnRefreshAndEnvdPort(t *testing.T) {
 	st, err := svc.EnsureDesktop(ctx, deskSB.ID, 1280, 800)
 	if err != nil || !st.Running {
 		t.Fatalf("EnsureDesktop on per-size desktop template under headless default failed: %v %+v", err, st)
-	}
-	if _, err := svc.CheckDesktopStatus(ctx, deskSB.ID); err != nil {
-		t.Fatalf("CheckDesktopStatus on per-size desktop template failed: %v", err)
 	}
 	if _, err := svc.ResizeDesktop(ctx, deskSB.ID, 1024, 768); err != nil {
 		t.Fatalf("ResizeDesktop on per-size desktop template failed: %v", err)
@@ -1221,9 +1221,6 @@ func TestServiceDesktopCapabilitiesConnRefreshAndEnvdPort(t *testing.T) {
 	}
 	if _, err := svc.EnsureDesktop(ctx, legacyRow.ID, 1024, 768); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
 		t.Fatalf("EnsureDesktop on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
-	}
-	if _, err := svc.CheckDesktopStatus(ctx, legacyRow.ID); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
-		t.Fatalf("CheckDesktopStatus on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)
 	}
 	if _, err := svc.ResizeDesktop(ctx, legacyRow.ID, 1024, 768); !errors.Is(err, sandbox.ErrDesktopUnsupported) {
 		t.Fatalf("ResizeDesktop on legacy headless sandbox = %v, want ErrDesktopUnsupported", err)

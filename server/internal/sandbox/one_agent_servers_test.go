@@ -133,6 +133,10 @@ func (k *agentTokens) IssueSandboxNodeToken(context.Context, string, string, str
 	k.live++
 	return "ton_nt_test", nil
 }
+func (k *agentTokens) AcceptSandboxNodeToken(ctx context.Context, ws, node, box string, n int64, ttl time.Duration, _ string) error {
+	_, err := k.IssueSandboxNodeToken(ctx, ws, node, box, n, ttl)
+	return err
+}
 func (k *agentTokens) RevokeNodeTokens(context.Context, string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()

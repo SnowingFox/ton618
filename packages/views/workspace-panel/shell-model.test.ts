@@ -368,6 +368,11 @@ describe("classifyShellKeyEvent", () => {
 });
 
 describe("parseShellServerFrame", () => {
+  test("a new shell can come with a line for the person", () => {
+    const frame = parseShellServerFrame('{"type":"ready","pid":7,"message":"The earlier shell has ended."}');
+    expect(frame?.type === "ready" && frame.message).toBe("The earlier shell has ended.");
+  });
+
   test("parses valid server control frames and ignores malformed JSON", () => {
     expect(parseShellServerFrame('{"type":"status","stage":"waking","message":"Waking machine"}')).toEqual({
       type: "status",
