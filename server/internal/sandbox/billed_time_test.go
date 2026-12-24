@@ -57,12 +57,21 @@ func (e *env) with(d *fake.Driver, r db.CloudSandboxRow) *sandbox.Service {
 	return e.says(time.Time{}, time.Time{})
 }
 
+func (e *env) deleteThread(r db.CloudSandboxRow) {
+	e.t.Helper()
+	gone, err := e.store.DeleteThreadTree(context.Background(), r.ThreadID, []db.CloudDiskUse{e.get(r.ID).Disk()})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.svc.EndDeletedThreads(context.Background(), gone.Sandboxes)
+}
+
 // Whatever led there, nobody pays for more than the time that a sandbox can have run since its last start (TON-487). Every
 // sandbox here was metered five hours ago for the last time, and it started an hour before that.
 func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 	ctx := context.Background()
 	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
-	// Its server went away: the provider let it run for another 10 minutes at least.
+	// Its server went away: the provider let it run for another 10 minutes at least, and 2 of them count.
 	alone := func(e *env, r db.CloudSandboxRow) {
 		e.sql(`UPDATE cloud_sandboxes SET expires_at = NOW() - INTERVAL '4 hours 50 minutes' WHERE id = $1`, r.ID)
 	}
@@ -72,7 +81,22 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 		e.pauseByHand(r.ID)
 		e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '5 hours', paused_at = NOW() - INTERVAL '5 hours', state = 'resuming', op_until = NOW() - INTERVAL '1 second', run_seconds = 0 WHERE id = $1`, r.ID)
 	}
-	const all, unseen = 5 * 60, 10
+	// A turn held it, and no renewal got through: the provider paused it a minute after the last look.
+	ranOut := func(e *env, r db.CloudSandboxRow) (release func(context.Context)) {
+		e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() WHERE id = $1`, r.ID)
+		st, err := e.ensure()
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		if release, err = e.svc.HoldChecked(ctx, st, "turn", ""); err != nil {
+			e.t.Fatal(err)
+		}
+		e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '5 hours', expires_at = NOW() - INTERVAL '5 hours' + INTERVAL '1 minute 10 seconds', run_seconds = 0 WHERE id = $1`, r.ID)
+		e.drivers[r.ServiceID].Expire(r.ProviderRef)
+		time.Sleep(60 * time.Millisecond)
+		return release
+	}
+	const all, unseen = 5 * 60, 2
 	for name, tc := range map[string]struct {
 		do      func(e *env, r db.CloudSandboxRow)
 		minutes int64
@@ -143,6 +167,39 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 			}
 			svc.Reconcile(ctx)
 		}, unseen, protocol.CloudSandboxRunning},
+		"its lease ran out during a turn, then the next turn": {func(e *env, r db.CloudSandboxRow) {
+			ranOut(e, r)(ctx)
+			if _, err := e.ensure(); err != nil {
+				e.t.Fatal(err)
+			}
+			e.svc.Reconcile(ctx)
+		}, 1, protocol.CloudSandboxRunning},
+		"its lease ran out during a turn, then its thread is deleted": {func(e *env, r db.CloudSandboxRow) {
+			ranOut(e, r)(ctx)
+			e.deleteThread(r)
+		}, 1, protocol.CloudSandboxKilled},
+		"its lease ran out, and a terminal is still open": {func(e *env, r db.CloudSandboxRow) {
+			ranOut(e, r)
+			e.sql(`DELETE FROM cloud_sandbox_holds WHERE sandbox_id = $1`, r.ID)
+			if err := e.says(time.Time{}, time.Time{}).TouchInteractive(ctx, r.ID); err != nil {
+				e.t.Fatal(err)
+			}
+			e.deleteThread(r)
+		}, 1, protocol.CloudSandboxKilled},
+		"its lease ran out, and the pause is refused": {func(e *env, r db.CloudSandboxRow) {
+			ranOut(e, r)
+			e.sql(`DELETE FROM cloud_sandbox_holds WHERE sandbox_id = $1`, r.ID)
+			e.drivers[r.ServiceID].FailNext("pause", &sandbox.ProviderError{Op: "pause sandbox", Status: 400, Message: "no"})
+			e.says(time.Time{}, time.Time{}).EndThreadNoSave(ctx, r.ThreadID, protocol.CloudEndRequest)
+			if got := e.get(r.ID); got.PauseError == "" || got.State != protocol.CloudSandboxRunning {
+				e.t.Fatalf("the pause was not refused: %s", got.State)
+			}
+			e.deleteThread(r)
+		}, 1, protocol.CloudSandboxKilled},
+		"somebody extended it, and the provider has its own timer": {func(e *env, r db.CloudSandboxRow) {
+			e.sql(`UPDATE cloud_sandboxes SET expires_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, r.ID)
+			e.deleteThread(r)
+		}, unseen, protocol.CloudSandboxKilled},
 		"its end is confirmed hours later": {func(e *env, r db.CloudSandboxRow) {
 			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
 			e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'unproven', save_use = use_count, save_tries = 1 WHERE id = $1`, r.ID)

@@ -63,7 +63,9 @@ func TestTheEndOfASleepingSandboxCostsNothing(t *testing.T) {
 			}
 			r := e.use(st)
 			e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '5 hours', last_running_at = NOW() - INTERVAL '6 hours', run_seconds = 0 WHERE id = $1`, r.ID)
-			if !tc.runs {
+			if tc.runs { // a pass saw it 100 seconds ago
+				e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '100 seconds' WHERE id = $1`, r.ID)
+			} else {
 				e.pauseByHand(r.ID)
 				e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '5 hours', paused_at = NOW() - INTERVAL '5 hours', run_seconds = 0 WHERE id = $1`, r.ID)
 			}
@@ -76,7 +78,7 @@ func TestTheEndOfASleepingSandboxCostsNothing(t *testing.T) {
 			if got.State != protocol.CloudSandboxKilled || got.RunSeconds != after-before {
 				t.Fatalf("sandbox %s, %d seconds on the row, %d billed", got.State, got.RunSeconds, after-before)
 			}
-			if hours := (after - before + 1800) / 3600; hours != map[bool]int64{true: 5, false: 0}[tc.runs] {
+			if ran := (after - before + 20) / 60; ran != map[bool]int64{true: 2, false: 0}[tc.runs] {
 				t.Errorf("%d seconds were billed", after-before)
 			}
 		})

@@ -199,12 +199,18 @@ func (s *Service) restartIdleClock(ctx context.Context, id string, preserveExten
 		if hasMaxRun && maxLeft < providerTTL {
 			providerTTL = maxLeft
 		}
+		patch := db.CloudSandboxPatch{LastActiveAt: &now, LastUsedAt: used}
 		if e := s.entry(r.ServiceID); e != nil && e.driver != nil && s.reachable(e, now) {
 			cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			_, _ = e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, providerTTL)
+			_, serr := e.driver.SetTimeout(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, providerTTL)
 			cancel()
+			if serr != nil { // the deadline stays (TON-487)
+				s.logSandbox(r, "set idle timeout: %v", serr)
+			} else {
+				patch.ExpiresAt = timepp(&exp)
+			}
 		}
-		out, terr := s.transition(ctx, r, "", db.CloudSandboxPatch{ExpiresAt: timepp(&exp), LastActiveAt: &now, LastUsedAt: used}, nil)
+		out, terr := s.transition(ctx, r, "", patch, nil)
 		if errors.Is(terr, db.ErrCloudStateConflict) {
 			continue
 		}

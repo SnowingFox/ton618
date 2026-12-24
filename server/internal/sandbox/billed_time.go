@@ -27,17 +27,26 @@ func ranFrom(r db.CloudSandboxRow, start time.Time) db.CloudSandboxRow {
 	return r
 }
 
-// lastSeen is until when r ran for sure, when nobody knows whether it ran up to now: the provider lets it run until
-// ExpiresAt, and a pass meters only what it saw run.
-func lastSeen(r db.CloudSandboxRow, now time.Time) time.Time {
-	last := r.ExpiresAt
-	if last == nil || r.MeteredAt != nil && r.MeteredAt.After(*last) {
-		last = r.MeteredAt
+// lastSeen is until when r counts as running, when nobody knows whether it ran up to now. A pass meters only what it saw run,
+// and ExpiresAt moves only when the provider has confirmed that it lets r run until then. Not every provider does: Agent37
+// sleeps after an hour without use, however long a person has extended it. So without a pass that counts for idleGrace only.
+func (s *Service) lastSeen(r db.CloudSandboxRow, now time.Time) time.Time {
+	last := now
+	if r.ExpiresAt != nil && r.ExpiresAt.Before(last) {
+		last = *r.ExpiresAt
 	}
-	if last == nil || last.After(now) {
+	if r.MeteredAt != nil {
+		if longest := r.MeteredAt.Add(s.idleGrace()); longest.Before(last) {
+			last = longest
+		}
+		if r.MeteredAt.After(last) {
+			last = *r.MeteredAt
+		}
+	}
+	if last.After(now) {
 		return now
 	}
-	return *last
+	return last
 }
 
 // meter bills the time from metered_at to at, and never more than the last run, whatever led here (TON-487). Every stretch
@@ -81,7 +90,7 @@ func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time)
 // last seen: the next stretch begins now, and again with the answer (woken).
 func (s *Service) meterBeforeWake(ctx context.Context, r db.CloudSandboxRow) (woken func()) {
 	now := s.now()
-	seen := lastSeen(r, now)
+	seen := s.lastSeen(r, now)
 	if !seen.Before(now) {
 		return func() {}
 	}
