@@ -116,9 +116,9 @@ export function IssueOverviewRow({
     <div
       data-slot="issue-overview-row"
       onMouseEnter={warmCache}
-      className="group/iss flex items-start gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-secondary/50"
+      className="group/iss flex items-start gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/50"
     >
-      <span className="-mx-0.5 -mt-px">
+      <span className="mt-px">
         <StatusButton issue={issue} readOnly={ctx.readOnly} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -179,8 +179,8 @@ export function IssueOverviewRow({
 
 export function IssueOverviewRowSkeleton(): React.JSX.Element {
   return (
-    <div className="flex items-start gap-2 px-2 py-1.5" aria-hidden="true">
-      <Skeleton className="mt-0.5 size-4 rounded-full" />
+    <div className="flex items-start gap-2 px-1.5 py-1.5" aria-hidden="true">
+      <Skeleton className="mt-0.5 size-3.5 rounded-full" />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
         <Skeleton className="h-3 w-3/5 rounded-[3px]" />
         <Skeleton className="h-2.5 w-2/5 rounded-[3px]" />

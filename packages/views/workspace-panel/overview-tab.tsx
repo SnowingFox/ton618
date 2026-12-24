@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ArrowUpDown } from "lucide-react";
 import {
   isWorkstream,
   useIssue,
@@ -32,11 +32,15 @@ import {
 } from "../thread/transcript-model";
 import { BotOverview } from "./bot-overview";
 import { partitionOverviewSubagents } from "./issue-model";
-import { IssueStatusIcon } from "./issue-primitives";
-import { OverviewPullRequests } from "./overview-pull-requests";
-import { OverviewOpenAction, OverviewSection } from "./overview-section";
+import {
+  CollapsibleGroup,
+  IssueStatusIcon,
+  PanelIconButton,
+  SectionHeader,
+} from "./issue-primitives";
+import type { PullRequestSort } from "./pr-stacks-model";
+import { PRStacksSection } from "./pr-stacks-section";
 import { collectThreadPullRequests, orderThreadIssues } from "./thread-context-model";
-import { OVERVIEW_LAYOUT } from "./section-bar";
 import { ThreadContextSection } from "./thread-context-section";
 import type { IssueTabRef, WorkspacePanelTab } from "./workspace-panel-store";
 
@@ -57,11 +61,6 @@ export interface OverviewTabProps {
   stream?: ThreadStreamState;
   pendingNeedsYou?: PendingNeedsYou | null;
   onOpenTab: (tab: WorkspacePanelTab) => void;
-  onOpenBotFile?: (path: string) => void;
-  onOpenWorkspaceFile?: (path: string) => void;
-  onOpenWorkspaceChanges?: () => void;
-  onOpenWorkspaceFiles?: () => void;
-  hideOutcomes?: boolean;
   onOpenSubagent: (taskId: string) => void;
   /** Opens an issue as its own panel tab (captain Overview rows). */
   onOpenIssue?: (issue: Issue) => void;
@@ -79,6 +78,8 @@ export interface OverviewTabProps {
 }
 
 const COMPLETED_SUBAGENTS_LIMIT = 4;
+
+type ThreadSectionId = "needs" | "subagents" | "prs";
 
 function resolveSubagentStatus(
   entry: ThreadTaskEntry,
@@ -145,7 +146,6 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
         onNavigateThread={props.onNavigateThread}
         onOpenTab={props.onOpenTab}
         onOpenFlow={props.onOpenFlow}
-        hideOutcomes={props.hideOutcomes}
         onOpenOutcome={props.onOpenOutcome}
         onOpenDrive={props.onOpenDrive}
         onJumpToRequest={props.onJumpToRequest}
@@ -153,7 +153,7 @@ export function OverviewTab(props: OverviewTabProps): React.JSX.Element {
       />
     );
   }
-  return <ThreadOverview key={props.threadId} {...props} />;
+  return <ThreadOverview {...props} />;
 }
 
 function ThreadSubagentRow({
@@ -179,9 +179,9 @@ function ThreadSubagentRow({
     <Pressable
       type="button"
       onClick={() => onOpenSubagent(entry.task.taskId)}
-      className="group/sub flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
+      className="group/sub flex w-full cursor-pointer items-start gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50"
     >
-      <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
+      <span className="mt-0.5 shrink-0">
         {running ? (
           <DotGridLoader size={11} label="Working" className="text-foreground/75" />
         ) : (
@@ -229,7 +229,17 @@ function ThreadOverview({
   onOpenIssue,
   className,
 }: OverviewTabProps): React.JSX.Element {
+  const [collapsed, setCollapsed] = React.useState<Set<ThreadSectionId>>(() => new Set());
   const [showAllCompleted, setShowAllCompleted] = React.useState(false);
+  const [prSort, setPrSort] = React.useState<PullRequestSort>("status");
+
+  const toggle = (id: ThreadSectionId) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const threadPRsQuery = useThreadPRs(threadId);
   // Issues assigned to or linking this thread (server: issues.assigned_thread_id + issue_links).
@@ -310,7 +320,7 @@ function ThreadOverview({
   return (
     <div
       data-slot="workspace-overview-tab"
-      className={cn(OVERVIEW_LAYOUT, className)}
+      className={cn("flex flex-col gap-3 px-3 py-3", className)}
     >
       {/* 0. Context: the captain this thread is crew of and the issue(s) it works on */}
       <ThreadContextSection
@@ -326,90 +336,144 @@ function ThreadOverview({
 
       {/* 1. Needs you */}
       {inferredThreadNeedsYou && (
-        <OverviewSection
-          data-slot="needs-you-strip"
-          data-section="needs-you"
-          label="Needs you"
-          count={1}
-        >
-          <div className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-secondary/50">
-            <span className="flex min-w-0 items-center gap-2 text-label font-medium text-foreground">
-              <IssueStatusIcon status="needs_you" size={16} />
-              <span className="truncate">{inferredThreadNeedsYou.label}</span>
-            </span>
-            {inferredThreadNeedsYou.onJump && (
-              <Pressable
-                type="button"
-                onClick={inferredThreadNeedsYou.onJump}
-                className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
-              >
-                <span>Jump</span>
-                <ArrowRight className="size-3" />
-              </Pressable>
-            )}
-          </div>
-        </OverviewSection>
+        <section data-slot="needs-you-strip" data-section="needs-you" className="flex flex-col gap-0.5">
+          <SectionHeader
+            label="Needs you"
+            count={1}
+            open={!collapsed.has("needs")}
+            onToggle={() => toggle("needs")}
+          />
+          <CollapsibleGroup open={!collapsed.has("needs")}>
+            <div className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1.5 transition-colors hover:bg-secondary/50">
+              <span className="flex min-w-0 items-center gap-2 text-label font-medium text-foreground">
+                <IssueStatusIcon status="needs_you" size={14} />
+                <span className="truncate">{inferredThreadNeedsYou.label}</span>
+              </span>
+              {inferredThreadNeedsYou.onJump && (
+                <Pressable
+                  type="button"
+                  onClick={inferredThreadNeedsYou.onJump}
+                  className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-card px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
+                >
+                  <span>Jump</span>
+                  <ArrowRight className="size-3" />
+                </Pressable>
+              )}
+            </div>
+          </CollapsibleGroup>
+        </section>
       )}
 
       {/* 2. Pull requests — this thread's only: open/draft first, merged/closed behind */}
-      <OverviewPullRequests
-        pullRequests={pullRequests}
-        isLoading={prsLoading}
-        skeletonCount={1}
-        error={prsError}
-        onRetry={() => {
-          void threadPRsQuery.refetch();
-          void issuesQuery.refetch();
-        }}
-      />
+      <section data-section="pull-requests" className="flex flex-col gap-1">
+        <SectionHeader
+          label="Pull requests"
+          count={prsLoading ? null : pullRequests.length}
+          open={!collapsed.has("prs")}
+          onToggle={() => toggle("prs")}
+          actions={
+            <PanelIconButton
+              aria-label={prSort === "status" ? "Sorted by status" : "Sorted by most recent"}
+              title={
+                prSort === "status"
+                  ? "Sorted by status — switch to recent"
+                  : "Sorted by recent — switch to status"
+              }
+              active={prSort === "recent"}
+              onClick={() => setPrSort((s) => (s === "status" ? "recent" : "status"))}
+            >
+              <ArrowUpDown />
+            </PanelIconButton>
+          }
+        />
+        <CollapsibleGroup open={!collapsed.has("prs")}>
+          {!prsLoading && !prsError && pullRequests.length === 0 ? (
+            <p className="px-1.5 py-2 text-caption text-muted-foreground-3">
+              No pull requests for this thread yet.
+            </p>
+          ) : (
+            <PRStacksSection
+              hideHeader
+              sort={prSort}
+              pullRequests={pullRequests}
+              isLoading={prsLoading}
+              skeletonCount={1}
+              error={prsError}
+              onRetry={() => {
+                void threadPRsQuery.refetch();
+                void issuesQuery.refetch();
+              }}
+            />
+          )}
+        </CollapsibleGroup>
+      </section>
       {/* 3. Subagents — active first, recently completed behind */}
-      <OverviewSection
-        data-slot="thread-subagents-section"
-        data-section="subagents"
-        label="Subagents"
-        count={subagents.ordered.length}
-        actions={
-          subagents.ordered.length > 0 ? (
-            <OverviewOpenAction label="Inspect all subagents" onOpen={() => onOpenTab("subagent")} />
-          ) : undefined
-        }
-      >
-        {subagents.active.map((item) => (
-          <ThreadSubagentRow
-            key={item.entry.blockId}
-            entry={item.entry}
-            index={item.index}
-            status={item.status}
-            onOpenSubagent={onOpenSubagent}
-          />
-        ))}
+      <section data-slot="thread-subagents-section" data-section="subagents" className="flex flex-col gap-0.5">
+        <SectionHeader
+          label="Subagents"
+          count={subagents.ordered.length}
+          open={!collapsed.has("subagents")}
+          onToggle={() => toggle("subagents")}
+          actions={
+            subagents.ordered.length > 0 ? (
+              <Pressable
+                type="button"
+                onClick={() => onOpenTab("subagent")}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-micro text-muted-foreground-2 transition-colors hover:bg-card-hover hover:text-foreground"
+              >
+                Inspect all
+              </Pressable>
+            ) : undefined
+          }
+        />
+        <CollapsibleGroup open={!collapsed.has("subagents")}>
+          <div className="flex flex-col pt-0.5">
+            {subagents.ordered.length === 0 ? (
+              <p className="px-1.5 py-2 text-caption text-muted-foreground-3">
+                No subagents launched in this thread yet.
+              </p>
+            ) : (
+              <>
+                {subagents.active.map((item) => (
+                  <ThreadSubagentRow
+                    key={item.entry.blockId}
+                    entry={item.entry}
+                    index={item.index}
+                    status={item.status}
+                    onOpenSubagent={onOpenSubagent}
+                  />
+                ))}
 
-        {subagents.completed.length > 0 && (
-          <>
-            {visibleCompletedSubagents.map((item) => (
-              <ThreadSubagentRow
-                key={item.entry.blockId}
-                entry={item.entry}
-                index={item.index}
-                status={item.status}
-                onOpenSubagent={onOpenSubagent}
-              />
-            ))}
-            {(hiddenCompletedSubagents > 0 || showAllCompleted) &&
-              subagents.completed.length > COMPLETED_SUBAGENTS_LIMIT && (
-                <Pressable
-                  type="button"
-                  onClick={() => setShowAllCompleted((v) => !v)}
-                  className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
-                >
-                  {showAllCompleted
-                    ? "Show less"
-                    : `Show ${hiddenCompletedSubagents} more`}
-                </Pressable>
-              )}
-          </>
-        )}
-      </OverviewSection>
+                {subagents.completed.length > 0 && (
+                  <>
+                    {visibleCompletedSubagents.map((item) => (
+                      <ThreadSubagentRow
+                        key={item.entry.blockId}
+                        entry={item.entry}
+                        index={item.index}
+                        status={item.status}
+                        onOpenSubagent={onOpenSubagent}
+                      />
+                    ))}
+                    {(hiddenCompletedSubagents > 0 || showAllCompleted) &&
+                      subagents.completed.length > COMPLETED_SUBAGENTS_LIMIT && (
+                        <Pressable
+                          type="button"
+                          onClick={() => setShowAllCompleted((v) => !v)}
+                          className="mt-0.5 w-fit cursor-pointer rounded-md px-1.5 py-1 text-micro font-medium text-muted-foreground-2 transition-colors hover:bg-secondary hover:text-foreground tabular-nums"
+                        >
+                          {showAllCompleted
+                            ? "Show less"
+                            : `Show ${hiddenCompletedSubagents} more`}
+                        </Pressable>
+                      )}
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </CollapsibleGroup>
+      </section>
 
     </div>
   );

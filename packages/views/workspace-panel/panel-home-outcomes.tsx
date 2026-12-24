@@ -3,8 +3,9 @@ import { ArrowUpRight, Target } from "lucide-react";
 import type { Outcome } from "@ton618/core";
 import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { formatMetricValue, outcomeNeedsYou, outcomeStatusMeta } from "../outcomes/outcome-model";
-import { overviewMetric, overviewTrend, planProgress } from "./overview-outcome-model";
-import { OVERVIEW_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
+import { useCaptainOutcomes } from "./outcomes-tab";
+import { overviewMetric, overviewTrend, planProgress } from "./panel-home-outcome-model";
+import { PANEL_HOME_BAR, SECTION_BAR_INTERACTIVE } from "./section-bar";
 
 const ROW = "flex h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left hover:bg-secondary/60 focus-visible:ring-inset";
 const ICON = "mb-[18px] size-4 shrink-0 text-muted-foreground-2";
@@ -89,19 +90,25 @@ function GoalRow({ outcome, onOpen }: { outcome: Outcome; onOpen: () => void }) 
   );
 }
 
-export function OutcomesOverviewList({ outcomes, isLoading = false, onOpen }: {
+export function PanelHomeOutcomes({ captainId, onOpen }: { captainId: string; onOpen: (ref?: string) => void }) {
+  const { query, open } = useCaptainOutcomes(captainId, true, false);
+  if (query.error && !query.data) return null;
+  return <PanelHomeOutcomeList outcomes={open} isLoading={query.isLoading} onOpen={onOpen} />;
+}
+
+export function PanelHomeOutcomeList({ outcomes, isLoading = false, onOpen }: {
   outcomes: readonly Outcome[];
   isLoading?: boolean;
   onOpen: (ref?: string) => void;
 }) {
   return (
-    <section data-slot="outcomes-overview" className="flex min-w-0 flex-col gap-0.5">
+    <section data-slot="panel-home-outcomes" className="flex min-w-0 flex-col gap-0.5">
       <Pressable
         type="button"
         data-slot="panel-section-header"
         title="Open all outcomes"
         onClick={() => onOpen()}
-        className={cn(OVERVIEW_BAR, "w-full text-left text-caption font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
+        className={cn(PANEL_HOME_BAR, "w-full text-left text-caption font-medium text-foreground transition-colors", SECTION_BAR_INTERACTIVE)}
       >
         <span>Outcomes</span>
         {isLoading ? <Skeleton className="h-3 w-4" /> : (
