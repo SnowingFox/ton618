@@ -119,7 +119,7 @@ func (s *Server) computePreviewState(ctx context.Context, preview db.SandboxPrev
 	if row == nil {
 		return protocol.SandboxPreviewStateAsleep, ""
 	}
-	switch row.State {
+	switch row.ShownState() {
 	case protocol.CloudSandboxRunning:
 		return protocol.SandboxPreviewStateAwake, row.State
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxResuming:

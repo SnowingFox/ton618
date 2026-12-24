@@ -284,6 +284,11 @@ func (d *DB) AdmitResumeCloudSandbox(
 	limits CloudLimits,
 	evResuming CloudEventRow,
 ) (CloudAdmissionOutcome, error) {
+	return d.admitWake(ctx, id, expectVersion, workspaceID, svc, limits, evResuming, 0)
+}
+
+// admitWake is AdmitResumeCloudSandbox. copyFor > 0: the wake is for a copy of the disk, and its claim is that long.
+func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, workspaceID string, svc CloudServiceAdmission, limits CloudLimits, evResuming CloudEventRow, copyFor time.Duration) (CloudAdmissionOutcome, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudAdmissionOutcome{}, err
@@ -333,6 +338,13 @@ func (d *DB) AdmitResumeCloudSandbox(
 	default:
 		return CloudAdmissionOutcome{}, ErrCloudStateConflict
 	}
+	claim, copies := CloudWakeClaim, ""
+	if copyFor > 0 {
+		if err := admitCopyTx(ctx, tx, id); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+		claim, copies = copyFor, cloudCopyBegins+", "
+	}
 
 	others := func(where, value string) (n, mb int, err error) {
 		err = tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(memory_mb), 0) FROM cloud_sandboxes
@@ -375,8 +387,8 @@ func (d *DB) AdmitResumeCloudSandbox(
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes
-		SET state = $2, `+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
-		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), CloudWakeClaim.Seconds()); err != nil {
+		SET state = $2, `+copies+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
+		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), claim.Seconds()); err != nil {
 		return CloudAdmissionOutcome{}, cloudGuardError(err)
 	}
 	if cur.state != string(protocol.CloudSandboxResuming) {

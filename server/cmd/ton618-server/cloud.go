@@ -176,6 +176,18 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 			return rel.Version
 		},
 	})
+	saves, err := newCloudSaves(cfg, sc, store)
+	switch {
+	case err != nil:
+		logger.Printf("cloud: no copies of disks: %v", err)
+	case saves == nil && sc.Copies:
+		logger.Printf("cloud: TON618_CLOUD_COPIES is on, but TON618_CLOUD_SAVES_DIR names no folder for them: no copies")
+	case saves != nil:
+		svc.SetCopySweep(saves.Sweep) // also when no new ones are made: the old ones have their date
+	}
+	if saves != nil && sc.Copies {
+		svc.SetDiskCopier(savestore.Copier{Keeper: saves, Agent: hub.CloudSyncCall})
+	}
 	if ledger != nil {
 		ledger.SetCloudFree(int64(sc.Person.FreeMinutes))
 	}

@@ -126,6 +126,7 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 	if s.cloud != nil && len(gone.Sandboxes) > 0 {
 		go s.cloud.EndDeletedThreads(ctx, gone.Sandboxes)
 	}
+	go s.cloud.CopiesDeleted(ctx)
 	return true
 }
 

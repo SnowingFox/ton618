@@ -130,6 +130,8 @@ func (s *Service) waitForOperation(ctx context.Context, req StartRequest, e *svc
 			if err := s.settleOperation(ctx, e, r); err != nil && !errors.Is(err, db.ErrCloudStateConflict) {
 				s.logSandbox(r, "settle a %s sandbox: %v", r.State, err)
 			}
+		} else if r.Copying() {
+			s.stopCopies(ctx, r.ID) // nobody waits for a copy
 		} else if !told {
 			told = true
 			req.progress(protocol.SandboxStageResuming, "Waiting for the sandbox to finish "+string(r.State), &r)

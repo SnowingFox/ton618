@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/savedwork"
 )
 
@@ -17,7 +17,8 @@ import (
 type Rows interface {
 	BeginCloudSaveCopy(ctx context.Context, id string, r db.CloudSandboxRow, bytes, all int64, takes time.Duration) (db.CloudSave, error)
 	StageCloudSave(ctx context.Context, s db.CloudSave) error
-	DropCloudSaveCopy(ctx context.Context, id string) (dropped bool, err error)
+	DropCloudSaveCopy(ctx context.Context, id string) (gone bool, err error)
+	CloudSavesTaken(ctx context.Context) (int64, error)
 	CloudSaveIDs(ctx context.Context) (map[string]bool, error)
 }
 
@@ -35,6 +36,21 @@ type Keeper struct {
 // NewKeeper returns a Keeper.
 func NewKeeper(rows Rows, files Files, limit savedwork.Limits, all int64, takes time.Duration) *Keeper {
 	return &Keeper{Rows: rows, Files: files, Limit: limit, All: all, Takes: takes, one: make(chan struct{}, 1)}
+}
+
+// Ready says why no save can be stored now, before a sandbox is started for one.
+func (k *Keeper) Ready(ctx context.Context) error {
+	if err := os.MkdirAll(k.Files.Dir, 0o700); err != nil {
+		return err
+	}
+	if err := k.Files.room(k.Limit.Packed() + k.Limit.Bytes); err != nil { // the file, and beside it what the check unpacks
+		return err
+	}
+	taken, err := k.Rows.CloudSavesTaken(ctx)
+	if err == nil && taken+k.Limit.Packed() > k.All {
+		err = db.ErrCloudSavesFull
+	}
+	return err
 }
 
 // Work is a sandbox's workspace as the server reaches it.
@@ -81,7 +97,7 @@ func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (ou
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		// A lost answer can hide that it is staged: its file stays then. What nobody knows any more, the sweep finds.
-		if dropped, _ := k.Rows.DropCloudSaveCopy(cctx, id); dropped {
+		if gone, _ := k.Rows.DropCloudSaveCopy(cctx, id); gone {
 			_ = k.Files.Remove(id)
 		}
 	}()
@@ -132,25 +148,4 @@ func randomName() string {
 		panic(err)
 	}
 	return fmt.Sprintf("%x", b)
-}
-
-// sweepEvery is how often the files are compared with the rows.
-const sweepEvery = time.Hour
-
-// Start sweeps now and then until ctx ends.
-func (k *Keeper) Start(ctx context.Context, logf func(format string, args ...any)) {
-	go func() {
-		for {
-			if n, err := k.Sweep(ctx); err != nil {
-				logf("cloud saves: sweep: %s", errkind.Of(err))
-			} else if n > 0 {
-				logf("cloud saves: %d files without a save deleted", n)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(sweepEvery):
-			}
-		}
-	}()
 }

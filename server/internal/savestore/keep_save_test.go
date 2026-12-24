@@ -47,6 +47,8 @@ func (r *rows) DropCloudSaveCopy(_ context.Context, id string) (bool, error) {
 	return !r.isStaged, nil
 }
 
+func (r *rows) CloudSavesTaken(context.Context) (int64, error) { return 0, nil }
+
 func (r *rows) CloudSaveIDs(context.Context) (map[string]bool, error) { return nil, nil }
 
 func newKeeper(t *testing.T, r *rows) (*Keeper, string) {

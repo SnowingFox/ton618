@@ -99,6 +99,13 @@ type Store interface {
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 
+	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration) (db.CloudSandboxRow, error)
+	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits) (db.CloudAdmissionOutcome, error)
+	StopCloudCopies(ctx context.Context, id string) ([]string, error)
+	KeepCloudCopy(ctx context.Context, id string, op int64) (bool, error)
+	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error
+	PauseWithCloudSave(ctx context.Context, s db.CloudSave, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, []string, error)
+
 	GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error)
 	SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error
 }
@@ -241,6 +248,8 @@ type Service struct {
 	setup          SetupRunner
 	saver          WorkSaver
 	ender          TurnEnder
+	copier         DiskCopier // nil: this server copies no disks
+	sweepCopies    func(ctx context.Context) (int, error)
 	places         placeQueue
 	uses           openUses
 	terminals      terminals
@@ -348,7 +357,7 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 	}
 	if d := shownDate(r); !d.IsZero() && !r.Spare {
 		v.KeepUntil = rfc(d)
-		if r.State == protocol.CloudSandboxPaused {
+		if r.ShownState() == protocol.CloudSandboxPaused {
 			v.ExpiresAt = v.KeepUntil // the date can have moved since the pause
 		}
 	}
@@ -362,7 +371,12 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 	if r.Unavailable && r.State.Live() {
 		v.ServiceProblem = s.serviceProblem(e)
 	}
-	v.Display = protocol.SandboxDisplay(r.State, r.Unavailable)
+	v.State = r.ShownState()
+	v.CopiedAt = rfcPtr(r.CopiedAt)
+	if r.CopiedAt != nil && r.State.Terminal() && r.EndedAt != nil {
+		v.CopyUntil = rfc(db.CloudCopyUntil(*r.EndedAt, *r.CopiedAt))
+	}
+	v.Display = protocol.SandboxDisplay(v.State, r.Unavailable)
 	return v
 }
 
@@ -461,6 +475,20 @@ func (s *Service) Start() {
 	}
 	ctx := s.loopCtx
 	s.wg.Add(2)
+	if s.sweepCopies != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.loop(ctx, time.Hour, s.CopiesDeleted)
+		}()
+	}
+	if s.copier != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.loop(ctx, s.cfg.CopyEvery, s.copyDisks)
+		}()
+	}
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()

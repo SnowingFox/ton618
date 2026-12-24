@@ -104,7 +104,7 @@ func (g *saveRig) pause(s db.CloudSave) ([]string, error) {
 
 func (g *saveRig) kept() (ids []string) {
 	g.t.Helper()
-	all, err := g.store.CloudSaves(context.Background(), g.thread.ID)
+	all, err := g.store.CloudSaves(context.Background(), g.box.ID)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestWhichCloudSavesStay(t *testing.T) {
 	d := step("one that isn't, after it", false, nil, []string{c})
 	e := step("and one more", false, []string{d}, []string{c})
 	step("a complete one again", true, []string{c, e}, nil)
-	all, err := g.store.CloudSaves(context.Background(), g.thread.ID)
+	all, err := g.store.CloudSaves(context.Background(), g.box.ID)
 	if err != nil || len(all) != 1 || all[0].Number != 6 || all[0].Bytes != 40 || !all[0].Kept || !all[0].Complete || all[0].CheckedAt == nil || !slices.Equal(all[0].Report.NotSaved, []string{"app/.env"}) {
 		t.Errorf("%+v, %v", all, err)
 	}
@@ -156,7 +156,7 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 			}
 		},
 		"its time is over": func(g *saveRig) {
-			g.sql(`UPDATE cloud_saves SET storing_until = NOW() - INTERVAL '1 second' WHERE thread_id = $1`, g.thread.ID)
+			g.sql(`UPDATE cloud_saves SET storing_until = NOW() - INTERVAL '1 second' WHERE sandbox_id = $1`, g.box.ID)
 		},
 		"another sandbox took its place": func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET spare = TRUE WHERE id = $1`, g.box.ID) },
 		"it was used": func(g *saveRig) {
@@ -169,14 +169,18 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 		"the claim was given back":     func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET op_until = NULL WHERE id = $1`, g.box.ID) },
 		"it belongs to another thread": func(g *saveRig) { g.sql(`UPDATE cloud_sandboxes SET thread_id = 'another' WHERE id = $1`, g.box.ID) },
 		"its thread was deleted":       func(g *saveRig) { g.sql(`DELETE FROM threads WHERE id = $1`, g.thread.ID) },
-		"nobody made it any more":      func(g *saveRig) { g.sql(`DELETE FROM cloud_saves WHERE thread_id = $1`, g.thread.ID) },
+		"nobody made it any more":      func(g *saveRig) { g.sql(`DELETE FROM cloud_saves WHERE sandbox_id = $1`, g.box.ID) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newSaveRig(t, store)
 			s := g.begin()
 			change(g)
 			before := g.kept()
-			if replaced, err := g.keep(s, true); !errors.Is(err, db.ErrCloudSaveLate) || replaced != nil {
+			want := db.ErrCloudSaveLate
+			if name == "its thread was deleted" {
+				want = db.ErrCloudSaveNobodys
+			}
+			if replaced, err := g.keep(s, true); !errors.Is(err, want) || replaced != nil {
 				t.Errorf("replaced %q, %v", replaced, err)
 			}
 			if got := g.kept(); !slices.Equal(got, before) {
@@ -185,7 +189,7 @@ func TestALateCloudSaveCountsForNothing(t *testing.T) {
 			if strings.HasPrefix(name, "a newer one") || name == "nobody made it any more" || name == "its time is over" {
 				return // the sandbox itself is as it was
 			}
-			if _, err := store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveLate) && !errors.Is(err, db.ErrNotFound) {
+			if _, err := store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveLate) && !errors.Is(err, db.ErrCloudSaveNobodys) {
 				t.Errorf("a new attempt: %v", err)
 			}
 		})
@@ -272,16 +276,72 @@ func TestCloudSavesEndAfterTheirSandbox(t *testing.T) {
 	}
 }
 
-// A save belongs to one thread, so a disk with the work of several gets none, also when another one joined during the save.
-func TestASharedDiskGetsNoCloudSave(t *testing.T) {
-	g := newSaveRig(t, openTestDB(t))
-	s := g.begin()
-	g.sql(`INSERT INTO cloud_sandbox_members (sandbox_id, thread_id) VALUES ($1, $2)`, g.box.ID, "th-"+uuid.NewString())
-	if _, err := g.keep(s, true); !errors.Is(err, db.ErrCloudSaveShared) || len(g.kept()) != 0 {
-		t.Errorf("one that was under way: %v", err)
+// join lets another thread work on the disk, or notes that it did once.
+func (g *saveRig) join(left bool) protocol.Thread {
+	g.t.Helper()
+	th, err := g.store.CreateThread(context.Background(), protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, Title: "another", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		g.t.Fatal(err)
 	}
-	if _, err := g.store.BeginCloudSaveCopy(context.Background(), "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveShared) {
-		t.Errorf("a new one: %v", err)
+	g.t.Cleanup(func() { _ = g.store.DeleteThread(context.Background(), th.ID) })
+	g.sql(`INSERT INTO cloud_sandbox_members (sandbox_id, thread_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, g.box.ID, g.thread.ID)
+	g.sql(`INSERT INTO cloud_sandbox_members (sandbox_id, thread_id, left_at) VALUES ($1, $2, CASE WHEN $3::boolean THEN NOW() END)`, g.box.ID, th.ID, left)
+	return th
+}
+
+// One save for the whole disk names everybody who ever worked there, also who left. When somebody new comes during the save,
+// it doesn't count. When one of them is deleted, it goes, and there is no other one (TON-430).
+func TestACloudSaveOfASharedDisk(t *testing.T) {
+	ctx := context.Background()
+	store := openTestDB(t)
+	for name, left := range map[string]bool{"works there": false, "left": true} {
+		t.Run(name, func(t *testing.T) {
+			g := newSaveRig(t, store)
+			other := g.join(left)
+			s := g.begin()
+			want := []string{g.thread.ID, other.ID}
+			slices.Sort(want)
+			if !slices.Equal(s.Threads, want) {
+				t.Fatalf("threads %q, want %q", s.Threads, want)
+			}
+			if _, err := g.keep(s, true); err != nil {
+				t.Fatal(err)
+			}
+			late := g.begin()
+			g.join(false)
+			if _, err := g.keep(late, true); !errors.Is(err, db.ErrCloudSaveLate) || !slices.Equal(g.kept(), []string{s.ID}) {
+				t.Errorf("another one joined meanwhile: %v, kept %q", err, g.kept())
+			}
+			g.sql(`UPDATE cloud_sandbox_members SET left_at = NOW(), deleted_at = NOW() WHERE thread_id = $1`, other.ID)
+			if err := store.DeleteThread(ctx, other.ID); err != nil {
+				t.Fatal(err)
+			}
+			if ids, err := store.CloudSaveIDs(ctx); err != nil || ids[s.ID] || len(g.kept()) != 0 {
+				t.Errorf("one of them was deleted: known %v, kept %q, %v", ids[s.ID], g.kept(), err)
+			}
+			if _, err := store.BeginCloudSaveCopy(ctx, "sav_"+uuid.NewString(), g.box, 100, roomForAll, time.Hour); !errors.Is(err, db.ErrCloudSaveNobodys) {
+				t.Errorf("a new one: %v", err)
+			}
+		})
+	}
+}
+
+// The save of a disk goes with the project of any thread in it.
+func TestACloudSaveGoesWithAProject(t *testing.T) {
+	ctx := context.Background()
+	g := newSaveRig(t, openTestDB(t))
+	other := g.join(false)
+	proj, err := g.store.CreateProject(ctx, protocol.Project{WorkspaceID: db.DefaultWorkspaceID, Name: "saves " + uuid.NewString()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.sql(`UPDATE threads SET project_id = $2 WHERE id = $1`, other.ID, proj.ID)
+	if _, err := g.keep(g.begin(), true); err != nil {
+		t.Fatal(err)
+	}
+	g.sql(`DELETE FROM projects WHERE id = $1`, proj.ID)
+	if len(g.kept()) != 0 {
+		t.Errorf("kept %q", g.kept())
 	}
 }
 
