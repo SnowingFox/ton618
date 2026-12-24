@@ -70,6 +70,35 @@ func TestCompletePush(t *testing.T) {
 			r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
 			r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
 		}, false, nil, false},
+		"squashed, and the pull request has its commit": {func(r *pushRig, _ string) { squash(r) }, true, nil, false},
+		"squashed, and one more commit here": {func(r *pushRig, _ string) {
+			squash(r)
+			r.write("app.txt", "v3\n")
+			r.commit("later")
+		}, false, nil, false},
+		"squashed, and a changed file": {func(r *pushRig, _ string) { squash(r); r.write("app.txt", "v3\n") }, false, nil, false},
+		"squashed, and a secret file":  {func(r *pushRig, _ string) { squash(r); r.write(".env", "x") }, false, []string{".env"}, false},
+		"squashed, and a stash": {func(r *pushRig, _ string) {
+			squash(r)
+			r.write("app.txt", "v3\n")
+			r.git(r.work, "stash", "-q")
+		}, false, nil, false},
+		"squashed, and another branch with a commit": {func(r *pushRig, _ string) {
+			squash(r)
+			r.git(r.work, "checkout", "-q", "-b", "side")
+			r.write("side.txt", "x")
+			r.commit("side")
+			r.git(r.work, "checkout", "-q", "ton/fix")
+		}, false, nil, false},
+		"squashed on GitLab": {func(r *pushRig, _ string) {
+			squash(r)
+			r.git(r.remote, "update-ref", "refs/merge-requests/7/head", "refs/pull/7/head")
+			r.git(r.remote, "update-ref", "-d", "refs/pull/7/head")
+		}, false, nil, false},
+		"its branch moved back, and the pull request has its commit": {func(r *pushRig, _ string) {
+			r.git(r.remote, "update-ref", "refs/pull/7/head", "refs/heads/ton/fix")
+			r.git(r.remote, "update-ref", "refs/heads/ton/fix", "refs/heads/main")
+		}, false, nil, false},
 		"the remote does not answer": {func(r *pushRig, _ string) {
 			if err := os.Rename(r.remote, r.remote+".away"); err != nil {
 				r.t.Fatal(err)
@@ -205,4 +234,12 @@ func moveOn(r *pushRig, from, to string) {
 	r.git(filepath.Dir(clone), "clone", "-q", "-b", from, r.remote, clone)
 	r.git(clone, "commit", "-q", "--allow-empty", "-m", "later")
 	r.git(clone, "push", "-q", "origin", "HEAD:refs/heads/"+to)
+}
+
+// squash merges ton/fix as GitHub does it: one new commit on main, the branch deleted, its last commit kept for pull request 7.
+func squash(r *pushRig) {
+	r.git(r.remote, "update-ref", "refs/pull/7/head", "refs/heads/ton/fix")
+	tree := r.git(r.remote, "rev-parse", "refs/heads/ton/fix^{tree}")
+	r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
+	r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
 }

@@ -190,8 +190,14 @@ contains() {
   git merge-base --is-ancestor "$sha" "$tip"
 }
 if [ "$(at "$cur")" != "$sha" ] && ! contains "$cur" && ! contains "$default"; then
-  if [ -z "$(at "$cur")" ]; then no "the remote does not have this commit: the branch $cur is gone there, and $default does not contain it, as after a squash merge"; fi
-  no "the remote does not have this commit"
+  if [ -n "$(at "$cur")" ]; then no "the remote does not have this commit"; fi
+  # GitHub keeps the last commit of every pull request, also after a squash merge and without its branch (TON-469). GitLab
+  # deletes its own such names after two weeks, so they prove nothing here.
+  git ls-remote -- "$url" 'refs/pull/*/head' > "$tmp/pulls"
+  if ! awk -v sha="$sha" '$1 == sha { found = 1 } END { exit !found }' "$tmp/pulls"; then
+    no "the remote does not have this commit: the branch $cur is gone there, and $default does not contain it, as after a squash merge"
+  fi
+  printf '%s\t%s\n' "$sha" refs/pull/head >> "$tmp/heads" # what comes before it is there too
 fi
 awk '$1 ~ /^[0-9a-f]+$/ { print "^" $1 }' "$tmp/heads" > "$tmp/range"
 set -- --exclude='refs/remotes/*'
