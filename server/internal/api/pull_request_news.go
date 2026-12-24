@@ -157,10 +157,14 @@ func (s *Server) tellPullRequests(ctx context.Context, now time.Time) {
 			ids[i] = f.ID
 		}
 		switch err := s.tellPullRequest(ctx, n, ids); {
-		case err == nil, errors.Is(err, errPullNewsWaits), errors.Is(err, db.ErrCrewUpdateGone):
+		case err == nil, errors.Is(err, turn.ErrNotNow):
 		case errors.Is(err, errNobodyToTell):
 			err = s.db.DropPullFacts(ctx, ids)
 			if err != nil {
+				log.Printf("pull requests: %s", errkind.Of(err))
+			}
+		case errors.Is(err, errPullNewsStale), errors.Is(err, db.ErrPullFactsGone):
+			if err := s.db.ReadPullRequestAgain(ctx, n.ID, now); err != nil {
 				log.Printf("pull requests: %s", errkind.Of(err))
 			}
 		default:
@@ -173,17 +177,23 @@ func (s *Server) tellPullRequests(ctx context.Context, now time.Time) {
 }
 
 var (
-	errNobodyToTell  = errors.New("the thread has nothing to do with it any more")
-	errPullNewsWaits = errors.New("not now")
+	errNobodyToTell  = errors.New("the thread is finished")
+	errPullNewsStale = errors.New("it was read for another thread or person, or isn't so any more")
 )
 
+// tellPullRequest tells a thread what was read for it. It goes only into a turn of the person whose access read
+// it, and only while the pull request belongs to the thread and GitHub still shows it to that person. Else it is
+// deleted and read again for whoever it is now (errPullNewsStale).
 func (s *Server) tellPullRequest(ctx context.Context, n db.PullNews, ids []string) error {
 	th, err := s.db.GetThread(ctx, n.ThreadID)
 	if err != nil {
 		return err
 	}
-	if n.OwnerID != th.ID || th.WorkspaceID != n.WorkspaceID || th.IsCaptain || th.Archived {
+	if th.IsCaptain || th.Archived {
 		return errNobodyToTell
+	}
+	if n.OwnerID != th.ID || !s.followsPullRequest(ctx, th, n.PullRequestRow) {
+		return errPullNewsStale
 	}
 	if done, err := s.db.ThreadIsDone(ctx, th.ID); err != nil {
 		return err
@@ -192,34 +202,89 @@ func (s *Server) tellPullRequest(ctx context.Context, n db.PullNews, ids []strin
 	}
 	wakes := slices.ContainsFunc(n.Facts, func(f db.PullFact) bool { return f.Wakes })
 	if wakes && n.Told >= pullWakesPerHour {
-		return errPullNewsWaits
+		return turn.ErrNotNow
 	}
-	// The turn runs as the person whose access read it, when they may still write there.
-	person := s.threadGitPerson(ctx, th)
-	if person == "" {
-		return errNoRepoAccess
+	if n.ReaderID == "" || s.threadGitPerson(ctx, th) != n.ReaderID {
+		return errPullNewsStale
 	}
-	if err := s.checkWakeupSender(ctx, db.WakeupRow{ThreadWakeup: protocol.ThreadWakeup{CreatedByUserID: person}}, th); err != nil {
+	running := s.coordinator.ActiveTurnID(th.ID)
+	if running == "" && !wakes {
+		return turn.ErrNotNow
+	}
+	if running != "" {
+		if mine, err := s.turnActsAs(ctx, th, running, n.ReaderID); err != nil {
+			return err
+		} else if !mine {
+			return turn.ErrNotNow
+		}
+	}
+	if err := s.checkWakeupSender(ctx, db.WakeupRow{ThreadWakeup: protocol.ThreadWakeup{CreatedByUserID: n.ReaderID}}, th); err != nil {
 		return err
 	}
 	if reason, err := s.outcomeThreadGate(ctx, th); err != nil {
 		return err
 	} else if reason != "" {
-		return errPullNewsWaits
+		return turn.ErrNotNow
+	}
+	if ok, err := s.coordinator.CanTell(ctx, th.ID); err != nil {
+		return err
+	} else if !ok {
+		return turn.ErrNotNow
+	}
+	if err := s.stillReadable(ctx, th, n); err != nil {
+		return err
 	}
 	message, source := pullRequestMessage(n)
-	input := turn.StartTurnInput{Message: message, UserID: person, AutoWake: true, Source: source}
-	if !wakes {
-		if told, err := s.coordinator.TellRunningTurn(ctx, th.ID, input); err != nil {
-			return err
-		} else if !told {
-			return errPullNewsWaits
+	input := turn.StartTurnInput{Message: message, UserID: n.ReaderID, AutoWake: true, Source: source}
+	if running == "" {
+		return s.coordinator.StartIdle(ctx, th.ID, input) // its transaction checks the owner again (db.takePullFacts)
+	}
+	if err := s.db.ClaimPullFacts(ctx, ids, th.ID, n.ReaderID); err != nil {
+		return err
+	}
+	err = s.coordinator.TellRunningTurn(ctx, th.ID, input)
+	if errors.Is(err, turn.ErrNotNow) {
+		return errors.Join(err, s.db.UnclaimPullFacts(context.WithoutCancel(ctx), ids))
+	}
+	if err != nil { // it may have arrived: never a second time
+		log.Printf("pull requests: thread %s did not confirm: %s", th.ID, errkind.Of(err))
+	}
+	return nil
+}
+
+// turnActsAs: the thread's running turn works for this person.
+func (s *Server) turnActsAs(ctx context.Context, th protocol.Thread, turnID, personID string) (bool, error) {
+	if turnID == "launching" {
+		return false, nil
+	}
+	rec, err := s.db.GetTurn(ctx, turnID)
+	if err != nil {
+		return false, err
+	}
+	acting := turn.TurnActingUser(th, rec.UserID)
+	return acting == personID || acting == "" && s.cfg.AuthMode != "jwt" && personID == s.userID, nil
+}
+
+// stillReadable asks GitHub once more, as the person: do they still see the pull request, and is what was read
+// about its head still so?
+func (s *Server) stillReadable(ctx context.Context, th protocol.Thread, n db.PullNews) error {
+	seen, err := s.askPullRequests(ctx, &pullBatch{workspaceID: n.WorkspaceID, personID: n.ReaderID, repo: n.Repo, targetID: th.TargetID,
+		prs: []db.PullRequestRow{n.PullRequestRow}})
+	if errors.Is(err, errNoRepoAccess) || errors.Is(err, githubapp.ErrNoPullsAnswer) {
+		return errPullNewsStale
+	}
+	if err != nil {
+		return err
+	}
+	w, ok := seen[n.Number]
+	if !ok {
+		return errPullNewsStale
+	}
+	now := pullFacts(n.PullRequestRow, seenPullRequest(w), nil)
+	for _, f := range n.Facts {
+		if f.OfHead && !slices.ContainsFunc(now, func(g db.PullFact) bool { return g.Key == f.Key }) {
+			return errPullNewsStale
 		}
-		return s.db.PullFactsDelivered(ctx, ids)
 	}
-	res, err := s.coordinator.SendOrSteer(ctx, th.ID, input)
-	if err == nil && res.Steer != nil {
-		return s.db.PullFactsDelivered(ctx, ids) // a new turn or a queued message took them along itself
-	}
-	return err
+	return nil
 }

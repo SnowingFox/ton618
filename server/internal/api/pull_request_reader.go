@@ -194,7 +194,7 @@ func (s *Server) savePullRequests(ctx context.Context, b *pullBatch, seen map[in
 		next := seenPullRequest(w)
 		// An old pull request that comes under watch only now: the thread knows how it stands.
 		known := pr.ReadAt == nil && pr.CreatedAt.Sub(w.CreatedAt) > time.Hour
-		if err := s.db.SavePullRequestSeen(ctx, pr.ID, next, pr.OwnerID, pullFacts(pr, next, w.Remarks), known, now, nextPullRead(next, pr.OwnerActive, now)); err != nil {
+		if err := s.db.SavePullRequestSeen(ctx, pr.ID, next, pr.OwnerID, b.personID, pullFacts(pr, next, w.Remarks), known, now, nextPullRead(next, pr.OwnerActive, now)); err != nil {
 			log.Printf("pull requests: %s", errkind.Of(err))
 		}
 	}

@@ -27,11 +27,12 @@ CREATE INDEX IF NOT EXISTS idx_pull_requests_next_read ON pull_requests (next_re
 CREATE INDEX IF NOT EXISTS idx_pull_requests_thread ON pull_requests (thread_id) WHERE thread_id IS NOT NULL;
 
 -- One row per thing to tell, once: the key says what it is (this run of this check, this review). It is delivered
--- in the transaction that makes the message a turn, so a restart neither loses nor repeats it.
+-- in the transaction that creates its turn, so a restart neither loses nor repeats it.
 CREATE TABLE IF NOT EXISTS pull_request_facts (
     id              TEXT PRIMARY KEY,
     pull_request_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
     thread_id       TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, -- it was read for this thread, and only that one is told
+    reader_id       TEXT NOT NULL,             -- the person whose access read it: only a turn of theirs may have it
     key             TEXT NOT NULL,
     says            TEXT NOT NULL,             -- the server's words
     quoted          TEXT NOT NULL DEFAULT '',  -- text of GitHub, cut: data, never instructions

@@ -3,12 +3,15 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // FailedCheck is a check of a pull request's head that failed.
@@ -123,10 +126,11 @@ type PullFact struct {
 	OfHead bool   // it holds only while GitHub says so about the present head
 }
 
-// SavePullRequestSeen stores GitHub's answer and what is to be told to threadID about it ("" = nobody). known:
+// SavePullRequestSeen stores GitHub's answer and what is to be told to threadID about it ("" = nobody), as read
+// with the access of readerID. What was read for another thread or person and not told yet is deleted. known:
 // the thread knows all of it already. Facts that were told stay told. Facts about the head that aren't among facts any more are dropped: there is a new push, or the check
 // passed now. next nil: it is never read again.
-func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSeen, threadID string, facts []PullFact, known bool, now time.Time, next *time.Time) error {
+func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSeen, threadID, readerID string, facts []PullFact, known bool, now time.Time, next *time.Time) error {
 	if s.FailedChecks == nil {
 		s.FailedChecks = []FailedCheck{}
 	}
@@ -148,6 +152,10 @@ func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSe
 	if threadID == "" {
 		facts = nil
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM pull_request_facts WHERE pull_request_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL
+		AND (thread_id <> $2 OR reader_id <> $3)`, id, threadID, readerID); err != nil {
+		return fmt.Errorf("delete pull request facts: %w", err)
+	}
 	keys := make([]string, len(facts))
 	for i, f := range facts {
 		keys[i] = f.Key
@@ -157,11 +165,11 @@ func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSe
 		return fmt.Errorf("drop pull request facts: %w", err)
 	}
 	for _, f := range facts {
-		if _, err := tx.Exec(ctx, `INSERT INTO pull_request_facts (id, pull_request_id, thread_id, key, says, quoted, wakes, of_head, delivered_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7 AND NOT $9, $8, CASE WHEN $9 THEN NOW() END)
-			ON CONFLICT (pull_request_id, thread_id, key) DO UPDATE SET dropped_at = NULL
+		if _, err := tx.Exec(ctx, `INSERT INTO pull_request_facts (id, pull_request_id, thread_id, key, says, quoted, wakes, of_head, delivered_at, reader_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7 AND NOT $9, $8, CASE WHEN $9 THEN NOW() END, $10)
+			ON CONFLICT (pull_request_id, thread_id, key) DO UPDATE SET dropped_at = NULL, reader_id = EXCLUDED.reader_id, says = EXCLUDED.says, quoted = EXCLUDED.quoted
 				WHERE pull_request_facts.dropped_at IS NOT NULL AND pull_request_facts.delivered_at IS NULL AND pull_request_facts.of_head`,
-			uuid.NewString(), id, threadID, f.Key, f.Says, f.Quoted, f.Wakes, f.OfHead, known); err != nil {
+			uuid.NewString(), id, threadID, f.Key, f.Says, f.Quoted, f.Wakes, f.OfHead, known, readerID); err != nil {
 			return fmt.Errorf("save pull request fact: %w", err)
 		}
 	}
@@ -175,6 +183,7 @@ func (d *DB) SavePullRequestSeen(ctx context.Context, id string, s PullRequestSe
 type PullNews struct {
 	PullRequestRow
 	ThreadID string // whom to tell; OwnerID may be another one by now
+	ReaderID string // the person whose access read it
 	Facts    []PullFact
 	Told     int // messages that could wake the thread since the given time
 }
@@ -183,14 +192,14 @@ type PullNews struct {
 // wake is there only while the thread works, or behind something that wakes: comments of strangers never hold up
 // a failed check.
 func (d *DB) PendingPullNews(ctx context.Context, now, toldSince time.Time, perMessage int) ([]PullNews, error) {
-	rows, err := d.pool.Query(ctx, `SELECT p.id, p.workspace_id, p.repo, p.number, p.url, COALESCE(`+pullRequestOwner+`, ''), f.thread_id,
+	rows, err := d.pool.Query(ctx, `SELECT p.id, p.workspace_id, p.repo, p.number, p.url, p.thread_id IS NOT NULL, COALESCE(`+pullRequestOwner+`, ''), f.thread_id, f.reader_id,
 			(SELECT COUNT(DISTINCT o.delivered_at) FROM pull_request_facts o WHERE o.pull_request_id = p.id AND o.thread_id = f.thread_id AND o.wakes AND o.delivered_at > $2),
 			f.id, f.key, f.says, f.quoted, f.wakes, f.of_head
 		FROM (SELECT *, bool_or(wakes) OVER (PARTITION BY pull_request_id, thread_id) AS any_wakes FROM pull_request_facts
 			WHERE delivered_at IS NULL AND dropped_at IS NULL AND try_at <= $1) f
 		JOIN pull_requests p ON p.id = f.pull_request_id JOIN threads t ON t.id = f.thread_id
 		WHERE f.any_wakes OR t.status = 'running'
-		ORDER BY p.id, f.thread_id, f.wakes DESC, f.created_at, f.id LIMIT 1000`, now, toldSince)
+		ORDER BY p.id, f.thread_id, f.reader_id, f.wakes DESC, f.created_at, f.id LIMIT 1000`, now, toldSince)
 	if err != nil {
 		return nil, fmt.Errorf("pending pull request facts: %w", err)
 	}
@@ -199,11 +208,11 @@ func (d *DB) PendingPullNews(ctx context.Context, now, toldSince time.Time, perM
 	for rows.Next() {
 		var n PullNews
 		var f PullFact
-		if err := rows.Scan(&n.ID, &n.WorkspaceID, &n.Repo, &n.Number, &n.URL, &n.OwnerID, &n.ThreadID, &n.Told,
+		if err := rows.Scan(&n.ID, &n.WorkspaceID, &n.Repo, &n.Number, &n.URL, &n.Opened, &n.OwnerID, &n.ThreadID, &n.ReaderID, &n.Told,
 			&f.ID, &f.Key, &f.Says, &f.Quoted, &f.Wakes, &f.OfHead); err != nil {
 			return nil, fmt.Errorf("pending pull request facts: %w", err)
 		}
-		if len(out) == 0 || out[len(out)-1].ID != n.ID || out[len(out)-1].ThreadID != n.ThreadID {
+		if len(out) == 0 || out[len(out)-1].ID != n.ID || out[len(out)-1].ThreadID != n.ThreadID || out[len(out)-1].ReaderID != n.ReaderID {
 			out = append(out, n)
 		}
 		if last := &out[len(out)-1]; len(last.Facts) < perMessage {
@@ -216,27 +225,63 @@ func (d *DB) PendingPullNews(ctx context.Context, now, toldSince time.Time, perM
 	return out, nil
 }
 
-const takePullFacts = `UPDATE pull_request_facts SET delivered_at = NOW() WHERE id = ANY($1) AND delivered_at IS NULL AND dropped_at IS NULL`
+// takePullFacts marks the facts $1 as told to a turn of person $3 on thread $2, if they were read for that thread
+// with that person's access and the pull request still belongs to the thread.
+const takePullFacts = `UPDATE pull_request_facts f SET delivered_at = NOW() FROM pull_requests p, threads t
+	WHERE f.id = ANY($1) AND f.thread_id = $2 AND f.reader_id = $3 AND f.delivered_at IS NULL AND f.dropped_at IS NULL
+		AND p.id = f.pull_request_id AND t.id = f.thread_id AND NOT t.archived AND NOT t.is_captain AND ` + pullRequestOwner + ` = f.thread_id`
 
-// PullFactsDelivered: a running turn has them.
-func (d *DB) PullFactsDelivered(ctx context.Context, ids []string) error {
-	if _, err := d.pool.Exec(ctx, takePullFacts, ids); err != nil {
+// ErrPullFactsGone: not all of the facts may be told any more, so none is.
+var ErrPullFactsGone = errors.New("the pull request's news are not for this turn any more")
+
+func settlePullFacts(ctx context.Context, tx pgx.Tx, ids []string, threadID, personID string) error {
+	tag, err := tx.Exec(ctx, takePullFacts, ids, threadID, personID)
+	if err != nil {
 		return fmt.Errorf("deliver pull request facts: %w", err)
+	}
+	if len(ids) == 0 || int(tag.RowsAffected()) != len(ids) {
+		return ErrPullFactsGone
 	}
 	return nil
 }
 
-// settlePullFacts marks the facts of a message as told, in the transaction that stores it or creates its turn.
-// When one was told or dropped meanwhile, nothing happens: ErrCrewUpdateGone.
-func settlePullFacts(ctx context.Context, tx pgx.Tx, ids []string) error {
-	tag, err := tx.Exec(ctx, takePullFacts, ids)
-	if err != nil {
-		return fmt.Errorf("deliver pull request facts: %w", err)
+// settleTurnFacts settles the facts a new turn starts with, in its transaction.
+func settleTurnFacts(ctx context.Context, tx pgx.Tx, t protocol.TurnRecord) error {
+	if t.Source == nil || t.Source.Kind != protocol.MessageSourcePullRequest {
+		return settleCrewUpdates(ctx, tx, t.Source)
 	}
-	if int(tag.RowsAffected()) != len(ids) {
-		return ErrCrewUpdateGone
+	ids := make([]string, len(t.Source.Items))
+	for i, item := range t.Source.Items {
+		ids[i] = item.UpdateID
+	}
+	return settlePullFacts(ctx, tx, ids, t.ThreadID, t.UserID)
+}
+
+// ClaimPullFacts marks facts as told before a running turn gets them, so that nothing is ever told twice.
+func (d *DB) ClaimPullFacts(ctx context.Context, ids []string, threadID, personID string) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error { return settlePullFacts(ctx, tx, ids, threadID, personID) })
+}
+
+// UnclaimPullFacts: the turn certainly did not take them.
+func (d *DB) UnclaimPullFacts(ctx context.Context, ids []string) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE pull_request_facts SET delivered_at = NULL WHERE id = ANY($1)`, ids); err != nil {
+		return fmt.Errorf("unclaim pull request facts: %w", err)
 	}
 	return nil
+}
+
+// ReadPullRequestAgain deletes what waits to be told about a pull request and lets it be read again now, for the
+// thread and with the access of the person it belongs to by then.
+func (d *DB) ReadPullRequestAgain(ctx context.Context, id string, now time.Time) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE pull_requests SET next_read_at = $2 WHERE id = $1`, id, now); err != nil {
+			return fmt.Errorf("read pull request again: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM pull_request_facts WHERE pull_request_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL`, id); err != nil {
+			return fmt.Errorf("delete pull request facts: %w", err)
+		}
+		return nil
+	})
 }
 
 // DropPullFacts: nobody is to be told.

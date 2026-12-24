@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,6 +10,9 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
+	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -24,7 +28,8 @@ func (p *toldPeer) SteerTurn(_ context.Context, threadID, text string, _ []proto
 	return protocol.SteerReceipt{}, nil
 }
 
-// newsFixture has one pull request of a thread of ada. New turns are held, so a wake is a message in the queue.
+// newsFixture has one pull request of a thread of ada. Turns start for real there and end at once, because the
+// computer can't run anything: a wake is a turn in the database.
 type newsFixture struct {
 	*gitPeople
 	thread string
@@ -35,16 +40,23 @@ type newsFixture struct {
 func (f *newsFixture) now() time.Time { return time.Now().Add(time.Second) }
 
 func newNewsFixture(t *testing.T) *newsFixture {
+	t.Setenv("HOME", t.TempDir()) // a turn puts the ton CLI there
 	f := &newsFixture{gitPeople: newGitPeople(t)}
+	tgt, err := f.store.GetTarget(f.ctx, f.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := node.NewNodeHub(f.ws, nil)
+	hub.RegisterRuntime(&namedRuntime{fakeNodeRuntime: fakeNodeRuntime{tgt: &ghGraphQL{}}, info: protocol.NodeInfo{ID: tgt.NodeID, WorkspaceID: f.ws, Status: protocol.NodeStatusOnline}})
+	reg := harness.NewRegistry(nil)
+	reg.Register(&heldTurnRunner{release: make(chan struct{}), started: make(chan string, 1)})
+	f.coord = turn.NewCoordinator(f.store, hub, reg, nil, nil)
+	f.srv.nodeHub, f.srv.coordinator = hub, f.coord
 	f.thread = f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil).thread
 	f.peer = &toldPeer{livePeer: f.gitPeople.peer}
 	f.coord.SetPeerProxy(f.peer)
 	f.stops()
 	f.issueWithPR(f.thread, pullURL("acme/api", 1))
-	if _, err := f.store.StartTurnHold(f.ctx, "test", 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = f.store.EndTurnHold(context.Background(), "test") })
 	return f
 }
 
@@ -54,9 +66,6 @@ func (f *newsFixture) stops() {
 }
 
 func (f *newsFixture) works() {
-	if _, err := f.store.EndTurnHold(f.ctx, "test"); err != nil {
-		f.t.Fatal(err)
-	}
 	f.nextTurn(f.thread, f.ada)
 	mustExecAPI(f.t, f.store, `UPDATE threads SET status = 'running' WHERE id = $1`, f.thread)
 }
@@ -68,27 +77,45 @@ func (f *newsFixture) look(pull map[string]any) {
 	f.gh.SetWatched("acme/api", 1, pull)
 	mustExecAPI(f.t, f.store, `UPDATE pull_requests SET next_read_at = $2 WHERE workspace_id = $1`, f.ws, f.now())
 	f.srv.readPullRequests(f.ctx, f.now())
-	f.srv.tellPullRequests(f.ctx, f.now())
+	f.tell()
 }
 
-func (f *newsFixture) waiting(threadID string) (out []string) {
+// tell lets the server tell what it has, and the turn it starts end.
+func (f *newsFixture) tell() {
 	f.t.Helper()
-	list, err := f.store.ListThreadQueuedMessages(f.ctx, threadID)
+	f.srv.tellPullRequests(f.ctx, f.now())
+	ctx, cancel := context.WithTimeout(f.ctx, 20*time.Second)
+	defer cancel()
+	if err := f.coord.WaitThreadIdle(ctx, f.thread); err != nil && f.peer.live[f.thread] == "" {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *newsFixture) wakes(threadID string) (out []string) {
+	f.t.Helper()
+	queued, err := f.store.ListThreadQueuedMessages(f.ctx, threadID)
+	if err != nil || len(queued) != 0 {
+		f.t.Fatalf("%d messages in the queue (%v), where they could go stale", len(queued), err)
+	}
+	turns, err := f.store.ListTurns(f.ctx, threadID)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	for _, q := range list {
-		if q.SenderUserID != f.ada || q.Source == nil || q.Source.Kind != protocol.MessageSourcePullRequest {
-			f.t.Errorf("message of %q from %+v", q.SenderUserID, q.Source)
+	for _, tr := range turns {
+		if tr.Source == nil {
+			continue
 		}
-		out = append(out, q.Message)
+		if tr.UserID != f.ada || tr.Source.Kind != protocol.MessageSourcePullRequest {
+			f.t.Errorf("a turn of %q from %+v", tr.UserID, tr.Source)
+		}
+		out = append(out, tr.UserMessage)
 	}
 	return out
 }
 
 func (f *newsFixture) wantWakes(n int, when string) []string {
 	f.t.Helper()
-	got := f.waiting(f.thread)
+	got := f.wakes(f.thread)
 	if len(got) != n {
 		f.t.Fatalf("%s: %d messages, want %d: %q", when, len(got), n, got)
 	}
@@ -122,11 +149,11 @@ func TestAFailedCheckWakesItsThreadOnce(t *testing.T) {
 		}
 	}
 	f.look(failedRun("aaa", "https://github.com/run/1"))
-	f.srv.tellPullRequests(f.ctx, f.now()) // as a server does that has just started
+	f.tell() // as a server does that has just started
 	f.wantWakes(1, "the same run again")
 	f.look(failedRun("aaa", "https://github.com/run/2"))
 	f.wantWakes(2, "the check failed again")
-	if got := f.waiting(captain.ID); len(got) != 0 {
+	if got := f.wakes(captain.ID); len(got) != 0 {
 		t.Errorf("the captain got %q", got)
 	}
 }
@@ -197,7 +224,7 @@ func TestAtMostSixWakesAnHour(t *testing.T) {
 	}
 	f.wantWakes(pullWakesPerHour, "a flaky check")
 	mustExecAPI(t, f.store, `UPDATE pull_request_facts SET delivered_at = delivered_at - interval '2 hours' WHERE thread_id = $1`, f.thread)
-	f.srv.tellPullRequests(f.ctx, f.now())
+	f.tell()
 	f.wantWakes(pullWakesPerHour+1, "an hour later, with what is still so")
 }
 
@@ -215,7 +242,7 @@ func TestThreadsThatAreNotWoken(t *testing.T) {
 			mustExecAPI(t, f.store, `UPDATE pull_requests SET next_read_at = $2 WHERE workspace_id = $1`, f.ws, f.now())
 			f.srv.readPullRequests(f.ctx, f.now())
 			mustExecAPI(t, f.store, change, f.thread)
-			f.srv.tellPullRequests(f.ctx, f.now())
+			f.tell()
 			f.wantWakes(0, name)
 			var open int
 			if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM pull_request_facts WHERE thread_id = $1 AND delivered_at IS NULL AND dropped_at IS NULL`, f.thread).Scan(&open); err != nil || open != 0 {
@@ -242,7 +269,7 @@ func TestAnOldPullRequestComesUnderWatchQuietly(t *testing.T) {
 	old["createdAt"] = time.Now().Add(-48 * time.Hour)
 	f.gh.SetWatched("acme/api", 1, old)
 	f.srv.readPullRequests(f.ctx, f.now())
-	f.srv.tellPullRequests(f.ctx, f.now())
+	f.tell()
 	f.wantWakes(0, "what failed before")
 	f.look(failedRun("bbb", "https://github.com/run/2"))
 	f.wantWakes(1, "what fails now")
@@ -263,4 +290,102 @@ func TestPullRequestUpdatesSwitch(t *testing.T) {
 			t.Errorf("TON618_PR_UPDATES=%q: on = %v", v, !on)
 		}
 	}
+}
+
+// eveWorks lets eve, an editor of the thread without access to the repository, start its next turn.
+func (f *newsFixture) eveWorks() {
+	mustExecAPI(f.t, f.store, `UPDATE threads SET editor_user_ids = ARRAY[$2], status = 'running' WHERE id = $1`, f.thread, f.eve)
+	f.nextTurn(f.thread, f.eve)
+}
+
+func (f *newsFixture) readOnly(pull map[string]any) {
+	f.t.Helper()
+	pull["createdAt"] = time.Now()
+	f.gh.SetWatched("acme/api", 1, pull)
+	f.srv.readPullRequests(f.ctx, f.now())
+}
+
+// What was read with one person's access is never told to a turn of another one, and is gone then.
+func TestAnotherPersonsTurnGetsNothing(t *testing.T) {
+	f := newNewsFixture(t)
+	pull := failedRun("aaa", "https://github.com/run/1")
+	pull["comments"] = map[string]any{"nodes": []any{remark(3, "User", "OWNER", "only ada may read this", true)}}
+	f.readOnly(pull)
+	f.eveWorks()
+	f.srv.tellPullRequests(f.ctx, f.now())
+	f.srv.readPullRequests(f.ctx, f.now())
+	f.srv.tellPullRequests(f.ctx, f.now())
+	f.wantWakes(0, "eve's turn")
+	if len(f.peer.told) != 0 {
+		t.Errorf("eve's turn was told %q", f.peer.told)
+	}
+	var left int
+	if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM pull_request_facts WHERE thread_id = $1`, f.thread).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d facts of ada are still there (%v)", left, err)
+	}
+	// ada works there again: it is read again as her.
+	f.nextTurn(f.thread, f.ada)
+	mustExecAPI(t, f.store, `UPDATE pull_requests SET next_read_at = $2 WHERE workspace_id = $1`, f.ws, f.now())
+	f.srv.readPullRequests(f.ctx, f.now())
+	f.srv.tellPullRequests(f.ctx, f.now())
+	if len(f.peer.told) != 1 || !strings.Contains(f.peer.told[0], "only ada may read this") {
+		t.Errorf("ada's turn was told %q", f.peer.told)
+	}
+}
+
+func TestAPersonWhoLostTheirAccessIsToldNothing(t *testing.T) {
+	f := newNewsFixture(t)
+	f.readOnly(failedRun("aaa", "https://github.com/run/1"))
+	f.gh.SetRepo(githubstub.Repo{FullName: "acme/api", Private: true, Access: map[string]githubstub.Perm{"bob-gh": githubstub.Read}})
+	f.tell()
+	f.wantWakes(0, "without access")
+}
+
+// The issue goes to another thread while the server is already about to tell the first one.
+func TestAReassignedPullRequestIsNotToldToTheOldThread(t *testing.T) {
+	f := newNewsFixture(t)
+	f.readOnly(failedRun("aaa", "https://github.com/run/1"))
+	other := f.liveTurn(f.project(gitHubPrivate), f.ada, f.ada, nil).thread
+	delete(f.peer.live, other)
+	f.idle(other)
+	news, err := f.store.PendingPullNews(f.ctx, f.now(), f.now().Add(-time.Hour), pullFactsAtOnce)
+	if err != nil || len(news) != 1 || news[0].ReaderID != f.ada {
+		t.Fatalf("%+v %v", news, err)
+	}
+	mustExecAPI(t, f.store, `UPDATE issues SET assigned_thread_id = $2 WHERE assigned_thread_id = $1`, f.thread, other)
+	ids := []string{news[0].Facts[0].ID}
+	message, source := pullRequestMessage(news[0])
+	// Past every check before it, the transaction that starts the turn still refuses.
+	if err := f.coord.StartIdle(f.ctx, f.thread, turn.StartTurnInput{Message: message, UserID: f.ada, AutoWake: true, Source: source}); !errors.Is(err, db.ErrPullFactsGone) {
+		t.Errorf("start on the old thread: %v", err)
+	}
+	if err := f.store.ClaimPullFacts(f.ctx, ids, f.thread, f.ada); !errors.Is(err, db.ErrPullFactsGone) {
+		t.Errorf("claim for the old thread: %v", err)
+	}
+	f.tell()
+	f.srv.readPullRequests(f.ctx, f.now())
+	f.tell()
+	f.wantWakes(0, "the old thread")
+	if err := f.coord.WaitThreadIdle(f.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.wakes(other); len(got) != 1 {
+		t.Errorf("the new thread got %q", got)
+	}
+}
+
+// While turns are held nothing goes into the queue, and it is told after the hold.
+func TestAHoldKeepsNewsOutOfTheQueue(t *testing.T) {
+	f := newNewsFixture(t)
+	if _, err := f.store.StartTurnHold(f.ctx, "test", 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.store.EndTurnHold(context.Background(), "test") })
+	f.look(failedRun("aaa", "https://github.com/run/1"))
+	f.wantWakes(0, "during a hold")
+	if _, err := f.store.EndTurnHold(f.ctx, "test"); err != nil {
+		t.Fatal(err)
+	}
+	f.tell()
+	f.wantWakes(1, "after the hold")
 }
