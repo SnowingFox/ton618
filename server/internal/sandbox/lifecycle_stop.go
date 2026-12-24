@@ -200,6 +200,12 @@ func (e *DisksInUseError) Error() string {
 }
 func (e *DisksInUseError) Is(target error) bool { return target == db.ErrCloudNoPermit }
 
+// ranUntilNow reports whether a sandbox that ends has run up to this moment. One that was asleep when its end was decided is
+// "killing" too, and nobody pays for the time it slept: only a wake that got through takes PausedAt away.
+func ranUntilNow(r db.CloudSandboxRow) bool {
+	return r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling && r.PausedAt == nil
+}
+
 func (s *Service) markKilled(ctx context.Context, id string, version int64, reason string, actor Actor, reqID, provReq string) (db.CloudSandboxRow, error) {
 	unlockOp := s.lockSandboxOp(id)
 	defer unlockOp()
@@ -211,13 +217,12 @@ func (s *Service) markKilled(ctx context.Context, id string, version int64, reas
 	if version != anyVersion && r.StateVersion != version {
 		return r, db.ErrCloudStateConflict
 	}
-	now := s.now()
-	if r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling {
+	now, runMS := s.now(), int64(0)
+	if ranUntilNow(r) {
 		s.meter(ctx, r, now)
-	}
-	runMS := int64(0)
-	if r.LastRunningAt != nil && (r.State == protocol.CloudSandboxRunning || r.State == protocol.CloudSandboxKilling) {
-		runMS = now.Sub(*r.LastRunningAt).Milliseconds()
+		if r.LastRunningAt != nil {
+			runMS = now.Sub(*r.LastRunningAt).Milliseconds()
+		}
 	}
 	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), EndHolds: true, ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
 		&db.CloudEventRow{Type: protocol.CloudEventKilled, ActorKind: actorOr(actor.Kind, protocol.CloudActorProvider), ActorID: actor.ID, Reason: reason,
