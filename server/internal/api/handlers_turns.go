@@ -147,7 +147,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 	if res.Turn != nil && protocol.UsesChatLayout(thread) {
 		res.Turn.SenderUserID = callerUserID // the chat draws who sent it (TON-228)
 	}
-	writeJSON(w, http.StatusCreated, res.Turn)
+	writeJSON(w, http.StatusCreated, s.turnForViewer(r, res.Turn))
 }
 
 // agentSenderThread is the agent thread making this request: the turn token's thread, or for
@@ -310,7 +310,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		}{Steered: true, SteerID: res.Steer.SteerID, TurnID: res.Steer.TurnID, Status: res.Steer.Status})
 		return
 	}
-	writeJSON(w, http.StatusCreated, res.Turn)
+	writeJSON(w, http.StatusCreated, s.turnForViewer(r, res.Turn))
 }
 
 func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
@@ -405,7 +405,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	writeJSON(w, http.StatusCreated, rec)
+	writeJSON(w, http.StatusCreated, s.turnForViewer(r, &rec))
 }
 
 func (s *Server) handleCancelTurn(w http.ResponseWriter, r *http.Request) {
@@ -524,7 +524,7 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, rec)
+	writeJSON(w, http.StatusAccepted, s.turnForViewer(r, &rec))
 }
 
 func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {

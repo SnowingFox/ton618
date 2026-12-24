@@ -5,7 +5,7 @@ import type {
   ModelConnectTarget,
   ModelGroupingMode,
 } from "@ton618/core";
-import { resolveModelBrandLogo, resolveRouteLogo } from "../common/format";
+import { getModelRouteMeta, resolveModelBrandLogo, resolveRouteLogo } from "../common/format";
 import { modelEntryKey, modelNameKey } from "./model-compat";
 
 export type GroupKind =
@@ -21,6 +21,7 @@ export interface PickerRow {
   rowId: string;
   entry: ModelCatalogEntry;
   showMeta: boolean;
+  scopeLabel?: string;
 }
 
 export interface PickerGroup {
@@ -84,6 +85,32 @@ function searchTier(entry: ModelCatalogEntry, q: string): number {
   return 2;
 }
 
+// Route names already distinguish most duplicates. Only add a scope where
+// the same visible model and connection names occur in both groups.
+export function scopeLabels(entries: readonly ModelCatalogEntry[]) {
+  const key = (m: ModelCatalogEntry) =>
+    JSON.stringify([modelNameKey(m.name), getModelRouteMeta(m)]);
+  const seen = new Map<string, string>();
+  const duplicates = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.routeScope) continue;
+    const id = key(entry);
+    if (seen.has(id) && seen.get(id) !== entry.routeScope) duplicates.add(id);
+    seen.set(id, entry.routeScope);
+  }
+  return (entry: ModelCatalogEntry) => {
+    if (!entry.routeScope || !duplicates.has(key(entry))) return undefined;
+    return entry.routeScope === "personal" ? "Personal" : "Workspace";
+  };
+}
+
+function labelDuplicateScopes(groups: PickerGroup[], olderRows: PickerRow[]) {
+  const rows = groups.flatMap((g) => g.rows).concat(olderRows);
+  const label = scopeLabels(rows.map((row) => row.entry));
+  for (const row of rows) row.scopeLabel = label(row.entry);
+  return { groups, olderRows };
+}
+
 export function buildPickerGroups({
   harnessModels,
   favorites,
@@ -122,7 +149,7 @@ export function buildPickerGroups({
         showMeta: true,
       })),
     });
-    return { groups: result, olderRows: [] };
+    return labelDuplicateScopes(result, []);
   }
 
   const current = harnessModels.filter((m) => !m.older);
@@ -225,14 +252,14 @@ export function buildPickerGroups({
   });
   result.push(...bucketList);
 
-  return {
-    groups: result,
-    olderRows: older.map((entry) => ({
+  return labelDuplicateScopes(
+    result,
+    older.map((entry) => ({
       rowId: `older:${modelEntryKey(entry)}`,
       entry,
       showMeta: true,
     })),
-  };
+  );
 }
 
 export function listAlternateRoutes(

@@ -468,7 +468,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if changesSharing {
 		s.followSharingChange(r.Context(), before, updated)
 	}
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, s.threadForViewer(r, updated))
 }
 
 // validateThreadEditors checks a new editor list for thread th: workspace members of th's

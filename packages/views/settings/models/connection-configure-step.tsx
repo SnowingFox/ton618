@@ -6,11 +6,9 @@ import {
   EyeOff,
   Lock,
   Plus,
-  Users,
   X,
 } from "lucide-react";
 import {
-  ADMIN_ONLY_HINT,
   SECRET_MASK_PREFIX,
   type ProbeProviderResult,
   type ProviderConfig,
@@ -47,7 +45,6 @@ export interface ConnectionConfigureStepProps {
   primaryConfigureLabel: string;
   checkButtonLabel: string;
   showUrlUpFront: boolean;
-  canShare: boolean;
   canStart: boolean;
   isSubmitting: boolean;
   isChecking: boolean;
@@ -57,8 +54,6 @@ export interface ConnectionConfigureStepProps {
   probeResult: ProbeProviderResult | null;
   name: string;
   onNameChange: (value: string) => void;
-  scope: "personal" | "workspace";
-  onScopeChange: (scope: "personal" | "workspace") => void;
   baseUrl: string;
   onBaseUrlChange: (value: string) => void;
   wireApi: ProviderWireApi;
@@ -102,7 +97,6 @@ export function ConnectionConfigureStep({
   primaryConfigureLabel,
   checkButtonLabel,
   showUrlUpFront,
-  canShare,
   canStart,
   isSubmitting,
   isChecking,
@@ -112,8 +106,6 @@ export function ConnectionConfigureStep({
   probeResult,
   name,
   onNameChange,
-  scope,
-  onScopeChange,
   baseUrl,
   onBaseUrlChange,
   wireApi,
@@ -313,70 +305,6 @@ export function ConnectionConfigureStep({
           onOpenChange={onMoreOpenChange}
         >
           <div className="flex flex-col gap-4">
-            {/* Scope 2-option selector */}
-            <div className="flex flex-col gap-1.5">
-              <span className="text-[12.5px] font-medium text-muted-foreground-1">
-                Scope
-              </span>
-              <div
-                role="radiogroup"
-                aria-label="Connection scope"
-                className="grid grid-cols-2 gap-2"
-              >
-                {(
-                  [
-                    {
-                      value: "personal" as const,
-                      title: "Personal",
-                      subtitle: "Private to your account",
-                      Icon: Lock,
-                    },
-                    {
-                      value: "workspace" as const,
-                      title: "Workspace",
-                      subtitle: "Shared with teammates",
-                      Icon: Users,
-                    },
-                  ] as const
-                ).map((opt) => {
-                  const active = scope === opt.value;
-                  // Members can't share; a saved shared connection stays shared (no owner).
-                  const locked =
-                    !active &&
-                    ((opt.value === "workspace" && !canShare) ||
-                      (opt.value === "personal" &&
-                        editingProvider?.scope === "workspace"));
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      disabled={locked}
-                      title={locked ? ADMIN_ONLY_HINT : undefined}
-                      onClick={() => onScopeChange(opt.value)}
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-left transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50",
-                        active
-                          ? "bg-secondary/85 text-foreground ring-1 ring-foreground/20"
-                          : "bg-secondary/35 text-muted-foreground-1 hover:bg-secondary/60 hover:text-foreground",
-                      )}
-                    >
-                      <opt.Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-1" />
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-[13px] font-medium text-foreground">
-                          {opt.title}
-                        </span>
-                        <span className="truncate text-[11.5px] text-muted-foreground-2">
-                          {opt.subtitle}
-                        </span>
-                      </span>
-                    </Pressable>
-                  );
-                })}
-              </div>
-            </div>
-
             {/* Name */}
             <div className="flex flex-col gap-1.5">
               <Label

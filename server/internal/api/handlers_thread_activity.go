@@ -50,7 +50,7 @@ func (s *Server) handleGetThreadActivity(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	act, err := s.buildThreadActivity(r.Context(), th, 5)
+	act, err := s.buildThreadActivity(r.Context(), s.threadForViewer(r, th), 5)
 	if err != nil {
 		handleDBError(w, err, "thread not found")
 		return

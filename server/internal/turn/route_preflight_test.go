@@ -24,6 +24,9 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 			name:  "subscription not connected",
 			route: turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:claude"}},
 			check: func(_ context.Context, in turn.RoutePreflightInput) *turn.RouteError {
+				if in.UserID != "editor" {
+					t.Errorf("subscription availability checked for %q, want the sender", in.UserID)
+				}
 				return turn.SubscriptionNotConnected(turn.SubscriptionLabel(in.Harness, in.RouteID))
 			},
 			wantCode: turn.ErrorCodeSubscriptionNotConnected,
@@ -45,7 +48,7 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMemStore()
 			store.threads["th"] = protocol.Thread{
-				ID: "th", WorkspaceID: "default", TargetID: "local-target", Title: "x",
+				ID: "th", WorkspaceID: "default", CreatedByUserID: "creator", TargetID: "local-target", Title: "x",
 				Harness: protocol.HarnessClaudeCode, ModelKey: modelFor(tc.route.Meta.RouteID), RouteID: tc.route.Meta.RouteID,
 				Status: protocol.ThreadStatusIdle,
 			}
@@ -61,7 +64,7 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 				coord.SetRouteAvailability(tc.check)
 			}
 			begin := time.Now()
-			if _, err := coord.StartTurn(context.Background(), "th", turn.StartTurnInput{Message: "hi"}); err != nil {
+			if _, err := coord.StartTurn(context.Background(), "th", turn.StartTurnInput{Message: "hi", UserID: "editor"}); err != nil {
 				t.Fatalf("StartTurn: %v", err)
 			}
 			if err := coord.WaitThreadIdle(context.Background(), "th"); err != nil {

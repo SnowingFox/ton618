@@ -284,3 +284,73 @@ func lastTurnID(t *testing.T, s *memStore, threadID string) string {
 	}
 	return best.ID
 }
+
+// A member may start their own thread on a teammate's shared computer, or
+// write in the teammate's thread. Neither grants use of that computer's login.
+func TestSharedDeviceModelAccess(t *testing.T) {
+	for _, tc := range []struct {
+		name, owner, creator, actor, route string
+		blocked, relay                     bool
+	}{
+		{"owner CLI", "u-alice", "u-alice", "u-alice", "subscription:claude", false, false},
+		{"editor CLI", "u-alice", "u-alice", "u-bob", "subscription:claude", true, false},
+		{"guest thread CLI", "u-alice", "u-bob", "u-bob", "subscription:claude", true, false},
+		{"guest thread default", "u-alice", "u-bob", "u-bob", "", true, false},
+		{"guest endpoint", "u-alice", "u-bob", "u-bob", "prov-bob-personal", false, true},
+		{"owner wake", "u-alice", "u-alice", "", "subscription:claude", false, false},
+		{"guest wake", "u-alice", "u-bob", "", "subscription:claude", true, false},
+		{"unowned device CLI", "", "u-alice", "u-alice", "subscription:claude", true, false},
+		{"unowned device and anonymous wake", "", "", "", "", true, false},
+		{"unowned device endpoint", "", "u-bob", "u-bob", "prov-bob-personal", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &nodeRowStore{memStore: newMemStore(), nodes: map[string]protocol.NodeInfo{
+				"local-node": {ID: "local-node", Kind: "device", WorkspaceID: "ws", Access: "shared", OwnerUserID: tc.owner},
+			}}
+			th := aliceThread(tc.route)
+			th.CreatedByUserID = tc.creator
+			store.threads[th.ID] = th
+			calls := make(chan harness.TurnRequest, 1)
+			reg := harness.NewRegistry(nil)
+			reg.Register(&fakeRunner{id: th.Harness, run: func(_ context.Context, req harness.TurnRequest, _ harness.Callbacks) (*harness.TurnOutcome, error) {
+				calls <- req
+				return &harness.TurnOutcome{FinalText: "ok"}, nil
+			}})
+			c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+			c.SetStrictNodeTenancy(true)
+			c.SetCaptainConfig("https://server.example.test", nil)
+			c.SetTurnTokenIssuer(&userIssuer{})
+			c.SetUserRouteResolver(func(ctx context.Context, ws, user, route, model string) turn.RouteInfo {
+				if tc.relay {
+					return (&ownerOnlyRoutes{}).resolve(ctx, ws, user, route, model)
+				}
+				return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: route}}
+			})
+			ctx := turn.WithSender(t.Context(), tc.actor)
+			if _, err := c.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "hello", UserID: tc.actor}); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.WaitThreadIdle(ctx, th.ID); err != nil {
+				t.Fatal(err)
+			}
+			target, _, aux := c.BuildAuxTurnRequest(ctx, th)
+			if tc.blocked {
+				if len(calls) != 0 || target != nil {
+					t.Fatal("host CLI login used without a verified owner")
+				}
+				if ev := lastTurnFailedEvent(t, store.memStore, th.ID); ev.Code != turn.ErrorCodePersonalRouteNotYours {
+					t.Fatalf("unexpected refusal: %s", ev.Code)
+				}
+				return
+			}
+			if len(calls) != 1 || target == nil {
+				t.Fatal("expected both a turn and an auxiliary request")
+			}
+			for _, req := range []harness.TurnRequest{<-calls, aux} {
+				if tc.relay && (!strings.HasPrefix(req.RouteMeta.APIKey, "ton_tt_") || !strings.Contains(req.RouteMeta.BaseURL, "/gateway/r/prov-bob-personal")) {
+					t.Fatal("guest's endpoint did not use the gateway")
+				}
+			}
+		})
+	}
+}

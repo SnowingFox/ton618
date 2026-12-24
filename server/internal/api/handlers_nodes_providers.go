@@ -145,19 +145,12 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		rk = protocol.RouteKindBYOK
 	}
 	wsID := s.callerWorkspaceID(r)
-	uid := s.callerUserID(r)
-	p := auth.FromContext(r.Context())
-	scope := "workspace"
-	ownerID := ""
-	if strings.EqualFold(strings.TrimSpace(in.Scope), "personal") {
-		scope = "personal"
-		ownerID = uid
-	} else if p.Kind == auth.PrincipalUser && !p.Role.AtLeast(auth.RoleAdmin) {
-		scope = "personal"
-		ownerID = uid
+	scope, ownerID, ok := s.newProviderScope(w, r, in.Scope)
+	if !ok {
+		return
 	}
 
-	created, err := s.db.CreateProviderConfig(r.Context(), protocol.ProviderConfig{
+	cfg := protocol.ProviderConfig{
 		WorkspaceID: wsID,
 		OwnerUserID: ownerID,
 		Scope:       scope,
@@ -170,7 +163,11 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 		Headers:     in.Headers,
 		Models:      in.Models,
 		Enabled:     enabled,
-	})
+	}
+	if !validateProviderScope(w, cfg, nil) {
+		return
+	}
+	created, err := s.db.CreateProviderConfig(r.Context(), cfg)
 	if err != nil {
 		handleDBError(w, err, "failed to create provider")
 		return
@@ -180,17 +177,7 @@ func (s *Server) handleCreateProvider(w http.ResponseWriter, r *http.Request) {
 	if s.modelGateway != nil {
 		s.modelGateway.InvalidateRoutes()
 	}
-	if s.realtimeHub != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: wsID,
-			Type:        "providers.updated",
-			ProviderID:  created.ID,
-		}
-		if scope == "personal" {
-			ev.OnlyUserID = ownerID
-		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
-	}
+	s.broadcastProvidersUpdated(created.WorkspaceID, created.Scope, created.OwnerUserID, created.ID)
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -244,7 +231,12 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	if in.RouteKind != nil && *in.RouteKind != "" {
 		updated.RouteKind = *in.RouteKind
 	}
-	if in.Scope != nil && (*in.Scope == "personal" || *in.Scope == "workspace") {
+	if in.Scope != nil {
+		*in.Scope = strings.ToLower(strings.TrimSpace(*in.Scope))
+		if *in.Scope != "personal" && *in.Scope != "workspace" {
+			writeError(w, http.StatusBadRequest, "validation_error", "scope must be personal or workspace")
+			return
+		}
 		// TON-126: sharing a personal connection puts it in every member's model routes, so only
 		// admins move one to the workspace (canModifyProvider already gates workspace rows).
 		if *in.Scope != existing.Scope && *in.Scope == "workspace" && !s.requireWorkspaceConfigAdmin(w, r) {
@@ -293,6 +285,9 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 		updated.Enabled = *in.Enabled
 	}
 
+	if !validateProviderScope(w, updated, &existing) {
+		return
+	}
 	saved, err := s.db.UpdateProviderConfig(r.Context(), updated, in.ClearAPIKey)
 	if err != nil {
 		handleDBError(w, err, "provider not found")
@@ -303,17 +298,7 @@ func (s *Server) handleUpdateProvider(w http.ResponseWriter, r *http.Request) {
 	if s.modelGateway != nil {
 		s.modelGateway.InvalidateRoutes()
 	}
-	if s.realtimeHub != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: saved.WorkspaceID,
-			Type:        "providers.updated",
-			ProviderID:  saved.ID,
-		}
-		if saved.Scope == "personal" {
-			ev.OnlyUserID = saved.OwnerUserID
-		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
-	}
+	s.broadcastProvidersUpdated(saved.WorkspaceID, saved.Scope, saved.OwnerUserID, saved.ID)
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -418,16 +403,6 @@ func (s *Server) handleDeleteProvider(w http.ResponseWriter, r *http.Request) {
 	if s.modelGateway != nil {
 		s.modelGateway.InvalidateRoutes()
 	}
-	if s.realtimeHub != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: existing.WorkspaceID,
-			Type:        "providers.updated",
-			ProviderID:  id,
-		}
-		if existing.Scope == "personal" {
-			ev.OnlyUserID = existing.OwnerUserID
-		}
-		s.realtimeHub.BroadcastWorkspaceEvent(ev)
-	}
+	s.broadcastProvidersUpdated(existing.WorkspaceID, existing.Scope, existing.OwnerUserID, existing.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

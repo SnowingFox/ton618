@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -100,33 +101,46 @@ func (c *busyClaudeCLI) handle(_ context.Context, _ target.ExecRequest, stdin io
 	return nil
 }
 
-// TON-332 end to end: while a captain turn runs, the owner steers with text + an image and a crew
-// thread messages the captain (`ton threads tell`) before Claude takes either in. Both must be
-// broadcast live and persisted as two steer blocks: the owner's with its own text, image and no
-// source; the crew's with its header and source. Folding them left the owner's message and image
-// inside the crew row, invisible in the transcript (TH-74 turn 1aa789fa).
-func TestOwnerSteerAndCrewMessageStayTwoSteerBlocks(t *testing.T) {
+// The captain uses its owner's CLI login. Sharing the Mac grants execution only.
+func steerCaptain(t *testing.T) (*db.DB, protocol.Thread) {
+	t.Helper()
 	pg, wsID := cloudFixture(t)
 	ctx := context.Background()
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	user, err := pg.CreateUser(ctx, protocol.User{WorkspaceID: wsID, Name: "Owner", Email: "owner-" + suffix + "@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pg.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID) })
 	nodeID := "node-ton332-" + suffix
-	if _, err := pg.UpsertNode(ctx, protocol.NodeInfo{ID: nodeID, WorkspaceID: wsID, Name: "Mac", Kind: "device", Access: "shared", Status: protocol.NodeStatusOnline}); err != nil {
+	if _, err := pg.UpsertNode(ctx, protocol.NodeInfo{ID: nodeID, WorkspaceID: wsID, Name: "Mac", Kind: "device", Access: "shared", OwnerUserID: user.ID, Status: protocol.NodeStatusOnline}); err != nil {
 		t.Fatal(err)
 	}
 	tgt, err := pg.CreateTarget(ctx, protocol.ExecutionTarget{ID: "tgt-ton332-" + suffix, WorkspaceID: wsID, NodeID: nodeID, Name: "Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline})
 	if err != nil {
 		t.Fatal(err)
 	}
-	captain, err := pg.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Cwd: "/repo", Title: "ton618", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+	captain, err := pg.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, CreatedByUserID: user.ID, Cwd: "/repo", Title: "ton618", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return pg, captain
+}
 
+// TON-332 end to end: while a captain turn runs, the owner steers with text + an image and a crew
+// thread messages the captain (`ton threads tell`) before Claude takes either in. Both must be
+// broadcast live and persisted as two steer blocks: the owner's with its own text, image and no
+// source; the crew's with its header and source. Folding them left the owner's message and image
+// inside the crew row, invisible in the transcript (TH-74 turn 1aa789fa).
+func TestOwnerSteerAndCrewMessageStayTwoSteerBlocks(t *testing.T) {
+	pg, captain := steerCaptain(t)
+	ctx := context.Background()
 	cli := &busyClaudeCLI{want: 2, busy: make(chan struct{}), cancelled: map[string]bool{}}
 	reg := harness.NewRegistry(nil)
 	reg.Register(harness.NewClaudeRunner(nil))
 	bc := &captureBroadcaster{}
 	coord := turn.NewCoordinator(pg, stubNodeResolver{rt: &stubNodeRuntime{tgt: &streamExecTarget{handler: cli.handle}}}, reg, bc, nil)
+	coord.SetStrictNodeTenancy(true)
 
 	rec, err := coord.StartTurn(ctx, captain.ID, turn.StartTurnInput{Message: "Ship wave 1"})
 	if err != nil {
@@ -235,32 +249,15 @@ func assertOwnerAndCrewSteers(
 // user identity as the owner, no `[message from]` header) must stay the agent's message: never
 // folded with the owner's steer, recorded with its thread as source, never drawn as the owner's.
 func TestDirectAgentSteerNeverBecomesTheOwners(t *testing.T) {
-	pg, wsID := cloudFixture(t)
+	pg, captain := steerCaptain(t)
 	ctx := context.Background()
-	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	nodeID := "node-ton332m2-" + suffix
-	if _, err := pg.UpsertNode(ctx, protocol.NodeInfo{ID: nodeID, WorkspaceID: wsID, Name: "Mac", Kind: "device", Access: "shared", Status: protocol.NodeStatusOnline}); err != nil {
-		t.Fatal(err)
-	}
-	tgt, err := pg.CreateTarget(ctx, protocol.ExecutionTarget{ID: "tgt-ton332m2-" + suffix, WorkspaceID: wsID, NodeID: nodeID, Name: "Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline})
-	if err != nil {
-		t.Fatal(err)
-	}
-	captain, err := pg.CreateThread(ctx, protocol.Thread{WorkspaceID: wsID, TargetID: tgt.ID, Cwd: "/repo", Title: "ton618", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := pg.CreateUser(ctx, protocol.User{WorkspaceID: wsID, Name: "Owner", Email: "owner-" + suffix + "@example.org"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = pg.Pool().Exec(context.Background(), `DELETE FROM users WHERE id = $1`, user.ID) })
-	uid := user.ID
+	uid := captain.CreatedByUserID
 	cli := &busyClaudeCLI{want: 2, busy: make(chan struct{}), cancelled: map[string]bool{}}
 	reg := harness.NewRegistry(nil)
 	reg.Register(harness.NewClaudeRunner(nil))
 	bc := &captureBroadcaster{}
 	coord := turn.NewCoordinator(pg, stubNodeResolver{rt: &stubNodeRuntime{tgt: &streamExecTarget{handler: cli.handle}}}, reg, bc, nil)
+	coord.SetStrictNodeTenancy(true)
 	rec, err := coord.StartTurn(ctx, captain.ID, turn.StartTurnInput{Message: "Ship wave 1", UserID: uid})
 	if err != nil {
 		t.Fatalf("StartTurn: %v", err)

@@ -167,7 +167,7 @@ func (c *Coordinator) buildAuxTurnRequest(ctx context.Context, thread protocol.T
 }
 
 // auxTurnRequest is buildAuxTurnRequest with the reason when the thread's project has no folder
-// to run in (*ProjectFolderError); any other unavailable target is a nil target and no error.
+// to run in (*ProjectFolderError) or a model cannot use this device (*RouteError).
 func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread) (target.ExecutionTarget, string, harness.TurnRequest, error) {
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)
 	if err != nil {
@@ -241,9 +241,14 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 	}
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, SenderFrom(ctx))
-	viaGateway := cloud || tgtCfg.MachineID != "" || routeInfo.RouteKind == protocol.RouteKindOfficial ||
-		(actingUserID != ownerUserID && ownerUserID != "" &&
-			(routeInfo.RouteKind == protocol.RouteKindBYOK || routeInfo.RouteKind == protocol.RouteKindMagpie))
+	viaGateway := cloud
+	if !cloud {
+		var denied *RouteError
+		viaGateway, denied = c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
+		if denied != nil {
+			return nil, "", harness.TurnRequest{}, denied
+		}
+	}
 	magpieElsewhere := false
 	if !viaGateway {
 		var rerr *RouteError
