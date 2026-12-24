@@ -62,9 +62,16 @@ func TestAScanAccountsForEverything(t *testing.T) {
 			put(t, d, "w/.git", "gitdir: ../r/.git/worktrees/w")
 			put(t, d, "r/in/.git/config", "x")
 		}, paths: []string{"r", "r/in", "w"}, repos: []string{"r", "r/in", "w"}},
-		"a file nobody can read":   {make: func(t *testing.T, d string) { put(t, d, "a", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, doubts: []string{`"a" can't be read`}},
-		"a folder nobody can read": {make: func(t *testing.T, d string) { put(t, d, "a/b", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, paths: []string{"a"}, doubts: []string{`"a" can't be read`}},
-		"a pipe":                   {make: func(t *testing.T, d string) { must(t, syscall.Mkfifo(filepath.Join(d, "p"), 0o644)) }, doubts: []string{`"p" is not a file, a folder or a link`}},
+		"a file nobody can read":           {make: func(t *testing.T, d string) { put(t, d, "a", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, doubts: []string{`"a" can't be read`}},
+		"a folder nobody can read":         {make: func(t *testing.T, d string) { put(t, d, "a/b", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, paths: []string{"a"}, doubts: []string{`"a" can't be read`}},
+		"a link to a name that is no text": {make: func(t *testing.T, d string) { must(t, os.Symlink("caf\xe9.txt", filepath.Join(d, "l"))) }, doubts: []string{`"l" links to a name that can't be saved`}},
+		"a repository without a checkout": {make: func(t *testing.T, d string) {
+			put(t, d, "copy.git/HEAD", "ref: refs/heads/main")
+			put(t, d, "copy.git/objects/ab/cd", "x")
+			put(t, d, "copy.git/refs/heads/main", "x")
+		}, paths: []string{"copy.git"}, doubts: []string{`"copy.git" is a repository without a checkout`}},
+		"a folder with a file HEAD": {make: func(t *testing.T, d string) { put(t, d, "a/HEAD", "x"); put(t, d, "a/objects", "x") }, paths: []string{"a", "a/HEAD", "a/objects"}},
+		"a pipe":                    {make: func(t *testing.T, d string) { must(t, syscall.Mkfifo(filepath.Join(d, "p"), 0o644)) }, doubts: []string{`"p" is not a file, a folder or a link`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if strings.Contains(name, "nobody can read") && os.Geteuid() == 0 {

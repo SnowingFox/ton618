@@ -205,6 +205,51 @@ func TestGitStateDoubts(t *testing.T) {
 			must(r.t, os.Chmod(locked, 0))
 			r.t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 		}, `"r" is a repository that Git can't read completely`},
+		"a file in Git LFS that was removed later": {func(r repo) {
+			put(r.t, r.dir, "r/drawing.bin", "version https://git-lfs.github.com/spec/v1\noid sha256:"+strings.Repeat("ab", 32)+"\nsize 2900\n")
+			r.commit("add")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/drawing.bin")))
+			r.commit("remove")
+		}, `"r" keeps the content of files outside Git (LFS)`},
+		"a file that only LFS still has": {func(r repo) { put(r.t, r.dir, "r/.git/lfs/objects/ab/cd/abcd", "x") }, `"r" keeps files in Git LFS`},
+		"LFS without a file":             {func(r repo) { put(r.t, r.dir, "r/.git/lfs/cache/locks", "x") }, ""},
+		"a split index":                  {func(r repo) { r.git("r", "update-index", "--split-index") }, `"r/.git/sharedindex.`},
+		"a removed submodule": {func(r repo) {
+			r.git(".", "init", "-q", "s")
+			r.git("s", "commit", "-q", "--allow-empty", "-m", "s")
+			r.git("r", "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", filepath.Join(r.dir, "s"), "part")
+			r.commit("add")
+			r.git("r", "rm", "-q", "part")
+			r.commit("remove")
+		}, `"r/.git/modules" is something that a save doesn't know`},
+		"something new in a worktree's part": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			put(r.t, r.dir, "r/.git/worktrees/w/NOTES", "x")
+		}, `"r/.git/worktrees/w/NOTES" is something that a save doesn't know`},
+		"what git leaves behind": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			put(r.t, r.dir, "w/b.txt", "x")
+			r.git("w", "add", ".")
+			r.git("w", "commit", "-q", "-m", "b")
+			r.git("r", "merge", "-q", "--no-edit", "two")
+			r.git("r", "fetch", "-q", ".")
+			r.git("r", "reset", "-q", "--hard", "HEAD~1")
+			r.git("r", "gc", "-q")
+		}, ""},
+		"a staged name that is no text": {func(r repo) {
+			r.git("r", "update-index", "--add", "--cacheinfo", "100644", r.git("r", "rev-parse", "HEAD:a.txt"), "caf\xe9.txt")
+		}, `"r" has a staged name that can't be saved`},
+		"a stash whose message is no text": {func(r repo) {
+			put(r.t, r.dir, "r/a.txt", "x")
+			r.git("r", "stash", "push", "-q", "-m", "caf\xe9")
+		}, `"r" has a name that can't be saved`},
+		"settings that nobody can read": {func(r repo) {
+			put(r.t, r.dir, "r/.git/info/exclude", "x")
+			must(r.t, os.Chmod(filepath.Join(r.dir, "r/.git/info/exclude"), 0))
+		}, `"r" is a repository that Git can't read completely`},
+		"a branch whose name is no text": {func(r repo) {
+			put(r.t, r.dir, "r/.git/packed-refs", r.git("r", "rev-parse", "HEAD")+" refs/heads/caf\xe9\n")
+		}, `"r" has a name that can't be saved`},
 		"a missing object": {func(r repo) {
 			object := r.git("r", "rev-parse", "HEAD:a.txt")
 			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/objects", object[:2], object[2:])))
@@ -223,5 +268,34 @@ func TestGitStateDoubts(t *testing.T) {
 				t.Errorf("doubts %q, want %q", g.Doubts, tc.want)
 			}
 		})
+	}
+}
+
+// Git shows the same object for both, and only one of them would be in the next commit.
+func TestAnAnnouncedFileIsNotAStagedOne(t *testing.T) {
+	r := newRepo(t)
+	put(t, r.dir, "r/n.txt", "draft\n")
+	r.git("r", "add", "-N", "n.txt")
+	announced := r.read()
+	if e := announced.Clones[0].Worktrees[0].Index; len(e) != 2 || e[0].Flag != "H" || e[1].Flag != "N" {
+		t.Errorf("the index: %+v", e)
+	}
+	put(t, r.dir, "r/n.txt", "")
+	r.git("r", "add", "n.txt")
+	if announced.Same(r.read()) {
+		t.Error("a staged empty file looks the same")
+	}
+}
+
+func TestEveryObjectHasAnAnswer(t *testing.T) {
+	r := newRepo(t)
+	at, one := filepath.Join(r.dir, "r"), r.git("r", "rev-parse", "HEAD^{tree}")+"\n"
+	n := 0
+	count := func(string, int, []byte) error { n++; return nil }
+	if err := eachObject(context.Background(), at, one+one, count); err != nil || n != 2 {
+		t.Errorf("%d objects, %v", n, err)
+	}
+	if err := eachObject(context.Background(), at, one+strings.Repeat("0", 39)+"1\n", count); err == nil {
+		t.Error("a missing object is not seen")
 	}
 }

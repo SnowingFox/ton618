@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,7 @@ func FetchInventory(ctx context.Context, call cloudsync.Call, dir string) (Inven
 		if err != nil {
 			return Inventory{}, fmt.Errorf("list the work: %w", err)
 		}
-		if len(part.Data) == 0 {
+		if n := int64(len(part.Data)); n == 0 || got+n > resp.Size {
 			return Inventory{}, errBadList
 		}
 		if _, err := io.MultiWriter(f, h).Write(part.Data); err != nil {
@@ -172,15 +173,49 @@ func (i Inventory) wellFormed() bool {
 			}
 		}
 	}
+	var trees []string
 	for _, c := range i.Git.Clones {
-		if !fs.ValidPath(c.Path) {
+		if !c.wellFormed() {
 			return false
 		}
 		for _, w := range c.Worktrees {
-			if !fs.ValidPath(w.Path) {
-				return false
-			}
+			trees = append(trees, w.Path)
 		}
 	}
-	return true
+	// Every repository that the scan found has its Git state, or a doubt says why not.
+	slices.Sort(trees)
+	return len(i.Doubts()) > 0 || slices.Equal(trees, slices.Sorted(slices.Values(i.Files.Repositories)))
+}
+
+// wellFormed is the same for the Git state of one repository.
+func (c Clone) wellFormed() bool {
+	for _, r := range c.Refs {
+		if !strings.HasPrefix(r.Name, "refs/") || !fs.ValidPath(r.Name) || !objectName(r.Object) {
+			return false
+		}
+	}
+	for _, s := range c.Stashes {
+		if !objectName(s.Object) {
+			return false
+		}
+	}
+	for _, w := range c.Worktrees {
+		if !fs.ValidPath(w.Path) || (w.Head != "" && !objectName(w.Head)) || (w.Branch != "" && !strings.HasPrefix(w.Branch, "refs/")) || (w.Head == "" && w.Branch == "") {
+			return false
+		}
+		last := ""
+		for _, e := range w.Index {
+			if !fs.ValidPath(e.Path) || e.Path == "." || e.Path < last || len(e.Mode) != 6 || !objectName(e.Object) || len(e.Flag) != 1 {
+				return false
+			}
+			last = e.Path // twice in a merge conflict, which is a doubt
+		}
+	}
+	return fs.ValidPath(c.Path) && len(c.Worktrees) > 0
+}
+
+// objectName reports whether s is the full name of a Git object, in the old or the new length.
+func objectName(s string) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil && (len(s) == 40 || len(s) == 64) && s == strings.ToLower(s)
 }

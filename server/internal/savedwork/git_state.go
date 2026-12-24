@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Clone is Git's own state of one repository with all its worktrees. The objects themselves are in the pack of a save.
@@ -41,7 +42,8 @@ type Worktree struct {
 	Index  []IndexEntry `json:"index,omitempty"`
 }
 
-// IndexEntry is a file as it is staged. Flag is H, or what ls-files -v says about a file that git doesn't look at.
+// IndexEntry is a file as it is staged. Flag is H, or what ls-files -v says about a file that git doesn't look at, or N for
+// one that is only announced (git add -N): its object is that of an empty file.
 type IndexEntry struct {
 	Path   string `json:"path"`
 	Mode   string `json:"mode"`
@@ -104,7 +106,7 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 
 func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []string) error {
 	at := filepath.Join(dir, c.Path)
-	if err := readable(ctx, filepath.Join(at, ".git")); err != nil {
+	if err := g.readGitFolder(ctx, c.Path, filepath.Join(at, ".git")); err != nil {
 		return err
 	}
 	shallow, _, err := git(ctx, at, "rev-parse", "--is-shallow-repository")
@@ -126,9 +128,11 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 	if err != nil {
 		return err
 	}
+	odd := false // a name that would be another one after its way to the server
 	for _, line := range strings.Split(strings.TrimSuffix(refs, "\n"), "\n") {
 		if f := strings.Split(line, "\t"); len(f) == 3 {
 			c.Refs = append(c.Refs, Ref{Name: f[0], Object: f[1], Target: f[2]})
+			odd = odd || !utf8.ValidString(line)
 		} else if line != "" {
 			return errUnclear
 		}
@@ -141,38 +145,23 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 		for _, s := range fields(stashes) {
 			object, message, _ := strings.Cut(s, "\t")
 			c.Stashes = append(c.Stashes, Stash{Object: object, Message: message})
+			odd = odd || !utf8.ValidString(message)
 		}
 		if len(c.Stashes) == 0 || c.Stashes[0].Object != c.Refs[i].Object {
 			g.doubt(c.Path, "has stashes whose list is lost")
 		}
 	}
+	if odd {
+		g.doubt(c.Path, "has a name that can't be saved")
+	}
 	if err := g.readWorktrees(ctx, dir, c, trees); err != nil {
 		return err
 	}
-	c.Secret, err = secretNames(ctx, at, c.Worktrees)
+	h, err := readHistory(ctx, at, c.Worktrees)
+	if c.Secret = h.secret; h.elsewhere {
+		g.doubt(c.Path, "keeps the content of files outside Git (LFS)")
+	}
 	return err
-}
-
-// readable opens everything in a .git folder but the objects, which are read one by one later (secretNames). Git says
-// nothing about a branch in a folder that it can't read.
-func readable(ctx context.Context, gitDir string) error {
-	return filepath.WalkDir(gitDir, func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil:
-			return errUnclear
-		case d.IsDir() && p == filepath.Join(gitDir, "objects"):
-			return fs.SkipDir
-		case !d.Type().IsRegular():
-			return nil
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return errUnclear
-		}
-		return f.Close()
-	})
 }
 
 // readWorktrees reads every checkout of c. Git and the scan have to know the same ones.
@@ -239,18 +228,37 @@ func (g *GitState) readWorktree(ctx context.Context, dir string, w *Worktree) er
 	if err != nil {
 		return err
 	}
-	conflict, submodule := false, false
+	// Compared with an empty folder, everything that is staged is new. An announced file is not there.
+	empty, _, err := git(ctx, at, "hash-object", "-t", "tree", "--stdin")
+	if err != nil {
+		return err
+	}
+	names, _, err := git(ctx, at, "diff-index", "--cached", "--ita-invisible-in-index", "--no-renames", "--name-only", "-z", strings.TrimSpace(empty))
+	if err != nil {
+		return err
+	}
+	staged := map[string]bool{}
+	for _, p := range fields(names) {
+		staged[p] = true
+	}
+	conflict, submodule, odd := false, false, false
 	for _, line := range fields(index) { // "H 100644 <object> 0\t<path>"
 		head, p, ok := strings.Cut(line, "\t")
 		f := strings.Split(head, " ")
 		if !ok || len(f) != 4 {
 			return errUnclear
 		}
-		conflict, submodule = conflict || f[3] != "0", submodule || f[1] == "160000"
+		conflict, submodule, odd = conflict || f[3] != "0", submodule || f[1] == "160000", odd || !utf8.ValidString(p)
+		if !staged[p] {
+			f[0] = "N"
+		}
 		w.Index = append(w.Index, IndexEntry{Path: p, Mode: f[1], Object: f[2], Flag: f[0]})
 	}
 	if conflict {
 		g.doubt(w.Path, "has a merge conflict")
+	}
+	if odd {
+		g.doubt(w.Path, "has a staged name that can't be saved")
 	}
 	if submodule {
 		g.doubt(w.Path, "has submodules")

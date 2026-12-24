@@ -59,6 +59,11 @@ func TestAListThatIsNotWhole(t *testing.T) {
 				r.Data[len(r.Data)/2] ^= 1
 			}
 		},
+		"one byte more than it said": func(q cloudsync.Request, r *cloudsync.Response) {
+			if q.Action == "pack" {
+				r.Size--
+			}
+		},
 		"another checksum": func(_ cloudsync.Request, r *cloudsync.Response) { r.ArchiveSHA256 = strings.Repeat("0", 64) },
 		"no more bytes": func(q cloudsync.Request, r *cloudsync.Response) {
 			if q.Action == "read" {
@@ -106,16 +111,20 @@ func TestAListIsNotTrusted(t *testing.T) {
 		t.Fatalf("a good one: %v", err)
 	}
 	for name, inv := range map[string]Inventory{
-		"out of the workspace":      with(Entry{Path: "../a", Kind: KindFile, SHA256: sum}),
-		"an absolute path":          with(Entry{Path: "/etc/passwd", Kind: KindFile, SHA256: sum}),
-		"the same path twice":       with(good, good),
-		"not in order":              with(Entry{Path: "b", Kind: KindFolder}, good),
-		"no hash":                   with(Entry{Path: "a", Kind: KindFile}),
-		"an unknown kind":           with(Entry{Path: "a", Kind: "device"}),
-		"a link to nothing":         with(Entry{Path: "a", Kind: KindLink}),
-		"a set-user-id bit":         with(Entry{Path: "a", Kind: KindFolder, Mode: 0o4755}),
-		"a repository outside":      {Version: 1, Files: FileList{Repositories: []string{"../r"}}},
-		"a worktree outside":        {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "../w"}}}}}},
+		"out of the workspace":                       with(Entry{Path: "../a", Kind: KindFile, SHA256: sum}),
+		"an absolute path":                           with(Entry{Path: "/etc/passwd", Kind: KindFile, SHA256: sum}),
+		"the same path twice":                        with(good, good),
+		"not in order":                               with(Entry{Path: "b", Kind: KindFolder}, good),
+		"no hash":                                    with(Entry{Path: "a", Kind: KindFile}),
+		"an unknown kind":                            with(Entry{Path: "a", Kind: "device"}),
+		"a link to nothing":                          with(Entry{Path: "a", Kind: KindLink}),
+		"a set-user-id bit":                          with(Entry{Path: "a", Kind: KindFolder, Mode: 0o4755}),
+		"a repository outside":                       {Version: 1, Files: FileList{Repositories: []string{"../r"}}},
+		"a worktree outside":                         {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "../w"}}}}}},
+		"a repository without its Git state":         {Version: 1, Files: FileList{Repositories: []string{"r"}}},
+		"Git state of a repository that isn't there": {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "r"}}}}}},
+		"a branch that is an option": {Version: 1, Files: FileList{Repositories: []string{"r"}}, Git: GitState{Clones: []Clone{{Path: "r",
+			Refs: []Ref{{Name: "--exec=x", Object: strings.Repeat("ab", 20)}}, Worktrees: []Worktree{{Path: "r", Branch: "refs/heads/main"}}}}}},
 		"a version from the future": {Version: 2},
 	} {
 		if _, err := readInventory(pack(inv), 1000); !errors.Is(err, errBadList) {
@@ -149,5 +158,35 @@ func TestWhoListsNothing(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(os.TempDir(), "work-list-*")); len(left) != 0 {
 		t.Errorf("left over: %q", left)
+	}
+}
+
+// The Git part of a list is looked at as closely as its paths.
+func TestTheGitPartOfAListIsNotTrusted(t *testing.T) {
+	object := strings.Repeat("ab", 20)
+	good := func() Clone {
+		return Clone{Path: "r", Refs: []Ref{{Name: "refs/heads/main", Object: object}}, Stashes: []Stash{{Object: object, Message: "x"}},
+			Worktrees: []Worktree{{Path: "r", Head: object, Branch: "refs/heads/main", Index: []IndexEntry{{Path: "a", Mode: "100644", Object: object, Flag: "H"}}}}}
+	}
+	if !good().wellFormed() {
+		t.Fatal("a good one is refused")
+	}
+	for name, spoil := range map[string]func(c *Clone){
+		"a branch outside of refs":        func(c *Clone) { c.Refs[0].Name = "heads/main" },
+		"a branch with a way out":         func(c *Clone) { c.Refs[0].Name = "refs/../../config" },
+		"a branch without an object":      func(c *Clone) { c.Refs[0].Object = "" },
+		"an option for an object":         func(c *Clone) { c.Refs[0].Object = "--upload-pack=x" },
+		"a stash without an object":       func(c *Clone) { c.Stashes[0].Object = "HEAD" },
+		"a HEAD that is no object":        func(c *Clone) { c.Worktrees[0].Head = "main" },
+		"no HEAD at all":                  func(c *Clone) { c.Worktrees[0].Head, c.Worktrees[0].Branch = "", "" },
+		"a staged path with a way out":    func(c *Clone) { c.Worktrees[0].Index[0].Path = "../a" },
+		"a staged file without an object": func(c *Clone) { c.Worktrees[0].Index[0].Object = "" },
+		"a worktree outside":              func(c *Clone) { c.Worktrees[0].Path = "/etc" },
+		"no worktree":                     func(c *Clone) { c.Worktrees = nil },
+	} {
+		c := good()
+		if spoil(&c); c.wellFormed() {
+			t.Errorf("taken: %s", name)
+		}
 	}
 }
