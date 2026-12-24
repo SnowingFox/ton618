@@ -56,6 +56,20 @@ func TestCompletePush(t *testing.T) {
 			r.git(r.remote, "update-ref", "refs/heads/ton/fix", "refs/heads/main")
 		}, false, nil, false},
 		"the remote branch is gone": {func(r *pushRig, _ string) { r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix") }, false, nil, false},
+		"merged, and the branch is deleted": {func(r *pushRig, _ string) {
+			r.git(r.remote, "update-ref", "refs/heads/main", "refs/heads/ton/fix")
+			r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
+		}, true, nil, false},
+		"merged, and main went on elsewhere": {func(r *pushRig, _ string) {
+			moveOn(r, "ton/fix", "main")
+			r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
+		}, true, nil, false},
+		"its branch went on elsewhere": {func(r *pushRig, _ string) { moveOn(r, "ton/fix", "ton/fix") }, true, nil, false},
+		"squashed, and the branch is deleted": {func(r *pushRig, _ string) {
+			tree := r.git(r.remote, "rev-parse", "refs/heads/ton/fix^{tree}")
+			r.git(r.remote, "update-ref", "refs/heads/main", r.git(r.remote, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squashed"))
+			r.git(r.remote, "update-ref", "-d", "refs/heads/ton/fix")
+		}, false, nil, false},
 		"the remote does not answer": {func(r *pushRig, _ string) {
 			if err := os.Rename(r.remote, r.remote+".away"); err != nil {
 				r.t.Fatal(err)
@@ -183,4 +197,12 @@ func (r *pushRig) lock(name string) {
 	if _, err := os.ReadDir(dir); err == nil {
 		r.t.Skip("this user can read every folder")
 	}
+}
+
+// moveOn makes a commit on top of from in another clone and pushes it to the branch to.
+func moveOn(r *pushRig, from, to string) {
+	clone := filepath.Join(r.t.TempDir(), "elsewhere")
+	r.git(filepath.Dir(clone), "clone", "-q", "-b", from, r.remote, clone)
+	r.git(clone, "commit", "-q", "--allow-empty", "-m", "later")
+	r.git(clone, "push", "-q", "origin", "HEAD:refs/heads/"+to)
 }

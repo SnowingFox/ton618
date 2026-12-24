@@ -143,14 +143,34 @@ func TestAPauseThatNoSaveCameBefore(t *testing.T) {
 	}
 }
 
-// Without a wake nothing can have changed: the result counts, and nothing wakes the sandbox for another save.
-func TestASleepingSandboxKeepsItsResult(t *testing.T) {
-	e, sv, r := savedAndAsleep(t)
-	saves, runs := sv.count(), r.ExecutionSeq
-	e.setDate(r.ID, "-1 day")
-	passes(e.svc, 3)
-	if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || sv.count() != saves || got.ExecutionSeq != runs {
-		t.Errorf("%s, %d more saves, woken %d times", got.State, sv.count()-saves, got.ExecutionSeq-runs)
+// Nothing in the sandbox has changed since its save, but the remote can have lost the branch. So its date ends it only right
+// after another save (TON-467).
+func TestAnOldResultPermitsNoEndByDate(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spoil func(e *env, sv *countingSaver)
+		ends  bool
+		saves int
+	}{
+		"all is still there": {func(*env, *countingSaver) {}, true, 1},
+		"the branch is gone": {func(_ *env, sv *countingSaver) {
+			sv.saved = sandbox.SavedWork{Branch: "own", Doubt: "the branch is gone"}
+		}, false, 1},
+		"no answer":         {func(_ *env, sv *countingSaver) { sv.err = errors.New("the host is away") }, false, 1},
+		"it can't be woken": {func(e *env, _ *countingSaver) { e.bill.deny = true }, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, sv, r := savedAndAsleep(t)
+			sv.mu.Lock()
+			tc.spoil(e, sv)
+			sv.mu.Unlock()
+			saves := sv.count()
+			e.setDate(r.ID, "-1 day")
+			passes(e.svc, 4)
+			got, disk := e.get(r.ID), e.drivers[r.ServiceID].State(r.ProviderRef)
+			if ended := got.State == protocol.CloudSandboxKilled && disk == ""; ended != tc.ends || sv.count() != saves+tc.saves || !tc.ends && (got.EndPermit != "" || disk != sandbox.ProviderPaused) {
+				t.Errorf("%s, permit %q, disk %q, %d more saves", got.State, got.EndPermit, disk, sv.count()-saves)
+			}
+		})
 	}
 }
 
@@ -221,42 +241,37 @@ func TestAWarningCoversOnlyWhatItNamed(t *testing.T) {
 	}
 }
 
-// What a server before TON-451 stored: only a result that something came after is set back, once, before anything ends.
+// Whatever an older server stored: nothing ends on it before another save.
 func TestResultsOfOlderServersAreCheckedFirst(t *testing.T) {
 	ctx := context.Background()
-	for name, tc := range map[string]struct {
-		after func(e *env, r db.CloudSandboxRow)
-		again bool
-	}{
-		"asleep since its save": {func(*env, db.CloudSandboxRow) {}, false},
-		"its pause was refused": {func(e *env, r db.CloudSandboxRow) {
-			e.wake(r.ID)
-			e.drivers[r.ServiceID].FailNext("pause", errors.New("too many paused"))
+	refused := func(e *env, r db.CloudSandboxRow, times int) {
+		e.wake(r.ID)
+		e.drivers[r.ServiceID].FailNext("pause", errors.New("too many paused"))
+		for range times {
 			e.idle(r.ID)
 			e.svc.Reconcile(ctx)
-		}, true},
-		"paused later, after a refusal": {func(e *env, r db.CloudSandboxRow) {
-			e.wake(r.ID)
-			e.drivers[r.ServiceID].FailNext("pause", errors.New("too many paused"))
-			for range 2 {
-				e.idle(r.ID)
-				e.svc.Reconcile(ctx)
-			}
+		}
+	}
+	for name, after := range map[string]func(e *env, r db.CloudSandboxRow){
+		"asleep since its save": func(*env, db.CloudSandboxRow) {},
+		"its pause was refused": func(e *env, r db.CloudSandboxRow) { refused(e, r, 1) },
+		"paused later, after a refusal": func(e *env, r db.CloudSandboxRow) {
+			refused(e, r, 2)
 			e.sql(`UPDATE cloud_sandboxes s SET save_until = (SELECT MAX(at) FROM cloud_sandbox_events e WHERE e.sandbox_id = s.id AND e.type = 'pause_refused') - INTERVAL '1 millisecond' WHERE id = $1`, r.ID)
 			e.sql(`DELETE FROM cloud_sandbox_events WHERE sandbox_id = $1 AND type IN ('resuming', 'resumed')`, r.ID)
-		}, true},
-		"its pause had no answer": {func(e *env, r db.CloudSandboxRow) {
+		},
+		"its pause had no answer": func(e *env, r db.CloudSandboxRow) {
 			e.wake(r.ID)
 			e.drivers[r.ServiceID].FailNext("pause", context.DeadlineExceeded)
 			e.idle(r.ID)
 			e.svc.Reconcile(ctx)
-		}, true},
-		"woken before its save": {func(e *env, r db.CloudSandboxRow) { e.wake(r.ID); e.idle(r.ID); e.svc.Reconcile(ctx) }, false},
-		"woken after its save":  {func(e *env, r db.CloudSandboxRow) { e.wake(r.ID); e.pauseByHand(r.ID) }, true},
+		},
+		"woken before its save": func(e *env, r db.CloudSandboxRow) { e.wake(r.ID); e.idle(r.ID); e.svc.Reconcile(ctx) },
+		"woken after its save":  func(e *env, r db.CloudSandboxRow) { e.wake(r.ID); e.pauseByHand(r.ID) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, sv, r := savedAndAsleep(t)
-			tc.after(e, r)
+			after(e, r)
 			e.sql(`UPDATE cloud_sandboxes SET save_outcome = 'saved' WHERE id = $1`, r.ID) // an older server left it
 			e.setDate(r.ID, "-1 day")
 			if e.get(r.ID).State == protocol.CloudSandboxRunning {
@@ -276,8 +291,8 @@ func TestResultsOfOlderServersAreCheckedFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			passes(next, 4)
-			if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || (sv.count() > saves) != tc.again {
-				t.Errorf("%s, %d more saves, want another one: %v", got.State, sv.count()-saves, tc.again)
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxKilled || sv.count() <= saves {
+				t.Errorf("%s, %d more saves", got.State, sv.count()-saves)
 			}
 		})
 	}

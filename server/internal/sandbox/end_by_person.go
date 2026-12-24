@@ -30,7 +30,7 @@ func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, r
 		return s.endAt(ctx, id, anyVersion, db.CloudPermitUnused, db.CloudDiskUse{}, actor, reason)
 	case !person:
 		return s.keepUsed(ctx, r, anyVersion, actor, reason, nil)
-	case !seen.Disk.Covers(r.Disk()), !s.savesFirst(r) && !seen.NoSave && r.SaveOutcome != db.CloudSaveSaved: // the save they counted on can't run any more
+	case !seen.Disk.Covers(r.Disk()), !s.savesFirst(r) && !seen.NoSave: // the save they counted on can't run any more
 		return r, &DisksInUseError{Disks: []db.CloudDiskUse{r.Disk()}}
 	case s.savesFirst(r):
 		// They have decided. It goes on when they close the page, or when a proxy gives up on the request.
@@ -42,8 +42,6 @@ func (s *Service) Kill(ctx context.Context, id string, seen Seen, actor Actor, r
 			return out, err
 		}
 		return s.endSaved(ctx, r.UseCount, out, seen, actor, reason)
-	case !seen.NoSave:
-		return s.endSaved(ctx, r.UseCount, r, seen, actor, reason)
 	}
 	return s.endAt(ctx, id, anyVersion, db.CloudPermitPerson, seen.Disk, actor, reason)
 }
@@ -96,9 +94,7 @@ func (s *Service) whileSame(ctx context.Context, use int64, r db.CloudSandboxRow
 func (s *Service) saveBeforeEnd(ctx context.Context, r db.CloudSandboxRow, actor Actor, reason string) (out db.CloudSandboxRow, done bool, err error) {
 	use := r.UseCount
 	if r.State != protocol.CloudSandboxRunning {
-		if r.State == protocol.CloudSandboxPaused && r.SaveOutcome == db.CloudSaveSaved {
-			return r, false, nil // it slept since that save, or the result would be gone (cloudLookAgain)
-		}
+		// Also when an earlier save found everything saved: the remote can have lost the branch since then (TON-467).
 		_, err := s.Resume(ctx, r.ID, actor)
 		cur, gerr := s.db.GetCloudSandbox(ctx, r.ID)
 		switch {

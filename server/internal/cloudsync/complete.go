@@ -179,7 +179,20 @@ fi
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
 git ls-remote -- "$url" 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
-if [ "$(awk -v ref="refs/heads/$cur" '$2 == ref { print $1 }' "$tmp/heads")" != "$sha" ]; then no "the remote does not have this commit"; fi
+at() { awk -v ref="refs/heads/$1" '$2 == ref { print $1 }' "$tmp/heads"; }
+# contains: the branch $1 of the remote has this commit in its history. Its tip is fetched when this clone doesn't know it.
+contains() {
+  tip=$(at "$1")
+  if [ -z "$tip" ]; then return 1; fi
+  if ! git cat-file -e "$tip^{commit}" 2> /dev/null; then
+    git fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-recurse-submodules -- "$url" "refs/heads/$1" >&2 || exit 1
+  fi
+  git merge-base --is-ancestor "$sha" "$tip"
+}
+if [ "$(at "$cur")" != "$sha" ] && ! contains "$cur" && ! contains "$default"; then
+  if [ -z "$(at "$cur")" ]; then no "the remote does not have this commit: the branch $cur is gone there, and $default does not contain it, as after a squash merge"; fi
+  no "the remote does not have this commit"
+fi
 awk '$1 ~ /^[0-9a-f]+$/ { print "^" $1 }' "$tmp/heads" > "$tmp/range"
 set -- --exclude='refs/remotes/*'
 if [ "$scope" = own ]; then
