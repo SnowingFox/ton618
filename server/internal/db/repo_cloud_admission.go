@@ -387,7 +387,7 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 	}
 
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes
-		SET state = $2, metered_at = CASE WHEN state = 'paused' THEN clock_timestamp() ELSE metered_at END, `+copies+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
+		SET state = $2, metered_at = CASE WHEN state = 'paused' THEN clock_timestamp() ELSE metered_at END, metered_unknown = metered_unknown AND state <> 'paused', `+copies+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
 		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), claim.Seconds()); err != nil {
 		return CloudAdmissionOutcome{}, cloudGuardError(err)
 	}

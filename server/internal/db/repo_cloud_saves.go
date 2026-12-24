@@ -13,7 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// CloudSave is one stored copy of a sandbox's disk (migration 122). Only a kept one was read back and checked, and its sandbox
+// CloudSave is one stored copy of a sandbox's disk (migration 123). Only a kept one was read back and checked, and its sandbox
 // was paused right after it.
 type CloudSave struct {
 	ID, WorkspaceID, SandboxID string

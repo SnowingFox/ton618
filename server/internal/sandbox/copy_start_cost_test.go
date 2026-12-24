@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
 // oneBoxHost answers the real E2B driver for one sandbox, like our own service.
@@ -23,6 +24,7 @@ type oneBoxHost struct {
 	ref, state            string
 	started, paused       time.Time
 	lookFails             bool // the first look at it
+	quiet                 bool // it says nothing about the sandbox once it was asked for a pause
 	connect               func(h *oneBoxHost, w http.ResponseWriter)
 	looks, starts, pauses int
 }
@@ -40,6 +42,10 @@ func (h *oneBoxHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path:
 		if h.looks++; h.looks == 1 && h.lookFails {
 			time.Sleep(1250 * time.Millisecond)
+			w.WriteHeader(503)
+			return
+		}
+		if h.quiet && h.pauses > 0 {
 			w.WriteHeader(503)
 			return
 		}
@@ -89,6 +95,10 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 			h.state, h.started = "running", time.Now()
 			refuse(500, `{}`)(h, w)
 		}}, 1, 1, true, false},
+		"it ran, and nobody knew since when it ran before": {&oneBoxHost{state: "paused", connect: func(h *oneBoxHost, w http.ResponseWriter) {
+			h.state, h.started = "running", time.Now()
+			refuse(500, `{}`)(h, w)
+		}}, 1, 1, true, false},
 		"stopped while it starts": {&oneBoxHost{state: "paused", connect: func(_ *oneBoxHost, w http.ResponseWriter) {
 			time.Sleep(2500 * time.Millisecond) // the copy looks every second whether it is still wanted
 			w.WriteHeader(500)
@@ -129,6 +139,9 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 					answer(h, w)
 				}
 			}
+			if strings.Contains(name, "nobody knew") { // a wake before the pause got no answer
+				e.sql(`UPDATE cloud_sandboxes SET metered_unknown = TRUE WHERE id = $1`, r.ID)
+			}
 			before, cost := e.billed(r.ID)
 			svc.CopyDisks(ctx)
 			first := e.get(r.ID)
@@ -143,6 +156,49 @@ func TestAFailedStartForACopyCostsOnlyWhatRan(t *testing.T) {
 			after, price := e.billed(r.ID)
 			if seconds := after - before; got.RunSeconds-r.RunSeconds != seconds || (seconds > 0) != tc.ran || (price > cost) != tc.ran || seconds > 5 {
 				t.Errorf("%d seconds on the row, %d billed for %d micros, want some: %v", got.RunSeconds-r.RunSeconds, seconds, price-cost, tc.ran)
+			}
+		})
+	}
+}
+
+// The provider says nothing until the reconciler asks. Then its own times decide too, and the time that it needed for the
+// start is free (TH-2784, second review of #459).
+func TestTheReconcilerSettlesTheStartOfACopy(t *testing.T) {
+	for name, ran := range map[string]bool{"it ran": true, "it never ran": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			e, c, r := newCopyEnv(t)
+			h := &oneBoxHost{ref: r.ProviderRef, state: "paused", quiet: true, started: time.Now().Add(-6 * time.Hour), paused: *r.PausedAt}
+			h.connect = func(h *oneBoxHost, w http.ResponseWriter) {
+				time.Sleep(2100 * time.Millisecond)
+				if ran {
+					h.state, h.started = "running", time.Now()
+					time.Sleep(1150 * time.Millisecond)
+				}
+				w.WriteHeader(502)
+			}
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			driver, err := e2b.New(e2b.Config{APIURL: srv.URL, APIKey: "test-only", Template: "base", HTTPClient: srv.Client()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			driver.Check(ctx, sandbox.CallMeta{})
+			svc := e.serves(func(*fake.Driver) sandbox.Driver { return driver })
+			svc.SetDiskCopier(c)
+			before, _ := e.billed(r.ID)
+			svc.CopyDisks(ctx)
+			if got := e.get(r.ID); got.State != protocol.CloudSandboxResuming || h.starts != 1 || h.pauses != 1 {
+				t.Fatalf("setup: %s, %d starts, %d pauses", got.State, h.starts, h.pauses)
+			}
+			h.mu.Lock()
+			h.quiet = false
+			h.mu.Unlock()
+			svc.Reconcile(ctx)
+			got := e.get(r.ID)
+			after, _ := e.billed(r.ID)
+			if want := map[bool]int64{true: 1}[ran]; got.State != protocol.CloudSandboxPaused || after-before != want || got.RunSeconds-r.RunSeconds != want {
+				t.Errorf("%s, %d seconds were billed and %d are on the row, want %d", got.State, after-before, got.RunSeconds-r.RunSeconds, want)
 			}
 		})
 	}
