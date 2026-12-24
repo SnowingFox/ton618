@@ -221,6 +221,7 @@ func (s *Server) handleGetThread(w http.ResponseWriter, r *http.Request) {
 						detail.Turns[i].WaitingOnTasks = waitingOn
 					}
 					detail.Turns[i].Reconnecting = s.coordinator.ActiveTurnReconnecting(id)
+					detail.Turns[i].Retrying = s.coordinator.ActiveTurnRetrying(id)
 				}
 			}
 		}

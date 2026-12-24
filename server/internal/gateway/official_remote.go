@@ -240,6 +240,7 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		h[k] = vs
 	}
 	h.Set(RequestIDHeader, reqID)
+	w = g.tellTurn(w, p, endpoint)
 	w.WriteHeader(resp.StatusCode)
 	rc := http.NewResponseController(w)
 	_ = rc.Flush()

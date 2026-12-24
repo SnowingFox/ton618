@@ -6,7 +6,7 @@ import type { ChatRoom } from "../workstreams/chat-presentation";
 import { queuedForCheckoutHint } from "./checkout-status-model";
 import { SandboxStatusLine } from "./cloud-transcript-lines";
 import { SERVER_RESTARTED_LABEL } from "./llm-error-notice";
-import { MachineStatusLine, TurnRetryLine } from "./machine-turn-status";
+import { MachineStatusLine } from "./machine-turn-status";
 import { SetupEnvironmentLine } from "./setup-environment-block";
 import type { SetupEnvironmentView } from "./setup-environment-model";
 import { formatWaitingLabel, type WaitingHint } from "./transcript-model";
@@ -22,8 +22,6 @@ export interface TurnPreStreamStatusProps {
   setupStandaloneRow: React.ReactNode;
   repoWaiting: boolean;
   waitingForRepo?: string;
-  machineWaking: boolean;
-  retrying?: TurnRecord["retrying"];
 }
 
 export function TurnPreStreamStatus({
@@ -37,8 +35,6 @@ export function TurnPreStreamStatus({
   setupStandaloneRow,
   repoWaiting,
   waitingForRepo,
-  machineWaking,
-  retrying,
 }: TurnPreStreamStatusProps): React.JSX.Element {
   return (
     <>
@@ -59,7 +55,6 @@ export function TurnPreStreamStatus({
           </TextShimmer>
         </div>
       )}
-      {!machineWaking && retrying && <TurnRetryLine retrying={retrying} />}
     </>
   );
 }

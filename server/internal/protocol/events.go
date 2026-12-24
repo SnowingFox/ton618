@@ -115,6 +115,9 @@ type StreamEvent struct {
 	// it (true), or it is back (false).
 	Reconnecting *bool `json:"reconnecting,omitempty"`
 
+	// turn_waiting (TON-459): false = the model answers again, so the wait of an earlier turn_retrying is over.
+	Retrying *bool `json:"retrying,omitempty"`
+
 	// sandbox_status (TON-203): the turn is waiting for its cloud sandbox (Status = stage:
 	// requesting|starting|resuming|connecting|ready|failed, Message = one line). SandboxID is
 	// the cloud_sandboxes id; StartedFrom is "snapshot" or "template" on starting.

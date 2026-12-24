@@ -41,8 +41,9 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 			} `json:"usage"`
 			// ACP usage_update: tokens in the context window after the latest step, and the
 			// window size.
-			Used *int64 `json:"used"`
-			Size *int64 `json:"size"`
+			Used *int64                     `json:"used"`
+			Size *int64                     `json:"size"`
+			Meta map[string]json.RawMessage `json:"_meta"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &p) != nil {
@@ -51,6 +52,9 @@ func (t *openCodeACPTurn) handleNotification(method string, params json.RawMessa
 
 	kind := firstNonEmpty(p.Update.SessionUpdate, p.Update.Type)
 	switch kind {
+	case "session_info_update":
+		t.handleRetry(p.SessionID, p.Update.Meta["opencode/retry"])
+
 	case "agent_thought_chunk":
 		text := extractACPContentText(p.Update.Content)
 		if text == "" {

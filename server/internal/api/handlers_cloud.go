@@ -259,27 +259,16 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 	default:
 		f.OwnerUserID = c.userID
 	}
-	rows, next, err := s.db.ListCloudSandboxes(r.Context(), f)
-	if err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
-	if c.threads, err = s.threadsOfSandboxes(r.Context(), rows); err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
-	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
-	for _, row := range rows {
-		_, full, manage := s.sandboxAccess(r.Context(), c, row)
-		if matchTells(f, row, s.maySeeOnly(c.p, row.ProjectOnlyUserID), full || !manage) {
-			continue
-		}
-		out.Sandboxes = append(out.Sandboxes, s.sandboxView(r.Context(), c.p, row, full, manage))
-	}
-	if len(out.Sandboxes) == 0 {
-		out.Next = "" // it would tell that something matches
-	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeSandboxPage(w, r, f, func(rows []db.CloudSandboxRow) (show func(db.CloudSandboxRow) (protocol.CloudSandbox, bool), err error) {
+		c.threads, err = s.threadsOfSandboxes(r.Context(), rows)
+		return func(row db.CloudSandboxRow) (protocol.CloudSandbox, bool) {
+			_, full, manage := s.sandboxAccess(r.Context(), c, row)
+			if matchTells(f, row, s.maySeeOnly(c.p, row.ProjectOnlyUserID), full || !manage) {
+				return protocol.CloudSandbox{}, false
+			}
+			return s.sandboxView(r.Context(), c.p, row, full, manage), true
+		}, err
+	})
 }
 
 func cloudFilterFrom(w http.ResponseWriter, r *http.Request) (db.CloudSandboxFilter, bool) {
@@ -287,7 +276,7 @@ func cloudFilterFrom(w http.ResponseWriter, r *http.Request) (db.CloudSandboxFil
 	f := db.CloudSandboxFilter{
 		ThreadID: strings.TrimSpace(q.Get("threadId")), ProjectID: strings.TrimSpace(q.Get("projectId")),
 		Kind: strings.TrimSpace(q.Get("kind")), Query: strings.TrimSpace(q.Get("q")), Cursor: strings.TrimSpace(q.Get("cursor")),
-		ServiceID: strings.TrimSpace(q.Get("serviceId")),
+		ServiceID: strings.TrimSpace(q.Get("serviceId")), Limit: 50,
 	}
 	for _, st := range strings.Split(q.Get("state"), ",") {
 		if st = strings.TrimSpace(st); st == "" {

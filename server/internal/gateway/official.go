@@ -76,6 +76,8 @@ type ModelGatewayConfig struct {
 	LocalMode bool
 	// OnTurnAdmissionDenied fires when a mid-turn model call is refused admission (e.g. 402 out_of_credits).
 	OnTurnAdmissionDenied func(threadID, turnID, code, message string)
+	// OnTurnModelAnswer is told the status of each model call of a turn, and how long the provider asked to wait. It must not block.
+	OnTurnModelAnswer func(threadID, turnID string, status int, wait time.Duration)
 	// Client is the upstream HTTP client (default: no overall timeout; the request context
 	// bounds every call).
 	Client *http.Client
@@ -104,6 +106,7 @@ type ModelGateway struct {
 	relay                 *Relay
 	localMode             bool
 	onTurnAdmissionDenied func(threadID, turnID, code, message string)
+	onTurnModelAnswer     func(threadID, turnID string, status int, wait time.Duration)
 	client                *http.Client
 	byokClient            *http.Client // BYOK upstreams: public addresses only outside local mode (TON-20)
 	prices                *priceCatalog
@@ -138,6 +141,7 @@ func NewModelGateway(cfg ModelGatewayConfig) *ModelGateway {
 		relay:                 cfg.Relay,
 		localMode:             cfg.LocalMode,
 		onTurnAdmissionDenied: cfg.OnTurnAdmissionDenied,
+		onTurnModelAnswer:     cfg.OnTurnModelAnswer,
 		client:                cfg.Client,
 		now:                   cfg.Now,
 		routeCache:            map[string]cachedRoute{},
@@ -641,7 +645,7 @@ func (g *ModelGateway) forward(w http.ResponseWriter, r *http.Request, c call) {
 	ctx, endSpan := telemetry.StartSpan(ctx, "model.call")
 	sc := telemetry.SpanContextFromContext(ctx)
 
-	mw := newMeteredWriter(w, WireFormatFor("/v1"+c.endpoint), g.now)
+	mw := newMeteredWriter(g.tellTurn(w, c.p, c.endpoint), WireFormatFor("/v1"+c.endpoint), g.now)
 	var status int
 	var errMsg string
 	if (c.baseURL == "" || c.forceRelayOnly) && c.relayFallback && g.relay != nil {
@@ -815,35 +819,6 @@ func (g *ModelGateway) viaRelay(mw *meteredWriter, r *http.Request, c call) {
 func isDialError(err error) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial"
-}
-
-// copyRequestHeaders forwards client headers except hop-by-hop, credentials, forwarding and
-// encoding headers (the transport negotiates compression and decodes it, so usage parsing
-// always sees plain bytes).
-func copyRequestHeaders(dst, src http.Header) {
-	for k, vs := range src {
-		switch strings.ToLower(k) {
-		case "authorization", "x-api-key", "cookie", "accept-encoding", "traceparent", "tracestate",
-			"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "true-client-ip", "forwarded",
-			strings.ToLower(RequestIDHeader):
-			continue
-		}
-		if isHopByHop(k) {
-			continue
-		}
-		dst[k] = append([]string(nil), vs...)
-	}
-}
-
-func skipResponseHeader(k string) bool {
-	if isHopByHop(k) {
-		return true
-	}
-	switch strings.ToLower(k) {
-	case "set-cookie", "content-encoding":
-		return true
-	}
-	return false
 }
 
 func writeGatewayError(w http.ResponseWriter, status int, code, msg string) {

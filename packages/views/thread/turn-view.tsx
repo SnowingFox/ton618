@@ -474,13 +474,11 @@ export const TurnView = React.memo(function TurnView({
       setupStandaloneRow={setupStandaloneRow}
       repoWaiting={repoWaiting}
       waitingForRepo={waitingForRepo}
-      machineWaking={machineWaking}
-      retrying={room ? undefined : retrying}
     />
   );
   const retryingStatusNode =
     room && hasRetryingPreStream ? (
-      retrying && !reconnecting ? <TurnRetryLine retrying={retrying} /> : <ReconnectingLine />
+      retrying && !reconnecting ? <TurnRetryLine threadId={threadId} retrying={retrying} /> : <ReconnectingLine />
     ) : null;
   // What Cloud stopped or never started is one line with the turn's Retry in it (TON-425).
   const cloud = cloudNotices({ turn, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
@@ -610,6 +608,7 @@ export const TurnView = React.memo(function TurnView({
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
           {segmentStream}
+          {!machineWaking && retrying && <TurnRetryLine threadId={threadId} retrying={retrying} />}
           {failedFallbackNode}
           {turnFooterNode}
         </WorkstreamCaptainFrame>

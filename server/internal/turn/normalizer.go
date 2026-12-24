@@ -42,6 +42,7 @@ type Normalizer struct {
 	planProposed   bool
 	waitingOnTasks int
 	reconnecting   bool
+	retrying       *protocol.TurnRetry // the wait of the last turn_retrying, until the model says something
 	lastUsage      *protocol.TurnUsage
 	finalText      strings.Builder
 }
@@ -150,7 +151,15 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	n.waitForRoom()
 	n.mu.Lock()
 	switch ev.Type {
+	case "turn_retrying":
+		n.retrying = retryOf(ev)
 	case "turn_waiting":
+		if ev.Retrying != nil {
+			n.retrying = nil
+			count := n.waitingOnTasks
+			ev.WaitingOn = &count
+			break
+		}
 		if ev.Reconnecting != nil {
 			// The same event type, so a tab with an older web build keeps working: it reads
 			// waitingOn and ignores the rest.
@@ -166,7 +175,7 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 		}
 	case "text_delta", "thinking_delta", "tool_call_started", "turn_steered",
 		"turn_completed", "turn_failed", "turn_cancelled":
-		n.waitingOnTasks = 0
+		n.waitingOnTasks, n.retrying = 0, nil
 	}
 	if ev.Type == "turn_completed" || ev.Type == "turn_failed" || ev.Type == "turn_cancelled" {
 		n.reconnecting = false

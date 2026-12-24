@@ -68,6 +68,7 @@ export interface TurnSegmentStreamProps {
   hasAnyErrorBlock: boolean;
   hasSetupPreStream: boolean;
   setupPreStream?: React.ReactNode;
+  /** The agent waits before it asks the model again: it isn't reasoning meanwhile. */
   hasRetryingPreStream: boolean;
   retryingStatus?: React.ReactNode;
   cancelledNote?: string;
@@ -409,6 +410,7 @@ export function TurnSegmentStream({
                   stepCount={chunk.blocks.length + (chunkSetupRow ? 1 : 0)}
                   aggregateSummary={chunkAggregateSummary}
                   lineStats={chunkLineStats}
+                  showLiveActivity={!hasRetryingPreStream}
                   currentActivity={chunkLiveActivity}
                   verbSeed={`${turn.id}:${chunk.id}`}
                 >
@@ -457,6 +459,7 @@ export function TurnSegmentStream({
                     estimatedTokens={isLastSegment ? estimatedTokens : undefined}
                     hasFinalAnswer={false}
                     stepCount={trailingSetupRow ? 1 : 0}
+                    showLiveActivity={!hasRetryingPreStream}
                     currentActivity={trailingLiveActivity}
                     verbSeed={`${turn.id}:${trailingWorkId}`}
                   >
@@ -484,6 +487,7 @@ export function TurnSegmentStream({
                   startedAtMs={lastMainAgentActivityMs(seg.blocks) ?? segStartedAtMs}
                   hasFinalAnswer={false}
                   stepCount={0}
+                  showLiveActivity={!hasRetryingPreStream}
                   currentActivity={deriveLiveActivity(pendingInteractiveBlocks, {
                     runningSubagents: segRunningSubagents,
                   })}

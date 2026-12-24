@@ -109,6 +109,11 @@ func setupModelGateway(
 				c.RecordGatewayError(threadID, turnID, code, message)
 			}
 		},
+		OnTurnModelAnswer: func(threadID, turnID string, status int, wait time.Duration) {
+			if c := coordinatorRef.Load(); c != nil {
+				c.ModelAnswered(threadID, turnID, status, wait)
+			}
+		},
 		RouteResolverForUser: func(ctx context.Context, workspaceID, userID, routeID, modelKey string) (gateway.RouteTarget, error) {
 			srv := apiServerRef.Load()
 			if srv == nil {
