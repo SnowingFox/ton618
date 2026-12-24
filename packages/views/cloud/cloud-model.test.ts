@@ -78,6 +78,7 @@ test("a sandbox without its thread says deleted only when that ended it", () => 
   expect(cloudThreadName(sandbox({ thread: { id: "th", code: "TH-7" } as CloudSandbox["thread"] }))).toBe("TH-7");
   expect(cloudThreadName(sandbox({ display: "ended", endReason: "thread_deleted" }))).toBe("Thread deleted");
   expect(cloudThreadName(sandbox({ display: "ended", endReason: "idle" }))).toBe("A thread you can't open");
+  expect(cloudThreadName(sandbox({ noThread: true }))).toBe("No thread uses it any more");
 });
 
 describe("cloudRunMs", () => {

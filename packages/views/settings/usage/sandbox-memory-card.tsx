@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeftRight, Ellipsis, Info, Pause, Square, SquareArrowOutUpRight } from "lucide-react";
-import { useCloudConfig, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
+import { isSharedSandbox, useCloudConfig, useCloudEndQuestion, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
 import {
   Button,
   DropdownMenu,
@@ -20,6 +20,7 @@ import { CLOUD_STATES, gbText } from "../../cloud/cloud-model";
 import { CloudSizePicker } from "../../cloud/cloud-size-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
+import { SharedSandboxThreads } from "../../cloud/shared-sandbox-threads";
 import { AppLink, useNavigation } from "../../navigation";
 import { useSettingsWorkspace } from "../settings-workspace";
 import { UsageCard } from "./usage-parts";
@@ -149,16 +150,24 @@ function SandboxRow({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbo
             {sb.threadTitle || sb.threadCode}
           </AppLink>
         ) : (
-          <span className="min-w-0 truncate text-muted-foreground-1">A thread you can't open</span>
+          <span className="min-w-0 truncate text-muted-foreground-1">{sb.noThread ? "No thread uses it any more" : "A thread you can't open"}</span>
         )}
         <span className={cn("ml-auto shrink-0 tabular-nums", paused ? "text-muted-foreground-3" : "text-foreground")}>{gbText(sb.memoryMb)} GB</span>
         {elsewhere ? <SwitchMenu sandbox={sb} to={elsewhere} /> : <RowMenu sandbox={sb} onOpenSandbox={onOpenSandbox} />}
       </div>
       <span className="pl-5 text-micro text-muted-foreground-3 tabular-nums">
-        {[state + (sb.since ? ` since ${when(sb.since)}` : ""), paused && sb.keepUntil && `kept until ${day(sb.keepUntil)}`, elsewhere && `in ${elsewhere.name}`].filter(Boolean).join(" · ")}
+        {[state + (sb.since ? ` since ${when(sb.since)}` : ""), paused && sb.keepUntil && `kept until ${day(sb.keepUntil)}`, elsewhere && `in ${elsewhere.name}`, sharingText(sb)].filter(Boolean).join(" · ")}
       </span>
+      <SharedSandboxThreads sandbox={sb} linked={!elsewhere} className="pt-0.5 pl-5" />
     </div>
   );
+}
+
+/** Time and cost are recorded once, for the thread the row is named after. */
+function sharingText(sb: CloudMemorySandbox): string | false {
+  const others = (sb.sharedWith?.length ?? 0) + (sb.sharedHidden ?? 0);
+  if (sb.sharedClosed && others > 0) return "its threads get their own at their next turn";
+  return isSharedSandbox(sb) && others > 0 && `shared by ${others + 1} threads, its time counts for the first`;
 }
 
 function MenuTrigger({ sandbox: sb }: { sandbox: CloudMemorySandbox }): React.JSX.Element {
@@ -187,11 +196,10 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
   const nav = useNavigation();
   const pause = usePauseCloudSandbox();
   const end = useKillCloudSandbox();
-  // What the person saw when they were asked: their answer is about that.
-  const [asked, setAsked] = React.useState<CloudMemorySandbox | null>(null);
   const onError = (e: Error) => toast.error(e.message);
+  const { asked, reading, ask, clear } = useCloudEndQuestion(sb, onError);
   return (
-    <DropdownMenu onOpenChange={(open) => { if (!open) setAsked(null); }}>
+    <DropdownMenu onOpenChange={(open) => { if (!open) clear(); }}>
       <MenuTrigger sandbox={sb} />
       <DropdownMenuContent align="end" className="w-52 flat-overlay">
         {sb.threadId && (
@@ -212,13 +220,13 @@ function RowMenu({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbox; 
         <DropdownMenuItem
           variant="destructive"
           closeOnClick={Boolean(asked)}
-          disabled={end.isPending || sb.state === "killing"}
+          disabled={reading || end.isPending || sb.state === "killing"}
           className="data-[variant=destructive]:data-[highlighted]:bg-popover-hover"
-          onClick={() => (asked ? end.mutate({ id: asked.id, seen: endSeen(asked) }, { onError }) : setAsked(sb))}
+          onClick={() => (asked ? end.mutate({ id: asked.id, seen: endSeen(asked) }, { onError }) : void ask())}
         >
           <Square /> {asked ? "Confirm: end" : "End"}
         </DropdownMenuItem>
-        {asked && <EndSandboxWarning sandbox={{ ...asked, busy: asked.working }} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
+        {asked && <EndSandboxWarning sandbox={asked} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

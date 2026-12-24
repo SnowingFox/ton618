@@ -135,7 +135,10 @@ func (s *Server) flushAndRetireThreadDriveMirror(ctx context.Context, before pro
 		}
 		return err
 	}
-	_, execTarget, err := s.cloudExecTarget(ctx, tgtCfg, before.ID)
+	if left, err := s.leavesSharedSandbox(ctx, before); err != nil || left {
+		return err
+	}
+	_, execTarget, err := s.cloudExecTarget(withServerWork(ctx), tgtCfg, before.ID)
 	if err != nil {
 		if errors.Is(err, errSandboxNotRunning) {
 			return nil
@@ -231,7 +234,7 @@ func (s *Server) retireOneDisallowedCrewDriveMirror(ctx context.Context, beforeC
 		}
 		return
 	}
-	_, execTarget, err := s.cloudExecTarget(retireCtx, tgtCfg, crew.ID)
+	_, execTarget, err := s.cloudExecTarget(withServerWork(retireCtx), tgtCfg, crew.ID)
 	if err != nil {
 		if !errors.Is(err, errSandboxNotRunning) {
 			log.Printf("drive: visibility tighten exec target for crew %s: %s", crew.ID, errkind.Of(err))

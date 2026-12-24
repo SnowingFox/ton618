@@ -330,6 +330,24 @@ describe('ton cloud', () => {
     expect(plain(yes.output.stdout)).toContain(`Ending sandbox ${SBX_RUN} (E2B · default · ${REQ_RUN})`);
   });
 
+  test('kill asks with the names of the other threads whose work is in a shared sandbox (TON-430)', async () => {
+    const asked: string[] = [];
+    const ask = async (sharing: Partial<CloudSandbox>) => {
+      const { runtime } = createTestRuntime(
+        (request) =>
+          request.method === 'GET' && request.path === `/api/cloud/sandboxes/${SBX_RUN}`
+            ? { body: { ...detail, sandbox: { ...running, ...sharing } } }
+            : handler(request),
+        { isTTY: true, confirm: async (question) => { asked.push(question); return false; } }
+      );
+      expect(await runCli(ton('cloud', 'kill', SBX_RUN), '/repo', runtime)).toBe(1);
+    };
+    await ask({});
+    await ask({ sharedWith: [{ id: 'th-2', code: 'TH-13', title: 'Prices' }], sharedHidden: 1 });
+    expect(asked[0]).toStartWith(`End sandbox ${SBX_RUN}? Its work is saved first.`);
+    expect(asked[1]).toStartWith(`End sandbox ${SBX_RUN}? It holds work of "Fix login", "Prices" and 1 more thread. Every turn that runs in it stops. Its work is saved first.`);
+  });
+
   test('kill says that a paused sandbox may wake up to be saved', async () => {
     const asked: string[] = [];
     const paused: MockRouteHandler = (req) =>

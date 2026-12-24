@@ -86,6 +86,11 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
 		return tgtCfg, nil, errSandboxNotRunning
 	}
+	if ctx.Value(serverWorkKey{}) == nil {
+		if ok, err := s.readsSandboxDisk(ctx, auth.FromContext(ctx), row); err != nil || !ok {
+			return tgtCfg, nil, errSandboxNotRunning
+		}
+	}
 	nodeID := sandbox.NodeIDFor(row.ID)
 	rt, err := node.ResolveNode(s.nodeLookup(), nodeID)
 	if err != nil {
@@ -103,6 +108,14 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 		return cfg, nil, err
 	}
 	return cfg, et, nil
+}
+
+// serverWorkKey marks work that the server does in a sandbox because of a request, and whose result the caller never sees:
+// it must not depend on what the caller may open.
+type serverWorkKey struct{}
+
+func withServerWork(ctx context.Context) context.Context {
+	return context.WithValue(ctx, serverWorkKey{}, true)
 }
 
 // cloudEditKey marks the context of a request that may change files in a sandbox.
@@ -362,6 +375,9 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 	}
 	row, err := s.db.GetLiveThreadSandbox(r.Context(), threadID)
 	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+		return nil, tgtCfg, false
+	}
+	if ok, err := s.readsSandboxDisk(ctx, auth.FromContext(r.Context()), row); err != nil || !ok {
 		return nil, tgtCfg, false
 	}
 	nodeID := sandbox.NodeIDFor(row.ID)

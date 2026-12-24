@@ -21,6 +21,7 @@ import {
   useApi,
   useCloudConfig,
   useExtendCloudSandbox,
+  useCloudEndQuestion,
   useKillCloudSandbox,
   usePauseCloudSandbox,
   useResumeCloudSandbox,
@@ -253,8 +254,8 @@ export function CloudFooterSummary({
             {showMenu && (
               <CloudOwnerMenu
                 threadId={thread.id}
-                sandbox={live}
-                config={config}
+                from={thread.parentThreadId || thread.id}
+                sandbox={live} config={config}
                 canDownload={canDownload}
                 readOnly={readOnly}
               />
@@ -325,13 +326,13 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 
 /** ⋯ in the popover header: sandbox controls for owners/admins + Download changes (works offline). */
 function CloudOwnerMenu({
-  threadId,
+  threadId, from,
   sandbox,
   config,
   canDownload = false,
   readOnly = false,
 }: {
-  threadId?: string;
+  threadId?: string; from?: string;
   sandbox: CloudSandbox | null;
   config: CloudConfig | undefined;
   canDownload?: boolean;
@@ -343,8 +344,8 @@ function CloudOwnerMenu({
   const resume = useResumeCloudSandbox();
   const extend = useExtendCloudSandbox();
   const kill = useKillCloudSandbox();
-  // What the person saw when they were asked. Their answer is about that, not about what the sandbox is by then.
-  const [asked, setAsked] = React.useState<CloudSandbox | null>(null);
+  const onErr = (e: Error) => toast.error(e.message);
+  const { asked, reading, ask, clear } = useCloudEndQuestion(sandbox, onErr);
   const [downloading, setDownloading] = React.useState<"zip" | "patch" | null>(null);
   const canManage =
     !readOnly &&
@@ -357,7 +358,6 @@ function CloudOwnerMenu({
   const paused = canManage && sandbox!.state === "paused";
   const unavailable = Boolean(sandbox?.unavailable);
   const canPause = running && !sandbox!.busy && !unavailable && config?.provider?.pause !== false;
-  const onErr = (e: Error) => toast.error(e.message);
   const download = async (format: "zip" | "patch") => {
     if (!threadId || downloading) return;
     setDownloading(format);
@@ -373,7 +373,7 @@ function CloudOwnerMenu({
   return (
     <DropdownMenu
       onOpenChange={(o) => {
-        if (!o) setAsked(null);
+        if (!o) clear();
       }}
     >
       <DropdownMenuTrigger
@@ -443,27 +443,18 @@ function CloudOwnerMenu({
           </DropdownMenuItem>
         )}
         {(running || paused) && <DropdownMenuSeparator />}
-        {canManage && sandbox && (asked ? (
+        {canManage && sandbox && (
           <DropdownMenuItem
-            closeOnClick
-            disabled={kill.isPending}
-            onClick={() => kill.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr })}
+            closeOnClick={Boolean(asked)}
+            disabled={reading || kill.isPending}
+            onClick={() => (asked ? kill.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => toast.success("Ending sandbox"), onError: onErr }) : void ask())}
             className="text-destructive data-[highlighted]:text-destructive"
           >
             <Square className="size-3.5" />
-            <span className="flex-1">Confirm: end sandbox</span>
+            <span className="flex-1">{asked ? "Confirm: end sandbox" : "End sandbox"}</span>
           </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            closeOnClick={false}
-            onClick={() => setAsked(sandbox)}
-            className="text-destructive data-[highlighted]:text-destructive"
-          >
-            <Square className="size-3.5" />
-            <span className="flex-1">End sandbox</span>
-          </DropdownMenuItem>
-        ))}
-        {canManage && asked && <EndSandboxWarning sandbox={asked} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
+        )}
+        {canManage && asked && <EndSandboxWarning sandbox={asked} from={from} className="block px-2 pt-0.5 pb-1.5 text-micro" />}
       </DropdownMenuContent>
     </DropdownMenu>
   );

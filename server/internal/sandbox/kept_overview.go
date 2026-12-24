@@ -60,7 +60,7 @@ func (s *Service) KeepProjectSandboxes(ctx context.Context, projectID string) {
 		if projectID == "" || r.ProjectID != projectID || r.ThreadID == "" || r.State != protocol.CloudSandboxRunning || r.BusyHolder != "" || s.Busy(r.ID) {
 			continue
 		}
-		unlock, err := s.tryLockThread(ctx, r.ThreadID)
+		unlock, err := s.tryLockThreads(ctx, r)
 		if err != nil {
 			continue // a turn is starting: it is paused when it is idle
 		}

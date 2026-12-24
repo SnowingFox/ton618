@@ -269,7 +269,7 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 	recheckAccess := func(rctx context.Context) error {
 		return s.recheckCloudSandboxAccess(rctx, r, row.ID)
 	}
-	untrack := s.cloudWS.register(caller.workspaceID, caller.userID, realtime.CredentialFromContext(r.Context()), row.ThreadID, recheckAccess, func() {
+	untrack := s.cloudWS.register(caller.workspaceID, caller.userID, realtime.CredentialFromContext(r.Context()), row.ThreadID, row.ID, recheckAccess, func() {
 		closeClient(realtime.CloseAccessRevoked, "access revoked")
 		cancel()
 	})

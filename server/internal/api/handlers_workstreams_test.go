@@ -397,13 +397,15 @@ func TestWorkstreamMemberRemovalImmediatelyClosesCloudWS(t *testing.T) {
 			Role:        role,
 		}))
 		caller := f.srv.cloudCallerOf(req)
-		recheck := f.srv.cloudWSThreadRevalidator(req, db.CloudSandboxRow{
-			ID:          "sb-test",
-			WorkspaceID: ws,
-			ThreadID:    threadID,
-		}, caller)
+		box := "sb-test-" + threadID
+		if _, err := f.store.Pool().Exec(ctx, `INSERT INTO cloud_sandboxes (id, workspace_id, thread_id, kind, state, request_id) VALUES ($1, $2, $3, 'thread', 'running', $1)
+			ON CONFLICT DO NOTHING`, box, ws, threadID); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_sandboxes WHERE id = $1`, box) })
+		recheck := f.srv.cloudWSThreadRevalidator(req, db.CloudSandboxRow{ID: box, WorkspaceID: ws, ThreadID: threadID}, caller)
 		var revoked atomic.Bool
-		unreg := f.srv.registerCloudWS(req, caller, threadID, recheck, func() {
+		unreg := f.srv.registerCloudWS(req, caller, threadID, "", recheck, func() {
 			revoked.Store(true)
 		})
 		t.Cleanup(unreg)

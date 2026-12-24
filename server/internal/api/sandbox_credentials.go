@@ -91,32 +91,49 @@ func (s *Server) resolveSandboxCredentialScope(ctx context.Context, id node.Node
 	}
 
 	sideThread := false
-	actingUID := ownerThread.CreatedByUserID
 	claimed := strings.TrimSpace(reqThreadID)
+	mismatch := func(why string) (sandboxCredentialScope, error) {
+		s.auditSandboxCredentialDenied(workspaceID, id, "thread_mismatch", map[string]any{
+			"claimedThreadId": claimed,
+			"boundThreadId":   ownerThread.ID,
+		})
+		return out, errors.New(why)
+	}
+	shared, err := s.diskIsShared(ctx, sb.ID)
+	if err != nil {
+		return out, errors.New("the sandbox's threads can't be read")
+	}
+	if shared && claimed == "" {
+		return mismatch("a shared sandbox has to say which thread asks")
+	}
+	actingUID := ownerThread.CreatedByUserID
 	if claimed != "" && claimed != ownerThread.ID {
 		reqTh, terr := s.db.GetThread(ctx, claimed)
-		if terr != nil || reqTh.WorkspaceID != workspaceID || strings.TrimSpace(reqTh.ParentThreadID) == "" {
-			s.auditSandboxCredentialDenied(workspaceID, id, "thread_mismatch", map[string]any{
-				"claimedThreadId": claimed,
-				"boundThreadId":   ownerThread.ID,
-			})
-			return out, errors.New("thread does not belong to this sandbox")
+		if terr != nil || reqTh.WorkspaceID != workspaceID {
+			return mismatch("thread does not belong to this sandbox")
 		}
-		parent, ok := s.sideThreadParent(ctx, reqTh)
-		if !ok || parent.ID != ownerThread.ID {
-			s.auditSandboxCredentialDenied(workspaceID, id, "thread_mismatch", map[string]any{
-				"claimedThreadId": claimed,
-				"boundThreadId":   ownerThread.ID,
-			})
-			return out, errors.New("side thread does not belong to this sandbox")
+		worker := reqTh
+		if strings.TrimSpace(reqTh.ParentThreadID) != "" {
+			parent, ok := s.sideThreadParent(ctx, reqTh)
+			if !ok {
+				return mismatch("side thread does not belong to this sandbox")
+			}
+			worker, sideThread = parent, true
 		}
-		sideThread = true
-		actingUID = reqTh.CreatedByUserID
+		if works, werr := s.db.ThreadWorksInSandbox(ctx, sb.ID, worker.ID); werr != nil || !works {
+			return mismatch("thread does not belong to this sandbox")
+		}
+		ownerThread, actingUID = worker, reqTh.CreatedByUserID
+	}
+	if shared { // its disk may have been closed for this thread since its turn began
+		if fits, ferr := s.db.CloudDiskFits(ctx, sb.ID, ownerThread.ID); ferr != nil || !fits {
+			return mismatch("this thread may no longer work in this sandbox")
+		}
 	}
 
-	// Refuse write credentials whenever any read-only side thread currently holds this sandbox,
+	// Refuse write credentials whenever any read-only side thread currently holds this sandbox, on any server,
 	// even if the caller unset TON618_THREAD_ID or forged the parent's TON618_THREAD_ID (TON-257).
-	if (s.cloud != nil && s.cloud.HasSideThreadHolder(sb.ID)) || s.hasActiveSideThreadTurn(ctx, workspaceID, ownerThread.ID) {
+	if (s.cloud != nil && s.cloud.SideThreadHolds(ctx, sb.ID)) || s.hasActiveSideThreadTurn(ctx, workspaceID, sb) {
 		sideThread = true
 	}
 	if action != "" && sideThread && action != string(grants.ActionRead) {
@@ -154,18 +171,21 @@ func (s *Server) resolveSandboxCredentialScope(ctx context.Context, id node.Node
 }
 
 // hasActiveSideThreadTurn checks in-memory active coordinator turns for any side thread whose
-// parent is ownerThreadID (defense in depth alongside sandbox.Service.HasSideThreadHolder).
-func (s *Server) hasActiveSideThreadTurn(ctx context.Context, workspaceID, ownerThreadID string) bool {
-	if s.coordinator == nil || s.db == nil || ownerThreadID == "" {
+// parent works in sb (defense in depth alongside sandbox.Service.HasSideThreadHolder).
+func (s *Server) hasActiveSideThreadTurn(ctx context.Context, workspaceID string, sb db.CloudSandboxRow) bool {
+	if s.coordinator == nil || s.db == nil || sb.ThreadID == "" {
 		return false
 	}
 	active := s.coordinator.ActiveTurns()
 	for tid := range active {
-		if tid == ownerThreadID {
+		if tid == sb.ThreadID {
 			continue
 		}
 		th, err := s.db.GetThread(ctx, tid)
-		if err == nil && th.WorkspaceID == workspaceID && strings.TrimSpace(th.ParentThreadID) == ownerThreadID {
+		if err != nil || th.WorkspaceID != workspaceID || strings.TrimSpace(th.ParentThreadID) == "" {
+			continue
+		}
+		if works, err := s.db.ThreadWorksInSandbox(ctx, sb.ID, th.ParentThreadID); err != nil || works {
 			return true
 		}
 	}

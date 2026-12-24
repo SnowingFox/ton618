@@ -214,7 +214,7 @@ func cloudGateMessage(err error) string {
 		return strings.TrimPrefix(msg, sandbox.ErrOutOfCredits.Error()+": ")
 	case protocol.CloudErrKeptLimitReached:
 		return strings.TrimPrefix(msg, sandbox.ErrKeptLimit.Error()+": ")
-	case protocol.CloudErrLimitReached:
+	case protocol.CloudErrLimitReached, protocol.CloudErrWorkElsewhere:
 		return msg
 	case protocol.CloudErrFull:
 		return "Cloud has no room for this sandbox right now. Try again later"

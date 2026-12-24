@@ -46,6 +46,18 @@ func (s *Service) ActiveHolders(sandboxID string) int {
 	return n
 }
 
+// Holders are the turns (or other holders) that hold sandboxID on this server.
+func (s *Service) Holders(sandboxID string) (out []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l := s.leases[sandboxID]; l != nil {
+		for _, holder := range l.holders {
+			out = append(out, holder)
+		}
+	}
+	return out
+}
+
 // HasSideThreadHolder reports whether any active read-only side-thread turn currently holds a
 // lease on sandboxID (TON-257).
 func (s *Service) HasSideThreadHolder(sandboxID string) bool {
@@ -57,6 +69,15 @@ func (s *Service) HasSideThreadHolder(sandboxID string) bool {
 	has := l != nil && len(l.sideHolders) > 0
 	s.mu.Unlock()
 	return has
+}
+
+// SideThreadHolds is HasSideThreadHolder for all servers. When the database can't tell, it says yes: then nobody writes.
+func (s *Service) SideThreadHolds(ctx context.Context, sandboxID string) bool {
+	if s.HasSideThreadHolder(sandboxID) {
+		return true
+	}
+	held, err := s.db.SideThreadHoldsCloudSandbox(ctx, sandboxID)
+	return err != nil || held
 }
 
 // Hold marks the sandbox busy for holder (a turn id) and keeps the provider TTL refreshed until

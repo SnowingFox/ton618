@@ -14,6 +14,7 @@ type CloudHold struct {
 	Server    string // the server process
 	Number    int64  // unique in that process
 	Holder    string // turn id, or "prebuild"
+	Side      bool   // the turn of a read-only side thread
 }
 
 // cloudHoldLive: a hold without a sign of life for 30 s counts as dead, its server is probably gone. The row stays until
@@ -45,7 +46,7 @@ func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSan
 			state_version = state_version + 1, updated_at = NOW() WHERE id = $1`, h.SandboxID, map[bool]int{true: 1}[use]); err != nil {
 			return cloudGuardError(err)
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO cloud_sandbox_holds (sandbox_id, server, hold, holder) VALUES ($1, $2, $3, $4)`, h.SandboxID, h.Server, h.Number, h.Holder)
+		_, err = tx.Exec(ctx, `INSERT INTO cloud_sandbox_holds (sandbox_id, server, hold, holder, side) VALUES ($1, $2, $3, $4, $5)`, h.SandboxID, h.Server, h.Number, h.Holder, h.Side)
 		return err
 	})
 	if err != nil {
@@ -101,4 +102,13 @@ func (d *DB) RenewCloudHolds(ctx context.Context, holds []CloudHold) error {
 		return fmt.Errorf("renew cloud holds: %w", err)
 	}
 	return nil
+}
+
+// SideThreadHoldsCloudSandbox reports whether the turn of a read-only side thread runs in a sandbox, on any server.
+func (d *DB) SideThreadHoldsCloudSandbox(ctx context.Context, sandboxID string) (held bool, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_sandbox_holds h WHERE h.sandbox_id = $1 AND h.side AND `+cloudHoldLive+`)`, sandboxID).Scan(&held)
+	if err != nil {
+		return false, fmt.Errorf("side threads in a cloud sandbox: %w", err)
+	}
+	return held, nil
 }

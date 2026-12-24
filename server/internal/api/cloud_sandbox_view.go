@@ -17,7 +17,7 @@ import (
 
 // sandboxView is a sandbox as p may see it, with what sandboxAccess says about it. An admin sees that one of somebody's
 // own project runs and can stop it, but not which project or thread it is.
-func (s *Server) sandboxView(p auth.Principal, row db.CloudSandboxRow, full, manage bool) protocol.CloudSandbox {
+func (s *Server) sandboxView(ctx context.Context, p auth.Principal, row db.CloudSandboxRow, full, manage bool) protocol.CloudSandbox {
 	v := s.cloud.View(row)
 	switch {
 	case !s.maySeeOnly(p, row.ProjectOnlyUserID):
@@ -25,7 +25,13 @@ func (s *Server) sandboxView(p auth.Principal, row db.CloudSandboxRow, full, man
 	case !full && manage:
 		return managedSandbox(v)
 	case !full:
-		return stateOnly(v)
+		out := stateOnly(v)
+		if row.ThreadID != "" { // they may only know another thread that works in it (TON-430)
+			if th, err := s.db.GetThread(ctx, row.ThreadID); err != nil || !s.canAccessThread(p, th) {
+				out.ThreadID, out.Thread = "", nil
+			}
+		}
+		return out
 	}
 	return v
 }
@@ -70,7 +76,12 @@ func matchTells(f db.CloudSandboxFilter, row db.CloudSandboxRow, seesProject, se
 	if !seesProject && f.ThreadID+f.ProjectID+f.Query != "" {
 		return true
 	}
-	return !seesThread && (f.ThreadID != "" || (f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))))
+	return !seesThread && (f.ThreadID != "" || asksForThread(f, row))
+}
+
+// asksForThread reports whether f searches for the very thread that row belongs to.
+func asksForThread(f db.CloudSandboxFilter, row db.CloudSandboxRow) bool {
+	return f.Query != "" && (f.Query == row.ThreadID || strings.EqualFold(f.Query, row.ThreadCode))
 }
 
 // managersByThread splits the people who manage sb by whether they can open its thread. Nobody can when it can't be read.
