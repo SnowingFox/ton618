@@ -64,7 +64,7 @@ func TestCloudSandboxEndNeedsAPermit(t *testing.T) {
 	if got, _ := store.GetCloudSandbox(ctx, r.ID); got.State != protocol.CloudSandboxRunning || got.EndPermit != "" {
 		t.Fatalf("after the refusals = %s %q", got.State, got.EndPermit)
 	}
-	if _, err := store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '8 days', save_use = use_count, save_outcome = 'saved' WHERE id = $1`, r.ID); err != nil {
+	if _, err := store.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET last_used_at = NOW() - INTERVAL '8 days', save_use = use_count, save_outcome = 'saved', save_until = NOW() WHERE id = $1`, r.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := end(used, db.CloudPermitDate); err != nil || got.State != protocol.CloudSandboxKilling {
@@ -114,17 +114,21 @@ func TestCloudDateNeedsAResultAndAWarning(t *testing.T) {
 		set  string
 		want bool
 	}{
-		"saved":                         {"save_outcome = 'saved'", true},
-		"saved, before the date":        {"save_outcome = 'saved', last_used_at = NOW()", false},
-		"saved, then used again":        {"save_outcome = 'saved', save_use = use_count - 1", false},
+		"saved just now":                {"save_outcome = 'saved', save_until = NOW()", true},
+		"saved four minutes ago":        {"save_outcome = 'saved', save_until = NOW() - INTERVAL '4 minutes'", true},
+		"saved ten minutes ago":         {"save_outcome = 'saved', save_until = NOW() - INTERVAL '10 minutes'", false}, // the remote may have lost it since (TON-467)
+		"saved, nobody knows when":      {"save_outcome = 'saved'", false},
+		"saved, before the date":        {"save_outcome = 'saved', save_until = NOW(), last_used_at = NOW()", false},
+		"saved, then used again":        {"save_outcome = 'saved', save_until = NOW(), save_use = use_count - 1", false},
 		"no try had a result":           {"save_outcome = '', save_tries = 3, save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
 		"refused, never warned":         {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days'", false},
 		"refused, warned two days ago":  {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '2 days'", false},
 		"refused, warned four days ago": {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false}, // no save looked since
-		"refused again after that":      {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', save_until = NOW() - INTERVAL '1 hour', warned_at = NOW() - INTERVAL '4 days'", true},
-		"nobody can tell, warned":       {"save_outcome = 'unproven', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
+		"refused again an hour ago":     {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', save_until = NOW() - INTERVAL '1 hour', warned_at = NOW() - INTERVAL '4 days'", false},
+		"refused again after that":      {"save_outcome = 'refused', save_failed_at = NOW() - INTERVAL '20 days', save_until = NOW(), warned_at = NOW() - INTERVAL '4 days'", true},
+		"nobody can tell, warned":       {"save_outcome = 'unproven', save_until = NOW(), save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '20 days'", false},
 		"refused, but used since":       {"save_outcome = 'refused', last_used_at = NOW() - INTERVAL '4 days', save_failed_at = NOW() - INTERVAL '20 days', warned_at = NOW() - INTERVAL '4 days'", false},
-		"a turn still runs":             {"save_outcome = 'saved'", false},
+		"a turn still runs":             {"save_outcome = 'saved', save_until = NOW()", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := "sbx_date_" + strings.NewReplacer(" ", "_", ",", "").Replace(name)
@@ -369,7 +373,8 @@ func TestAnOldRefusalAllowsNoEnd(t *testing.T) {
 		"warned 71 hours ago":                {"INTERVAL '71 hours'", "INTERVAL '100 hours'", false},
 		"warned 73 hours ago, no save since": {"INTERVAL '73 hours'", "INTERVAL '100 hours'", false},
 		"a save in the 72 hours":             {"INTERVAL '73 hours'", "INTERVAL '2 hours'", false},
-		"a save after the 72 hours":          {"INTERVAL '73 hours'", "INTERVAL '10 minutes'", true},
+		"a save after the 72 hours":          {"INTERVAL '73 hours'", "INTERVAL '1 minute'", true},
+		"that save is ten minutes old":       {"INTERVAL '73 hours'", "INTERVAL '10 minutes'", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			id := "sbx_old_refusal_" + strings.NewReplacer(" ", "_", ",", "").Replace(name)
