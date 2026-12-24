@@ -15,7 +15,7 @@ import { BotAvatar, IssueStatusIcon, type BotIdentity } from "./issue-primitives
 const ISSUE_ROWS_LIMIT = 4;
 
 const ROW =
-  "group/ctx flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50";
+  "group/ctx flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors hover:bg-secondary/50 focus-visible:bg-secondary/50";
 const LABEL = "w-12 shrink-0 text-caption text-muted-foreground-2";
 
 function RowLabel({ children }: { children?: React.ReactNode }) {
@@ -25,9 +25,9 @@ function RowLabel({ children }: { children?: React.ReactNode }) {
 /** Same footprint as a context row while its value loads; the label is static. */
 function ContextRowSkeleton({ label, avatar }: { label: string; avatar?: boolean }) {
   return (
-    <div className="flex h-8 items-center gap-2 px-2" aria-hidden="true">
+    <div className="flex h-8 items-center gap-2 px-1.5" aria-hidden="true">
       <RowLabel>{label}</RowLabel>
-      <Skeleton className={cn("size-4 shrink-0", avatar ? "rounded-[4px]" : "rounded-full")} />
+      <Skeleton className={cn("size-3.5 shrink-0", avatar ? "rounded-[4px]" : "rounded-full")} />
       <Skeleton className="h-3 w-3/5 rounded-[3px]" />
     </div>
   );
@@ -82,7 +82,7 @@ function IssueContextRow({
       className={cn(ROW, "w-full cursor-pointer")}
     >
       <RowLabel>{label}</RowLabel>
-      <IssueStatusIcon status={needsYou ? "needs_you" : issue.status} size={16} />
+      <IssueStatusIcon status={needsYou ? "needs_you" : issue.status} size={14} />
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground-2 tabular-nums">
         {issue.code}
       </span>
@@ -179,7 +179,10 @@ export function ThreadContextSection({
     <section
       data-section="thread-context"
       data-thread-id={threadId}
-      className={cn("flex flex-col", className)}
+      className={cn(
+        "flex flex-col rounded-lg border-[0.5px] border-border-1 bg-card/55 p-1",
+        className,
+      )}
     >
       {captain &&
         (captainLoading ? (

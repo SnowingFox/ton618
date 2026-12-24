@@ -128,11 +128,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
   });
 
   test("captain strip order: Overview pinned, every other tab closable with × (TON-320)", () => {
-    expect(tablist(renderPanel("th-order-bot", true)).match(/data-tab="[^"]+"/g)).toEqual(['data-tab="overview"']);
-    for (const tab of ["flows", "outcomes", "issues", "drive", "memory", "integrations"] as const) {
-      getWorkspacePanelStore().openTab("th-order-bot", tab, { isBot: true });
-    }
-    const strip = tablist(renderTabBar({ visibleTabs: getWorkspacePanelStore().byThread["th-order-bot"]!.openTabs }));
+    const strip = tablist(renderPanel("th-order-bot", true));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(order).toEqual(["overview", "flows", "outcomes", "issues", "drive", "memory", "integrations"]);
     // Only Overview omits the close button; every other tab renders one.
@@ -160,11 +156,7 @@ describe("WorkspacePanel tab strip accessibility", () => {
   });
 
   test("workstream strip shows Overview (pinned) + Flows/Issues/Drive/Memory (all closable) and remembers closures", () => {
-
-    for (const tab of ["flows", "issues", "drive", "memory"] as const) {
-      getWorkspacePanelStore().openTab("ws-1", tab, { isBot: true, isWorkstream: true });
-    }
-    const strip = tablist(renderTabBar({ visibleTabs: getWorkspacePanelStore().byThread["ws-1"]!.openTabs }));
+    const strip = tablist(renderPanel("ws-1", true, { id: "ws-1", isCaptain: true, captainKind: "workstream" } as Thread));
     const order = [...strip.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]);
     expect(order).toEqual(["overview", "flows", "issues", "drive", "memory"]);
     expect(tabChunk(strip, "overview")).not.toContain("Close ");

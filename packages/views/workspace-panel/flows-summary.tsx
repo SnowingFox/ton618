@@ -1,7 +1,8 @@
 import * as React from "react";
+import { Workflow } from "lucide-react";
 import type { Flow } from "@ton618/core";
 import { Pressable, Skeleton } from "@ton618/ui";
-import { OverviewOpenAction, OverviewSection } from "./overview-section";
+import { SectionHeader } from "./issue-primitives";
 import { useCaptainPRIndex } from "./flow-hover";
 import { FlowRuns } from "./flow-runs";
 import { useCaptainFlows } from "./flows-tab";
@@ -33,22 +34,37 @@ export function FlowsSummaryRow({
 }) {
   const { query, active: all, saveOrder } = useCaptainFlows(captainId, "active");
   const active = React.useMemo(() => all.filter((f) => !f.outcomeCode), [all]);
+  const [open, setOpen] = React.useState(true);
   const prIndex = useCaptainPRIndex(captainId);
   if (query.error || (!query.isLoading && active.length === 0)) return null;
   const more = active.length - OVERVIEW_RUNS;
   return (
-    <OverviewSection
-      data-slot="flows-overview"
-      data-section="flows"
-      label="Flows"
-      count={query.isLoading ? null : active.length}
-      actions={<OverviewOpenAction label="Open all flows" onOpen={() => onOpen()} />}
-    >
-      {query.isLoading ? (
-        <div className="flex flex-col gap-1.5 px-2 py-1.5" aria-hidden="true">
-          <Skeleton className="ml-6 h-4 w-40 rounded-[3px]" />
-          <Skeleton className="ml-6 h-3 w-32 rounded-[3px]" />
-          <Skeleton className="h-10 w-full rounded-md" />
+    <section data-slot="flows-overview" className="flex flex-col gap-0.5">
+      <SectionHeader
+        data-section="flows"
+        label="Flows"
+        icon={<Workflow aria-hidden className="size-3.5 shrink-0 text-muted-foreground-2" />}
+        open={open}
+        onToggle={() => setOpen((value) => !value)}
+        actions={
+          <Pressable
+            type="button"
+            aria-label="Open all flows"
+            onClick={() => onOpen()}
+            className="h-6 rounded-md px-2 text-caption text-muted-foreground-2 hover:bg-secondary/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            All
+          </Pressable>
+        }
+      />
+      {!open ? null : query.isLoading ? (
+        <div className="flex flex-col gap-4 px-3 py-4" aria-hidden="true">
+          {Array.from({ length: OVERVIEW_RUNS }, (_, i) => (
+            <div key={i} className="flex flex-col gap-2">
+              <Skeleton className="h-4 w-40 rounded-[3px]" />
+              <Skeleton className="h-[30px] w-full rounded-md" />
+            </div>
+          ))}
         </div>
       ) : (
         <>
@@ -67,13 +83,13 @@ export function FlowsSummaryRow({
             <Pressable
               type="button"
               onClick={() => onOpen()}
-              className="self-start rounded-md px-2 py-1 text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="self-start rounded-md px-3 py-1 text-caption text-muted-foreground-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {more} more in Flows
             </Pressable>
           )}
         </>
       )}
-    </OverviewSection>
+    </section>
   );
 }

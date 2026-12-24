@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { overviewMetric, overviewTrend } from "./overview-outcome-model";
+import { overviewMetric, overviewTrend } from "./panel-home-outcome-model";
 
 const sample = (minute: number, value: number) => ({
   id: `${minute}`, measuredAt: new Date(minute * 60_000).toISOString(), value,

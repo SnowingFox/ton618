@@ -3,7 +3,6 @@ import type { WorkspacePanelTab, WorkspacePanelTabId } from "./workspace-panel-s
 export const WORKSPACE_PANEL_TABS = [
   "overview",
   "new",
-  "activity",
   "flows",
   "outcomes",
   "issues",
@@ -35,12 +34,24 @@ export const WORKSTREAM_EXCLUDED_WORKSPACE_PANEL_TABS: readonly WorkspacePanelTa
   "integrations",
 ];
 
-/** Fresh panels start with a single pinned tab. Explicitly saved tabs still reopen. */
-export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = ["overview"];
-export const DEFAULT_WORKSTREAM_PANEL_TABS: readonly WorkspacePanelTab[] = ["overview"];
+/** Initial open tabs for a personal captain panel (only Overview is pinned; the rest are closable). */
+export const DEFAULT_CAPTAIN_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "overview",
+  "flows",
+  "outcomes",
+  "issues",
+  "drive",
+  "memory",
+  "integrations",
+];
 
-const LEGACY_CAPTAIN_TABS: readonly WorkspacePanelTab[] = [
-  "overview", "flows", "outcomes", "issues", "drive", "memory", "integrations",
+/** Initial open tabs for a workstream panel (only Overview is pinned; the rest are closable). */
+export const DEFAULT_WORKSTREAM_PANEL_TABS: readonly WorkspacePanelTab[] = [
+  "overview",
+  "flows",
+  "issues",
+  "drive",
+  "memory",
 ];
 
 export function isBotOnlyWorkspacePanelTab(tab: string): boolean {
@@ -80,7 +91,7 @@ export function seedLegacyCaptainOpenTabs(
   tabs: readonly WorkspacePanelTabId[],
 ): WorkspacePanelTabId[] {
   const extras = tabs.filter(
-    (tab) => !(LEGACY_CAPTAIN_TABS as readonly string[]).includes(tab),
+    (tab) => !(DEFAULT_CAPTAIN_PANEL_TABS as readonly string[]).includes(tab),
   );
-  return [...LEGACY_CAPTAIN_TABS, ...extras];
+  return [...DEFAULT_CAPTAIN_PANEL_TABS, ...extras];
 }
