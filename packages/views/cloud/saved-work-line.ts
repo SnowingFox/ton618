@@ -1,4 +1,4 @@
-import type { CloudSandboxEvent } from "@ton618/core";
+import { keptInPulls, type CloudSandboxEvent } from "@ton618/core";
 
 /** The timeline line for work saved before a sandbox ended. Secret files are never saved: it names them. */
 export function savedWorkLine(e: Pick<CloudSandboxEvent, "type" | "data">): { label: string; detail?: string; tone: "default" | "error" } {
@@ -13,7 +13,7 @@ export function savedWorkLine(e: Pick<CloudSandboxEvent, "type" | "data">): { la
   }
   const commit = text("commit");
   const saved = branch && commit ? `${branch} @ ${commit.slice(0, 7)}` : branch || commit;
-  return { label: "Saved work", detail: line(saved, notSaved(e.data)), tone: "default" };
+  return { label: "Saved work", detail: line(saved, keptInPulls(e.data?.pulls), notSaved(e.data)), tone: "default" };
 }
 
 /** "not saved: .env, config/id_rsa and 3 more", or "" when everything was saved. */

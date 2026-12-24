@@ -72,13 +72,14 @@ type saver struct {
 	left     []string // files the save left out
 	err      error
 	complete bool
+	pulls    []int
 }
 
 func (s *saver) SaveWork(_ context.Context, st *sandbox.Started, threadID string) (sandbox.SavedWork, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
-	return sandbox.SavedWork{Branch: s.branch, Commit: s.commit, NotSaved: s.left, Complete: s.complete}, s.err
+	return sandbox.SavedWork{Branch: s.branch, Commit: s.commit, NotSaved: s.left, Complete: s.complete, Pulls: s.pulls}, s.err
 }
 
 // Work in a used sandbox is pushed before the idle action. Whether that works or not, and whatever the
@@ -150,6 +151,31 @@ func TestSavedWorkEventNamesWhatStayedBehind(t *testing.T) {
 					t.Logf("%s %v", ev.Type, ev.Data)
 				}
 				t.Fatalf("want %s with error %q and %d names", tc.typ, tc.err, tc.names)
+			}
+		})
+	}
+}
+
+// When only a pull request on GitHub has the work, the ended sandbox and its event say which one (TON-469).
+func TestAnEndedSandboxNamesThePullRequestWithItsWork(t *testing.T) {
+	for name, pulls := range map[string][]int{"a branch has it": nil, "a pull request has it": {7}} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *sandbox.Config) { c.TurnLeaseTTL = time.Hour }, "a")
+			e.svc.SetWorkSaver(&saver{branch: "ton/x", complete: true, pulls: pulls})
+			st, err := e.ensure()
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.use(st)
+			e.svc.EndThread(context.Background(), st.Row.ThreadID, protocol.CloudEndMoved)
+			r := e.get(st.Row.ID)
+			if v := e.svc.View(r); r.State != protocol.CloudSandboxKilled || !slices.Equal(v.SavedPulls, pulls) {
+				t.Fatalf("sandbox %s, pull requests %v, want %v", r.State, v.SavedPulls, pulls)
+			}
+			if got := hasEvent(e.events(r.ID), protocol.CloudEventWIPPushed, func(ev db.CloudEventRow) bool {
+				return fmt.Sprint(ev.Data["pulls"]) == "[7]"
+			}); got != (pulls != nil) {
+				t.Fatalf("the event names the pull request: %v", got)
 			}
 		})
 	}

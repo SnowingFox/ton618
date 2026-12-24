@@ -88,13 +88,13 @@ func TestOwnWorkIsProvenBesideTheWorkOfOthers(t *testing.T) {
 			for scope, want := range map[string]bool{"own": tc.own, "whole": tc.whole} {
 				check := r.push().Complete
 				if scope == "own" {
-					check = func(ctx context.Context, root string) ([]string, string, error) {
+					check = func(ctx context.Context, root string) (cloudsync.Proof, error) {
 						return r.push().CompleteOwn(ctx, root, []cloudsync.Checkout{{Dir: other, Branch: "ton/other"}})
 					}
 				}
-				left, doubt, err := check(context.Background(), root)
-				if err != nil || (doubt == "" && len(left) == 0) != want {
-					t.Errorf("%s: left %q, doubt %q, %v, want proven %v", scope, left, doubt, err, want)
+				proof, err := check(context.Background(), root)
+				if err != nil || proof.Complete() != want {
+					t.Errorf("%s: %+v, %v, want proven %v", scope, proof, err, want)
 				}
 			}
 		})

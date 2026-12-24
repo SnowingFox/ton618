@@ -1,4 +1,5 @@
 import type { CloudSandboxEvent } from '@ton618/core';
+import { keptInPulls } from '@ton618/core/protocol';
 import { summarizeEventData } from './cloud';
 import { truncate } from './format';
 
@@ -33,6 +34,8 @@ export const savedWorkDetail = (e: Pick<CloudSandboxEvent, 'type' | 'data'>): st
     ? data.not_saved.filter((n): n is string => typeof n === 'string')
     : [];
   const parts = [[text('branch'), text('commit').slice(0, 7)].filter(Boolean).join(' @ '), text('error')];
+  const kept = keptInPulls(data.pulls);
+  if (kept) parts.push(kept);
   if (names.length > 0) {
     const count = typeof data.not_saved_count === 'number' ? data.not_saved_count : names.length;
     // A name can hold a newline or an escape sequence: quote it instead of printing it.

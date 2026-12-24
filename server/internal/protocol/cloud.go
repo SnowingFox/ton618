@@ -184,6 +184,7 @@ const (
 	CloudEventSnapshotExpired = "snapshot_expired"
 	// CloudEventWIPPushed: before a kill, uncommitted work was committed as WIP on the thread's
 	// own branch and pushed (data: branch, commit). The next sandbox gets it back by injection.
+	// pulls instead of commit: no branch has the work any more, but these pull requests on GitHub have it.
 	// Files on the secret deny list never go along: not_saved (at most 50 names, never content)
 	// and not_saved_count say what stayed behind.
 	CloudEventWIPPushed = "wip_pushed"
@@ -504,6 +505,8 @@ type CloudSandbox struct {
 	KeepUntil  string `json:"keepUntil,omitempty"`
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
+	// SavedPulls: the pull requests on GitHub that have its work, where no branch has it any more (TON-469).
+	SavedPulls []int  `json:"savedPulls,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`

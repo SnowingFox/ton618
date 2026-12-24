@@ -65,9 +65,9 @@ func judgeSave(saved SavedWork, err error, fullDays int) (res db.CloudSaveResult
 		return db.CloudSaveResult{Outcome: db.CloudSaveUnproven, Why: notSavedText(why)}, why
 	case len(saved.NotSaved) > 0:
 		why = errors.New(FileNames(saved.NotSaved))
-		return db.CloudSaveResult{Outcome: db.CloudSaveRefused, LeftOut: true, Why: notSavedText(why)}, why
+		return db.CloudSaveResult{Outcome: db.CloudSaveRefused, LeftOut: true, Why: notSavedText(why), Pulls: saved.Pulls}, why
 	}
-	return db.CloudSaveResult{Outcome: db.CloudSaveSaved, Complete: true}, nil
+	return db.CloudSaveResult{Outcome: db.CloudSaveSaved, Complete: true, Pulls: saved.Pulls}, nil
 }
 
 // saveOnce reserves and makes one save of the work of r's last use. began is false when none may begin now.

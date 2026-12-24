@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { CloudSandbox, TurnRecord } from "@ton618/core";
+import { keptInPulls, type CloudSandbox, type TurnRecord } from "@ton618/core";
 import { DotGridLoader, Notice, TextShimmer, cn } from "@ton618/ui";
 import { formatRetention } from "../cloud/cloud-model";
 import { sentence } from "./cloud-problem";
@@ -97,7 +97,8 @@ function idleText(sandbox: CloudSandbox, unsaved: ReturnType<typeof unsavedWork>
   }
   if (sandbox.state === "killed") {
     const after = sandbox.endReason === "retention" ? ` after ${formatRetention(retentionSeconds) || "its retention"} paused` : "";
-    return `The sandbox ended${after}. Your next message starts a fresh one from the snapshot.`;
+    const kept = keptInPulls(sandbox.savedPulls);
+    return `The sandbox ended${after}.${kept && ` Its commits are ${kept}.`} Your next message starts a fresh one from the snapshot.`;
   }
   return null;
 }

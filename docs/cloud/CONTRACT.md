@@ -61,6 +61,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - **No room** (`error_code: sandbox_capacity_unavailable`, or a full disk in `/health`) is no outage: the service stays healthy, and a thread waits for its own sandbox. New sandboxes need 30% of the service's disk free, wakes 5%.
 - When the provider refuses a pause, the sandbox runs on, counts as running, and has `pauseError`. ton618 tries again every time it is idle.
 - When the provider loses a used sandbox, or removes it by its own timer before everything was saved, it has `workLost: true`, and `savedAt` says when its work was last pushed or copied.
+- When only pull requests on GitHub have the work, because the branch is gone and was not merged as it is, `savedPulls` has their numbers. The thread names them after the end.
 - `pausing` and `resuming` belong to one server at a time. While its claim is open, a turn or shell waits. When it runs out, another server asks the provider and finishes the operation.
 - `GET /api/health` has `cloudNeedsOperator`: how many sandboxes `GET /api/admin/cloud/kept` lists. Those in `waiting` are not among them. A monitor can raise an alert on it.
 
@@ -129,7 +130,7 @@ Event types:
 - Turns and user actions: `turn_started`, `turn_ended`, `extended`, `wip_pushed`, `wip_failed`.
 - Prebuilds: `setup_started`, `setup_finished`, `snapshot_saved`, `snapshot_failed`, `snapshot_expired` (on the prebuild sandbox that built it; also logged with the request id).
 
-Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`, `not_saved`, `not_saved_count`.
+Event `data` keys: `pause_mode`, `resume_mode`, `run_ms`, `vcpu`, `memory_mb`, `set_timeout`, `started_from`, `snapshot_ref`, `size_bytes`, `ok`, `warnings`, `error`, `retryable`, `attempt`, `status`, `duration_ms`, `not_saved`, `not_saved_count`, `pulls`.
 
 ## Routes (all under `/api`, JSON, errors `{code, error, message}`)
 
