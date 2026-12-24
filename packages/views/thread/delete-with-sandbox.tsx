@@ -1,6 +1,7 @@
 import * as React from "react";
 import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type DeletionChoice } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { useStillMounted } from "../common/use-still-mounted";
 
 /**
  * Deleting a thread or a captain also deletes its cloud sandbox. While that one was used, the server refuses
@@ -26,9 +27,11 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const captain = useDeleteBot();
   const mutation = what === "thread" ? thread : captain;
   const askAboutSharedWork = useAskAboutSharedWork();
+  const mounted = useStillMounted();
   const remove = (id: string, onDeleted?: () => void) => {
     const stillHere = sameScope();
-    const run = async (choice: DeletionChoice = {}): Promise<void> => {
+    // `from`: the refusal that the person acted on. Without it, this is their first try.
+    const run = async (choice: DeletionChoice = {}, from?: number): Promise<void> => {
       if (!stillHere()) return;
       try {
         await mutation.mutateAsync({ id, ...choice });
@@ -37,15 +40,21 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
         const used = disksInUse(err);
         const work = sharedWorkUnsaved(err);
         const text = (err as Error).message || `Couldn't delete the ${what}`;
-        if (work) askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save) => run({ ...choice, save }) });
-        // Asked again when something ran in between: the answer is about exactly these disks and uses.
-        else if (used) ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
-        else toast.error(text);
+        // A late answer asks nothing where the person is by now, and its text can name what they no longer see.
+        const late = () => toast.error(`The ${what} wasn't deleted: work in its cloud sandbox isn't saved.`);
+        if (from === undefined && !mounted() && (work || used)) late();
+        else if (work) {
+          if (!askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from)) late();
+        } else if (used) {
+          // Asked again when something ran in between: the answer is about exactly these disks and uses.
+          if (question) late();
+          else ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
+        } else toast.error(text);
         return;
       }
       if (!stillHere()) return;
       toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
-      onDeleted?.();
+      if (mounted()) onDeleted?.();
     };
     void run();
   };

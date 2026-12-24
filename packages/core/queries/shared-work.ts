@@ -15,9 +15,9 @@ export interface SharedWorkRefusal {
   problem?: string;
   /**
    * Deletes again. `save`: the server saves that work first, for this deletion alone, because no other save permits it.
-   * Another refusal takes the place of this one, also when it is about another sandbox.
+   * Another refusal takes the place of this one, also when it is about another sandbox. `at`: this refusal.
    */
-  retry: (save: boolean) => Promise<void>;
+  retry: (save: boolean, at: number) => Promise<void>;
   open: boolean;
   /** Tells one refusal from the next. */
   at: number;
@@ -36,10 +36,18 @@ export function useSharedWorkRefusal() {
   };
 }
 
-/** Shows the refusal of a deletion. */
+/**
+ * Shows the refusal of a deletion, and says whether it did. An answer can be late: it takes the place of `instead`, the refusal
+ * that the person acted on, and of nothing else. Once that one is closed, gone with its reader or replaced, or when a question
+ * about another deletion is open, nothing changes. Otherwise the same button would delete something else.
+ */
 export function useAskAboutSharedWork() {
   const client = useQueryClient();
-  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "retry" | "problem">) => {
-    client.setQueryData<SharedWorkRefusal>(queryKeys.cloud.sharedWork(), { ...refusal, open: true, at: ++count });
+  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "retry" | "problem">, instead?: number): boolean => {
+    const at = ++count;
+    const now = client.setQueryData<SharedWorkRefusal>(queryKeys.cloud.sharedWork(), (prev) =>
+      (prev?.open ? prev.at : undefined) === instead ? { ...refusal, open: true, at } : prev,
+    );
+    return now?.at === at;
   };
 }

@@ -30,6 +30,7 @@ import {
 } from "@ton618/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
+import { useStillMounted } from "../common/use-still-mounted";
 import { ProjectAccessRow } from "./project-access-row";
 import { ProjectGitAddressRow } from "./project-git-address-row";
 
@@ -63,6 +64,7 @@ export function ProjectSettingsTab({
   const updateProject = useUpdateProject();
   const deleteProject = useDeleteProject();
   const askAboutSharedWork = useAskAboutSharedWork();
+  const mounted = useStillMounted();
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
   const canDelete = isAdmin || Boolean(project.onlyUserId); // no admin sees a project of one person
@@ -100,8 +102,8 @@ export function ProjectSettingsTab({
     );
   };
 
-  /** `save`: the person chose to save the work in a shared sandbox first. */
-  const handleDelete = async (save = false, stillHere = sameScope()): Promise<void> => {
+  /** `save`: the person chose to save the work in a shared sandbox first. `from`: the refusal that they acted on. */
+  const handleDelete = async (save = false, from?: number, stillHere = sameScope()): Promise<void> => {
     if (!stillHere()) return;
     try {
       await deleteProject.mutateAsync({ id: project.id, save });
@@ -111,13 +113,16 @@ export function ProjectSettingsTab({
       const text = (err as Error).message;
       if (!work) return void toast.error(text);
       setConfirmDeleteOpen(false);
-      askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again) => handleDelete(again, stillHere) });
+      const asks = (from !== undefined || mounted()) &&
+        askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again, at) => handleDelete(again, at, stillHere) }, from);
+      // A late answer asks nothing where the person is by now, and its text can name what they no longer see.
+      if (!asks) toast.error(`Project "${project.name}" wasn't deleted: work in a shared sandbox isn't saved.`);
       return;
     }
     if (!stillHere()) return;
     setConfirmDeleteOpen(false);
     toast.success(`Deleted project "${project.name}"`);
-    onDeleted();
+    if (mounted()) onDeleted();
   };
 
   return (

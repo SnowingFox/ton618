@@ -13,15 +13,22 @@ export function SharedWorkDialogHost(): React.JSX.Element | null {
   return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={() => close(refusal.at)} />;
 }
 
-function SharedWorkDialog({ refusal: { work, what, retry, open, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
+function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
   const [problem, setProblem] = React.useState(refused ?? "");
-  const [saving, setSaving] = React.useState(false);
+  const [doing, setDoing] = React.useState<"save" | "end" | null>(null);
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
-  const busy = saving || end.isPending;
+  const busy = doing !== null || end.isPending;
   const onError = (e: Error) => {
     clear();
     setProblem(e.message);
+  };
+  /** Stays open until the answer: another refusal takes the place of this one, and is a new dialog. */
+  const deleteAgain = async (by: "save" | "end") => {
+    setDoing(by);
+    await retry(by === "save", at);
+    setDoing(null);
+    onClose();
   };
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
@@ -41,31 +48,27 @@ function SharedWorkDialog({ refusal: { work, what, retry, open, problem: refused
               setProblem("");
               if (asked) end.mutate({ id: asked.id, seen: endSeen(asked) }, {
                 onSuccess: () => {
-                  onClose();
                   toast.success("Sandbox ended");
-                  void retry(false);
+                  void deleteAgain("end");
                 },
                 onError,
               });
               else void ask();
             }}
           >
-            {end.isPending ? "Ending…" : asked ? "Confirm: end" : "End the sandbox"}
+            {end.isPending || doing === "end" ? "Ending…" : asked ? "Confirm: end" : "End the sandbox"}
           </Button>
           <Button
             variant="outline"
             size="sm"
             disabled={busy}
-            onClick={async () => {
+            onClick={() => {
               setProblem("");
               clear();
-              setSaving(true);
-              await retry(true); // another refusal is a new dialog
-              setSaving(false);
-              onClose();
+              void deleteAgain("save");
             }}
           >
-            {saving ? "Saving…" : `Save now, then delete the ${what}`}
+            {doing === "save" ? "Saving…" : `Save now, then delete the ${what}`}
           </Button>
         </DialogFooter>
       </DialogContent>
