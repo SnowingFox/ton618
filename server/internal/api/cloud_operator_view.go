@@ -123,27 +123,16 @@ func (s *Server) handleAdminCloudSandboxes(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	f.WorkspaceID = strings.TrimSpace(r.URL.Query().Get("workspaceId")) // "" = every workspace
-	rows, next, err := s.db.ListCloudSandboxes(r.Context(), f)
-	if err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
-	all, err := s.operatorSees(r, rows...)
-	if err != nil {
-		handleDBError(w, err, "could not list sandboxes")
-		return
-	}
 	p := auth.FromContext(r.Context())
-	out := protocol.CloudSandboxPage{Sandboxes: make([]protocol.CloudSandbox, 0, len(rows)), Next: next}
-	for _, row := range rows {
-		if !matchTells(f, row, s.maySeeOnly(p, row.ProjectOnlyUserID), all(row)) {
-			out.Sandboxes = append(out.Sandboxes, s.operatorView(p, row, all(row)))
-		}
-	}
-	if len(out.Sandboxes) == 0 {
-		out.Next = ""
-	}
-	writeJSON(w, http.StatusOK, out)
+	s.writeSandboxPage(w, r, f, func(rows []db.CloudSandboxRow) (func(db.CloudSandboxRow) (protocol.CloudSandbox, bool), error) {
+		all, err := s.operatorSees(r, rows...)
+		return func(row db.CloudSandboxRow) (protocol.CloudSandbox, bool) {
+			if matchTells(f, row, s.maySeeOnly(p, row.ProjectOnlyUserID), all(row)) {
+				return protocol.CloudSandbox{}, false
+			}
+			return s.operatorView(p, row, all(row)), true
+		}, err
+	})
 }
 
 // GET /api/admin/cloud/sandboxes/{id}

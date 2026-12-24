@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
-
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // handleAPIRetry forwards Claude Code's `system/api_retry` frame (a retryable API error such
@@ -22,12 +20,7 @@ func (t *claudeActiveTurn) handleAPIRetry(raw []byte) {
 	if err := json.Unmarshal(raw, &f); err != nil {
 		return
 	}
-	ev := protocol.StreamEvent{
-		Type:    "turn_retrying",
-		TurnID:  t.req.TurnID,
-		Code:    strings.TrimSpace(f.Error),
-		Message: retryReason(f.ErrorStatus, f.Error),
-	}
+	ev := RetryingEvent(t.req.TurnID, strings.TrimSpace(f.Error), f.ErrorStatus, time.Duration(f.RetryDelayMS)*time.Millisecond)
 	if f.Attempt > 0 {
 		v := f.Attempt
 		ev.Attempt = &v
@@ -36,29 +29,5 @@ func (t *claudeActiveTurn) handleAPIRetry(raw []byte) {
 		v := f.MaxRetries
 		ev.MaxRetries = &v
 	}
-	if f.ErrorStatus > 0 {
-		v := f.ErrorStatus
-		ev.ErrorStatus = &v
-	}
-	if f.RetryDelayMS > 0 {
-		v := f.RetryDelayMS
-		ev.RetryAfterMS = &v
-		ev.RetryAt = time.Now().Add(time.Duration(f.RetryDelayMS) * time.Millisecond).UTC().Format(time.RFC3339Nano)
-	}
 	t.cb.emit(ev)
-}
-
-func retryReason(status int, kind string) string {
-	switch {
-	case status == 429 || strings.Contains(kind, "rate_limit"):
-		return "Rate limited by the model provider"
-	case status == 529 || strings.Contains(kind, "overloaded"):
-		return "Model provider is overloaded"
-	case status >= 500:
-		return "Model provider error"
-	case status == 0 && (kind == "" || strings.Contains(kind, "connection")):
-		return "Connection to the model provider failed"
-	default:
-		return "Model request failed"
-	}
 }

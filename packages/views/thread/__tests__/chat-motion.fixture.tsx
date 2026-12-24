@@ -24,6 +24,7 @@ import {
 import { TooltipProvider } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { ChatRoomContext, type ChatRoom } from "../../workstreams/chat-presentation";
+import { ThreadReadOnlyContext } from "../thread-read-only";
 import { TranscriptList } from "../transcript-list";
 import { useThreadSend } from "../use-thread-send";
 
@@ -57,6 +58,7 @@ const room: ChatRoom = {
 
 let setMounted: (on: boolean) => void = () => undefined;
 let setInChat: (on: boolean) => void = () => undefined;
+let setReadOnly: (on: boolean) => void = () => undefined;
 /** Leaving the chat entirely: the transcript and the send hook both unmount. */
 let setHookMounted: (on: boolean) => void = () => undefined;
 
@@ -85,6 +87,8 @@ function Transcript(): React.JSX.Element | null {
   const [hookMounted, setHookOn] = React.useState(true);
   const [inChat, setChat] = React.useState(true);
   setInChat = setChat;
+  const [readOnly, setOnlyRead] = React.useState(false);
+  setReadOnly = setOnlyRead;
   setMounted = (on) => {
     setOn(on);
     if (on) setHookOn(true);
@@ -98,7 +102,7 @@ function Transcript(): React.JSX.Element | null {
     <ChatRoomContext.Provider value={inChat ? room : null}>
       <div data-slot="conversation-column" style={{ height: "100vh", display: "flex", flexDirection: "column" }}>
         <SendHook />
-        <TranscriptList
+        <ThreadReadOnlyContext.Provider value={readOnly}><TranscriptList
           threadId={THREAD}
           stream={stream}
           activeTurnId={stream?.activeTurnId ?? null}
@@ -106,7 +110,7 @@ function Transcript(): React.JSX.Element | null {
           loadingEarlier={history.loadingEarlier}
           totalTurns={history.totalTurns}
           onLoadEarlier={history.loadEarlier}
-        />
+        /></ThreadReadOnlyContext.Provider>
         <div data-testid="after-marker" style={{ height: 1 }} />
       </div>
     </ChatRoomContext.Provider>
@@ -147,6 +151,8 @@ declare global {
       mount: (on: boolean) => void;
       /** Draw the thread as a crew thread (the transcript look) instead of a chat. */
       asCrewThread: () => void;
+      /** Somebody who may only read. */
+      asReader: () => void;
       /** Leave the chat: unmount the transcript and the send hook. */
       unmountAll: () => void;
       /** Another thread's sends in this tab (fills the send registry). */
@@ -188,6 +194,7 @@ window.fixture = {
   },
   mount: (on) => setMounted(on),
   asCrewThread: () => setInChat(false),
+  asReader: () => setReadOnly(true),
   unmountAll: () => setHookMounted(false),
   sendElsewhere: (count) => {
     for (let i = 0; i < count; i++) {
