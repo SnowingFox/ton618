@@ -59,6 +59,7 @@ type CloudSaveResult struct {
 	Until *time.Time
 	Again time.Duration
 	Last  bool // a last save: it stays counted also when it worked, because it may have woken the sandbox
+	Tried bool // no save began, but a person was told why: it counts as a try, and the wait for the next last save stays
 }
 
 // FinishCloudSave records r. It is the only place that writes how a save ended, and only a full save, which looked at
@@ -81,13 +82,13 @@ func (d *DB) FinishCloudSave(ctx context.Context, id string, r CloudSaveResult) 
 			state_reason   = CASE WHEN $4 <> '' THEN $4 WHEN $5::boolean AND use_count = $2 AND NOT `+late+` THEN $8 ELSE state_reason END,
 			error          = CASE WHEN $4 <> '' OR ($5::boolean AND use_count = $2 AND NOT `+late+`) THEN $6 ELSE error END,
 			saved_at       = CASE WHEN $4 <> '' THEN saved_at ELSE clock_timestamp() END,
-			save_tries     = CASE WHEN use_count = $2 AND (($3 IN ('saved', 'unproven') AND NOT $10::boolean AND NOT `+late+`) OR save_use <> $2) THEN 0 ELSE save_tries END,
+			save_tries     = CASE WHEN use_count = $2 AND $12::boolean THEN GREATEST(CASE WHEN save_use = $2 THEN save_tries ELSE 0 END, 1) WHEN use_count = $2 AND (($3 IN ('saved', 'unproven') AND NOT $10::boolean AND NOT `+late+`) OR save_use <> $2) THEN 0 ELSE save_tries END,
 			save_outcome   = CASE WHEN use_count = $2 AND $3 <> 'pushed' THEN CASE WHEN `+late+` THEN '' ELSE $3 END WHEN use_count = $2 AND save_use <> $2 THEN '' ELSE save_outcome END,
-			save_until     = CASE WHEN use_count = $2 THEN clock_timestamp() + make_interval(secs => CASE WHEN `+late+` THEN $11::float8 ELSE $7::float8 END) ELSE save_until END,
+			save_until     = CASE WHEN use_count = $2 AND $12::boolean AND save_use = $2 AND save_until > clock_timestamp() THEN save_until WHEN use_count = $2 THEN clock_timestamp() + make_interval(secs => CASE WHEN `+late+` THEN $11::float8 ELSE $7::float8 END) ELSE save_until END,
 			save_use       = CASE WHEN use_count = $2 THEN $2 ELSE save_use END,
 			state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND state NOT IN ('killing', 'killed', 'failed')`,
-		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds())
+		id, r.Use, string(r.Outcome), reason, settles, r.Why, r.Wait.Seconds(), note, r.Until, r.Last, r.Again.Seconds(), r.Tried)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("finish cloud save: %w", err)
 	}

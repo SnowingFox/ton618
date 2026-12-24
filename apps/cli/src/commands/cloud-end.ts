@@ -16,7 +16,9 @@ export const endSandboxAsSeen = async (
   const work = !sandbox.used
     ? 'Nothing ran in it yet.'
     : sandbox.savesFirst
-      ? "Its work is saved first. If something can't be saved, it is paused instead, and you can end it again."
+      ? sandbox.state === 'running'
+        ? "Its work is saved first. If something can't be saved, it is paused instead, and you can end it again."
+        : "Its work is saved first, and it may have to wake up for that. If something can't be saved, it stays paused, and you can end it again."
       : "It is deleted with all work in it that isn't pushed.";
   await confirmDestructive(
     runtime,

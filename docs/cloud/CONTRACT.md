@@ -72,6 +72,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
   - The WIP commit leaves such files out, and the event names them in `not_saved` (at most 50 names, never content) with the full number in `not_saved_count`. That is no failure: when nothing else changed, the event is `wip_pushed` without a `commit`.
   - When a commit the remote doesn't have yet contains one, the branch is not pushed, even if a later commit deletes the file: `wip_failed` names the files. When ton618 can't tell which commits a push would publish, it doesn't push.
   - After such a refusal, or a save that failed for another reason, the sandbox has `stateReason: "not_pushed"` and `error` says why, until a push is complete. A person's End then pauses it and says so, also when files were left out or nothing proves that all is saved. Ending it again deletes it, because they know that now.
+  - End on a paused sandbox does the same: ton618 wakes it, saves, and only then ends it. It isn't woken when it slept since a save that found everything saved. When it can't be woken, it stays paused, and `error` says why. Ending it again deletes it without a save.
   - What an agent or a person pushes is not affected.
 - The next sandbox gets everything back through injection.
 
