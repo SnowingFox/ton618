@@ -108,7 +108,7 @@ func (x sharedSaves) mayWrite(ctx context.Context, sandboxID, threadID string, b
 	if err != nil {
 		return nil, err
 	}
-	done = func() {
+	giveBack := func() { // not through done: a return with an error clears that first
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		if err := s.db.EndCloudPublish(bg, sandboxID, claim); err != nil {
@@ -117,7 +117,7 @@ func (x sharedSaves) mayWrite(ctx context.Context, sandboxID, threadID string, b
 	}
 	defer func() {
 		if err != nil {
-			done()
+			giveBack()
 		}
 	}()
 	now, _, a, err := x.check(ctx, sandboxID, threadID, "", accountID)
@@ -136,7 +136,7 @@ func (x sharedSaves) mayWrite(ctx context.Context, sandboxID, threadID string, b
 	}
 	s.telemetry.Audit(telemetry.AuditEntry{Time: time.Now().UTC(), WorkspaceID: row.WorkspaceID, ActorKind: "server", ActorID: "cloud-save", Action: "cloud.publish",
 		Resource: "githost:" + bound.Repo, Outcome: "allowed", Detail: map[string]any{"sandboxId": sandboxID, "threadId": threadID, "person": a.PersonID}})
-	return done, nil
+	return giveBack, nil
 }
 
 // check says where the work of a thread may go now: only where it belonged from the start, while that is still the thread's

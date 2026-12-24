@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/githost"
@@ -34,6 +35,7 @@ type savedDisk struct {
 	ownerDir, joinDir string
 	pushes            atomic.Int32
 	onPush            func(w http.ResponseWriter, r *http.Request, next http.Handler)
+	onRead            func() // once, when the server reads the repository: the first check is over then
 	mayPush           atomic.Bool
 }
 
@@ -98,6 +100,10 @@ func newSavedDisk(t *testing.T) *savedDisk {
 			return
 		}
 		write := strings.HasSuffix(r.URL.Path, "/git-receive-pack")
+		if change := d.onRead; change != nil && !write {
+			d.onRead = nil
+			change()
+		}
 		if write || r.URL.Query().Get("service") == "git-receive-pack" {
 			if !d.mayPush.Load() {
 				w.WriteHeader(http.StatusForbidden)
@@ -401,5 +407,40 @@ func TestNoThreadIsDeletedWhileWorkIsOnlyOnTheSharedDisk(t *testing.T) {
 	}
 	if r := d.row(); r.State != protocol.CloudSandboxPaused || r.ThreadID != d.joined.ID {
 		t.Errorf("the disk of the other thread is %s, of %s", r.State, r.ThreadID)
+	}
+}
+
+// What changes after the first check stops the save right before its write (TH-2784's finding in #442). The claim is given
+// back, so that the next save and a side chat don't wait for it.
+func TestAServerSaveAsksAgainRightBeforeItWrites(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(d *savedDisk)
+		says   string
+	}{
+		"the thread has another branch": {func(d *savedDisk) { d.sql(`UPDATE threads SET branch = 'ton/c' WHERE id = $1`, d.joined.ID) }, "another project, repository or branch"},
+		"the project has another repository": {func(d *savedDisk) {
+			d.sql(`UPDATE projects SET repo_url = 'https://gitlab.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
+		}, "another project, repository or branch"},
+		"the person lost the right to push": {func(d *savedDisk) { d.sql(`DELETE FROM user_git_host_tokens WHERE user_id = $1`, d.creator.ID) }, "gitlab.example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newSavedDisk(t)
+			d.write(d.joinDir, "draft.md", "of b\n")
+			d.sql(`UPDATE threads SET visibility = 'private', editor_user_ids = '{}' WHERE id = $1`, d.joined.ID)
+			changed := false
+			d.onRead = func() { changed = true; tc.change(d) }
+			if _, err := d.ensure(d.joined); !errors.Is(err, sandbox.ErrWorkElsewhere) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("its next turn: %v", err)
+			}
+			if !changed || d.pushes.Load() != 0 || d.at("ton/b", "app.txt") != "" {
+				t.Errorf("changed during the save %v, %d pushes", changed, d.pushes.Load())
+			}
+			if m := d.member(d.joined.ID); m.LeftAt != nil {
+				t.Error("it left without its work")
+			}
+			if _, err := d.store.ClaimCloudPublish(t.Context(), d.st.Row.ID, time.Second); err != nil {
+				t.Errorf("the refused save still has its claim: %v", err)
+			}
+		})
 	}
 }
