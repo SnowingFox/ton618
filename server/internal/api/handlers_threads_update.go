@@ -403,7 +403,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	if changesSharing || updated.TargetID != before.TargetID {
 		// TON-224/225/246: immediately disconnect interactive cloud/device sockets whose thread
 		// access was revoked/downgraded or whose thread moved to another target.
-		s.cloudWS.recheckThread(r.Context(), updated.ID)
+		s.recheckCloudWSThread(updated.ID)
 	}
 	if in.Archived != nil && *in.Archived && !before.Archived && strings.TrimSpace(updated.ParentThreadID) == "" && isCloudTargetID(updated.TargetID) {
 		s.endCloudSandbox(r.Context(), updated.ID, protocol.CloudEndRequest) // archived: nothing will run there

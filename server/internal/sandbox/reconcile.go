@@ -198,7 +198,7 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		return
 	}
 	if r.ThreadID != "" && !r.Spare && r.Kind == string(protocol.CloudSandboxKindThread) && !busy {
-		unlock, err := s.tryLockThread(ctx, r.ThreadID)
+		unlock, err := s.tryLockThreads(ctx, r)
 		if err != nil {
 			return // a turn is starting
 		}
@@ -249,7 +249,7 @@ func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Inf
 		return
 	}
 	if s.lastSaveDue(r) {
-		if unlock, err := s.tryLockThread(ctx, r.ThreadID); err == nil {
+		if unlock, err := s.tryLockThreads(ctx, r); err == nil {
 			defer unlock()
 			s.lastSave(ctx, r)
 		}

@@ -69,7 +69,11 @@ func (c *Coordinator) pushCloudBranch(cl *cloudLaunch, thread protocol.Thread, c
 
 // pushProof looks for work that is only in the sandbox after a push that worked (cloudsync.BranchPush.Complete).
 func pushProof(ctx context.Context, tgt target.ExecutionTarget, cwd string, thread protocol.Thread, branch, def string) (left []string, doubt string, err error) {
-	return branchPush(tgt, cwd, thread.ID, branch, def).Complete(ctx, sandboxWorkspaceRoot(ctx, tgt))
+	push, root := branchPush(tgt, cwd, thread.ID, branch, def), sandboxWorkspaceRoot(ctx, tgt)
+	if sandbox.OwnWorkOnly(ctx) {
+		return push.CompleteOwn(ctx, root)
+	}
+	return push.Complete(ctx, root)
 }
 
 // branchPush is ton618's own push of a thread's branch from its sandbox checkout.

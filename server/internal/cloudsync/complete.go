@@ -16,10 +16,21 @@ import (
 // not to look at. doubt says what else stands against the proof, or what can't be told ("" = proven); a scan that could
 // not read everything proves nothing. err: the check itself did not work, so another try can.
 func (p BranchPush) Complete(ctx context.Context, root string) (left []string, doubt string, err error) {
+	return p.complete(ctx, root, "whole")
+}
+
+// CompleteOwn is Complete for this checkout only, where others work in worktrees of the same clone (TON-430). What is in
+// another worktree, on its branch or in a stash made there is theirs. What nobody can be named for still counts: the main
+// checkout on the default branch or on none, a branch that is checked out nowhere, a file outside the repository.
+func (p BranchPush) CompleteOwn(ctx context.Context, root string) (left []string, doubt string, err error) {
+	return p.complete(ctx, root, "own")
+}
+
+func (p BranchPush) complete(ctx context.Context, root, scope string) (left []string, doubt string, err error) {
 	if root == "" {
 		return nil, "", errors.New("the sandbox's workspace is unknown")
 	}
-	out, err := p.run(ctx, "root="+shQuote(root)+"\n"+completeScript, nil)
+	out, err := p.run(ctx, "root="+shQuote(root)+"\nscope="+scope+"\n"+completeScript, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -93,15 +104,35 @@ reads() {
 if [ -z "$sha" ]; then no "nothing is committed"; fi
 reads git worktree list --porcelain > "$tmp/list"
 sed -n 's/^worktree //p' "$tmp/list" > "$tmp/trees"
+cp "$tmp/trees" "$tmp/scan"
+: > "$tmp/theirs"
+if [ "$scope" = own ]; then
+  printf '%s\n' "$top" > "$tmp/scan"
+  first=$(head -n 1 "$tmp/trees")
+  firstbranch=$(sed -n '1,/^$/s|^branch refs/heads/||p' "$tmp/list")
+  if [ "$first" != "$top" ] && { [ -z "$firstbranch" ] || [ "$firstbranch" = "$default" ]; }; then printf '%s\n' "$first" >> "$tmp/scan"; fi
+  { sed -n 's|^branch refs/heads/||p' "$tmp/list" | grep -vxF -e "$cur" -e "$default" || :; } > "$tmp/theirs"
+fi
 : > "$tmp/ignored"
 : > "$tmp/status"
 : > "$tmp/hidden"
 : > "$tmp/own"
 : > "$tmp/repositories"
+: > "$tmp/roots"
+: > "$tmp/headshas"
+while IFS= read -r tree; do
+  if [ ! -d "$tree" ]; then
+    if [ "$scope" = own ] && ! grep -qxF -e "$tree" "$tmp/scan"; then continue; fi
+    no "a worktree is missing"
+  fi
+  tree=$(cd "$tree" && pwd -P)
+  printf '%s\n' "$tree" >> "$tmp/roots"
+  printf '%s\n' "$tree/.git" >> "$tmp/own"
+done < "$tmp/trees"
 while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then no "a worktree is missing"; fi
   tree=$(cd "$tree" && pwd -P)
-  printf '%s\n' "$tree/.git" >> "$tmp/own"
+  git -C "$tree" rev-parse -q --verify HEAD >> "$tmp/headshas" || :
   reads git -C "$tree" -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
@@ -112,21 +143,34 @@ while IFS= read -r tree; do
   if grep -q '^. 160000 ' "$tmp/index"; then no "there are submodules"; fi
   { grep '^[a-zS] ' "$tmp/index" || :; } | cut -f 2- | tr '\n' '\000' >> "$tmp/hidden"
   reads find "$tree" -name .git -prune -print >> "$tmp/repositories"
-done < "$tmp/trees"
+done < "$tmp/scan"
 other=$(grep -vxF -f "$tmp/own" "$tmp/repositories" | grep -v -e /node_modules/ -e /site-packages/ | head -n 1 || :)
 if [ -n "$other" ]; then no "there is another repository in ${other%/.git}"; fi
-if git rev-parse -q --verify refs/stash > /dev/null; then no "there is a stash"; fi
+if git rev-parse -q --verify refs/stash > /dev/null; then
+  git stash list --format=%gs > "$tmp/stashes"
+  while IFS= read -r other; do
+    awk -v a="On $other: " -v b="WIP on $other: " 'index($0, a) != 1 && index($0, b) != 1' "$tmp/stashes" > "$tmp/rest"
+    mv "$tmp/rest" "$tmp/stashes"
+  done < "$tmp/theirs"
+  if [ "$scope" != own ] || [ -s "$tmp/stashes" ]; then no "there is a stash"; fi
+fi
 url=$(git remote get-url --push --all origin)
 if [ "$(printf '%s\n' "$url" | wc -l)" -ne 1 ]; then no "origin pushes to more than one address"; fi
 git ls-remote -- "$url" 'refs/heads/*' 'refs/tags/*' > "$tmp/heads"
 if [ "$(awk -v ref="refs/heads/$cur" '$2 == ref { print $1 }' "$tmp/heads")" != "$sha" ]; then no "the remote does not have this commit"; fi
 awk '$1 ~ /^[0-9a-f]+$/ { print "^" $1 }' "$tmp/heads" > "$tmp/range"
-git rev-list --ignore-missing --exclude='refs/remotes/*' --all --max-count=1 --stdin < "$tmp/range" > "$tmp/commits"
+set -- --exclude='refs/remotes/*'
+if [ "$scope" = own ]; then
+  set -- --single-worktree "$@" --exclude=refs/stash
+  while IFS= read -r other; do set -- "$@" --exclude="refs/heads/$other"; done < "$tmp/theirs"
+  cat "$tmp/headshas" >> "$tmp/range"
+fi
+git rev-list --ignore-missing "$@" --all --max-count=1 --stdin < "$tmp/range" > "$tmp/commits"
 if [ -s "$tmp/commits" ]; then no "there are commits that are not on the remote"; fi
 if [ ! -d "$root" ]; then no "the workspace is missing"; fi
 root=$(cd "$root" && pwd -P)
 set -- "$root" -path "$root/.drive" -prune -o -path "$root/.ton618" -prune
-while IFS= read -r tree; do set -- "$@" -o -path "$(cd "$tree" && pwd -P)" -prune; done < "$tmp/trees"
+while IFS= read -r tree; do set -- "$@" -o -path "$tree" -prune; done < "$tmp/roots"
 reads find "$@" -o ! -type d -print > "$tmp/others"
 if [ -s "$tmp/others" ]; then no "there are files outside the repository"; fi
 echo complete

@@ -73,7 +73,7 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 		return out, err, false
 	}
 	s.emit(out)
-	saved, serr := s.workSaver().SaveWork(ctx, &Started{Row: out, Conn: s.conn(out), NodeID: NodeIDFor(out.ID)}, out.ThreadID)
+	saved, until, serr := s.saveDisk(ctx, out)
 	ctx = context.WithoutCancel(ctx) // the outcome counts also when the time is over
 	s.recordSavedWork(ctx, out, saved, serr)
 	fullDays := 0
@@ -83,7 +83,7 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 		}
 	}
 	res, why := judgeSave(saved, serr, fullDays)
-	res.Use, res.Until, res.Last = r.UseCount, out.SaveUntil, last
+	res.Use, res.Until, res.Last = r.UseCount, until, last
 	if last {
 		if res.Again = s.lastSaveWait(lastSaves(out)); res.Outcome == db.CloudSaveNoResult {
 			res.Wait = res.Again
@@ -92,6 +92,11 @@ func (s *Service) saveOnce(ctx context.Context, r db.CloudSandboxRow, version in
 	fin, err := s.db.FinishCloudSave(ctx, r.ID, res)
 	if err != nil {
 		return out, errors.Join(why, err), true
+	}
+	if res.Complete && fin.UseCount == r.UseCount && fin.SaveOutcome == db.CloudSaveSaved { // the result counts
+		if err := s.db.CloudMembersSaved(ctx, r.ID, r.UseCount); err != nil {
+			s.logSandbox(fin, "%v", err) // the next save looks at them again
+		}
 	}
 	s.emit(fin)
 	if why == nil && fin.UseCount == r.UseCount && fin.SaveOutcome != res.Outcome {
@@ -109,7 +114,7 @@ func (s *Service) saveWork(ctx context.Context, r db.CloudSandboxRow, version in
 		}
 		return r, nil
 	}
-	cctx, cancel := context.WithTimeout(ctx, saveBudget)
+	cctx, cancel := context.WithTimeout(ctx, s.saveTime(ctx, r))
 	defer cancel()
 	use := r.UseCount
 	var why error
@@ -206,7 +211,7 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 		}
 		r = st.Row
 	}
-	cctx, cancel := context.WithTimeout(ctx, saveBudget)
+	cctx, cancel := context.WithTimeout(ctx, s.saveTime(ctx, r))
 	defer cancel()
 	out, why, began := s.saveOnce(cctx, r, anyVersion, true)
 	if !began && why != nil {
@@ -230,11 +235,11 @@ func (s *Service) lastSave(ctx context.Context, r db.CloudSandboxRow) db.CloudSa
 	return out
 }
 
-// tryLockThread is lockThread for the reconciler: it does not wait for a turn that is starting.
-func (s *Service) tryLockThread(ctx context.Context, threadID string) (func(), error) {
+// tryLockThreads is lockSandboxThreads for the reconciler: it does not wait for a turn that is starting.
+func (s *Service) tryLockThreads(ctx context.Context, r db.CloudSandboxRow) (func(), error) {
 	cctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
-	return s.lockThread(cctx, threadID)
+	return s.lockSandboxThreads(cctx, r)
 }
 
 // PersonWarned records that a sandbox's person was warned about the unsaved work they saw. It is false when that no

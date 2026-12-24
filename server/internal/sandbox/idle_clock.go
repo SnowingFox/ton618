@@ -20,7 +20,7 @@ func (s *Service) Resume(ctx context.Context, id string, actor Actor) (db.CloudS
 		return r, err
 	}
 	if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
-		unlock, lerr := s.lockThread(ctx, r.ThreadID)
+		unlock, lerr := s.lockSandboxThreads(ctx, r)
 		if lerr != nil {
 			return r, lerr
 		}
@@ -218,7 +218,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 		return r, err
 	}
 	if r.ThreadID != "" && r.Kind == string(protocol.CloudSandboxKindThread) {
-		unlock, lerr := s.lockThread(ctx, r.ThreadID)
+		unlock, lerr := s.lockSandboxThreads(ctx, r)
 		if lerr != nil {
 			return r, lerr
 		}

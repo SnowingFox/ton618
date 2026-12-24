@@ -42,6 +42,15 @@ type Store interface {
 	TakeCloudHold(ctx context.Context, h db.CloudHold, use bool) (db.CloudSandboxRow, error)
 	GiveBackCloudHold(ctx context.Context, h db.CloudHold, idle db.CloudSandboxPatch) (db.CloudSandboxRow, bool, error)
 	RenewCloudHolds(ctx context.Context, holds []db.CloudHold) error
+	SideThreadHoldsCloudSandbox(ctx context.Context, sandboxID string) (bool, error)
+	CloudSandboxMembers(ctx context.Context, sandboxID string) ([]db.CloudMember, error)
+	CloudDiskFits(ctx context.Context, sandboxID, threadID string) (bool, error)
+	ThreadWorksInSandbox(ctx context.Context, sandboxID, threadID string) (bool, error)
+	ThreadWithSideThreads(ctx context.Context, threadID string) ([]string, error)
+	RetireFromCloudSandbox(ctx context.Context, sandboxID, threadID string) error
+	LeaveCloudSandbox(ctx context.Context, sandboxID, threadID, folder string, saved bool) (bool, error)
+	ExtendCloudSave(ctx context.Context, id string, use int64, until *time.Time, takes time.Duration) (*time.Time, error)
+	CloudMembersSaved(ctx context.Context, sandboxID string, use int64) error
 	ClaimCloudAgent(ctx context.Context, id string, takes time.Duration) (db.CloudSandboxRow, error)
 	PermitCloudSandboxEnd(ctx context.Context, id string, expectVersion int64, permit db.CloudEndPermit, confirmed db.CloudDiskUse, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, error)
 	BeginCloudSave(ctx context.Context, id string, version, use int64, last bool, takes time.Duration) (db.CloudSandboxRow, bool, error)

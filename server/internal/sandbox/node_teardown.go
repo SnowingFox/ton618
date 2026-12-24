@@ -59,6 +59,15 @@ func (s *Service) HasSideThreadHolder(sandboxID string) bool {
 	return has
 }
 
+// SideThreadHolds is HasSideThreadHolder for all servers. When the database can't tell, it says yes: then nobody writes.
+func (s *Service) SideThreadHolds(ctx context.Context, sandboxID string) bool {
+	if s.HasSideThreadHolder(sandboxID) {
+		return true
+	}
+	held, err := s.db.SideThreadHoldsCloudSandbox(ctx, sandboxID)
+	return err != nil || held
+}
+
 // Hold marks the sandbox busy for holder (a turn id) and keeps the provider TTL refreshed until
 // every concurrent holder releases. If the sandbox is no longer running, Hold does not attach a
 // lease and returns a no-op release; turn callers that need to retry should use HoldChecked.

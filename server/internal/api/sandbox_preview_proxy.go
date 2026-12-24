@@ -181,6 +181,9 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		s.serveAsleepPreview(w, r, preview, upstreamPath)
 		return
 	}
+	if !s.seesPortPreview(w, r, *row) {
+		return
+	}
 
 	// Ensure root port previews always have a trailing slash (`/sandbox-preview/<id>/`) so
 	// relative assets (`./app.js`, `style.css`) resolve inside the preview prefix.

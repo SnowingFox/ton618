@@ -758,6 +758,7 @@ type CloudProjectSnapshots struct {
 // Cloud turn error codes (TurnRecord.ErrorCode; the request id is TurnRecord.SandboxRequestID).
 const (
 	CloudErrSandboxStartFailed = "sandbox_start_failed"
+	CloudErrWorkElsewhere      = "sandbox_work_elsewhere" // its work is only in a shared sandbox that it may no longer use
 	CloudErrOutOfCredits       = "out_of_credits"
 	// CloudErrLimitReached: too much runs at once (CheckoutPlace). A turn waits first, and fails with it after 30 minutes.
 	CloudErrLimitReached = "limit_reached"

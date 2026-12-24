@@ -204,7 +204,7 @@ func (c *Coordinator) cloudNodeAllowed(ctx context.Context, thread protocol.Thre
 	if oerr != nil {
 		return fmt.Errorf("%w: %v", ErrNodeNotAllowed, oerr)
 	}
-	if row.ThreadID != owner.ID {
+	if works, err := svc.WorksIn(ctx, sbID, owner.ID); err != nil || !works {
 		return fmt.Errorf("%w: sandbox %s serves another thread", ErrNodeNotAllowed, sbID)
 	}
 	return nil

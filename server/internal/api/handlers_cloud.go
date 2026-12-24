@@ -117,15 +117,17 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 		return false, false, false
 	}
 	if c.turnThread != "" {
-		if r.ThreadID != "" && r.ThreadID == c.turnThread {
+		if s.db == nil {
+			return false, false, false
+		}
+		if works, err := s.db.ThreadWorksInSandbox(ctx, r.ID, c.turnThread); err == nil && works {
 			return true, true, false
 		}
 		// A side thread's turn token may see state-only info of its parent's shared sandbox.
-		if r.ThreadID != "" && s.db != nil {
-			if th, err := s.db.GetThread(ctx, c.turnThread); err == nil && th.WorkspaceID == c.workspaceID {
-				if parent, ok := s.sideThreadParent(ctx, th); ok && parent.ID == r.ThreadID {
-					return true, false, false
-				}
+		if th, err := s.db.GetThread(ctx, c.turnThread); err == nil && th.WorkspaceID == c.workspaceID {
+			if parent, ok := s.sideThreadParent(ctx, th); ok {
+				works, err := s.db.ThreadWorksInSandbox(ctx, r.ID, parent.ID)
+				return err == nil && works, false, false
 			}
 		}
 		return false, false, false
@@ -133,12 +135,7 @@ func (s *Server) sandboxAccess(ctx context.Context, c cloudCaller, r db.CloudSan
 	if c.admin || (c.userID != "" && r.OwnerUserID == c.userID) {
 		return true, s.maySeeOnly(c.p, r.ProjectOnlyUserID) && s.opensSandboxThread(ctx, c, r), true
 	}
-	if r.ThreadID != "" {
-		if th, err := s.db.GetThread(ctx, r.ThreadID); err == nil && s.canAccessThread(c.p, th) {
-			return true, false, false
-		}
-	}
-	return false, false, false
+	return s.opensAnySandboxThread(ctx, c.p, r), false, false
 }
 
 func (s *Server) loadCloudSandbox(w http.ResponseWriter, r *http.Request) (db.CloudSandboxRow, cloudCaller, bool, bool, bool) {
@@ -277,7 +274,7 @@ func (s *Server) handleListCloudSandboxes(w http.ResponseWriter, r *http.Request
 		if matchTells(f, row, s.maySeeOnly(c.p, row.ProjectOnlyUserID), full || !manage) {
 			continue
 		}
-		out.Sandboxes = append(out.Sandboxes, s.sandboxView(c.p, row, full, manage))
+		out.Sandboxes = append(out.Sandboxes, s.sandboxView(r.Context(), c.p, row, full, manage))
 	}
 	if len(out.Sandboxes) == 0 {
 		out.Next = "" // it would tell that something matches
@@ -338,7 +335,7 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := protocol.CloudSandboxDetail{
-		Sandbox:   s.sandboxView(c.p, row, full, manage),
+		Sandbox:   s.sandboxView(r.Context(), c.p, row, full, manage),
 		Events:    []protocol.CloudSandboxEvent{},
 		CanManage: manage,
 		Provider:  s.cloud.ProviderInfoFor(row.ServiceID),
@@ -490,7 +487,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeCloudActionError(w, err, full)
 			return
 		}
-		writeJSON(w, http.StatusOK, s.sandboxView(c.p, out, full, manage))
+		writeJSON(w, http.StatusOK, s.sandboxView(r.Context(), c.p, out, full, manage))
 	}
 }
 
@@ -517,7 +514,7 @@ func (s *Server) handleThreadSandbox(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.cloudCallerOf(r)
 	_, full, manage := s.sandboxAccess(r.Context(), c, row)
-	writeJSON(w, http.StatusOK, s.sandboxView(c.p, row, full, manage))
+	writeJSON(w, http.StatusOK, s.sandboxView(r.Context(), c.p, row, full, manage))
 }
 
 // GET /api/threads/{id}/cloud-usage: every sandbox the thread used (count, runs, time, cost)
@@ -546,28 +543,31 @@ func (s *Server) handleThreadCloudUsage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	c := s.cloudCallerOf(r)
-	c.threads = map[string]protocol.Thread{owner.ID: owner}
+	if c.threads, err = s.threadsOfSandboxes(r.Context(), rows); err != nil {
+		handleDBError(w, err, "could not list sandboxes")
+		return
+	}
 	out.ShowsCost = true
 	for i, row := range rows {
 		_, full, _ := s.sandboxAccess(r.Context(), c, row)
+		neverRan := row.State == protocol.CloudSandboxFailed && row.StartedAt == nil
+		if i == 0 {
+			v := s.sandboxView(r.Context(), c.p, row, full && !neverRan, false) // they have opened a thread that works in it
+			out.Latest = &v
+		}
+		if row.ThreadID != owner.ID {
+			continue // a shared sandbox counts once, on the thread it belongs to (TON-430)
+		}
 		if !full {
 			out.ShowsCost = false
 		}
-		if row.State == protocol.CloudSandboxFailed && row.StartedAt == nil {
-			continue // never ran
+		if neverRan {
+			continue
 		}
 		out.Sandboxes++
 		out.Runs += row.ExecutionSeq
 		out.RunSeconds += row.RunSeconds
 		out.CostMicros += row.CostMicros
-		if i == 0 {
-			v := s.sandboxView(c.p, row, full, false) // they have opened its thread
-			out.Latest = &v
-		}
-	}
-	if out.Latest == nil && len(rows) > 0 {
-		v := stateOnly(s.cloud.View(rows[0]))
-		out.Latest = &v
 	}
 	if !out.ShowsCost {
 		out.CostMicros, out.RunSeconds = 0, 0

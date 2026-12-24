@@ -444,7 +444,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		cancel()
 	}
 	threadRecheck := s.cloudWSThreadRevalidator(r, row, caller)
-	unregister := s.registerCloudWS(r, caller, row.ThreadID, threadRecheck, onRevoked)
+	unregister := s.registerCloudWS(r, caller, row.ThreadID, row.ID, threadRecheck, onRevoked)
 	defer unregister()
 	startCloudWSRevalidator(ctx, r, threadRecheck, cancel, onRevoked)
 	access := newInputAccess(r, threadRecheck, onRevoked)

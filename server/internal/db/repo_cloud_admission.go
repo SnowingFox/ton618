@@ -186,6 +186,13 @@ func (d *DB) AdmitCreateCloudSandbox(
 		} else if err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
+		// It joined another thread's sandbox meanwhile (JoinCloudSandbox holds the thread).
+		var shared string
+		if err := tx.QueryRow(ctx, `SELECT s.id FROM cloud_sandboxes s WHERE s.kind = 'thread' AND s.state NOT IN ('killed','failed') AND NOT s.spare AND `+cloudWorksIn+` LIMIT 1`, s.ThreadID).Scan(&shared); err == nil {
+			return CloudAdmissionOutcome{}, ErrCloudThreadBusy
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return CloudAdmissionOutcome{}, err
+		}
 	}
 	chosen, no, err := cloudRoomTx(ctx, tx, limits, s, candidates)
 	if err != nil {
