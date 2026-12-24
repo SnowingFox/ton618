@@ -69,6 +69,10 @@ func (s *Service) finishEnd(ctx context.Context, r db.CloudSandboxRow, actor Act
 		if e == nil || e.driver == nil || !s.reachable(e, s.now()) {
 			return r, nil
 		}
+		if ranUntilNow(r) && s.ownTimer(r) {
+			bctx := context.WithoutCancel(ctx)
+			s.meter(bctx, r, s.ranUntil(bctx, r, s.now()))
+		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		res, err := e.driver.Kill(cctx, CallMeta{RequestID: reqID}, permit)
 		cancel()
