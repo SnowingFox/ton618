@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -343,6 +345,11 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.forgetAppPRCache(ws, repo)
+	if thread != nil {
+		if err := s.db.TrackPullRequest(r.Context(), ws, repo, pr.Number, pr.HTMLURL, thread.ID); err != nil {
+			log.Printf("pull requests: %s", errkind.Of(err)) // its issue link still leads there
+		}
+	}
 	kind, actor := s.requestActor(r)
 	s.github.Audit(ws, kind, actor, "github.pull_create", "allowed", map[string]any{"repo": repo, "number": pr.Number, "via": "user:" + access.Login})
 	writeJSON(w, http.StatusCreated, map[string]any{"pullRequest": pr, "repo": repo, "via": "user", "login": access.Login})

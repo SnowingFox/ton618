@@ -47,7 +47,7 @@ func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool
 		warned AS (UPDATE threads t SET warn_after_cut = TRUE FROM last WHERE t.id = last.thread_id)
 		UPDATE thread_queued_messages q SET after_cut = last.id, held = FALSE FROM last JOIN threads t ON t.id = last.thread_id
 		WHERE q.thread_id = t.id AND q.start_error = '' AND NOT t.is_captain
-			AND COALESCE(q.source->>'kind', '') NOT IN ('crew_update', 'timer', 'automation', 'outcome', 'flow')`, turnIDs, agentStopped); err != nil {
+			AND COALESCE(q.source->>'kind', '') NOT IN ('crew_update', 'timer', 'automation', 'outcome', 'flow', 'pull_request')`, turnIDs, agentStopped); err != nil {
 		return fmt.Errorf("mark cut turns: %w", err)
 	}
 	return nil

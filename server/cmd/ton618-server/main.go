@@ -463,6 +463,7 @@ func main() {
 	store.SetFlowIdleWindows(db.FlowIdleWindowsFromEnv())
 	apiServer.StartFlowIdleSweep(watchCtx)
 	go apiServer.RunFlowReconciler(watchCtx) // TON-350: one flow freshness reconciler
+	go apiServer.RunPullRequestReader(watchCtx) // TON-472: the state of our pull requests
 	if cloudSvc != nil {
 		cloudSvc.SetCallbacks(apiServer.BroadcastCloudSandbox, apiServer.BroadcastCloudSnapshot, apiServer.BroadcastCloudServiceChange)
 		apiServer.SetCloud(cloudSvc)

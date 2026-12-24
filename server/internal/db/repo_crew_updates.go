@@ -84,6 +84,9 @@ func settleCrewUpdates(ctx context.Context, tx pgx.Tx, src *protocol.MessageSour
 	if len(ids) == 0 {
 		return nil
 	}
+	if src.Kind == protocol.MessageSourcePullRequest {
+		return settlePullFacts(ctx, tx, ids)
+	}
 	var n int
 	if err := tx.QueryRow(ctx, settleUpdates, ids).Scan(&n); err != nil {
 		return fmt.Errorf("settle crew updates: %w", err)

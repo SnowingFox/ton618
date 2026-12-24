@@ -26,6 +26,9 @@ const (
 	MessageSourceFlow MessageSourceKind = "flow"
 	// MessageSourceRestart: a server restart cut the turn before, and the thread goes on (TON-374).
 	MessageSourceRestart MessageSourceKind = "restart"
+	// MessageSourcePullRequest: the server saw something on the thread's own pull request (TON-472). Title is
+	// owner/name#number; the UpdateID of its items are the facts it tells.
+	MessageSourcePullRequest MessageSourceKind = "pull_request"
 )
 
 // CrewReport says whether a crew message to its captain is news for the owner (TON-357).
