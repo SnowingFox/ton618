@@ -469,6 +469,12 @@ func (d *DB) SetCloudSandboxMetered(ctx context.Context, id string, at time.Time
 	return err
 }
 
+// ForgetCloudSandboxMetered says that nobody knows since when a running sandbox runs, until somebody sets metered_at again.
+func (d *DB) ForgetCloudSandboxMetered(ctx context.Context, id string) error {
+	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = NULL WHERE id = $1 AND state = 'running'`, id)
+	return err
+}
+
 // CloudSandboxFilter selects sandboxes for a list.
 type CloudSandboxFilter struct {
 	WorkspaceID string   // "" = all workspaces (operator)

@@ -328,6 +328,104 @@ func TestNobodyPaysForMoreThanTheLastRun(t *testing.T) {
 	}
 }
 
+// slowWake is a provider whose wake takes two minutes. during runs when it is awake, before the answer.
+type slowWake struct {
+	timedDriver
+	before, during func()
+	lost           bool
+}
+
+func (d slowWake) Connect(ctx context.Context, m sandbox.CallMeta, ref string, ttl time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	d.before()
+	conn, info, res, err := d.Driver.Connect(ctx, m, ref, ttl)
+	d.during()
+	if d.lost {
+		return sandbox.Conn{}, sandbox.Info{}, res, noAnswer()
+	}
+	return conn, info, res, err
+}
+
+// Nobody pays for the time that a wake takes, whoever looks at the sandbox meanwhile, and whether its answer arrives or not.
+// The last pass was three minutes ago. A minute later it fell asleep, or it did so right after the server had asked.
+// Without a timer of its own nobody asks, and two of the three minutes count (idleGrace).
+func TestAWakeUnderWayCostsNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		other, lost, awake, lease bool
+		minutes                   int64
+		seen                      bool // a pass saw it run after the bill had ended, and then it fell asleep
+	}{
+		"a pass of the same server":                        {false, false, false, false, 1, false},
+		"a pass of another server":                         {true, false, false, false, 1, false},
+		"the answer is lost":                               {false, true, false, false, 1, false},
+		"another server, and the answer is lost":           {true, true, false, false, 1, false},
+		"it fell asleep after the question":                {false, false, true, false, 3, false},
+		"it fell asleep then, and another server":          {true, false, true, false, 3, false},
+		"it fell asleep then, and the answer is lost":      {false, true, true, false, 3, false},
+		"its lease ran out while the wake was tried again": {false, false, true, true, 2, false},
+		"its lease ran out then, and the answer is lost":   {false, true, true, true, 2, false},
+		"a pass sees it run, then it falls asleep":         {false, false, true, false, 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, func(c *sandbox.Config) { sevenDays(c); c.IdleAction, c.CircuitAfter = sandbox.IdlePause, 100 }, "a")
+			st, err := e.ensure()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := e.use(st)
+			e.sql(`UPDATE cloud_sandboxes SET metered_at = NOW() - INTERVAL '3 minutes', last_running_at = NOW() - INTERVAL '6 hours', expires_at = NOW() + INTERVAL '1 hour', run_seconds = 0 WHERE id = $1`, r.ID)
+			if tc.lease { // no timer of its own, but the time that the provider has confirmed ends in a moment
+				e.sql(`UPDATE cloud_sandboxes SET expires_at = NOW() + INTERVAL '5 seconds' WHERE id = $1`, r.ID)
+			}
+			asleep := func() {
+				e.drivers[r.ServiceID].Expire(r.ProviderRef)
+				time.Sleep(60 * time.Millisecond)
+			}
+			if !tc.awake {
+				asleep()
+			}
+			looks := e.serves(func(d *fake.Driver) sandbox.Driver { return timedDriver{d, time.Time{}, time.Time{}, !tc.lease} })
+			passes := 0
+			e.svc = e.serves(func(d *fake.Driver) sandbox.Driver {
+				return slowWake{timedDriver{d, time.Time{}, time.Now().Add(-2 * time.Minute), !tc.lease}, func() {
+					if tc.seen {
+						e.svc.Reconcile(ctx)
+					}
+					if tc.awake {
+						asleep()
+					}
+					e.sql(`UPDATE cloud_sandboxes SET metered_at = metered_at - INTERVAL '2 minutes' WHERE id = $1`, r.ID) // so long it takes
+				}, func() {
+					if passes++; !tc.other {
+						looks = e.svc
+					}
+					looks.Reconcile(ctx)
+					if shown := e.svc.View(e.get(r.ID)).MeteredAt; shown == "" {
+						t.Error("the clock in the app has no beginning")
+					}
+				}, tc.lost}
+			})
+			if _, err := e.ensure(); (err != nil) != tc.lost {
+				t.Fatal(err)
+			}
+			if !tc.lost && e.get(r.ID).MeteredAt == nil {
+				t.Error("it runs, and the next stretch has not begun")
+			}
+			e.svc.Reconcile(ctx)
+			var seconds int64
+			for _, u := range e.bill.usages {
+				if u.SandboxID == r.ID && u.Seconds > 30 {
+					seconds += u.Seconds
+				}
+			}
+			got := e.get(r.ID)
+			if passes != 1 || (seconds+20)/60 != tc.minutes || (got.RunSeconds+20)/60 != tc.minutes || got.State != protocol.CloudSandboxRunning || got.MeteredAt == nil || time.Since(*got.MeteredAt) > time.Minute {
+				t.Errorf("%d passes, %s, %d seconds were billed, the row says %d, metered at %v; want %d minutes", passes, got.State, seconds, got.RunSeconds, got.MeteredAt, tc.minutes)
+			}
+		})
+	}
+}
+
 // Two servers that meter at the same moment, or a pass with a row that it read before a pause and a wake, bill every stretch once.
 func TestAStretchIsBilledOnce(t *testing.T) {
 	ctx := context.Background()

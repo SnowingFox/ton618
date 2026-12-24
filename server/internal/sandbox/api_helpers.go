@@ -67,15 +67,15 @@ func (s *Service) ensureConn(ctx context.Context, r db.CloudSandboxRow) (Conn, *
 		if err != nil {
 			return Conn{}, e, err
 		}
-		woken := s.meterBeforeWake(ctx, r)
+		answered := s.meterBeforeWake(ctx, r)
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		conn, _, _, err := e.driver.Connect(cctx, CallMeta{RequestID: r.RequestID}, c.Ref, ttl)
 		cancel()
+		answered(err)
 		done()
 		if err != nil {
 			return Conn{}, e, err
 		}
-		woken()
 		c = conn
 		s.setConn(r.ID, c)
 	}
