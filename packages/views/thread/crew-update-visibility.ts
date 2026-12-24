@@ -1,5 +1,6 @@
 import { isOptimisticTurnId, type ChatBlock, type MessageSource, type SteerBlock, type TextBlock, type ToolCallBlock, type TurnAttachment, type TurnRecord } from "@ton618/core";
 import { isSilentReplyText, withoutArrivingMarker } from "./chat-silent-turn-model";
+import { isNoteForPerson } from "./chat-note-for-person";
 import { steerPresentation } from "./coalesced-steer-model";
 import { decideCrewUpdate, type CrewUpdateDecision } from "./crew-update-decision";
 import { isCrewTraffic } from "./crew-update-model";
@@ -162,7 +163,7 @@ export function captainTexts(segments: readonly TurnSegment[], audience: (steer:
     const drawn = new Set<ChatBlock>([...seg.pureTextBlocks, ...seg.liftedTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]);
     for (const b of seg.blocks) {
       if (b.kind !== "text" || isSilentReplyText(b.content)) continue;
-      if (holdsMedia(b) || b === marked || (open && (b === closing || (!oneMessage && drawn.has(b) && (closing || !onlyCrew))))) shown.add(b);
+      if (holdsMedia(b) || isNoteForPerson(b) || b === marked || (open && (b === closing || (!oneMessage && drawn.has(b) && (closing || !onlyCrew))))) shown.add(b);
       else if (b === closing) kept[i]!.push(b);
     }
     const last = seg.blocks.findLast((b) => b.kind === "text" && b.content.trim());

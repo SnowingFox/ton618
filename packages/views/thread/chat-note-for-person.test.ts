@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { ChatBlock, MessageSource, TurnRecord } from "@ton618/core";
 import { withNoteForPerson } from "./chat-note-for-person";
+import { crewTurnView } from "./crew-update-visibility";
+import { partitionTurnBlocks, splitTurnIntoSegments } from "./transcript-segments";
 
 // TON-484: the note above a [no-reply] shows, without the marker, only when somebody would get no answer without it.
 // The server decides the same in protocol.AnswerOf (TestAnswerOf).
@@ -36,6 +38,27 @@ describe("the note above a [no-reply]", () => {
     same(undefined, text(NOTE), steer(crew), text("The job is done."));
     same(undefined, text("[no-reply]"));
     same(crew, text(NOTE), steer());
+  });
+
+  test("stays silent under a text that the chat draws in the same part, and shows after one that tools hide", () => {
+    expect(texts(undefined, text("Yes."), text(NOTE))).toEqual(["Yes.", NOTE]);
+    expect(texts(undefined, text("Looking."), tool(), text(NOTE))).toEqual(["Looking.", "All is out."]);
+  });
+
+  test("is drawn whatever the captain did after it", () => {
+    const drawn = (source: MessageSource | undefined, ...blocks: ChatBlock[]) => {
+      const turn = { id: "t", threadId: "cap", userMessage: "x", source, status: "completed", startedAt: "2026-12-24T10:00:00Z", completedAt: "2026-12-24T10:01:00Z" } as TurnRecord;
+      const [from, to] = [Date.parse(turn.startedAt!), Date.parse(turn.completedAt!)];
+      const segments = splitTurnIntoSegments(partitionTurnBlocks(withNoteForPerson(turn, blocks), { turnActive: false, turnStatus: "completed", turnEndedAtMs: to }), from, to);
+      const view = crewTurnView({ inChat: true, inbound: null, turn, segments, chronological: segments.length > 1, hasSetupView: false, isActiveTurn: false });
+      return view.segments.flatMap((s) => [...s.pureTextBlocks, ...s.liftedTextBlocks, ...(s.finalTextBlock ? [s.finalTextBlock] : [])]).map((b) => b.content).filter((c) => c.trim());
+    };
+    for (const after of [[tool()], [tool(), text(" \n")], [tool(), steer(crew), text("[no-reply]")]]) {
+      expect(drawn(undefined, text(NOTE), ...after).filter((c) => c !== "[no-reply]")).toEqual(["All is out."]);
+      expect(drawn(undefined, tool(), text(NOTE), ...after).filter((c) => c !== "[no-reply]")).toEqual(["All is out."]);
+    }
+    // Words between two tools are no answer, as before.
+    expect(drawn(undefined, text("Looking."), tool())).toEqual([]);
   });
 
   test("keeps its identity while the turn goes on", () => {

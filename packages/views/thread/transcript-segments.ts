@@ -1,3 +1,4 @@
+import { isNoteForPerson } from "./chat-note-for-person";
 import type {
   ChatBlock,
   DiffBlock,
@@ -396,7 +397,7 @@ export function findFinalTextIndex(
   if (live) return -1;
   for (let i = lastIdx; i >= 0; i -= 1) {
     const block = content[i];
-    if (block?.kind === "text" && isReportText(block)) return i;
+    if (block?.kind === "text" && (isReportText(block) || isNoteForPerson(block))) return i;
   }
   return -1;
 }
