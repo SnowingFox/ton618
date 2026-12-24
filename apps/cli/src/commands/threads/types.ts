@@ -84,6 +84,7 @@ export type ThreadsControlOptions = GlobalCliOptions & ThreadsShareOptions & {
   archive?: boolean;
   yes?: boolean;
   deleteSandbox?: boolean;
+  saveSandbox?: boolean;
 };
 
 export type ThreadsInteractOptions = GlobalCliOptions & {

@@ -10,6 +10,7 @@ import {
   type TonCommandRuntime,
 } from '../../runtime';
 import { formatStatus, shortId } from '../../ui/format';
+import { deleteSavingSharedWork } from '../save-shared-sandbox';
 import { hasShares, readShares } from './shares';
 import type { ThreadsControlOptions } from './types';
 
@@ -279,7 +280,8 @@ const deleteWithSandboxes = async (
   let disks: ReturnType<typeof disksInUse> = null;
   for (let tries = 0; ; tries += 1) {
     try {
-      await client.deleteThread(threadId, disks ? { disks } : undefined);
+      const confirmed = disks ? { disks } : {};
+      await deleteSavingSharedWork((save) => client.deleteThread(threadId, save ? { ...confirmed, save } : disks ? confirmed : undefined), options, runtime);
       return;
     } catch (error) {
       const used = disksInUse(error);

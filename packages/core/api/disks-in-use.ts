@@ -11,7 +11,19 @@ export function disksInUse(error: unknown): CloudDiskUse[] | null {
   return body?.details?.disks ?? [];
 }
 
-/** `?disks=<sandbox id>:<use>:<failure>,…` of a confirmed deletion. */
-export function disksQuery(disks: readonly CloudDiskUse[] | undefined): { disks: string } | undefined {
-  return disks?.length ? { disks: disks.map((d) => `${d.id}:${d.use}:${d.failure ?? 0}`).join(",") } : undefined;
+/** What the person decided about the cloud sandboxes of what they delete. */
+export interface DeletionChoice {
+  /** The used sandboxes that go with it: exactly those that the refusal named. */
+  disks?: CloudDiskUse[];
+  /** Work in a sandbox that several threads share is saved first, for this deletion (TON-430). */
+  save?: boolean;
+}
+
+/** `?disks=<sandbox id>:<use>:<failure>,…&save=1` of a confirmed deletion. */
+export function deletionQuery({ disks, save }: DeletionChoice = {}): Record<string, string> | undefined {
+  const query = {
+    ...(disks?.length ? { disks: disks.map((d) => `${d.id}:${d.use}:${d.failure ?? 0}`).join(",") } : {}),
+    ...(save ? { save: "1" } : {}),
+  };
+  return Object.keys(query).length > 0 ? query : undefined;
 }

@@ -23,8 +23,7 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
-import type { CloudDiskUse } from "../protocol/cloud";
-import { disksQuery } from "./disks-in-use";
+import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 import {
   type Ton618ApiTransport,
   type StripThis,
@@ -155,10 +154,10 @@ export const captainClientMethods = {
   },
 
   /** Refused with `sandbox_has_work` while its cloud sandbox has work, unless `disks` names exactly what it answered with. */
-  deleteBot(this: Ton618ApiTransport, botId: string, options?: { disks?: CloudDiskUse[] }): Promise<void> {
+  deleteBot(this: Ton618ApiTransport, botId: string, options?: DeletionChoice): Promise<void> {
     return this.request<void>(`/api/bots/${enc(botId)}`, {
       method: "DELETE",
-      query: disksQuery(options?.disks),
+      query: deletionQuery(options),
     });
   },
 

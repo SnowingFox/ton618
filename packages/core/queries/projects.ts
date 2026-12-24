@@ -303,8 +303,8 @@ export function useProjectFolderActions() {
 export function useDeleteProject() {
   const api = useApi();
   const queryClient = useQueryClient();
-  return useMutation<void, Error, string>({
-    mutationFn: (id) => api.deleteProject(id),
+  return useMutation<void, Error, { id: string; save?: boolean }>({
+    mutationFn: ({ id, save }) => api.deleteProject(id, { save }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });

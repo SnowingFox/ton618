@@ -1,5 +1,5 @@
 import * as React from "react";
-import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type CloudDiskUse } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type DeletionChoice } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 
 /**
@@ -28,32 +28,28 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const askAboutSharedWork = useAskAboutSharedWork();
   const remove = (id: string, onDeleted?: () => void) => {
     const stillHere = sameScope();
-    const run = (disks?: CloudDiskUse[]) => {
+    // `asked`: the dialog about the shared sandbox is open and shows a second refusal itself.
+    const run = async (choice: DeletionChoice = {}, asked = false): Promise<string | undefined> => {
       if (!stillHere()) return;
-      mutation.mutate(
-        { id, disks },
-        {
-          onSuccess: () => {
-            toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
-            onDeleted?.();
-          },
-          onError: (err) => {
-            if (!stillHere()) return;
-            const used = disksInUse(err);
-            const work = sharedWorkUnsaved(err);
-            if (work) {
-              askAboutSharedWork({ work, what, retry: () => run() });
-            } else if (used) {
-              // Asked again when something ran in between: the answer is about exactly these disks and uses.
-              ask({ what, sandboxes: used.length, deleteBoth: () => run(used) });
-            } else {
-              toast.error(err.message || `Couldn't delete the ${what}`);
-            }
-          },
-        },
-      );
+      try {
+        await mutation.mutateAsync({ id, ...choice });
+      } catch (err) {
+        if (!stillHere()) return;
+        const used = disksInUse(err);
+        const work = sharedWorkUnsaved(err);
+        const text = (err as Error).message || `Couldn't delete the ${what}`;
+        if (work && asked) return text;
+        if (work) askAboutSharedWork({ work, what, retry: (save) => run({ ...choice, save }, save) });
+        // Asked again when something ran in between: the answer is about exactly these disks and uses.
+        else if (used) ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
+        else toast.error(text);
+        return;
+      }
+      if (!stillHere()) return;
+      toast.success(what === "thread" ? "Thread deleted" : "Captain deleted");
+      onDeleted?.();
     };
-    run();
+    void run();
   };
   return { remove, isPending: mutation.isPending };
 }

@@ -39,3 +39,33 @@ describe('ton threads delete with a used cloud sandbox (TON-362)', () => {
     expect(deletes(requests)).toHaveLength(2);
   });
 });
+
+describe('a deletion while work is only in a sandbox that several threads share (TON-430)', () => {
+  const shared = (overrides = {}) =>
+    createTestRuntime(({ method, path, query }) => {
+      if (method === 'DELETE') {
+        return query.get('save') === '1'
+          ? new Response(null, { status: 204 })
+          : { status: 409, body: { code: 'shared_sandbox_unsaved', message: 'no', details: { sandbox: 'sbx_1', threads: [{ id: 't2', title: 'Secret title' }], hidden: 1 } } };
+      }
+      if (path === '/api/projects') return { body: [{ id: ID, name: 'Work', slug: 'work' }] };
+      return path === '/api/threads' ? { body: [{ id: ID, title: 'Work' }] } : { body: { thread: { id: ID, title: 'Work' }, turns: [], blocks: [] } };
+    }, overrides);
+
+  for (const what of ['threads', 'projects']) {
+    test(`${what}: --yes alone deletes nothing, names the flag and no thread`, async () => {
+      const { runtime, output, requests } = shared();
+      expect(await runCli(['node', 'ton', what, 'delete', ID, '--yes', '--ai'], '/repo', runtime)).toBe(1);
+      expect(output.stderr + output.stdout).toContain('Work of 2 threads is only in a cloud sandbox');
+      expect(output.stderr + output.stdout).toContain('--save-sandbox');
+      expect(output.stderr + output.stdout).not.toContain('Secret title');
+      expect(deletes(requests)).toHaveLength(1);
+    });
+    test(`${what}: --save-sandbox goes with the deletion`, async () => {
+      const { runtime, requests } = shared();
+      expect(await runCli(['node', 'ton', what, 'delete', ID, '--yes', '--save-sandbox', '--ai'], '/repo', runtime)).toBe(0);
+      expect(deletes(requests)).toHaveLength(1);
+      expect(deletes(requests)[0]).toContain('save=1');
+    });
+  }
+});

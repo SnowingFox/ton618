@@ -26,7 +26,7 @@ Aliases: `project`, `proj`.
 | `ton projects create --name <name> --folder <a> --folder <b> [options]` | One project with several folders (first = primary, max 10) |
 | `ton projects update <id> [options]` | Update project defaults or instructions |
 | `ton projects update <id> --repo-url <url\|none>` | Set, change or remove the Git address (checked before it is saved) |
-| `ton projects delete <id> [--yes]` | Delete a project |
+| `ton projects delete <id> [--yes] [--save-sandbox]` | Delete a project. --save-sandbox: save a cloud sandbox that several threads share first |
 | `ton projects folders list <project>` | A project's folders and where each is on your machines |
 | `ton projects folders add <project> <path...> [--target <id>]` | Add existing folders (up to 10 per project) |
 | `ton projects folders remove <project> <folder>` | Remove an extra folder (files stay) |
@@ -50,6 +50,7 @@ Aliases: `project`, `proj`.
 | `--route <id>` | Default model route ID |
 | `--description <text>` | Project description |
 | `-y, --yes` | Skip delete confirmation |
+| `--save-sandbox` | Save the work in a cloud sandbox that several threads share first (delete) |
 
 **Examples**
 

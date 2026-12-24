@@ -26,35 +26,32 @@ async function open({ width = 800, dark = false, saves = [], held, whileDeleting
   const page = await browser.newPage({ viewport: { width, height: 520 } });
   page.setDefaultTimeout(5000);
   const asked = [];
-  let saved = false;
+  let ended = false;
   const now = { sandbox: SANDBOX };
   const late = Promise.withResolvers();
   const waitsForLate = Boolean(whileDeleting);
   await page.route("**/*", async (route) => {
-    const { pathname: path } = new URL(route.request().url());
+    const { pathname: path, searchParams } = new URL(route.request().url());
     const method = route.request().method();
     if (path === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
     if (path === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (!path.startsWith("/api/")) {
       return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
     }
-    if (method !== "GET") asked.push(`${method} ${path}`);
+    if (method !== "GET") asked.push(`${method} ${path}${searchParams.get("save") === "1" ? " saves first" : ""}`);
     if (method === "DELETE" && whileDeleting) {
       const run = whileDeleting;
       whileDeleting = undefined;
       await run(page);
       late.resolve();
     }
-    if (method === "DELETE") return saved ? route.fulfill({ status: 204 }) : route.fulfill(UNSAVED);
-    if (path.endsWith("/save")) {
+    if (method === "DELETE" && searchParams.get("save") === "1") {
       await held;
-      const answer = saves.shift();
-      if (answer) return route.fulfill(answer);
-      saved = true;
-      return route.fulfill({ json: { ...SANDBOX, state: "paused", display: "paused" } });
+      return route.fulfill(saves.shift() ?? { status: 204 });
     }
+    if (method === "DELETE") return route.fulfill(ended ? { status: 204 } : UNSAVED);
     if (path.endsWith("/kill")) {
-      saved = true;
+      ended = true;
       return route.fulfill({ json: { ...SANDBOX, state: "killed", display: "ended" } });
     }
     if (path === "/api/cloud") return route.fulfill({ json: { enabled: true, sizes: [], provider: { id: "agent37", label: "Agent37", available: true }, limits: {} } });
@@ -75,15 +72,15 @@ async function open({ width = 800, dark = false, saves = [], held, whileDeleting
 
 describe.skipIf(!hasChromium())("a deletion that would close a shared sandbox", () => {
   test("counts the work, saves it and deletes then", async () => {
-    const { page, asked } = await open({ saves: [refusal("cloud_action_failed", "Not everything in it is saved: draft.md")] });
+    const { page, asked } = await open({ saves: [{ ...UNSAVED, json: { ...UNSAVED.json, error: "Nothing was deleted: not everything in it is saved: draft.md", message: "Nothing was deleted: not everything in it is saved: draft.md" } }] });
     try {
       await page.getByText("Work of 2 threads is only in a sandbox").waitFor();
       await page.getByRole("button", { name: "Save now, then delete the thread" }).click();
-      await page.getByRole("alert").getByText("Not everything in it is saved: draft.md").waitFor();
+      await page.getByRole("alert").getByText("not everything in it is saved: draft.md").waitFor();
       expect(await page.getByText("It is deleted").count()).toBe(0);
       await page.getByRole("button", { name: "Save now, then delete the thread" }).click();
       await page.getByText("It is deleted").waitFor();
-      expect(asked).toEqual(["DELETE /api/threads/t1", "POST /api/cloud/sandboxes/sbx_1/save", "POST /api/cloud/sandboxes/sbx_1/save", "DELETE /api/threads/t1"]);
+      expect(asked).toEqual(["DELETE /api/threads/t1", "DELETE /api/threads/t1 saves first", "DELETE /api/threads/t1 saves first"]);
       await page.getByText("Save the shared sandbox first").waitFor({ state: "hidden" });
     } finally {
       await page.close();
@@ -139,7 +136,7 @@ describe.skipIf(!hasChromium())("a deletion that would close a shared sandbox", 
         answer();
         await page.waitForTimeout(400);
         expect(await page.locator("body").innerText()).not.toContain(TITLE);
-        expect(asked).toEqual(["DELETE /api/threads/t1", "POST /api/cloud/sandboxes/sbx_1/save"]);
+        expect(asked).toEqual(["DELETE /api/threads/t1", "DELETE /api/threads/t1 saves first"]);
       } finally {
         answer();
         await page.close();
@@ -185,6 +182,7 @@ describe.skipIf(!hasChromium())("a deletion that would close a shared sandbox", 
         now.sandbox = { ...SANDBOX, state: "paused", display: "paused", sharedWith: [], sharedHidden: 1 };
         await run(page);
         await page.getByText("Save the shared sandbox first").waitFor({ state: "detached" });
+        await page.waitForFunction(() => window.showDetails); // the page of the other person is there
         await page.evaluate(() => window.showDetails());
         const row = page.locator('[data-slot="cloud-sandbox-detail"] [data-slot="shared-sandbox-threads"]');
         await row.getByText("1 more you can't open").waitFor();
@@ -196,7 +194,7 @@ describe.skipIf(!hasChromium())("a deletion that would close a shared sandbox", 
         read.resolve();
         await page.waitForTimeout(300);
         expect(await row.innerText()).toBe(before);
-        expect(asked).toEqual(["DELETE /api/threads/t1", "POST /api/cloud/sandboxes/sbx_1/save"]);
+        expect(asked).toEqual(["DELETE /api/threads/t1", "DELETE /api/threads/t1 saves first"]);
       } finally {
         save.resolve();
         read.resolve();

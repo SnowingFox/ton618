@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCloudEndQuestion, useKillCloudSandbox, useSaveCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
+import { useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 
@@ -15,15 +15,10 @@ export function SharedWorkDialogHost(): React.JSX.Element | null {
 
 function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
   const [problem, setProblem] = React.useState("");
-  const save = useSaveCloudSandbox();
+  const [saving, setSaving] = React.useState(false);
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
-  const busy = save.isPending || end.isPending;
-  const goOn = (done: string) => {
-    onClose();
-    toast.success(done);
-    retry();
-  };
+  const busy = saving || end.isPending;
   const onError = (e: Error) => {
     clear();
     setProblem(e.message);
@@ -44,7 +39,14 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
             disabled={busy || reading}
             onClick={() => {
               setProblem("");
-              if (asked) end.mutate({ id: asked.id, seen: endSeen(asked) }, { onSuccess: () => goOn("Sandbox ended"), onError });
+              if (asked) end.mutate({ id: asked.id, seen: endSeen(asked) }, {
+                onSuccess: () => {
+                  onClose();
+                  toast.success("Sandbox ended");
+                  void retry(false);
+                },
+                onError,
+              });
               else void ask();
             }}
           >
@@ -54,13 +56,17 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
             variant="outline"
             size="sm"
             disabled={busy}
-            onClick={() => {
+            onClick={async () => {
               setProblem("");
               clear();
-              save.mutate({ id: work.sandboxId }, { onSuccess: () => goOn("Everything in the sandbox is saved"), onError });
+              setSaving(true);
+              const refused = await retry(true);
+              setSaving(false);
+              if (refused) setProblem(refused);
+              else onClose();
             }}
           >
-            {save.isPending ? "Saving…" : `Save now, then delete the ${what}`}
+            {saving ? "Saving…" : `Save now, then delete the ${what}`}
           </Button>
         </DialogFooter>
       </DialogContent>

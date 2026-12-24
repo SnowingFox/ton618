@@ -392,8 +392,8 @@ func updateProject(ctx context.Context, q interface {
 // DeleteProject removes a project. When it was the workspace's last project on its repository,
 // the repository's cloud snapshots go with it (TON-212): the rows now, the snapshots at their
 // services through the reconciler's delete queue. It is refused with *SharedWorkUnsavedError while work of its threads is only
-// on a disk that several of them share.
-func (d *DB) DeleteProject(ctx context.Context, id string) error {
+// on a disk that several of them share. proofs: the saves of such disks made for this deletion.
+func (d *DB) DeleteProject(ctx context.Context, id string, proofs ...CloudSaveProof) error {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return fmt.Errorf("delete project: %w", err)
@@ -403,7 +403,7 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 	if err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, id).Scan(new(string)); err != nil {
 		return mapNotFound(err)
 	}
-	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id); err != nil {
+	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id, proofs); err != nil {
 		return err
 	}
 	var workspaceID, repoURL string

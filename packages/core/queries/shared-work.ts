@@ -11,8 +11,11 @@ export interface SharedWorkRefusal {
   work: SharedWorkUnsaved;
   /** What they wanted to delete. */
   what: "thread" | "captain" | "project";
-  /** Deletes again. */
-  retry: () => void;
+  /**
+   * Deletes again. `save`: the server saves that work first, for this deletion alone, because no other save permits it.
+   * Resolves with why it was refused again, or with nothing.
+   */
+  retry: (save: boolean) => Promise<string | undefined>;
   open: boolean;
   /** Tells one refusal from the next. */
   at: number;
