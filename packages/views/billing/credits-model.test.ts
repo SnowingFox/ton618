@@ -128,6 +128,11 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(usageCreditsNotice({ ...hosted, officialRoutes: false }, false)).toBeUndefined();
   });
 
+  test("Usage doesn't name Cloud when the server didn't say whether it is there", () => {
+    expect(usageCreditsNotice(hosted, undefined)).toEqual(usageCreditsNotice(hosted, false)!);
+    expect(usageCreditsNotice({ ...hosted, officialRoutes: false }, undefined)).toBeUndefined();
+  });
+
   test("overdraft workspaces are never out of credits", () => {
     const overdraft = zeroCredits({ billingEnforced: true, outOfCreditsPolicy: "allow_overdraft" });
     expect(creditsNeeds(overdraft, official)).toEqual([]);

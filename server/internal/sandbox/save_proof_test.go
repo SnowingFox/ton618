@@ -124,9 +124,9 @@ func TestALateLookAtAnOldWarningCountsForNothing(t *testing.T) {
 	}
 }
 
-// They chose End while the sandbox ran, because its work is saved first. Before the click somebody paused it, so nothing can
-// be saved any more. No save has failed, and still that is not what they decided.
-func TestEndAsksAgainWhenItWasPausedSince(t *testing.T) {
+// They chose End while the sandbox ran, because its work is saved first. Before the click somebody paused it: it is woken,
+// and the save they counted on runs (TON-451).
+func TestEndSavesOneThatWasPausedSince(t *testing.T) {
 	ctx := context.Background()
 	e, d, r := newUsedEnv(t, sandbox.IdlePause, proven)
 	if !e.svc.View(r).SavesFirst {
@@ -135,9 +135,11 @@ func TestEndAsksAgainWhenItWasPausedSince(t *testing.T) {
 	if _, err := e.svc.Pause(ctx, r.ID, person, "user"); err != nil {
 		t.Fatal(err)
 	}
-	var ask *sandbox.DisksInUseError
-	if _, err := e.svc.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest); !errors.As(err, &ask) || d.State(r.ProviderRef) == "" {
-		t.Fatalf("End = %v, provider %q, want the question again", err, d.State(r.ProviderRef))
+	sv := &countingSaver{}
+	sv.works()
+	e.svc.SetWorkSaver(sv)
+	if _, err := e.svc.Kill(ctx, r.ID, sandbox.Seen{Disk: r.Disk()}, person, protocol.CloudEndRequest); err != nil || d.State(r.ProviderRef) != "" || sv.count() != 1 {
+		t.Fatalf("End = %v, provider %q, %d saves", err, d.State(r.ProviderRef), sv.count())
 	}
 }
 

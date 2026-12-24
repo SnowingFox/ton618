@@ -143,6 +143,12 @@ describe("the End confirmation", () => {
     expect(endSandboxWarning(running)).toContain("Its work is saved first. If something can't be saved, the sandbox is paused instead");
     expect(endSandboxWarning({ ...running, busy: true })).toStartWith("The running turn stops.");
   });
+  test("a paused one is saved first too, and may wake up for it", () => {
+    expect(endSandboxWarning({ ...running, state: "paused" })).toBe(
+      "Its work is saved first, and it may have to wake up for that. If something can't be saved, it stays paused, and you can decide again.",
+    );
+    expect(endSandboxWarning({ ...running, state: "paused", savesFirst: undefined })).toStartWith("It is deleted with all work in it that isn't pushed.");
+  });
   test("any other goes with its work", () => {
     expect(endSandboxWarning({ ...running, savesFirst: undefined })).toStartWith("It is deleted with all work in it that isn't pushed.");
   });
@@ -160,6 +166,6 @@ describe("the End confirmation", () => {
     expect(text({ ...shared, savesFirst: undefined })).toStartWith('It also holds work of "Prices". Every turn that runs in it stops. It is deleted with all work');
   });
   test("one that nobody used has nothing to lose", () => {
-    expect(endSandboxWarning({ id: "sbx_1" })).toStartWith("Nothing ran in it yet.");
+    expect(endSandboxWarning({ id: "sbx_1", state: "running" })).toStartWith("Nothing ran in it yet.");
   });
 });

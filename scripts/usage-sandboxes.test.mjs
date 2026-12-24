@@ -282,6 +282,22 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     await t.close();
   }, 30_000);
 
+  test("the credits line names Cloud only when the server says it is there", async () => {
+    const plan = { id: "free", name: "Free", monthlyPriceMicros: 0, includedMachineMinutes: 0, includedModelMicros: 0, memoryCapGb: 0, maxSize: "", apiRpm: 30, sortOrder: 0 };
+    const account = { workspaceId: "ws-a", planId: "free", plan, balanceMicros: 0, billingEnforced: true, outOfCredits: true, outOfCreditsPolicy: "block", officialRoutes: true };
+    const only = "Official models need credits", both = "Official models and Cloud pause until you add credits or your plan renews.";
+    for (const [name, cloud, official, words] of [["on", CONFIG, true, both], ["off", { ...CONFIG, enabled: false }, true, only], ["no answer", undefined, true, only], ["no answer, no Official models", undefined, false, ""]]) {
+      const t = await open("/settings/usage", { answers: { "/api/cloud": cloud, "/api/billing/account": { ...account, officialRoutes: official } } });
+      await t.page.getByText("Subscription limits").waitFor();
+      const line = t.page.locator('[data-slot="usage-credits-notice"]');
+      if (words) await line.getByText(words).waitFor();
+      else await t.page.waitForLoadState("networkidle");
+      expect([name, await line.count(), (await line.allTextContents()).join().includes("Cloud")]).toEqual([name, words ? 1 : 0, words === both]);
+      expect(t.asked).toContain("/api/billing/account");
+      await t.close();
+    }
+  }, 30_000);
+
   test("the operator's line, an admin's default size; without Cloud there is no section, without the new route only no usage", async () => {
     const service = { name: "Agent37", usedMb: 16384, allowedMb: 32768, balanceMicros: 4_990_000 };
     const admin = await open("/settings/usage", { role: "owner", answers: { "/api/cloud": { ...CONFIG, canSetDefaultSize: true }, "/api/cloud/memory": { ...MEMORY, service }, "/api/usage/sandboxes": undefined } });
