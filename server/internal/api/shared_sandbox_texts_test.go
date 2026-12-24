@@ -56,3 +56,25 @@ func TestOnlyReadersOfEveryThreadLearnWhatIsNotSaved(t *testing.T) {
 		})
 	}
 }
+
+// Somebody who leaves the workspace while the server saves for them gets no answer about the sandbox, good or bad.
+func TestAnAnswerAfterASaveIsForWhoIsStillThere(t *testing.T) {
+	for name, file := range map[string]string{"everything is saved": "report.md", "a file is not": "draft-family-452.pem"} {
+		t.Run(name, func(t *testing.T) {
+			d := newSavedDisk(t)
+			d.write(d.joinDir, "notes.md", "notes\n")
+			d.write(d.joinDir, file, "sample plain text\n")
+			d.onPush = func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+				next.ServeHTTP(w, r)
+				d.sql(`DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, d.teamWS.ID, d.admin.ID)
+			}
+			rec := d.do(d.adminTok, d.teamWS.ID, http.MethodPost, "/api/cloud/sandboxes/"+d.st.Row.ID+"/save", map[string]any{})
+			if body := rec.Body.String(); rec.Code != http.StatusNotFound || strings.Contains(body, file) || strings.Contains(body, d.joined.ID) {
+				t.Errorf("%d %s", rec.Code, body)
+			}
+			if d.pushes.Load() == 0 || d.at("ton/b", "notes.md") == "" {
+				t.Error("setup: nothing was saved")
+			}
+		})
+	}
+}

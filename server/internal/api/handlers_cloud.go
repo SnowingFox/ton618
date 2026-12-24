@@ -499,9 +499,14 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			}
 			out, err = s.cloud.Extend(ctx, row.ID, in.Minutes, actor)
 		}
-		if now, member, perr := s.principalNow(ctx, c.p); perr != nil || !member || !s.seesInFullNow(ctx, c, now, row.ID) {
-			full = false // a save or an end takes minutes, and who may read its texts can have changed
+		// A save or an end takes minutes, and who may read about it can have changed. It is done, whoever reads the answer.
+		now, member, perr := s.principalNow(ctx, c.p)
+		if perr != nil || !member {
+			writeError(w, http.StatusNotFound, "not_found", "sandbox not found")
+			return
 		}
+		full = full && s.seesInFullNow(ctx, c, now, row.ID)
+		c.p, c.admin = now, c.admin && isWorkspaceAdmin(now)
 		if err != nil {
 			writeCloudActionError(w, err, full)
 			return
