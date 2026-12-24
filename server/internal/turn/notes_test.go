@@ -233,6 +233,11 @@ func TestClaimsOfWaitingMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Another server has just started that turn, and it hasn't taken them yet.
+	e.windowOver()
+	if queued, _, err := e.store.QueueDueNote(ctx, e.bot.ID); err != nil || queued {
+		t.Fatalf("queued %v, %v, want them left to the turn that starts", queued, err)
+	}
 	take := func(turnID, user string, want int) {
 		t.Helper()
 		if got, err := e.store.TakeNotes(ctx, e.bot.ID, turnID, user); err != nil || len(got) != want {

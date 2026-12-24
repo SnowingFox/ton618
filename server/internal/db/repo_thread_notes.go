@@ -170,12 +170,17 @@ func (d *DB) ThreadsWithDueNotes(ctx context.Context) ([]string, error) {
 }
 
 // QueueDueNote moves the oldest due note into the thread's queue, where it becomes a turn that takes the others
-// along. It does nothing while a message waits there: that one starts the turn. crewUpdate: one of them all is a
-// crew update.
+// along. It does nothing while a message waits there, which starts the turn, or while a turn runs, on any server:
+// one that still starts takes them all. crewUpdate: one of them all is a crew update.
 func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error) {
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockThread(ctx, tx, threadID); err != nil {
 			return fmt.Errorf("lock the thread of a note: %w", err)
+		}
+		if err := refuseBusyThread(ctx, tx, threadID); errors.Is(err, ErrThreadBusy) {
+			return nil
+		} else if err != nil {
+			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = $1 AND n.source->>'kind' = 'crew_update' AND `+freeNote+`)`, threadID).Scan(&crewUpdate); err != nil {
 			return fmt.Errorf("look for crew updates: %w", err)
