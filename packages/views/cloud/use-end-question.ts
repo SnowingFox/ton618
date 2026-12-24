@@ -10,7 +10,7 @@ const ids = (threads: CloudSandbox["sharedWith"]) => (threads ?? []).map((t) => 
 export function endDecisionKey(sb: Shown | null | undefined): string {
   if (!sb) return "";
   return JSON.stringify([
-    sb.id, sb.useCount ?? 0, sb.failure ?? 0, Boolean(sb.savesFirst), Boolean(sb.used),
+    sb.id, sb.useCount ?? 0, sb.failure ?? 0, Boolean(sb.savesFirst), Boolean(sb.used), sb.state === "running",
     sb.threadId ?? "", Boolean(sb.noThread), ids(sb.sharedWith), sb.sharedHidden ?? 0, ids(sb.leftUnsaved), sb.leftUnsavedHidden ?? 0,
   ]);
 }

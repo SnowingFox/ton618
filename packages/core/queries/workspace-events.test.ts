@@ -252,12 +252,12 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
 
   it("a thread that is refused on its first read leaves the Cloud answers that name it, and only those (TON-430)", () => {
     const client = new QueryClient();
-    const shared = makeSandbox({ sharedWith: [{ id: "th-2", title: "Prices" }] });
+    const shared = makeSandbox({ sharedWith: [{ id: "th-refused", title: "Prices" }] });
     client.setQueryData(queryKeys.cloud.memory(), { usedMb: 1, allowedMb: 0, sandboxes: [shared] });
     client.setQueryData(queryKeys.cloud.thread("th-1"), shared);
     client.setQueryData(queryKeys.cloud.thread("th-7"), makeSandbox({ id: "sb-7", threadId: "th-7" }));
     client.setQueryData(queryKeys.threads.detail("th-7"), { thread: { id: "th-7" } });
-    dropRefusedThread(client, { status: 404 }, client.getQueryCache().build(client, { queryKey: queryKeys.threads.detail("th-2") as readonly unknown[] }));
+    dropRefusedThread(client, { status: 404 }, client.getQueryCache().build(client, { queryKey: queryKeys.threads.detail("th-refused") as readonly unknown[] }));
     assert.equal(client.getQueryData(queryKeys.cloud.memory()), undefined);
     assert.equal(client.getQueryData(queryKeys.cloud.thread("th-1")), undefined);
     assert.equal(client.getQueryData<CloudSandbox>(queryKeys.cloud.thread("th-7"))?.id, "sb-7");

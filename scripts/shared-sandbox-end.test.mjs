@@ -121,6 +121,19 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.close();
   }, 30_000);
 
+  test("a pause while the question is open takes it back, and the next one says what a paused sandbox does", async () => {
+    const t = await open("/settings/usage?sandbox=sbx_1#sandboxes", named);
+    await PLACES["the details"][1](t);
+    await t.page.getByText("the sandbox is paused instead").waitFor();
+    const paused = { state: "paused", display: "paused", busy: false };
+    t.change({ ...named, ...paused }, { ...DISK, ...paused });
+    await t.page.getByText("the sandbox is paused instead").waitFor({ state: "detached" });
+    await PLACES["the details"][1](t);
+    await t.page.getByText('It also holds work of "Prices". Its work is saved first, and it may have to wake up for that.').waitFor();
+    expect(t.kills).toEqual([]);
+    await t.close();
+  }, 30_000);
+
   test("End asks nothing when the sandbox can't be read", async () => {
     const t = await open("/settings/usage", named);
     await row(t).waitFor();
