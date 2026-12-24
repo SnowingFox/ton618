@@ -85,7 +85,7 @@ func newIssueAnswersFixture(t *testing.T) *issueAnswersFixture {
 	f.project = proj.ID
 	thread := func(th protocol.Thread) protocol.Thread {
 		th.WorkspaceID, th.TargetID, th.ProjectID, th.Cwd = ws, tgt.ID, proj.ID, base
-		th.Harness, th.CreatedByUserID, th.Visibility, th.RouteID, th.TitleSource = protocol.HarnessClaudeCode, alice, "workspace", "sub-claude", "user"
+		th.Harness, th.CreatedByUserID, th.Visibility, th.RouteID, th.TitleSource = protocol.HarnessCodex, alice, "workspace", "subscription:codex", "user"
 		out, err := store.CreateThread(ctx, th)
 		must(err)
 		return out
@@ -108,7 +108,7 @@ func newIssueAnswersFixture(t *testing.T) *issueAnswersFixture {
 	coord.SetStrictNodeTenancy(true)
 	coord.SetTurnTokenIssuer(authSvc)
 	coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo {
-		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "sub-claude"}}
+		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: "subscription:codex"}}
 	})
 	coord.SetSubscriptionCredentials(&subscriptionsByUser{})
 	t.Cleanup(func() {
@@ -584,7 +584,7 @@ func TestAnswerableListLimitsAfterRights(t *testing.T) {
 	f := newIssueAnswersFixture(t)
 	side, err := f.store.CreateThread(context.Background(), protocol.Thread{
 		WorkspaceID: f.ws, TargetID: f.crew.TargetID, ProjectID: f.project, Cwd: f.crew.Cwd, Title: "Side", ParentThreadID: f.crew.ID,
-		Harness: protocol.HarnessClaudeCode, CreatedByUserID: f.crew.CreatedByUserID, Visibility: "workspace", RouteID: "sub-claude", TitleSource: "user",
+		Harness: protocol.HarnessCodex, CreatedByUserID: f.crew.CreatedByUserID, Visibility: "workspace", RouteID: "subscription:codex", TitleSource: "user",
 	})
 	if err != nil {
 		t.Fatal(err)
