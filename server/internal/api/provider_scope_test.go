@@ -25,10 +25,10 @@ func TestWorkspaceModelsAcceptEndpointsOnly(t *testing.T) {
 	for _, v := range [][2]string{{"Magpie", "byok"}, {"magpie-gateway", "byok"}, {"custom", "magpie"}, {"openai", "subscription"}, {"subscription:codex", "byok"}, {"claude-code", "byok"}, {"custom", "official"}} {
 		f.expect(400, f.adminSess, "POST", "/api/providers", body(v[0], v[1], "workspace"))
 	}
-	f.expect(410, f.adminSess, "POST", "/api/model-connections/claude", map[string]string{"scope": "workspace"})
 	for _, path := range []string{"model-connections/codex/device", "providers/discover", "providers/magpie/refresh", "providers/magpie/reconnect", "providers/codex/reconnect"} {
 		f.expect(400, f.adminSess, "POST", "/api/"+path, map[string]string{"scope": "workspace"})
 	}
+	f.expect(410, f.adminSess, "POST", "/api/model-connections/claude", map[string]string{"scope": "workspace"}) // taken down (TON-481)
 	rec := f.expect(201, f.adminSess, "POST", "/api/providers", body("openai", "byok", "workspace"))
 	if strings.Contains(rec.Body.String(), "private-test-") {
 		t.Fatal("key or header in provider response")

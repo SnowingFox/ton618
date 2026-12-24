@@ -192,12 +192,37 @@ func (s *Server) savePullRequests(ctx context.Context, b *pullBatch, seen map[in
 			continue
 		}
 		next := seenPullRequest(w)
-		// An old pull request that comes under watch only now: the thread knows how it stands.
-		known := pr.ReadAt == nil && pr.CreatedAt.Sub(w.CreatedAt) > time.Hour
-		if err := s.db.SavePullRequestSeen(ctx, pr.ID, next, pr.OwnerID, b.personID, pullFacts(pr, next, w.Remarks), known, now, nextPullRead(next, pr.OwnerActive, now)); err != nil {
+		facts, at := pullFacts(pr, next, w.Remarks), nextPullRead(next, pr.OwnerActive, now)
+		if pr.CreatedAt.Sub(w.CreatedAt) > time.Hour {
+			markKnown(pr, next, facts)
+		}
+		next.Mergeable = knownMergeable(pr, next)
+		if err := s.db.SavePullRequestSeen(ctx, pr.ID, next, pr.OwnerID, b.personID, facts, now, at); err != nil {
 			log.Printf("pull requests: %s", errkind.Of(err))
 		}
 	}
+}
+
+// markKnown marks what the thread of an old pull request knows already when it comes under watch: how it stood at
+// the first look. GitHub often works out only then whether it conflicts, and says so a few looks later.
+func markKnown(pr db.PullRequestRow, seen db.PullRequestSeen, facts []db.PullFact) {
+	first := pr.ReadAt == nil
+	late := !first && pr.Seen.Mergeable == "unknown" && pr.Seen.HeadSHA == seen.HeadSHA
+	for i := range facts {
+		facts[i].Known = first || late && facts[i].Key == conflictKey(seen)
+	}
+}
+
+// knownMergeable is what to store. "unknown" stays only while GitHub hasn't said it once since the first look: later
+// the answer before it stays, and after a push there is none yet ("").
+func knownMergeable(pr db.PullRequestRow, seen db.PullRequestSeen) string {
+	switch {
+	case seen.Mergeable != "unknown" || pr.ReadAt == nil:
+		return seen.Mergeable
+	case pr.Seen.HeadSHA == seen.HeadSHA:
+		return pr.Seen.Mergeable
+	}
+	return ""
 }
 
 // nextPullRead is when to look again, nil for never: a merged or closed pull request is finished.
