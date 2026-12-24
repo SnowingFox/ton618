@@ -34,6 +34,9 @@ func TestSaveNowLeavesANewTurnRunning(t *testing.T) {
 	_, err := svc.SaveNow(t.Context(), e.box.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: e.box.OwnerUserID})
 	got := e.get(e.box.ID)
 	t.Logf("save=%v before=%q after=%q state=%q provider=%q", err, st.got.BusyHolder, got.BusyHolder, got.State, drv.State(got.ProviderRef))
+	if !errors.Is(err, db.ErrConflict) || !strings.Contains(err.Error(), "A turn has started in this sandbox") || !strings.Contains(err.Error(), "Save it again after that turn") {
+		t.Errorf("the person reads %v", err)
+	}
 	if st.got.BusyHolder != "tu-other" {
 		t.Fatal("setup: other turn did not start")
 	}
@@ -57,4 +60,34 @@ func TestSaveNowThatFailsSaysNothingAboutDeleting(t *testing.T) {
 	if got := e.get(e.box.ID); got.State != protocol.CloudSandboxPaused || got.SaveOutcome == db.CloudSaveSaved {
 		t.Errorf("afterwards it is %s, %q", got.State, got.SaveOutcome)
 	}
+}
+
+// A turn that begins while the work is being saved goes on, and the save doesn't count (TH-2829's case 3b for #442).
+func TestSaveNowIsOvertakenByATurn(t *testing.T) {
+	e := newSharedEnv(t, 2)
+	begun := false
+	e.svc.SetWorkSaver(savesWhile{func() {
+		if begun {
+			return
+		}
+		begun = true
+		if _, err := e.store.TakeCloudHold(t.Context(), db.CloudHold{SandboxID: e.box.ID, Server: "other", Number: 1, Holder: "tu-other"}, true); err != nil {
+			t.Error(err)
+		}
+	}})
+	_, err := e.svc.SaveNow(t.Context(), e.box.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: e.box.OwnerUserID})
+	if err == nil || !strings.Contains(err.Error(), "A turn has started in this sandbox") || strings.Contains(err.Error(), "concurrent") {
+		t.Errorf("the person reads %v", err)
+	}
+	if got := e.get(e.box.ID); !begun || got.State != protocol.CloudSandboxRunning || got.BusyHolder != "tu-other" || got.SaveOutcome == db.CloudSaveSaved {
+		t.Errorf("the sandbox is %s, held by %q, save %q", got.State, got.BusyHolder, got.SaveOutcome)
+	}
+}
+
+// savesWhile saves everything, and something happens meanwhile.
+type savesWhile struct{ meanwhile func() }
+
+func (s savesWhile) SaveWork(context.Context, *sandbox.Started, string) (sandbox.SavedWork, error) {
+	s.meanwhile()
+	return sandbox.SavedWork{Complete: true}, nil
 }

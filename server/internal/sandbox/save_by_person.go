@@ -12,11 +12,34 @@ import (
 // pausedToSave is the reason of the pause after SaveNow. It never stops a turn (pauseSandbox).
 const pausedToSave = "save"
 
+// inUseError is what the person reads when somebody works in the sandbox: why it isn't saved now, and what to do.
+type inUseError struct{ err error }
+
+func (e inUseError) Error() string {
+	return "A turn has started in this sandbox, so it isn't paused and doesn't count as saved. Save it again after that turn"
+}
+func (e inUseError) Unwrap() error { return e.err }
+
+func inUse(err error) error {
+	if errors.Is(err, db.ErrConflict) || errors.Is(err, db.ErrCloudStateConflict) {
+		return inUseError{err}
+	}
+	return err
+}
+
 // SaveNow saves the work of everybody in a sandbox for the person who asks, and pauses it, so that the proof stays true
 // (TON-430). It wakes a paused one. It counts as a use: what an earlier save found, good or bad, is
 // looked at again. It never stops a
 // turn (db.ErrConflict). A *KeptError says what can't be saved.
 func (s *Service) SaveNow(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
+	r, err := s.saveNow(ctx, id, actor)
+	if cur, gerr := s.db.GetCloudSandbox(ctx, id); err != nil && gerr == nil && (cur.BusyHolder != "" || s.Busy(id)) {
+		return r, inUse(err)
+	}
+	return r, err
+}
+
+func (s *Service) saveNow(ctx context.Context, id string, actor Actor) (db.CloudSandboxRow, error) {
 	r, err := s.db.GetCloudSandbox(ctx, id)
 	switch {
 	case err != nil:
