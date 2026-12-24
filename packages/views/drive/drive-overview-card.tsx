@@ -144,7 +144,7 @@ export function DriveOverviewCard({
                     variant="ghost"
                     title={img.path}
                     onClick={() => (onOpenFile ? onOpenFile(img.path) : onOpenDrive?.())}
-                    className="group relative aspect-[4/3] h-auto w-full overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/45 p-0 hover:bg-secondary/45 active:brightness-100"
+                    className="relative aspect-[4/3] h-auto w-full overflow-hidden rounded-md border-[0.5px] border-border-1 bg-secondary/45 p-0 hover:bg-secondary/45 active:brightness-100"
                   >
                     <img
                       src={src}
@@ -152,7 +152,7 @@ export function DriveOverviewCard({
                       loading="lazy"
                       decoding="async"
                       className={cn(
-                        "size-full transition-transform duration-150 ease-out group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100",
+                        "size-full",
                         img.name.toLowerCase().endsWith(".svg")
                           ? "object-contain p-1"
                           : "object-cover",

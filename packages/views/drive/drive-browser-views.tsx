@@ -294,7 +294,7 @@ export function DriveBrowserBody({
                           loading="lazy"
                           decoding="async"
                           className={cn(
-                            "size-full transition-transform duration-150 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100",
+                            "size-full",
                             entry.name.toLowerCase().endsWith(".svg")
                               ? "object-contain p-1.5"
                               : "object-cover",
