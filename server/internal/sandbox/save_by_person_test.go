@@ -2,6 +2,8 @@ package sandbox_test
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -37,5 +39,22 @@ func TestSaveNowLeavesANewTurnRunning(t *testing.T) {
 	}
 	if got.BusyHolder != "tu-other" || got.State != protocol.CloudSandboxRunning {
 		t.Error("SaveNow stopped the other server's running turn")
+	}
+}
+
+// Whoever asks to save the work reads why that didn't work, and not how to delete it (TH-2829's finding in #442).
+func TestSaveNowThatFailsSaysNothingAboutDeleting(t *testing.T) {
+	e := newSharedEnv(t, 2)
+	for _, id := range e.crew {
+		e.saver.answers[id] = fixedSaver{saved: sandbox.SavedWork{Doubt: "there is a stash"}}
+	}
+	person := sandbox.Actor{Kind: protocol.CloudActorUser, ID: e.box.OwnerUserID}
+	_, err := e.svc.SaveNow(t.Context(), e.box.ID, person)
+	var kept *sandbox.KeptError
+	if !errors.As(err, &kept) || !strings.Contains(err.Error(), "there is a stash") || !strings.Contains(err.Error(), "keeps the work at least until") || strings.Contains(err.Error(), "delete") {
+		t.Errorf("Save now says %v", err)
+	}
+	if got := e.get(e.box.ID); got.State != protocol.CloudSandboxPaused || got.SaveOutcome == db.CloudSaveSaved {
+		t.Errorf("afterwards it is %s, %q", got.State, got.SaveOutcome)
 	}
 }
