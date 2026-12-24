@@ -1,5 +1,5 @@
 import * as React from "react";
-import { AlarmClock, CalendarClock, Check, Copy, MessageSquare, RotateCw, Target, Workflow } from "lucide-react";
+import { AlarmClock, CalendarClock, Check, Copy, GitPullRequest, MessageSquare, RotateCw, Target, Workflow } from "lucide-react";
 import {
   useCaptains,
   useFleetSummary,
@@ -193,6 +193,8 @@ export function wakeLead(message: Pick<InboundMessage, "kind" | "wakeupId" | "au
       return message.wakeupId || message.automationId ? "Outcome check ·" : "Outcome ·";
     case "flow":
       return "Idle steps ·";
+    case "pull_request":
+      return "Pull request ·";
     case "restart":
       return "Continued after a server restart";
     default:
@@ -319,6 +321,10 @@ function MessageFromLine({
     case "timer":
       icon = <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
       from = message.setAt ? <span className="tabular-nums">{formatSetAgo(message.setAt)}</span> : null;
+      break;
+    case "pull_request":
+      icon = <GitPullRequest aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;
+      from = <span className="truncate text-muted-foreground-1">{message.title}</span>;
       break;
     case "restart":
       icon = <RotateCw aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />;

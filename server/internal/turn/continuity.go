@@ -320,6 +320,8 @@ func describeSource(src *protocol.MessageSource) string {
 		return "Reminder the agent set"
 	case protocol.MessageSourceRestart:
 		return "Continued after a server restart"
+	case protocol.MessageSourcePullRequest:
+		return "News about pull request " + strings.TrimSpace(src.Title)
 	case protocol.MessageSourceFlow:
 		if c := strings.TrimSpace(src.Title); c != "" {
 			return "Idle flow steps " + c
