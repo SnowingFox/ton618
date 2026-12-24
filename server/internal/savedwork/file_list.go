@@ -130,6 +130,9 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 		return nil
 	case p == ".drive" || p == ".ton618": // ton618's own: the files for Drive are saved there, and checked there
 		return nil
+	case name != ".git" && strings.EqualFold(name, ".git"): // some disks take it for the real one
+		l.doubt(p, "has a name that can't be saved")
+		return nil
 	case name == ".git":
 		l.Repositories = append(l.Repositories, path.Dir(p))
 		return nil

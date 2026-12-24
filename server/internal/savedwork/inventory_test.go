@@ -106,7 +106,9 @@ func TestAListIsNotTrusted(t *testing.T) {
 		must(t, z.Close())
 		return &b
 	}
-	with := func(entries ...Entry) Inventory { return Inventory{Version: 1, Files: FileList{Entries: entries}} }
+	with := func(entries ...Entry) Inventory {
+		return Inventory{Version: inventoryVersion, Files: FileList{Entries: entries}}
+	}
 	if _, err := readInventory(pack(with(good)), 1000); err != nil {
 		t.Fatalf("a good one: %v", err)
 	}
@@ -119,23 +121,29 @@ func TestAListIsNotTrusted(t *testing.T) {
 		"an unknown kind":                            with(Entry{Path: "a", Kind: "device"}),
 		"a link to nothing":                          with(Entry{Path: "a", Kind: KindLink}),
 		"a set-user-id bit":                          with(Entry{Path: "a", Kind: KindFolder, Mode: 0o4755}),
-		"a repository outside":                       {Version: 1, Files: FileList{Repositories: []string{"../r"}}},
-		"a worktree outside":                         {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "../w"}}}}}},
-		"a repository without its Git state":         {Version: 1, Files: FileList{Repositories: []string{"r"}}},
-		"Git state of a repository that isn't there": {Version: 1, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "r"}}}}}},
-		"a branch that is an option": {Version: 1, Files: FileList{Repositories: []string{"r"}}, Git: GitState{Clones: []Clone{{Path: "r",
+		"a repository outside":                       {Version: inventoryVersion, Files: FileList{Repositories: []string{"../r"}}},
+		"a worktree outside":                         {Version: inventoryVersion, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "../w"}}}}}},
+		"a repository without its Git state":         {Version: inventoryVersion, Files: FileList{Repositories: []string{"r"}}},
+		"Git state of a repository that isn't there": {Version: inventoryVersion, Git: GitState{Clones: []Clone{{Path: "r", Worktrees: []Worktree{{Path: "r"}}}}}},
+		"below a link":                               with(Entry{Path: "a", Kind: KindLink, Target: "/tmp"}, Entry{Path: "a/b", Kind: KindFolder}),
+		"below nothing":                              with(Entry{Path: "a/b", Kind: KindFolder}),
+		"in a .git folder":                           with(Entry{Path: ".Git", Kind: KindFolder}),
+		"a branch that is an option": {Version: inventoryVersion, Files: FileList{Entries: []Entry{{Path: "r", Kind: KindFolder}}, Repositories: []string{"r"}}, Git: GitState{Clones: []Clone{{Path: "r", Format: "sha1",
 			Refs: []Ref{{Name: "--exec=x", Object: strings.Repeat("ab", 20)}}, Worktrees: []Worktree{{Path: "r", Branch: "refs/heads/main"}}}}}},
-		"a version from the future": {Version: 2},
+		"a version from the future": {Version: inventoryVersion + 1},
 	} {
 		if _, err := readInventory(pack(inv), 1000); !errors.Is(err, errBadList) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if _, err := readInventory(pack(Inventory{Version: 1, Files: FileList{Entries: []Entry{good}}}), 1000); !errors.Is(err, ErrOldAgent) {
+		t.Errorf("a list from before the newest doubts: %v", err)
+	}
 	cut := pack(with(good)).Bytes()
 	if _, err := readInventory(bytes.NewReader(cut[:len(cut)-4]), 1000); !errors.Is(err, errBadList) {
 		t.Errorf("a cut one: %v", err)
 	}
-	if _, err := readInventory(pack(Inventory{Version: 1, Files: FileList{Doubts: []string{strings.Repeat("x", 1000)}}}), 1000); !errors.Is(err, ErrListTooLarge) {
+	if _, err := readInventory(pack(Inventory{Version: inventoryVersion, Files: FileList{Doubts: []string{strings.Repeat("x", 1000)}}}), 1000); !errors.Is(err, ErrListTooLarge) {
 		t.Errorf("a bomb: %v", err)
 	}
 }
@@ -165,7 +173,7 @@ func TestWhoListsNothing(t *testing.T) {
 func TestTheGitPartOfAListIsNotTrusted(t *testing.T) {
 	object := strings.Repeat("ab", 20)
 	good := func() Clone {
-		return Clone{Path: "r", Refs: []Ref{{Name: "refs/heads/main", Object: object}}, Stashes: []Stash{{Object: object, Message: "x"}},
+		return Clone{Path: "r", Format: "sha1", Refs: []Ref{{Name: "refs/heads/main", Object: object}}, Stashes: []Stash{{Object: object, Message: "x"}},
 			Worktrees: []Worktree{{Path: "r", Head: object, Branch: "refs/heads/main", Index: []IndexEntry{{Path: "a", Mode: "100644", Object: object, Flag: "H"}}}}}
 	}
 	if !good().wellFormed() {
@@ -182,6 +190,8 @@ func TestTheGitPartOfAListIsNotTrusted(t *testing.T) {
 		"a staged path with a way out":    func(c *Clone) { c.Worktrees[0].Index[0].Path = "../a" },
 		"a staged file without an object": func(c *Clone) { c.Worktrees[0].Index[0].Object = "" },
 		"a worktree outside":              func(c *Clone) { c.Worktrees[0].Path = "/etc" },
+		"a branch with a line end":        func(c *Clone) { c.Worktrees[0].Branch = "refs/heads/a\nb" },
+		"an unknown format":               func(c *Clone) { c.Format = "md5" },
 		"no worktree":                     func(c *Clone) { c.Worktrees = nil },
 	} {
 		c := good()

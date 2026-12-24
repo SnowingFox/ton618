@@ -15,7 +15,9 @@ import (
 
 // Clone is Git's own state of one repository with all its worktrees. The objects themselves are in the pack of a save.
 type Clone struct {
-	Path      string     `json:"path"` // of the folder that has the .git folder
+	Path      string     `json:"path"`               // of the folder that has the .git folder
+	Format    string     `json:"format"`             // of the names of its objects: sha1 or sha256
+	Doubtful  bool       `json:"doubtful,omitempty"` // one of the doubts is about it
 	Refs      []Ref      `json:"refs,omitempty"`
 	Stashes   []Stash    `json:"stashes,omitempty"` // the newest first
 	Worktrees []Worktree `json:"worktrees"`
@@ -91,12 +93,14 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 		clones[main] = append(clones[main], p)
 	}
 	for main, trees := range clones {
-		c := Clone{Path: main}
+		c, before := Clone{Path: main}, len(g.Doubts)
 		if err := g.readClone(ctx, dir, &c, trees); errors.Is(err, errUnclear) {
 			g.doubt(main, "is a repository that Git can't read completely")
+			continue // half of its state would only mislead
 		} else if err != nil {
 			return g, err
 		}
+		c.Doubtful = len(g.Doubts) > before
 		g.Clones = append(g.Clones, c)
 	}
 	slices.SortFunc(g.Clones, func(a, b Clone) int { return strings.Compare(a.Path, b.Path) })
@@ -109,6 +113,11 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 	if err := g.readGitFolder(ctx, c.Path, filepath.Join(at, ".git")); err != nil {
 		return err
 	}
+	format, _, err := git(ctx, at, "rev-parse", "--show-object-format")
+	if err != nil {
+		return err
+	}
+	c.Format = strings.TrimSpace(format)
 	shallow, _, err := git(ctx, at, "rev-parse", "--is-shallow-repository")
 	if err != nil {
 		return err

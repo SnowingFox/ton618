@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +26,9 @@ type Inventory struct {
 	Git     GitState `json:"git"`
 }
 
-// inventoryVersion changes when an older server would read a list wrongly.
-const inventoryVersion = 1
+// inventoryVersion changes when an older server would read a list wrongly, and when an older agent doesn't look at something
+// that counts for a proof. 1 knew nothing of Git LFS, a split index or a repository without a checkout.
+const inventoryVersion = 2
 
 // Limits of a list on its way. The unpacked one is held in memory, and the server has little of it.
 const (
@@ -131,6 +133,9 @@ func readInventory(r io.Reader, limit int64) (Inventory, error) {
 	if limited.N <= 0 {
 		return Inventory{}, ErrListTooLarge
 	}
+	if err == nil && inv.Version > 0 && inv.Version < inventoryVersion {
+		return Inventory{}, ErrOldAgent
+	}
 	if err != nil || inv.Version != inventoryVersion || !inv.wellFormed() {
 		return Inventory{}, errBadList
 	}
@@ -142,9 +147,10 @@ func readInventory(r io.Reader, limit int64) (Inventory, error) {
 
 // wellFormed reports whether every path stays in the workspace, is there once, and every entry has what its kind needs.
 func (i Inventory) wellFormed() bool {
-	last := ""
+	last, folders := "", map[string]bool{".": true} // nothing lies below a link or a file
 	for _, e := range i.Files.Entries {
-		if !fs.ValidPath(e.Path) || e.Path == "." || e.Path <= last || e.Size < 0 || e.Mode&^uint32(fs.ModePerm) != 0 {
+		inGit := slices.ContainsFunc(strings.Split(e.Path, "/"), func(part string) bool { return strings.EqualFold(part, ".git") })
+		if !fs.ValidPath(e.Path) || e.Path == "." || inGit || !folders[path.Dir(e.Path)] || e.Path <= last || e.Size < 0 || e.Mode&^uint32(fs.ModePerm) != 0 {
 			return false
 		}
 		last = e.Path
@@ -155,6 +161,7 @@ func (i Inventory) wellFormed() bool {
 				return false
 			}
 		case KindFolder:
+			folders[e.Path] = true
 			if e.SHA256 != "" || e.Size != 0 || e.Target != "" {
 				return false
 			}
@@ -179,6 +186,9 @@ func (i Inventory) wellFormed() bool {
 			return false
 		}
 		for _, w := range c.Worktrees {
+			if !folders[w.Path] {
+				return false
+			}
 			trees = append(trees, w.Path)
 		}
 	}
@@ -190,7 +200,7 @@ func (i Inventory) wellFormed() bool {
 // wellFormed is the same for the Git state of one repository.
 func (c Clone) wellFormed() bool {
 	for _, r := range c.Refs {
-		if !strings.HasPrefix(r.Name, "refs/") || !fs.ValidPath(r.Name) || !objectName(r.Object) {
+		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
 			return false
 		}
 	}
@@ -200,7 +210,7 @@ func (c Clone) wellFormed() bool {
 		}
 	}
 	for _, w := range c.Worktrees {
-		if !fs.ValidPath(w.Path) || (w.Head != "" && !objectName(w.Head)) || (w.Branch != "" && !strings.HasPrefix(w.Branch, "refs/")) || (w.Head == "" && w.Branch == "") {
+		if !fs.ValidPath(w.Path) || (w.Head != "" && !objectName(w.Head)) || (w.Branch != "" && !refName(w.Branch)) || (w.Head == "" && w.Branch == "") {
 			return false
 		}
 		last := ""
@@ -211,7 +221,11 @@ func (c Clone) wellFormed() bool {
 			last = e.Path // twice in a merge conflict, which is a doubt
 		}
 	}
-	return fs.ValidPath(c.Path) && len(c.Worktrees) > 0
+	return (c.Format == "sha1" || c.Format == "sha256") && slices.ContainsFunc(c.Worktrees, func(w Worktree) bool { return w.Path == c.Path })
+}
+
+func refName(s string) bool {
+	return strings.HasPrefix(s, "refs/") && fs.ValidPath(s) && !strings.ContainsAny(s, " \n\t")
 }
 
 // objectName reports whether s is the full name of a Git object, in the old or the new length.
