@@ -56,6 +56,7 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	sharedDevice := "device-shared-" + suffix
 	t.Cleanup(func() {
 		c := context.Background()
+		_, _ = store.Pool().Exec(c, `DELETE FROM provider_configs WHERE workspace_id = $1`, wsA.ID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM threads WHERE workspace_id = $1`, wsA.ID)
 		_, _ = store.Pool().Exec(c, `DELETE FROM nodes WHERE id = ANY($1)`, []string{aliceDevice, sharedDevice})
 		_, _ = store.Pool().Exec(c, `DELETE FROM workspaces WHERE id = $1`, wsA.ID)
@@ -83,9 +84,9 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	hub.RegisterRuntime(victim)
 	hub.RegisterRuntime(&spyNode{id: sharedDevice})
 
-	calls := make(chan issueWakeCall, 16)
+	calls := make(chan harness.TurnRequest, 16)
 	reg := harness.NewRegistry(nil)
-	reg.Register(&issueWakeFakeRunner{id: protocol.HarnessClaudeCode, calls: calls})
+	reg.Register(&envCaptureRunner{calls: calls})
 	coord := turn.NewCoordinator(store, hub, reg, nil, nil)
 	t.Cleanup(func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -98,6 +99,9 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	kvMem := kv.NewMemory()
 	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{})
 	authSvc.SetSessionStore(store)
+	coord.SetStrictNodeTenancy(true)
+	coord.SetTurnTokenIssuer(authSvc)
+	coord.SetCaptainConfig("https://server.example.test", nil)
 	srv := NewServer(Dependencies{Config: cfg, DB: store, Auth: authSvc, KV: kvMem, RealtimeHub: realtime.NewHub(store), NodeHub: hub, Coordinator: coord})
 	router := srv.Router()
 
@@ -191,7 +195,7 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	}
 	select {
 	case c := <-calls:
-		t.Fatalf("a harness started on Alice's device for a teammate: %+v", c)
+		t.Fatalf("a harness started on Alice's device for a teammate on thread %s", c.ThreadID)
 	default:
 	}
 	if got, _ := store.GetThread(ctx, th.ID); got.Cwd != "/Users/alice/src" {
@@ -213,17 +217,19 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	}
 	select {
 	case c := <-calls:
-		if c.threadID != th.ID {
-			t.Fatalf("harness started for %s, want %s", c.threadID, th.ID)
+		if c.ThreadID != th.ID {
+			t.Fatalf("harness started for %s, want %s", c.ThreadID, th.ID)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("alice's turn never reached the harness")
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	_ = coord.WaitThreadIdle(waitCtx, th.ID)
+	if err := coord.WaitThreadIdle(waitCtx, th.ID); err != nil {
+		t.Fatal(err)
+	}
 
-	// A thread on the shared device stays usable by every member.
+	// Bob can use the shared hardware, but cannot fall back to Alice's CLI login.
 	shared, err := store.CreateThread(ctx, protocol.Thread{
 		WorkspaceID: wsA.ID, TargetID: tgtShared, Cwd: "/srv", Title: "On the team box", TitleSource: "user",
 		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-sonnet-4-5", PermissionMode: "bypassPermissions",
@@ -237,15 +243,44 @@ func TestTeammateCannotRunTurnsOnPersonalDeviceThread(t *testing.T) {
 	if rec.Code != http.StatusCreated && rec.Code != http.StatusAccepted {
 		t.Fatalf("bob send turn on a shared device thread: %d %s", rec.Code, rec.Body)
 	}
+	if err := coord.WaitThreadIdle(waitCtx, shared.ID); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := store.ListTurns(ctx, shared.ID)
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("expected one attempt on the shared device, got %d: %v", len(turns), err)
+	}
+	if len(calls) != 0 || turns[0].Status != protocol.TurnStatusFailed || turns[0].ErrorCode != turn.ErrorCodePersonalRouteNotYours {
+		t.Fatalf("Bob's implicit CLI route: %d launches, %s %q", len(calls), turns[0].Status, turns[0].ErrorCode)
+	}
+
+	// The same editor can run a turn on the same device via a workspace endpoint.
+	endpoint, err := store.CreateProviderConfig(ctx, protocol.ProviderConfig{
+		WorkspaceID: wsA.ID, Scope: "workspace", Name: "Team Anthropic",
+		Kind: "anthropic", RouteKind: protocol.RouteKindBYOK, BaseURL: "https://models.example.test",
+		APIKey: "test-team-key", Models: []string{shared.ModelKey}, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = do(bobTok, "POST", "/api/threads/"+shared.ID+"/turns", map[string]any{"message": "hello from bob", "routeId": endpoint.ID})
+	if rec.Code != http.StatusCreated && rec.Code != http.StatusAccepted {
+		t.Fatalf("bob using the team endpoint: %d %s", rec.Code, rec.Body)
+	}
 	select {
 	case c := <-calls:
-		if c.threadID != shared.ID {
-			t.Fatalf("harness started for %s, want %s", c.threadID, shared.ID)
+		if c.ThreadID != shared.ID {
+			t.Fatalf("harness started for %s, want %s", c.ThreadID, shared.ID)
+		}
+		if !strings.HasSuffix(c.RouteMeta.BaseURL, "/gateway/r/"+endpoint.ID) || !strings.HasPrefix(c.RouteMeta.APIKey, "ton_tt_") {
+			t.Fatal("shared device did not receive a turn-scoped gateway route")
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("bob's turn on the shared device never reached the harness")
 	}
 	waitCtx2, cancel2 := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel2()
-	_ = coord.WaitThreadIdle(waitCtx2, shared.ID)
+	if err := coord.WaitThreadIdle(waitCtx2, shared.ID); err != nil {
+		t.Fatal(err)
+	}
 }

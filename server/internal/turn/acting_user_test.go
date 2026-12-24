@@ -289,18 +289,23 @@ func lastTurnID(t *testing.T, s *memStore, threadID string) string {
 // write in the teammate's thread. Neither grants use of that computer's login.
 func TestSharedDeviceModelAccess(t *testing.T) {
 	for _, tc := range []struct {
-		name, creator, actor, route string
-		blocked, relay              bool
+		name, owner, creator, actor, route string
+		blocked, relay                     bool
 	}{
-		{"owner CLI", "u-alice", "u-alice", "subscription:claude", false, false},
-		{"editor CLI", "u-alice", "u-bob", "subscription:claude", true, false},
-		{"guest thread CLI", "u-bob", "u-bob", "subscription:claude", true, false},
-		{"guest thread default", "u-bob", "u-bob", "", true, false},
-		{"guest endpoint", "u-bob", "u-bob", "prov-bob-personal", false, true},
+		{"owner CLI", "u-alice", "u-alice", "u-alice", "subscription:claude", false, false},
+		{"editor CLI", "u-alice", "u-alice", "u-bob", "subscription:claude", true, false},
+		{"guest thread CLI", "u-alice", "u-bob", "u-bob", "subscription:claude", true, false},
+		{"guest thread default", "u-alice", "u-bob", "u-bob", "", true, false},
+		{"guest endpoint", "u-alice", "u-bob", "u-bob", "prov-bob-personal", false, true},
+		{"owner wake", "u-alice", "u-alice", "", "subscription:claude", false, false},
+		{"guest wake", "u-alice", "u-bob", "", "subscription:claude", true, false},
+		{"unowned device CLI", "", "u-alice", "u-alice", "subscription:claude", true, false},
+		{"unowned device and anonymous wake", "", "", "", "", true, false},
+		{"unowned device endpoint", "", "u-bob", "u-bob", "prov-bob-personal", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &nodeRowStore{memStore: newMemStore(), nodes: map[string]protocol.NodeInfo{
-				"local-node": {ID: "local-node", Kind: "device", WorkspaceID: "ws", Access: "shared", OwnerUserID: "u-alice"},
+				"local-node": {ID: "local-node", Kind: "device", WorkspaceID: "ws", Access: "shared", OwnerUserID: tc.owner},
 			}}
 			th := aliceThread(tc.route)
 			th.CreatedByUserID = tc.creator
@@ -331,7 +336,7 @@ func TestSharedDeviceModelAccess(t *testing.T) {
 			target, _, aux := c.BuildAuxTurnRequest(ctx, th)
 			if tc.blocked {
 				if len(calls) != 0 || target != nil {
-					t.Fatal("a teammate could use the host's CLI login")
+					t.Fatal("host CLI login used without a verified owner")
 				}
 				if ev := lastTurnFailedEvent(t, store.memStore, th.ID); ev.Code != turn.ErrorCodePersonalRouteNotYours {
 					t.Fatalf("unexpected refusal: %s", ev.Code)
