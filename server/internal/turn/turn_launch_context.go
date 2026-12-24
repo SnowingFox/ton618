@@ -61,26 +61,29 @@ func (c *Coordinator) resolveLaunchRoute(
 		subscriptionOwner = actingUserID
 	}
 	routeInfo := c.resolveRouteForActor(ctx, thread, input.UserID)
+	viaGateway, denied := c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
+	if denied != nil {
+		c.failLaunch(l, denied.Code, denied)
+		return launchRouteContext{}, false
+	}
 	// Pickers never gate on connection state: a route that can't run fails here, before the
 	// harness starts, with a classified error the thread renders with a fix action.
 	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
+		ActorID:       actingUserID,
+		Background:    computerBackground(thread, input),
+		LaunchMeta:    &routeInfo.Meta,
 		WorkspaceID:   thread.WorkspaceID,
 		UserID:        actingUserID,
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,
 		Route:         routeInfo,
-		TargetIsLocal: tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
+		TargetIsLocal: cloud == nil && thread.RunOn != "cloud" && tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
 		NodeID:        tgtCfg.NodeID,
 		TargetName:    tgtCfg.Name,
 	}); rerr != nil {
 		res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
 		c.failLaunch(l, rerr.Code, rerr)
-		return launchRouteContext{}, false
-	}
-	viaGateway, denied := c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
-	if denied != nil {
-		c.failLaunch(l, denied.Code, denied)
 		return launchRouteContext{}, false
 	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
@@ -326,8 +329,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 	if routeIDForCreds == "" {
 		routeIDForCreds = strings.TrimSpace(thread.RouteID)
 	}
-	// A subscription sign-in (Claude OAuth token, Codex auth.json) is never placed in a cloud
-	// sandbox: the agent could read it. Devices keep the web sign-in.
+	// Only legacy Codex device-code connections can place auth.json on a
+	// computer. New subscriptions use the per-launch permit, never a sandbox.
 	if cloud == nil && c.applySubscriptionCredential(ctx, thread.Harness, rc.routeInfo.RouteKind, routeIDForCreds, SubscriptionCredentialUser(rc.subscriptionOwner, input.UserID), execTarget, extraEnv, res) {
 		c.mu.Lock()
 		l.m.webSignIn = true

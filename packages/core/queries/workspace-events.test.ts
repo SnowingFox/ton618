@@ -283,3 +283,20 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
     assert.notEqual(client.getQueryData(queryKeys.threads.detail("th-7")), undefined);
   });
 });
+
+describe("computer subscription visibility", () => {
+  for (const event of [
+    { type: "providers.updated", providerId: "chatgpt" },
+    { type: "devices.changed" },
+    { type: "node.status", nodeId: "mac", status: "offline" },
+  ] as const) {
+    it(`invalidates the computers list on ${event.type}`, () => {
+      const client = new QueryClient();
+      const key = queryKeys.modelConnections.computers;
+      client.setQueryData(key, []);
+      applyWorkspaceEventToQueryClient(client, event);
+      assert.equal(client.getQueryState(key)?.isInvalidated, true);
+      client.clear();
+    });
+  }
+});

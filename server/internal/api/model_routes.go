@@ -25,6 +25,9 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		workspaceID = s.workspaceID
 	}
 
+	if name, _, ok := protocol.ParseComputerRoute(routeID); ok {
+		return turn.RouteInfo{RouteKind: protocol.RouteKindSubscription, Meta: harness.RouteMeta{RouteID: strings.TrimSpace(routeID), Provider: name, ProviderModelID: modelKey}}
+	}
 	// Another user's personal provider (BYOK key, personal gateway) serves only that user: say
 	// so instead of resolving it, so the turn fails with a clear error and never runs on their
 	// key nor silently falls back to another route (TON-107).
@@ -56,6 +59,9 @@ func (s *Server) ResolveModelRouteForUser(ctx context.Context, workspaceID, user
 		}
 
 		for _, m := range disc.Models {
+			if strings.HasPrefix(m.RouteID, protocol.ComputerRoutePrefix) {
+				continue
+			}
 			matchRoute := routeID == "" || m.RouteID == routeID
 			if m.Key == modelKey && matchRoute {
 				pricing := m.Pricing
@@ -189,6 +195,9 @@ func (s *Server) routeAvailabilityForTurn(ctx context.Context, in turn.RoutePref
 	routeID := strings.TrimSpace(in.RouteID)
 	if routeID == "" {
 		routeID = strings.TrimSpace(in.Route.Meta.RouteID)
+	}
+	if name, id, ok := protocol.ParseComputerRoute(routeID); ok {
+		return s.authorizeComputer(ctx, in, name, id)
 	}
 	isSubscription := strings.HasPrefix(routeID, "subscription:")
 	if in.Route.RouteKind == protocol.RouteKindOfficial || routeID == provider.OfficialRouteID {

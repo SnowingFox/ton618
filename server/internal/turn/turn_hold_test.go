@@ -85,7 +85,7 @@ func (e *holdEnv) stop(c *turn.Coordinator) {
 func (e *holdEnv) thread(captain bool) protocol.Thread {
 	e.t.Helper()
 	th, err := e.store.CreateThread(context.Background(), protocol.Thread{WorkspaceID: e.ws, TargetID: db.DefaultLocalTargetID, Cwd: "/tmp",
-		Title: "hold", TitleSource: "user", Harness: protocol.HarnessClaudeCode, IsCaptain: captain})
+		Title: "hold", TitleSource: "user", Harness: protocol.HarnessClaudeCode, CreatedByUserID: db.DefaultUserID, IsCaptain: captain})
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -34,6 +34,9 @@ func (r *CodexRunner) ID() protocol.HarnessID {
 }
 
 func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
+	if err := req.checkComputer(protocol.HarnessCodex); err != nil {
+		return nil, err
+	}
 	if execTarget == nil {
 		return nil, errors.New("execution target is required")
 	}
@@ -43,7 +46,7 @@ func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.Execution
 		return turn, nil
 	}
 	// If the caller's context was already cancelled, don't fall back.
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || req.computerProvider() != "" {
 		return nil, err
 	}
 
@@ -53,6 +56,9 @@ func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.Execution
 }
 
 func codexRouteProviderArgs(req TurnRequest) []string {
+	if req.computerProvider() == "chatgpt" {
+		return chatGPTArgs()
+	}
 	if req.RouteKind != protocol.RouteKindMagpie && req.RouteKind != protocol.RouteKindBYOK && req.RouteKind != protocol.RouteKindOfficial {
 		return nil
 	}
@@ -97,7 +103,10 @@ func codexEffectiveModelID(req TurnRequest) string {
 }
 
 func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
-	env := codexEnv(req)
+	env, err := codexAppEnv(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
 	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
 	proc, err := req.startAgent(context.Background(), execTarget, target.ExecRequest{
@@ -115,6 +124,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	_, err = conn.Call(initCtx, "initialize", map[string]any{
 		"clientInfo": map[string]any{
 			"name":    "ton618",
+			"title":   "TON 618",
 			"version": "0.2.1",
 		},
 		"capabilities": map[string]any{
@@ -162,6 +172,10 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 			// read it: the turn then ran in the fallback, which takes no messages (TON-381).
 			"excludeTurns": true,
 		}
+		if req.computerProvider() == "chatgpt" {
+			resumeParams["modelProvider"] = "openai_chatgpt_plan"
+			resumeParams["model"] = codexEffectiveModelID(req)
+		}
 		if req.SystemInstructions != "" {
 			resumeParams["developerInstructions"] = req.SystemInstructions
 		}
@@ -189,6 +203,9 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		}
 		if model := codexEffectiveModelID(req); model != "" {
 			startParams["model"] = model
+		}
+		if req.computerProvider() == "chatgpt" {
+			startParams["modelProvider"] = "openai_chatgpt_plan"
 		}
 		if threadSandbox != "" {
 			startParams["sandbox"] = threadSandbox

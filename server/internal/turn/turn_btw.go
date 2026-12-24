@@ -39,6 +39,15 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	// (explicit or resolved), missing cloud route, or foreign personal key fails closed with
 	// its classified route error.
 	ri := c.resolveRouteForActor(ctx, thread, SenderFrom(ctx))
+	if ri.RouteKind == protocol.RouteKindSubscription && !c.isCloudThread(ctx, thread) {
+		tgt, err := c.store.GetTarget(ctx, thread.TargetID)
+		if err != nil {
+			return protocol.BtwAnswer{}, err
+		}
+		if rerr := c.checkAuxSubscription(ctx, thread, tgt, &ri); rerr != nil {
+			return protocol.BtwAnswer{}, rerr
+		}
+	}
 	if c.isCloudThread(ctx, thread) {
 		c.cfgMu.RLock()
 		hasTokens := c.turnTokens != nil
@@ -242,7 +251,11 @@ func (c *Coordinator) auxTurnRequest(ctx context.Context, thread protocol.Thread
 	ownerUserID := strings.TrimSpace(thread.CreatedByUserID)
 	actingUserID := TurnActingUser(thread, SenderFrom(ctx))
 	viaGateway := cloud
-	if !cloud {
+	if !cloud && routeInfo.RouteKind == protocol.RouteKindSubscription {
+		if rerr := c.checkAuxSubscription(ctx, thread, tgtCfg, &routeInfo); rerr != nil {
+			return nil, "", harness.TurnRequest{}, rerr
+		}
+	} else if !cloud {
 		var denied *RouteError
 		viaGateway, denied = c.modelDeviceAccess(ctx, tgtCfg, actingUserID, ownerUserID, routeInfo.RouteKind)
 		if denied != nil {

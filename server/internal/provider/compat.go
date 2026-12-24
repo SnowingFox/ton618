@@ -158,6 +158,12 @@ func CheckCompatibility(h protocol.HarnessID, routeID, modelKey string) Mismatch
 	if modelKey == "" {
 		return Mismatch{}
 	}
+	if name, id, ok := protocol.ParseComputerRoute(routeID); ok {
+		if id == "" || protocol.ComputerHarness(name) == "" || (h != "" && h != protocol.ComputerHarness(name)) {
+			return notAvailable(modelKey, h)
+		}
+		return Mismatch{}
+	}
 	if sub := SubscriptionRouteProvider(routeID); sub != "" {
 		for _, e := range SubscriptionModels(sub) {
 			if e.Key == modelKey {

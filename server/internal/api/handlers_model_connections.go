@@ -77,7 +77,16 @@ func (s *Server) handleStartCodexDevice(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if !personalConnectionOnly(w, r, in.Scope) || !s.subscriptionsReady(w) {
+	if !personalConnectionOnly(w, r, in.Scope) {
+		return
+	}
+	// Existing device-code connections continue to renew. Old clients must
+	// not create another hosted copy of a person's ChatGPT credentials.
+	if !s.localPlan(workspaceID, userID, db.DefaultLocalNodeID) {
+		writeError(w, http.StatusGone, "local_only", "Start Sign in with ChatGPT in the local version of TON 618 on your computer.")
+		return
+	}
+	if !s.subscriptionsReady(w) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

@@ -17,6 +17,7 @@ import (
 )
 
 type managedTurn struct {
+	chatGPTPlan    bool              // guarded by Coordinator.mu, set with turnID
 	projectVars    map[string]string // for this turn's agent on someone's computer (forAgent)
 	turnID         string
 	turnIndex      int

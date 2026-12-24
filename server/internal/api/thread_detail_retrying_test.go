@@ -38,7 +38,7 @@ func TestThreadDetailKeepsTheProvidersWait(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
 	base := t.TempDir()
-	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, Cwd: base, Title: "wait", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+	th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: db.DefaultWorkspaceID, TargetID: db.DefaultLocalTargetID, CreatedByUserID: db.DefaultUserID, Cwd: base, Title: "wait", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
 	if err != nil {
 		t.Fatal(err)
 	}

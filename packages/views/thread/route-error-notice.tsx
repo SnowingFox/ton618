@@ -78,6 +78,13 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
   const why = body.replace(/^[^.]*\b(not connected|unavailable)\.\s+/i, "") || body;
   switch (normalized) {
     case "subscription_not_connected": {
+      if (body.startsWith("ChatGPT background use is off")) {
+        return {
+          title: "ChatGPT background use is off",
+          body: "Turn on Allow background use for captains, crew and scheduled tasks.",
+          action: { label: "Manage ChatGPT", href: "/settings/models?connect=codex" },
+        };
+      }
       const provider = subscriptionProvider(body);
       const name = provider === "codex" ? "Codex" : provider === "claude" ? "Claude" : "";
       // "Codex is signed out on owner-mac. Run `codex login` on that computer, or …" (TON-130):
@@ -106,6 +113,14 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         action: { label: "Pick another model", pickModel: true },
       };
     case "personal_route_not_yours":
+      if (body.startsWith("Only this computer’s owner")) {
+        return {
+          title: "This sign-in belongs to the computer’s owner",
+          body: "Use your own computer or choose another model.",
+          action: { label: "Pick a model", pickModel: true },
+          calm: true,
+        };
+      }
       // Always our copy: the server's text may predate it, and the key's owner stays unnamed.
       return {
         title: "Pick your own model",
@@ -125,7 +140,7 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
       // This is a target restriction, not a failed sign-in. Older turns said “not yet”.
       return {
         title: "Subscription sign-ins aren't supported in Cloud",
-        body: "Claude and Codex sign-ins work only on a computer of yours. For Cloud, add an API key, or connect a computer and run the thread there.",
+        body: "Subscription sign-ins work only on your own computer. For Cloud, add an API key, or connect a computer and run the thread there.",
         action: { label: "Pick a model", pickModel: true },
         also: WITHOUT_CLOUD_MODEL,
         calm: true,

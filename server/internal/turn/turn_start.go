@@ -286,6 +286,8 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	norm.actingUser = placeholder.actingUser
 	c.mu.Lock()
 	placeholder.turnID, placeholder.turnIndex = turnRecord.ID, turnRecord.TurnIndex
+	planKind, _, _ := protocol.ParseComputerRoute(thread.RouteID)
+	placeholder.chatGPTPlan = planKind == "chatgpt"
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	placeholder.runNode = tgtCfg.NodeID

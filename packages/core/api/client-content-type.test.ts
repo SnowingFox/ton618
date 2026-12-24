@@ -46,3 +46,21 @@ describe("api client Content-Type", () => {
     assert.equal(seen[0]!.contentType, null);
   });
 });
+
+describe("personal computer sign-in", () => {
+  it("sends only the selected device and consent, and keeps login prompts out of URLs", async () => {
+    const { client, seen } = recordingClient();
+    await client.subscriptionComputers();
+    const start = { provider: "chatgpt", action: "start", nodeId: "local-node", background: false, remote: true } as const;
+    await client.computerAction(start);
+    await client.computerSignIn("session/1", new AbortController().signal);
+    await client.cancelComputerSignIn("session/1");
+    assert.deepEqual(seen.map((s) => [s.method, s.path]), [
+      ["GET", "/api/model-connections/computer"],
+      ["POST", "/api/model-connections/computer"],
+      ["GET", "/api/model-connections/computer/session%2F1"],
+      ["DELETE", "/api/model-connections/computer/session%2F1"],
+    ]);
+    assert.deepEqual(JSON.parse(seen[1]!.body!), start);
+  });
+});

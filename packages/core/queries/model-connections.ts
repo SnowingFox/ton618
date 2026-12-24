@@ -74,3 +74,14 @@ export function useDeleteModelConnection() {
     onSuccess: () => invalidateModelState(queryClient),
   });
 }
+
+export function useSubscriptionComputers() {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.modelConnections.computers,
+    queryFn: ({ signal }) => api.subscriptionComputers(signal),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
+}

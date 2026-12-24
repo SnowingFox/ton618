@@ -101,6 +101,7 @@ type Server struct {
 	grantStore *grants.Store
 	// subscriptions: web-signed-in model subscriptions (nil = feature off).
 	subscriptions *subscriptions.Service
+	signIns       computerSignIns
 	stripe        *billing.StripeClient
 	// W6: admin query API over the telemetry database.
 	telemetryQuery *telemetry.Query
@@ -128,7 +129,7 @@ type Server struct {
 	rateLimiter  *auth.RateLimiter
 	modelGateway *gateway.ModelGateway
 	// W14 & Productization: GitHub App, Google OAuth, Email OTP & Mailer; flow state lives in kv (or flowState).
-	github      *githubapp.Platform
+	github         *githubapp.Platform
 	gitHostsMu     sync.RWMutex
 	gitHosts       *githost.Registry // TON-230: GitHub first-class + GitLab / self-hosted GitLab-compatible hosts
 	probeLimiterMu sync.Mutex
@@ -138,10 +139,10 @@ type Server struct {
 	ssoExchSemOnce sync.Once
 	ssoExchSem     chan struct{}
 	mailer         auth.Mailer
-	otpSvc      *auth.OTPService
-	passwordSvc *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
-	kv          kv.Store
-	flowState   *kv.Memory
+	otpSvc         *auth.OTPService
+	passwordSvc    *auth.PasswordService // TON618_PASSWORD_SIGNIN (TON-189); nil = off
+	kv             kv.Store
+	flowState      *kv.Memory
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
@@ -173,8 +174,8 @@ type Server struct {
 
 type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
-	disc *provider.AggregatedDiscovery
-	at   time.Time
+	disc  *provider.AggregatedDiscovery
+	at    time.Time
 }
 
 // Dependencies holds the collaborators required to construct the API Server.

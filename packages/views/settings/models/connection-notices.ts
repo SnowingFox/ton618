@@ -18,5 +18,8 @@ export function connectionNotices(current = sameScope()) {
   return {
     success: (message: string) => show("success", message),
     error: (message: string) => show("error", message),
+    persistentError: (message: string) => {
+      if (current()) toast.error(message, { id: prefix + ++sequence, duration: Infinity, closeButton: true });
+    },
   };
 }

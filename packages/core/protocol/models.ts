@@ -142,3 +142,31 @@ export interface FavoriteModelSlot {
   effort?: EffortLevel;
   fastMode?: boolean;
 }
+
+export type ComputerProvider = "chatgpt" | "grok";
+
+export interface SubscriptionComputer {
+  id: string;
+  name: string;
+  local: boolean;
+  embedded: boolean;
+  online: boolean;
+  background: boolean;
+  connected: Partial<Record<ComputerProvider, boolean>>;
+}
+
+export interface ComputerSignIn {
+  sessionId: string;
+  status: "pending" | "connected" | "failed" | "done";
+  url?: string;
+  code?: string;
+  message?: string;
+}
+
+export interface ComputerAction {
+  action: "start" | "disconnect" | "background";
+  provider: ComputerProvider;
+  nodeId: string;
+  background: boolean;
+  remote: boolean;
+}

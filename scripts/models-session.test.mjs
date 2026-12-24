@@ -180,3 +180,100 @@ test.skipIf(!hasChromium())("Usage clears the previous model breakdown while the
     await t.close();
   }
 }, 20_000);
+
+describe.skipIf(!hasChromium())("Subscriptions on a computer", () => {
+  const endpoint = "/api/model-connections/computer";
+  const computer = () => ({
+    id: "mac", name: "Office Mac", online: true, local: false, embedded: true,
+    background: false, connected: {},
+  });
+
+  for (const [scope, user, workspace] of [["account", "Bo", "ws"], ["workspace", "Ada", "other"]]) {
+    test("onboarding forgets a pending Grok code when switching " + scope, async () => {
+      const data = account("Ada", "admin", "ws");
+      data[endpoint] = [computer()];
+      const t = await openPage(browser, {
+        script, css, path: "/onboarding", width: 390, data,
+        onRequest: ({ path, method }) => {
+          if (method === "POST" && path === endpoint) return { json: { sessionId: "pending", status: "pending" } };
+          if (path === endpoint + "/pending") return { json: {
+            sessionId: "pending", status: "pending", url: "https://fixture.invalid/device", code: "FAKE-ONLY",
+          } };
+        },
+      });
+      try {
+        const { page } = t;
+        const signIn = page.getByRole("button", { name: "Sign in with Grok" });
+        await signIn.click();
+        await page.getByRole("button", { name: "Continue with OpenCode" }).click();
+        await page.getByText("FAKE-ONLY").waitFor();
+        Object.assign(data, account(user, "member", workspace), { [endpoint]: [] });
+        await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+        await page.getByRole("dialog").waitFor({ state: "detached" });
+        await signIn.click();
+        await page.getByText(/Connect your own computer/).waitFor();
+        expect(await page.getByText("FAKE-ONLY").count()).toBe(0);
+        expect(await page.getByText("Waiting for sign-in").count()).toBe(0);
+        expect(t.errors).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    }, 20_000);
+  }
+
+  test("a manual revocation warning outlives the Manage row but leaves with the reader", async () => {
+    const data = account("Ada", "admin", "ws");
+    const device = computer();
+    device.connected.chatgpt = true;
+    data[endpoint] = [device];
+    const message = "Signed out locally. OpenAI revocation wasn’t confirmed. Disconnect TON 618 in ChatGPT Settings.";
+    const t = await openPage(browser, {
+      script, css, path: "/settings/models", data,
+      onRequest: ({ path, body }) => {
+        if (path === endpoint && body?.action === "disconnect") {
+          device.connected = {};
+          return { status: 409, json: { error: message, message, code: "computer_connection" } };
+        }
+      },
+    });
+    try {
+      const { page } = t;
+      const manage = page.getByRole("button", { name: /ChatGPT.*Office Mac.*Manage/ });
+      await manage.click();
+      await page.getByRole("dialog").getByRole("button", { name: "Disconnect", exact: true }).click();
+      await manage.waitFor({ state: "detached" });
+      const notice = page.getByText(message);
+      await notice.waitFor();
+      Object.assign(data, account("Bo", "member", "ws"));
+      await page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+      await page.getByLabel("Actions for Bo private").waitFor();
+      await notice.waitFor({ state: "hidden", timeout: 1200 });
+      expect(t.errors).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  }, 20_000);
+
+  test("Refresh reads new device connections and Manage rechecks consent without writing it", async () => {
+    const data = account("Ada", "admin", "ws");
+    const device = computer();
+    device.connected.chatgpt = true;
+    data[endpoint] = [device];
+    const t = await openPage(browser, { script, css, path: "/settings/models", data });
+    try {
+      const { page } = t;
+      const manage = page.getByRole("button", { name: /ChatGPT.*Office Mac.*Manage/ });
+      await manage.waitFor();
+      device.connected.grok = true;
+      await page.getByRole("button", { name: "Refresh", exact: true }).first().click();
+      await page.getByRole("button", { name: /Grok.*Office Mac.*Manage/ }).waitFor();
+      device.background = true;
+      await manage.click();
+      await page.getByRole("dialog").getByRole("switch", { checked: true }).waitFor();
+      expect(t.sent.filter((r) => r.path === endpoint)).toEqual([]);
+      expect(t.errors).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  }, 20_000);
+});
