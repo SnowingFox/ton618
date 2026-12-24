@@ -210,3 +210,82 @@ func TestChatGPTPlanRequiresVerifiedIdentityAndPlanScope(t *testing.T) {
 		t.Fatal("invalid grant retained")
 	}
 }
+
+func TestChatGPTPlanRefreshRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		status       int
+		body         string
+		disconnected bool
+	}{
+		{"revoked", 400, `{"error":"invalid_grant","error_description":"test-refresh"}`, true},
+		{"invalid", 400, `{"error":"invalid_refresh_token"}`, true},
+		{"expired", 401, `{"error":{"code":"token_expired"}}`, true},
+		{"refresh expired", 400, `{"error":"refresh_token_expired"}`, true},
+		{"invalidated", 401, `{"error":{"code":"refresh_token_invalidated"}}`, true},
+		{"reused", 400, `{"error":"refresh_token_reused"}`, true},
+		{"temporary", 503, `{"error":"temporarily_unavailable"}`, false},
+		{"bad gateway", 502, `{"error":"invalid_grant"}`, false},
+		{"throttled", 429, `{"error":"invalid_grant"}`, false},
+		{"bad client", 400, `{"error":"invalid_client","error_description":"invalid_grant"}`, false},
+		{"unknown", 401, `{"error":"unauthorized"}`, false},
+		{"malformed", 400, `{"error":"invalid_grant"}...`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			p := newFakePlan(t)
+			var host string
+			if err := p.login(t, func(q url.Values) { host = q.Get("ext_agent_host_id") }, "issued"); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.AllowBackground(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.FormValue("grant_type") != "refresh_token" {
+					t.Error("unexpected provider request")
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer issuer.Close()
+			failing := *p.ChatGPT
+			failing.issuer, failing.http = issuer.URL, issuer.Client()
+			access, err := failing.Access(ctx, true, "gpt-example")
+			if access != "" || err == nil || errors.Is(err, ErrChatGPTSignInRequired) != tc.disconnected || strings.Contains(err.Error(), "test-refresh") {
+				t.Fatal("unexpected refresh result")
+			}
+			s, err := p.Status(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.disconnected {
+				if !s.Connected || !s.Background || len(s.Models) != 1 {
+					t.Fatal("lost plan on temporary or unrecognized failure")
+				}
+				if got, err := p.Access(ctx, true, "gpt-example"); err != nil || got != "test-access-2" {
+					t.Fatal("retry after temporary failure did not use saved grant")
+				}
+				return
+			}
+			if s.Connected || s.Background || len(s.Models) != 0 {
+				t.Fatal("rejected grant still available")
+			}
+			var saved planFile
+			raw, err := os.ReadFile(filepath.Join(p.dir, "session.json"))
+			if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Access != "" || saved.Refresh != "" || saved.Subject != p.subject {
+				t.Fatal("expected credentials cleared and subject binding retained")
+			}
+			if err := p.login(t, func(q url.Values) {
+				if q.Get("ext_agent_host_id") != host || q.Get("client_id") != "issued" || q.Has("agent_name_hint") {
+					t.Fatal("lost registration after rejected refresh")
+				}
+			}, ""); err != nil {
+				t.Fatal(err)
+			}
+			if s, err := p.Status(ctx); err != nil || !s.Connected || s.Background {
+				t.Fatal("new sign-in must use fresh consent")
+			}
+		})
+	}
+}

@@ -41,9 +41,11 @@ func LocalChatGPT() (*ChatGPT, error) {
 }
 
 var (
-	errPlan       = errors.New("Couldn’t verify your ChatGPT plan. Sign in again in Settings > Models.")
-	ErrBackground = errors.New("ChatGPT background use is off. Turn on Allow background use in Settings > Models > ChatGPT for captains, crew and scheduled tasks.")
-	ErrRevoke     = errors.New("Signed out locally. OpenAI revocation wasn’t confirmed. Disconnect TON 618 in ChatGPT Settings.")
+	errPlan                  = errors.New("Couldn’t verify your ChatGPT plan. Sign in again in Settings > Models.")
+	ErrChatGPTSignInRequired = errors.New("ChatGPT access has ended. Sign in again in Settings > Models > ChatGPT.")
+	errRefresh               = errors.New("Couldn’t refresh ChatGPT access. Try again later.")
+	ErrBackground            = errors.New("ChatGPT background use is off. Turn on Allow background use in Settings > Models > ChatGPT for captains, crew and scheduled tasks.")
+	ErrRevoke                = errors.New("Signed out locally. OpenAI revocation wasn’t confirmed. Disconnect TON 618 in ChatGPT Settings.")
 )
 
 type PlanModel struct {
@@ -62,6 +64,10 @@ type planFile struct {
 	Expires, Earliest     int64
 	Background            bool
 	Models                []PlanModel
+}
+
+func (f *planFile) clearSession() {
+	*f = planFile{Host: f.Host, Client: f.Client, Subject: f.Subject}
 }
 
 // Lock the whole read/refresh/replace operation, including across overlapping
@@ -135,6 +141,32 @@ type planGrant struct {
 	Earliest int64  `json:"earliest_refresh_at"`
 }
 
+// Only explicit terminal refresh errors invalidate a profile. Never interpret
+// provider messages, network failures or a bare HTTP status as revocation.
+// https://developers.openai.com/siwc/token-sharing-open-source/errors-and-recovery
+func unusableRefresh(status int, body io.Reader) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnauthorized {
+		return false
+	}
+	var reply struct {
+		Error any `json:"error"`
+	}
+	const limit = 16 << 10
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil || len(raw) > limit || json.Unmarshal(raw, &reply) != nil {
+		return false
+	}
+	code, _ := reply.Error.(string)
+	if detail, ok := reply.Error.(map[string]any); ok {
+		code, _ = detail["code"].(string)
+	}
+	switch code {
+	case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
+		return true
+	}
+	return false
+}
+
 func (p *ChatGPT) request(ctx context.Context, endpoint string, form url.Values, access string, out any) (int, error) {
 	var req *http.Request
 	var err error
@@ -157,6 +189,9 @@ func (p *ChatGPT) request(ctx context.Context, endpoint string, form url.Values,
 		return 0, errPlan
 	}
 	defer resp.Body.Close()
+	if form.Get("grant_type") == "refresh_token" && resp.StatusCode != http.StatusOK && unusableRefresh(resp.StatusCode, resp.Body) {
+		return resp.StatusCode, ErrChatGPTSignInRequired
+	}
 	if resp.StatusCode != 200 || (out != nil && json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out) != nil) {
 		return resp.StatusCode, errPlan
 	}
@@ -179,7 +214,10 @@ func (p *ChatGPT) exchange(ctx context.Context, f *planFile, form url.Values) (p
 	form.Set("client_id", f.Client)
 	var g planGrant
 	_, err := p.request(ctx, p.issuer+"/api/accounts/oauth/token", form, "", &g)
-	if err != nil || g.Access == "" || g.Refresh == "" || g.TTL <= 0 {
+	if err != nil {
+		return g, err
+	}
+	if g.Access == "" || g.Refresh == "" || g.TTL <= 0 {
 		return g, errPlan
 	}
 	if (form.Get("grant_type") == "authorization_code" || g.Scope != "") && !slices.Contains(strings.Fields(g.Scope), "chatgpt.tokens.use.direct") {
@@ -308,7 +346,11 @@ func (p *ChatGPT) Access(ctx context.Context, background bool, model string) (ac
 		refresh := now >= f.Expires-120 && now >= f.Earliest
 		if refresh {
 			if _, err := p.exchange(ctx, f, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {f.Refresh}}); err != nil {
-				return false, err
+				if errors.Is(err, ErrChatGPTSignInRequired) {
+					f.clearSession()
+					return true, err
+				}
+				return false, errRefresh
 			}
 		}
 		if f.Expires <= now {
@@ -354,7 +396,7 @@ func (p *ChatGPT) Disconnect(ctx context.Context) error {
 			return false, nil
 		}
 		err := p.revoke(ctx, *f)
-		*f = planFile{Host: f.Host, Client: f.Client, Subject: f.Subject}
+		f.clearSession()
 		return true, err
 	})
 }

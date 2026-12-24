@@ -146,7 +146,14 @@ func (s *Server) authorizeComputer(ctx context.Context, in turn.RoutePreflightIn
 				return fail(err.Error())
 			}
 			model, background := m.ProviderModelID, in.Background
-			permit.ChatGPT = func(ctx context.Context) (string, error) { return p.Access(ctx, background, model) }
+			ws, user := in.WorkspaceID, in.UserID
+			permit.ChatGPT = func(ctx context.Context) (string, error) {
+				access, err := p.Access(ctx, background, model)
+				if errors.Is(err, subscriptions.ErrChatGPTSignInRequired) {
+					s.afterSubscriptionConnectChange(ws, user, "chatgpt")
+				}
+				return access, err
+			}
 		case "grok":
 			if err := cli.CheckGrok(ctx, c.OpenCodeAccountID); err != nil {
 				return fail(err.Error())
