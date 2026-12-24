@@ -100,8 +100,8 @@ export function ProjectSettingsTab({
     );
   };
 
-  /** `save`: the person chose to save the work in a shared sandbox first. Its dialog shows a second refusal itself. */
-  const handleDelete = async (save = false, stillHere = sameScope()): Promise<string | undefined> => {
+  /** `save`: the person chose to save the work in a shared sandbox first. */
+  const handleDelete = async (save = false, stillHere = sameScope()): Promise<void> => {
     if (!stillHere()) return;
     try {
       await deleteProject.mutateAsync({ id: project.id, save });
@@ -109,10 +109,9 @@ export function ProjectSettingsTab({
       if (!stillHere()) return;
       const work = sharedWorkUnsaved(err);
       const text = (err as Error).message;
-      if (work && save) return text;
       if (!work) return void toast.error(text);
       setConfirmDeleteOpen(false);
-      askAboutSharedWork({ work, what: "project", retry: (again) => handleDelete(again, stillHere) });
+      askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again) => handleDelete(again, stillHere) });
       return;
     }
     if (!stillHere()) return;

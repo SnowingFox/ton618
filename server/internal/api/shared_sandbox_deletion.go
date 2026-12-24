@@ -33,7 +33,7 @@ func (s *Server) deleteAfterSaving(r *http.Request, mayStill func(ctx context.Co
 		if gerr != nil {
 			return "", gerr
 		}
-		_, full, manage := s.sandboxAccess(r.Context(), c, row)
+		_, _, manage := s.sandboxAccess(r.Context(), c, row)
 		if !manage || c.turnThread != "" {
 			return "only the sandbox's owner or a workspace admin can save it", err
 		}
@@ -41,13 +41,21 @@ func (s *Server) deleteAfterSaving(r *http.Request, mayStill func(ctx context.Co
 		if saved.State == protocol.CloudSandboxPaused {
 			s.flushSandboxShellSessions(id, "paused")
 		}
-		if may, merr := s.principalNow(r.Context(), auth.FromContext(r.Context()), mayStill); merr != nil {
+		now, member, merr := s.principalNow(r.Context(), auth.FromContext(r.Context()))
+		if merr != nil {
 			return "", merr
-		} else if !may {
+		}
+		may := false
+		if member {
+			if may, merr = mayStill(r.Context(), now); merr != nil {
+				return "", merr
+			}
+		}
+		if !may {
 			return "", db.ErrNotFound
 		}
 		if serr != nil {
-			return cloudActionProblem(serr, full), err
+			return cloudActionProblem(serr, s.seesInFullNow(r.Context(), c, now, id)), err
 		}
 		if saved.SaveUntil == nil {
 			return "the save has no result", err
@@ -56,21 +64,34 @@ func (s *Server) deleteAfterSaving(r *http.Request, mayStill func(ctx context.Co
 	}
 }
 
-// principalNow asks may for somebody with the role that they have in the workspace at this moment, not when the request came.
-func (s *Server) principalNow(ctx context.Context, p auth.Principal, may func(context.Context, auth.Principal) (bool, error)) (bool, error) {
+// principalNow is p with the role that they have in the workspace at this moment, not when the request came, and never more
+// than the request had. member is false when they have left it.
+func (s *Server) principalNow(ctx context.Context, p auth.Principal) (now auth.Principal, member bool, err error) {
 	if s.cfg.AuthMode == "jwt" && p.UserID != "" {
 		role, err := s.db.GetWorkspaceMemberRole(ctx, p.WorkspaceID, p.UserID)
 		if errors.Is(err, db.ErrNotFound) {
-			return false, nil
+			return p, false, nil
 		}
 		if err != nil {
-			return false, err
+			return p, false, err
 		}
-		if now := auth.Role(role); p.Role.AtLeast(now) { // never more than the request had
+		if now := auth.Role(role); p.Role.AtLeast(now) {
 			p.Role = now
 		}
 	}
-	return may(ctx, p)
+	return p, true, nil
+}
+
+// seesInFullNow reports whether a caller, as now, may read what is on the disk of a sandbox at this moment. A save takes
+// minutes, and its reason names files. false when it can't be read.
+func (s *Server) seesInFullNow(ctx context.Context, c cloudCaller, now auth.Principal, sandboxID string) bool {
+	row, err := s.db.GetCloudSandbox(ctx, sandboxID)
+	if err != nil {
+		return false
+	}
+	c.p, c.admin = now, c.admin && isWorkspaceAdmin(now)
+	_, full, _ := s.sandboxAccess(ctx, c, row)
+	return full
 }
 
 // refusedForSharedWork answers a deletion that was refused because work is only on a disk that several threads share: nobody

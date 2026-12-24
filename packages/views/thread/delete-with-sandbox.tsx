@@ -28,8 +28,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const askAboutSharedWork = useAskAboutSharedWork();
   const remove = (id: string, onDeleted?: () => void) => {
     const stillHere = sameScope();
-    // `asked`: the dialog about the shared sandbox is open and shows a second refusal itself.
-    const run = async (choice: DeletionChoice = {}, asked = false): Promise<string | undefined> => {
+    const run = async (choice: DeletionChoice = {}): Promise<void> => {
       if (!stillHere()) return;
       try {
         await mutation.mutateAsync({ id, ...choice });
@@ -38,8 +37,7 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
         const used = disksInUse(err);
         const work = sharedWorkUnsaved(err);
         const text = (err as Error).message || `Couldn't delete the ${what}`;
-        if (work && asked) return text;
-        if (work) askAboutSharedWork({ work, what, retry: (save) => run({ ...choice, save }, save) });
+        if (work) askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save) => run({ ...choice, save }) });
         // Asked again when something ran in between: the answer is about exactly these disks and uses.
         else if (used) ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
         else toast.error(text);

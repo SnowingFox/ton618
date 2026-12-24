@@ -10,11 +10,11 @@ import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 export function SharedWorkDialogHost(): React.JSX.Element | null {
   const { refusal, close } = useSharedWorkRefusal();
   // Unmounted with the refusal: no text of it stays, and no late answer of its buttons deletes anything.
-  return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={close} />;
+  return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={() => close(refusal.at)} />;
 }
 
-function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
-  const [problem, setProblem] = React.useState("");
+function SharedWorkDialog({ refusal: { work, what, retry, open, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
+  const [problem, setProblem] = React.useState(refused ?? "");
   const [saving, setSaving] = React.useState(false);
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
@@ -60,10 +60,9 @@ function SharedWorkDialog({ refusal: { work, what, retry, open }, onClose }: { r
               setProblem("");
               clear();
               setSaving(true);
-              const refused = await retry(true);
+              await retry(true); // another refusal is a new dialog
               setSaving(false);
-              if (refused) setProblem(refused);
-              else onClose();
+              onClose();
             }}
           >
             {saving ? "Saving…" : `Save now, then delete the ${what}`}
