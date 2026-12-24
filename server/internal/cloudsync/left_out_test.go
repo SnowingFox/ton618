@@ -17,7 +17,6 @@ func TestACopyNamesWhatItLeftOut(t *testing.T) {
 		more       func(t *testing.T, dir string)
 		leftOut    []string
 		skipped    []string
-		work       bool // it may be what became of a file in an earlier copy
 	}{
 		"nothing":                    {},
 		"a changed file":             {file: "notes.md", text: "x"},
@@ -25,24 +24,24 @@ func TestACopyNamesWhatItLeftOut(t *testing.T) {
 		"build output in a folder":   {file: "src/dist/app.js", text: "x", leftOut: []string{"src/dist/app.js"}},
 		"an ignored file":            {file: "debug.log", text: "x", leftOut: []string{"debug.log"}},
 		"a secret file":              {file: ".env", text: "x", leftOut: []string{".env"}},
-		"a name with a colon":        {file: "notes 10:30.md", text: "x", leftOut: []string{"notes 10:30.md"}, work: true},
+		"a name with a colon":        {file: "notes 10:30.md", text: "x", leftOut: []string{"notes 10:30.md"}},
 		"a file over the limit":      {file: "big.bin", text: string(make([]byte, 200)), skipped: []string{"big.bin"}},
 		"installed packages, caches": {file: "node_modules/a/dist/x.js", text: "x", more: func(t *testing.T, d string) { put(t, d, "a/__pycache__/y.pyc", "x") }},
 		"a link": {more: func(t *testing.T, d string) {
 			if err := os.Symlink("/etc/hosts", filepath.Join(d, "hosts")); err != nil {
 				t.Fatal(err)
 			}
-		}, leftOut: []string{"hosts"}, work: true},
+		}, leftOut: []string{"hosts"}},
 		"a repository inside": {file: "tool/a.txt", text: "x", more: func(t *testing.T, d string) {
 			if out, err := exec.Command("git", "init", "-q", filepath.Join(d, "tool")).CombinedOutput(); err != nil {
 				t.Fatalf("git init: %v %s", err, out)
 			}
-		}, leftOut: []string{"tool/"}, work: true},
+		}, leftOut: []string{"tool/"}},
 		"a folder that nobody can read": {file: "locked/work.txt", text: "x", more: func(t *testing.T, d string) {
 			if err := os.Chmod(filepath.Join(d, "locked"), 0); err != nil {
 				t.Fatal(err)
 			}
-		}, leftOut: []string{"locked/"}, work: true},
+		}, leftOut: []string{"locked/"}},
 		"a file that got an ignored name": {more: func(t *testing.T, d string) {
 			if err := os.Rename(filepath.Join(d, "old.txt"), filepath.Join(d, "real.log")); err != nil {
 				t.Fatal(err)
@@ -76,9 +75,6 @@ func TestACopyNamesWhatItLeftOut(t *testing.T) {
 			if !slices.Equal(s.LeftOut, tc.leftOut) || s.LeftOutCount != len(tc.leftOut) || !slices.Equal(s.Skipped, tc.skipped) {
 				t.Errorf("left out %q (%d), skipped %q, want %q and %q", s.LeftOut, s.LeftOutCount, s.Skipped, tc.leftOut, tc.skipped)
 			}
-			if s.Partial != tc.work {
-				t.Errorf("the work may be among them: %v, want %v", s.Partial, tc.work)
-			}
 			device := Summary{}
 			if err := pack(context.Background(), dir, base, limits, &device, io.Discard); err != nil || len(device.LeftOut) != 0 || device.LeftOutCount != 0 {
 				t.Errorf("a device names %q, %v", device.LeftOut, err)
@@ -94,7 +90,7 @@ func TestACopyNamesWhatItLeftOut(t *testing.T) {
 func TestTheNamesOfACopyHaveALimit(t *testing.T) {
 	s := Summary{names: true}
 	for range maxLeftOutNames + 5 {
-		s.leaveOut("x.log", false)
+		s.leaveOut("x.log")
 	}
 	if len(s.LeftOut) != maxLeftOutNames || s.LeftOutCount != maxLeftOutNames+5 {
 		t.Errorf("%d names, count %d", len(s.LeftOut), s.LeftOutCount)
@@ -112,7 +108,7 @@ func TestADeviceNamesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := out.Summary; s.Files != 1 || s.Secrets != 1 || len(s.LeftOut) != 0 || s.LeftOutCount != 0 || s.Partial {
+	if s := out.Summary; s.Files != 1 || s.Secrets != 1 || len(s.LeftOut) != 0 || s.LeftOutCount != 0 {
 		t.Errorf("a device says %+v", s)
 	}
 }

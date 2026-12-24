@@ -6,18 +6,15 @@ import (
 	"path/filepath"
 )
 
-// A copy out of a sandbox names what it left out (TON-449). Without that, "no files" looked like "nothing changed".
+// A copy out of a sandbox names what it left out (TON-449). Without that, nobody heard about it.
 
 const maxLeftOutNames = 200
 
-// leaveOut notes a file or folder that the copy doesn't have. work: a person or an agent may have made it on purpose,
-// so it can be what became of a file in an earlier copy. Ignored and secret files are only named: build output and logs
-// lie there after most turns, and an undone change must not come back because of them.
-func (s *Summary) leaveOut(name string, work bool) {
+// leaveOut notes a file or folder that the copy doesn't have.
+func (s *Summary) leaveOut(name string) {
 	if !s.names {
 		return
 	}
-	s.Partial = s.Partial || work
 	s.LeftOutCount++
 	if len(s.LeftOut) < maxLeftOutNames {
 		s.LeftOut = append(s.LeftOut, name)
@@ -47,7 +44,7 @@ func (s *Summary) nameUnlisted(ctx context.Context, dir string, listed []string)
 			if d != nil && d.IsDir() {
 				name += "/"
 			}
-			s.leaveOut(name, true)
+			s.leaveOut(name)
 			return nil
 		}
 		switch {
@@ -56,7 +53,7 @@ func (s *Summary) nameUnlisted(ctx context.Context, dir string, listed []string)
 				return fs.SkipDir
 			}
 		case !known[name] && !rebuildable(d.Name()):
-			s.leaveOut(name, false)
+			s.leaveOut(name)
 		}
 		return nil
 	})

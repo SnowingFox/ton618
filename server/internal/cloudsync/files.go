@@ -143,7 +143,6 @@ type Summary struct {
 	// What a copy out of a sandbox left out besides Skipped (left_out.go). Older agents don't say it.
 	LeftOut      []string `json:"leftOut,omitempty"`      // the first maxLeftOutNames names
 	LeftOutCount int      `json:"leftOutCount,omitempty"` // all of them
-	Partial      bool     `json:"partial,omitempty"`      // the work itself may be among them, so "no files" doesn't mean that nothing changed
 	names        bool
 }
 
@@ -437,16 +436,16 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 			continue
 		}
 		if strings.HasSuffix(p, "/") {
-			s.leaveOut(p, true)
+			s.leaveOut(p)
 			continue
 		}
 		if secret(p) {
 			s.Secrets++
-			s.leaveOut(p, false)
+			s.leaveOut(p)
 			continue
 		}
 		if !safe(p) {
-			s.leaveOut(p, true)
+			s.leaveOut(p)
 			continue
 		}
 		old, exists := before[p]
@@ -465,11 +464,11 @@ func walk(ctx context.Context, dir string, base manifest, l Limits, s *Summary) 
 		case err != nil:
 			// Skip symlinks, sockets, FIFOs, devices cleanly rather than failing or following them.
 			if i, x := r.Lstat(p); x == nil && !i.Mode().IsRegular() {
-				s.leaveOut(p, true)
+				s.leaveOut(p)
 				continue
 			}
 			if !exists {
-				s.leaveOut(p, true)
+				s.leaveOut(p)
 				continue
 			}
 			return nil, err

@@ -15,6 +15,8 @@ import (
 )
 
 // captureCloudFolder copies what changed in a sandbox's folder to the server. notCopied: see CaptureCloudChanges.
+// The copy is always about the folder as it is now. An older one never stays because something was left out: it goes back
+// to the person's device and into the next sandbox, and would undo there what a later turn did.
 func captureCloudFolder(ctx context.Context, ss CloudSyncStore, uploader *cloudsync.Uploader, sb node.CloudSyncRuntime, row db.CloudThreadSyncRow, thread protocol.Thread, workdir string) (notCopied string, err error) {
 	pull, err := cloudsync.PullFromNode(ctx, sb.CloudSync, uploader, cloudsync.PullRequest{
 		WorkspaceID: thread.WorkspaceID,
@@ -45,9 +47,7 @@ func captureCloudFolder(ctx context.Context, ss CloudSyncStore, uploader *clouds
 		row.ChangesetSummary = pull.Summary
 		row.ChangesetAt = &now
 		row.ChangesetAppliedAt = nil
-	case pull.Summary.Partial || len(pull.Summary.Skipped) > 0:
-		// What changed may be in a file that no copy takes, so the copy from before stays (TON-449).
-	default: // the folder is as it was
+	default: // nothing that a copy takes has changed
 		row.ChangesetBlobKey = ""
 		row.ChangesetSHA256 = ""
 		row.ChangesetBytes = 0
