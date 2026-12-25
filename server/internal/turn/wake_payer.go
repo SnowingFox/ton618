@@ -126,6 +126,7 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	if err != nil {
 		return SendResult{}, err
 	}
+	c.broadcastThreadSnapshot(ctx, thread.ID) // its owner's page reads what waits (protocol.WaitsForOwner)
 	q.SenderUserID, q.Waits = causedBy, protocol.QueuedWaitsNextTurn
 	return SendResult{Queued: &q}, nil
 }
@@ -167,7 +168,11 @@ func (c *Coordinator) putAsideForOwner(ctx context.Context, thread protocol.Thre
 	if err != nil || starts {
 		return false, err
 	}
-	return true, ns.PutAside(ctx, thread.ID, asWaited(run, WaitedNote), waitsFor(thread), true)
+	if err := ns.PutAside(ctx, thread.ID, asWaited(run, WaitedNote), waitsFor(thread), true); err != nil {
+		return true, err
+	}
+	c.broadcastThreadSnapshot(ctx, thread.ID)
+	return true, nil
 }
 
 // asWaited is run as a later turn reads it: with why it waited, and without files, which that turn could not load.

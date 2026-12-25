@@ -240,6 +240,9 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 		return
 	}
 	l.m.tookNotes.Store(true)
+	if cause == nil {
+		c.broadcastThreadSnapshot(ctx, l.thread.ID) // nothing waits for its owner any more
+	}
 	sends := make([]pendingSend, len(notes))
 	for i, q := range notes {
 		sends[i] = pendingSend{steerID: q.ID, text: q.Message, attachments: q.Attachments, source: q.Source}

@@ -81,6 +81,9 @@ type DaemonConfig struct {
 	MaxInputQueue int
 	// PTYIdleTimeout overrides DefaultPTYIdleTimeout when > 0 (tests).
 	PTYIdleTimeout time.Duration
+	// SleepGap: a daemon that didn't run for longer than this asks whether its connection is still there (daemon_sleep.go).
+	// 0 = it never asks.
+	SleepGap time.Duration
 }
 
 // serverSilence is how long the daemon waits for any message before it takes the connection for
@@ -208,6 +211,9 @@ func (c *DaemonClient) RunWithReconnect(ctx context.Context) error {
 			backoff = time.Second
 		}
 		wait := backoff
+		if errors.Is(err, errSlept) {
+			wait = 0 // somebody has just woken this sandbox, and waits
+		}
 		if c.cfg.RetryAfter != nil {
 			if d := c.cfg.RetryAfter(err); d > 0 {
 				wait = d
@@ -351,7 +357,9 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 		proxyCancels: make(map[string]context.CancelFunc),
 		pending:      make(map[string]chan Frame),
 		drainCh:      make(chan struct{}),
+		pongs:        make(chan string, 1),
 	}
+	conn.SetPongHandler(sess.heardPong)
 
 	go func() {
 		<-sessionCtx.Done()
@@ -364,6 +372,9 @@ func (c *DaemonClient) runSession(ctx context.Context, resumeServerID string) er
 	sess.resumeStreams(registered.Streams)
 	if main {
 		c.beginMain(ctx, sess)
+	}
+	if c.cfg.SleepGap > 0 {
+		go sess.watchSleep(c.cfg.SleepGap)
 	}
 
 	// The session is served in its own goroutine so a draining server (node.drain, TON-145)
@@ -573,6 +584,8 @@ type daemonSession struct {
 
 	drainCh   chan struct{} // closed on node.drain
 	drainOnce sync.Once
+
+	pongs chan string // the newest answer to a question of answers
 }
 
 func (s *daemonSession) writeFrame(f Frame) error {

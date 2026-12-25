@@ -1,6 +1,6 @@
 import type { BackgroundTask, ChatBlock } from "./blocks";
 import type { BtwAnswer } from "./fleet";
-import type { Thread, TurnRecord } from "./targets";
+import type { MessageSourceKind, Thread, TurnRecord } from "./targets";
 import type { QueuedMessage, TurnReaction } from "./workstreams";
 
 export interface ThreadModelUsageSummary {
@@ -27,6 +27,20 @@ export interface ThreadUsageSummary {
   runningSince?: string;
 }
 
+/**
+ * Something that another person set off in a captain. It started no turn, and the owner's next message brings it along.
+ */
+export interface WaitsForOwner {
+  id: string;
+  kind?: MessageSourceKind;
+  /** The crew thread it comes from. */
+  threadCode?: string;
+  /** Of a crew update: completed, failed, question_requested, approval_requested, plan_proposed. */
+  status?: string;
+  /** Who set it off. Not there when it is not known. */
+  personName?: string;
+}
+
 export interface ThreadDetail {
   thread: Thread;
   turns: TurnRecord[];
@@ -44,6 +58,8 @@ export interface ThreadDetail {
   usageTotals?: ThreadUsageSummary;
   /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
   queuedMessages?: QueuedMessage[];
+  /** What another person set off in this captain (TON-499). Only its owner gets it. */
+  waitsForOwner?: WaitsForOwner[];
   /** The server says: the caller created this thread and nobody else can see it now. */
   onlyViewer?: boolean;
 }
