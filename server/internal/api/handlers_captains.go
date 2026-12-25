@@ -333,15 +333,15 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		CrewRules          string                    `json:"crewRules"`
 		Notes              string                    `json:"notes"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 
 	ctx := r.Context()
-	title := strings.TrimSpace(in.Title)
+	title := hiddentoken.Hide(strings.TrimSpace(in.Title))
 	if title == "" {
-		title = strings.TrimSpace(in.Name)
+		title = hiddentoken.Hide(strings.TrimSpace(in.Name))
 	}
 	if title == "" {
 		title = "New Bot"
@@ -550,7 +550,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		BotConfig          *protocol.BotConfig     `json:"botConfig"`
 		IsCaptain          *bool                   `json:"isCaptain"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

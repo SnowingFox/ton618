@@ -59,6 +59,10 @@ func TestWhatAnAgentWritesHasNoToken(t *testing.T) {
 		check(http.MethodPost, "/api/flows", protocol.CreateFlowRequest{CaptainID: captain.ID, Title: "f", Summary: "with " + token, Steps: []protocol.FlowStepSpec{{Key: "a", Title: "step " + token}}})
 		check(http.MethodPost, "/api/outcomes", protocol.CreateOutcomeRequest{CaptainID: captain.ID, Title: "o", Metric: "m", Goal: "with " + token})
 
+		bot := check(http.MethodPost, "/api/captains", map[string]any{"title": "c2", "description": "with " + token, "targetId": db.DefaultLocalTargetID, "harness": "claude-code"})
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+		check(http.MethodPatch, "/api/captains/"+bot.ID, map[string]any{"captainDescription": "now " + token})
+
 		// The memory refuses both, and says why.
 		if code, got := send(http.MethodPost, "/api/captains/"+captain.ID+"/memory", map[string]any{"text": "with " + token}); code != http.StatusBadRequest || !strings.Contains(got, "secret_detected") {
 			t.Errorf("%s: memory: %d %s", by.name, code, got)

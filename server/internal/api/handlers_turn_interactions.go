@@ -24,7 +24,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		Question    string                    `json:"question"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

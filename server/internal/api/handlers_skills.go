@@ -116,7 +116,7 @@ func (s *Server) handleImportWorkspaceSkills(w http.ResponseWriter, r *http.Requ
 		Scope  string                `json:"scope"` // "workspace" | "personal"
 		Skills []LocalSkillCandidate `json:"skills"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -179,7 +179,7 @@ func (s *Server) handleUpdateWorkspaceSkill(w http.ResponseWriter, r *http.Reque
 		Description *string `json:"description"`
 		Content     *string `json:"content"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

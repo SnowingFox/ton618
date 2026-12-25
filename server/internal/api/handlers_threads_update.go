@@ -60,7 +60,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		// (explicit Continue in cloud); set false to start clean from remote/empty.
 		CarryLocal *bool `json:"carryLocal"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

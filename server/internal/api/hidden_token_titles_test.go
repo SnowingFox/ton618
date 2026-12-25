@@ -51,4 +51,7 @@ func TestTitlesHaveNoToken(t *testing.T) {
 	th := call(http.MethodPost, "/api/threads", map[string]any{"title": "use " + key, "targetId": db.DefaultLocalTargetID, "harness": "claude-code"})
 	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
 	call(http.MethodPatch, "/api/threads/"+th.ID, title)
+	bot := call(http.MethodPost, "/api/captains", map[string]any{"title": "use " + key, "targetId": db.DefaultLocalTargetID, "harness": "claude-code"})
+	t.Cleanup(func() { _ = store.DeleteThread(context.Background(), bot.ID) })
+	call(http.MethodPatch, "/api/captains/"+bot.ID, title)
 }
