@@ -21,6 +21,7 @@ type fakeIdleWaker struct {
 	wakes   []string
 	sources []*protocol.MessageSource
 	to      []string
+	causes  []string
 	// beforeEligible runs once, on the first eligibility check (a change landing between the
 	// sweep's list and its claim).
 	beforeEligible func()
@@ -48,12 +49,13 @@ func (f *fakeIdleWaker) ActiveTurnID(id string) string {
 	return ""
 }
 
-func (f *fakeIdleWaker) AutoWakeCaptain(_ context.Context, id, msg string, src *protocol.MessageSource) error {
+func (f *fakeIdleWaker) AutoWakeCaptain(_ context.Context, id, msg string, src *protocol.MessageSource, causedBy string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.to = append(f.to, id)
 	f.wakes = append(f.wakes, msg)
 	f.sources = append(f.sources, src)
+	f.causes = append(f.causes, causedBy)
 	return nil
 }
 

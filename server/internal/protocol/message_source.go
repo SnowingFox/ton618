@@ -60,6 +60,8 @@ type MessageSourceItem struct {
 	RestackChildren []string `json:"restackChildren,omitempty"`
 	// UpdateID is the crew turn whose stored update (crew_updates) this item delivers.
 	UpdateID string `json:"updateId,omitempty"`
+	// TurnID is the crew turn that a question, an approval or a plan comes from: it still runs, so it has no update.
+	TurnID string `json:"turnId,omitempty"`
 }
 
 // MessageSource describes a non-owner origin of a turn prompt or steer. Nil means the owner.

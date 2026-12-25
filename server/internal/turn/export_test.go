@@ -78,7 +78,7 @@ func (c *Coordinator) SaveCrewTurnEnd(ctx context.Context, tr protocol.TurnRecor
 
 // ReportCrewProgress is something that happens while tr runs.
 func (c *Coordinator) ReportCrewProgress(ctx context.Context, captainID string, tr protocol.TurnRecord, status string) {
-	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, Status: status})
+	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, TurnID: tr.ID, Status: status})
 }
 
 // SetProjectVariablePausesForTest shortens the waits between reads of a project's variables.

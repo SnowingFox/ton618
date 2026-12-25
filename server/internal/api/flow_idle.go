@@ -50,7 +50,7 @@ func (s *Server) StartFlowIdleSweep(ctx context.Context) {
 type flowIdleWaker interface {
 	CanAutoWakeCaptain(ctx context.Context, captainID string) bool
 	ActiveTurnID(threadID string) string
-	AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error
+	AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource, causedBy string) error
 }
 
 // idleNudge is one step the sweep wakes a captain about, or (close) a finished flow a person
@@ -173,8 +173,14 @@ func (s *Server) SweepIdleFlowSteps(ctx context.Context, now time.Time) int {
 		if len(nudges) == 0 {
 			continue
 		}
-		msg, src := formatFlowIdleWake(nudges, now)
-		if err := waker.AutoWakeCaptain(cctx, captainID, msg, src); err != nil {
+		groups, err := s.nudgesByCause(cctx, captainID, nudges)
+		for _, g := range groups {
+			msg, src := formatFlowIdleWake(g.nudges, now)
+			if err = waker.AutoWakeCaptain(cctx, captainID, msg, src, g.causedBy); err != nil {
+				break
+			}
+		}
+		if err != nil {
 			log.Printf("flows: idle wake %s: %s", captainID, errkind.Of(err))
 			continue
 		}

@@ -138,7 +138,11 @@ func TestWhatNeverWaitsForOthers(t *testing.T) {
 		"now, done": func(e *noteEnv) { e.tell(e.bot, e.crew, "", "a leak", turn.TellNow) },
 		"a failure": func(e *noteEnv) { e.crewEnds("failed") },
 		"a question": func(e *noteEnv) {
-			e.c.ReportCrewProgress(context.Background(), e.bot.ID, protocol.TurnRecord{ThreadID: e.crew.ID, TurnIndex: 1}, "question_requested")
+			tr, err := e.store.CreateTurn(context.Background(), protocol.TurnRecord{ThreadID: e.crew.ID, UserMessage: "work", Status: protocol.TurnStatusCompleted})
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			e.c.ReportCrewProgress(context.Background(), e.bot.ID, tr, "question_requested")
 			e.c.FlushPendingCrewWakes()
 		},
 		"the end of a batch": func(e *noteEnv) {
