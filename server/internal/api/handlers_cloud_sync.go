@@ -20,7 +20,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 )
@@ -48,28 +47,8 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 		return
 	}
 
-	sourceTargetID := strings.TrimSpace(sourceThread.TargetID)
-	if sourceTargetID == "" || isCloudTargetID(sourceTargetID) {
-		sourceTargetID = strings.TrimSpace(proj.TargetID)
-	}
-	if sourceTargetID == "" || isCloudTargetID(sourceTargetID) {
-		return
-	}
-	sourceTgt, err := s.db.GetTarget(ctx, sourceTargetID)
-	if err != nil || sourceTgt.MachineID != "" || !s.targetUsableBy(ctx, p, sourceTgt) {
-		return
-	}
-
-	// The folder the thread's turns use there, never the device's default folder (TON-367).
-	source := sourceThread
-	source.ProjectID, source.TargetID = proj.ID, sourceTargetID
-	var sourceExec target.ExecutionTarget
-	if _, live, err := s.execTargetFor(ctx, sourceTargetID); err == nil {
-		sourceExec = live
-	}
-	folder, err := s.folderRules().ThreadFolder(ctx, source, sourceTgt, sourceExec)
-	sourcePath := folder.Cwd
-	if err != nil || sourcePath == "" {
+	sourceTgt, _, sourcePath, ok := s.localWorkSource(ctx, sourceThread, *proj)
+	if !ok {
 		return
 	}
 
@@ -90,7 +69,7 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 	row.Mode = mode
 	row.HandoffPending = true
 	row.HandoffRequestedBy = s.callerUserID(r)
-	row.HandoffSourceTargetID = sourceTargetID
+	row.HandoffSourceTargetID = sourceTgt.ID
 	row.HandoffSourceDeviceName = strings.TrimSpace(sourceTgt.Name)
 	row.HandoffSourcePath = sourcePath
 	row.HandoffSourceBranch = strings.TrimSpace(sourceThread.Branch)

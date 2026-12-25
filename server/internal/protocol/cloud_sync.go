@@ -55,3 +55,18 @@ type CloudFolderCopyInfo struct {
 	LastUsedAt       string            `json:"lastUsedAt"`
 	ExpiresAt        string            `json:"expiresAt"`
 }
+
+// ProjectLocalWork is returned by GET /api/projects/{id}/local-work (TON-372): what a new cloud thread could bring along from
+// the project's folder on the caller's device. Nothing was sent for this answer.
+type ProjectLocalWork struct {
+	// DeviceID is "" when there is no such folder that the caller may read.
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+	Online     bool   `json:"online"`
+	Mode       string `json:"mode,omitempty"` // "git" | "folder" (no Git address: the whole folder is copied)
+	Branch     string `json:"branch,omitempty"`
+	// Changes is nil when the device did not say it: offline, no answer in time, refused, or a folder.
+	Changes *CloudSyncSummary `json:"changes,omitempty"`
+	Empty   bool              `json:"empty,omitempty"`   // everything there is on the remote already
+	Refused string            `json:"refused,omitempty"` // why the device can't hand it over now, in words
+}
