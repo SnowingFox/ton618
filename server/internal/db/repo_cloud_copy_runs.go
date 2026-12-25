@@ -82,12 +82,14 @@ func (d *DB) EndCloudCopyRun(ctx context.Context, id string, op int64, took time
 	return nil
 }
 
-// SettleCloudCopyRuns ends the runs that nobody has ended: their server is gone, or got no answer to the last pause. Until the
-// sandbox sleeps, ends or is taken over, a run takes all the time it was given. Then it is what has passed since its start, and
-// never more than it was given: the provider's own timer ends it there. It also forgets old runs.
+// SettleCloudCopyRuns ends the runs that nobody has ended: their server is gone, or got no answer to the last pause. A run takes
+// all the time it was given until something proves that it is over: its sandbox sleeps, its end is confirmed, somebody has taken
+// it over, or that time has passed, because the provider's own timer ends it there. "killing" proves nothing, and a row that went
+// with its workspace neither: the sandbox may still run. Then the run is what has passed since its start. It also forgets old runs.
 func (d *DB) SettleCloudCopyRuns(ctx context.Context) error {
-	if _, err := d.pool.Exec(ctx, `WITH done AS (UPDATE cloud_copy_runs r SET ended_at = clock_timestamp(), seconds = LEAST(r.seconds, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - r.began_at)))
-			WHERE r.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM cloud_sandboxes s WHERE s.id = r.sandbox_id AND ABS(s.copy_op) = r.op_seq AND s.state IN ('resuming', 'running', 'pausing'))
+	if _, err := d.pool.Exec(ctx, `WITH done AS (UPDATE cloud_copy_runs r SET ended_at = LEAST(clock_timestamp(), r.began_at + make_interval(secs => r.seconds)), seconds = LEAST(r.seconds, CEIL(EXTRACT(EPOCH FROM clock_timestamp() - r.began_at)))
+			WHERE r.ended_at IS NULL AND (r.began_at + make_interval(secs => r.seconds) <= clock_timestamp()
+				OR EXISTS (SELECT 1 FROM cloud_sandboxes s WHERE s.id = r.sandbox_id AND (s.state IN ('paused', 'killed', 'failed') OR ABS(s.copy_op) <> r.op_seq)))
 			RETURNING sandbox_id, seconds)
 		UPDATE cloud_sandboxes s SET copy_seconds = s.copy_seconds + done.seconds FROM done WHERE s.id = done.sandbox_id`); err != nil {
 		return fmt.Errorf("settle copies: %w", err)

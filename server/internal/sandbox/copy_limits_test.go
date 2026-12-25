@@ -227,6 +227,52 @@ func TestTheTimeOfACopyThatWentWrong(t *testing.T) {
 				e.sql(`UPDATE cloud_copy_runs SET began_at = NOW() - INTERVAL '3 hours' WHERE sandbox_id = $1`, r.ID)
 			}
 		}, 1, full, full},
+		"its thread is deleted, and the provider doesn't delete it": {func(e *env, c *copier, r db.CloudSandboxRow) {
+			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
+			c.during = func(context.Context) error { e.deleteThread(r); return errors.New("deleted") }
+		}, 1, full, full},
+		"that after a pause without an answer": {func(e *env, _ *copier, r db.CloudSandboxRow) {
+			e.drivers[r.ServiceID].FailNext("pause", noAnswer())
+			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
+			later = func() { e.deleteThread(r) }
+		}, 1, full, full},
+		"that, and a later pass deletes it": {func(e *env, c *copier, r db.CloudSandboxRow) {
+			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
+			c.during = func(context.Context) error { e.deleteThread(r); return errors.New("deleted") }
+			later = func() { e.svc.Reconcile(ctx) }
+		}, 1, 1, 60},
+		"that, and its time is over": {func(e *env, c *copier, r db.CloudSandboxRow) {
+			e.drivers[r.ServiceID].FailNext("kill", noAnswer())
+			c.during = func(context.Context) error { e.deleteThread(r); return errors.New("deleted") }
+			later = func() {
+				e.sql(`UPDATE cloud_copy_runs SET began_at = NOW() - INTERVAL '3 hours' WHERE sandbox_id = $1`, r.ID)
+				if err := e.store.SettleCloudCopyRuns(ctx); err != nil {
+					e.t.Fatal(err)
+				}
+				var ago float64 // it ended when its time was over, not when somebody looked
+				if err := e.store.Pool().QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM NOW() - ended_at)::float8 FROM cloud_copy_runs WHERE sandbox_id = $1`, r.ID).Scan(&ago); err != nil || ago < 9000 {
+					e.t.Errorf("it ended %.0f s ago: %v", ago, err)
+				}
+			}
+		}, 1, full, full},
+		"its row went with the workspace": {func(e *env, _ *copier, r db.CloudSandboxRow) {
+			e.drivers[r.ServiceID].FailNext("pause", noAnswer())
+			later = func() { e.sql(`DELETE FROM cloud_sandboxes WHERE id = $1`, r.ID) }
+		}, 1, full, full},
+		"a person takes it over": {func(e *env, _ *copier, r db.CloudSandboxRow) {
+			refused := &sandbox.ProviderError{Op: "pause sandbox", Status: 400, Message: "no"}
+			e.drivers[r.ServiceID].FailNext("pause", refused, refused)
+			later = func() {
+				e.expireOperation(r.ID)
+				e.svc.Reconcile(ctx)
+				if left := e.get(r.ID); left.State != protocol.CloudSandboxRunning || left.CopyOp == 0 {
+					e.t.Fatalf("setup: %s, copy %d", left.State, left.CopyOp)
+				}
+				if err := e.svc.Use(ctx, r.ID); err != nil {
+					e.t.Fatal(err)
+				}
+			}
+		}, 1, 1, 60},
 		"while it runs, all its time is taken": {func(e *env, c *copier, r db.CloudSandboxRow) {
 			c.during = func(context.Context) error {
 				var ended *time.Time
