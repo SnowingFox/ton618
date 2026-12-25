@@ -16,34 +16,35 @@ const clipboard = (text: string, names: string[] = []): DataTransfer =>
     files: names.map((name) => new File(["x"], name)),
   }) as unknown as DataTransfer;
 
+const lines = (n: number): string => Array.from({ length: n }, (_, i) => `l${i}`).join("\n");
+
 describe("which pastes become a chip (TON-220)", () => {
-  test("5 lines or 500 characters, also on one line; the last newline is not a line", () => {
-    expect(isLargePaste("a\nb\nc\nd")).toBe(false);
-    expect(isLargePaste("a\nb\nc\nd\n")).toBe(false);
-    expect(isLargePaste("a\nb\nc\nd\ne")).toBe(true);
-    expect(isLargePaste("x".repeat(499))).toBe(false);
-    expect(isLargePaste("x".repeat(500))).toBe(true);
-    expect(isLargePaste("\n".repeat(40))).toBe(false);
+  test("40 lines or 4000 characters, also on one line; the last newline is not a line (TON-494)", () => {
+    for (const n of [1, 5, 39]) expect(isLargePaste(lines(n))).toBe(false);
+    expect(isLargePaste(`${lines(39)}\n`)).toBe(false);
+    expect(isLargePaste(lines(40))).toBe(true);
+    expect(isLargePaste("x".repeat(3999))).toBe(false);
+    expect(isLargePaste("x".repeat(4000))).toBe(true);
+    expect(isLargePaste("\n".repeat(400))).toBe(false);
     expect(isLargePaste("")).toBe(false);
   });
 
   test("the text is kept whole, with the line ends a text box uses", () => {
-    expect(largePasteText(clipboard("  a\r\nb\rc\nd\r\ne\r\n"))).toBe("  a\nb\nc\nd\ne\n");
+    expect(largePasteText(clipboard(`  a\r\nb\rc\n${lines(37)}\r\n`))).toBe(`  a\nb\nc\n${lines(37)}\n`);
     expect(largePasteText(clipboard("short"))).toBeUndefined();
     expect(largePasteText(null)).toBeUndefined();
   });
 
   test("copied files are not a pasted text, but text copied with an image is", () => {
-    const names = ["a.png", "b.png", "c.png", "d.png", "e.png"];
+    const names = Array.from({ length: 40 }, (_, i) => `${i}.png`);
     expect(largePasteText(clipboard(names.join("\n"), names))).toBeUndefined();
     expect(largePasteText(clipboard(names.map((n) => `/home/me/${n}`).join("\n"), names))).toBeUndefined();
     expect(largePasteText(clipboard(names.map((n) => `C:\\pics\\${n}`).join("\n"), names))).toBeUndefined();
-    const article = "one\ntwo\nthree\nfour\nfive";
-    expect(largePasteText(clipboard(article, ["a.png"]))).toBe(article);
+    expect(largePasteText(clipboard(lines(40), ["a.png"]))).toBe(lines(40));
   });
 
   test("a prompt that opens with a command, and copied @mention chips, stay in the text box", () => {
-    const rest = "\none\ntwo\nthree\nfour";
+    const rest = `\n${lines(39)}`;
     for (const text of [`/plan Fix it${rest}`, `  /side why${rest}`, `Ask @\u2007ton618 first${rest}`]) {
       expect(largePasteText(clipboard(text))).toBeUndefined();
     }
