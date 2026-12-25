@@ -9,7 +9,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// holdsMemory reports whether a sandbox counts against the limits of what runs at once, as the admission counts it.
+// holdsMemory reports whether a sandbox counts against the limits of its service, as the admission counts it.
 func holdsMemory(r db.CloudSandboxRow) bool {
 	return !r.State.Terminal() && r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxKilling
 }
@@ -17,7 +17,7 @@ func holdsMemory(r db.CloudSandboxRow) bool {
 // MemoryView is what a person's own sandboxes use, over all their workspaces, and the rows behind it: the caller decides
 // which threads may be named. account adds the provider account's numbers, which only the operator may see.
 func (s *Service) MemoryView(ctx context.Context, userID string, account bool) (protocol.CloudMemory, []db.CloudSandboxRow, error) {
-	out := protocol.CloudMemory{AllowedMB: s.limitsFor(userID).PersonMemoryMB, Sandboxes: []protocol.CloudMemoryUse{}}
+	out := protocol.CloudMemory{AllowedMB: s.limitsFor(userID).PersonMemoryMB, AllowedRunning: s.MostRunning(userID), Sandboxes: []protocol.CloudMemoryUse{}}
 	rows, err := s.db.ListLiveCloudSandboxes(ctx)
 	if err != nil {
 		return out, nil, err
@@ -30,8 +30,9 @@ func (s *Service) MemoryView(ctx context.Context, userID string, account bool) (
 	})
 	slices.SortStableFunc(rows, func(a, b db.CloudSandboxRow) int { return stateSince(b).Compare(stateSince(a)) })
 	for _, r := range rows {
-		if holdsMemory(r) {
+		if r.RunsForPerson() {
 			out.UsedMB += r.MemoryMB
+			out.Running++
 		}
 		out.Sandboxes = append(out.Sandboxes, protocol.CloudMemoryUse{ID: r.ID, ThreadID: r.ThreadID, ThreadCode: r.ThreadCode, ThreadTitle: r.ThreadTitle,
 			WorkspaceID: r.WorkspaceID, Size: r.Size, MemoryMB: r.MemoryMB, State: r.ShownState(), Working: r.BusyHolder != "" || s.Busy(r.ID),

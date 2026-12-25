@@ -16,7 +16,7 @@ const day = (n) => at(n * 1440).slice(0, 10);
 const TITLES = ["Readme", "Checkout", "Prices", "Search", "Payments", "Emails", "Uploads"];
 const row = (i, patch = {}) => ({ id: `sbx_${i}`, threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], memoryMb: 4096, state: "running", working: i === 0, since: at(5), used: true, useCount: 3, failure: 0, savesFirst: true, ...patch });
 const paused = row(6, { state: "paused", working: false, keepUntil: "2096-12-30T10:00:00Z" });
-const MEMORY = { usedMb: 24576, allowedMb: 204800, sandboxes: [...Array.from({ length: 6 }, (_, i) => row(i)), paused] };
+const MEMORY = { usedMb: 24576, allowedMb: 204800, running: 6, allowedRunning: 16, sandboxes: [...Array.from({ length: 6 }, (_, i) => row(i)), paused] };
 const USAGE = {
   from: at(2880), to: at(0), seconds: 3900, unitSeconds: 7800, freeUnitSeconds: 7800, planUnitSeconds: 0, paidUnitSeconds: 0, started: 5, peakMemoryMb: 12288, micros: 88_000,
   days: [{ date: day(1), seconds: 1200, sandboxes: 1 }, { date: day(0), seconds: 2700, sandboxes: 4 }],
@@ -65,6 +65,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   test("a member sees their own sandboxes and what they used, without the operator's or an admin's part", async () => {
     const t = await open("/settings/usage#sandboxes");
     await t.section.getByText("of 200 GB in use").waitFor();
+    await t.section.getByText("6 of 16 running", { exact: true }).waitFor();
     expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(6); // 5 running and the paused one
     await t.section.getByRole("region", { name: "Running" }).getByText("Show 1 more").click();
     expect(await t.section.locator('[data-slot="sandbox-memory-row"]').count()).toBe(7);
@@ -80,6 +81,22 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(await t.section.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(400); // the address opens the page there
     expect(t.errors).toEqual([]);
     await t.close();
+  }, 30_000);
+
+  test("how many run stands beside the memory, only where there is a limit, and fits on a phone", async () => {
+    for (const [width, memory, want] of [[1440, { ...MEMORY, running: 16 }, "16 of 16 running"], [320, { ...MEMORY, usedMb: 190_000, running: 16 }, "16 of 16 running"], [1440, { ...MEMORY, allowedRunning: 0 }, null], [1440, { ...MEMORY, running: undefined, allowedRunning: undefined }, null]]) {
+      const t = await open("/settings/usage#sandboxes", { width, answers: { "/api/cloud/memory": memory } });
+      const card = t.section.locator('[data-slot="cloud-memory"]'), count = card.locator('[data-slot="cloud-running"]');
+      await card.getByText("GB in use").waitFor();
+      expect(await count.allInnerTexts()).toEqual(want ? [want] : []);
+      if (want) {
+        const [a, b, c] = [await card.getByText("GB in use").boundingBox(), await count.boundingBox(), await card.boundingBox()];
+        expect([width, "no overlap", a.x + a.width <= b.x || a.y + a.height <= b.y]).toEqual([width, "no overlap", true]);
+        expect([width, "inside", b.x + b.width <= c.x + c.width + 0.5, b.height < 24]).toEqual([width, "inside", true, true]);
+      }
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
   }, 30_000);
 
   test("the memory chart ends where the range ends, and its last step is as wide as the others", async () => {

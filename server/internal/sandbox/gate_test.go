@@ -40,7 +40,7 @@ func TestAgent37Settings(t *testing.T) {
 		return sandbox.LoadConfig(func(k string) string { return env[k] })
 	}
 	c, err := load()
-	if err != nil || c.Provider != "agent37" || c.EnvAgent37.APIKey != "k" || c.DefaultSize != "small" || len(c.Sizes) != 1 || c.Sizes[0].DiskMB != 8192 || c.MaxRunningService != 0 || c.Person.Running != 0 || c.Person.MemoryMB != 200*1024 || c.MaxRunning != 0 || c.MaxKept != 0 || c.MaxKeptPerson != 0 || c.MaxKeptService != 60 || c.Person.BalanceLow != 1.5 || c.Person.BalanceStop != 0.75 {
+	if err != nil || c.Provider != "agent37" || c.EnvAgent37.APIKey != "k" || c.DefaultSize != "small" || len(c.Sizes) != 1 || c.Sizes[0].DiskMB != 8192 || c.MaxRunningService != 0 || c.Person.Running != 16 || c.Person.MemoryMB != 200*1024 || c.MaxRunning != 0 || c.MaxKept != 0 || c.MaxKeptPerson != 0 || c.MaxKeptService != 60 || c.Person.BalanceLow != 1.5 || c.Person.BalanceStop != 0.75 {
 		t.Fatalf("%+v %v", c, err)
 	}
 	if c.Person.FreeMaxRun != 2*time.Hour || c.MaxRun != 24*time.Hour {
@@ -48,6 +48,15 @@ func TestAgent37Settings(t *testing.T) {
 	}
 	if c, err := load("TON618_CLOUD_MAX_MEMORY_PERSON_GB", "0", "TON618_CLOUD_MAX_RUNNING_PERSON", "3"); err != nil || c.Person.MemoryMB != 0 || c.Person.Running != 3 {
 		t.Errorf("a number instead of memory: %+v, %v", c.Person, err)
+	}
+	if c, err := load("TON618_CLOUD_MAX_RUNNING_PERSON", "0"); err != nil || c.Person.Running != 0 {
+		t.Errorf("0 is no limit: %+v, %v", c.Person, err)
+	}
+	if c, err := load("TON618_CLOUD_MAX_RUNNING_PERSON", "sixteen", "TON618_CLOUD_MAX_MEMORY_PERSON_GB", "-1"); err == nil || c.Person.Running != 16 || c.Person.MemoryMB != 200*1024 {
+		t.Errorf("wrong values never mean no limit: %+v, %v", c.Person, err)
+	}
+	if c, err := sandbox.LoadConfig(func(string) string { return "" }); err != nil || c.Person.Running != 0 || c.Person.MemoryMB != 0 {
+		t.Errorf("elsewhere there is no limit: %+v, %v", c.Person, err)
 	}
 	if c, err := load("TON618_CLOUD_MAX_RUN_FREE", "45m"); err != nil || c.Person.FreeMaxRun != 45*time.Minute {
 		t.Errorf("longest run on free time: %s, %v", c.Person.FreeMaxRun, err)

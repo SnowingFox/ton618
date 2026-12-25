@@ -1,7 +1,8 @@
 import * as React from "react";
 import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
-import type { CloudMemory, CloudMemorySandbox, CloudSandbox, CloudSandboxDetail, CloudSandboxPage } from "../protocol/cloud";
+import type { CloudSandbox, CloudSandboxDetail, CloudSandboxPage } from "../protocol/cloud";
+import type { CloudMemory, CloudMemorySandbox } from "../protocol/cloud-memory";
 import { queryKeys } from "./query-key-factory";
 
 type Shown = CloudSandbox | CloudMemorySandbox;

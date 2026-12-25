@@ -219,9 +219,17 @@ describe('ton cloud', () => {
     expect(text).toContain('snapshots:  yes, deleted after 7d unused');
     expect(text).toContain('pause: files only');
 
+    expect(text).not.toContain('yours:');
+
     output.stdout = '';
     expect(await runCli(ton('sandbox', '--json'), '/repo', runtime)).toBe(0);
     expect(JSON.parse(output.stdout)).toEqual(config);
+  });
+
+  test("a person's own number, where they have a limit", async () => {
+    const { runtime, output } = createTestRuntime(() => ({ status: 200, body: { ...config, limits: { ...config.limits, maxRunning: 0 }, ownRunning: { running: 15, allowed: 16 } } }));
+    expect(await runCli(ton('cloud'), '/repo', runtime)).toBe(0);
+    expect(plain(output.stdout)).toContain('yours:      15 of 16 sandboxes running, over all workspaces');
   });
 
   test('availability surfaces template, OS, and interactive capabilities (pty, desktop, ports)', async () => {

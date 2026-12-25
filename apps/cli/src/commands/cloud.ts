@@ -24,7 +24,7 @@ import {
   type GlobalCliOptions,
   type TonCommandRuntime,
 } from '../runtime';
-import { paint, type Tone } from '../ui/cloud';
+import { paint, runningLines, type Tone } from '../ui/cloud';
 import { sandboxEventLine } from '../ui/sandbox-event-line';
 import {
   formatBytes,
@@ -181,8 +181,7 @@ export const formatCloudConfigText = (cfg: CloudConfig, colorize: boolean): stri
         .join(' · ')}`
     );
   }
-  const most = cfg.limits.maxRunning > 0 ? ` of ${cfg.limits.maxRunning} per workspace` : '';
-  lines.push(`  running:    ${cfg.running}${most}`);
+  lines.push(...runningLines(cfg));
   if (cfg.sizes.length > 0) {
     lines.push(
       `  sizes:      ${cfg.sizes

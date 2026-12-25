@@ -16,7 +16,6 @@ import type {
   CloudDiskUse,
   CloudEndSeen,
   CloudKept,
-  CloudMemory,
   CloudSandboxUsage,
   CloudSandboxUsageQuery,
   CloudMetricsRange,
@@ -35,6 +34,7 @@ import type {
   ListCloudSandboxesParams,
   ThreadCloudChanges,
 } from "../protocol/cloud";
+import type { CloudMemory } from "../protocol/cloud-memory";
 import {
   clearCloudThreadManuallySlept,
   findCachedSandboxThreadId,

@@ -25,6 +25,36 @@ type CloudLimits struct {
 	Waits bool
 }
 
+// cloudOwnRuns says that a row counts against what one person may run at once (PersonRunning, PersonMemoryMB). A sandbox that
+// crew share is one row, so it counts once. Not a spare one: nobody can use it. Not one that the server started to copy its disk,
+// before it runs: for its person it sleeps, and they need a place to wake it. RunsForPerson is the same rule for a row.
+const cloudOwnRuns = `(kind = 'thread' AND NOT spare AND state IN ('requested','creating','running','pausing','resuming') AND NOT (state = 'resuming' AND copy_op <> 0))`
+
+// RunsForPerson is cloudOwnRuns.
+func (r CloudSandboxRow) RunsForPerson() bool {
+	switch r.State {
+	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxRunning, protocol.CloudSandboxPausing:
+	case protocol.CloudSandboxResuming:
+		if r.CopyOp != 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return r.Kind == string(protocol.CloudSandboxKindThread) && !r.Spare
+}
+
+// CountCloudSandboxesOfPerson is how many sandboxes of one person run now, over all workspaces, as the admission counts them.
+func (d *DB) CountCloudSandboxesOfPerson(ctx context.Context, userID string) (n int, err error) {
+	if userID == "" {
+		return 0, nil
+	}
+	if err = d.pool.QueryRow(ctx, `SELECT COUNT(*) FROM cloud_sandboxes WHERE owner_user_id = $1 AND `+cloudOwnRuns, userID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count the running cloud sandboxes of a person: %w", err)
+	}
+	return n, nil
+}
+
 // cloudRefusal says which limit has no room.
 type cloudRefusal struct {
 	code, reason, message string
@@ -90,8 +120,8 @@ func cloudRoomTx(ctx context.Context, tx pgx.Tx, limits CloudLimits, s CloudSand
 			COUNT(*) FILTER (WHERE workspace_id = $1 AND state NOT IN ('paused','killing')),
 			COUNT(*) FILTER (WHERE workspace_id = $1),
 			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread'),
-			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread' AND state NOT IN ('paused','killing')),
-			COALESCE(SUM(memory_mb) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND kind = 'thread' AND state NOT IN ('paused','killing')), 0)
+			COUNT(*) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND `+cloudOwnRuns+`),
+			COALESCE(SUM(memory_mb) FILTER (WHERE $2 <> '' AND owner_user_id = $2 AND `+cloudOwnRuns+`), 0)
 		FROM cloud_sandboxes WHERE state NOT IN ('killed','failed') AND (workspace_id = $1 OR owner_user_id = $2)`,
 		s.WorkspaceID, person).Scan(&running, &kept, &own, &ownRunning, &ownMB); err != nil {
 		return nil, nil, fmt.Errorf("count cloud places: %w", err)

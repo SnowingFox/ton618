@@ -6,6 +6,7 @@
 // environment prebuild (kind "prebuild"). Records are history: they are never deleted.
 // ---------------------------------------------------------------------------
 
+import type { CloudRunning } from "./cloud-memory";
 import type { CloudSharedThreads } from "./cloud-shared-threads";
 
 /** Lifecycle state (design §4.2). `killed` and `failed` are terminal. */
@@ -342,6 +343,8 @@ export interface CloudConfig {
   crewPerSandboxSet?: boolean;
   /** The most a workspace can allow. */
   maxCrewPerSandbox?: number;
+  /** The caller's sandboxes over all workspaces. Absent without such a limit, and for agents that are no captain. */
+  ownRunning?: CloudRunning;
   /** The operator set rates: sizes may show a price. */
   ratesSet?: boolean;
   limits: CloudLimits;
@@ -712,32 +715,6 @@ export type CloudTurnErrorCode =
   | "harness_missing"
   /** The sandbox ran for as long as it may without a pause: the turn ended and the sandbox pauses. */
   | "run_limit_reached";
-
-/** GET /api/cloud/memory: what holds the caller's Cloud memory, over all their workspaces (TON-424). */
-export interface CloudMemory {
-  /** Everything that holds memory now. Paused sandboxes hold none. */
-  usedMb: number;
-  /** 0 = no cap. */
-  allowedMb: number;
-  sandboxes: CloudMemorySandbox[];
-  /** The provider's account. Only the server's operator gets it. */
-  service?: { name: string; usedMb: number; allowedMb: number; balanceMicros: number; readAt?: string };
-}
-
-export interface CloudMemorySandbox extends CloudSharedThreads, Pick<CloudSandbox, "id" | "state" | "used" | "useCount" | "failure" | "savesFirst"> {
-  /** The thread's fields are missing when the caller can't open it any more. */
-  threadId?: string;
-  threadCode?: string;
-  threadTitle?: string;
-  workspaceId?: string;
-  size?: string;
-  memoryMb: number;
-  /** A turn runs there. */
-  working: boolean;
-  /** When this state began. */
-  since?: string;
-  keepUntil?: string;
-}
 
 /** GET /api/usage/sandboxes (TON-431): what the caller's own sandboxes used in this workspace in a range. A unit is 1 vCPU / 4 GB. */
 export interface CloudSandboxUsage {

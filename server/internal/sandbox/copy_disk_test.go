@@ -61,12 +61,15 @@ func (c *copier) Stage(ctx context.Context, r db.CloudSandboxRow, _ string) (db.
 }
 
 // newCopyEnv has a used sandbox that sleeps, and a server that copies its disk.
-func newCopyEnv(t *testing.T) (*env, *copier, db.CloudSandboxRow) {
+func newCopyEnv(t *testing.T, mutate ...func(*sandbox.Config)) (*env, *copier, db.CloudSandboxRow) {
 	t.Helper()
 	e := newEnv(t, func(c *sandbox.Config) {
 		sevenDays(c)
 		c.CopyRest, c.IdleAction, c.CircuitAfter = 0, sandbox.IdlePause, 100
 		c.CopyLimits.Runs, c.CopyLimits.Gap = 100, 0 // copy_limits_test.go is about the real ones
+		for _, m := range mutate {
+			m(c)
+		}
 	}, "a")
 	c := &copier{store: e.store}
 	e.svc.SetDiskCopier(c)

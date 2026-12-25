@@ -34,11 +34,13 @@ export interface CheckoutSandboxInfo {
 /** What a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's. */
 export interface CheckoutPlace {
   scope: "person" | "workspace" | "service";
-  /** memory: usedMb, limitMb and needMb (what this thread wants). count: limit, a number of sandboxes. */
+  /** memory: usedMb, limitMb and needMb (what this thread wants). count: used of limit sandboxes run. */
   unit: "memory" | "count";
   usedMb?: number;
   limitMb?: number;
   needMb?: number;
+  /** Absent on older servers. */
+  used?: number;
   limit?: number;
   /** RFC 3339: the turn gives up then. */
   until: string;

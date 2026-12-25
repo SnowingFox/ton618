@@ -27,16 +27,18 @@ export function CloudPlaceNotice({ place, threadId }: { place: CheckoutPlace; th
   );
 }
 
-function placeText({ scope, unit, usedMb, limitMb }: CheckoutPlace): React.ReactNode {
+function placeText({ scope, unit, usedMb, limitMb, used, limit }: CheckoutPlace): React.ReactNode {
   if (scope === "service") return "Cloud is busy right now. This thread starts by itself when there is room.";
+  const counted = unit === "count" && used !== undefined && limit;
   const threads = (
     <AppLink
       to={sandboxesPath()}
       className="rounded-sm underline decoration-border-3 decoration-[0.5px] underline-offset-[3px] transition-colors hover:text-foreground hover:decoration-current"
     >
-      {scope === "person" ? "Your cloud threads" : "This workspace's cloud threads"}
+      {counted ? `${used} of ${limit} sandboxes` : scope === "person" ? "Your cloud threads" : "This workspace's cloud threads"}
     </AppLink>
   );
+  if (counted) return <>{threads} running{scope === "workspace" && " in this workspace"}. This one starts when one is done.</>;
   return unit === "memory" && usedMb !== undefined && limitMb
     ? <>{threads} use {gbText(usedMb)} of {gbText(limitMb)} GB. This one starts when one is done.</>
     : <>{threads} are all working. This one starts when one is done.</>;
