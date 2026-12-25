@@ -202,18 +202,25 @@ for(const width of [390,1440])for(const [name,opts,patch,pays] of [
   expect(await line.getByRole("link",{name:"Add credits"}).count()).toBe(pays?1:0);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });
-for(const width of [390,1440])for(const [name,paused,lastMonth,pays] of [
+// The refusal can be here before the account is read again. The line, the send and the sheet must agree all the same.
+for(const width of [390,1440])for(const allowance of [false,true])for(const [name,paused,lastMonth,pays] of [
  ["the account says it too",true,false,false],
  ["the account is still the old one",false,false,false],
  ["it was last month",false,true,true],
-])test("refused at the cap where nothing is free: "+name+" "+width,async()=>{
+])test("refused at the cap: "+name+", "+(allowance?"their allowance is used up ":"nothing is free ")+width,async()=>{
  const t0=lastMonth?at(45*1440):at(1);
  const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey:flash.key,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
  const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey:flash.key,routeId:"official",status:"failed",errorCode:"free_models_used_up",errorMessage:"Free models are used up for this month",startedAt:t0,completedAt:t0};
- const answers={...scenario({cap:paused,allowance:false}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ const answers={...scenario({cap:paused,allowance,left:0}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ Object.assign(answers["/api/billing/account"],{stripeConfigured:true,checkout:"stripe"});
  const t=await open("/threads/th-a",{answers,width,role:"owner"});
  try{
   await t.page.locator('[data-slot="route-error-notice"]').waitFor();await t.page.waitForTimeout(300);
-  expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);expect(t.errors).toEqual([]);
+  expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);
+  const editor=t.page.locator("textarea:visible").first();await editor.fill("Keep this draft");await editor.press("Enter");
+  const box=t.page.getByRole("dialog");await box.waitFor();
+  expect(await box.getByRole("button",{name:"Add $20",exact:true}).count()).toBe(pays?1:0);
+  expect(await t.page.locator('[data-slot="official-used-up"]').count()).toBe(pays?0:1);
+  expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });

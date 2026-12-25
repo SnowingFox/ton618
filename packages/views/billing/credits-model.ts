@@ -70,6 +70,21 @@ export function refusedAtTheCap(error: LastTurnError | undefined, now = new Date
   return at.getUTCFullYear() === now.getUTCFullYear() && at.getUTCMonth() === now.getUTCMonth();
 }
 
+/** An account that was read this long after a refusal knows better than the refusal. Wide enough for clocks that differ. */
+const REFUSAL_COUNTS_MS = 5 * 60_000;
+
+/**
+ * The account, read at readAt, with what a refusal at the cap adds: Official is paused until the month ends. The refusal can
+ * be here before the account is read again, and until then the account would offer a payment that doesn't help. It only takes
+ * the place of such an offer: whoever can send by the account still can, and the server decides, because the operator may
+ * have raised the cap.
+ */
+export function withRefusal(account: BillingAccount | undefined, readAt: number, error: LastTurnError | undefined, now = new Date()): BillingAccount | undefined {
+  if (!account || !error || !refusedAtTheCap(error, now) || officialPausedUntil(account) || freeModelsLeft(account) > 0) return account;
+  if (readAt > Date.parse(error.completedAt ?? error.startedAt) + REFUSAL_COUNTS_MS) return account;
+  return { ...account, officialPausedUntil: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() };
+}
+
 const FREE_MODELS_USED_UP = "Free models are used up for this month";
 
 /** The month begins at the same time for everybody: UTC, like on the server. */

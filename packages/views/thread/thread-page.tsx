@@ -32,7 +32,7 @@ import { ScrollTopFade } from "./scroll-top-fade";
 import { ThreadTopBarActions } from "./thread-actions-menu";
 import { ThreadBottomDock } from "./thread-bottom-dock";
 import { ThreadImages, driveCaptainId } from "./thread-images";
-import { ThreadReadOnlyContext } from "./thread-read-only";
+import { ThreadContexts } from "./thread-contexts";
 import { ThreadWorkspaceTabBar } from "./thread-workspace-tab-bar";
 import { TranscriptList } from "./transcript-list";
 import { ChatTranscriptSkeleton } from "./chat-transcript-skeleton";
@@ -126,6 +126,7 @@ function ThreadPageContent({
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
 
   const lastTurn = d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""];
+  const lastError = lastTurn?.status === "failed" ? lastTurn : undefined;
   const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
@@ -147,6 +148,7 @@ function ThreadPageContent({
     targets: d.targets,
     activeTurnId: d.activeTurnId,
     chatRoomViewerId: d.chatRoom?.viewerId,
+    lastError,
     questionRouting: docks.questionRouting,
   });
 
@@ -208,7 +210,7 @@ function ThreadPageContent({
   );
 
   return (
-    <ThreadReadOnlyContext.Provider value={d.readOnly}>
+    <ThreadContexts readOnly={d.readOnly} lastError={lastError}>
       <ThreadEntityResolverProvider
         projectId={d.thread?.projectId}
         captainId={d.isBot ? threadId : d.thread?.captainId}
@@ -405,7 +407,6 @@ function ThreadPageContent({
                           : undefined
                       }
                       rateLimitMessage={stream?.rateLimit?.message}
-                      lastError={lastTurn?.status === "failed" ? lastTurn : undefined}
                       diffStats={d.diffStats}
                       showingChangesTab={ws.showingChangesTab}
                       onToggleDiff={ws.handleToggleDiff}
@@ -545,6 +546,6 @@ function ThreadPageContent({
           />
         </div>
       </ThreadEntityResolverProvider>
-    </ThreadReadOnlyContext.Provider>
+    </ThreadContexts>
   );
 }

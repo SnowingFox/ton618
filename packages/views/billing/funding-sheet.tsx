@@ -9,7 +9,6 @@ import {
 import {
   useAuthMe,
   useAuthProviders,
-  useBillingAccount,
   useBillingPlans,
   useBootstrap,
   useCheckoutCredits,
@@ -47,7 +46,8 @@ import {
   useIsPhone,
 } from "../settings/responsive";
 import { hasIncludedPlan } from "./billing-checkout-model";
-import { creditsNeeds, officialUsedUp, type CreditsNeed } from "./credits-model";
+import { useCreditsAccount } from "./credits-account";
+import { creditsNeeds, officialUsedUp, type CreditsNeed, type LastTurnError } from "./credits-model";
 import { OfficialUsedUpDialog } from "./official-used-up-dialog";
 import {
   BillingIntervalToggle,
@@ -91,10 +91,9 @@ export function toFundingNeeds(needs: readonly CreditsNeed[]): FundingNeed[] {
  * machines), only on a server that enforces billing; subscriptions, own keys and local or
  * self-hosted servers never do (TON-92).
  */
-export function useFundingGate(): UseFundingGateResult {
-  const accountQuery = useBillingAccount();
+export function useFundingGate(lastError?: LastTurnError): UseFundingGateResult {
+  const { account, isLoading } = useCreditsAccount({ lastError });
   const providersQuery = useAuthProviders();
-  const account = accountQuery.data;
 
   const checkFunding = React.useCallback(
     ({ runsOnCloud, usesOfficialModel }: CheckFundingInput): FundingNeed[] =>
@@ -104,7 +103,7 @@ export function useFundingGate(): UseFundingGateResult {
 
   return {
     account,
-    isLoading: accountQuery.isLoading,
+    isLoading,
     stripeEnabled: Boolean(
       account?.stripeConfigured || providersQuery.data?.stripeEnabled,
     ),
@@ -138,7 +137,7 @@ export function FundingSheet({
   const nav = useOptionalNavigation();
   const meQuery = useAuthMe({ enabled: open });
   const bootstrapQuery = useBootstrap({ enabled: open });
-  const accountQuery = useBillingAccount({ enabled: open });
+  const { account, isLoading } = useCreditsAccount({ enabled: open });
   const plansQuery = useBillingPlans({ enabled: open });
   const checkoutPlan = useCheckoutPlan();
   const checkoutCredits = useCheckoutCredits();
@@ -157,14 +156,13 @@ export function FundingSheet({
     setCreditChoice(TOPUP_PRESETS_MICROS[0]!);
     setCustomUsd("");
     if (
-      accountQuery.data?.billingInterval === "annual" ||
-      accountQuery.data?.billingInterval === "monthly"
+      account?.billingInterval === "annual" ||
+      account?.billingInterval === "monthly"
     ) {
-      setInterval(accountQuery.data.billingInterval);
+      setInterval(account.billingInterval);
     }
-  }, [open, accountQuery.data?.billingInterval]);
+  }, [open, account?.billingInterval]);
 
-  const account = accountQuery.data;
   const included = hasIncludedPlan(account);
   React.useEffect(() => {
     if (open && included) onOpenChange(false);
@@ -176,11 +174,13 @@ export function FundingSheet({
   // No payment provider on this server (TON-106): no buy buttons, a calm notice instead.
   const checkoutUnavailable =
     Boolean(account) && !billingCheckoutAvailable(account);
-  const canBuy = canManage && !checkoutUnavailable;
+  const needsLlm = needs.includes("llm");
+  // At the service's cap a payment for Official models buys nothing: no form, and nothing that submits one.
+  const paused = needsLlm && officialUsedUp(account);
+  const canBuy = canManage && !checkoutUnavailable && !paused;
   const showNonAdminNotice =
     !meQuery.isLoading && !canManage && !checkoutUnavailable;
 
-  const needsLlm = needs.includes("llm");
   const needsMachine = needs.includes("machine") || needs.length === 0;
 
   const title = needsLlm
@@ -267,8 +267,8 @@ export function FundingSheet({
     );
   };
 
-  if (included || (open && accountQuery.isLoading)) return null;
-  if (account && needsLlm && officialUsedUp(account)) return <OfficialUsedUpDialog account={account} open={open} onOpenChange={onOpenChange} />;
+  if (included || (open && isLoading)) return null;
+  if (account && paused) return <OfficialUsedUpDialog account={account} open={open} onOpenChange={onOpenChange} />;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
