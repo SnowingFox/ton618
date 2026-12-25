@@ -86,8 +86,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 	}
 	if repoCwd != "" {
 		if err := c.returnPendingGitWork(ctx, thread, TurnActingUser(*thread, input.UserID), tgtCfg, repoCwd); err != nil {
-			rep.fail(err.Error(), protocol.CheckoutFixRetry)
-			c.failLaunch(l, ErrorCodeCheckoutFailed, err)
+			c.failMissingCode(l, rep, err)
 			return false
 		}
 		ws.effectiveCwd = firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), ws.effectiveCwd)

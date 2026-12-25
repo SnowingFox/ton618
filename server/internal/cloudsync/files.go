@@ -144,6 +144,8 @@ type Summary struct {
 	LeftOut      []string `json:"leftOut,omitempty"`      // the first maxLeftOutNames names
 	LeftOutCount int      `json:"leftOutCount,omitempty"` // all of them
 	names        bool
+	// NotNewest is the server's own note on a stored bundle: why the work that came after it isn't in it.
+	NotNewest string `json:"notNewest,omitempty"`
 }
 
 func (s *Summary) check(l Limits) error {

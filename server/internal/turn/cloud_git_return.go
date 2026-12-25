@@ -26,6 +26,16 @@ func keepLeftBundle(row *db.CloudThreadSyncRow, pull *cloudsync.PullResult) {
 	row.BaseSourceTargetID, row.BaseSourceDeviceName, row.BaseSourcePath = row.HandoffSourceTargetID, row.HandoffSourceDeviceName, row.HandoffSourcePath
 }
 
+// noteNotNewest marks the stored bundle as older than the work in the sandbox. The next bundle that is stored has no mark.
+func noteNotNewest(ctx context.Context, ss CloudSyncStore, row db.CloudThreadSyncRow, why string) error {
+	if row.HandoffBlobKey == "" {
+		return nil
+	}
+	row.HandoffSummary.NotNewest = why
+	_, err := ss.UpsertCloudThreadSync(ctx, row)
+	return err
+}
+
 // gitWorkToReturn reports whether the thread has Git work in the cloud's store that belongs on its device.
 func gitWorkToReturn(row db.CloudThreadSyncRow) bool {
 	return row.Mode == "git_overlay" && row.GitImported && row.HandoffBlobKey != ""
@@ -46,6 +56,12 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 		}
 		c.publishApplyCheckoutStatus(thread, tgt, status, "Cloud work not back yet", detail)
 		return nil, false, err
+	}
+	if why := row.HandoffSummary.NotNewest; why != "" {
+		// An older state would look like the work. The sandbox was used, so it is kept with the newest one.
+		tgt, _ := c.store.GetTarget(ctx, targetID)
+		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepError, "Cloud work not brought back", "The newest work in the sandbox couldn't be saved: "+why)
+		return nil, false, nil
 	}
 	device, tgt, online := c.resolveDeviceSyncNode(ctx, thread, actorUserID, targetID)
 	name := firstNonEmptyStr(strings.TrimSpace(tgt.Name), "the device")
@@ -134,7 +150,8 @@ func (c *Coordinator) returnPendingGitWork(ctx context.Context, thread *protocol
 	}
 	if _, done, err := c.returnGitWork(ctx, ss, blobs, row, *thread, actorUserID, tgtCfg.ID, repo); err != nil || !done {
 		log.Printf("cloud sync: thread %s: bring its work back to %s: %s", thread.ID, tgtCfg.ID, errkind.Of(err))
-		return errors.New(safeSyncStepError("Couldn't bring the cloud work back to "+firstNonEmptyStr(strings.TrimSpace(tgtCfg.Name), "the device"), err))
+		return &codeMissingError{line: safeSyncStepError("Couldn't bring the cloud work back to "+firstNonEmptyStr(strings.TrimSpace(tgtCfg.Name), "the device"), err),
+			fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutLocalWork}
 	}
 	if latest, err := c.store.GetThread(ctx, thread.ID); err == nil {
 		*thread = latest

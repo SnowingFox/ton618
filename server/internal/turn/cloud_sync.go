@@ -667,10 +667,10 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		},
 	})
 	if perr != nil {
-		return true, "", perr
+		return true, "", errors.Join(perr, noteNotNewest(ctx, ss, row, firstNonEmptyStr(cloudsync.Refusal(perr), "it couldn't be packed")))
 	}
 	if pullBundle.Empty {
-		return true, notCopiedText(pullBundle.Summary), nil
+		return true, notCopiedText(pullBundle.Summary), noteNotNewest(ctx, ss, row, "everything was undone there")
 	}
 	row.HandoffBlobKey = pullBundle.BlobKey
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256

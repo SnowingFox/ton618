@@ -111,6 +111,45 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("the person isn't told: %+v", st)
 		}
 	})
+	t.Run("the newest work could not be saved", func(t *testing.T) {
+		e, dev, _ := start(t)
+		e.onTurn = func(req harness.TurnRequest) { // a secret file in a commit is never packed
+			writeFile(t, req.Cwd, ".env", "KEY=1\n")
+			runGit(t, req.Cwd, "add", "-f", ".env")
+			runGit(t, req.Cwd, "commit", "-qm", "oops")
+		}
+		e.send()
+		th := back(t, e)
+		if got := readFileStr(t, dev, "mine.txt"); got != "mine\n" {
+			t.Errorf("an older state came back: %q", got)
+		}
+		if st := th.CheckoutStatus; st == nil || st.Steps[0].Status != protocol.CheckoutStepError || !strings.Contains(st.Steps[0].Detail, "secret file") {
+			t.Errorf("the person isn't told: %+v", st)
+		}
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult != nil {
+			t.Errorf("stored: %+v, %v", row, err)
+		}
+	})
+	t.Run("a return that can't work is a person's choice", func(t *testing.T) {
+		e, dev, device := start(t)
+		e.resolver.setOnline(e.devTgt.NodeID, nil)
+		th := back(t, e)
+		row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
+		if err == nil {
+			err = e.blobs.Delete(ctx, row.HandoffBlobKey)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		e.onTurn = func(req harness.TurnRequest) { e.cwds = append(e.cwds, req.Cwd) }
+		e.cwds = nil
+		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "Couldn't bring the cloud work back")
+		e.wantRunning(e.again(protocol.CheckoutWithoutLocalWork))
+		if got := readFileStr(t, dev, "mine.txt"); got != "mine\n" {
+			t.Errorf("the device's file has %q", got)
+		}
+	})
 	t.Run("the device is offline, and the next message brings it", func(t *testing.T) {
 		e, dev, device := start(t)
 		e.resolver.setOnline(e.devTgt.NodeID, nil)

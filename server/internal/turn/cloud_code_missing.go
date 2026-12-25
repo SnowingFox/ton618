@@ -93,12 +93,19 @@ func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) e
 	}
 	st := thread.CheckoutStatus
 	ss, ok := c.store.(CloudSyncStore)
-	if !ok || !isCloudThreadTarget(thread) || st == nil || st.Phase != protocol.CheckoutPhaseError || what == "" || st.Without != what {
+	if !ok || st == nil || st.Phase != protocol.CheckoutPhaseError || what == "" || st.Without != what {
 		return ErrNothingToRetry
 	}
 	row, err := cloudThreadSync(ctx, ss, threadID)
 	if err != nil {
 		return err
+	}
+	switch {
+	case isCloudThreadTarget(thread):
+	case what == protocol.CheckoutWithoutLocalWork && row.PendingReturnTargetID != "":
+		row.PendingReturnTargetID = "" // back on a device: it stays in the store, to download
+	default:
+		return ErrNothingToRetry
 	}
 	row.ThreadID, row.WorkspaceID, row.ProjectID = thread.ID, thread.WorkspaceID, thread.ProjectID
 	row.HandoffPending = false
