@@ -75,7 +75,11 @@ func CatalogPrice(m provider.OfficialCatalogModel, promptTokens int64) ModelPric
 	if m.AboveThreshold != nil && m.ThresholdTokens > 0 && promptTokens > int64(m.ThresholdTokens) {
 		in, cached, out = m.AboveThreshold.Input, m.AboveThreshold.CachedInput, m.AboveThreshold.Output
 	}
-	return ModelPrice{Prompt: perToken(in), Completion: perToken(out), CacheRead: perToken(cached)}
+	p := ModelPrice{Prompt: perToken(in), Completion: perToken(out), CacheRead: perToken(cached)}
+	if m.Maker == "openai" {
+		p.CacheWrite = new(big.Rat).Mul(p.Prompt, big.NewRat(5, 4))
+	}
+	return p
 }
 
 // perToken converts USD per 1M tokens into an exact per-token decimal.

@@ -156,6 +156,8 @@ func setupModelGateway(
 		})
 		if modelGateway.RemoteOfficialConfigured() {
 			logger.Printf("official gateway: served by ton618-gateway at %s (operator supply only)", og.GatewayURL)
+			billingLedger.SetModelFree(billing.ModelFreeLimits{PersonMicros: og.FreeMicros, ServiceMicros: og.FreeCapMicros,
+				Calls: og.FreeCalls, CallsPerMinute: og.FreeCallsPerMinute, MaxOutputTokens: og.FreeMaxOutput})
 		} else {
 			logger.Printf("official gateway: TON618_OFFICIAL_GATEWAY_URL set but the token or principal key is missing; Official is unavailable")
 		}

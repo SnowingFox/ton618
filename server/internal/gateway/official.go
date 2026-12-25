@@ -352,7 +352,7 @@ func (g *ModelGateway) ServeOfficial(w http.ResponseWriter, r *http.Request) {
 		g.serveOfficialCatalog(w, r, p, reqID, start, endpoint, body, info, m)
 		return
 	}
-	if g.upstreamURL == "" {
+	if m, known := provider.LookupKnownModel(info.Model); g.upstreamURL == "" || known && m.Retired {
 		writeGatewayError(w, http.StatusBadRequest, "model_not_found", fmt.Sprintf("model %q is not available on the official gateway", info.Model))
 		return
 	}

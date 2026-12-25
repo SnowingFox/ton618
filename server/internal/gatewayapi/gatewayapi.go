@@ -135,6 +135,8 @@ func mac(payload string, key []byte) []byte {
 // run-time error UX keys off these only.
 const (
 	CodeOutOfCredits        = "out_of_credits"          // 402: the workspace's credits can't cover the call
+	CodeFreeModelsUsedUp    = "free_models_used_up"     // 402: the service gives nothing more for free this month
+	CodeFreeModelsTooLittle = "free_models_too_little"  // 402: the call costs more than what is left of the free allowance
 	CodeRateLimited         = "rate_limited"            // 429: the caller's own rate limit
 	CodeSupplyExhausted     = "supply_exhausted"        // 429: every operator account for the model is used up
 	CodeUpstreamBusy        = "upstream_busy"           // 429/529: provider rate limit or overload
@@ -154,6 +156,8 @@ type ReserveRequest struct {
 	UserID      string `json:"userId"`
 	RequestID   string `json:"requestId"`
 	Micros      int64  `json:"micros"`
+	// MinMicros is what the call costs at least: its prompt and a short answer.
+	MinMicros int64 `json:"minMicros,omitempty"`
 }
 
 // ReserveResponse is the hold, or a refusal.
@@ -162,6 +166,8 @@ type ReserveResponse struct {
 	Micros  int64  `json:"micros"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// MaxOutputTokens: the person's free allowance pays, so the answer is bounded and the whole call has to fit into the hold.
+	MaxOutputTokens int64 `json:"maxOutputTokens,omitempty"`
 }
 
 // ExtendRequest grows a hold mid-stream.
@@ -207,7 +213,7 @@ type UsageReport struct {
 	CacheReadTokens  int64     `json:"cacheReadTokens"`
 	CacheWriteTokens int64     `json:"cacheWriteTokens"`
 	ListCostMicros   int64     `json:"listCostMicros"`
-	UpstreamCost     string    `json:"upstreamCost,omitempty"`
+	UpstreamMicros   int64     `json:"upstreamMicros,omitempty"` // what the call cost us, when the provider says so
 	Stream           bool      `json:"stream"`
 	LatencyMS        int64     `json:"latencyMs"`
 	TTFBMS           int64     `json:"ttfbMs"`

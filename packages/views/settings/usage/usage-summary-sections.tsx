@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, Cloud, TriangleAlert } from "lucide-react";
 import {
+  type BillingAccount,
   useBillingAccount,
   useCloudConfig,
   useUsageSummary,
@@ -74,7 +75,7 @@ export function UsageSummarySections(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <WhatsLeftSection official={official} summary={summary} loading={loading} error={query.error?.message} />
+      <WhatsLeftSection official={official} free={account.data?.modelFree} summary={summary} loading={loading} error={query.error?.message} />
       <SpendSection
         official={official}
         summary={summary}
@@ -131,11 +132,13 @@ function SectionHeader({
 
 function WhatsLeftSection({
   official,
+  free,
   summary,
   loading,
   error,
 }: {
   official: boolean;
+  free: BillingAccount["modelFree"];
   summary: UsageSummary | undefined;
   loading: boolean;
   error?: string;
@@ -159,12 +162,15 @@ function WhatsLeftSection({
       <div className={cn("grid grid-cols-1 gap-3", official && "@2xl:grid-cols-2")}>
         {loading || cards.length === 0
           ? (official ? [0, 1] : [0]).map((i) => <AllowanceCardView key={i} loading={!error} planName="" />)
-          : cards.map((card) => (
+          : cards.map((card) => card.key === "credits" && free && card.total <= 0 ? (
+              <AllowanceCardView key={card.key} card={freeModelsCard(card, free)} planName="" showRunsOutFirst={false} />
+            ) : (
               <AllowanceCardView
                 key={card.key}
                 card={card}
                 planName={summary?.planName ?? ""}
                 cloud={card.key === "machine_minutes" ? summary?.cloudPeriod : undefined}
+                note={card.key === "credits" && free ? freeModelsNote(free) : undefined}
                 showRunsOutFirst={cards.length > 1}
               />
             ))}
@@ -173,11 +179,29 @@ function WhatsLeftSection({
   );
 }
 
+type FreeModels = NonNullable<BillingAccount["modelFree"]>;
+const FREE_MODELS = "Free Official models";
+
+/** Without credits, the free models are what there is. */
+function freeModelsCard(card: UsageAllowanceCard, free: FreeModels): UsageAllowanceCard {
+  const remaining = free.serviceUsedUp ? 0 : free.left;
+  return { ...card, label: FREE_MODELS, remaining, total: free.micros, fractionLeft: remaining / free.micros, resetsAt: free.resetsAt, runsOutFirst: false };
+}
+
+/** With credits, one quiet line: the free models pay first. */
+function freeModelsNote(free: FreeModels): string {
+  const again = `start again ${monthDay(free.resetsAt)}`;
+  return free.serviceUsedUp
+    ? `Free models are used up for this month, ${again}`
+    : `${FREE_MODELS} first: ${formatAllowance(free.left, "micros")} of ${formatAllowance(free.micros, "micros")} left, ${again}`;
+}
+
 function AllowanceCardView({
   card,
   loading = false,
   planName,
   cloud,
+  note,
   showRunsOutFirst = true,
 }: {
   card?: UsageAllowanceCard;
@@ -185,6 +209,8 @@ function AllowanceCardView({
   planName: string;
   /** The machine minutes card: where they went. */
   cloud?: CloudPeriodUsage;
+  /** One more line under the footer. */
+  note?: string;
   showRunsOutFirst?: boolean;
 }): React.JSX.Element {
   const time = card?.key === "machine_minutes";
@@ -246,6 +272,7 @@ function AllowanceCardView({
       <div className="h-4 truncate text-caption text-muted-foreground-2 tabular-nums">
         {loading || !card ? <Skeleton className="h-3.5 w-40" /> : footer}
       </div>
+      {note && !loading && <p className="text-caption text-muted-foreground-2 tabular-nums">{note}</p>}
       {cloud && !loading && <CloudPeriodLines cloud={cloud} showFree={!free} />}
     </div>
   );
@@ -257,6 +284,9 @@ function allowanceFooter(card: UsageAllowanceCard, planName: string): string {
   const plan = planName || "This";
   if (card.key === "machine_minutes") {
     return card.total > 0 ? `${formatAllowance(card.total - card.remaining, card.unit)} used · resets ${resets}` : "Your plan has no Cloud time";
+  }
+  if (card.label === FREE_MODELS) {
+    return card.remaining > 0 ? `Yours every month · starts again ${monthDay(card.resetsAt)}` : `Used up for this month · starts again ${monthDay(card.resetsAt)}`;
   }
   const balance = card.balanceMicros ?? 0;
   const included = card.total - balance;

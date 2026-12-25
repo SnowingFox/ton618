@@ -1,12 +1,6 @@
 import * as React from "react";
 import { Check, Plus } from "lucide-react";
-import type {
-  BillingAccount,
-  BillingPlan,
-  BillingUsageBucket,
-  BillingUsageReport,
-  LedgerEntry,
-} from "@ton618/core";
+import type { BillingAccount, BillingPlan, BillingUsageBucket, BillingUsageReport, LedgerEntry } from "@ton618/core";
 import {
   useBillingAccount,
   useBillingPlans,
@@ -62,6 +56,7 @@ import {
 } from "./admin-shared";
 import { ChartLegend, SERIES_COLOR, StackedColumns, type ChartSeries, type ColumnBucket } from "./charts";
 import { billingEnforced, creditsExhausted } from "../billing/credits-model";
+import { FreeModelsCard } from "./free-models-card";
 
 // ---------------------------------------------------------------------------
 // Plan
@@ -815,6 +810,8 @@ export function AdminBillingPage(): React.JSX.Element {
         <PlanCard account={account} loading={accountQuery.isLoading} onChangePlan={operator ? () => setPlanOpen(true) : undefined} />
         <CreditSourcesCard account={account} loading={accountQuery.isLoading} onAddBalance={operator ? () => setTopUpOpen(true) : undefined} />
       </div>
+
+      {account?.modelFreeService && <FreeModelsCard service={account.modelFreeService} />}
 
       <UsageReportSection account={account} />
 

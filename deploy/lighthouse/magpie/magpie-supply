@@ -85,6 +85,15 @@ cmd_sync() {
   ensure_key ton618-ro TON618_GATEWAY_MAGPIE_KEY_RO
   local shared owner team ro
   shared="$(key_id ton618-shared)" owner="$(key_id ton618-owner)" team="$(key_id ton618-team)" ro="$(key_id ton618-ro)"
+  # Without its Responses address magpie translates those requests, and the price limit and the reported cost get lost.
+  if mp provider show openrouter >/dev/null 2>&1; then
+    mp provider set openrouter responses=https://openrouter.ai/api/v1 >/dev/null || echo "openrouter: no Responses address set" >&2
+    local exposed
+    exposed="$(json 'import json,sys
+print(" ".join(sorted({"+"+t.split("/",1)[1] for r in json.load(open(sys.argv[1]))["models"] for t in r.get("shared",[]) if t.startswith("openrouter/")})))' "$ROUTES")"
+    # shellcheck disable=SC2086
+    [ -z "$exposed" ] || mp provider models openrouter $exposed >/dev/null || echo "openrouter: could not expose the routes' models" >&2
+  fi
   mp gateway-key access "$ro" read-only >/dev/null
   for k in "$shared" "$owner" "$team" "$ro"; do mp gateway-key admin "$k" off >/dev/null; done
 

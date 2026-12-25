@@ -30,7 +30,7 @@ func TestSelfHostedServerNeverOutOfCredits(t *testing.T) {
 	if adm := l.AdmitMachine(ctx, ws, "large", 0); !adm.Allowed {
 		t.Fatalf("AdmitMachine on a self-hosted server: %+v", adm)
 	}
-	h, adm := l.ReserveModel(ctx, ws, "u1", "req-self", 10_000)
+	h, adm := l.ReserveModel(ctx, ws, "u1", "req-self", 10_000, 0)
 	if !adm.Allowed || h.Micros != 10_000 {
 		t.Fatalf("ReserveModel on a self-hosted server: %+v %+v", h, adm)
 	}
@@ -91,7 +91,7 @@ func TestHostedOfficialTurnWithZeroCredits(t *testing.T) {
 	if adm := l.AdmitModel(ctx, ws); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("AdmitModel with zero credits: %+v", adm)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-official", 10_000); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-official", 10_000, 0); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("ReserveModel with zero credits: %+v", adm)
 	}
 	if adm := l.AdmitMachine(ctx, ws, "small", 0); adm.Allowed {

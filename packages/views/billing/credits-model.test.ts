@@ -104,6 +104,19 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(copy.alternative?.kind).toBe("local");
   });
 
+  test("free Official models let a free account send, and say when they begin again", () => {
+    const free = (left: number, serviceUsedUp?: boolean) => ({ ...hosted, modelFree: { micros: 1_000_000, left, resetsAt: "2027-01-01T00:00:00Z", serviceUsedUp } });
+    expect(creditsNeeds(free(1), official)).toEqual([]);
+    expect(usageCreditsNotice(free(1), false)).toBeUndefined();
+    expect(usageCreditsNotice(free(1), true)!.body).toStartWith("Cloud pauses until");
+    const mine = creditsNoticeCopy(free(0), creditsNeeds(free(0), official))!;
+    expect(mine.title).toBe("Your free Official models are used up");
+    expect(mine.body).toContain("Jan 1");
+    const all = creditsNoticeCopy(free(500_000, true), creditsNeeds(free(500_000, true), official))!;
+    expect(all.title).toBe("Free models are used up for this month");
+    expect(all.alternative?.kind).toBe("own-model");
+  });
+
   test("Usage explains what is paused and what isn't", () => {
     const n = usageCreditsNotice(hosted, true)!;
     expect(n.body).toContain("Official models and Cloud");

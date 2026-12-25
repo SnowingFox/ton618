@@ -111,12 +111,25 @@ type accountJSON struct {
 	Operator bool   `json:"operator,omitempty"`
 	// CloudFree is the caller's own free Cloud time this month, over all their workspaces.
 	CloudFree *billing.CloudFree `json:"cloudFree,omitempty"`
+	// ModelFree is the same for Official models, and ModelFreeService what the whole service gives away (operator only).
+	ModelFree        *billing.ModelFree        `json:"modelFree,omitempty"`
+	ModelFreeService *billing.ModelFreeService `json:"modelFreeService,omitempty"`
 }
 
 func (s *Server) accountResponse(r *http.Request, acct billing.AccountView) accountJSON {
 	out := accountJSON{AccountView: acct, Checkout: s.checkoutMode(), Operator: s.isBillingOperator(r)}
 	if s.cloudOn(r.Context()) {
 		out.CloudFree, _ = s.ledger.CloudFree(r.Context(), s.callerUserID(r))
+	}
+	if s.modelGateway != nil && !s.officialOff() {
+		mine, all, _ := s.ledger.ModelFree(r.Context(), s.callerUserID(r))
+		// Nobody reads about free models where there are none for them yet.
+		if models, known := s.modelGateway.RemoteModelsFor(r.Context(), acct.WorkspaceID, s.callerUserID(r)); !known || len(models) > 0 {
+			out.ModelFree = mine
+		}
+		if out.Operator {
+			out.ModelFreeService = all
+		}
 	}
 	return out
 }

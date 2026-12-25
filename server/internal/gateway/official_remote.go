@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,7 @@ type RemoteOfficial struct {
 
 // RemoteLedger is the part of billing.Ledger the remote gateway needs.
 type RemoteLedger interface {
-	ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros int64) (billing.ModelHold, billing.Admission)
+	ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros, minMicros int64) (billing.ModelHold, billing.Admission)
 	ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error)
 	SettleModel(ctx context.Context, reqID string, u billing.ModelUsage) (int64, error)
 	ReleaseModel(ctx context.Context, workspaceID, reqID string) error
@@ -227,8 +228,14 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 	}
 	defer resp.Body.Close()
 	code := resp.Header.Get(gatewayapi.ErrorCodeHeader)
-	if code == gatewayapi.CodeOutOfCredits {
-		g.officialFailed(p, "model_out_of_credits", "Out of credits")
+	if code == gatewayapi.CodeOutOfCredits || code == gatewayapi.CodeFreeModelsUsedUp || code == gatewayapi.CodeFreeModelsTooLittle {
+		refusal, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body = io.NopCloser(bytes.NewReader(refusal))
+		if code == gatewayapi.CodeOutOfCredits {
+			g.officialFailed(p, "model_out_of_credits", refusalText(refusal))
+		} else {
+			g.officialFailed(p, code, refusalText(refusal))
+		}
 	} else if code == gatewayapi.CodeOfficialUnavailable || code == gatewayapi.CodeSupplyExhausted {
 		g.officialFailed(p, "official_unavailable", "Official models are temporarily unavailable. Pick another model.")
 	}
@@ -258,6 +265,19 @@ func (g *ModelGateway) serveRemoteOfficial(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	g.recordRemote(p, reqID, start, endpoint, info, resp.StatusCode, code)
+}
+
+// refusalText is the message in a refusal of ton618-gateway.
+func refusalText(body []byte) string {
+	var env struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &env) != nil || strings.TrimSpace(env.Error.Message) == "" {
+		return "Out of credits"
+	}
+	return env.Error.Message
 }
 
 // officialFailed tells a running turn why its Official call failed, so the thread shows the
@@ -338,8 +358,9 @@ func (g *ModelGateway) serveReserve(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, http.StatusBadRequest, "invalid_json", "bad request")
 		return
 	}
-	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.RequestID, in.Micros)
-	writeRelayJSON(w, http.StatusOK, gatewayapi.ReserveResponse{Allowed: adm.Allowed, Micros: hold.Micros, Code: adm.Code, Message: adm.Message})
+	hold, adm := g.remote.Ledger.ReserveModel(r.Context(), in.WorkspaceID, in.UserID, in.RequestID, in.Micros, in.MinMicros)
+	writeRelayJSON(w, http.StatusOK, gatewayapi.ReserveResponse{Allowed: adm.Allowed, Micros: hold.Micros, Code: adm.Code,
+		Message: adm.Message, MaxOutputTokens: hold.MaxOutputTokens})
 }
 
 func (g *ModelGateway) serveExtend(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +393,9 @@ func (g *ModelGateway) serveUsage(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch in.Kind {
 	case gatewayapi.UsageBilled:
+		if in.UpstreamMicros > 0 {
+			u.CostMicros = in.UpstreamMicros // people pay what the call cost us
+		}
 		charged, err = g.remote.Ledger.SettleModel(r.Context(), in.RequestID, u)
 	case gatewayapi.UsageEstimate:
 		if in.Tier == gatewayapi.TierShared {
@@ -401,7 +425,7 @@ func (g *ModelGateway) serveUsage(w http.ResponseWriter, r *http.Request) {
 		Time: g.now(), WorkspaceID: in.WorkspaceID, ActorKind: "user", ActorID: in.UserID, Action: "official.call",
 		Resource: "model:" + in.ModelKey, Outcome: in.Kind,
 		Detail: map[string]any{"requestId": in.RequestID, "tier": in.Tier, "servedBy": in.ServedBy, "status": in.Status,
-			"listCostMicros": in.ListCostMicros, "chargedMicros": charged},
+			"listCostMicros": in.ListCostMicros, "upstreamMicros": in.UpstreamMicros, "chargedMicros": charged},
 	})
 	writeRelayJSON(w, http.StatusOK, gatewayapi.UsageResponse{ChargedMicros: charged})
 }

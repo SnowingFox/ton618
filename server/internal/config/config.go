@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -235,8 +236,8 @@ type R2Config struct {
 // StorageConfig configures the unified object storage provider used by attachments,
 // portable checkpoints, and Captain Drive (TON-221).
 type StorageConfig struct {
-	Driver          string        // TON618_STORAGE_DRIVER (fallback: TON618_BLOB_DRIVER): local (default) | s3
-	LocalDir        string        // TON618_STORAGE_LOCAL_DIR (fallback: TON618_BLOB_DIR, default ~/.ton618/blobs)
+	Driver          string // TON618_STORAGE_DRIVER (fallback: TON618_BLOB_DRIVER): local (default) | s3
+	LocalDir        string // TON618_STORAGE_LOCAL_DIR (fallback: TON618_BLOB_DIR, default ~/.ton618/blobs)
 	S3              S3StorageConfig
 	PresignTTL      time.Duration // TON618_STORAGE_PRESIGN_TTL (default 5m)
 	PresignRedirect bool          // TON618_STORAGE_PRESIGN_REDIRECT (default false)
@@ -379,11 +380,11 @@ type OfficialGatewayConfig struct {
 	UpstreamURL string // TON618_OFFICIAL_UPSTREAM_URL: default = Magpie (TON618_MAGPIE_URL or http://127.0.0.1:3425; none in production)
 	UpstreamKey string // TON618_OFFICIAL_UPSTREAM_KEY: bearer sent upstream (default "magpie")
 	// Makers routes one maker's models to its own upstream (TON618_OFFICIAL_UPSTREAM_<MAKER>_URL
-	// and _KEY, e.g. ANTHROPIC, OPENAI, XAI, MOONSHOTAI, ZAI, DEEPSEEK, GOOGLE, QWEN, MINIMAX).
+	// and _KEY, e.g. OPENAI, XAI, MOONSHOTAI, ZAI, DEEPSEEK, GOOGLE, QWEN, MINIMAX).
 	// Keyed by lower-case maker.
 	Makers map[string]OfficialUpstream
 	// Aliases maps a catalog model id to the id the upstream knows it by
-	// (TON618_OFFICIAL_MODEL_ALIASES="anthropic/claude-opus-5-5=auto/claude-opus-5-5,…").
+	// (TON618_OFFICIAL_MODEL_ALIASES="zai/glm-5.4=z-ai/glm-5.4,…").
 	Aliases map[string]string
 
 	// GatewayURL: Official is served by the standalone ton618-gateway (TON-66) at this URL
@@ -400,6 +401,21 @@ type OfficialGatewayConfig struct {
 	// TON618_OFFICIAL_OWNER_WORKSPACE_ID).
 	OwnerUserID      string
 	OwnerWorkspaceID string
+
+	// What everybody has of the Official models for nothing (TON-490); it needs the standalone gateway.
+	// TON618_OFFICIAL_FREE_USD per person and calendar month (default 1, 0 = off), TON618_OFFICIAL_FREE_CAP_USD for the
+	// whole service (default 10), and for calls that no credits stand behind TON618_OFFICIAL_FREE_CALLS at once (4),
+	// _CALLS_PER_MINUTE (20) and _MAX_OUTPUT_TOKENS per call (16000).
+	FreeMicros, FreeCapMicros                    int64
+	FreeCalls, FreeCallsPerMinute, FreeMaxOutput int64
+}
+
+// notNegative reads a number of at least 0; anything else is def.
+func notNegative(raw string, def float64) float64 {
+	if v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && v >= 0 && v <= 1e9 {
+		return v
+	}
+	return def
 }
 
 // OfficialUpstream is one upstream of the official gateway.
@@ -409,7 +425,7 @@ type OfficialUpstream struct {
 }
 
 // officialMakerEnvNames are the makers that can have their own upstream.
-var officialMakerEnvNames = []string{"ANTHROPIC", "OPENAI", "XAI", "MOONSHOTAI", "ZAI", "DEEPSEEK", "GOOGLE", "QWEN", "MINIMAX"}
+var officialMakerEnvNames = []string{"OPENAI", "XAI", "MOONSHOTAI", "ZAI", "DEEPSEEK", "GOOGLE", "QWEN", "MINIMAX"}
 
 // LoadOfficialGatewayConfig reads the TON618_OFFICIAL_* variables.
 func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig {
@@ -431,6 +447,12 @@ func LoadOfficialGatewayConfig(getenv func(string) string) OfficialGatewayConfig
 	cfg.GatewayPrincipalKey = strings.TrimSpace(getenv("TON618_OFFICIAL_GATEWAY_PRINCIPAL_KEY"))
 	cfg.OwnerUserID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_USER_ID"))
 	cfg.OwnerWorkspaceID = strings.TrimSpace(getenv("TON618_OFFICIAL_OWNER_WORKSPACE_ID"))
+	free := func(name string, def float64) float64 { return notNegative(getenv("TON618_OFFICIAL_FREE_"+name), def) }
+	cfg.FreeMicros = int64(math.Round(free("USD", 1) * 1e6))
+	cfg.FreeCapMicros = int64(math.Round(free("CAP_USD", 10) * 1e6))
+	cfg.FreeCalls = int64(free("CALLS", 4))
+	cfg.FreeCallsPerMinute = int64(free("CALLS_PER_MINUTE", 20))
+	cfg.FreeMaxOutput = int64(free("MAX_OUTPUT_TOKENS", 16_000))
 	for _, pair := range strings.Split(getenv("TON618_OFFICIAL_MODEL_ALIASES"), ",") {
 		from, to, ok := strings.Cut(strings.TrimSpace(pair), "=")
 		from, to = strings.TrimSpace(from), strings.TrimSpace(to)

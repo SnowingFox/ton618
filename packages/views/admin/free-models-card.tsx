@@ -1,0 +1,20 @@
+import * as React from "react";
+import type { BillingAccount } from "@ton618/core";
+import { formatDate, formatMicros } from "./admin-format";
+import { AdminCard, Meter } from "./admin-shared";
+
+/** Operator only: what the service gives away of the Official models this month, against its cap. */
+export function FreeModelsCard({ service }: { service: NonNullable<BillingAccount["modelFreeService"]> }): React.JSX.Element {
+  const { capMicros, usedMicros, heldMicros, resetsAt } = service;
+  return (
+    <AdminCard title="Free Official models" aside={`Whole service · starts again ${formatDate(resetsAt)}`}>
+      <div data-slot="free-models-service" className="flex flex-col gap-1.5">
+        <div className="flex items-baseline justify-between gap-3 text-caption tabular-nums">
+          <span className="text-foreground">{formatMicros(usedMicros)} of {formatMicros(capMicros)} given away</span>
+          {heldMicros > 0 && <span className="text-muted-foreground-2">{formatMicros(heldMicros)} held by calls that run now</span>}
+        </div>
+        <Meter share={capMicros > 0 ? usedMicros / capMicros : 0} />
+      </div>
+    </AdminCard>
+  );
+}

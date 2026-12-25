@@ -41,6 +41,16 @@ export function creditsExhausted(account: BillingAccount | undefined): boolean {
   return account.outOfCredits;
 }
 
+/** What the caller can still spend of their free Official models, in micro-USD. */
+export function freeModelsLeft(account: BillingAccount | undefined): number {
+  return account?.modelFree && !account.modelFree.serviceUsedUp ? account.modelFree.left : 0;
+}
+
+const FREE_MODELS_USED_UP = "Free models are used up for this month";
+
+/** The month begins at the same time for everybody: UTC, like on the server. */
+const freeAgain = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** True when Cloud can't start: no free time left, and no plan and no balance, or out of credits. */
 export function cloudNeedsFunding(account: BillingAccount | undefined): boolean {
   if (!account || !billingEnforced(account)) return false;
@@ -55,7 +65,7 @@ export function creditsNeeds(
   ctx: CreditsContext,
 ): CreditsNeed[] {
   const needs: CreditsNeed[] = [];
-  if (ctx.usesOfficialModel && creditsExhausted(account)) needs.push("official");
+  if (ctx.usesOfficialModel && creditsExhausted(account) && freeModelsLeft(account) <= 0) needs.push("official");
   if (ctx.runsOnCloud && cloudNeedsFunding(account)) needs.push("cloud");
   return needs;
 }
@@ -88,6 +98,14 @@ export function creditsNoticeCopy(
       alternative: { kind: "own-model", label: "Use your own subscription" },
     };
   }
+  if (official && account?.modelFree) {
+    return {
+      title: account.modelFree.serviceUsedUp ? FREE_MODELS_USED_UP : "Your free Official models are used up",
+      body: `They start again on ${freeAgain(account.modelFree.resetsAt)}. Your own subscriptions and API keys keep working.`,
+      actionLabel,
+      alternative: { kind: "own-model", label: "Use your own subscription" },
+    };
+  }
   if (official) {
     return {
       title: "Official models need credits",
@@ -97,8 +115,7 @@ export function creditsNoticeCopy(
     };
   }
   if (account?.cloudFree) {
-    // UTC, like the server: the month begins there for everybody at the same time.
-    const again = new Date(account.cloudFree.resetsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const again = freeAgain(account.cloudFree.resetsAt);
     return {
       title: "Your free Cloud time is used up",
       body: `It starts again on ${again}. Your own devices are free.`,
@@ -123,7 +140,7 @@ export function usageCreditsNotice(
   cloudOn: boolean | undefined,
 ): { title: string; body: string } | undefined {
   if (!creditsExhausted(account)) return undefined;
-  const official = account?.officialRoutes !== false;
+  const official = account?.officialRoutes !== false && freeModelsLeft(account) <= 0;
   if (!cloudOn || !cloudNeedsFunding(account)) {
     // No Cloud here, or free Cloud time is left: credits stop only Official models.
     return official

@@ -114,7 +114,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
               {gatewayQuery.isLoading
                 ? "Checking official gateway…"
                 : officialActive
-                  ? "Claude, GPT, Grok, Gemini, Kimi, GLM, DeepSeek, Qwen and MiniMax at provider list price, billed to workspace credits."
+                  ? `Models with no key of your own, at provider list price, billed to ${account?.modelFree ? "your free monthly allowance, then to workspace credits" : "workspace credits"}.`
                   : officialConfigured
                     ? (status?.officialReason ??
                       "The Official gateway upstream isn't answering right now. Models stay listed and come back when it does.")

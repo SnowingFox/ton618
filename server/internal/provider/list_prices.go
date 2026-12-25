@@ -84,12 +84,12 @@ func (p *ListPrices) find(modelKey string) (listPrice, bool) {
 	if key == "" {
 		return listPrice{}, false
 	}
-	if m, ok := LookupOfficialModel(key); ok {
+	if m, ok := LookupKnownModel(key); ok {
 		return officialListPrice(m), true
 	}
 	bare := bareModelName(key)
 	if bare != "" {
-		if m, ok := LookupOfficialModel(bare); ok {
+		if m, ok := LookupKnownModel(bare); ok {
 			return officialListPrice(m), true
 		}
 	}

@@ -29,10 +29,11 @@ import (
 // credit ledger in Postgres.
 
 const e2eRoutes = `{"subscriptionProviders":["codex","claude"],"models":[
- {"id":"deepseek/deepseek-v4-pro","shared":["openrouter/deepseek/deepseek-v4-pro"]},
+ {"id":"deepseek/deepseek-v4-pro-0813","shared":["openrouter/deepseek/deepseek-v4-pro-0813"]},
  {"id":"openai/gpt-6.3-astra","owner":["codex/gpt-6.3-astra"]}]}`
 
 type e2e struct {
+	store   *db.DB
 	server  *httptest.Server // ton618-server
 	ledger  *billing.Ledger
 	ws      string
@@ -53,7 +54,7 @@ func newE2E(t *testing.T) *e2e {
 	if err := store.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	e := &e2e{ws: "gw-e2e-" + uuid.NewString()[:8]}
+	e := &e2e{store: store, ws: "gw-e2e-" + uuid.NewString()[:8]}
 	if _, err := store.CreateWorkspace(ctx, protocol.Workspace{ID: e.ws, Slug: e.ws, Name: e.ws}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +72,8 @@ func newE2E(t *testing.T) *e2e {
 
 	// magpie with per-key allow-lists.
 	allowed := map[string]map[string]bool{
-		"mk-shared": {"openrouter/deepseek/deepseek-v4-pro": true},
-		"mk-owner":  {"openrouter/deepseek/deepseek-v4-pro": true, "codex/gpt-6.3-astra": true},
+		"mk-shared": {"openrouter/deepseek/deepseek-v4-pro-0813": true},
+		"mk-owner":  {"openrouter/deepseek/deepseek-v4-pro-0813": true, "codex/gpt-6.3-astra": true},
 	}
 	magpie := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -116,6 +117,7 @@ func newE2E(t *testing.T) *e2e {
 	// ton618-server: auth knows two users; "owner" is the operator.
 	authz := fakeAuth{
 		"ton_sk_owner": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "owner", APIKeyID: "k1", Scopes: []auth.Scope{auth.ScopeGateway}},
+		"ton_sk_free":  {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "free-" + e.ws, APIKeyID: "k3", Scopes: []auth.Scope{auth.ScopeGateway}},
 		"ton_sk_other": {Kind: auth.PrincipalUser, WorkspaceID: e.ws, UserID: "other", APIKeyID: "k2", Scopes: []auth.Scope{auth.ScopeGateway}},
 	}
 	mg := gateway.NewModelGateway(gateway.ModelGatewayConfig{
@@ -169,7 +171,7 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	ctx := context.Background()
 
 	// No credits: refused before any upstream call.
-	status, code, _ := e.call(t, "ton_sk_other", "deepseek/deepseek-v4-pro")
+	status, code, _ := e.call(t, "ton_sk_other", "deepseek/deepseek-v4-pro-0813")
 	if status != http.StatusPaymentRequired || code != gatewayapi.CodeOutOfCredits {
 		t.Fatalf("no credits: %d %s", status, code)
 	}
@@ -181,11 +183,11 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	if _, err := e.ledger.TopUp(ctx, e.ws, 5_000_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	status, _, body := e.call(t, "ton_sk_other", "deepseek/deepseek-v4-pro")
+	status, _, body := e.call(t, "ton_sk_other", "deepseek/deepseek-v4-pro-0813")
 	if status != 200 || !strings.Contains(body, "[DONE]") {
 		t.Fatalf("billed call: %d %s", status, body)
 	}
-	if got := e.asked[len(e.asked)-1]; got != "mk-shared|openrouter/deepseek/deepseek-v4-pro" {
+	if got := e.asked[len(e.asked)-1]; got != "mk-shared|openrouter/deepseek/deepseek-v4-pro-0813" {
 		t.Fatalf("magpie call: %s", got)
 	}
 	a, _ := e.ledger.GetAccount(ctx, e.ws)
@@ -200,10 +202,10 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 			break
 		}
 	}
-	if billed == nil || billed.UserID != "other" || billed.AmountMicros >= 0 || billed.ModelKey != "official/deepseek/deepseek-v4-pro" {
+	if billed == nil || billed.UserID != "other" || billed.AmountMicros >= 0 || billed.ModelKey != "official/deepseek/deepseek-v4-pro-0813" {
 		t.Fatalf("ledger entry: %+v", billed)
 	}
-	wantCost := gateway.CostMicros(gateway.Usage{InputTokens: 20000, OutputTokens: 2000}, gateway.CatalogPrice(mustModel(t, "deepseek/deepseek-v4-pro"), 20000))
+	wantCost := gateway.CostMicros(gateway.Usage{InputTokens: 20000, OutputTokens: 2000}, gateway.CatalogPrice(mustModel(t, "deepseek/deepseek-v4-pro-0813"), 20000))
 	if -billed.AmountMicros != wantCost {
 		t.Fatalf("charged %d, want list price %d", -billed.AmountMicros, wantCost)
 	}
@@ -234,7 +236,35 @@ func TestOfficialEndToEndBilledPerUserOperatorSupplyOnly(t *testing.T) {
 	}
 	// No hold is left open.
 	time.Sleep(50 * time.Millisecond)
-	if _, adm := e.ledger.ReserveModel(ctx, e.ws, "x", "probe-"+uuid.NewString(), after.BalanceMicros); !adm.Allowed {
+	if _, adm := e.ledger.ReserveModel(ctx, e.ws, "x", "probe-"+uuid.NewString(), after.BalanceMicros, 0); !adm.Allowed {
 		t.Fatalf("holds left open: %+v", adm)
+	}
+}
+
+// Without credits the free allowance pays, and a refusal says in words of ours why a call may not run.
+func TestOfficialEndToEndOnTheFreeAllowance(t *testing.T) {
+	e := newE2E(t)
+	ctx := context.Background()
+	t.Cleanup(func() { _, _ = e.store.Pool().Exec(ctx, `DELETE FROM model_free_use WHERE user_id = $1`, "free-"+e.ws) })
+	e.ledger.SetModelFree(billing.ModelFreeLimits{PersonMicros: 40_000, ServiceMicros: 1 << 40, MaxOutputTokens: 4_000})
+	status, _, body := e.call(t, "ton_sk_free", "deepseek/deepseek-v4-pro-0813")
+	if status != 200 || !strings.Contains(body, "[DONE]") {
+		t.Fatalf("free call: %d %s", status, body)
+	}
+	cost := gateway.CostMicros(gateway.Usage{InputTokens: 20000, OutputTokens: 2000}, gateway.CatalogPrice(mustModel(t, "deepseek/deepseek-v4-pro-0813"), 20000))
+	mine, _, err := e.ledger.ModelFree(ctx, "free-"+e.ws)
+	if err != nil || mine.Left != 40_000-cost {
+		t.Fatalf("left %+v %v, want %d", mine, err, 40_000-cost)
+	}
+	if a, _ := e.ledger.GetAccount(ctx, e.ws); a.BalanceMicros != 0 || a.ModelMicrosUsed != 0 {
+		t.Fatalf("credits were drawn: %+v", a)
+	}
+	if status, _, _ = e.call(t, "ton_sk_free", "deepseek/deepseek-v4-pro-0813"); status != 200 {
+		t.Fatalf("the rest: %d", status)
+	}
+	asked := len(e.asked)
+	status, code, body := e.call(t, "ton_sk_free", "deepseek/deepseek-v4-pro-0813")
+	if status != http.StatusPaymentRequired || code != gatewayapi.CodeOutOfCredits || !strings.Contains(body, "used up until") || len(e.asked) != asked {
+		t.Fatalf("used up: %d %s %s", status, code, body)
 	}
 }

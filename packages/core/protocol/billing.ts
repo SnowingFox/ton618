@@ -54,6 +54,10 @@ export interface BillingAccount {
   outOfCredits: boolean;
   /** The caller's own free Cloud time this month, over all their workspaces, in minutes of 1 vCPU / 4 GiB. */
   cloudFree?: { minutes: number; left: number; resetsAt: string };
+  /** The caller's own free Official models this month, over all their workspaces, in micro-USD. They pay before credits. */
+  modelFree?: { micros: number; left: number; resetsAt: string; serviceUsedUp?: boolean };
+  /** What the whole service gives away this month (operator only). */
+  modelFreeService?: { capMicros: number; usedMicros: number; heldMicros: number; resetsAt: string };
   updatedAt: string;
 }
 
@@ -70,7 +74,7 @@ export interface LedgerEntry {
   id: number;
   workspaceId: string;
   entryType: LedgerEntryType;
-  source: "included_minutes" | "included_model" | "balance" | "external" | "";
+  source: "included_minutes" | "included_model" | "balance" | "external" | "free" | "";
   amountMicros: number;
   machineMinutes: number;
   quantity?: Record<string, unknown>;

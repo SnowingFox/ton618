@@ -204,7 +204,7 @@ func (g *Gateway) serveModel(w http.ResponseWriter, r *http.Request) {
 
 	c := &call{
 		g: g, p: p, endpoint: endpoint, model: m, stream: info.Stream, start: start, body: body,
-		maxOut: max(info.MaxTokens, info.MaxOut, info.MaxCompl),
+		maxOut: max(info.MaxTokens, info.MaxOut, info.MaxCompl), prompt: promptTokens(body),
 	}
 	c.run(w, r, targets, key, routes)
 }
@@ -220,8 +220,10 @@ type call struct {
 	body     []byte
 	maxOut   int64
 
-	billed   bool  // charged to credits (false: operator subscription, estimate only)
+	billed   bool  // charged to credits or the free allowance (false: operator subscription, estimate only)
 	held     int64 // current hold
+	limit    int64 // most output tokens of a call on the free allowance (0 = the caller's own)
+	prompt   int64 // input tokens, estimated
 	servedBy string
 	ttfb     time.Time
 }
@@ -242,7 +244,11 @@ func (c *call) run(w http.ResponseWriter, r *http.Request, targets []string, key
 		resp, err := c.send(ctx, target, key)
 		if err != nil {
 			if ctx.Err() != nil {
-				c.finish(gateway.Usage{}, 499, "client closed request")
+				var u gateway.Usage
+				if c.billed && c.limit > 0 {
+					u.InputTokens = c.prompt // the provider may have read it already, and nobody says so
+				}
+				c.finish(u, 499, "client closed request")
 				return
 			}
 			lastStatus, lastCode, lastMsg = http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable"
@@ -287,6 +293,7 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 	}
 	res, err := c.g.cfg.Ledger.Reserve(ctx, gatewayapi.ReserveRequest{
 		WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID, Micros: c.initialHold(),
+		MinMicros: c.estimate(c.shortAnswer()),
 	})
 	if err != nil {
 		writeError(w, c.endpoint, http.StatusServiceUnavailable, gatewayapi.CodeBillingUnavailable, "Billing is unavailable")
@@ -298,31 +305,69 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 		if code == "" {
 			code = gatewayapi.CodeOutOfCredits
 		}
-		status := http.StatusPaymentRequired
-		if code == gatewayapi.CodeBillingUnavailable {
-			status = http.StatusServiceUnavailable
+		status, msg := http.StatusPaymentRequired, res.Message
+		switch code {
+		case gatewayapi.CodeBillingUnavailable:
+			status, msg = http.StatusServiceUnavailable, "Billing is unavailable" // the reason is ours, not theirs
+		case gatewayapi.CodeRateLimited:
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", "5")
 		}
-		writeError(w, c.endpoint, status, code, "Out of credits")
+		if msg == "" {
+			msg = "Out of credits"
+		}
+		writeError(w, c.endpoint, status, code, msg)
 		c.finish(gateway.Usage{}, status, code)
 		return false
 	}
 	c.held = res.Micros
+	if res.MaxOutputTokens > 0 {
+		c.fitIntoHold(ctx, res.MaxOutputTokens)
+	}
 	return true
 }
 
-// initialHold estimates the call: the prompt (bytes/3 tokens) at the input price plus the
-// requested output (or 4k tokens) at the output price.
+// fitIntoHold bounds the answer of a call on the free allowance, so that it can't cost more than what is held for it.
+func (c *call) fitIntoHold(ctx context.Context, most int64) {
+	c.limit = most
+	if c.maxOut > 0 {
+		c.limit = min(most, c.maxOut)
+	}
+	if want := c.estimate(c.limit); want > c.held {
+		if res, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: want}); err == nil {
+			c.held = max(c.held, res.Micros)
+		}
+		// The reservation has made sure of a short answer.
+		perThousand := max(1, c.estimate(1000)-c.estimate(0))
+		c.limit = min(c.limit, max(c.shortAnswer(), (c.held-c.estimate(0))*1000/perThousand))
+	}
+}
+
+// shortAnswer is the least a call must be able to answer, in tokens.
+func (c *call) shortAnswer() int64 {
+	if c.maxOut > 0 {
+		return min(c.maxOut, 1_000)
+	}
+	return 1_000
+}
+
+// estimate is what the call costs with an answer of out tokens.
+func (c *call) estimate(out int64) int64 {
+	u := gateway.Usage{InputTokens: c.prompt, OutputTokens: out}
+	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens)))
+}
+
+// initialHold estimates the call: the prompt at the input price plus the requested output (or 4k tokens) at the output price.
 func (c *call) initialHold() int64 {
 	out := c.maxOut
 	if out <= 0 || out > 32_000 {
 		out = 4_000
 	}
-	u := gateway.Usage{InputTokens: int64(len(c.body)) / 3, OutputTokens: out}
-	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens)))
+	return c.estimate(out)
 }
 
 func (c *call) send(ctx context.Context, target, key string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.g.cfg.MagpieURL+"/v1"+c.endpoint, bytes.NewReader(rewriteModel(c.body, target, c.endpoint)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.g.cfg.MagpieURL+"/v1"+c.endpoint, bytes.NewReader(c.upstreamBody(target)))
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +409,7 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 	meter := gateway.NewUsageMeter(gateway.WireFormatFor("/v1"+c.endpoint), sse)
 	var firstByte time.Time
 	var outBytes int64
-	stopped := false
+	stopped, complete := false, false
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -374,7 +419,7 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 			}
 			_, _ = meter.Write(buf[:n])
 			outBytes += int64(n)
-			if c.billed && !c.keepAhead(meter.Usage(), outBytes) {
+			if c.billed && !c.keepAhead(meter.Usage(), meter.StreamedTokens()) {
 				stopped = true
 				c.g.cfg.Logger.Printf("official %s: credits ran out mid-stream; stopping", c.p.RequestID)
 				if sse {
@@ -389,13 +434,21 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 			_ = rc.Flush()
 		}
 		if err != nil {
+			complete = err == io.EOF
 			break
 		}
 	}
 	u := meter.Usage()
-	if u.IsZero() && outBytes > 0 {
-		// The upstream sent no usage (cut off): bill what was streamed, ~4 bytes a token.
-		u = gateway.Usage{InputTokens: int64(len(c.body)) / 3, OutputTokens: outBytes / 4}
+	if outBytes > 0 && u.UpstreamMicros == 0 && (!complete || u.IsZero()) {
+		// Cut off before the usage came: what was streamed counts, or leaving early would make an answer free.
+		if u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens == 0 {
+			u.InputTokens = c.prompt
+		}
+		streamed := meter.StreamedTokens()
+		if !sse {
+			streamed = outBytes / 4
+		}
+		u.OutputTokens = max(u.OutputTokens, streamed)
 	}
 	status := resp.StatusCode
 	code := ""
@@ -408,15 +461,16 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 
 // keepAhead grows the hold so it stays ExtendStep ahead of the cost so far. It reports false
 // when the credits can't cover what was already used.
-func (c *call) keepAhead(u gateway.Usage, outBytes int64) bool {
-	if u.OutputTokens == 0 {
-		u.OutputTokens = outBytes / 4
+func (c *call) keepAhead(u gateway.Usage, streamed int64) bool {
+	if c.limit > 0 {
+		streamed = min(streamed, c.limit) // the provider stops there; the text is only an estimate
 	}
-	if u.InputTokens == 0 {
-		u.InputTokens = int64(len(c.body)) / 3
+	u.OutputTokens = max(u.OutputTokens, streamed)
+	if u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens == 0 {
+		u.InputTokens = c.prompt
 	}
 	cost := gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens))
-	if cost < c.held {
+	if cost <= c.held {
 		return true
 	}
 	want := cost + c.g.cfg.ExtendStep
@@ -472,6 +526,9 @@ func (c *call) finish(u gateway.Usage, status int, code string) {
 		CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, ListCostMicros: list, Stream: c.stream,
 		LatencyMS: now.Sub(c.start).Milliseconds(), TTFBMS: ttfb.Milliseconds(), Started: c.start,
 	}
+	if kind == gatewayapi.UsageBilled {
+		rep.UpstreamMicros = u.UpstreamMicros
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, err := c.g.cfg.Ledger.Report(ctx, rep)
@@ -500,28 +557,6 @@ func servedBy(resp *http.Response, target string) string {
 	}
 	prov, _, _ := strings.Cut(target, "/")
 	return prov
-}
-
-// rewriteModel sets the request's model to the magpie target. For streamed chat completions it
-// asks for usage in the stream so the call can be metered.
-func rewriteModel(body []byte, target, endpoint string) []byte {
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(body, &obj) != nil {
-		return body
-	}
-	obj["model"], _ = json.Marshal(target)
-	if endpoint == "/chat/completions" {
-		var stream bool
-		_ = json.Unmarshal(obj["stream"], &stream)
-		if stream {
-			obj["stream_options"] = json.RawMessage(`{"include_usage":true}`)
-		}
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
 }
 
 func outOfCreditsEvent(endpoint string) []byte {
