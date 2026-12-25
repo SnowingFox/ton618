@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -158,6 +159,10 @@ func (c *Coordinator) DecideApproval(ctx context.Context, threadID, approvalID s
 	default:
 		return fmt.Errorf("invalid approval decision %q", decision)
 	}
+	// Like an answer, it lets the live turn go on with its user's credentials.
+	if err := c.checkTurnJoin(threadID, SenderFrom(ctx), auth.CauseFrom(ctx)); err != nil {
+		return err
+	}
 
 	_, _, err := c.interactions.ResolveApproval(threadID, approvalID, decision)
 	if err != nil {
@@ -177,7 +182,7 @@ func (c *Coordinator) AnswerQuestion(
 	skipped bool,
 ) error {
 	// Answers are input to the live turn, which runs with its user's credentials.
-	if err := c.checkTurnInput(threadID, SenderFrom(ctx)); err != nil {
+	if err := c.checkTurnJoin(threadID, SenderFrom(ctx), auth.CauseFrom(ctx)); err != nil {
 		return err
 	}
 	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)

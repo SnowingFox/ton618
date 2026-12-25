@@ -286,6 +286,7 @@ func (s *Server) wakeCaptainForOutcome(r *http.Request, o protocol.Outcome, msg 
 	input := turn.StartTurnInput{
 		Message:  "[outcome] " + msg,
 		UserID:   callerUserID,
+		CausedBy: s.causedBy(r),
 		AutoWake: true,
 		Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
 	}

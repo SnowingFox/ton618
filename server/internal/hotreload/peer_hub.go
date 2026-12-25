@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -607,6 +608,7 @@ func doPeerJSON(ctx context.Context, client *http.Client, method, path string, b
 	}
 	// Header map key set directly so an empty sender (the system) is forwarded as such.
 	req.Header[PeerSenderHeader] = []string{turn.SenderFrom(ctx)}
+	req.Header[PeerCauseHeader] = []string{auth.CauseFrom(ctx)}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -261,41 +261,44 @@ type TurnRetry struct {
 
 // TurnRecord matches @ton618/core/protocol TurnRecord.
 type TurnRecord struct {
-	ID        string `json:"id"`
-	ThreadID  string `json:"threadId"`
-	UserID    string `json:"-"`
+	ID       string `json:"id"`
+	ThreadID string `json:"threadId"`
+	UserID   string `json:"-"`
+	// CausedBy is the person who is confirmed to have caused the turn, "" = not known (turns.caused_by, TON-499). It
+	// says nothing about UserID, the person the turn acts for.
+	CausedBy  string `json:"-"`
 	TurnIndex int    `json:"turnIndex,omitempty"`
 	// SenderUserID is the person who sent the turn's message (turns.user_id), shown on
 	// workstream chats as their avatar and name (TON-228). Empty for system turns (crew updates,
 	// wakes) and in single-user local mode. Only set on workstream threads (see
 	// ThreadDetail filling); other threads keep the person out of the payload.
-	SenderUserID              string           `json:"senderUserId,omitempty"`
-	UserMessage               string           `json:"userMessage"`
-	Attachments               []TurnAttachment `json:"attachments,omitempty"`
-	Source                    *MessageSource   `json:"source,omitempty"`
-	Intent                    TurnIntent       `json:"intent,omitempty"`
-	ReplyTo                   *TurnReplyRef    `json:"replyTo,omitempty"`
-	Harness                   HarnessID        `json:"harness"`
-	ModelKey                  string           `json:"modelKey"`
-	RouteID                   string           `json:"routeId"`
-	Effort                    EffortLevel      `json:"effort,omitempty"`
-	FastMode                  bool             `json:"fastMode,omitempty"`
-	PlanMode                  bool             `json:"planMode,omitempty"`
-	Status                    TurnStatus       `json:"status"`
-	Usage                     *TurnUsage       `json:"usage,omitempty"`
-	Steers                    []string         `json:"steers,omitempty"`
-	ErrorCode                 string           `json:"errorCode,omitempty"`
-	ErrorMessage              string           `json:"errorMessage,omitempty"`
-	StartedAt                 string           `json:"startedAt"`
-	CompletedAt               string           `json:"completedAt,omitempty"`
-	DurationMS                *int64           `json:"durationMs,omitempty"`
-	WaitingOnTasks            int              `json:"waitingOnTasks,omitempty"`
+	SenderUserID   string           `json:"senderUserId,omitempty"`
+	UserMessage    string           `json:"userMessage"`
+	Attachments    []TurnAttachment `json:"attachments,omitempty"`
+	Source         *MessageSource   `json:"source,omitempty"`
+	Intent         TurnIntent       `json:"intent,omitempty"`
+	ReplyTo        *TurnReplyRef    `json:"replyTo,omitempty"`
+	Harness        HarnessID        `json:"harness"`
+	ModelKey       string           `json:"modelKey"`
+	RouteID        string           `json:"routeId"`
+	Effort         EffortLevel      `json:"effort,omitempty"`
+	FastMode       bool             `json:"fastMode,omitempty"`
+	PlanMode       bool             `json:"planMode,omitempty"`
+	Status         TurnStatus       `json:"status"`
+	Usage          *TurnUsage       `json:"usage,omitempty"`
+	Steers         []string         `json:"steers,omitempty"`
+	ErrorCode      string           `json:"errorCode,omitempty"`
+	ErrorMessage   string           `json:"errorMessage,omitempty"`
+	StartedAt      string           `json:"startedAt"`
+	CompletedAt    string           `json:"completedAt,omitempty"`
+	DurationMS     *int64           `json:"durationMs,omitempty"`
+	WaitingOnTasks int              `json:"waitingOnTasks,omitempty"`
 	// Reconnecting (live only): the turn waits for its device to reconnect (turn_waiting).
-	Reconnecting              bool             `json:"reconnecting,omitempty"`
+	Reconnecting bool `json:"reconnecting,omitempty"`
 	// Retrying (live only): the agent waits before it asks the model again (turn_retrying).
-	Retrying                  *TurnRetry       `json:"retrying,omitempty"`
-	HarnessUserMessageID      string           `json:"-"`
-	HarnessAssistantMessageID string           `json:"-"`
+	Retrying                  *TurnRetry `json:"retrying,omitempty"`
+	HarnessUserMessageID      string     `json:"-"`
+	HarnessAssistantMessageID string     `json:"-"`
 	// BlocksThroughSeq is the last event the turn's stored blocks contain, set only by reads that
 	// list turns. -1: the turn ended and its blocks are complete. nil: an older server ran it (TON-357).
 	BlocksThroughSeq *int64 `json:"-"`

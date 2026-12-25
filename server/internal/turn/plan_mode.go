@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -186,7 +187,7 @@ func (c *Coordinator) DecidePlan(
 		prompt = "Please revise the plan based on the following feedback (stay in read-only planning mode and propose an updated plan):\n\n" + fb
 	}
 	planFlag := nextPlanMode
-	if _, err := c.StartOrHold(ctx, threadID, StartTurnInput{Message: prompt, PlanMode: &planFlag, UserID: SenderFrom(ctx)}); err != nil {
+	if _, err := c.StartOrHold(ctx, threadID, StartTurnInput{Message: prompt, PlanMode: &planFlag, UserID: SenderFrom(ctx), CausedBy: auth.CauseFrom(ctx)}); err != nil {
 		return err
 	}
 	if !nextPlanMode {

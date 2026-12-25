@@ -37,14 +37,14 @@ const TellRule = "`ton threads tell --no-reply` for what needs no action (merged
 // NoteStore is the optional Store extension (satisfied by *db.DB) that keeps what waits.
 type NoteStore interface {
 	PutNote(ctx context.Context, n db.Note) (protocol.QueuedMessage, error)
-	TakeNotes(ctx context.Context, threadID, turnID, actingUser string) ([]protocol.QueuedMessage, error)
+	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error)
 	NotesRead(ctx context.Context, threadID, turnID string) error
 	GiveNotesBack(ctx context.Context, threadID, turnID string) error
 	ToldLately(ctx context.Context, threadID string, crewTurns []string, within time.Duration) (bool, error)
 	ThreadsWithDueNotes(ctx context.Context) ([]string, error)
 	QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error)
 	NoteAgain(ctx context.Context, threadID string, ids []string) (rest []string, err error)
-	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string) error
+	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string, forOwner bool) error
 	DropOldNotes(ctx context.Context) error
 }
 
@@ -135,7 +135,7 @@ func (c *Coordinator) steerOrNote(ctx context.Context, ns NoteStore, thread prot
 }
 
 func (c *Coordinator) putNote(ctx context.Context, ns NoteStore, thread protocol.Thread, input StartTurnInput, wakes bool) (SendResult, error) {
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, Message: input.Message,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, CausedBy: input.CausedBy, Message: input.Message,
 		Attachments: c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments), Source: input.Source, Wakes: wakes, Within: c.window()})
 	if err != nil {
 		return SendResult{}, err
@@ -164,7 +164,7 @@ func (c *Coordinator) idleAndEmpty(ctx context.Context, threadID string) (bool, 
 
 // holdCrewUpdate lets a routine crew update wait for others. held is false when it has to go out now: news for
 // the owner, a failure, a question or an approval, and a captain that is at work.
-func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string, source *protocol.MessageSource, userID string) (held bool, err error) {
+func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string, source *protocol.MessageSource, part crewWakePart) (held bool, err error) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || c.window() == 0 || source == nil || source.Report != protocol.CrewReportRoutine ||
 		slices.ContainsFunc(source.Items, func(it protocol.MessageSourceItem) bool { return it.Status == "failed" }) {
@@ -189,7 +189,7 @@ func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string,
 			return false, err
 		}
 	}
-	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: userID, Source: source}, !told)
+	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: part.userID, CausedBy: part.causedBy, Source: source}, !told)
 	return err == nil, err
 }
 
@@ -214,19 +214,24 @@ func (c *Coordinator) queueDueNotes(ctx context.Context) {
 			log.Printf("thread %s: its waiting messages don't start yet: %s", id, errkind.Of(err))
 		}
 		if queued && crewUpdate {
-			c.crewWaker.count(id)
+			c.dueWakes.Store(id, true)
 		}
 	}
 }
 
-// takeNotes adds what waits for the thread to a turn whose agent is about to start, each with its sender. A
-// command stays alone: its text is all that the agent may get.
+// takeNotes adds what waits for the thread to a turn whose agent is about to start, each with its sender. A message that
+// a person writes takes all of it along, a turn that started by itself only what has its cause: the rest waits on
+// (TON-499). A command stays alone: its text is all that the agent may get.
 func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartTurnInput) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || harness.IsSlashCommand(input.Message) {
 		return
 	}
-	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser)
+	var cause *string
+	if !l.m.writtenByPerson(l.input) {
+		cause = &l.m.causedBy
+	}
+	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause)
 	if err != nil {
 		log.Printf("thread %s: its waiting messages can't be read: %s", l.thread.ID, errkind.Of(err))
 		return

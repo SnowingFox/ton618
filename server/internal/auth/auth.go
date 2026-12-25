@@ -67,6 +67,7 @@ type Principal struct {
 	Generation       int64         `json:"generation,omitempty"`
 	ThreadID         string        `json:"threadId,omitempty"` // turn tokens
 	TurnID           string        `json:"turnId,omitempty"`
+	CausedBy         string        `json:"causedBy,omitempty"`  // turn tokens: who is confirmed to have caused the turn, "" = not known (CausedByItsUser)
 	RouteID          string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
 	RouteKind        string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
 	RateLimitRPM     int           `json:"rateLimitRpm,omitempty"`

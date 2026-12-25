@@ -21,7 +21,7 @@ func (d *DB) LastMover(ctx context.Context, m Moved) (string, error) {
 	var who string
 	err := d.pool.QueryRow(ctx, `
 		SELECT who FROM (
-			SELECT COALESCE(t.user_id, th.created_by_user_id, '') AS who, t.started_at AS at
+			SELECT COALESCE(NULLIF(t.caused_by, ''), t.user_id, th.created_by_user_id, '') AS who, t.started_at AS at
 				FROM turns t JOIN threads th ON th.id = t.thread_id WHERE t.thread_id = ANY($1)
 			UNION ALL SELECT actor_id, created_at FROM issue_events WHERE issue_id = ANY($2) AND actor_kind = 'user' AND actor_id <> ''
 			UNION ALL SELECT actor_id, created_at FROM flow_events WHERE flow_id = $3 AND step_key = ANY($4) AND actor_kind = 'user' AND actor_id <> ''

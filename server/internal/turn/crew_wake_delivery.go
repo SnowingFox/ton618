@@ -207,11 +207,11 @@ func (c *Coordinator) deliverCrewPart(ctx context.Context, botID, message string
 			source = left
 		}
 		var held bool
-		if held, err = c.holdCrewUpdate(ctx, botID, message, source, part.userID); held {
+		if held, err = c.holdCrewUpdate(ctx, botID, message, source, part); held {
 			return false // stored, and settled with it
 		}
 		if err == nil {
-			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, UserID: part.userID, AutoWake: true, Source: source})
+			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, UserID: part.userID, CausedBy: part.causedBy, AutoWake: true, Source: source})
 		}
 		if err == nil {
 			break

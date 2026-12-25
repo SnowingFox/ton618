@@ -24,6 +24,8 @@ func writeSendTurnError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, protocol.ErrCodeWorkstreamNotMember, err.Error())
 	case errors.Is(err, turn.ErrWaitsWithoutFiles):
 		writeError(w, http.StatusConflict, "waits_without_files", err.Error())
+	case errors.Is(err, turn.ErrNeedsPerson):
+		writeError(w, http.StatusConflict, "needs_person", err.Error())
 	case errors.Is(err, turn.ErrWorkstreamCloudOnly):
 		writeError(w, http.StatusBadRequest, protocol.ErrCodeWorkstreamCloudOnly, protocol.WorkstreamCloudOnlyMessage)
 	case errors.Is(err, db.ErrQueueFull):

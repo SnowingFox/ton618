@@ -100,6 +100,7 @@ func (s *Server) handleCreateSideThread(w http.ResponseWriter, r *http.Request) 
 			Message:     in.Message,
 			Attachments: atts,
 			UserID:      callerUserID,
+			CausedBy:    s.causedBy(r),
 		}); err != nil {
 			switch {
 			case errors.Is(err, turn.ErrSenderNotDeviceOwner):

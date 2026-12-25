@@ -107,7 +107,7 @@ func (c *Coordinator) finishTurn(
 			// The session file is gone: carry the conversation into the fresh session
 			// (unless this turn already carried it over) (TON-141).
 			if !m.carried.Load() {
-				retryReq.Prompt = c.carryoverPrefix(WithSender(ctx, strings.TrimSpace(turnRecord.UserID)), thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
+				retryReq.Prompt = c.carryoverPrefix(onBehalfOf(ctx, turnRecord), thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, carryoverReasonLost, m.normalizer) + retryReq.Prompt
 			}
 			if retryActive, retryErr := runner.StartTurn(turnCtx, execTarget, forAgent(retryReq, m.projectVars), makeCallbacks(false)); retryErr == nil {
 				c.mu.Lock()

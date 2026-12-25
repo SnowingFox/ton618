@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -99,6 +100,7 @@ func (c *Coordinator) resolveLaunchRoute(
 	// The turn token acts as the turn's user: the gateway serves only that user's personal
 	// routes, and the `ton` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
+		ctx := auth.WithCause(ctx, l.turnRecord.CausedBy)
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
 			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 		}

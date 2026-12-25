@@ -500,3 +500,26 @@ func TestAConflictThatComesBackWakesOnceADay(t *testing.T) {
 	f.look(conflicting("fff", false))
 	f.wantWakes(3, "the same conflict again")
 }
+
+// The thread's model runs only what a person started, and nobody is confirmed to have caused such news. It starts and
+// joins no turn, and it is not marked as told: it comes once the route takes it.
+func TestNewsWaitsForARouteThatNeedsAPerson(t *testing.T) {
+	f := newNewsFixture(t)
+	needs := true
+	f.coord.SetRouteNeedsPerson(func(context.Context, string, string, string, string) bool { return needs })
+	f.look(failedRun("aaa", "https://github.com/run/1"))
+	f.wantWakes(0, "idle")
+	f.works()
+	f.tell()
+	if len(f.peer.told) != 0 {
+		t.Fatalf("the running turn was told %q", f.peer.told)
+	}
+	f.stops()
+	var told int
+	if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM pull_request_facts WHERE thread_id = $1 AND delivered_at IS NOT NULL`, f.thread).Scan(&told); err != nil || told != 0 {
+		t.Fatalf("%d marked as told, %v", told, err)
+	}
+	needs = false
+	f.tell()
+	f.wantWakes(1, "on another route")
+}

@@ -512,12 +512,14 @@ func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, captai
 	}
 	msg += "\nDecide with `ton flows accept " + f.Code + " " + p.ID[:8] + "` or `ton flows decline " + f.Code + " " + p.ID[:8] + "` (`ton flows show " + f.Code + "` first)."
 	_, callerUserID := s.machineWorkspace(r)
+	causedBy := s.causedBy(r)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, _ = s.coordinator.Wake(ctx, f.CaptainID, turn.StartTurnInput{
 			Message:  msg,
 			UserID:   callerUserID,
+			CausedBy: causedBy,
 			AutoWake: true,
 			Source: &protocol.MessageSource{
 				Kind: protocol.MessageSourceThread, ThreadID: sender.ID,

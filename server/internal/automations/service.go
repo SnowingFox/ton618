@@ -321,6 +321,8 @@ type LaunchInput struct {
 	Folded int
 	// StartedByUserID is the person who pressed Run now / Test ("" for schedules).
 	StartedByUserID string
+	// CausedBy is who is confirmed to have asked for a manual or test run, "" = not known.
+	CausedBy string
 	// RetryCount is how many quota/429 retries preceded this launch (0 for initial runs).
 	RetryCount int
 }
@@ -439,6 +441,7 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	input := turn.StartTurnInput{
 		Message:  FormatRunMessage(a, in),
 		UserID:   a.RunAsUserID,
+		CausedBy: runCause(a, run, in),
 		AutoWake: true,
 		Source:   source,
 	}
@@ -450,6 +453,12 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	res, err := s.hooks.Send(ctx, th.ID, input)
 	if err != nil {
 		return fail(SendFailureReason(err), true, true)
+	}
+	if waitsUnread(res) {
+		run.Status, run.Reason = string(protocol.AutomationRunSkipped), db.ReasonWaitsUnread
+		_ = s.db.UpdateAutomationRun(ctx, run.ID, run.Status, run.Reason, th.ID, "")
+		s.broadcastRun(ctx, a, run.ID)
+		return run, nil
 	}
 	if res.Queued != nil {
 		s.broadcastRun(ctx, a, run.ID) // still queued: the hold's turn links the run (TON-386)
@@ -746,6 +755,7 @@ type WakeupInput struct {
 	// CreatedBy is the person the wake runs as; CreatedByThreadID the agent thread that set it.
 	CreatedBy         string
 	CreatedByThreadID string
+	CausedBy          string // turn.StartTurnInput.CausedBy
 }
 
 // ValidateWakeTime checks a timer's fire time: at least a minute and at most 7 days out.
@@ -791,6 +801,7 @@ func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.
 			CreatedByThreadID: in.CreatedByThreadID,
 		},
 		WorkspaceID: in.WorkspaceID,
+		CausedBy:    in.CausedBy,
 	}, in.FireAt, MaxPendingWakeupsPerThread)
 	if err != nil {
 		return protocol.ThreadWakeup{}, err
@@ -903,6 +914,7 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 	res, err := s.hooks.Send(ctx, th.ID, turn.StartTurnInput{
 		Message:  message,
 		UserID:   w.CreatedByUserID,
+		CausedBy: w.CausedBy,
 		AutoWake: true,
 		Source:   src,
 	})
@@ -910,7 +922,7 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 		_ = s.db.SetWakeupResult(ctx, w.ID, "", SendFailureReason(err))
 		return
 	}
-	if res.Queued == nil { // else its turn links it after the hold
+	if res.Queued == nil || waitsUnread(res) { // else its turn links it after the hold
 		_ = s.db.SetWakeupResult(ctx, w.ID, sentTurnID(res), "")
 	}
 }

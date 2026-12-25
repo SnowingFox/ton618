@@ -333,7 +333,8 @@ func TestWorkstreamQueueSkipsLeaversAndJoinsBehindWaiters(t *testing.T) {
 	}
 }
 
-func TestWorkstreamSystemWakeActsAsLastMember(t *testing.T) {
+// Nobody set the wake off (the clock): it runs as the creator, whoever wrote last, and never as somebody who left.
+func TestWorkstreamSystemWakeActsAsItsCreator(t *testing.T) {
 	e := newWorkstreamEnv(t)
 	ctx := context.Background()
 	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "start", UserID: "u-bob"}); err != nil {
@@ -344,7 +345,6 @@ func TestWorkstreamSystemWakeActsAsLastMember(t *testing.T) {
 	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
 		t.Fatal(err)
 	}
-	// A crew update (no sender) continues for Bob.
 	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "[crew update]", AutoWake: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -353,17 +353,8 @@ func TestWorkstreamSystemWakeActsAsLastMember(t *testing.T) {
 	if err := e.coord.WaitThreadIdle(ctx, wsThreadID); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.turnUsers(); strings.Join(got, ",") != "u-bob,u-bob" {
+	if got := e.turnUsers(); strings.Join(got, ",") != "u-bob,u-alice" {
 		t.Fatalf("wake acted as %v", got)
-	}
-	// Bob left: the next wake runs as nobody (it is refused, never as Alice).
-	e.store.mu.Lock()
-	th := e.store.threads[wsThreadID]
-	th.EditorUserIDs = nil
-	e.store.threads[wsThreadID] = th
-	e.store.mu.Unlock()
-	if _, err := e.coord.StartTurn(ctx, wsThreadID, turn.StartTurnInput{Message: "[crew update]", AutoWake: true}); !errors.Is(err, turn.ErrWorkstreamNoSender) {
-		t.Fatalf("wake after leaving = %v", err)
 	}
 }
 

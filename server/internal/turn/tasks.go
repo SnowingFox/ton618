@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -140,8 +141,9 @@ func (c *Coordinator) ResumeTask(ctx context.Context, threadID, taskID, message 
 		title = "Subagent"
 	}
 	res, err := c.SendOrSteer(ctx, threadID, StartTurnInput{
-		Message: ResumeTaskPrompt(title, task.AgentID, message),
-		UserID:  SenderFrom(ctx), // the resume note is the caller's text
+		Message:  ResumeTaskPrompt(title, task.AgentID, message),
+		UserID:   SenderFrom(ctx), // the resume note is the caller's text
+		CausedBy: auth.CauseFrom(ctx),
 	})
 	if err != nil {
 		return ResumeResult{}, err

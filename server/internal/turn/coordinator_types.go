@@ -193,7 +193,10 @@ type StartTurnInput struct {
 	PlanMode            *bool
 	PermissionMode      string
 	UserID              string
-	PromptPrefix        string
+	// CausedBy is the person who is confirmed to have caused this, "" = not known. Whoever knows it says so: it is
+	// never taken from UserID (TurnRecord.CausedBy, TON-499).
+	CausedBy     string
+	PromptPrefix string
 	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
 	// they do not reset the per-bot consecutive auto-wake cap.
 	AutoWake bool
