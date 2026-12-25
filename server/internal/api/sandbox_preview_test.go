@@ -358,6 +358,8 @@ func TestSandboxPreviewSecurityAndLifecycleEndToEnd(t *testing.T) {
 	if portPreview.ThreadID != th.ID || portPreview.WorkspaceID != f.teamWS.ID || portPreview.OwnerUserID != f.creator.ID {
 		t.Fatalf("preview not pinned to turn thread/workspace/owner: %+v", portPreview)
 	}
+	// What follows is about a preview that a person opened to everybody with the link (TON-511).
+	f.openToEverybody(portPreview.ID)
 
 	// 4. H-2: Read-only side-thread turn token MUST NOT expose (port or HTML) or revoke previews!
 	t.Run("H-2 side-thread turn token rejected on create and revoke", func(t *testing.T) {

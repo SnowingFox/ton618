@@ -199,7 +199,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		visRaw = in.Visibility
 	}
 
-	vis, err := ValidatePreviewVisibility(visRaw)
+	vis, note, err := agentPreviewVisibility(kind, visRaw)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_visibility", err.Error())
 		return
@@ -313,6 +313,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := s.sandboxPreviewView(r.Context(), p, created)
+	view.Note = note
 	s.emitPreviewActionCard(r.Context(), th.ID, view)
 	s.broadcastPreviewUpdated(r.Context(), th)
 	s.purgeExpiredSandboxPreviews(r.Context())
