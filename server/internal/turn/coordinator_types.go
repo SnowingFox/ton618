@@ -175,6 +175,11 @@ type PeerProxy interface {
 	GetContextUsage(ctx context.Context, threadID string) (*protocol.ThreadContextUsage, error)
 }
 
+// FullStopPeer is optionally implemented by a PeerProxy that can also end background work (Coordinator.StopAll).
+type FullStopPeer interface {
+	StopAll(ctx context.Context, threadID string) error
+}
+
 // StartTurnInput holds user-supplied parameters for launching a turn on an existing thread.
 type StartTurnInput struct {
 	Message             string

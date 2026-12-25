@@ -47,8 +47,8 @@ import {
 } from "../settings/responsive";
 import { hasIncludedPlan } from "./billing-checkout-model";
 import { useCreditsAccount } from "./credits-account";
-import { creditsNeeds, officialPausedUntil, type CreditsNeed, type LastTurnError } from "./credits-model";
-import { OfficialUsedUpDialog } from "./official-used-up-dialog";
+import { creditsNeeds, officialOffer, type CreditsNeed, type LastTurnError } from "./credits-model";
+import { OfficialNoPaymentDialog } from "./official-no-payment-dialog";
 import {
   BillingIntervalToggle,
   BillingUnavailableNotice,
@@ -137,7 +137,7 @@ export function FundingSheet({
   const nav = useOptionalNavigation();
   const meQuery = useAuthMe({ enabled: open });
   const bootstrapQuery = useBootstrap({ enabled: open });
-  const { account, isLoading } = useCreditsAccount({ enabled: open });
+  const { account, isLoading, modelsLoading, reloadModels } = useCreditsAccount({ enabled: open });
   const plansQuery = useBillingPlans({ enabled: open });
   const checkoutPlan = useCheckoutPlan();
   const checkoutCredits = useCheckoutCredits();
@@ -174,11 +174,14 @@ export function FundingSheet({
   // No payment provider on this server (TON-106): no buy buttons, a calm notice instead.
   const checkoutUnavailable =
     Boolean(account) && !billingCheckoutAvailable(account);
-  const needsLlm = needs.includes("llm");
-  // At the service's cap a payment for Official models buys nothing, whatever the balance is: no form, and nothing that
-  // submits one. The balance can change while this is open, for example when another admin adds credits.
-  const paused = needsLlm && Boolean(officialPausedUntil(account));
-  const canBuy = canManage && !checkoutUnavailable && !paused;
+  // `needs` is why this was opened. What a payment brings can change while it is open: the cap, another admin's credits, the
+  // model list. So the form and its handlers ask again. Where Official has nothing for this person, or the list can't be
+  // loaded, Cloud alone is left.
+  const offer = needs.includes("llm") ? officialOffer(account) : undefined;
+  const needsLlm = offer === "yes";
+  const cloudAlone = needs.includes("machine") && (offer === "none" || (offer === "unknown" && !modelsLoading));
+  const noPayment = !offer || offer === "yes" || cloudAlone ? undefined : offer;
+  const canBuy = canManage && !checkoutUnavailable && !noPayment;
   const showNonAdminNotice =
     !meQuery.isLoading && !canManage && !checkoutUnavailable;
 
@@ -269,7 +272,9 @@ export function FundingSheet({
   };
 
   if (included || (open && isLoading)) return null;
-  if (account && paused) return <OfficialUsedUpDialog account={account} open={open} onOpenChange={onOpenChange} />;
+  if (account && noPayment) {
+    return <OfficialNoPaymentDialog account={account} offer={noPayment} checking={modelsLoading} onRetry={() => void reloadModels()} open={open} onOpenChange={onOpenChange} />;
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

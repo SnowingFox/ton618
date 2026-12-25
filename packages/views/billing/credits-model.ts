@@ -1,4 +1,5 @@
-import type { BillingAccount, TurnRecord } from "@ton618/core";
+import type { BillingAccount, ModelCatalogEntry, TurnRecord } from "@ton618/core";
+import { billingCheckoutAvailable } from "./billing-checkout-model";
 
 /**
  * Credits only matter for what ton618 bills: Official models and cloud machines (TON-92).
@@ -24,6 +25,33 @@ export function isOfficialSelection(
   routeKind?: string,
 ): boolean {
   return routeKind === "official" || routeId === "official" || Boolean(modelKey?.startsWith("official/"));
+}
+
+/**
+ * The person's own model list has no Official model: the operator has no supply for them (TON-502). The gateway can still be
+ * connected, for somebody else. False while the list isn't there.
+ */
+export function hasNoOfficialModel(models: readonly ModelCatalogEntry[] | undefined): boolean {
+  return Boolean(models) && !models!.some((m) => m.routeKind === "official");
+}
+
+/** The account for questions about paying: what the server said, plus what the app knows besides (`useCreditsAccount`). */
+export type CreditsAccount = BillingAccount & {
+  /** Whether the person's own model list has Official models. "unknown" while it isn't there, also after it failed to load. */
+  officialModels: "some" | "none" | "unknown";
+};
+
+/**
+ * What a payment for Official models brings this person right now (TON-502). Only "yes" may offer one. Everything that offers
+ * or submits a payment asks this again when the account or the model list changes, also while it is open.
+ */
+export type OfficialOffer = "yes" | "paused" | "none" | "unknown";
+
+export function officialOffer(account: CreditsAccount | undefined): OfficialOffer {
+  if (!account) return "unknown";
+  if (account.officialModels === "none") return "none";
+  if (officialPausedUntil(account)) return "paused";
+  return account.officialModels === "some" ? "yes" : "unknown";
 }
 
 /** Whether this server charges credits at all. Older servers omit the flag: infer it. */
@@ -74,7 +102,7 @@ const REFUSAL_COUNTS_MS = 5 * 60_000;
  * the place of such an offer: whoever can send by the account still can, and the server decides, because the operator may
  * have raised the cap.
  */
-export function withRefusal(account: BillingAccount | undefined, readAt: number, error: LastTurnError | undefined, now = new Date()): BillingAccount | undefined {
+export function withRefusal<A extends BillingAccount>(account: A | undefined, readAt: number, error: LastTurnError | undefined, now = new Date()): A | undefined {
   if (!account || !error || !refusedAtTheCap(error, now) || officialPausedUntil(account) || freeModelsLeft(account) > 0) return account;
   if (readAt > Date.parse(error.completedAt ?? error.startedAt) + REFUSAL_COUNTS_MS) return account;
   return { ...account, officialPausedUntil: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString() };
@@ -95,11 +123,12 @@ export function cloudNeedsFunding(account: BillingAccount | undefined): boolean 
 
 /** Which billed things the current choice needs and can't get. Empty = nothing to say. */
 export function creditsNeeds(
-  account: BillingAccount | undefined,
+  account: CreditsAccount | undefined,
   ctx: CreditsContext,
 ): CreditsNeed[] {
   const needs: CreditsNeed[] = [];
-  if (ctx.usesOfficialModel && creditsExhausted(account) && freeModelsLeft(account) <= 0) needs.push("official");
+  // Without an Official model for them the thread says so, and names the way out: another model.
+  if (ctx.usesOfficialModel && officialOffer(account) !== "none" && creditsExhausted(account) && freeModelsLeft(account) <= 0) needs.push("official");
   if (ctx.runsOnCloud && cloudNeedsFunding(account)) needs.push("cloud");
   return needs;
 }
@@ -115,14 +144,14 @@ export interface CreditsNoticeCopy {
 
 /** Calm, specific copy for the composer notice. Undefined when there's nothing to say. */
 export function creditsNoticeCopy(
-  account: BillingAccount | undefined,
+  account: CreditsAccount | undefined,
   needs: readonly CreditsNeed[],
   /** The last turn's notice, right above, says already that the free models are used up. */
   saidAbove = false,
 ): CreditsNoticeCopy | undefined {
-  if (needs.length === 0) return undefined;
-  const official = needs.includes("official");
+  const official = needs.includes("official") && officialOffer(account) !== "unknown";
   const cloud = needs.includes("cloud");
+  if (!official && !cloud) return undefined;
   const noPlan = account?.planId === "free" && (account?.balanceMicros ?? 0) <= 0;
   const actionLabel = cloud && noPlan && !official ? "Choose a plan" : "Add credits";
 
@@ -180,13 +209,17 @@ export function creditsNoticeCopy(
 
 /** The Usage page line: only on hosted servers, only when something is actually blocked. */
 export function usageCreditsNotice(
-  account: BillingAccount | undefined,
+  account: CreditsAccount | undefined,
   /** Cloud is offered to this person. Undefined when the server didn't say: then the line doesn't name Cloud. */
   cloudOn: boolean | undefined,
 ): { title: string; body: string; /** Whether money helps. */ addCredits: boolean } | undefined {
   if (!creditsExhausted(account)) return undefined;
-  const paused = account?.officialRoutes === false ? undefined : officialPausedUntil(account);
-  const official = account?.officialRoutes !== false && !paused && freeModelsLeft(account) <= 0;
+  const offer = account?.officialRoutes === false ? "none" : officialOffer(account);
+  const paused = offer === "paused" ? officialPausedUntil(account) : undefined;
+  const official = offer === "yes" && freeModelsLeft(account) <= 0;
+  // Where nothing can be bought, neither the text nor a link says "add credits" (TON-502).
+  const addCredits = billingCheckoutAvailable(account);
+  const until = addCredits ? "until you add credits or your plan renews" : "for now. Credits can't be bought on this server yet";
   if (paused && (!cloudOn || !cloudNeedsFunding(account))) {
     return {
       title: FREE_MODELS_USED_UP,
@@ -196,17 +229,24 @@ export function usageCreditsNotice(
   }
   if (!cloudOn || !cloudNeedsFunding(account)) {
     // No Cloud here, or free Cloud time is left: credits stop only Official models.
+    if (official && account?.modelFree) {
+      return {
+        title: "Your free Official models are used up",
+        body: `They start again on ${freeAgain(account.modelFree.resetsAt)}${addCredits ? ", or go on now with credits" : ""}. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
+        addCredits,
+      };
+    }
     return official
       ? {
           title: "Official models need credits",
-          body: `They pause until you add credits or your plan renews. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
-          addCredits: true,
+          body: `They pause ${until}. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
+          addCredits,
         }
       : undefined;
   }
   return {
     title: "Credits used up",
-    body: `${official ? "Official models and Cloud pause" : "Cloud pauses"} until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.`,
-    addCredits: true,
+    body: `${official ? "Official models and Cloud pause" : "Cloud pauses"} ${until}. Your own subscriptions, API keys and devices aren't affected.`,
+    addCredits,
   };
 }

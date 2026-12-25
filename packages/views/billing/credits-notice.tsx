@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowUpRight, Info } from "lucide-react";
-import { useBillingAccount, useCloudConfig } from "@ton618/core";
+import { useCloudConfig } from "@ton618/core";
 import { Button, cn } from "@ton618/ui";
 import { openModelPicker } from "../model-picker/model-picker";
 import { AppLink } from "../navigation";
@@ -88,11 +88,11 @@ export function ComposerCreditsNotice({
  * isn't, one action. Renders nothing otherwise (and nothing at all on self-hosted servers).
  */
 export function UsageCreditsNotice({ className }: { className?: string }): React.JSX.Element | null {
-  const accountQuery = useBillingAccount();
+  const { account, modelsLoading } = useCreditsAccount();
   const cloud = useCloudConfig();
-  const notice = usageCreditsNotice(accountQuery.data, cloud.data?.enabled);
-  // Not before Cloud's answer: the text would change under the reader's eyes.
-  if (!notice || cloud.isLoading) return null;
+  const notice = usageCreditsNotice(account, cloud.data?.enabled);
+  // Not before Cloud's and the models' answers: the text would change under the reader's eyes.
+  if (!notice || cloud.isLoading || modelsLoading) return null;
   return (
     <div
       role="status"

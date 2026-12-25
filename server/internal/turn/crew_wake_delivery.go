@@ -35,14 +35,14 @@ const (
 // maybeNotifyCaptainCrewEvent tells a crew thread's captain about something in a turn that still runs. How
 // the turn ends goes through writeTurnEnd and sendCrewUpdate.
 func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread protocol.Thread, status, summary string) {
-	index := 0
+	index, turnID := 0, ""
 	c.mu.RLock()
 	if m := c.active[thread.ID]; m != nil {
-		index = m.turnIndex
+		index, turnID = m.turnIndex, m.turnID
 	}
 	c.mu.RUnlock()
 	if wakeID, err := c.crewWakeTarget(ctx, thread); err == nil && wakeID != "" {
-		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{TurnIndex: index, Status: status, Summary: lastLineSummary(summary, 180)})
+		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{TurnIndex: index, TurnID: turnID, Status: status, Summary: lastLineSummary(summary, 180)})
 	}
 }
 
@@ -167,7 +167,31 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 		c.settleCrewUpdates(storedUpdateIDs(source))
 		return false
 	}
+	var parts []crewWakePart
+	if err == nil {
+		var bot protocol.Thread
+		if bot, err = c.store.GetThread(ctx, botID); err == nil {
+			parts, err = c.crewWakeParts(ctx, bot, source)
+		}
+		for _, p := range parts {
+			if p.starts {
+				started = c.deliverCrewPart(ctx, botID, message, p) || started
+			} else if waitErr := c.noteCrewUpdates(ctx, bot, p.source); waitErr != nil {
+				err = waitErr
+			}
+		}
+	}
+	if err != nil {
+		log.Printf("thread %s: crew update not delivered yet: %s", botID, errkind.Of(err))
+	}
+	return started
+}
+
+// deliverCrewPart delivers updates that act for the same person.
+func (c *Coordinator) deliverCrewPart(ctx context.Context, botID, message string, part crewWakePart) (started bool) {
+	source := part.source
 	var res SendResult
+	var err error
 	for try := 1; err == nil; try++ { // again without the updates that another server delivered meanwhile
 		var left *protocol.MessageSource
 		if left, err = c.withoutDelivered(ctx, source); err != nil {
@@ -183,11 +207,11 @@ func (c *Coordinator) deliverCrewWakeLocal(botID, message string, source *protoc
 			source = left
 		}
 		var held bool
-		if held, err = c.holdCrewUpdate(ctx, botID, message, source); held {
+		if held, err = c.holdCrewUpdate(ctx, botID, message, source, part.userID); held {
 			return false // stored, and settled with it
 		}
 		if err == nil {
-			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, AutoWake: true, Source: source})
+			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, UserID: part.userID, AutoWake: true, Source: source})
 		}
 		if err == nil {
 			break
@@ -243,7 +267,7 @@ func (c *Coordinator) withoutDelivered(ctx context.Context, source *protocol.Mes
 // crewWakeEvents is the reverse of crewWakeSource.
 func crewWakeEvents(source *protocol.MessageSource) (evs []crewWakeEvent) {
 	for _, item := range source.Items {
-		evs = append(evs, crewWakeEvent{UpdateID: item.UpdateID, ThreadID: item.ThreadID, Code: item.ThreadCode, Title: item.Title, Status: item.Status,
+		evs = append(evs, crewWakeEvent{UpdateID: item.UpdateID, TurnID: item.TurnID, ThreadID: item.ThreadID, Code: item.ThreadCode, Title: item.Title, Status: item.Status,
 			IssueCode: item.IssueCode, IssueStatus: item.IssueStatus, Branch: item.Branch, Summary: item.Summary,
 			StackParent: item.StackParent, StackBehind: item.StackBehind, RestackChildren: item.RestackChildren})
 	}
@@ -260,19 +284,6 @@ func storedUpdateIDs(source *protocol.MessageSource) (ids []string) {
 		}
 	}
 	return ids
-}
-
-// drop gives up on what the auto-wake cap holds back.
-func (w *crewWakeCoalescer) drop(b *botWakeBucket) {
-	var ids []string
-	for _, ev := range b.events {
-		if ev.UpdateID != "" {
-			ids = append(ids, ev.UpdateID)
-		}
-	}
-	if len(ids) > 0 && w.dropped != nil {
-		w.dropped(ids)
-	}
 }
 
 func (w *crewWakeCoalescer) delivered() {

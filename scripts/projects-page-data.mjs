@@ -65,13 +65,13 @@ export function answers({ role = "member", empty = false, projects = PROJECTS, c
 }
 
 /** Opens a page of the fixture on these answers. */
-export async function openPage(browser, { script, css, path = "/projects", dark = false, width = 1440, height = 900, data = answers(), scale = 1, onRequest } = {}) {
-  const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height }, deviceScaleFactor: scale, hasTouch: width < 640, reducedMotion: "reduce" });
+export async function openPage(browser, { script, css, path = "/projects", dark = false, width = 1440, height = 900, data = answers(), scale = 1, onRequest, sockets, touch = width < 640 } = {}) {
+  const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height }, deviceScaleFactor: scale, hasTouch: touch, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const errors = [], sent = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await context.routeWebSocket("**/*", (socket) => socket.close());
+  await context.routeWebSocket("**/*", (socket) => (sockets ? sockets.push(socket) : socket.close()));
   await context.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url());
     if (url.hostname !== "fixture.invalid") return route.abort();

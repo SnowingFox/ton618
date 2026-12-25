@@ -515,7 +515,7 @@ func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, captai
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = s.coordinator.SendOrSteer(ctx, f.CaptainID, turn.StartTurnInput{
+		_, _ = s.coordinator.Wake(ctx, f.CaptainID, turn.StartTurnInput{
 			Message:  msg,
 			UserID:   callerUserID,
 			AutoWake: true,
@@ -523,7 +523,7 @@ func (s *Server) wakeCaptainForProposal(r *http.Request, f protocol.Flow, captai
 				Kind: protocol.MessageSourceThread, ThreadID: sender.ID,
 				ThreadCode: strings.TrimSpace(sender.Code), Title: strings.TrimSpace(sender.Title),
 			},
-		})
+		}, callerUserID)
 	}()
 }
 

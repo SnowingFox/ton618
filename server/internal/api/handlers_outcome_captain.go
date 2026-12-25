@@ -276,21 +276,28 @@ func isDigits(s string) bool {
 	return true
 }
 
-// wakeCaptainForOutcome tells the captain about an owner decision (Track goal, budget, stop…).
+// wakeCaptainForOutcome tells the captain about an owner decision (Track goal, budget, stop…). A person who decides
+// acts for themselves. What an agent sets off follows the rule for wakes (TON-499).
 func (s *Server) wakeCaptainForOutcome(r *http.Request, o protocol.Outcome, msg string) {
 	if s.coordinator == nil || strings.TrimSpace(msg) == "" {
 		return
 	}
 	_, callerUserID := s.machineWorkspace(r)
+	input := turn.StartTurnInput{
+		Message:  "[outcome] " + msg,
+		UserID:   callerUserID,
+		AutoWake: true,
+		Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
+	}
+	byAgent := s.isAgentRequest(r)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = s.coordinator.SendOrSteer(ctx, o.CaptainID, turn.StartTurnInput{
-			Message:  "[outcome] " + msg,
-			UserID:   callerUserID,
-			AutoWake: true,
-			Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
-		})
+		if byAgent {
+			_, _ = s.coordinator.Wake(ctx, o.CaptainID, input, callerUserID)
+			return
+		}
+		_, _ = s.coordinator.SendOrSteer(ctx, o.CaptainID, input)
 	}()
 }
 

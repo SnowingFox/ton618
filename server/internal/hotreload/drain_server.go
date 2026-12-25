@@ -26,6 +26,7 @@ type TurnController interface {
 	SteerTurnWithAttachments(ctx context.Context, threadID, text string, attachments []protocol.TurnAttachment) (protocol.SteerReceipt, error)
 	CancelSteer(ctx context.Context, threadID, steerID string) error
 	CancelTurn(ctx context.Context, threadID string) error
+	StopAll(ctx context.Context, threadID string) error
 	DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error
 	AnswerQuestion(ctx context.Context, threadID, questionID string, answers protocol.QuestionAnswers, skipped bool) error
 	StopTask(ctx context.Context, threadID, taskID string) error
@@ -392,7 +393,11 @@ func (d *DrainServer) handleMarkForOwner(w http.ResponseWriter, r *http.Request)
 
 func (d *DrainServer) handleCancel(w http.ResponseWriter, r *http.Request) {
 	threadID := chi.URLParam(r, "id")
-	if err := d.ctrl.CancelTurn(r.Context(), threadID); err != nil {
+	stop := d.ctrl.CancelTurn
+	if r.URL.Query().Get("all") == "1" {
+		stop = d.ctrl.StopAll
+	}
+	if err := stop(r.Context(), threadID); err != nil {
 		writePeerTurnErr(w, err)
 		return
 	}

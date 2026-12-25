@@ -121,7 +121,7 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 		}
 		s.wakeCaptainOnBudget(o, fmt.Sprintf("%s paused: the budget is used up ($%.2f of $%.2f). Stop starting crew work for it. "+
 			"If more is worth it, ask once with `ton outcomes budget %s request <usd> --reason '...'`; the owner decides on the card.",
-			o.Code, b.SpentUSD, b.TotalUSD, o.Code))
+			o.Code, b.SpentUSD, b.TotalUSD, o.Code), s.db.OutcomeSpendThreads(ctx, o))
 		s.broadcastOutcomeState(ctx, o.WorkspaceID, o.ID)
 	case outcomeShouldResume(o.Status, b):
 		next := protocol.OutcomeRunning
@@ -145,18 +145,25 @@ func (s *Server) applyOutcomeBudget(ctx context.Context, st db.OutcomeState) {
 	}
 }
 
-func (s *Server) wakeCaptainOnBudget(o protocol.Outcome, msg string) {
+// wakeCaptainOnBudget: spentBy are the threads whose turns led to it (nil = only the clock did). The last one says who
+// set it off (TON-499).
+func (s *Server) wakeCaptainOnBudget(o protocol.Outcome, msg string, spentBy []string) {
 	if s.coordinator == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = s.coordinator.SendOrSteer(ctx, o.CaptainID, turn.StartTurnInput{
+		who, err := s.db.LastMover(ctx, db.Moved{ThreadIDs: spentBy})
+		if err != nil {
+			log.Printf("outcomes: wake for %s: %s", o.Code, errkind.Of(err))
+			return
+		}
+		_, _ = s.coordinator.Wake(ctx, o.CaptainID, turn.StartTurnInput{
 			Message:  "[outcome] " + msg,
 			AutoWake: true,
 			Source:   &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, OutcomeID: o.ID, Metric: o.Metric, Title: o.Code},
-		})
+		}, who)
 	}()
 }
 

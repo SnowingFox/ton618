@@ -210,6 +210,8 @@ func (n *agentNodes) Disconnect(id string) {
 	n.mu.Unlock()
 }
 
+func (n *agentNodes) Drop(id, _ string) { n.Disconnect(id) }
+
 // smokeAgent builds the linux agent once (TON618_SMOKE_AGENT = a prebuilt path skips the build),
 // uploaded into the sandbox like a server with a hosted build does.
 func smokeAgent(t *testing.T) func(arch string) ([]byte, error) {

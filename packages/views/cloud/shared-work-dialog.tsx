@@ -1,7 +1,9 @@
 import * as React from "react";
 import { useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { CAPTAIN_CHANGED, useAgreedCaptain } from "../captains/agreed-captain";
 import { onDeletionStart } from "../common/deletion-attempt";
+import { deletionNotice } from "../common/deletion-notices";
 import { useNavigation } from "../navigation";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 
@@ -15,13 +17,13 @@ export function SharedWorkDialogHost(): React.JSX.Element | null {
   return refusal && <SharedWorkDialog key={refusal.at} refusal={refusal} onClose={() => close(refusal.at)} />;
 }
 
-function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
+function SharedWorkDialog({ refusal: { work, what, name: title, agreed, retry, open, at, problem: refused }, onClose }: { refusal: SharedWorkRefusal; onClose: () => void }): React.JSX.Element {
   const [problem, setProblem] = React.useState(refused ?? "");
   const [doing, setDoing] = React.useState<"save" | "end" | null>(null);
   const end = useKillCloudSandbox();
   const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
   const busy = doing !== null || end.isPending;
-  // It doesn't say what it deletes. So it closes, also while it saves, when the person leaves the page or deletes something else.
+  // Not every deletion says its name here. So it closes, also while it saves, when the person leaves the page or deletes something else.
   const { pathname } = useNavigation();
   const page = React.useRef(pathname);
   const close = React.useRef(onClose);
@@ -30,6 +32,12 @@ function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: ref
     if (page.current !== pathname) close.current();
   }, [pathname]);
   React.useEffect(() => onDeletionStart(() => close.current()), []);
+  // Not while something runs: then its answer says what happened, and the next step looks at the captain itself.
+  const now = useAgreedCaptain(open && !busy ? agreed : undefined, (why) => {
+    onClose();
+    if (why === "changed") deletionNotice("message", CAPTAIN_CHANGED);
+  });
+  const name = now?.title ?? title;
   const onError = (e: Error) => {
     clear();
     setProblem(e.message);
@@ -46,7 +54,7 @@ function SharedWorkDialog({ refusal: { work, what, retry, open, at, problem: ref
       <DialogContent forceBackdrop className="sm:max-w-[420px]" data-slot="shared-work-dialog">
         <DialogTitle className="pr-6">Save the shared sandbox first</DialogTitle>
         <DialogDescription>
-          Work of {work.threads === 1 ? "1 thread" : `${work.threads} threads`} is only in a sandbox that several threads share. After the {what} is deleted, nobody could get it out of there, so nothing was deleted.
+          Work of {work.threads === 1 ? "1 thread" : `${work.threads} threads`} is only in a sandbox that several threads share. After {name ?? `the ${what}`} is deleted, nobody could get it out of there, so nothing was deleted.
         </DialogDescription>
         {asked && <EndSandboxWarning sandbox={asked} className="text-sm" />}
         {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}

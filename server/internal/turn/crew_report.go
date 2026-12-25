@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -25,26 +26,40 @@ const (
 
 // CrewAtWorkStore is the optional Store extension (satisfied by *db.DB) that knows which crew work.
 type CrewAtWorkStore interface {
-	CrewAtWork(ctx context.Context, botID string) ([]string, error)
+	CrewAtWork(ctx context.Context, botID string) ([]db.CrewAtWork, error)
 }
 
-// workingCrew are the crew threads that run a turn and report to botID, all of them. known is false when that
-// can't be read.
+// workingCrew are the crew threads that run a turn and report to botID, all of them but those that another person
+// set to work: their end wakes nobody (TON-499). known is false when that can't be read.
 func (c *Coordinator) workingCrew(ctx context.Context, botID string) (ids []string, known bool) {
 	store, ok := c.store.(CrewAtWorkStore)
 	if !ok {
 		return nil, false
 	}
-	ids, err := store.CrewAtWork(ctx, botID)
+	bot, err := c.store.GetThread(ctx, botID)
+	var crew []db.CrewAtWork
+	if err == nil {
+		crew, err = store.CrewAtWork(ctx, botID)
+	}
+	// This server doesn't see the turns of the one that replaces it. Else a crash leaves the status behind.
+	replaced := c.crewWakeForwardSet()
+	for _, w := range crew {
+		if err != nil {
+			break
+		}
+		if !replaced && !c.IsTurnActive(w.ThreadID) {
+			continue
+		}
+		var wakes bool
+		if _, wakes, err = c.WakeActsFor(ctx, bot, w.ActsFor); wakes {
+			ids = append(ids, w.ThreadID)
+		}
+	}
 	if err != nil {
 		log.Printf("thread %s: its crew can't be read: %s", botID, errkind.Of(err))
 		return nil, false
 	}
-	if c.crewWakeForwardSet() {
-		return ids, true // this server is being replaced and doesn't see the turns of the new one
-	}
-	// A crash leaves the status behind.
-	return slices.DeleteFunc(ids, func(id string) bool { return !c.IsTurnActive(id) }), true
+	return ids, true
 }
 
 // noCrewWorks lets the end of a batch past the cap on wakes without a person.

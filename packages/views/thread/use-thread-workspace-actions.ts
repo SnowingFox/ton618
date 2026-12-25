@@ -431,18 +431,6 @@ export function useThreadWorkspaceActions({
     [threadId, setDraft, setActiveWorkspaceTab],
   );
 
-  const handlePinToggle = () => {
-    if (!thread) return;
-    updateThread.mutate(
-      { id: thread.id, patch: { pinned: !thread.pinned } },
-      {
-        onSuccess: () =>
-          toast.success(thread.pinned ? "Unpinned thread" : "Pinned thread"),
-        onError: (err) => toast.error(err.message),
-      },
-    );
-  };
-
   const handlePromoteToCaptain = () => {
     if (!thread) return;
     updateThread.mutate(
@@ -451,21 +439,6 @@ export function useThreadWorkspaceActions({
         onSuccess: () => {
           toast.success("Promoted thread to Bot");
           nav.push(captainRoutePath({ id: thread.id, captainKind: thread.captainKind }));
-        },
-        onError: (err) => toast.error(err.message),
-      },
-    );
-  };
-
-  const handleArchiveToggle = () => {
-    if (!thread) return;
-    const nextArchived = !thread.archived;
-    updateThread.mutate(
-      { id: thread.id, patch: { archived: nextArchived } },
-      {
-        onSuccess: () => {
-          toast.success(nextArchived ? "Thread archived" : "Thread unarchived");
-          if (nextArchived) nav.push("/new");
         },
         onError: (err) => toast.error(err.message),
       },
@@ -538,9 +511,7 @@ export function useThreadWorkspaceActions({
     handleSelectIssue,
     handleOpenFile,
     handleReferenceInChat,
-    handlePinToggle,
     handlePromoteToCaptain,
-    handleArchiveToggle,
     handleDeleteThread,
   };
 }

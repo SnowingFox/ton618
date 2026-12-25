@@ -14,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
@@ -43,6 +44,7 @@ type cloudNodesUp struct{}
 
 func (cloudNodesUp) Connected(string) bool { return true }
 func (cloudNodesUp) Disconnect(string)     {}
+func (cloudNodesUp) Drop(string, string)   {}
 
 // cloudStore adds the sandbox request id column to memStore.
 type cloudStore struct {
@@ -50,6 +52,14 @@ type cloudStore struct {
 	mu    sync.Mutex
 	reqs  map[string]string
 	setup map[string]*protocol.ThreadCheckoutStatus
+	env   *machines.EnvironmentSpec // of every project (nil = none has one)
+}
+
+func (s *cloudStore) GetEnvironmentByProject(context.Context, string) (machines.Environment, error) {
+	if s.env == nil {
+		return machines.Environment{}, db.ErrNotFound
+	}
+	return machines.Environment{Spec: *s.env}, nil
 }
 
 func (s *cloudStore) SetTurnSetupStatus(_ context.Context, turnID string, st *protocol.ThreadCheckoutStatus) error {
@@ -106,6 +116,7 @@ func cloudThreadRow(t *testing.T, pg *db.DB, wsID, id string) {
 // "th-cloud" on project "p-skills" (repoURL "" = a folder-only project).
 type cloudTurnEnv struct {
 	pg    *db.DB
+	svc   *sandbox.Service
 	f     *machineTurnFixture
 	cs    *cloudStore
 	bc    *captureBroadcaster
@@ -129,12 +140,19 @@ func newCloudTurnEnv(t *testing.T, repoURL string, mutate func(*protocol.Project
 // newCloudTurnEnvRoute: route nil = the thread has no route of its own (subscription fallback).
 func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Project), route *turn.RouteInfo) *cloudTurnEnv {
 	t.Helper()
+	return newCloudTurnEnvOn(t, repoURL, mutate, route, fake.Options{}, cloudNodesUp{})
+}
+
+// newCloudTurnEnvOn: with a provider and agent connections of the test's own.
+func newCloudTurnEnvOn(t *testing.T, repoURL string, mutate func(*protocol.Project), route *turn.RouteInfo, provider fake.Options, nodes sandbox.Nodes) *cloudTurnEnv {
+	t.Helper()
 	pg, wsID := cloudFixture(t)
 	ctx := context.Background()
 
 	// The sandbox: a fake provider service in this workspace's DB, recorded (no processes).
 	svcID := fmt.Sprintf("svc_turn_%d", time.Now().UnixNano())
-	drv := fake.New(fake.Options{Record: true, TickEvery: 50 * time.Millisecond})
+	provider.Record, provider.TickEvery = true, 50*time.Millisecond
+	drv := fake.New(provider)
 	t.Cleanup(drv.Close)
 	if _, err := pg.UpsertCloudService(ctx, db.CloudServiceRow{ID: svcID, Name: svcID, Provider: "fake", Enabled: true, Source: "db", Config: json.RawMessage(`{}`)}, false); err != nil {
 		t.Fatal(err)
@@ -152,7 +170,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 			}
 			return drv, nil
 		}},
-		Tokens: cloudTokens{}, Nodes: cloudNodesUp{}, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud-test.example"})
+		Tokens: cloudTokens{}, Nodes: nodes, ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud-test.example"})
 	if err := svc.LoadServices(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +215,7 @@ func newCloudTurnEnvRoute(t *testing.T, repoURL string, mutate func(*protocol.Pr
 		coord.SetUserRouteResolver(func(context.Context, string, string, string, string) turn.RouteInfo { return r })
 		coord.SetTurnTokenIssuer(&senderIssuer{})
 	}
-	return &cloudTurnEnv{pg: pg, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs, onRun: onRun, onlyUsers: cfg.OnlyUsersFile}
+	return &cloudTurnEnv{pg: pg, svc: svc, f: f, cs: cs, bc: bc, coord: coord, reqs: reqs, onRun: onRun, onlyUsers: cfg.OnlyUsersFile}
 }
 
 // lastCheckout is the last published Setup environment block of th-cloud.

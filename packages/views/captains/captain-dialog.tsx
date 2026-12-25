@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import type { HarnessId } from "@ton618/core";
+import { useThreadAccess, type HarnessId } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -51,6 +51,7 @@ import {
   closeCaptainDialog,
   useCaptainDialogState,
 } from "./captain-dialog-store";
+import { askToDeleteCaptain } from "./delete-captain-question";
 import { useCaptainForm } from "./use-captain-form";
 
 export { AvatarEditor, buildCreateCaptainInput, projectPickPatch };
@@ -96,6 +97,7 @@ export function CaptainForm({
   captainId: string | null;
 }): React.JSX.Element {
   const f = useCaptainForm(captainId);
+  const access = useThreadAccess(f.existing);
 
   return (
     <>
@@ -430,27 +432,6 @@ export function CaptainForm({
               this runtime
             </span>
           ) : f.isEdit && f.existing ? (
-            f.confirmDelete ? (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="xs"
-                  disabled={f.deletePending}
-                  onClick={f.deleteExisting}
-                >
-                  {f.deletePending ? "Deleting…" : "Confirm delete"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => f.setConfirmDelete(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            ) : (
               <div className="flex items-center gap-0.5">
                 <Pressable
                   type="button"
@@ -468,16 +449,17 @@ export function CaptainForm({
                 >
                   Archive
                 </Pressable>
-                <Pressable
-                  type="button"
-                  disabled={f.pending}
-                  onClick={() => f.setConfirmDelete(true)}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive focus-visible:ring-0 disabled:opacity-50"
-                >
-                  Delete
-                </Pressable>
+                {access.canDelete && (
+                  <Pressable
+                    type="button"
+                    disabled={f.pending}
+                    onClick={() => askToDeleteCaptain(f.existing!)}
+                    className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive focus-visible:ring-0 disabled:opacity-50"
+                  >
+                    Delete
+                  </Pressable>
+                )}
               </div>
-            )
           ) : null}
 
           {/* One solid primary; × and Esc close the dialog, so there is no Cancel. */}

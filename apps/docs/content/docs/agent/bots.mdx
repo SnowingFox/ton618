@@ -99,6 +99,8 @@ The same settings are in the **Setup** tab of the panel.
 
 ## The ⋯ menu
 
+The **⋯** at the top right of the captain's page and the one in its row of the sidebar open the same menu. In the sidebar the button shows when you point at the row, and a right click on the row opens the menu too.
+
 <Screenshot src="captain-menu.webp" alt="A captain's ⋯ menu: Move to a device, Captain settings, Pin, Mark as unread with the U shortcut, Share, Copy link, and Archive with the A shortcut" narrow />
 
 | Item | What it does |
@@ -110,6 +112,7 @@ The same settings are in the **Setup** tab of the panel.
 | **Share** | Who can see and edit it; the current setting stands beside it |
 | **Copy link** | Copy a link to the captain |
 | **Archive** `A` | Hide it and its crew from the sidebar; restore any time |
+| **Delete captain** | [Delete it for good](#delete-a-captain), after one question. Only for its owner and workspace admins |
 
 `U` and `A` work while the menu is open. Editing items show only to people who can edit the captain.
 
@@ -151,7 +154,19 @@ ton bots list
 ton bots update <id> --archive
 ```
 
-**Delete** removes the captain and its integration threads, and archives its crew. It can't be undone.
+## Delete a captain
+
+**⋯ → Delete captain** asks once and then deletes the captain for good. The question names what goes and how many of its crew are working right now.
+
+| What | What happens |
+| --- | --- |
+| Its chat, memory, Drive files, flows, automations, outcomes and chat connections | Deleted |
+| Its crew threads | Archived. Turns that still run are stopped, with their background work |
+| Its issues | Stay in the workspace, without a captain. The issues of a **private** captain leave the workspace with it |
+| Its home folder on your computer | Stays |
+| Its cloud sandbox | Deleted. When work in it isn't pushed, ton618 asks about that first |
+
+Its owner and workspace admins can delete a captain. People it is only shared with can't, and neither can an agent.
 
 ## Good to know
 

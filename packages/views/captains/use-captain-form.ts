@@ -23,7 +23,6 @@ import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigat
 import { startPlace } from "../projects/project-access-model";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { runtimePlace, runtimeValueFor } from "./captain-runtime-model";
-import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { useAvatarDraft } from "./use-avatar-draft";
 import { changedCaptainFields } from "./captain-edit-patch";
 import {
@@ -81,7 +80,6 @@ export function useCaptainForm(captainId: string | null) {
   const composer = useComposerStore();
   const createCaptain = useCreateCaptain();
   const updateCaptain = useUpdateCaptain();
-  const deleteBot = useDeleteAskingAboutSandbox("captain");
 
   // What the composers remember is only for a new captain: an edited one has its own project and
   // computer. Their "Cloud" isn't a computer a captain runs on, so it counts as no choice.
@@ -182,7 +180,6 @@ export function useCaptainForm(captainId: string | null) {
   // Add project sub-dialog & edit-mode delete confirmation
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   // Hydrate once the edited captain loads (dialog may open before the query resolves).
   const hydratedRef = React.useRef(Boolean(existing));
@@ -407,8 +404,7 @@ export function useCaptainForm(captainId: string | null) {
   };
 
   const trimmedName = name.trim();
-  const pending =
-    createCaptain.isPending || updateCaptain.isPending || deleteBot.isPending;
+  const pending = createCaptain.isPending || updateCaptain.isPending;
   // Don't block cloud machines before they're awake/probed.
   const harnessBlocked =
     !selectedMachineId && !isHarnessInstalled(selectedTarget, harness);
@@ -514,14 +510,6 @@ export function useCaptainForm(captainId: string | null) {
           toast.error(err.message || "Could not create Captain"),
       },
     );
-  };
-
-  const deleteExisting = () => {
-    if (!existing) return;
-    deleteBot.remove(existing.id, (onPage) => {
-      closeCaptainDialog();
-      if (onPage && isPathnameForThread(nav.pathname, existing.id)) nav.push("/fleet");
-    });
   };
 
   const demoteExisting = () => {
@@ -632,9 +620,6 @@ export function useCaptainForm(captainId: string | null) {
     addProjectOpen,
     setAddProjectOpen,
     projectTriggerRef,
-    confirmDelete,
-    setConfirmDelete,
-    deletePending: deleteBot.isPending,
     pending,
     harnessBlocked,
     recordLoading,
@@ -642,7 +627,6 @@ export function useCaptainForm(captainId: string | null) {
     retryRecord,
     canSubmit,
     submit,
-    deleteExisting,
     demoteExisting,
     archiveExisting,
   };

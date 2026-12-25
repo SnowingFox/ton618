@@ -24,6 +24,7 @@ const (
 type crewWakeEvent struct {
 	UpdateID  string // the turn whose stored update this is ("" = none)
 	TurnIndex int    // the crew thread's turn it is about
+	TurnID    string // set while that turn runs
 	ended     bool   // how that turn ended, not something on the way
 	ThreadID  string
 	Code      string
@@ -58,9 +59,9 @@ type crewWakeCoalescer struct {
 	pending        map[string]*botWakeBucket
 	consecutive    map[string]int
 	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
-	dropped        func(updateIDs []string) // stored updates that will never be delivered
-	crewDone       func(botID string) bool  // no crew of the bot works any more
-	pastCap        map[string]bool          // the end of a batch that went past the cap
+	dropped        func(botID string, source *protocol.MessageSource) // updates that the cap holds back
+	crewDone       func(botID string) bool                            // no crew of the bot works any more
+	pastCap        map[string]bool                                    // the end of a batch that went past the cap
 	delivering     int
 	idle           chan struct{} // closed when delivering is 0 again
 }
@@ -156,18 +157,20 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 // it is counted here only. Two batches for one bot at the same moment may go over the cap by one. The end of
 // the crew's work passes the cap once: a summary would be missing without it.
 func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
-	w.mu.Lock()
-	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
-	w.mu.Unlock()
-	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
-		w.drop(b)
-		return
-	}
 	evs := make([]crewWakeEvent, 0, len(b.order))
 	for _, tid := range b.order {
 		if ev, ok := b.events[tid]; ok {
 			evs = append(evs, ev)
 		}
+	}
+	w.mu.Lock()
+	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
+	w.mu.Unlock()
+	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
+		if len(evs) > 0 && w.dropped != nil {
+			w.dropped(botID, crewWakeSource(evs))
+		}
+		return
 	}
 	if len(evs) > 0 && w.deliver != nil && w.deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs)) {
 		w.count(botID)
@@ -197,6 +200,7 @@ func crewWakeSource(evs []crewWakeEvent) *protocol.MessageSource {
 			StackBehind:     ev.StackBehind,
 			RestackChildren: ev.RestackChildren,
 			UpdateID:        ev.UpdateID,
+			TurnID:          ev.TurnID,
 		})
 	}
 	return src
@@ -850,12 +854,4 @@ func (c *Coordinator) CanAutoWakeCaptain(ctx context.Context, captainID string) 
 		return false
 	}
 	return c.crewWaker.allows(captainID)
-}
-
-// AutoWakeCaptain delivers a server-initiated nudge to a captain the way a crew update does
-// (steers a live turn, else starts one) and counts it toward the auto-wake cap.
-func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error {
-	c.crewWaker.count(captainID)
-	_, err := c.SendOrSteer(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, Source: source})
-	return err
 }

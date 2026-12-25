@@ -61,6 +61,12 @@ func (n cloudNodes) Disconnect(nodeID string) {
 	}
 }
 
+func (n cloudNodes) Drop(nodeID, reason string) {
+	if n.hub != nil {
+		n.hub.Drop(nodeID, reason)
+	}
+}
+
 // cloudDriverFactories builds drivers for service rows.
 func cloudDriverFactories(cfg sandbox.Config, fakeRoot, scope string) map[sandbox.ProviderID]sandbox.DriverFactory {
 	return map[sandbox.ProviderID]sandbox.DriverFactory{

@@ -102,13 +102,17 @@ func (s *Server) handleListThreads(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	s.fillUnread(r, threads)
+	marks := make([]*protocol.Thread, len(threads))
+	for i := range threads {
+		marks[i] = &threads[i]
+	}
+	s.fillUnread(r, marks)
 	writeJSON(w, http.StatusOK, s.threadsForViewer(r, threads))
 }
 
 // fillUnread sets Thread.Unread for the caller's own "Mark as unread" marks (TON-170). Best
 // effort: a failed lookup leaves everything read rather than failing the list.
-func (s *Server) fillUnread(r *http.Request, threads []protocol.Thread) {
+func (s *Server) fillUnread(r *http.Request, threads []*protocol.Thread) {
 	uid := s.callerUserID(r)
 	if uid == "" || len(threads) == 0 {
 		return
@@ -423,17 +427,6 @@ func (s *Server) handleDeleteThread(w http.ResponseWriter, r *http.Request) {
 	existing, ok := s.loadDeletableThread(w, r, id)
 	if !ok || !s.deleteThreadAndSandboxes(w, r, existing, "thread not found") {
 		return
-	}
-	go s.recheckCloudWSThread(id)
-	if s.realtimeHub != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: existing.WorkspaceID,
-			Type:        "thread.deleted",
-			ThreadID:    id,
-		}
-		if ev.ScopeToThread(existing) {
-			s.realtimeHub.BroadcastWorkspaceEvent(ev)
-		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

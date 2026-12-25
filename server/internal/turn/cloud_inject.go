@@ -293,8 +293,10 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		return c.cloudRefresh(ctx, cl, firstNonEmptyStr(in.worktree, in.repoPath), ic.Snapshot, repoEnv)
 	case sandbox.StepStartup:
 		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
-		// lost them (filesystem-only), or a fallback injection that just checked out the repo.
-		if (cl.reused && !in.freshCheckout) || (cl.started.Resumed && !cl.started.RestartedAgent && !in.freshCheckout) {
+		// lost them with its memory (the agent is gone then too), or a fallback injection that just checked
+		// out the repo. An agent that was only slow to come back leaves them running (TON-488).
+		programsGone := cl.started.RestartedAgent && cl.started.MemoryLost
+		if (cl.reused && !in.freshCheckout) || (cl.started.Resumed && !programsGone && !in.freshCheckout) {
 			return skip(protocol.CheckoutStepStartup, "Startup", "processes are still running")
 		}
 		return c.cloudStartup(ctx, cl)

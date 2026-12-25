@@ -2,9 +2,11 @@ import * as React from "react";
 import {
   clampSidebarWidth,
   useShellStore,
+  useWorkspaceStore,
 } from "@ton618/core";
 import { Sheet, SheetContent, TooltipProvider, cn } from "@ton618/ui";
 import { CaptainDialogHost } from "../captains/captain-dialog";
+import { DeleteCaptainDialogHost } from "../captains/delete-captain-question";
 import { SharedWorkDialogHost } from "../cloud/shared-work-dialog";
 import { DeleteSandboxDialogHost } from "../thread/delete-with-sandbox";
 import { NewWorkstreamDialogHost } from "../workstreams/new-workstream-dialog";
@@ -40,6 +42,9 @@ export function Ton618Shell({
   const sidebarWidth = useShellStore((s) => s.sidebarWidth);
   const setSidebarWidth = useShellStore((s) => s.setSidebarWidth);
   const toggleCommandMenu = useShellStore((s) => s.toggleCommandMenu);
+
+  // These dialogs keep their text while they close, and it can name a private captain: another reader gets new ones.
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
 
   const [isResizing, setIsResizing] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -198,7 +203,8 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <CaptainDialogHost />
-          <DeleteSandboxDialogHost />
+          <DeleteCaptainDialogHost key={`DeleteCaptainDialogHost-${reader}`} />
+          <DeleteSandboxDialogHost key={`DeleteSandboxDialogHost-${reader}`} />
           <SharedWorkDialogHost />
           <NewWorkstreamDialogHost />
         </SectionErrorBoundary>

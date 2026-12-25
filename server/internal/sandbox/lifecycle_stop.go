@@ -294,6 +294,29 @@ func (s *Service) endThread(ctx context.Context, threadID, reason string, saveFi
 	}
 }
 
+// RestUnused does now what the idle rule does later, for a sandbox whose threads were archived with their captain: it saves
+// and pauses it, or ends it when it was never used. Only while it is as it was then: whoever used it since, holds it, or
+// restored one of its threads keeps it. The use is checked again on the locked row, when the save begins and when it pauses,
+// because every use changes its version.
+func (s *Service) RestUnused(ctx context.Context, then db.CloudDiskUse) {
+	if s == nil {
+		return
+	}
+	r, err := s.db.GetCloudSandbox(ctx, then.ID)
+	if err != nil || r.State != protocol.CloudSandboxRunning || r.UseCount != then.Use || r.BusyHolder != "" || s.Busy(r.ID) {
+		return
+	}
+	unlock, err := s.tryLockThreads(ctx, r)
+	if err != nil {
+		return // a turn is starting
+	}
+	defer unlock()
+	if open, err := s.db.CloudSandboxHasOpenThread(ctx, r.ID); err != nil || open {
+		return
+	}
+	s.rest(ctx, r, protocol.CloudEndIdle)
+}
+
 // EndDeletedThreads deletes the sandboxes whose permit the deletion of their threads stored.
 func (s *Service) EndDeletedThreads(ctx context.Context, rows []db.CloudSandboxRow) {
 	for _, r := range rows {

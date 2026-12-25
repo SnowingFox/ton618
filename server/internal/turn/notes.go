@@ -44,6 +44,7 @@ type NoteStore interface {
 	ThreadsWithDueNotes(ctx context.Context) ([]string, error)
 	QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error)
 	NoteAgain(ctx context.Context, threadID string, ids []string) (rest []string, err error)
+	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string) error
 	DropOldNotes(ctx context.Context) error
 }
 
@@ -77,14 +78,22 @@ const (
 
 // Tell delivers a message of an agent thread, or of the server, to a thread.
 func (c *Coordinator) Tell(ctx context.Context, threadID string, input StartTurnInput, mode TellMode) (SendResult, error) {
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if uid := strings.TrimSpace(input.UserID); protocol.IsWorkstream(thread) && uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
+		return SendResult{}, ErrWorkstreamNotMember
+	}
+	if _, starts, err := c.WakeActsFor(ctx, thread, input.UserID); err != nil {
+		return SendResult{}, err
+	} else if !starts {
+		return c.waitForOwner(ctx, thread, input, input.UserID, "")
+	}
 	ns, ok := c.store.(NoteStore)
 	// A file is loaded when its turn starts, and one that is gone fails the start: such a message goes alone.
 	if !ok || mode == TellNow || (mode == TellRoutine && (c.window() == 0 || len(input.Attachments) > 0)) {
 		return c.SendOrSteer(ctx, threadID, input)
-	}
-	thread, err := c.store.GetThread(ctx, threadID)
-	if err != nil {
-		return SendResult{}, err
 	}
 	if mode == TellRoutine && !thread.IsCaptain {
 		return c.SendOrSteer(ctx, threadID, input)
@@ -94,9 +103,6 @@ func (c *Coordinator) Tell(ctx context.Context, threadID string, input StartTurn
 	}
 	if err := c.checkSenderDevice(ctx, thread, input); err != nil {
 		return SendResult{}, err
-	}
-	if uid := strings.TrimSpace(input.UserID); protocol.IsWorkstream(thread) && uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
-		return SendResult{}, ErrWorkstreamNotMember
 	}
 	input.Source = sendSource(ctx, input)
 	res, stored, err := c.steerOrNote(ctx, ns, thread, input, mode == TellRoutine)
@@ -158,7 +164,7 @@ func (c *Coordinator) idleAndEmpty(ctx context.Context, threadID string) (bool, 
 
 // holdCrewUpdate lets a routine crew update wait for others. held is false when it has to go out now: news for
 // the owner, a failure, a question or an approval, and a captain that is at work.
-func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string, source *protocol.MessageSource) (held bool, err error) {
+func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string, source *protocol.MessageSource, userID string) (held bool, err error) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || c.window() == 0 || source == nil || source.Report != protocol.CrewReportRoutine ||
 		slices.ContainsFunc(source.Items, func(it protocol.MessageSourceItem) bool { return it.Status == "failed" }) {
@@ -183,7 +189,7 @@ func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string,
 			return false, err
 		}
 	}
-	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, Source: source}, !told)
+	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: userID, Source: source}, !told)
 	return err == nil, err
 }
 

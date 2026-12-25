@@ -1,27 +1,27 @@
 import * as React from "react";
 import { Archive, ArrowDownLeft, Trash2 } from "lucide-react";
-import { useUpdateCaptain } from "@ton618/core";
+import { useThreadAccess, useUpdateCaptain, type Thread } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
-import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
+import { askToDeleteCaptain } from "../captains/delete-captain-question";
 import { useNavigation } from "../navigation";
 
 export interface SetupLifecycleCardProps {
   botId: string;
-  onDeleted?: () => void;
+  /** Undefined until it has loaded. */
+  bot?: Thread;
   onDemoted?: () => void;
 }
 
 export function SetupLifecycleCard({
   botId,
-  onDeleted,
+  bot,
   onDemoted,
 }: SetupLifecycleCardProps): React.JSX.Element {
   const nav = useNavigation();
   const updateCaptain = useUpdateCaptain();
-  const deleteBot = useDeleteAskingAboutSandbox("captain");
+  const access = useThreadAccess(bot);
 
   const [confirmDemote, setConfirmDemote] = React.useState(false);
-  const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   return (
     <section
@@ -71,10 +71,7 @@ export function SetupLifecycleCard({
             type="button"
             variant="outline"
             size="xs"
-            onClick={() => {
-              setConfirmDelete(false);
-              setConfirmDemote(true);
-            }}
+            onClick={() => setConfirmDemote(true)}
           >
             <ArrowDownLeft className="size-3" />
             <span>Demote to thread</span>
@@ -92,8 +89,7 @@ export function SetupLifecycleCard({
               {
                 onSuccess: () => {
                   toast.success("Captain archived");
-                  if (onDeleted) onDeleted();
-                  else nav.push("/fleet");
+                  nav.push("/fleet");
                 },
                 onError: (err) => toast.error(err.message || "Couldn't archive captain"),
               },
@@ -104,44 +100,17 @@ export function SetupLifecycleCard({
           <span>Archive</span>
         </Button>
 
-        {confirmDelete ? (
-          <div className="ml-auto flex items-center gap-1">
-            <Button
-              type="button"
-              variant="destructive"
-              size="xs"
-              disabled={deleteBot.isPending}
-              onClick={() =>
-                deleteBot.remove(botId, (onPage) => {
-                  if (onDeleted) onDeleted();
-                  else if (onPage) nav.push("/fleet");
-                })
-              }
-            >
-              {deleteBot.isPending ? "Deleting…" : "Confirm delete"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => setConfirmDelete(false)}
-            >
-              Cancel
-            </Button>
-          </div>
-        ) : (
+        {access.canDelete && (
           <Button
             type="button"
             variant="destructiveGhost"
             size="xs"
             className="ml-auto"
-            onClick={() => {
-              setConfirmDemote(false);
-              setConfirmDelete(true);
-            }}
+            disabled={!bot}
+            onClick={() => bot && askToDeleteCaptain(bot)}
           >
             <Trash2 className="size-3" />
-            <span>Delete bot</span>
+            <span>Delete captain</span>
           </Button>
         )}
       </div>

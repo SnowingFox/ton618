@@ -136,6 +136,17 @@ func (h *NodeHub) Disconnect(nodeID string) {
 	}
 }
 
+// Drop closes the connection of a device that is known to be dead, before the heartbeats notice. The device may come back at
+// once: its streams wait for it, as after any lost connection.
+func (h *NodeHub) Drop(nodeID, reason string) {
+	h.mu.RLock()
+	rt := h.nodes[nodeID]
+	h.mu.RUnlock()
+	if remote, ok := rt.(*RemoteDaemonNode); ok {
+		remote.drop(reason)
+	}
+}
+
 // SetDisconnectHandler is told when a device is cut off, so a draining predecessor that still
 // runs a turn there cuts it off too.
 func (h *NodeHub) SetDisconnectHandler(fn func(nodeID string)) {
