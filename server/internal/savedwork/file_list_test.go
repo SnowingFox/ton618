@@ -63,7 +63,7 @@ func TestAScanAccountsForEverything(t *testing.T) {
 			put(t, d, "r/in/.git/config", "x")
 		}, paths: []string{"r", "r/in", "w"}, repos: []string{"r", "r/in", "w"}},
 		"a file nobody can read":           {make: func(t *testing.T, d string) { put(t, d, "a", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, doubts: []string{`"a" can't be read`}},
-		"a folder nobody can read":         {make: func(t *testing.T, d string) { put(t, d, "a/b", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, paths: []string{"a"}, doubts: []string{`"a" can't be read`}},
+		"a folder nobody can read":         {make: func(t *testing.T, d string) { put(t, d, "a/b", "x"); must(t, os.Chmod(filepath.Join(d, "a"), 0)) }, doubts: []string{`"a" can't be read`}},
 		"a link to a name that is no text": {make: func(t *testing.T, d string) { must(t, os.Symlink("caf\xe9.txt", filepath.Join(d, "l"))) }, doubts: []string{`"l" links to a name that can't be saved`}},
 		"a repository without a checkout": {make: func(t *testing.T, d string) {
 			put(t, d, "copy.git/HEAD", "ref: refs/heads/main")

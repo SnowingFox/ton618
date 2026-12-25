@@ -3,6 +3,9 @@ package savedwork
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,5 +257,158 @@ func TestACheckoutOfAnAgentHidesNoWork(t *testing.T) {
 	p, err := check(t, save(t, r.dir, roomy))
 	if err != nil || !slices.Equal(p.NotSaved, []string{"r/.claude", "r/.git"}) {
 		t.Errorf("%+v, %v", p, err)
+	}
+}
+
+// Nothing of a folder that is left out is in the save: no file, and no repository that has a checkout there, wherever its own
+// folder is. What lies outside stays.
+func TestALeftOutFolderTakesItsRepositoriesAlong(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	lock := func(r repo, p string) {
+		must(r.t, os.Chmod(filepath.Join(r.dir, p), 0))
+		r.t.Cleanup(func() { _ = os.Chmod(filepath.Join(r.dir, p), 0o755) })
+	}
+	for name, tc := range map[string]struct {
+		make  func(r repo)
+		named []string
+	}{
+		"a secret file above it": {func(r repo) {
+			put(r.t, r.dir, "group/.env", password)
+			lock(r, "group/.env")
+		}, []string{"group/", "group/app/.git"}},
+		"a folder above it": {func(r repo) {
+			put(r.t, r.dir, "group/closed/.env", password)
+			lock(r, "group/closed")
+		}, []string{"group/", "group/app/.git"}},
+		"a folder in another checkout of it": {func(r repo) {
+			r.git("group/app", "worktree", "add", "-q", "--detach", "../../second")
+			put(r.t, r.dir, "second/closed/.env", password)
+			lock(r, "second/closed")
+		}, []string{"second/", "group/app/.git"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepo(t)
+			r.git(".", "init", "-q", "-b", "main", "group/app")
+			put(t, r.dir, "group/app/settings.txt", password)
+			r.git("group/app", "add", ".")
+			r.git("group/app", "commit", "-q", "-m", "x")
+			must(t, os.Remove(filepath.Join(r.dir, "group/app/settings.txt")))
+			tc.make(r)
+			raw := save(t, r.dir, roomy)
+			p, err := check(t, raw)
+			if err != nil || p.Complete {
+				t.Fatalf("%+v, %v", p, err)
+			}
+			for _, want := range tc.named {
+				if !slices.Contains(p.NotSaved, want) {
+					t.Errorf("nothing names %s: %q", want, p.NotSaved)
+				}
+			}
+			dir := noSecretIn(t, raw)
+			if got := (repo{t, dir}).git("r", "show", "HEAD:a.txt"); got != "one" {
+				t.Errorf("the repository outside: %q", got)
+			}
+		})
+	}
+}
+
+// Git's own files are contents like any other.
+func TestGitDataWithTheContentOfASecretFile(t *testing.T) {
+	for name, payload := range map[string]func(r repo) string{
+		"an index file": func(r repo) string {
+			b, err := os.ReadFile(filepath.Join(r.dir, "r/.git/index"))
+			must(r.t, err)
+			return string(b)
+		},
+		"a commit": func(r repo) string {
+			b, err := exec.Command("git", "-C", filepath.Join(r.dir, "r"), "cat-file", "commit", "HEAD").Output()
+			must(r.t, err)
+			return string(b)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRepo(t)
+			put(t, r.dir, ".env", payload(r))
+			raw := save(t, r.dir, roomy)
+			p, err := check(t, raw)
+			if err != nil || p.Complete || !slices.Contains(p.NotSaved, "r/.git") || len(p.Doubts) != 1 {
+				t.Errorf("%+v, %v", p, err)
+			}
+			if slices.ContainsFunc(parts(t, raw), func(p part) bool { return strings.HasPrefix(p.name, "git/") }) {
+				t.Error("its Git data is in the save")
+			}
+		})
+	}
+}
+
+// forged is a save as a changed agent could send it: with the list inv, the files that it names, and the Git data of a good save.
+func forged(t *testing.T, dir string, inv Inventory, good []part) []byte {
+	t.Helper()
+	head, err := json.Marshal(Manifest{Inventory: inv})
+	must(t, err)
+	all := []part{{"manifest.json", head}}
+	for _, e := range inv.Files.Entries {
+		if e.Kind == KindFile {
+			b, err := os.ReadFile(filepath.Join(dir, e.Path))
+			must(t, err)
+			all = append(all, part{"files/" + e.Path, b})
+		}
+	}
+	for _, p := range good {
+		if strings.HasPrefix(p.name, "git/") {
+			all = append(all, p)
+		}
+	}
+	return together(t, all)
+}
+
+// Somebody in the sandbox can write a list as they like, and the server doesn't take it for true.
+func TestTheServerRepeatsThePass(t *testing.T) {
+	r := newRepo(t)
+	put(t, r.dir, "r/report.csv", "a,b\n")
+	put(t, r.dir, "notes/plain.txt", "text\n")
+	inv, err := TakeInventory(context.Background(), r.dir)
+	must(t, err)
+	index, err := os.ReadFile(filepath.Join(r.dir, "r/.git/index"))
+	must(t, err)
+	good := parts(t, save(t, r.dir, roomy))
+	pack := good[slices.IndexFunc(good, func(p part) bool { return p.name == "git/0/pack/0" })].data
+	commit, err := exec.Command("git", "-C", filepath.Join(r.dir, "r"), "cat-file", "commit", "HEAD").Output()
+	must(t, err)
+	secret := func(content []byte) func(i *Inventory) {
+		return func(i *Inventory) { i.Git.Elsewhere = textName(string(content)).both()[:1] }
+	}
+	for name, spoil := range map[string]func(i *Inventory){
+		"nothing":                             func(*Inventory) {},
+		"a file of a folder that is left out": func(i *Inventory) { i.Files.Unread = []string{"notes"} },
+		"a repository in a folder that is left out": func(i *Inventory) {
+			i.Files.Unread = []string{"r"}
+			i.Files.Entries = slices.DeleteFunc(slices.Clone(i.Files.Entries), func(e Entry) bool { return e.Kind != KindFolder })
+		},
+		"a repository in a workspace that is left out": func(i *Inventory) {
+			i.Files.Unread = []string{"."}
+			i.Files.Entries = slices.DeleteFunc(slices.Clone(i.Files.Entries), func(e Entry) bool { return e.Kind != KindFolder })
+		},
+		"an index file with a secret content": secret(index),
+		"a commit with a secret content":      secret(commit),
+		"a pack with a secret content":        secret(pack),
+		"a file with a secret content":        secret([]byte("a,b\n")),
+	} {
+		bad := inv
+		spoil(&bad)
+		if p, err := check(t, forged(t, r.dir, bad, good)); (err == nil) != (name == "nothing") {
+			t.Errorf("%s: %+v, %v", name, p, err)
+		}
+	}
+	for name, content := range map[string][]byte{"a file": []byte("a,b\n"), "an index file": index} { // and an honest one looks again while it writes
+		bad := inv
+		secret(content)(&bad)
+		if err := WriteSave(context.Background(), r.dir, bad, roomy, io.Discard); !errors.Is(err, errChanged) {
+			t.Errorf("%s was written: %v", name, err)
+		}
 	}
 }

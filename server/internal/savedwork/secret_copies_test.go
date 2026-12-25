@@ -152,6 +152,7 @@ func TestTheListOfLeftOutCopiesIsChecked(t *testing.T) {
 	}
 	plain, err := ListFiles(context.Background(), r.dir)
 	must(t, err)
+	good := parts(t, save(t, r.dir, roomy))
 	report := slices.IndexFunc(l.Entries, func(e Entry) bool { return e.Path == "r/report.csv" })
 	for name, files := range map[string]FileList{
 		"the file is there, and nothing says so":  {Entries: plain.Entries, Repositories: l.Repositories},
@@ -162,9 +163,7 @@ func TestTheListOfLeftOutCopiesIsChecked(t *testing.T) {
 	} {
 		bad := inv
 		bad.Files = files
-		var b bytes.Buffer
-		must(t, WriteSave(context.Background(), r.dir, bad, roomy, &b))
-		if p, err := CheckSave(context.Background(), &b, t.TempDir(), roomy); err == nil {
+		if p, err := check(t, forged(t, r.dir, bad, good)); err == nil {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}

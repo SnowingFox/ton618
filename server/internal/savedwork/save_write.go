@@ -82,16 +82,17 @@ func WriteSave(ctx context.Context, dir string, inv Inventory, limit Limits, w i
 	if err := putPart(t, "manifest.json", head); err != nil {
 		return err
 	}
+	secret := inv.secrets()
 	for _, e := range m.files() {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := putFile(t, root, e); err != nil {
+		if err := putFile(t, root, e, secret); err != nil {
 			return err
 		}
 	}
 	for i, c := range m.clones() {
-		if err := putClone(ctx, t, dir, i, c, &left); err != nil {
+		if err := putClone(ctx, t, dir, i, c, secret, &left); err != nil {
 			return err
 		}
 	}
@@ -106,7 +107,7 @@ func putPart(t *tar.Writer, name string, data []byte) error {
 	return err
 }
 
-func putFile(t *tar.Writer, root *os.Root, e Entry) error {
+func putFile(t *tar.Writer, root *os.Root, e Entry, secret map[string]bool) error {
 	f, err := root.OpenFile(filepath.FromSlash(e.Path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return errChanged
@@ -115,22 +116,22 @@ func putFile(t *tar.Writer, root *os.Root, e Entry) error {
 	if err := t.WriteHeader(&tar.Header{Name: "files/" + e.Path, Mode: 0o600, Size: e.Size, Format: tar.FormatPAX}); err != nil {
 		return err
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(t, h), io.LimitReader(f, e.Size))
+	h, content := sha256.New(), newBlobHash(e.Size)
+	n, err := io.Copy(io.MultiWriter(t, h, content), io.LimitReader(f, e.Size))
 	if err != nil {
 		return err
 	}
 	more, _ := f.Read(make([]byte, 1)) // a log that somebody has written to since
-	if n != e.Size || more > 0 || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
+	if n != e.Size || more > 0 || hex.EncodeToString(h.Sum(nil)) != e.SHA256 || content.name().among(secret) != "" {
 		return errChanged
 	}
 	return nil
 }
 
-func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, left *int64) error {
+func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, secret map[string]bool, left *int64) error {
 	var stderr bytes.Buffer
 	p := &packWriter{t: t, name: fmt.Sprintf("git/%d/pack", i), left: left}
-	list, err := passed(ctx, filepath.Join(dir, c.Path), c.LeftOut)
+	list, err := passed(ctx, filepath.Join(dir, c.Path), secret)
 	if err != nil {
 		return err
 	}
@@ -147,14 +148,12 @@ func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, le
 		return errUnclear
 	}
 	for j, w := range c.Worktrees {
-		at := filepath.Join(dir, w.Path)
-		file, _, err := git(ctx, at, "rev-parse", "--path-format=absolute", "--git-path", "index")
+		index, err := indexFile(ctx, filepath.Join(dir, w.Path))
 		if err != nil {
 			return err
 		}
-		index, err := os.ReadFile(strings.TrimSuffix(file, "\n"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a new repository has none
-			return err
+		if textName(string(index)).among(secret) != "" {
+			return errChanged
 		}
 		if *left -= int64(len(index)); *left < 0 {
 			return ErrSaveTooLarge
@@ -166,23 +165,32 @@ func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, le
 	return nil
 }
 
+// indexFile reads the index of a checkout. A new repository has none.
+func indexFile(ctx context.Context, at string) ([]byte, error) {
+	file, _, err := git(ctx, at, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return nil, err
+	}
+	index, err := os.ReadFile(strings.TrimSuffix(file, "\n"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return index, err
+}
+
 // passed lists for pack-objects what a save has of a repository after secretPass.
-func passed(ctx context.Context, dir string, leftOut []string) (string, error) {
+func passed(ctx context.Context, dir string, secret map[string]bool) (string, error) {
 	objects, missing, err := everyObject(ctx, dir, "--object-names") // with a name, Git finds the versions of one file
 	if err != nil {
 		return "", err
 	}
-	out := map[string]bool{}
-	for _, object := range leftOut {
-		out[object] = true
-	}
 	var list strings.Builder
 	for _, line := range objects {
-		if object, _, _ := strings.Cut(line, " "); !out[object] {
+		if object, _, _ := strings.Cut(line, " "); !secret[object] {
 			list.WriteString(line + "\n")
 		}
 	}
-	if slices.ContainsFunc(missing, func(object string) bool { return !out[object] }) {
+	if slices.ContainsFunc(missing, func(object string) bool { return !secret[object] }) {
 		return "", errChanged
 	}
 	return list.String(), nil

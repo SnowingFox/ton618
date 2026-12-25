@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -12,17 +14,20 @@ import (
 )
 
 // secretPass is the last look before a save is written, and the only place that decides which contents it has. Everything that
-// goes into a save goes through it: files, links, and the objects of every repository.
+// goes into a save goes through it: files, links, the index files of every checkout, and every object of every repository.
 //
 //  1. A content is secret when a secret-looking name leads to it anywhere in the workspace: on the disk, also in what is never
-//     saved, in any version or index that Git has, in a submodule, in a checkout whose repository is elsewhere. No file and no
-//     object with exactly that content is saved, whatever it is called and wherever it lies.
+//     saved, in any version or index that Git has, in a submodule, in a checkout whose repository is elsewhere. Nothing with
+//     exactly that content is saved, whatever it is called and wherever it lies.
 //  2. What can't be read or isn't understood is left out and named, and a save without it is never complete. Of a repository
-//     with a part that can't be read, every content counts as secret. When not even its contents are known, or when a
-//     secret-looking file can't be read, nothing of that checkout or folder is saved.
-//  3. A content that was changed, by one byte or by packing it into an archive, is another one. Nobody looks for that.
+//     with a part that can't be read, every content counts as secret. When not even its contents are known, or when a folder or
+//     a secret-looking file can't be read, nothing of that checkout or folder is saved: no file, and no repository with a
+//     checkout in it (FileList.Unread).
+//  3. A content that was changed, by one byte or by packing it into an archive, is another one. Nobody looks for that, nor for a
+//     secret in a name or in the message of a commit.
 //
-// CheckSave does the same with what a save brings back. known are secret contents that nothing there calls so.
+// WriteSave looks at each content once more while it writes it. CheckSave does the same as here with what a save brings back.
+// known are secret contents that nothing there calls so.
 func secretPass(ctx context.Context, dir string, files FileList, g GitState, all []*repository, known []string) (Inventory, error) {
 	kept := keptSecrets{secrets: newSecrets(), state: map[string]reading{}, blobs: map[string][]string{}}
 	inGit, own := map[string]bool{}, map[*repository]map[string]bool{}
@@ -45,8 +50,10 @@ func secretPass(ctx context.Context, dir string, files FileList, g GitState, all
 		if h.bare {
 			read = kept.folder
 		}
-		if _, err := read(ctx, filepath.Join(dir, h.at), h.all); err != nil {
+		if is, err := read(ctx, filepath.Join(dir, h.at), h.all); err != nil {
 			return Inventory{}, err
+		} else if is != readAll && !h.bare {
+			g.doubt(h.at, "has Git data that can't be read")
 		}
 	}
 	for _, p := range files.locked {
@@ -63,11 +70,11 @@ func secretPass(ctx context.Context, dir string, files FileList, g GitState, all
 	files.leaveOut(secret)
 	elsewhere := maps.Clone(secret)
 	for _, r := range all {
-		is := kept.state[filepath.Join(r.at, ".git")]
-		if unread[r.Path] {
-			is = notListed
+		if !r.Doubtful && files.leavesOut(r.Clone) {
+			g.doubt(r.Path, "has a checkout where something can't be read")
+			r.Doubtful = true
 		}
-		why, err := r.leaveOut(ctx, secret, inGit, is)
+		why, err := r.leaveOut(ctx, dir, secret, inGit, kept.state[filepath.Join(r.at, ".git")])
 		if err != nil {
 			return Inventory{}, err
 		} else if why != "" {
@@ -101,11 +108,34 @@ func around(p string, repositories []string) string {
 	return out
 }
 
+// unread reports whether p lies in a folder of which nothing is saved.
+func (l FileList) unread(p string) bool {
+	return slices.ContainsFunc(l.Unread, func(folder string) bool {
+		return folder == "." || p == folder || strings.HasPrefix(p, folder+"/")
+	})
+}
+
+// leavesOut reports whether a repository has a checkout in such a folder. Its objects are the contents of that checkout.
+func (l FileList) leavesOut(c Clone) bool {
+	return l.unread(c.Path) || slices.ContainsFunc(c.Worktrees, func(w Worktree) bool { return l.unread(w.Path) })
+}
+
+// secrets are all contents that a save with this list may not have.
+func (i Inventory) secrets() map[string]bool {
+	out := map[string]bool{}
+	for _, object := range i.Git.Elsewhere {
+		out[object] = true
+	}
+	for _, c := range i.Git.Clones {
+		for _, object := range c.LeftOut {
+			out[object] = true
+		}
+	}
+	return out
+}
+
 // leaveOut takes every file and link that may not be saved out of the list, and names them.
 func (l *FileList) leaveOut(secret map[string]bool) {
-	unread := func(p string) bool {
-		return slices.ContainsFunc(l.Unread, func(folder string) bool { return folder == "." || strings.HasPrefix(p, folder+"/") })
-	}
 	l.Entries = slices.DeleteFunc(l.Entries, func(e Entry) bool {
 		if e.Kind == KindFolder {
 			return false
@@ -119,13 +149,13 @@ func (l *FileList) leaveOut(secret map[string]bool) {
 		if object != "" {
 			l.Copies = append(l.Copies, Copied{Path: e.Path, Object: object}) // in the order of the paths, like the entries
 		}
-		return object != "" || unread(e.Path)
+		return object != "" || l.unread(e.Path)
 	})
 	l.contents, l.secret, l.locked, l.hidden = nil, nil, nil, nil
 }
 
 // leaveOut decides what a save has of the repository r. why is a reason to leave it out.
-func (r *repository) leaveOut(ctx context.Context, secret, inGit map[string]bool, is reading) (why string, err error) {
+func (r *repository) leaveOut(ctx context.Context, dir string, secret, inGit map[string]bool, is reading) (why string, err error) {
 	if r.Doubtful {
 		return "", nil
 	}
@@ -152,11 +182,42 @@ func (r *repository) leaveOut(ctx context.Context, secret, inGit map[string]bool
 			return "has another format than a repository with secret files", nil
 		}
 	}
-	return "", nil
+	return r.otherContents(ctx, dir, secret)
 }
 
-// nothingElse looks at a repository that a save has brought back: every object in it has to be one that the pass has seen.
-func nothingElse(ctx context.Context, dir string) error {
+// otherContents looks at what a save has of the repository beside the versions of files, whose names say their content: the
+// index files, and the versions, folders and tags themselves. None of them can be left out alone.
+func (r *repository) otherContents(ctx context.Context, dir string, secret map[string]bool) (why string, err error) {
+	if len(secret) == 0 {
+		return "", nil
+	}
+	const has = "has Git data with the content of a secret file"
+	for _, w := range r.Worktrees {
+		index, err := indexFile(ctx, filepath.Join(dir, w.Path))
+		if errors.Is(err, errUnclear) {
+			return unclear, nil
+		} else if err != nil {
+			return "", err
+		}
+		if textName(string(index)).among(secret) != "" {
+			return has, nil
+		}
+	}
+	err = eachObject(ctx, gitAt{dir: r.at}, strings.Join(r.history.others, "\n"), func(_ string, _ int, body []byte) error {
+		if textName(string(body)).among(secret) != "" {
+			why = has
+		}
+		return nil
+	})
+	if errors.Is(err, errUnclear) {
+		return unclear, nil
+	}
+	return why, err
+}
+
+// nothingElse looks at a repository that a save has brought back, for what secretPass can't see there: an object that nothing
+// leads to, and the pack itself as a file.
+func nothingElse(ctx context.Context, dir string, secret map[string]bool) error {
 	listed, _, err := git(ctx, dir, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
 	if err != nil {
 		return err
@@ -174,5 +235,24 @@ func nothingElse(ctx context.Context, dir string) error {
 			return fmt.Errorf("%w: it has an object that nothing leads to", ErrNotTheSame)
 		}
 	}
-	return nil
+	root, err := os.OpenRoot(filepath.Join(dir, ".git"))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	packs, err := fs.Glob(root.FS(), "objects/pack/*.pack")
+	for _, p := range packs {
+		st, serr := root.Lstat(p)
+		if serr != nil {
+			return serr
+		}
+		_, _, content, serr := hashFile(root, p, st)
+		if serr != nil {
+			return serr
+		}
+		if content.among(secret) != "" {
+			return fmt.Errorf("%w: its pack has the content of a secret file", ErrNotTheSame)
+		}
+	}
+	return err
 }

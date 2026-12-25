@@ -92,7 +92,7 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 		return Proof{}, ErrNotTheSame
 	}
 	for _, c := range m.clones() {
-		if err := nothingElse(ctx, filepath.Join(dir, c.Path)); err != nil {
+		if err := nothingElse(ctx, filepath.Join(dir, c.Path), m.Inventory.secrets()); err != nil {
 			return Proof{}, err
 		}
 	}

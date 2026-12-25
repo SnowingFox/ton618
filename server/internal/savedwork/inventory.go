@@ -204,16 +204,17 @@ func (i Inventory) wellFormed() bool {
 		}
 	}
 	var trees []string
-	leftOut := map[string]bool{}
-	for _, object := range i.Git.Elsewhere {
-		leftOut[object] = true
-	}
+	leftOut := i.secrets()
 	if !slices.IsSorted(i.Git.Elsewhere) || slices.ContainsFunc(i.Git.Elsewhere, func(s string) bool { return !objectName(s) }) {
 		return false
 	}
+	// Nothing of a folder that is left out is there: no file, and no repository with a checkout in it.
+	if slices.ContainsFunc(i.Files.Entries, func(e Entry) bool { return e.Kind != KindFolder && i.Files.unread(e.Path) }) {
+		return false
+	}
 	for _, c := range i.Git.Clones {
-		for _, object := range c.LeftOut {
-			leftOut[object] = true
+		if c.saved() && i.Files.leavesOut(c) {
+			return false
 		}
 		if !c.wellFormed() {
 			return false

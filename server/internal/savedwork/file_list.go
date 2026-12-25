@@ -55,7 +55,7 @@ type FileList struct {
 	// For secretPass:
 	contents map[string]blobName // by path: what Git would call the content
 	secret   map[string]bool     // the contents of secret-looking files, in the same way
-	locked   []string            // secret-looking files that can't be read
+	locked   []string            // folders and secret-looking files that can't be read
 	hidden   []hiddenGit         // repositories in what the list leaves out, and those without a checkout
 	root     *os.Root
 }
@@ -104,12 +104,12 @@ func ListFiles(ctx context.Context, dir string) (FileList, error) {
 func (l *FileList) folder(ctx context.Context, dir *os.Root, p string) error {
 	f, err := dir.Open(".")
 	if err != nil {
-		return l.unread(p, err)
+		return l.unreadable(p, err)
 	}
 	found, err := f.ReadDir(-1)
 	_ = f.Close()
 	if err != nil {
-		if err = l.unread(p, err); err != nil {
+		if err = l.unreadable(p, err); err != nil {
 			return err
 		}
 	}
@@ -140,12 +140,13 @@ func bareRepository(found []fs.DirEntry) bool {
 	return n == 3
 }
 
-// unread is a doubt about the folder p. A workspace that can't be read is an error, and never an empty one.
-func (l *FileList) unread(p string, err error) error {
+// unreadable is a doubt about the folder p. It can have secret files in it, so what lies around it isn't saved. A workspace that can't be read is an error, and never an empty one.
+func (l *FileList) unreadable(p string, err error) error {
 	if p == "" {
 		return fmt.Errorf("read the workspace: %w", err)
 	}
 	l.doubt(p, "can't be read")
+	l.locked = append(l.locked, p)
 	return nil
 }
 
@@ -166,8 +167,7 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 		l.Repositories = append(l.Repositories, path.Dir(p))
 		return nil
 	case err != nil:
-		l.doubt(p, "can't be read")
-		return nil
+		return l.unreadable(p, err)
 	case installed(name, st.IsDir()):
 		l.Installed = append(l.Installed, p)
 		return l.addSecret(ctx, dir, name, p, p)
@@ -179,16 +179,17 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 	switch {
 	case st.IsDir():
 		e.Kind = KindFolder
-		l.Entries = append(l.Entries, e)
 		sub, err := dir.OpenRoot(name)
 		if err != nil {
-			return l.unread(p, err)
+			return l.unreadable(p, err)
 		}
 		defer sub.Close()
 		if now, err := sub.Stat("."); err != nil || !os.SameFile(st, now) {
 			l.doubt(p, "changed while it was read")
+			l.locked = append(l.locked, p)
 			return nil
 		}
+		l.Entries = append(l.Entries, e)
 		return l.folder(ctx, sub, p)
 	case st.Mode()&fs.ModeSymlink != 0:
 		e.Kind, e.Mode = KindLink, 0
@@ -283,9 +284,7 @@ func (l *FileList) addSecretFolder(ctx context.Context, dir *os.Root, name, p, i
 	}
 	if err != nil {
 		l.doubt(p, "can't be read")
-		if in == secretFolder {
-			l.locked = append(l.locked, p)
-		}
+		l.locked = append(l.locked, p)
 	}
 	if bareRepository(found) {
 		l.hidden = append(l.hidden, hiddenGit{at: p, bare: true, all: in == secretFolder})

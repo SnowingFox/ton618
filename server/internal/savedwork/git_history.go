@@ -20,6 +20,7 @@ type history struct {
 	secrets   secrets
 	trees     []string        // every folder of every version
 	roots     map[string]bool // those that are the whole of a version
+	others    []string        // every version, folder and tag
 	missing   []string        // objects that aren't there. Only the contents of secret files may be missing, after a save
 	tagged    []string        // what the tags with a text are on
 	elsewhere bool            // a version of a file is only a pointer, and its content is somewhere else
@@ -67,6 +68,9 @@ func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history
 			return h, errUnclear
 		}
 		size, err := strconv.ParseInt(f[2], 10, 64)
+		if f[0] != "blob" {
+			h.others = append(h.others, f[1])
+		}
 		switch {
 		case err != nil:
 			return h, errUnclear

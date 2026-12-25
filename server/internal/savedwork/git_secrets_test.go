@@ -90,6 +90,10 @@ func TestASaveSaysTheTruthAboutSecretFiles(t *testing.T) {
 	inv, err := TakeInventory(context.Background(), r.dir)
 	must(t, err)
 	other := r.git("r", "rev-parse", "main:new/b.txt")
+	good := parts(t, save(t, r.dir, roomy))
+	if p, err := check(t, forged(t, r.dir, inv, good)); err != nil {
+		t.Fatalf("a true list: %+v, %v", p, err)
+	}
 	for name, spoil := range map[string]func(c *Clone){
 		"a harmless file is left out too": func(c *Clone) { c.LeftOut = append(c.LeftOut, other); slices.Sort(c.LeftOut) },
 		"a secret file isn't named":       func(c *Clone) { c.Secret = c.Secret[1:] },
@@ -100,9 +104,7 @@ func TestASaveSaysTheTruthAboutSecretFiles(t *testing.T) {
 		c := &bad.Git.Clones[0]
 		c.Secret, c.LeftOut = slices.Clone(c.Secret), slices.Clone(c.LeftOut)
 		spoil(c)
-		var b bytes.Buffer
-		must(t, WriteSave(context.Background(), r.dir, bad, roomy, &b))
-		if p, err := CheckSave(context.Background(), &b, t.TempDir(), roomy); err == nil {
+		if p, err := check(t, forged(t, r.dir, bad, good)); err == nil {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
