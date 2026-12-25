@@ -2,9 +2,9 @@ import { extractClipboardFiles, formatFileSize } from "./attachments";
 import { commandEnd } from "./composer-logic";
 import { MENTION_ICON_SLOT } from "./mention-tokens";
 
-/** A paste this long becomes a chip instead of filling the text box (TON-220). */
-export const LARGE_PASTE_LINES = 5;
-export const LARGE_PASTE_CHARS = 500;
+/** A paste goes into the text box as text. Only one this long becomes a chip (TON-220, TON-494). */
+export const LARGE_PASTE_LINES = 40;
+export const LARGE_PASTE_CHARS = 4000;
 
 /** Lines in a paste. The newline that ends the last line does not start another one. */
 export function countPasteLines(text: string): number {

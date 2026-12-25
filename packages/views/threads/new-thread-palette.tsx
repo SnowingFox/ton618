@@ -30,6 +30,7 @@ import {
   DropdownMenuTrigger,
   Kbd,
   ModelName,
+  Pressable,
   Skeleton,
   Textarea,
   cn,
@@ -127,7 +128,15 @@ function NewThreadPaletteBody({
   const inputRef = React.useRef<HTMLTextAreaElement>(null);
   const showAsText = useStableCallback((id: string) => {
     pasted.showAsText(id);
+    // At once: the clicked button goes away, and the dialog would take the focus.
     inputRef.current?.focus();
+    // The caret once the text is in the box, so that it stands behind it and in view.
+    window.requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = el.scrollHeight;
+    });
   });
   const harness = useComposerStore((s) => s.harness);
   const modelKey = useComposerStore((s) => s.modelKey);
@@ -242,8 +251,7 @@ function NewThreadPaletteBody({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <button
-                type="button"
+              <Pressable
                 data-slot="palette-project"
                 className="-ml-1.5 inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-muted-foreground-1 transition-colors outline-none hover:bg-row-hover hover:text-foreground"
               />
@@ -301,8 +309,7 @@ function NewThreadPaletteBody({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <button
-                type="button"
+              <Pressable
                 data-slot="palette-machine"
                 className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none hover:bg-row-hover hover:text-foreground"
               />

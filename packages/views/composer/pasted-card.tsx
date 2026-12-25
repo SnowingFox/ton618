@@ -18,6 +18,9 @@ interface PastedCardActions {
   onRemove: (id: string) => void;
 }
 
+/** The way back from a chip, on the chip itself and in its preview (TON-494). */
+const PUT_INTO_TEXT = "Put into the text";
+
 /** A pasted text, and whether a reload would lose it: there is no room to store it. */
 type ShownCard = PastedCard & { lostOnReload: boolean };
 
@@ -91,6 +94,17 @@ const PastedTextCard = React.memo(function PastedTextCard({
         />
       )}
       {lostOnReload && !lost && <span className="text-warning-fg"> · Lost on reload</span>}
+      {!lost && (
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-label={`${PUT_INTO_TEXT}: ${label}`}
+          onClick={() => onShowAsText(id)}
+          className="h-5 shrink-0 px-1.5 text-muted-foreground"
+        >
+          {PUT_INTO_TEXT}
+        </Button>
+      )}
       <Button
         variant="ghost"
         size="icon-xs"
@@ -170,7 +184,7 @@ function ClipboardPreview({ text, label, size, onInsert, onRemove }: {
       <div className="flex shrink-0 items-center gap-1 px-1.5 pb-1.5">
         {onInsert && (
           <Button variant="ghost" size="xs" onClick={onInsert}>
-            Insert as text
+            {PUT_INTO_TEXT}
           </Button>
         )}
         {onRemove && (
