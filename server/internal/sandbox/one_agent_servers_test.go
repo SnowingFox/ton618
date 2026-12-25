@@ -50,6 +50,7 @@ type startedNodes struct{ p *slowStopProvider }
 
 func (n startedNodes) Connected(string) bool { return n.p.starts.Load() > 0 }
 func (n startedNodes) Disconnect(string)     {}
+func (n startedNodes) Drop(string, string)   {}
 
 func TestTwoServersStartOneAgent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)

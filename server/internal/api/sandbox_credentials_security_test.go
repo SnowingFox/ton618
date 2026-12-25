@@ -38,6 +38,12 @@ func (n hubSandboxNodes) Disconnect(id string) {
 	}
 }
 
+func (n hubSandboxNodes) Drop(id, reason string) {
+	if n.hub != nil {
+		n.hub.Drop(id, reason)
+	}
+}
+
 // TestSandboxCredentialSecurityMatrix verifies every TON-257 attack vector end-to-end:
 //   - prebuild sandboxes (Kind="prebuild", ThreadID="") cannot mint GitHub/GitLab credentials or
 //     git identity (even when forging another thread's ID);

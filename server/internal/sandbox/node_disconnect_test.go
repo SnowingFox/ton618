@@ -24,6 +24,8 @@ func (n *nodes) Disconnect(id string) {
 	n.mu.Unlock()
 }
 
+func (n *nodes) Drop(id, _ string) { n.Disconnect(id) }
+
 type trackingNodes struct {
 	mu           sync.Mutex
 	up           map[string]bool
@@ -42,6 +44,12 @@ func (n *trackingNodes) Disconnect(id string) {
 		n.disconnected = map[string]int{}
 	}
 	n.disconnected[id]++
+	delete(n.up, id)
+	n.mu.Unlock()
+}
+
+func (n *trackingNodes) Drop(id, _ string) {
+	n.mu.Lock()
 	delete(n.up, id)
 	n.mu.Unlock()
 }
