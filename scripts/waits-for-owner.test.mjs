@@ -1,0 +1,54 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium, mountChat, text, turn } from "./chat-motion-browser.mjs";
+
+// TON-499 in a real browser: something that another person set off waits for the captain's owner. One quiet line at the
+// end of the chat, and "Read now" sends the owner's own message.
+
+let browser;
+let script;
+let css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture(), buildAppCss()]);
+  browser = await chromium.launch();
+}, 30_000);
+afterAll(async () => {
+  await browser?.close();
+});
+
+const bobs = { id: "n1", kind: "crew_update", threadCode: "TH-12", status: "completed", personName: "Bob" };
+
+describe.skipIf(!hasChromium())("what waits for the captain's owner (TON-499)", () => {
+  for (const [width, height, theme] of [[1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"]]) {
+    test(`${width}px ${theme}: one line, and Read now sends a message of the owner`, async () => {
+      let sent;
+      const onSend = (route) => {
+        sent = route.request().postDataJSON();
+        return route.fulfill({ status: 201, json: turn("real", sent.message, { status: "running", completedAt: undefined }) });
+      };
+      const page = await mountChat(browser, { script, css, width, height, onSend });
+      try {
+        if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+        await page.evaluate(([t, b]) => window.fixture.hydrate(t, b), [[turn("q", "How is the release going?")], [text("q", 1, "Both crews are at work. I'll sum up when they are done.")]]);
+        const line = page.locator('[data-slot="waits-for-owner-line"]');
+        expect(await line.count()).toBe(0);
+        await page.evaluate((items) => window.fixture.waits(items), [bobs]);
+        await line.waitFor();
+        expect(await line.innerText()).toMatch(/^Bob's crew TH-12 is done\. It is read with your next message\.\s*Read now$/);
+        const box = await line.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        await page.waitForTimeout(500);
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/waits-${width}-${theme}.png` });
+
+        await line.getByRole("button", { name: "Read now" }).click();
+        await page.getByText("Read what is waiting for you.").waitFor();
+        await line.waitFor({ state: "detached" });
+        expect(sent.message).toBe("Read what is waiting for you.");
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});

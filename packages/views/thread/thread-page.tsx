@@ -40,6 +40,8 @@ import { conversationView, type ChatRouteKind } from "./thread-layout-shape";
 import { ThreadLoadFailed } from "./thread-load-failed";
 import { TranscriptSkeleton } from "./transcript-skeleton";
 import { useFocusTurn } from "./use-focus-turn";
+import { WaitsForOwnerLine } from "./waits-for-owner-line";
+import { READ_WAITING_MESSAGE } from "./waits-for-owner-model";
 import { useThreadDerived } from "./use-thread-derived";
 import { useThreadDocks } from "./use-thread-docks";
 import { useThreadLayout } from "./use-thread-layout";
@@ -127,6 +129,7 @@ function ThreadPageContent({
 
   const lastTurn = d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""];
   const lastError = lastTurn?.status === "failed" ? lastTurn : undefined;
+  const waitsForOwner = detail?.waitsForOwner ?? [];
   const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
@@ -366,12 +369,20 @@ function ThreadPageContent({
                           queue={d.queuedMessages}
                           canModerate={d.chatRoom?.canModerate}
                           afterLastTurn={
-                            d.onCloud || d.idleSandbox ? (
-                              <SandboxIdleLine
-                                sandbox={d.idleSandbox}
-                                startFailed={failedToStart(lastTurn)}
-                                retentionSeconds={d.cloudConfig?.limits.pausedRetentionSeconds}
-                              />
+                            d.onCloud || d.idleSandbox || waitsForOwner.length > 0 ? (
+                              <>
+                                {(d.onCloud || d.idleSandbox) && (
+                                  <SandboxIdleLine
+                                    sandbox={d.idleSandbox}
+                                    startFailed={failedToStart(lastTurn)}
+                                    retentionSeconds={d.cloudConfig?.limits.pausedRetentionSeconds}
+                                  />
+                                )}
+                                <WaitsForOwnerLine
+                                  items={waitsForOwner}
+                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false })}
+                                />
+                              </>
                             ) : undefined
                           }
                         />
