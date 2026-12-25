@@ -8,10 +8,11 @@ describe("localWorkView (TON-372)", () => {
   test("names what comes along and what stays on the device", () => {
     expect(localWorkView({ ...mac, changes: { files: 3, commits: 1, bytes: 9, secrets: 1, skipped: ["a.bin", "b.bin"] } })).toEqual({
       title: "Bring local work from Studio Mac",
-      detail: "feature · 1 unpushed commit · 3 changed files. Stays there: ignored files, 1 secret file, 2 large files",
+      detail: "feature · 1 unpushed commit · 3 changed files",
+      stays: "Stays there: ignored files, 1 secret file, 2 large files",
       canBring: true,
     });
-    expect(localWorkView({ ...mac, changes: { files: 1, bytes: 9 } })?.detail).toBe("feature · 1 changed file. Stays there: ignored files");
+    expect(localWorkView({ ...mac, changes: { files: 1, bytes: 9 } })).toMatchObject({ detail: "feature · 1 changed file", stays: "Stays there: ignored files" });
   });
 
   test("a folder without a Git address is copied as a whole", () => {

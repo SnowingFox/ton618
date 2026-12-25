@@ -6,6 +6,8 @@ export interface LocalWorkView {
   /** What the switch brings, or why there is nothing to switch. */
   title: string;
   detail?: string;
+  /** What stays on the device, on a line of its own. */
+  stays?: string;
   canBring: boolean;
 }
 
@@ -47,6 +49,5 @@ export function localWorkView(work: ProjectLocalWork | undefined, failed = false
     commits > 0 ? count(commits, "unpushed commit") : "",
     files > 0 ? count(files, "changed file") : "",
   ].filter(Boolean);
-  const stays = ["ignored", ...left].join(", ").replace(/^ignored$/, "ignored files").replace(/^ignored, /, "ignored files, ");
-  return { title, detail: `${what.join(" · ")}. Stays there: ${stays}`, canBring: true };
+  return { title, detail: what.join(" · "), stays: `Stays there: ${["ignored files", ...left].join(", ")}`, canBring: true };
 }
