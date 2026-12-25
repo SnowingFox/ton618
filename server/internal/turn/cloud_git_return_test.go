@@ -67,7 +67,7 @@ func saveAgain(t *testing.T, e *codeEnv, kind string) (protocol.Thread, *outOfTi
 // A thread brings local work into the cloud, works there, and goes back to the device (TON-372).
 func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 	ctx := context.Background()
-	start := func(t *testing.T) (e *codeEnv, dev string, device node.NodeRuntime) {
+	begin := func(t *testing.T, stream bool) (e *codeEnv, dev string, device node.NodeRuntime) {
 		remote, dev := bareRemote(t), filepath.Join(t.TempDir(), "web")
 		runGit(t, filepath.Dir(dev), "clone", "-q", remote, dev)
 		dev, err := filepath.EvalSymlinks(dev)
@@ -77,6 +77,9 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		runGit(t, dev, "switch", "-qc", "feature")
 		writeFile(t, dev, "mine.txt", "mine\n")
 		e = newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
+		if stream {
+			e.asWorkstream()
+		}
 		rt, _ := e.resolver.GetNode(e.devTgt.NodeID)
 		device = realDevice{rt.(*syncNodeRuntime), target.NewLocalTarget(dev, filepath.Join(t.TempDir(), "worktrees"), nil)}
 		e.resolver.setOnline(e.devTgt.NodeID, device)
@@ -91,6 +94,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		e.wantRunning(e.send())
 		return e, dev, device
 	}
+	start := func(t *testing.T) (*codeEnv, string, node.NodeRuntime) { t.Helper(); return begin(t, false) }
 	// back is what the server does when the person picks the device.
 	back := func(t *testing.T, e *codeEnv) protocol.Thread {
 		t.Helper()
@@ -286,4 +290,19 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("the agent ran in %q, the person's folder is %q; the thread shows %+v", ran, dev, st)
 		}
 	})
+	for name, offline := range map[string]bool{"a workstream, at once": false, "a workstream, with the next message": true} {
+		t.Run(name, func(t *testing.T) {
+			e, dev, device := begin(t, true)
+			if offline {
+				e.resolver.setOnline(e.devTgt.NodeID, nil)
+			}
+			back(t, e)
+			e.resolver.setOnline(e.devTgt.NodeID, device)
+			var ran string
+			e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
+			if st := e.send(); ran == "" || ran == dev || readFileStr(t, dev, "mine.txt") != "mine\n" {
+				t.Errorf("the agent ran in %q, the person's folder is %q; the thread shows %+v", ran, dev, st)
+			}
+		})
+	}
 }

@@ -94,7 +94,7 @@ func (e *codeEnv) again(without string) *protocol.ThreadCheckoutStatus {
 			e.t.Fatal(err)
 		}
 	}
-	if _, err := e.coord.RetryCheckout(context.Background(), e.th.ID, turn.StartTurnInput{}); err != nil {
+	if _, err := e.coord.RetryCheckout(context.Background(), e.th.ID, turn.StartTurnInput{UserID: e.th.CreatedByUserID}); err != nil {
 		e.t.Fatal(err)
 	}
 	return e.settled()
@@ -276,22 +276,19 @@ func TestStartingWithoutCodeNeverUsesTheRepositorysSnapshot(t *testing.T) {
 	}
 }
 
-// A workstream is a captain with a home of its own on a device. In the cloud it works in its project like a thread.
-func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
-	remote, dev := bareRemote(t), filepath.Join(t.TempDir(), "web")
-	runGit(t, filepath.Dir(dev), "clone", "-q", remote, dev)
-	writeFile(t, dev, "mine.txt", "mine")
-	e := newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
+// asWorkstream replaces the thread by a workstream of a person, with the same handoff.
+func (e *codeEnv) asWorkstream() {
+	e.t.Helper()
 	ctx := context.Background()
 	owner, err := e.pg.CreateUser(ctx, protocol.User{WorkspaceID: e.wsID, Name: "Lee", Email: "lee-" + e.wsID[:8] + "@example.com"})
 	if err != nil {
-		t.Fatal(err)
+		e.t.Fatal(err)
 	}
 	stream, _, err := e.pg.CreateWorkstream(ctx, protocol.Thread{ID: "ws-" + e.wsID, WorkspaceID: e.wsID, ProjectID: e.proj.ID, TargetID: e.cloudTgt.ID, RunOn: "cloud", CreatedByUserID: owner.ID, Branch: "ton618/stream",
 		Title: "Stream", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
 		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "go", Template: "custom"}}}, "")
 	if err != nil {
-		t.Fatal(err)
+		e.t.Fatal(err)
 	}
 	row, err := e.pg.GetCloudThreadSync(ctx, e.th.ID)
 	if err == nil {
@@ -299,9 +296,18 @@ func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
 		_, err = e.pg.UpsertCloudThreadSync(ctx, row)
 	}
 	if err != nil {
-		t.Fatal(err)
+		e.t.Fatal(err)
 	}
 	e.th = stream
+}
+
+// A workstream is a captain with a home of its own on a device. In the cloud it works in its project like a thread.
+func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
+	remote, dev := bareRemote(t), filepath.Join(t.TempDir(), "web")
+	runGit(t, filepath.Dir(dev), "clone", "-q", remote, dev)
+	writeFile(t, dev, "mine.txt", "mine")
+	e := newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
+	e.asWorkstream()
 	device, _ := e.resolver.GetNode(e.devTgt.NodeID)
 	e.resolver.setOnline(e.devTgt.NodeID, nil)
 	e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "offline")
