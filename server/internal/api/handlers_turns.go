@@ -499,6 +499,9 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "turn_already_active", "the thread is already running")
 		return
 	}
+	if !s.startWithout(w, r, threadID) {
+		return
+	}
 	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
 	if err != nil {
 		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {

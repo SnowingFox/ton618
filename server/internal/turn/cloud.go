@@ -260,6 +260,12 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		repo.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
 	}
 	folder := c.cloudThreadWorksOnFolder(ctx, owner.ID)
+	if !isSide {
+		if err := c.codeOnlyOnDevice(ctx, l, owner, proj); err != nil {
+			c.failMissingCode(l, c.newCheckoutReporter(thread, *proj, tgtCfg), err)
+			return nil, false
+		}
+	}
 	var rep *checkoutReporter
 	if proj != nil {
 		rep = c.newCheckoutReporter(thread, *proj, tgtCfg)

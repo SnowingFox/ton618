@@ -140,6 +140,11 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	if err != nil || strings.TrimSpace(proj.RepoURL) == "" {
 		return true
 	}
+	if isCloudTarget(l.tgtCfg) {
+		if empty, err := c.startsWithoutCode(ctx, thread.ID); err == nil && empty {
+			return true // a person let it start without the repository
+		}
+	}
 	start := time.Now()
 	_, err = c.requireGitAccess(ctx, thread.WorkspaceID, l.tgtCfg, proj, GitAccess{})
 	if hostAway(err) != nil && isCloudTarget(l.tgtCfg) {
@@ -156,7 +161,11 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	}
 	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)
 	rep.fixUserID = gitperson.From(ctx)
-	rep.fail(denied.message, denied.fix)
+	if isCloudTarget(l.tgtCfg) && !c.hasLiveSandbox(ctx, thread.ID) {
+		rep.failMissing(&codeMissingError{line: denied.message, fix: denied.fix, without: protocol.CheckoutWithoutCode})
+	} else {
+		rep.fail(denied.message, denied.fix)
+	}
 	c.failLaunch(l, ErrorCodeCheckoutFailed, denied)
 	return false
 }

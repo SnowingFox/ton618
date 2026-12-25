@@ -108,7 +108,13 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		if handled, err := c.cloudSyncFolderStep(ctx, in); handled {
 			return err
 		}
-		if note := c.cloudNoCodeReason(ctx, proj, owner); note.skip != "" {
+		note := c.cloudNoCodeReason(ctx, proj, owner)
+		if empty, err := c.startsWithoutCode(ctx, owner.ID); err != nil {
+			return err
+		} else if empty && proj != nil {
+			note = withoutCodeByChoice(proj)
+		}
+		if note.skip != "" {
 			in.codeNote = note.brief
 			in.root = sandboxWorkspaceRoot(ctx, cl.exec)
 			rep.setNoCode(note.skip)
@@ -144,9 +150,13 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		path := co.path
 		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
-			line, _ := describeCheckoutError(repoName, proj.RepoURL, err, true)
+			line, fix := describeCheckoutError(repoName, proj.RepoURL, err, true)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
-			return errors.New(line)
+			missing := &codeMissingError{line: line, fix: fix}
+			if !in.isSide && !cl.reused && !cl.started.Resumed { // else there may be work in its checkout
+				missing.without = protocol.CheckoutWithoutCode
+			}
+			return missing
 		}
 		in.repoPath = path
 		detail := ""

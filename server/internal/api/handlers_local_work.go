@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // localWorkWait is how long a person waits for the offer. A device that needs longer can still hand the work over.
@@ -95,4 +97,31 @@ func (s *Server) projectLocalWork(ctx context.Context, proj protocol.Project) pr
 	}
 	out.Empty, out.Changes = sum.Empty, toProtocolSummary(sum)
 	return out
+}
+
+// startWithout reads the optional body of a retry, {"without": "code" | "local_work"}: the person starts the thread without
+// what is missing (TON-372). Only a person decides that. It answers the request when it returns false.
+func (s *Server) startWithout(w http.ResponseWriter, r *http.Request, threadID string) bool {
+	var in struct {
+		Without string `json:"without"`
+	}
+	if err := decodeJSON(r, &in); err != nil { // an empty body is a plain Retry
+		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
+		return false
+	}
+	if in.Without == "" {
+		return true
+	}
+	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
+		writeError(w, http.StatusForbidden, "forbidden", "a person decides to start without the code")
+		return false
+	}
+	if err := s.coordinator.StartWithout(r.Context(), threadID, in.Without); errors.Is(err, turn.ErrNothingToRetry) {
+		writeError(w, http.StatusConflict, "nothing_to_retry", "the thread doesn't wait for this any more")
+		return false
+	} else if err != nil {
+		handleDBError(w, err, "couldn't keep the choice")
+		return false
+	}
+	return true
 }

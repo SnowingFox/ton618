@@ -158,7 +158,12 @@ func (c *Coordinator) prepareCloudLaunch(
 			if errors.As(ierr, &he) {
 				line, code = sanitizeSetupDetail(he.line), protocol.CloudErrHarnessMissing
 			}
-			cl.rep.fail(line, "")
+			var missing *codeMissingError
+			if errors.As(ierr, &missing) {
+				cl.rep.failMissing(missing)
+			} else {
+				cl.rep.fail(line, "")
+			}
 			cl.rep.saveOnTurn(l.turnRecord.ID)
 			c.failLaunch(*l, code, errors.New(line))
 			return nil, machineCLIPath{}, false

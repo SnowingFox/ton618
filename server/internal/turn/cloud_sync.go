@@ -251,15 +251,10 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 				return true, errors.New(safe)
 			}
 			if pull.OverCap {
-				// Nothing was uploaded; explain why and what to do in the Setup block & agent brief.
-				row.HandoffPending = false
-				_, _ = ss.UpsertCloudThreadSync(ctx, row)
+				// Nothing was uploaded. The handoff stays asked for, so Retry packs again (TON-372).
 				over := pull.Summary.Over
-				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, over, "", "")
-				in.root = sandboxRoot
-				in.codeNote = over + " Nothing was uploaded to the cloud sandbox; let the user know."
-				rep.setNoCode(over)
-				return true, nil
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, over, "", "")
+				return true, &codeMissingError{line: over, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutCode}
 			}
 			exp := now.Add(db.DefaultCloudSyncRetention)
 			savedCopy, _, cerr := ss.UpsertCloudFolderCopy(ctx, db.CloudFolderCopyRow{
@@ -348,14 +343,9 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 				}
 			}
 			if baseKey == "" {
-				row.HandoffPending = false
-				_, _ = ss.UpsertCloudThreadSync(ctx, row)
 				reason := fmt.Sprintf("%s is offline and has no saved folder copy", deviceName)
-				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepSkipped, "skipped: "+reason, "", "")
-				in.root = sandboxRoot
-				in.codeNote = fmt.Sprintf("%s has no git remote; %s. Bring %s online and Continue in cloud, or add a git remote.", proj.Name, reason, deviceName)
-				rep.setNoCode(reason)
-				return true, nil
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, reason, "", "")
+				return true, &codeMissingError{line: reason, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutCode}
 			}
 		}
 	} else {
@@ -536,9 +526,10 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			})
 			if perr != nil {
 				// Keep HandoffPending = true on transient upload errors so retries resume from saved parts!
-				safe := safeSyncStepError("Couldn't pack local changes from "+deviceName, perr)
-				rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, safe, "", "")
-				return errors.New(safe)
+				if why := cloudsync.Refusal(perr); why != "" {
+					return localWorkMissing(rep, "The local work on "+deviceName+" can't come along: "+why)
+				}
+				return localWorkMissing(rep, safeSyncStepError("Couldn't pack local changes from "+deviceName, perr))
 			}
 			if pull.Empty {
 				row.HandoffPending = false
@@ -578,10 +569,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 				stepDetail = fmt.Sprintf("from %s · %s (device offline)", deviceName, age)
 			}
 		} else {
-			row.HandoffPending = false
-			_, _ = ss.UpsertCloudThreadSync(ctx, row)
-			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepSkipped, fmt.Sprintf("skipped: uncommitted work on %s not included (device offline)", deviceName), "", "")
-			return nil
+			return localWorkMissing(rep, "The local work on "+deviceName+" didn't come along: the device is offline")
 		}
 	} else if row.GitImported || (in.isSide && row.HandoffBlobKey != "") {
 		// Rebuilding a fresh sandbox for a git-imported thread after an idle kill (including side cold-start).

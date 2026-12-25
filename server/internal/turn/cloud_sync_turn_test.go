@@ -446,7 +446,7 @@ func TestCloudSyncFolderOverCapAndOfflineFallback(t *testing.T) {
 		t.Fatalf("over-cap folder must upload nothing, found blobs: %v", keys)
 	}
 	stBig := e.lastCheckout(thBig.ID)
-	if stBig == nil || stBig.Sandbox == nil || !stBig.Sandbox.NoCode || !strings.Contains(stBig.Sandbox.NoCodeReason, ".gitignore") {
+	if stBig == nil || stBig.Phase != protocol.CheckoutPhaseError || stBig.Without != protocol.CheckoutWithoutCode || !strings.Contains(stBig.Error, ".gitignore") {
 		t.Fatalf("over-cap checkout status = %+v", stBig)
 	}
 
