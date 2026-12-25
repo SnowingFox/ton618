@@ -188,7 +188,7 @@ describe("a turn the captain closed with [no-reply] draws nothing, also with wor
 
 // Owner, 2026-12-25, image-2: "TH-2784 failed, Answered" under a turn that the captain had ended with [no-reply].
 describe("a crew that needs a look has one quiet line only while the captain has not dealt with it (TON-496)", () => {
-  const crewReply = () => ({ ...bash(""), toolName: "ton618_crew_reply", toolKind: "crew_reply", display: "hidden", category: "other", input: { threadId: "crew-7", via: "tell" } }) as ChatBlock;
+  const crewReply = (threadId = "crew-0") => ({ ...bash(""), toolName: "ton618_crew_reply", toolKind: "crew_reply", display: "hidden", category: "other", input: { threadId, via: "tell" } }) as ChatBlock;
   const silent = () => text("[no-reply]");
   const NEEDS = ["failed", "plan_proposed", "question_requested", "approval_requested"];
   const inOwnersTurn = (source: MessageSource, ...after: Array<() => ChatBlock>) =>
@@ -208,7 +208,7 @@ describe("a crew that needs a look has one quiet line only while the captain has
       const said = render(turnFrom(source), [bash("ls"), text("TH-1 goes on.")]);
       expect(said).toContain("TH-1 goes on.");
       expect(said).not.toContain(ROW);
-      for (const after of [silent, crewReply, () => text("Done.")]) expect(inOwnersTurn(source, after)).not.toContain(ROW);
+      for (const after of [silent, () => crewReply(), () => text("Done.")]) expect(inOwnersTurn(source, after)).not.toContain(ROW);
     }
   });
 
@@ -226,6 +226,19 @@ describe("a crew that needs a look has one quiet line only while the captain has
       expect(html).toContain(`>${words}<`);
       for (const gone of [">completed<", "Answered", "Needs captain", "crew-update"]) expect(html).not.toContain(gone);
     }
+  });
+
+  test("an answer to one crew settles only that one", () => {
+    const two = update("failed", "question_requested", "completed");
+    const line = (...replies: string[]) => count(render(turnFrom(two), [bash("ls"), ...replies.map((id) => crewReply(id))]), ROW);
+    expect([line(), line("crew-0"), line("crew-2"), line("crew-9"), line("crew-1", "crew-0")]).toEqual([1, 1, 1, 1, 0]);
+    // An answer from before the failure came in is none.
+    expect(count(render(turnFrom(wrote), [crewReply(), steer({ text: "[crew update]", source: update("failed") }), bash("ls")]), ROW)).toBe(1);
+  });
+
+  test("a failure the server calls routine is over, a question is not", () => {
+    const line = (status: string) => count(render(turnFrom({ ...update(status), report: "routine" }), [bash("ls")]), ROW);
+    expect([line("failed"), line("question_requested")]).toEqual([0, 1]);
   });
 
   test("[no-reply] in an earlier part settles nothing that came later", () => {
@@ -268,7 +281,7 @@ describe("a crew that needs a look has one quiet line only while the captain has
   });
 
   test("every order of up to four parts after a failed crew: a line exactly when nothing was said, answered or closed", () => {
-    const PARTS = { tool: () => bash("ls"), note: () => text("NOTE"), silent, reply: crewReply, thought: () => ({ ...base(), kind: "thinking", content: "hm" }) as ChatBlock, blank: () => text("  "), news: () => crewSteer() };
+    const PARTS = { tool: () => bash("ls"), note: () => text("NOTE"), silent, reply: () => crewReply(), other: () => crewReply("crew-9"), thought: () => ({ ...base(), kind: "thinking", content: "hm" }) as ChatBlock, blank: () => text("  "), news: () => crewSteer() };
     type Part = keyof typeof PARTS;
     const names = Object.keys(PARTS) as Part[];
     const orders = (n: number): Part[][] => (n === 0 ? [[]] : orders(n - 1).flatMap((o) => names.map((p) => [...o, p])));
@@ -276,7 +289,7 @@ describe("a crew that needs a look has one quiet line only while the captain has
       const turn = turnFrom(update("failed"));
       const blocks = order.map((p) => PARTS[p]());
       const view = crewTurnView({ inChat: true, turn, segments: split(blocks), blocks, isActiveTurn: false });
-      const parts = order.join(" ").split("news").map((part) => part.trim().split(" ").filter((p) => p !== "thought" && p !== "blank"));
+      const parts = order.join(" ").split("news").map((part) => part.trim().split(" ").filter((p) => !["thought", "blank", "other"].includes(p)));
       const dealt = order.includes("reply") || parts.some((part) => ["note", "silent"].includes(part.at(-1) ?? ""));
       return view.hidePrompt !== dealt || view.segments.some((seg) => seg.steerAfter);
     });

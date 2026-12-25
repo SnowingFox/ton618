@@ -32,12 +32,17 @@ export function isForCaptainOnly(source: MessageSource | null | undefined): bool
   return isCrew(source) || source?.report === "routine" || source?.kind === "flow";
 }
 
-/** A crew that failed or waits for an answer. One whose stored sender or status is unclear counts as such. */
-export function needsAnswer(source: MessageSource | null | undefined, text: string): boolean {
-  if (!source || !isCrew(source) || source.report === "routine") return false;
-  if (source.kind === "thread") return !isId(source.threadId) || FLOW_PROPOSAL_RE.test(text);
-  if (!Array.isArray(source.items) || source.items.length === 0) return true;
-  return source.items.some((it) => !isId(it?.threadId) || (it.status !== "completed" && it.status !== "cancelled"));
+/**
+ * The crew in a message that failed or wait for an answer, by thread id. One whose stored sender or status is unclear
+ * counts as such; "" stands for an id that nobody knows. A failure that the server calls routine is over: that crew
+ * works again.
+ */
+export function crewWaiting(source: MessageSource | null | undefined, text: string): string[] {
+  if (!source || !isCrew(source)) return [];
+  const settled: Array<string | undefined> = ["completed", "cancelled", ...(source.report === "routine" ? ["failed"] : [])];
+  if (source.kind === "thread") return !isId(source.threadId) ? [""] : FLOW_PROPOSAL_RE.test(text) ? [source.threadId!] : [];
+  if (!Array.isArray(source.items) || source.items.length === 0) return [""];
+  return source.items.flatMap((it) => (!isId(it?.threadId) ? [""] : !settled.includes(it.status) ? [it.threadId] : []));
 }
 
 /**
@@ -193,8 +198,9 @@ export interface CrewTurnView {
 
 const isGate = (b: ChatBlock) => b.kind === "plan" || b.kind === "question" || b.kind === "approval";
 
-/** The server's record that the captain told, answered or approved something in a crew thread. */
-const isCrewReply = (b: ChatBlock) => b.kind === "tool_call" && (b.toolKind === "crew_reply" || b.toolName === "ton618_crew_reply");
+/** The crew thread in which the captain told, answered or approved something, by the server's record of it. */
+const repliedTo = (b: ChatBlock): string | undefined =>
+  b.kind === "tool_call" && (b.toolKind === "crew_reply" || b.toolName === "ton618_crew_reply") ? (b.input as { threadId?: string } | undefined)?.threadId : undefined;
 
 /** How a chat turn treats the crew messages in it. Outside a chat nothing changes. */
 export function crewTurnView({ inChat, turn, segments: all, blocks = [], isActiveTurn, ended = !isActiveTurn }: {
@@ -219,11 +225,17 @@ export function crewTurnView({ inChat, turn, segments: all, blocks = [], isActiv
   const texts = asItRan ? undefined : captainTexts(finished, (steer) => (steer ? steerAudience(steer) : turnAudience(turn)), ownerMarks(blocks));
   const quiet = isQuiet(turnAudience(turn)) && segments.every((seg) => !seg.steerAfter || isQuiet(steerAudience(seg.steerAfter)));
 
-  /** The captain said or did something for whoever wrote before `part`, or chose to say nothing. */
-  const dealtWith = (part: number, seq: number) =>
-    !broken && (segments.slice(part).some(lastWord) || blocks.some((b) => b.seq > seq && (isCrewReply(b) || Boolean(texts?.shown.has(b)))));
-  const goes = (source: MessageSource | null | undefined, text: string, part: number, seq: number) =>
-    leavesOnceStarted(source) && !(ended && needsAnswer(source, text) && !dealtWith(part, seq));
+  /** After the message before `part` the captain said something, chose to say nothing, or answered each of these crew. */
+  const dealtWith = (crew: readonly string[], part: number, seq: number) => {
+    if (broken) return false;
+    const after = blocks.filter((b) => b.seq > seq);
+    const answered = new Set(after.map(repliedTo));
+    return segments.slice(part).some(lastWord) || after.some((b) => texts?.shown.has(b)) || crew.every((id) => id !== "" && answered.has(id));
+  };
+  const goes = (source: MessageSource | null | undefined, text: string, part: number, seq: number) => {
+    const crew = ended ? crewWaiting(source, text) : [];
+    return leavesOnceStarted(source) && (crew.length === 0 || dealtWith(crew, part, seq));
+  };
 
   const drawn = texts ? [...withoutCrewWork(showOnly(finished, texts.shown), quiet), ...segments.slice(finished.length)] : segments;
   return {
