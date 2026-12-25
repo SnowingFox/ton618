@@ -111,6 +111,8 @@ func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) e
 	row.HandoffPending = false
 	if what == protocol.CheckoutWithoutCode {
 		row.Mode = cloudModeEmpty
+	} else if row.PendingReturnTargetID == "" && isCloudThreadTarget(thread) {
+		row.GitImported = false // from here on it is a thread like any other, on a branch of its own
 	}
 	_, err = ss.UpsertCloudThreadSync(ctx, row)
 	return err

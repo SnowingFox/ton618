@@ -141,7 +141,8 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 		return true
 	}
 	if isCloudTarget(l.tgtCfg) {
-		if empty, err := c.startsWithoutCode(ctx, thread.ID); err == nil && empty {
+		// A side chat works in its parent's sandbox, so the choice is the parent's.
+		if empty, err := c.startsWithoutCode(ctx, firstNonEmptyStr(strings.TrimSpace(thread.ParentThreadID), thread.ID)); err == nil && empty {
 			return true // a person let it start without the repository
 		}
 	}
@@ -161,7 +162,7 @@ func (c *Coordinator) checkGitAccess(ctx context.Context, l turnLaunch, thread p
 	}
 	rep := c.newCheckoutReporter(thread, proj, l.tgtCfg)
 	rep.fixUserID = gitperson.From(ctx)
-	if isCloudTarget(l.tgtCfg) && !c.hasLiveSandbox(ctx, thread.ID) {
+	if isCloudTarget(l.tgtCfg) && strings.TrimSpace(thread.ParentThreadID) == "" && !c.hasLiveSandbox(ctx, thread.ID) {
 		rep.failMissing(&codeMissingError{line: denied.message, fix: denied.fix, without: protocol.CheckoutWithoutCode})
 	} else {
 		rep.fail(denied.message, denied.fix)

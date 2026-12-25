@@ -570,6 +570,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 				stepDetail = fmt.Sprintf("from %s · %s (device offline)", deviceName, age)
 			}
 		} else {
+			if row.HandoffRequestedBy != "" && actingUser != "" && actingUser != row.HandoffRequestedBy {
+				return localWorkMissing(rep, "The local work on "+deviceName+" comes along only with a message of the person who asked for it")
+			}
 			return localWorkMissing(rep, "The local work on "+deviceName+" didn't come along: the device is offline")
 		}
 	} else if row.GitImported || (in.isSide && row.HandoffBlobKey != "") {
@@ -581,6 +584,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			if ok, _ := blobs.Exists(ctx, bundleKey); !ok {
 				bundleKey = ""
 			}
+		}
+		if bundleKey == "" && row.GitImported && !in.isSide {
+			return localWorkMissing(rep, "The saved copy of the thread's local work is no longer there")
 		}
 		if bundleKey == "" {
 			return nil
@@ -605,9 +611,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 		Branch: branch,
 		Limits: cloudsync.Policy(),
 	}); err != nil {
-		safe := safeSyncStepError("Couldn't apply local changes in sandbox", err)
-		rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, safe, "", "")
-		return errors.New(safe)
+		return localWorkMissing(rep, safeSyncStepError("Couldn't apply local changes in sandbox", err))
 	}
 	if pendingPersist != nil {
 		if _, serr := ss.UpsertCloudThreadSync(ctx, *pendingPersist); serr != nil {
@@ -673,7 +677,7 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		return true, "", errors.Join(perr, noteNotNewest(ctx, ss, row, firstNonEmptyStr(cloudsync.Refusal(perr), "it couldn't be packed")))
 	}
 	if pullBundle.Empty {
-		return true, notCopiedText(pullBundle.Summary), noteNotNewest(ctx, ss, row, "everything was undone there")
+		return true, notCopiedText(pullBundle.Summary), noteNotNewest(ctx, ss, row, cloudsync.AllUndone)
 	}
 	row.HandoffBlobKey = pullBundle.BlobKey
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256

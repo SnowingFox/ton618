@@ -148,7 +148,9 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 	out.SourceDeviceName = firstNonEmpty(row.BaseSourceDeviceName, row.HandoffSourceDeviceName)
 	out.PendingReturnTargetID = row.PendingReturnTargetID
 	if row.Mode == "git_overlay" && row.GitImported {
-		out.Carried, out.NotSaved = true, row.HandoffSummary.NotNewest
+		if out.Carried = true; row.HandoffSummary.NotNewest != cloudsync.AllUndone {
+			out.NotSaved = row.HandoffSummary.NotNewest
+		}
 		if row.HandoffAt != nil {
 			out.SavedAt = row.HandoffAt.UTC().Format(time.RFC3339)
 		}

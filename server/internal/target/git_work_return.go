@@ -71,7 +71,11 @@ printf '%s\n' "${branch#refs/heads/}"`
 func ReturnGitWork(ctx context.Context, t ExecutionTarget, w GitWorkReturn, unchanged bool) (GitWorkReturned, error) {
 	id := stageNonce()
 	run := func(cwd, script string) (*ExecResult, error) {
-		return t.ExecOnce(ctx, ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: gitNoPromptEnv, Timeout: 2 * time.Minute})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Once begun it goes on to its end: stopped in the middle, the folder would have half of the work.
+		return t.ExecOnce(context.WithoutCancel(ctx), ExecRequest{Command: script, Shell: true, Cwd: cwd, Env: gitNoPromptEnv, Timeout: 2 * time.Minute})
 	}
 	refs := map[string]string{"before": "refs/ton618/return/" + id + "/before", "after": "refs/ton618/return/" + id + "/after"}
 	subs := []string{"ton618-return-" + id}

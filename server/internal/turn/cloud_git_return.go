@@ -47,6 +47,8 @@ func gitWorkToReturn(row db.CloudThreadSyncRow) bool {
 // now. A device that is offline or has no checkout yet gets it at the thread's next turn there. The thread is as it is stored.
 func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blobs blobstore.Store, row db.CloudThreadSyncRow, thread protocol.Thread, actorUserID, targetID, repo string) (*protocol.CloudApplyResult, bool, error) {
 	later := func(detail string, err error) (*protocol.CloudApplyResult, bool, error) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second) // the time for it may be what ran out
+		defer cancel()
 		row.PendingReturnTargetID = targetID
 		if _, serr := ss.UpsertCloudThreadSync(ctx, row); serr != nil {
 			err = errors.Join(err, serr)
@@ -62,6 +64,10 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	if why := row.HandoffSummary.NotNewest; why != "" {
 		// An older state would look like the work. The sandbox was used, so it is kept with the newest one.
 		tgt, _ := c.store.GetTarget(ctx, targetID)
+		if why == cloudsync.AllUndone {
+			c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "No cloud work to bring back", "Everything was undone in the sandbox")
+			return nil, false, nil
+		}
 		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepError, "Cloud work not brought back", "The newest work in the sandbox couldn't be saved: "+why)
 		return nil, false, nil
 	}
@@ -120,7 +126,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	now := time.Now().UTC()
 	res := protocol.CloudApplyResult{Files: row.HandoffSummary.Files, TargetID: targetID, TargetName: name, AppliedAt: now.Format(time.RFC3339)}
 	row.ChangesetAppliedAt, row.ChangesetApplyResult, row.PendingReturnTargetID = &now, &res, ""
-	row.GitImported = false // it lives on the device now: the next sandbox gets what the person brings then
+	row.GitImported = false                        // it lives on the device now: the next sandbox gets what the person brings then
 	row.HandoffBlobKey, row.HandoffSHA256 = "", "" // and never this state again, also when the device is offline then
 	if _, err := ss.UpsertCloudThreadSync(ctx, row); err != nil {
 		return nil, false, err

@@ -6,10 +6,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -193,6 +195,82 @@ func TestACloudThreadWaitsForTheLocalWorkItWasPromised(t *testing.T) {
 			t.Errorf("the local work came along: %v", err)
 		}
 	})
+}
+
+// The Git host refused the person. Without the code means without it: the workspace's snapshot has it, so their sandbox must
+// not start from that one, and neither they nor a side chat are asked for access again.
+func TestStartingWithoutCodeNeverUsesTheRepositorysSnapshot(t *testing.T) {
+	ctx, repo := context.Background(), "github.com/octo/web"
+	e := newCodeEnv(t, protocol.Project{Name: "web", RepoURL: "https://" + repo + ".git", DefaultBranch: "main"}, nil)
+	e.coord.SetCloud(e.svc, func(context.Context, protocol.Project) sandbox.RepoInfo {
+		return sandbox.RepoInfo{Repo: repo, DefaultBranch: "main", Enabled: true}
+	})
+	e.coord.SetGitAccessSource(func(context.Context, turn.GitAccessInput) (turn.GitAccess, error) {
+		return turn.GitAccess{Message: "Connect GitHub to use octo/web", Fix: protocol.CheckoutFixConnectGitHub}, nil
+	})
+	var service string
+	if err := e.pg.Pool().QueryRow(ctx, `SELECT id FROM cloud_services WHERE id LIKE 'svc_sync_%' ORDER BY id DESC LIMIT 1`).Scan(&service); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.pg.EnsureCloudSnapshot(ctx, "snp_"+e.proj.ID[:8], e.wsID, repo, "main", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pg.FinishCloudSnapshotBuild(ctx, snap.ID, db.CloudSnapshotResult{OK: true, Provider: "fake", ServiceID: service, SnapshotRef: "ref-web", SnapshotAt: time.Now(), FinishedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.wantStopped(e.send(), protocol.CheckoutFixConnectGitHub, protocol.CheckoutWithoutCode, "Connect GitHub")
+	e.wantRunning(e.again(protocol.CheckoutWithoutCode))
+	// The fake provider doesn't have the snapshot, so whoever tries it marks it missing.
+	if row, err := e.pg.GetCloudSnapshot(ctx, snap.ID); err != nil || row.SnapshotRef != "ref-web" {
+		t.Errorf("the sandbox was started from the repository's snapshot: %+v, %v", row, err)
+	}
+	side, err := e.pg.CreateThread(ctx, protocol.Thread{WorkspaceID: e.wsID, ProjectID: e.proj.ID, TargetID: e.cloudTgt.ID, RunOn: "cloud", ParentThreadID: e.th.ID, Title: "Side", TitleSource: "user", Harness: protocol.HarnessClaudeCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.coord.StartTurn(ctx, side.ID, turn.StartTurnInput{Message: "a question"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.coord.WaitThreadIdle(ctx, side.ID); err != nil || len(e.cwds) != 2 {
+		t.Errorf("the side chat ran %d times, %v", len(e.cwds)-1, err)
+	}
+}
+
+// A workstream is a captain with a home of its own on a device. In the cloud it works in its project like a thread.
+func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
+	remote, dev := bareRemote(t), filepath.Join(t.TempDir(), "web")
+	runGit(t, filepath.Dir(dev), "clone", "-q", remote, dev)
+	writeFile(t, dev, "mine.txt", "mine")
+	e := newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
+	ctx := context.Background()
+	owner, err := e.pg.CreateUser(ctx, protocol.User{Name: "Lee", Email: "lee-" + e.wsID[:8] + "@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, _, err := e.pg.CreateWorkstream(ctx, protocol.Thread{ID: "ws-" + e.wsID, WorkspaceID: e.wsID, ProjectID: e.proj.ID, TargetID: e.cloudTgt.ID, RunOn: "cloud", CreatedByUserID: owner.ID, Branch: "ton618/stream",
+		Title: "Stream", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle, IsCaptain: true, CaptainKind: protocol.CaptainKindWorkstream,
+		BotConfig: &protocol.BotConfig{Workstream: &protocol.WorkstreamConfig{Goal: "go", Template: "custom"}}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := e.pg.GetCloudThreadSync(ctx, e.th.ID)
+	if err == nil {
+		row.ThreadID = stream.ID
+		_, err = e.pg.UpsertCloudThreadSync(ctx, row)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.th = stream
+	device, _ := e.resolver.GetNode(e.devTgt.NodeID)
+	e.resolver.setOnline(e.devTgt.NodeID, nil)
+	e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "offline")
+	e.resolver.setOnline(e.devTgt.NodeID, device)
+	e.again("")
+	if len(e.cwds) != 1 || readFileStr(t, e.cwds[0], "mine.txt") != "mine" {
+		t.Errorf("the workstream ran in %v", e.cwds)
+	}
 }
 
 func TestAnEmptyProjectStartsAsBefore(t *testing.T) {

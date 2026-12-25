@@ -148,6 +148,9 @@ type Summary struct {
 	NotNewest string `json:"notNewest,omitempty"`
 }
 
+// AllUndone is NotNewest when the sandbox has nothing of its own any more. That is a result, not a failure.
+const AllUndone = "everything was undone there"
+
 func (s *Summary) check(l Limits) error {
 	l = l.Normalized()
 	switch {

@@ -141,6 +141,20 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("stored: %+v, %v", row, err)
 		}
 	})
+	t.Run("everything was undone in the cloud", func(t *testing.T) {
+		e, dev, _ := start(t)
+		e.onTurn = func(req harness.TurnRequest) {
+			runGit(t, req.Cwd, "reset", "-q", "--hard", "origin/main")
+			runGit(t, req.Cwd, "clean", "-qfd")
+		}
+		e.send()
+		if st := back(t, e).CheckoutStatus; st == nil || st.Steps[0].Status != protocol.CheckoutStepSkipped || !strings.Contains(st.Steps[0].Detail, "undone") {
+			t.Errorf("the thread shows %+v", st)
+		}
+		if got := readFileStr(t, dev, "mine.txt"); got != "mine\n" {
+			t.Errorf("the device's file has %q", got)
+		}
+	})
 	t.Run("no time was left to save the newest work", func(t *testing.T) {
 		e, dev, _ := start(t)
 		th, err := e.pg.GetThread(ctx, e.th.ID)
