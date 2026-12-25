@@ -7,7 +7,7 @@ import { useNavigation } from "../navigation";
  * are still on the page where they did (TON-430). The sidebar stays mounted on every page, so being mounted says neither.
  */
 export interface DeletionAttempt {
-  /** No other deletion was started since. */
+  /** No other deletion was started or asked about since. */
   isLatest: () => boolean;
   /** The place that started it is there, and shows the same page. */
   isOnPage: () => boolean;
@@ -18,7 +18,17 @@ export interface DeletionAttempt {
 let latest = 0;
 const listeners = new Set<() => void>();
 
-/** Hears every new deletion: a question about an earlier one closes. */
+/**
+ * The person now deals with another deletion, asked or started: questions about earlier ones close, and a late answer to one
+ * of those asks nothing any more. Returns the number of this one.
+ */
+export function supersedeDeletions(): number {
+  const attempt = ++latest;
+  for (const listener of [...listeners]) listener();
+  return attempt;
+}
+
+/** Hears every new deletion, also one that is only asked about: a question about an earlier one closes. */
 export function onDeletionStart(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -33,9 +43,8 @@ export function useStartDeletion(): () => DeletionAttempt {
     return () => void (here.current = null);
   }, [pathname]);
   return React.useCallback(() => {
-    const attempt = ++latest;
+    const attempt = supersedeDeletions();
     const page = here.current;
-    for (const listener of [...listeners]) listener();
     return { isLatest: () => attempt === latest, isOnPage: () => page !== null && here.current === page, isMounted: () => here.current !== null };
   }, []);
 }

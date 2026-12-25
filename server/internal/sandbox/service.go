@@ -69,6 +69,7 @@ type Store interface {
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
 	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
+	CloudSandboxHasOpenThread(ctx context.Context, id string) (bool, error)
 	MeterCloudSandbox(ctx context.Context, id string, from *time.Time, seconds, micros int64, at time.Time) (bool, error)
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
 	EndCloudCopyRun(ctx context.Context, id string, op int64, took time.Duration) error

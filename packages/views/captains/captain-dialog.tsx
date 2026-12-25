@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, X } from "lucide-react";
-import type { HarnessId } from "@ton618/core";
+import { useThreadAccess, type HarnessId } from "@ton618/core";
 import {
   Button,
   Dialog,
@@ -97,6 +97,7 @@ export function CaptainForm({
   captainId: string | null;
 }): React.JSX.Element {
   const f = useCaptainForm(captainId);
+  const access = useThreadAccess(f.existing);
 
   return (
     <>
@@ -448,14 +449,16 @@ export function CaptainForm({
                 >
                   Archive
                 </Pressable>
-                <Pressable
-                  type="button"
-                  disabled={f.pending}
-                  onClick={() => askToDeleteCaptain(f.existing!)}
-                  className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive focus-visible:ring-0 disabled:opacity-50"
-                >
-                  Delete
-                </Pressable>
+                {access.canDelete && (
+                  <Pressable
+                    type="button"
+                    disabled={f.pending}
+                    onClick={() => askToDeleteCaptain(f.existing!)}
+                    className="cursor-pointer rounded-md px-1.5 py-1 text-caption text-destructive/85 transition-colors duration-150 hover:bg-destructive-soft/50 hover:text-destructive focus-visible:ring-0 disabled:opacity-50"
+                  >
+                    Delete
+                  </Pressable>
+                )}
               </div>
           ) : null}
 

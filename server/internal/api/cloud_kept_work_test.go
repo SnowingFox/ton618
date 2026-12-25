@@ -345,7 +345,12 @@ type turnsPeer struct {
 	stopped map[string]int
 }
 
-func (p *turnsPeer) ActiveTurnID(string) string { return "turn-live" }
+func (p *turnsPeer) ActiveTurnID(threadID string) string {
+	if p.stops(threadID) > 0 {
+		return ""
+	}
+	return "turn-live"
+}
 
 // CancelTurn would keep the background work of a turn: a deletion must not use it.
 func (p *turnsPeer) CancelTurn(_ context.Context, threadID string) error {
@@ -380,6 +385,12 @@ func TestDeletionStopsTurnsOnlyWhenItWorks(t *testing.T) {
 		}
 		want = append(want, out.ID)
 	}
+	side, err := k.store.CreateThread(k.ctx, protocol.Thread{Title: "side of the crew", ParentThreadID: want[len(want)-1], WorkspaceID: k.teamWS.ID,
+		TargetID: captain.TargetID, CreatedByUserID: k.creator.ID, Harness: captain.Harness, Status: captain.Status})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, side.ID)
 	r := k.sandboxFor(captain, true)
 	peer := &turnsPeer{stubCloudPeer: &stubCloudPeer{}, stopped: map[string]int{}}
 	k.srv.coordinator.SetPeerProxy(peer)
@@ -394,6 +405,9 @@ func TestDeletionStopsTurnsOnlyWhenItWorks(t *testing.T) {
 		if n := peer.stops(id); n != 1 {
 			t.Errorf("thread %s stopped %d times, want once and with its background work", id, n)
 		}
+	}
+	if _, err := k.store.GetThread(k.ctx, side.ID); err != nil {
+		t.Errorf("the side thread of the crew: %v", err)
 	}
 }
 

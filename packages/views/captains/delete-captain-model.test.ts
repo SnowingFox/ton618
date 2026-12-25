@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import type { CaptainCard, FleetThreadStatus, Thread } from "@ton618/core";
+import {
+  createDefaultQueryClient,
+  resetClientStateForAuthChange,
+  resetClientStateForWorkspaceSwitch,
+  type CaptainCard,
+  type FleetThreadStatus,
+  type Thread,
+} from "@ton618/core";
+import { supersedeDeletions } from "../common/deletion-attempt";
 import { captainAfter, sidebarCaptains } from "./captain-order";
 import { crewNow, deletionFacts } from "./delete-captain-model";
+import { askToDeleteCaptain, captainInQuestion } from "./delete-captain-question";
 
 const card = (id: string, more: Partial<CaptainCard> = {}) =>
   ({ id, title: id, pinned: false, archived: false, status: "idle", lastActivityAt: "2026-12-20T10:00:00Z", ...more }) as CaptainCard;
@@ -49,5 +58,24 @@ describe("the question before a captain is deleted", () => {
     const own = deletionFacts({ ...cap, visibility: "private" }, undefined);
     expect(own.stays).toBe("Files in its home folder on the computer.");
     expect(own.deleted).toEndWith("its issues, because it is private.");
+  });
+});
+
+describe("the open question", () => {
+  const ask = () => {
+    askToDeleteCaptain({ id: "cap", title: "Cap", isCaptain: true });
+    expect(captainInQuestion()).toBe("cap");
+  };
+  test("closes with the person, with the workspace, and when another deletion starts", () => {
+    const queryClient = createDefaultQueryClient();
+    ask();
+    resetClientStateForWorkspaceSwitch({ queryClient, nextWorkspaceId: "other" });
+    expect(captainInQuestion()).toBeNull();
+    ask();
+    resetClientStateForAuthChange({ queryClient, nextSession: null } as never);
+    expect(captainInQuestion()).toBeNull();
+    ask();
+    supersedeDeletions();
+    expect(captainInQuestion()).toBeNull();
   });
 });

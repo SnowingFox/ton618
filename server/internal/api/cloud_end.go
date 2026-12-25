@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
@@ -125,12 +126,15 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	ctx := context.WithoutCancel(r.Context()) // it is deleted, whether or not somebody waits for the answer
+	// What runs now is taken before anybody hears of it: a crew thread can be restored and run again at once.
+	var running []turn.RunningTurn
+	if s.coordinator != nil {
+		running = s.coordinator.RunningTurns(slices.Concat(gone.Threads, crewIDs(gone.Crew), gone.CrewSides))
+	}
 	if ev := (protocol.WorkspaceEvent{WorkspaceID: th.WorkspaceID, Type: "thread.deleted", ThreadID: th.ID}); s.realtimeHub != nil && ev.ScopeToThread(th) {
 		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
-	stop := slices.Clone(gone.Threads)
 	for _, c := range gone.Crew { // a captain's crew would otherwise fall into the owner's thread list
-		stop = append(stop, c.ID)
 		s.broadcastThreadUpdated(c)
 	}
 	for _, id := range gone.Connectors {
@@ -139,54 +143,53 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 	s.cleanupOrphanDriveBlobs(ctx, gone.DriveBlobKeys)
 	go s.cloud.CopiesDeleted(ctx)
 	// The person doesn't wait for the turns: an agent can take seconds to end. A server that stops now cuts the turns itself,
-	// nothing goes on in a deleted or an archived thread, and the stored permits end the sandboxes.
+	// nothing goes on in a deleted or an archived thread, the stored permits end the sandboxes, and the idle rule those of
+	// the crew.
 	go func() {
 		for _, id := range gone.Threads {
 			s.recheckCloudWSThread(id)
 		}
-		s.stopWork(ctx, stop)
+		ended := stopRunning(ctx, running)
 		if s.cloud != nil && len(gone.Sandboxes) > 0 {
 			s.cloud.EndDeletedThreads(ctx, gone.Sandboxes)
 		}
-		s.endCrewSandboxes(ctx, gone.Crew)
+		for _, used := range gone.CrewSandboxes {
+			if ended { // else something may still work in one of them, and the idle rule looks later
+				s.cloud.RestUnused(ctx, used)
+			}
+		}
 	}()
 	return true
 }
 
-// stopWork ends the turns of threads that nobody goes on with, with their background work. All at once: an agent that
-// doesn't end when asked is killed only after target.DefaultGracePeriod.
-func (s *Server) stopWork(ctx context.Context, threads []string) {
-	if s.coordinator == nil {
-		return
+func crewIDs(crew []protocol.Thread) []string {
+	ids := make([]string, len(crew))
+	for i, c := range crew {
+		ids[i] = c.ID
 	}
+	return ids
+}
+
+// stopRunning ends these turns with their background work, and says whether all have ended. All at once: an agent that
+// doesn't end when asked is killed only after target.DefaultGracePeriod.
+func stopRunning(ctx context.Context, running []turn.RunningTurn) bool {
+	var left atomic.Int32
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 16)
-	for _, id := range threads {
+	for _, t := range running {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			if err := s.coordinator.StopAll(ctx, id); err != nil && !errors.Is(err, turn.ErrNoActiveTurn) {
-				log.Printf("thread %s: stop what runs there after its deletion: %s", id, errkind.Of(err))
+			if err := t.StopAll(ctx); err != nil && !errors.Is(err, turn.ErrNoActiveTurn) {
+				log.Printf("thread %s: stop what runs there after its deletion: %s", t.ThreadID, errkind.Of(err))
+			}
+			idle, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if t.Wait(idle) != nil {
+				left.Add(1)
 			}
 		})
 	}
 	wg.Wait()
-}
-
-// endCrewSandboxes ends the sandboxes of a deleted captain's crew as when a person archives a thread: the work is saved,
-// and a used sandbox is kept. That comes after the last turn, not beside it.
-func (s *Server) endCrewSandboxes(ctx context.Context, crew []protocol.Thread) {
-	for _, c := range crew {
-		if !isCloudTargetID(c.TargetID) {
-			continue
-		}
-		go func() {
-			if s.coordinator != nil {
-				idle, cancel := context.WithTimeout(ctx, 30*time.Second)
-				defer cancel()
-				_ = s.coordinator.WaitThreadIdle(idle, c.ID)
-			}
-			s.endCloudSandbox(ctx, c.ID, protocol.CloudEndRequest)
-		}()
-	}
+	return left.Load() == 0
 }

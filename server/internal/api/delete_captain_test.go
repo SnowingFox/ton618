@@ -205,3 +205,30 @@ func TestSandboxOfADeletedCaptainsCrewIsKept(t *testing.T) {
 		t.Errorf("crew: archived=%v, %v", got.Archived, err)
 	}
 }
+
+// A crew thread that a person restored is theirs again: its sandbox runs on, also when nothing works in it yet.
+func TestSandboxOfARestoredCrewThreadRunsOn(t *testing.T) {
+	k := newKeptWork(t)
+	k.svc.SetWorkSaver(provenSaver{})
+	crew := k.thread("workspace", false)
+	if rec := k.do(k.creatorTok, k.teamWS.ID, http.MethodPatch, "/api/threads/"+crew.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("move to Cloud: %d %s", rec.Code, rec.Body)
+	}
+	r := k.sandboxFor(crew, true)
+	then := db.CloudDiskUse{ID: r.ID, Use: r.UseCount}
+	k.svc.RestUnused(k.ctx, then)
+	if got := k.row(r.ID); got.State != protocol.CloudSandboxRunning {
+		t.Fatalf("an open thread: sandbox %s", got.State)
+	}
+	if _, err := k.store.Pool().Exec(k.ctx, `UPDATE threads SET archived = TRUE, status = 'archived' WHERE id = $1`, crew.ID); err != nil {
+		t.Fatal(err)
+	}
+	k.svc.RestUnused(k.ctx, db.CloudDiskUse{ID: r.ID, Use: then.Use - 1})
+	if got := k.row(r.ID); got.State != protocol.CloudSandboxRunning {
+		t.Fatalf("used since: sandbox %s", got.State)
+	}
+	k.svc.RestUnused(k.ctx, then)
+	if got := k.row(r.ID); got.State != protocol.CloudSandboxPaused {
+		t.Fatalf("archived and unused: sandbox %s", got.State)
+	}
+}

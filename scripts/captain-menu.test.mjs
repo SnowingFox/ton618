@@ -13,6 +13,7 @@ beforeAll(async () => {
 }, 90_000);
 afterAll(() => browser?.close());
 
+const SANDBOX_HAS_WORK = { status: 409, json: { code: "sandbox_has_work", message: "Work on disk", error: "Work on disk", details: { disks: [{ id: "d", use: 1, failure: 0 }] } } };
 const pathOf = (page) => new URL(page.url()).pathname;
 const question = (page) => page.locator('[data-slot="delete-captain-dialog"]');
 const names = (page) => page.locator('[data-slot="sidebar-captains"] a[href^="/captains/"]').evaluateAll((rows) => rows.map((a) => a.getAttribute("href").split("/").pop()));
@@ -209,7 +210,7 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
 
   test("work in a cloud sandbox has its own question first, and a refusal deletes nothing", () => {
     let asked = 0;
-    const onDelete = () => (asked++ === 0 ? { status: 409, json: { code: "sandbox_has_work", message: "Work on disk", error: "Work on disk", details: { disks: [{ id: "d", use: 1, failure: 0 }] } } } : undefined);
+    const onDelete = () => (asked++ === 0 ? SANDBOX_HAS_WORK : undefined);
     return inApp({ onDelete }, async ({ p, calls }) => {
       await askToDelete(p, "Storefront");
       await confirm(p);
@@ -220,6 +221,72 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
       expect(calls).toEqual(["DELETE /api/bots/shop", "DELETE /api/bots/shop"]);
     });
   }, 30_000);
+
+  test("a late answer about one captain asks nothing over the question about another", async () => {
+    const shared = { status: 409, json: { code: "shared_sandbox_unsaved", message: "Work not saved", error: "Work not saved", details: { sandbox: "d", threads: [{ id: "x", title: "X" }], hidden: 0 } } };
+    for (const refusal of [SANDBOX_HAS_WORK, shared]) {
+      const answer = Promise.withResolvers();
+      await inApp({ onDelete: () => answer.promise }, async ({ p, calls }) => {
+        await askToDelete(p, "Handbook");
+        await confirm(p);
+        await askToDelete(p, "Release desk");
+        answer.resolve(refusal);
+        await p.getByText("Handbook wasn't deleted: work in its cloud sandbox isn't saved.").waitFor();
+        expect(await p.getByRole("dialog").count()).toBe(1);
+        expect(await question(p).innerText()).toContain("Delete Release desk?");
+        expect(calls).toEqual(["DELETE /api/bots/docs"]);
+      });
+    }
+  }, 40_000);
+
+  test("an open sandbox question closes when the person asks about another captain", () => inApp({ onDelete: (id) => (id === "docs" ? SANDBOX_HAS_WORK : undefined) }, async ({ p, calls }) => {
+    await askToDelete(p, "Handbook");
+    await confirm(p);
+    await p.locator('[data-slot="delete-sandbox-dialog"]').getByText("Delete Handbook and its sandbox?").waitFor();
+    await p.keyboard.press("Escape");
+    await askToDelete(p, "Release desk");
+    expect(await p.getByRole("dialog").count()).toBe(1);
+    await confirm(p);
+    await rowOf(p, "Release desk").waitFor({ state: "detached" });
+    expect(calls).toEqual(["DELETE /api/bots/docs", "DELETE /api/bots/ops"]);
+  }), 30_000);
+
+  test("the question follows the captain: its new name, and it ends when other things would go or the captain is gone", async () => {
+    const event = (sockets, type, threadId, thread) => {
+      for (const s of sockets) if (new URL(s.url()).pathname === "/ws/events") s.send(JSON.stringify({ type, workspaceId: "ws", threadId, thread }));
+    };
+    const sockets = [];
+    await inApp({ sockets }, async ({ p, server, calls }) => {
+      await askToDelete(p, "Storefront");
+      event(sockets, "thread.updated", "shop", server.patch("shop", { title: "Mobile shop", updatedAt: new Date().toISOString() }));
+      await question(p).getByText("Delete Mobile shop?").waitFor();
+      event(sockets, "thread.updated", "shop", server.patch("shop", { visibility: "private", updatedAt: new Date(Date.now() + 1000).toISOString() }));
+      await question(p).waitFor({ state: "detached" });
+      await p.getByText("The captain was changed, so nothing was deleted.").waitFor();
+      await askToDelete(p, "Mobile shop");
+      expect(await question(p).innerText()).toContain("its issues, because it is private.");
+      await p.keyboard.press("Escape");
+      await question(p).waitFor({ state: "detached" });
+
+      await askToDelete(p, "Handbook");
+      server.remove("docs");
+      event(sockets, "thread.deleted", "docs");
+      await question(p).waitFor({ state: "detached" });
+      expect(calls).toEqual([]);
+    });
+  }, 40_000);
+
+  test("Setup and the Edit dialog offer an editor no deletion", () => inApp({ server: world({ me: "noa", captains: [captain("shop", "Storefront", 2, { editorUserIds: ["noa"] })], threads: [] }) }, async ({ p }) => {
+    await p.getByRole("button", { name: "New tab" }).click();
+    await p.getByText("Setup", { exact: true }).first().click();
+    const card = p.locator('[data-slot="setup-lifecycle-card"]');
+    await card.getByRole("button", { name: "Archive" }).waitFor();
+    expect(await card.getByRole("button", { name: "Delete captain" }).count()).toBe(0);
+    await p.getByRole("button", { name: "Edit", exact: true }).click();
+    const edit = p.getByRole("dialog").filter({ hasText: "Edit Captain" });
+    await edit.getByRole("button", { name: "Archive" }).waitFor();
+    expect(await edit.getByRole("button", { name: "Delete", exact: true }).count()).toBe(0);
+  }), 30_000);
 
   test("an editor can't delete it, and a viewer has only what changes nothing", async () => {
     const shared = (more) => ({ server: world({ me: "noa", captains: [captain("shop", "Storefront", 2, more)], threads: [] }) });

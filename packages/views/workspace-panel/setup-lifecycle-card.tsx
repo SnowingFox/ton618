@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Archive, ArrowDownLeft, Trash2 } from "lucide-react";
-import { useUpdateCaptain, type Thread } from "@ton618/core";
+import { useThreadAccess, useUpdateCaptain, type Thread } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
 import { askToDeleteCaptain } from "../captains/delete-captain-question";
 import { useNavigation } from "../navigation";
@@ -19,6 +19,7 @@ export function SetupLifecycleCard({
 }: SetupLifecycleCardProps): React.JSX.Element {
   const nav = useNavigation();
   const updateCaptain = useUpdateCaptain();
+  const access = useThreadAccess(bot);
 
   const [confirmDemote, setConfirmDemote] = React.useState(false);
 
@@ -99,17 +100,19 @@ export function SetupLifecycleCard({
           <span>Archive</span>
         </Button>
 
-        <Button
-          type="button"
-          variant="destructiveGhost"
-          size="xs"
-          className="ml-auto"
-          disabled={!bot}
-          onClick={() => bot && askToDeleteCaptain(bot)}
-        >
-          <Trash2 className="size-3" />
-          <span>Delete captain</span>
-        </Button>
+        {access.canDelete && (
+          <Button
+            type="button"
+            variant="destructiveGhost"
+            size="xs"
+            className="ml-auto"
+            disabled={!bot}
+            onClick={() => bot && askToDeleteCaptain(bot)}
+          >
+            <Trash2 className="size-3" />
+            <span>Delete captain</span>
+          </Button>
+        )}
       </div>
     </section>
   );

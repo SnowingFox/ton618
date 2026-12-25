@@ -17,6 +17,8 @@ type ThreadDeletion struct {
 	DriveBlobKeys []string
 	Threads       []string          // it and every thread that went with it: their turns have to stop
 	Crew          []protocol.Thread // archived, because their captain is gone
+	CrewSides     []string          // side threads of that crew: they stay, and their turns have to stop too
+	CrewSandboxes []CloudDiskUse    // those that ran then, with the use they had: they end when nobody used them since
 	Connectors    []string          // chat connections that went with a captain: their runners have to stop
 	Sandboxes     []CloudSandboxRow // with a stored permit: the caller deletes them at the provider
 }
@@ -98,6 +100,26 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	}
 	if out.Crew, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (protocol.Thread, error) { return scanThread(r) }); err != nil {
 		return out, fmt.Errorf("archive crew: %w", err)
+	}
+	crew := make([]string, len(out.Crew))
+	for i, c := range out.Crew {
+		crew[i] = c.ID
+	}
+	if rows, err = tx.Query(ctx, `SELECT id FROM threads WHERE parent_thread_id = ANY($1)`, crew); err != nil {
+		return out, fmt.Errorf("list side threads of the crew: %w", err)
+	}
+	if out.CrewSides, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return out, fmt.Errorf("list side threads of the crew: %w", err)
+	}
+	if rows, err = tx.Query(ctx, `SELECT s.id, s.use_count FROM cloud_sandboxes s WHERE s.state = 'running' AND s.kind = 'thread' AND NOT s.spare
+		AND (s.thread_id = ANY($1) OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = ANY($1) AND m.left_at IS NULL))`, crew); err != nil {
+		return out, fmt.Errorf("list sandboxes of the crew: %w", err)
+	}
+	if out.CrewSandboxes, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (u CloudDiskUse, err error) { return u, r.Scan(&u.ID, &u.Use) }); err != nil {
+		return out, fmt.Errorf("list sandboxes of the crew: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM turns_to_continue WHERE thread_id = ANY($1)`, crew); err != nil {
+		return out, fmt.Errorf("let no crew go on after a restart: %w", err)
 	}
 	if rows, err = tx.Query(ctx, `SELECT id FROM connectors WHERE bot_id = ANY($1)`, tree); err != nil {
 		return out, fmt.Errorf("list connectors of deleted threads: %w", err)

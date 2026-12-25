@@ -11,6 +11,8 @@ export interface SharedWorkRefusal {
   work: SharedWorkUnsaved;
   /** What they wanted to delete. */
   what: "thread" | "captain" | "project";
+  /** Its title, when the caller knew it. It goes with everything else here. */
+  name?: string;
   /** Why saving it didn't work, after a try. It can name files, so it goes with everything else here. */
   problem?: string;
   /**
@@ -43,7 +45,7 @@ export function useSharedWorkRefusal() {
  */
 export function useAskAboutSharedWork() {
   const client = useQueryClient();
-  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "retry" | "problem">, instead?: number): boolean => {
+  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "name" | "retry" | "problem">, instead?: number): boolean => {
     const at = ++count;
     const now = client.setQueryData<SharedWorkRefusal>(queryKeys.cloud.sharedWork(), (prev) =>
       (prev?.open ? prev.at : undefined) === instead ? { ...refusal, open: true, at } : prev,

@@ -157,11 +157,6 @@ func (c *Coordinator) stop(ctx context.Context, threadID string, all bool) error
 func (c *Coordinator) cancelTurn(ctx context.Context, threadID string, all bool) error {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
-	var active harness.ActiveTurn
-	if ok {
-		m.stopped.Store(true)
-		active = m.active
-	}
 	c.mu.RUnlock()
 	if !ok {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -172,6 +167,15 @@ func (c *Coordinator) cancelTurn(ctx context.Context, threadID string, all bool)
 		}
 		return c.reconcileStuckThread(ctx, threadID)
 	}
+	return c.endTurn(ctx, m, all)
+}
+
+// endTurn stops exactly this turn, whatever runs in its thread now.
+func (c *Coordinator) endTurn(ctx context.Context, m *managedTurn, all bool) error {
+	c.mu.RLock()
+	m.stopped.Store(true)
+	active := m.active
+	c.mu.RUnlock()
 	// If background subagents or shells are running, interrupt only the main turn so
 	// those background tasks keep running (matches Claude Code ESC behaviour). A device that is
 	// away can't answer an interrupt: Stop then ends the whole turn at once (TON-374).
