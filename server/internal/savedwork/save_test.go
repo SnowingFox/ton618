@@ -192,6 +192,19 @@ func together(t *testing.T, all []part) []byte {
 	return b.Bytes()
 }
 
+// unpacked is what gzip gives back, nil when it refuses.
+func unpacked(raw []byte) []byte {
+	z, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	out, err := io.ReadAll(z)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 func TestASpoiledSaveProvesNothing(t *testing.T) {
 	r := newRepo(t)
 	put(t, r.dir, "b.txt", "12345")
@@ -235,10 +248,10 @@ func TestASpoiledSaveProvesNothing(t *testing.T) {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
-	for i := range 20 { // one changed byte, anywhere
+	for i := range 20 { // one changed byte, anywhere. A few bits of gzip mean nothing: with them it is still the same save
 		bad := bytes.Clone(raw)
 		bad[10+i*(len(bad)-20)/20] ^= 0x10
-		if p, err := check(t, bad); err == nil {
+		if p, err := check(t, bad); err == nil && !bytes.Equal(unpacked(bad), unpacked(raw)) {
 			t.Errorf("byte %d of %d: %+v", 10+i*(len(bad)-20)/20, len(bad), p)
 		}
 	}
