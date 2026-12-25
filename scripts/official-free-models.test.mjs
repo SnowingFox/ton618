@@ -128,6 +128,10 @@ for(const [code,message,action] of [
    await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
    expect(t.errors).toEqual([]);expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);
    if(code==="free_models_used_up")expect(body.split(message).length-1).toBe(1);
+   // Without credits the way on is to add some; nothing "goes on" by itself.
+   expect(body.includes("Add credits to go on now.")).toBe(code==="free_models_used_up");expect(body).not.toContain("Credits go on now");
+   // The transcript has said it, so the composer doesn't say it again.
+   if(code==="route_mismatch"){expect(body.split("isn't offered on Official any more").length-1).toBe(1);expect(await t.page.locator('[data-slot="retired-model-notice"]').count()).toBe(0)}
    if(code==="free_models_too_little" && width===390)expect(body).not.toContain("A cheaper model, like DeepSeek V4.1 Flash");
    if(code==="free_models_too_little" && width===1440){
      const detail=t.page.locator('[data-slot="picker-detail-card"]');
@@ -170,7 +174,8 @@ for(const [name,opts,modelKey,shouldSend] of [
      const body=await t.page.locator("body").innerText();
      await t.page.getByText("Select model",{exact:true}).first().click({timeout:1600});
      await t.page.getByPlaceholder("Search models").waitFor({timeout:1800});
-     expect(body).toContain("Claude Opus 5.5 isn't offered on Official any more");
+     expect(body.split("Claude Opus 5.5 isn't offered on Official any more").length-1).toBe(1);
+     expect(await t.page.locator('[data-slot="retired-model-notice"]').count()).toBe(1);
    }
  }finally{await t.close()}
 });
