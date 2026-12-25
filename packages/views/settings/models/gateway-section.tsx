@@ -33,6 +33,7 @@ import {
 } from "@ton618/ui";
 import { connectionNotices } from "./connection-notices";
 import { formatMicros } from "../../admin/admin-format";
+import { hasNoOfficialModel } from "../../billing/credits-model";
 import { AppLink } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import {
@@ -77,11 +78,14 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
   const modelsQuery = useModels();
   const status = gatewayQuery.data;
   const account = billingQuery.data;
-  const officialActive = Boolean(status?.officialAvailable);
+  // The gateway can be up for somebody else only, for example with the operator's own accounts (TON-502).
+  const noneForMe = Boolean(status?.officialAvailable) && hasNoOfficialModel(modelsQuery.data);
+  const officialActive = Boolean(status?.officialAvailable) && !noneForMe;
+  const checking = gatewayQuery.isLoading || modelsQuery.isLoading;
   // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official card at all.
   const officialOff = Boolean(status?.officialOff);
   // Older servers don't send officialConfigured; treat "available" as configured there.
-  const officialConfigured = status?.officialConfigured ?? officialActive;
+  const officialConfigured = status?.officialConfigured ?? Boolean(status?.officialAvailable);
   const officialModels = React.useMemo(
     () => (modelsQuery.data ?? []).filter((m) => m.routeKind === "official"),
     [modelsQuery.data],
@@ -111,9 +115,11 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
               TON 618 Official Gateway
             </span>
             <span className="text-caption text-muted-foreground-2">
-              {gatewayQuery.isLoading
+              {checking
                 ? "Checking official gateway…"
-                : officialActive
+                : noneForMe
+                  ? "It has no models for you yet. Your own subscriptions and API keys work without it."
+                  : officialActive
                   ? `Models with no key of your own, at provider list price, billed to ${account?.modelFree ? "your free monthly allowance, then to workspace credits" : "workspace credits"}.`
                   : officialConfigured
                     ? (status?.officialReason ??
@@ -123,16 +129,18 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
           </div>
           <ConnectionStatusPill
             tone={
-              gatewayQuery.isLoading
+              checking
                 ? "busy"
                 : officialActive
                   ? "connected"
                   : "muted"
             }
             label={
-              gatewayQuery.isLoading
+              checking
                 ? "Checking"
-                : officialActive
+                : noneForMe
+                  ? "No models yet"
+                  : officialActive
                   ? "Connected"
                   : officialConfigured
                     ? "Unavailable"
@@ -141,7 +149,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
           />
         </div>
 
-        {gatewayQuery.isLoading ? (
+        {checking ? (
           <div className="flex flex-col gap-2 px-4 py-3">
             <Skeleton className="h-4 w-1/2" />
             <Skeleton className="h-4 w-2/3" />
@@ -198,7 +206,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
             {!officialActive && (
               <StatusLine label="Meanwhile">
                 <span className="text-caption text-muted-foreground-2">
-                  Add an API key under Your models to use these models.
+                  {noneForMe ? "Add an API key under Your models." : "Add an API key under Your models to use these models."}
                 </span>
               </StatusLine>
             )}

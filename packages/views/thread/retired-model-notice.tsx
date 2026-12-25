@@ -2,6 +2,7 @@ import * as React from "react";
 import { Info } from "lucide-react";
 import { useModels, type ModelCatalogEntry } from "@ton618/core";
 import { Button } from "@ton618/ui";
+import { hasNoOfficialModel } from "../billing/credits-model";
 import { openModelPicker } from "../model-picker/model-picker";
 import { formatModelDisplayName } from "./thread-metrics";
 
@@ -16,10 +17,17 @@ export function retiredOfficialModel(models: readonly ModelCatalogEntry[] | unde
   return formatModelDisplayName(modelKey);
 }
 
+/** Why a thread on Official has no model: this one has gone, or Official has none at all for this person (TON-502). */
+export function missingOfficialModel(models: readonly ModelCatalogEntry[] | undefined, routeId: string, modelKey: string): string | undefined {
+  const retired = retiredOfficialModel(models, routeId, modelKey);
+  if (retired) return `${retired} isn't offered on Official any more`;
+  return routeId === "official" && modelKey && hasNoOfficialModel(models) ? "Official has no models for you yet" : undefined;
+}
+
 /** Why the composer can't send: the model has gone. The draft stays, and nothing is chosen for the person. */
 export function RetiredModelNotice({ routeId, modelKey }: { routeId: string; modelKey: string }): React.JSX.Element | null {
-  const model = retiredOfficialModel(useModels().data, routeId, modelKey);
-  if (!model) return null;
+  const why = missingOfficialModel(useModels().data, routeId, modelKey);
+  if (!why) return null;
   return (
     <div
       role="status"
@@ -28,7 +36,7 @@ export function RetiredModelNotice({ routeId, modelKey }: { routeId: string; mod
     >
       <Info className="size-4 shrink-0 text-muted-foreground-1" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="font-medium text-foreground">{model} isn't offered on Official any more</span>
+        <span className="font-medium text-foreground">{why}</span>
         <span className="text-muted-foreground-1">Pick a model to continue. Your draft stays.</span>
       </div>
       <Button type="button" size="xs" variant="outline" onClick={() => openModelPicker()}>

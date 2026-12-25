@@ -6,6 +6,7 @@ import {
   creditsExhausted,
   creditsNeeds,
   creditsNoticeCopy,
+  hasNoOfficialModel,
   officialPausedUntil,
   refusedAtTheCap,
   usageCreditsNotice,
@@ -69,7 +70,7 @@ describe("credits on a local / self-hosted server", () => {
 });
 
 describe("credits on hosted ton618 with zero credits", () => {
-  const hosted = zeroCredits({ billingEnforced: true });
+  const hosted = zeroCredits({ billingEnforced: true, checkout: "stripe" });
 
   test("a subscription or own-key turn is never gated or warned about", () => {
     expect(creditsNeeds(hosted, subscription)).toEqual([]);
@@ -192,6 +193,36 @@ describe("credits on hosted ton618 with zero credits", () => {
     // Without Official models, credits pay only for Cloud.
     expect(usageCreditsNotice(free(1163, { officialRoutes: false }), true)).toBeUndefined();
     expect(usageCreditsNotice(free(0, { officialRoutes: false }), true)!.body).toStartWith("Cloud pauses until");
+  });
+
+  test("Usage offers no credits where none can be bought", () => {
+    for (const over of [{ checkout: "unavailable" as const }, { checkout: undefined, stripeConfigured: false }]) {
+      const closed = { ...hosted, ...over };
+      for (const n of [usageCreditsNotice(closed, false)!, usageCreditsNotice(closed, true)!]) {
+        expect(n.addCredits).toBe(false);
+        expect(n.body).toContain("pause for now. Credits can't be bought on this server yet.");
+        expect(n.body).not.toMatch(/add credits|plan renews/);
+      }
+    }
+    expect(usageCreditsNotice(hosted, false)!.addCredits).toBe(true);
+    // Somebody with a free amount reads when it starts again, with or without a way to pay.
+    const free = { ...hosted, modelFree: { micros: 1_000_000, left: 0, resetsAt: "2097-01-01T00:00:00Z" } };
+    expect(usageCreditsNotice({ ...free, checkout: "unavailable" }, false)).toEqual({ title: "Your free Official models are used up", body: "They start again on Jan 1. Your own subscriptions, API keys and devices aren't affected.", addCredits: false });
+    expect(usageCreditsNotice(free, false)).toMatchObject({ body: "They start again on Jan 1, or go on now with credits. Your own subscriptions, API keys and devices aren't affected.", addCredits: true });
+  });
+
+  test("somebody without an Official model reads nothing about credits for them", () => {
+    const none = { ...hosted, noOfficialModel: true };
+    expect(usageCreditsNotice(none, false)).toBeUndefined();
+    expect(usageCreditsNotice({ ...none, officialPausedUntil: "2097-01-01T00:00:00Z" }, false)).toBeUndefined();
+    expect(usageCreditsNotice(none, true)!.body).toStartWith("Cloud pauses until");
+    expect(creditsNeeds(none, official)).toEqual([]);
+    expect(creditsNeeds(none, cloud)).toEqual(["cloud"]);
+    const entry = (routeKind: string) => ({ routeKind }) as never;
+    expect(hasNoOfficialModel([entry("byok")])).toBe(true);
+    expect(hasNoOfficialModel([])).toBe(true);
+    expect(hasNoOfficialModel([entry("byok"), entry("official")])).toBe(false);
+    expect(hasNoOfficialModel(undefined)).toBe(false); // not known yet
   });
 
   test("Usage names Cloud only to people who have it", () => {

@@ -64,14 +64,17 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
 }
 
 const resetsAt="2097-01-01T00:00:00Z"; // the app compares it with today
+const entry=(id,name,rate)=>({id:"official:"+id,key:"official/"+id,routeKind:"official",routeId:"official",name,maker:"deepseek",provider:"deepseek",harnesses:["claude-code","opencode"],badge:"Official",routeLabel:"Official",providerModelId:id,efforts:["low","medium","high"],pricing:{inputPer1M:0.15,outputPer1M:0.6,cacheReadPer1M:rate}});
+const flash=entry("deepseek/deepseek-v4.1-flash-1214","DeepSeek V4.1 Flash 1214",0.003);
+const pro=entry("deepseek/deepseek-v4-pro-0813","DeepSeek V4 Pro 0813",0.044);pro.pricing.inputPer1M=1.32;pro.pricing.outputPer1M=3.96;
 const plan={id:"free",name:"Free",monthlyPriceMicros:0,includedMachineMinutes:0,includedModelMicros:0,memoryCapGb:0,maxSize:"",apiRpm:30,sortOrder:0};
-function scenario({balance=0,left=620000,cap=false,allowance=true,official=true,op=false,cloud=false}={}){
+function scenario({balance=0,left=620000,cap=false,allowance=true,official=true,op=false,cloud=false,checkout="stripe",models=[flash,pro]}={}){
  const modelFree=allowance?{micros:1000000,left,resetsAt}:undefined;
  const modelFreeService=op?{usedMicros:3420000,heldMicros:60000,capMicros:10000000,resetsAt}:undefined;
- const account={workspaceId:"ws",planId:"free",plan,balanceMicros:balance,billingEnforced:true,outOfCredits:balance<=0,outOfCreditsPolicy:"block",officialRoutes:official,operator:op,modelFree,modelFreeService,officialPausedUntil:cap?resetsAt:undefined,periodStart:"2026-12-01T00:00:00Z",periodEnd:resetsAt,modelMicrosUsed:0,modelMicrosIncluded:0,machineMinutesIncluded:0,machineMinutesUsed:0};
+ const account={workspaceId:"ws",planId:"free",plan,balanceMicros:balance,billingEnforced:true,checkout,outOfCredits:balance<=0,outOfCreditsPolicy:"block",officialRoutes:official,operator:op,modelFree,modelFreeService,officialPausedUntil:cap?resetsAt:undefined,periodStart:"2026-12-01T00:00:00Z",periodEnd:resetsAt,modelMicrosUsed:0,modelMicrosIncluded:0,machineMinutesIncluded:0,machineMinutesUsed:0};
  const credit={key:"credits",unit:"micros",label:"Workspace credits",remaining:balance,total:balance,balanceMicros:balance,fractionLeft:balance?1:0,resetsAt,runsOutFirst:false};
  const minutes={key:"machine_minutes",unit:"minutes",label:"Machine minutes",remaining:0,total:0,fractionLeft:0,resetsAt,runsOutFirst:false};
- return {"/api/cloud":{...CONFIG,enabled:cloud},"/api/billing/account":account,"/api/billing/plans":[plan],"/api/usage/summary":{...SUMMARY,allowances:[credit,minutes]}};
+ return {"/api/models":models,"/api/cloud":{...CONFIG,enabled:cloud},"/api/billing/account":account,"/api/billing/plans":[plan],"/api/usage/summary":{...SUMMARY,allowances:[credit,minutes]}};
 }
 for(const [name,options,yes,no] of [
  ["free",{width:390},["Free Official models","$0.62 left","starts again Jan 1"],["Official models need credits"]],
@@ -106,9 +109,6 @@ for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[fa
   if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097")}
  }finally{await t.close()}
 });
-const entry=(id,name,rate)=>({id:"official:"+id,key:"official/"+id,routeKind:"official",routeId:"official",name,maker:"deepseek",provider:"deepseek",harnesses:["claude-code","opencode"],badge:"Official",routeLabel:"Official",providerModelId:id,efforts:["low","medium","high"],pricing:{inputPer1M:0.15,outputPer1M:0.6,cacheReadPer1M:rate}});
-const flash=entry("deepseek/deepseek-v4.1-flash-1214","DeepSeek V4.1 Flash 1214",0.003);
-const pro=entry("deepseek/deepseek-v4-pro-0813","DeepSeek V4 Pro 0813",0.044);pro.pricing.inputPer1M=1.32;pro.pricing.outputPer1M=3.96;
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
 for(const [code,message,action] of [
  ["free_models_used_up","Free models are used up for this month","Pick another model"],
@@ -249,5 +249,49 @@ for(const width of [390,1440])for(const [name,known,cloud,pays] of [
   const read=t.page.waitForResponse("**/api/billing/account");t.billingUpdated();await read;await t.page.waitForTimeout(400);
   expect(await pay.count()).toBe(pays?1:0);expect(await t.page.locator('[data-slot="official-used-up"]').count()).toBe(pays?0:1);
   expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+
+// What Settings says about Official to somebody who has none of its models, or who can't buy anything (TON-502).
+const own={...flash,id:"byok:own",key:"byok-1/deepseek-v4.1-flash",routeKind:"byok",routeId:"byok-1",badge:"BYOK",routeLabel:"Own key"};
+const gateway=(over={})=>({"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false,...over}});
+for(const width of [390,1440])for(const [name,opts,yes,no] of [
+ ["no Official model",{models:[own],allowance:false},[],["Official models","credits"]],
+ ["no Official model, and Cloud needs money",{models:[own],allowance:false,cloud:true},["Cloud pauses until you add credits"],["Official models"]],
+ ["nothing can be bought",{checkout:"unavailable",left:0},["Your free Official models are used up","They start again on Jan 1."],["Add credits","with credits","plan renews"]],
+ ["nothing can be bought and nothing is free",{checkout:"unavailable",allowance:false},["Official models need credits","They pause for now. Credits can't be bought on this server yet."],["Add credits","plan renews"]],
+])test("Usage, "+name+" "+width,async()=>{
+ const t=await open("/settings/usage",{answers:scenario(opts),width});
+ try{
+  await t.page.getByText("Cloud time",{exact:true}).first().waitFor();await t.page.waitForTimeout(400);
+  const line=(await t.page.locator('[data-slot="usage-credits-notice"]').allInnerTexts()).join(" ");
+  expect(Boolean(line)).toBe(yes.length>0);for(const x of yes)expect(line).toContain(x);for(const x of no)expect(line).not.toContain(x);expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+for(const width of [390,1440])for(const [name,models,none] of [["none for this person",[own],true],["one for this person",[flash,own],false]])test("a thread on Official without credits, "+name+" "+width,async()=>{
+ const t0=at(1);
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey:flash.key,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey:flash.key,routeId:"official",status:"completed",startedAt:t0,completedAt:t0};
+ const t=await open("/threads/th-a",{answers:{...scenario({models,allowance:false}),"/api/targets":officialKeys["/api/targets"],...gateway(),"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}},role:"owner",width});
+ try{
+  const editor=t.page.locator("textarea:visible").first();await editor.waitFor();await t.page.waitForTimeout(400);
+  const why=t.page.locator('[data-slot="retired-model-notice"]');
+  expect(await t.page.locator('[data-slot="credits-notice"]').count()).toBe(none?0:1);expect(await why.count()).toBe(none?1:0);
+  await editor.fill("Keep this draft");await editor.press("Enter");await t.page.waitForTimeout(400);
+  expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);expect(await t.page.getByRole("dialog").count()).toBe(none?0:1);expect(await editor.inputValue()).toBe("Keep this draft");
+  if(none){expect(await why.innerText()).toContain("Official has no models for you yet");await why.getByRole("button",{name:"Pick model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
+  expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+for(const width of [390,1440])for(const [name,models,status,yes,no] of [
+ ["models for this person",[flash,own],{},["Connected"],["No models yet"]],
+ ["none for this person",[own],{},["No models yet","It has no models for you yet.","Add an API key under Your models."],["Connected","billed to"]],
+ ["the gateway is away",[{...flash,unavailable:true},own],{officialAvailable:false},["Unavailable"],["Connected","No models yet"]],
+])test("Settings > Models, "+name+" "+width,async()=>{
+ const t=await open("/settings/models",{answers:{...scenario({models}),...gateway(status)},width});
+ try{
+  const card=t.page.locator("section",{has:t.page.getByText("TON 618 Official Gateway",{exact:true})}).last();await card.waitFor();await t.page.waitForTimeout(400);
+  const text=await card.innerText();
+  for(const x of yes)expect(text).toContain(x);for(const x of no)expect(text).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });
