@@ -30,6 +30,7 @@ type Note struct {
 	ThreadID, WorkspaceID string
 	UserID                string // the person the sending agent acts for ("" = the server)
 	CausedBy              string // TurnRecord.CausedBy of the turn it starts, if it starts one
+	ForOwner              bool   // another person set it off: it waits for a message that its owner writes
 	Message               string
 	Attachments           []protocol.TurnAttachment
 	Source                *protocol.MessageSource
@@ -88,12 +89,12 @@ func (d *DB) PutNote(ctx context.Context, n Note) (msg protocol.QueuedMessage, e
 			return err
 		}
 		msg, err = scanQueuedMessage(tx.QueryRow(ctx, `
-			INSERT INTO thread_notes AS n (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, due_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $10, CASE WHEN $8 THEN COALESCE(
+			INSERT INTO thread_notes AS n (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, for_owner, due_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $10, $11, CASE WHEN $8 THEN COALESCE(
 				(SELECT MIN(w.due_at) FROM thread_notes w WHERE w.thread_id = $2 AND w.read_at IS NULL AND w.turn_id = ''),
 				clock_timestamp() + make_interval(secs => $9)) END)
 			RETURNING `+noteCols,
-			uuid.NewString(), n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, n.Wakes, n.Within.Seconds(), strings.TrimSpace(n.CausedBy)))
+			uuid.NewString(), n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, n.Wakes, n.Within.Seconds(), strings.TrimSpace(n.CausedBy), n.ForOwner))
 		if err != nil {
 			return fmt.Errorf("store note: %w", err)
 		}
@@ -138,13 +139,13 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 }
 
 // TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
-// actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: of those that would start a turn
-// themselves only the ones that this person is confirmed to have caused (nil = all).
+// actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: the turn started by itself, so it
+// takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499).
 func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error) {
 	rows, err := d.pool.Query(ctx, `
 		WITH mine AS (UPDATE thread_notes SET turn_id = $2 WHERE id = ANY(ARRAY(
 			SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND `+freeNote+` AND (n.user_id = '' OR $3 = '' OR n.user_id = $3)
-				AND ($5::text IS NULL OR n.due_at IS NULL OR n.caused_by = $5)
+				AND ($5::text IS NULL OR (n.caused_by = $5 AND NOT n.for_owner))
 			ORDER BY n.seq LIMIT $4 FOR UPDATE SKIP LOCKED)) RETURNING *)
 		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, turnID, strings.TrimSpace(actingUser), maxNotesPerTurn, cause)
 	if err != nil {
@@ -221,8 +222,8 @@ func (d *DB) ThreadsWithDueNotes(ctx context.Context) ([]string, error) {
 }
 
 // QueueDueNote moves the oldest due note into the thread's queue, where it becomes a turn that takes the others
-// along. It does nothing while a message waits there, which starts the turn, or while a turn runs, on any server:
-// one that still starts takes them all. crewUpdate: one of them all is a crew update.
+// with the same cause along. It does nothing while a message waits there, which starts the turn, or while a turn runs,
+// on any server: one that still starts takes them. crewUpdate: one of those that go along is a crew update.
 func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error) {
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockThread(ctx, tx, threadID); err != nil {
@@ -233,7 +234,8 @@ func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpd
 		} else if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = $1 AND n.source->>'kind' = 'crew_update' AND `+freeNote+`)`, threadID).Scan(&crewUpdate); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = $1 AND n.source->>'kind' = 'crew_update' AND NOT n.for_owner AND `+freeNote+`
+			AND n.caused_by = (SELECT n.caused_by FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+` ORDER BY n.seq LIMIT 1))`, threadID).Scan(&crewUpdate); err != nil {
 			return fmt.Errorf("look for crew updates: %w", err)
 		}
 		options, err := queuedOptionsJSON(&protocol.QueuedTurnOptions{AutoWake: true})
@@ -274,9 +276,13 @@ func (d *DB) NoteAgain(ctx context.Context, threadID string, ids []string) (rest
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(back, id) }), nil
 }
 
+// ReasonWaitsUnread is why an automation's run ends without a turn although its message is kept.
+const ReasonWaitsUnread = "It started no turn: it is read with the next message a person writes there"
+
 // PutAside takes messages out of the thread's queue, with their text and attachments as given: they start no turn, and
-// the next one of userID ("" = of anybody) reads them.
-func (d *DB) PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string) error {
+// a later one of userID ("" = of anybody) reads them. forOwner: see Note. The automation runs and timers they stand for
+// end with it, or they would be sent again.
+func (d *DB) PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string, forOwner bool) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockThread(ctx, tx, threadID); err != nil {
 			return fmt.Errorf("lock the thread of a note: %w", err)
@@ -292,11 +298,20 @@ func (d *DB) PutAside(ctx context.Context, threadID string, run []protocol.Queue
 			}
 			if _, err := tx.Exec(ctx, `
 				WITH gone AS (DELETE FROM thread_queued_messages WHERE thread_id = $1 AND id = $2 RETURNING *)
-				INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, created_at)
-				SELECT id, thread_id, workspace_id, $3, $4, $5, source, caused_by, created_at FROM gone
+				INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, created_at, for_owner)
+				SELECT id, thread_id, workspace_id, $3, $4, $5, source, caused_by, created_at, $6 FROM gone
 				ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, message = EXCLUDED.message, attachments = EXCLUDED.attachments,
-					read_at = NULL, due_at = NULL, turn_id = ''`, threadID, q.ID, strings.TrimSpace(userID), q.Message, attJSON); err != nil {
+					for_owner = EXCLUDED.for_owner, read_at = NULL, due_at = NULL, turn_id = ''`, threadID, q.ID, strings.TrimSpace(userID), q.Message, attJSON, forOwner); err != nil {
 				return fmt.Errorf("put a queued message aside: %w", err)
+			}
+			if q.Source == nil || q.Source.RunID == "" && q.Source.WakeupID == "" {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE automation_runs SET status = 'skipped', reason = $2, finished_at = NOW() WHERE id = $1 AND status = 'queued'`, q.Source.RunID, ReasonWaitsUnread); err != nil {
+				return fmt.Errorf("end automation run: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE thread_wakeups SET status = 'fired', error = '', fired_at = NOW() WHERE id = $1 AND turn_id IS NULL`, q.Source.WakeupID); err != nil {
+				return fmt.Errorf("end wake-up: %w", err)
 			}
 		}
 		return nil

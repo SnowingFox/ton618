@@ -466,7 +466,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 	}
 	m, active := c.liveTurn(ctx, threadID)
-	if m != nil && (!inputAllowed(m.actingUser, sender) || !c.causeJoins(m, auth.CauseFrom(ctx))) {
+	if m != nil && (!inputAllowed(m.actingUser, sender) || !m.causeJoins(auth.CauseFrom(ctx))) {
 		return protocol.SteerReceipt{}, ErrTurnOwnerOnly // another member's turn started meanwhile
 	}
 	if active == nil {

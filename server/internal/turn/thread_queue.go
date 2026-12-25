@@ -187,6 +187,13 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			return drainIdle // still queued; ErrThreadBusy: another server runs a turn of this thread
 		case errors.Is(err, db.ErrQueuedMessageGone):
 			continue // withdrawn, or another server started it
+		case errors.Is(err, ErrNeedsPerson) && canWaitUnread(input):
+			if err := c.putAsideForPerson(ctx, thread, run); err != nil {
+				return drainIdle
+			}
+			c.dueWakes.Delete(threadID)
+			queuedRetries.Delete(ids[0])
+			c.broadcastQueue(ctx, thread)
 		case queuedRunUnsendable(err):
 			// It can never start as sent (an invalid attachment, a sender who left, a device rule).
 			if !c.settleUnsent(ctx, qs, thread, run, err) {
@@ -305,7 +312,7 @@ func queuedOptions(in StartTurnInput) *protocol.QueuedTurnOptions {
 // not use. Typed errors only: a transient failure that mentions an attachment stays retryable.
 func queuedRunUnsendable(err error) bool {
 	switch {
-	case errors.Is(err, ErrMessageRequired), errors.Is(err, ErrInvalidInput), errors.Is(err, ErrSenderLostAccess),
+	case errors.Is(err, ErrMessageRequired), errors.Is(err, ErrInvalidInput), errors.Is(err, ErrSenderLostAccess), errors.Is(err, ErrNeedsPerson),
 		errors.Is(err, ErrWorkstreamNotMember), errors.Is(err, ErrWorkstreamNoSender),
 		errors.Is(err, ErrWorkstreamCloudOnly), errors.Is(err, ErrSenderNotDeviceOwner),
 		errors.Is(err, ErrSideThreadHarnessLocked), errors.Is(err, ErrParentThreadUnavailable):

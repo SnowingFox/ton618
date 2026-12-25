@@ -14,8 +14,8 @@ import (
 
 // Who a wake acts for, and so who pays for it (TON-499). A person who writes to a captain acts for themselves. A
 // wake follows from the work of an agent or of the server. Its captain works for its owner, so it runs on the
-// owner's account, but only when the owner set it off. What somebody else set off waits in thread_notes and is
-// read with the next turn of the owner: it never starts a turn, on nobody's account.
+// owner's account, but only when the owner set it off. What somebody else set off waits in thread_notes until the
+// owner writes: it never starts a turn, on nobody's account.
 
 // WaitedNote is the last line of what waited for that reason.
 const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
@@ -23,7 +23,7 @@ const WaitedNote = "[ton618: another person set this off, not your owner. So it 
 const filesLeftOutNote = "[ton618: its files are not part of this message any more.]"
 
 // ErrWaitsWithoutFiles: a file of another person that can't be loaded would fail the owner's turn.
-var ErrWaitsWithoutFiles = errors.New("the captain reads this later, with a turn of its owner, and such a message carries no files: send it again without them")
+var ErrWaitsWithoutFiles = errors.New("this is read later, with a turn that somebody else starts, and such a message carries no files: send it again without them")
 
 // WakeActsFor decides about a wake of thread that causedBy set off ("" = nobody, the clock for example). userID is
 // who the turn acts for ("" = as without a sender). starts is false when no turn may start.
@@ -107,7 +107,7 @@ func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message st
 	return err
 }
 
-// waitForOwner stores input for the next turn of the thread's owner. crewID: it is an update about that crew thread,
+// waitForOwner stores input until the thread's owner writes. crewID: it is an update about that crew thread,
 // and the newest one says it all.
 func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, input StartTurnInput, causedBy, crewID string) (SendResult, error) {
 	ns, ok := c.store.(NoteStore)
@@ -120,7 +120,7 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	if slices.ContainsFunc(input.Attachments, needsHydration) {
 		return SendResult{}, ErrWaitsWithoutFiles
 	}
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: waitsFor(thread), CausedBy: input.CausedBy, Message: input.Message + "\n" + WaitedNote,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: waitsFor(thread), CausedBy: input.CausedBy, ForOwner: true, Message: input.Message + "\n" + WaitedNote,
 		// What it mentions is looked up with the access of the person behind it: the sender gets the answer to see.
 		Attachments: c.withTypedMentions(ctx, thread, causedBy, input.Message, input.Attachments), Source: sendSource(ctx, input), CrewThreadID: crewID})
 	if err != nil {
@@ -157,22 +157,30 @@ func (c *Coordinator) putAsideForOwner(ctx context.Context, thread protocol.Thre
 		if parts, err = c.crewWakeParts(ctx, thread, input.Source); err == nil {
 			last := parts[len(parts)-1] // those that start come last
 			if starts = last.starts; starts && strings.TrimSpace(input.UserID) == "" {
-				input.UserID, input.CausedBy = last.userID, last.causedBy
+				input.UserID = last.userID
+				if !slices.ContainsFunc(parts, func(p crewWakePart) bool { return p.causedBy != last.causedBy }) {
+					input.CausedBy = last.causedBy // of all of it, or it is not known
+				}
 			}
 		}
 	}
 	if err != nil || starts {
 		return false, err
 	}
+	return true, ns.PutAside(ctx, thread.ID, asWaited(run, WaitedNote), waitsFor(thread), true)
+}
+
+// asWaited is run as a later turn reads it: with why it waited, and without files, which that turn could not load.
+func asWaited(run []protocol.QueuedMessage, why string) []protocol.QueuedMessage {
 	run = slices.Clone(run)
 	for i, q := range run {
 		kept := slices.DeleteFunc(slices.Clone(q.Attachments), needsHydration)
 		if len(kept) < len(q.Attachments) {
 			run[i].Message += "\n" + filesLeftOutNote
 		}
-		run[i].Attachments, run[i].Message = kept, run[i].Message+"\n"+WaitedNote
+		run[i].Attachments, run[i].Message = kept, run[i].Message+"\n"+why
 	}
-	return true, ns.PutAside(ctx, thread.ID, run, waitsFor(thread))
+	return run
 }
 
 // crewWakePart are the updates of a batch that act for the same person.
@@ -190,6 +198,7 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 		return []crewWakePart{{source: source, starts: true}}, nil
 	}
 	var parts []crewWakePart
+	apart := c.routeNeedsPerson(ctx, bot, StartTurnInput{})
 	for _, item := range source.Items {
 		cause, confirmed, err := c.crewItemCause(ctx, &item)
 		userID, starts := "", false // the turn is gone: nobody is known to have set it off
@@ -202,7 +211,7 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 			return nil, err
 		}
 		i := slices.IndexFunc(parts, func(p crewWakePart) bool {
-			return p.starts == starts && p.userID == userID && (!starts || p.causedBy == confirmed || !c.separateCauses.Load())
+			return p.starts == starts && p.userID == userID && (!starts || p.causedBy == confirmed || !apart)
 		})
 		if i < 0 {
 			part := *source

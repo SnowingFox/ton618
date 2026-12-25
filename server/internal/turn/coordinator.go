@@ -63,7 +63,7 @@ type Coordinator struct {
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
 	dueWakes              sync.Map                                                               // threadID -> true: a crew update of queueDueNotes counts as a wake once its turn starts
-	separateCauses        atomic.Bool                                                            // SetSeparateCauses
+	needsPersonFn         RouteNeedsPerson                                                       // SetRouteNeedsPerson
 	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck

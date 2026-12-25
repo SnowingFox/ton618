@@ -93,8 +93,10 @@ type managedTurn struct {
 	// actingUser is the user the turn acts as (TurnActingUser): its route, turn token and MCP
 	// servers are that user's. Set when the slot is reserved and never changed.
 	actingUser string
-	// causedBy is who is confirmed to have caused the turn, "" = not known (separate_causes.go). Never changed either.
-	causedBy string
+	// causedBy is who is confirmed to have caused the turn, "" = not known. needsPerson: its route is a RouteNeedsPerson
+	// one, so nothing with another cause joins it (route_needs_person.go). Neither is ever changed.
+	causedBy    string
+	needsPerson bool
 	// steerSources maps a steer id to who sent it, so the turn_steered event the harness emits
 	// when it consumes the steer carries the same source as the request.
 	steerMu          sync.Mutex

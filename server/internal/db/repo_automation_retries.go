@@ -257,14 +257,14 @@ func (d *DB) ClaimAndEnqueueAutomationRetry(
 	}
 
 	// 2. Lock source run and ensure its retry_at is still set and due.
-	var triggerID string
+	var triggerID, startedBy string
 	var retryAt *time.Time
 	var retryCount int
 	var srcCreatedAt time.Time
 	if err := tx.QueryRow(ctx, `
-		SELECT COALESCE(trigger_id, ''), retry_at, retry_count, created_at
+		SELECT COALESCE(trigger_id, ''), COALESCE(started_by_user_id, ''), retry_at, retry_count, created_at
 		FROM automation_runs WHERE id = $1 AND automation_id = $2 FOR UPDATE
-	`, sourceRunID, automationID).Scan(&triggerID, &retryAt, &retryCount, &srcCreatedAt); err != nil {
+	`, sourceRunID, automationID).Scan(&triggerID, &startedBy, &retryAt, &retryCount, &srcCreatedAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ClaimRetryResult{}, nil
 		}
@@ -372,16 +372,18 @@ func (d *DB) ClaimAndEnqueueAutomationRetry(
 				ScheduledFor: &scheduledFor,
 				RetryCount:   retryCount + 1,
 				FinishedAt:   &nowUTC,
+
+				StartedByUserID: startedBy,
 			}
 			err := tx.QueryRow(ctx, `
 				INSERT INTO automation_runs (id, automation_id, workspace_id, trigger_id, trigger_kind, status, reason, folded,
-					scheduled_for, retry_count, finished_at)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+					scheduled_for, retry_count, finished_at, started_by_user_id)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 				ON CONFLICT (automation_id, scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING
 				RETURNING created_at
 			`, skipped.ID, skipped.AutomationID, skipped.WorkspaceID, nullableString(skipped.TriggerID),
 				skipped.TriggerKind, skipped.Status, skipped.Reason, skipped.Folded,
-				skipped.ScheduledFor, skipped.RetryCount, skipped.FinishedAt).Scan(&skipped.CreatedAt)
+				skipped.ScheduledFor, skipped.RetryCount, skipped.FinishedAt, nullableString(startedBy)).Scan(&skipped.CreatedAt)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return ClaimRetryResult{}, err
 			}
@@ -409,16 +411,18 @@ func (d *DB) ClaimAndEnqueueAutomationRetry(
 		Folded:       1,
 		ScheduledFor: &scheduledFor,
 		RetryCount:   retryCount + 1,
+
+		StartedByUserID: startedBy,
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO automation_runs (id, automation_id, workspace_id, trigger_id, trigger_kind, status, reason, folded,
-			scheduled_for, retry_count)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+			scheduled_for, retry_count, started_by_user_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		ON CONFLICT (automation_id, scheduled_for) WHERE scheduled_for IS NOT NULL DO NOTHING
 		RETURNING created_at
 	`, nextRun.ID, nextRun.AutomationID, nextRun.WorkspaceID, nullableString(nextRun.TriggerID),
 		nextRun.TriggerKind, nextRun.Status, nextRun.Reason, nextRun.Folded,
-		nextRun.ScheduledFor, nextRun.RetryCount).Scan(&nextRun.CreatedAt)
+		nextRun.ScheduledFor, nextRun.RetryCount, nullableString(startedBy)).Scan(&nextRun.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if err := tx.Commit(ctx); err != nil {
 			return ClaimRetryResult{}, err

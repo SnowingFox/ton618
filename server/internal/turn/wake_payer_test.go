@@ -67,7 +67,7 @@ func (e *payEnv) owned(captain bool) protocol.Thread {
 // writes sends a person's message, and returns the turn it starts.
 func (e *payEnv) writes(person string, to protocol.Thread, text string) string {
 	e.t.Helper()
-	if _, err := e.c.SendOrSteer(context.Background(), to.ID, turn.StartTurnInput{Message: text, UserID: person}); err != nil {
+	if _, err := e.c.SendOrSteer(context.Background(), to.ID, turn.StartTurnInput{Message: text, UserID: person, CausedBy: person}); err != nil {
 		e.t.Fatal(err)
 	}
 	return e.waitStarted()
@@ -184,7 +184,7 @@ func (e *payEnv) endedFor(person, status string) {
 	e.c.FlushPendingCrewWakes()
 }
 
-// Alice's own crew wakes her captain as before, without a person on the turn, and takes along what waited.
+// Alice's own crew wakes her captain as before. What Bob set off goes on waiting until she writes.
 func TestTheOwnersCrewWakesAsBefore(t *testing.T) {
 	e := newPayEnv(t)
 	e.tells(e.bob, e.bot, e.crew, "msg-bob", turn.TellRoutine)
@@ -192,16 +192,21 @@ func TestTheOwnersCrewWakesAsBefore(t *testing.T) {
 	e.writes(e.alice, e.other, "do this")
 	e.crewDone(e.other)
 	id := e.waitStarted()
-	e.reads(id, "[crew update]", "msg-bob")
+	e.reads(id, "[crew update]")
+	if told := e.told(id); strings.Contains(told, "msg-bob") {
+		t.Fatalf("a turn that started by itself was told %q", told)
+	}
 	if tr, err := e.store.GetTurn(context.Background(), id); err != nil || tr.UserID != e.alice || tr.Source.Report != protocol.CrewReportDone {
 		t.Fatalf("turn = %+v, %v, want an update that ends the batch, for Alice", tr, err)
 	}
 	if n := e.c.AutoWakes(e.bot.ID); n != 1 {
 		t.Fatalf("%d wakes counted, want 1", n)
 	}
+	e.endTurn(e.c, e.bot.ID)
+	e.aliceReads("msg-bob")
 }
 
-// Both report in one batch: one turn, which Alice's crew starts, reads both.
+// Both report in one batch: Alice's crew starts one turn, about hers. The other one waits until she writes.
 func TestABatchOfTwoPeople(t *testing.T) {
 	e := newPayEnv(t)
 	e.writes(e.bob, e.crew, "do this")
@@ -215,9 +220,14 @@ func TestABatchOfTwoPeople(t *testing.T) {
 	}
 	e.c.FlushPendingCrewWakes()
 	id := e.waitStarted()
-	e.reads(id, "- "+e.other.Code+" ", "- "+e.crew.Code+" ")
+	e.reads(id, "- "+e.other.Code+" ")
+	if told := e.told(id); strings.Contains(told, "- "+e.crew.Code+" ") {
+		t.Fatalf("a turn that started by itself was told %q", told)
+	}
+	e.endTurn(e.c, e.bot.ID)
 	e.windowOver(e.c)
 	e.noneStarted()
+	e.aliceReads("- " + e.crew.Code + " ")
 }
 
 // Bob's crew is still at work when Alice's last crew ends: her captain hears that her batch is over, because

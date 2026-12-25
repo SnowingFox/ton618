@@ -8,22 +8,21 @@ import (
 )
 
 // The same for a turn that still starts and folds in what comes meanwhile.
-func TestSeparateCausesWhileATurnStarts(t *testing.T) {
+func TestARouteThatNeedsAPersonWhileATurnStarts(t *testing.T) {
 	for _, tc := range []struct {
-		apart     bool
-		turn, in  string
+		needs     bool
+		in        string
 		wantFolds bool
 	}{
-		{false, "alice", "", true},
-		{true, "alice", "", false},
-		{true, "alice", "bob", false},
-		{true, "alice", "alice", true},
-		{true, "", "", true},
+		{false, "", true},
+		{false, "bob", true},
+		{true, "", false},
+		{true, "bob", false},
+		{true, "alice", true},
 	} {
-		m := &managedTurn{threadID: "th", turnID: "t1", actingUser: "alice", causedBy: tc.turn}
+		m := &managedTurn{threadID: "th", turnID: "t1", actingUser: "alice", causedBy: "alice", needsPerson: tc.needs}
 		m.openPending()
 		c := &Coordinator{active: map[string]*managedTurn{"th": m}}
-		c.SetSeparateCauses(tc.apart)
 		ctx := auth.WithCause(context.Background(), tc.in)
 		if _, ok, err := c.queueWhilePreparing(ctx, "th", "alice", "news", nil, nil, "", nil); err != nil || ok != tc.wantFolds {
 			t.Errorf("%+v: folded %v, %v", tc, ok, err)

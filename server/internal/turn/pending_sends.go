@@ -145,7 +145,7 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 		turnID = m.turnID
 	}
 	c.mu.RUnlock()
-	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) || !c.causeJoins(m, auth.CauseFrom(ctx)) {
+	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) || !m.causeJoins(auth.CauseFrom(ctx)) {
 		return protocol.SteerReceipt{}, false, nil
 	}
 	if err := c.checkPlanSteer(ctx, threadID, sender, source); err != nil {

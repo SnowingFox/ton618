@@ -454,6 +454,12 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	if err != nil {
 		return fail(SendFailureReason(err), true, true)
 	}
+	if waitsUnread(res) {
+		run.Status, run.Reason = string(protocol.AutomationRunSkipped), db.ReasonWaitsUnread
+		_ = s.db.UpdateAutomationRun(ctx, run.ID, run.Status, run.Reason, th.ID, "")
+		s.broadcastRun(ctx, a, run.ID)
+		return run, nil
+	}
 	if res.Queued != nil {
 		s.broadcastRun(ctx, a, run.ID) // still queued: the hold's turn links the run (TON-386)
 		return run, nil
@@ -916,7 +922,7 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 		_ = s.db.SetWakeupResult(ctx, w.ID, "", SendFailureReason(err))
 		return
 	}
-	if res.Queued == nil { // else its turn links it after the hold
+	if res.Queued == nil || waitsUnread(res) { // else its turn links it after the hold
 		_ = s.db.SetWakeupResult(ctx, w.ID, sentTurnID(res), "")
 	}
 }

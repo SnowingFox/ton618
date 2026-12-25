@@ -30,7 +30,8 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 }
 
 // startTurn is StartTurn. The queue passes the slot it reserved and the ids of the messages the turn
-// is made of. While turns are held it returns db.ErrTurnsHeld (StartOrHold stores the message).
+// is made of. While turns are held it returns db.ErrTurnsHeld, and ErrNeedsPerson when the route refuses its cause
+// (StartOrHold stores the message for both).
 func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn, queued []string) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, ErrMessageRequired
@@ -74,6 +75,10 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 			}
 		}
 	}
+	needsPerson := c.routeNeedsPerson(ctx, thread, input)
+	if by := strings.TrimSpace(input.CausedBy); needsPerson && (by == "" || by != TurnActingUser(thread, input.UserID)) {
+		return protocol.TurnRecord{}, ErrNeedsPerson
+	}
 	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
@@ -95,6 +100,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		startedAt:      time.Now(),
 		actingUser:     TurnActingUser(thread, input.UserID),
 		causedBy:       strings.TrimSpace(input.CausedBy),
+		needsPerson:    needsPerson,
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
 	}

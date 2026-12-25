@@ -44,7 +44,7 @@ type NoteStore interface {
 	ThreadsWithDueNotes(ctx context.Context) ([]string, error)
 	QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error)
 	NoteAgain(ctx context.Context, threadID string, ids []string) (rest []string, err error)
-	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string) error
+	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string, forOwner bool) error
 	DropOldNotes(ctx context.Context) error
 }
 
@@ -219,15 +219,16 @@ func (c *Coordinator) queueDueNotes(ctx context.Context) {
 	}
 }
 
-// takeNotes adds what waits for the thread to a turn whose agent is about to start, each with its sender. A
-// command stays alone: its text is all that the agent may get.
+// takeNotes adds what waits for the thread to a turn whose agent is about to start, each with its sender. A message that
+// a person writes takes all of it along, a turn that started by itself only what has its cause: the rest waits on
+// (TON-499). A command stays alone: its text is all that the agent may get.
 func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartTurnInput) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || harness.IsSlashCommand(input.Message) {
 		return
 	}
 	var cause *string
-	if c.separateCauses.Load() {
+	if !l.m.writtenByPerson(l.input) {
 		cause = &l.m.causedBy
 	}
 	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause)
