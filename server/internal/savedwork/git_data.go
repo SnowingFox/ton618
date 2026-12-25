@@ -55,7 +55,8 @@ func stagedFolder(ctx context.Context, own, at string) (tree, problem string, er
 	if err != nil {
 		return "", "", err
 	}
-	staged, _, err := git(ctx, at, "diff-index", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--ita-invisible-in-index", strings.TrimSpace(empty))
+	staged, _, err := git(ctx, at, "diff-index", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--ita-invisible-in-index",
+		"--ignore-submodules=none", strings.TrimSpace(empty)) // a project can tell Git to be silent about its submodules
 	if err != nil {
 		return "", "", err
 	}
@@ -287,11 +288,12 @@ func eachPath(ctx context.Context, own string, folders []string, file func(name,
 				return errUnclear
 			}
 			return eachEntry(body, hash, func(mode uint64, name, object string) error {
+				secret := s.secret || cloudsync.IsSecretPath(name) // of a folder or a file, as on the disk (FileList.add)
 				switch mode & 0o170000 {
-				case 0o040000: // the deny list asks some questions only about the last name of a path
-					enter(step{object, s.secret || cloudsync.IsSecretPath(name+"/x")}, name)
+				case 0o040000:
+					enter(step{object, secret}, name)
 				case 0o100000, 0o120000: // a file, or a link: its content is where it leads
-					file(name, object, s.secret || cloudsync.IsSecretPath(name))
+					file(name, object, secret)
 				case 0o160000: // a commit of another repository, by its name only
 				default:
 					return errUnclear
@@ -366,7 +368,7 @@ func everyPlace(ctx context.Context, own string, folders, trees []string, w walk
 				}
 				p := strings.TrimPrefix(at.path+"/"+name, "/")
 				switch folder := mode&0o170000 == 0o040000; {
-				case folder && has[object] && cloudsync.IsSecretPath(p+"/x"):
+				case folder && has[object] && cloudsync.IsSecretPath(p):
 					w.secret[p+"/"] = true
 				case folder:
 					enter(place{object, p})
