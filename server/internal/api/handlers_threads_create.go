@@ -510,7 +510,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	crewSandbox := placeCrew(ctx, created) // before its first turn, which would start a sandbox of its own
-	running := s.runningBeforeCrew(ctx, created, crewSandbox)
+	running := s.runningBeforeCrew(ctx, s.cloudCallerOf(r), created, crewSandbox)
 	if in.CarryLocal && isCloudTargetID(created.TargetID) {
 		s.prepareCloudHandoff(ctx, r, protocol.Thread{
 			ProjectID: created.ProjectID,

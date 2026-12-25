@@ -75,6 +75,10 @@ func TestWhoHearsHowManySandboxesRun(t *testing.T) {
 		is(who, ask(tc.token, http.MethodGet, "/api/cloud", nil, http.StatusOK).Running, tc.want)
 	}
 	is("a new crew", create(captain, "", nil).Running, one)
+	is("a new crew that the person starts", create(d.creatorTok, "", nil).Running, one)
+	if got := create(crew, "", nil); got.ID == "" || got.Running != nil { // it works, and says nothing about the number (TH-2784, #466)
+		t.Errorf("a crew starts another one: %+v, %+v", got.ID, got.Running)
+	}
 	if got := create(captain, "share", nil); got.Crew == nil || !got.Crew.Shared {
 		t.Errorf("share: %+v", got.Crew)
 	} else {

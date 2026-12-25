@@ -79,8 +79,8 @@ func (s *Server) crewWorksForThePerson(r *http.Request) bool {
 	return err == nil && (t.Source == nil || t.Source.Kind != protocol.MessageSourceConnector)
 }
 
-// ownRunningFor is how many of the caller's sandboxes run, for GET /api/cloud. Of the agents only a captain gets it: it decides
-// whether more crew start.
+// ownRunningFor is how many of the caller's sandboxes run, over all workspaces. It is the only place that decides who hears it: of
+// the agents only a captain, which decides whether more crew start.
 func (s *Server) ownRunningFor(ctx context.Context, c cloudCaller) *protocol.CloudRunning {
 	if c.turnThread != "" {
 		if th, err := s.db.GetThread(ctx, c.turnThread); err != nil || !th.IsCaptain {
@@ -90,13 +90,14 @@ func (s *Server) ownRunningFor(ctx context.Context, c cloudCaller) *protocol.Clo
 	return s.cloud.RunningOf(ctx, c.userID)
 }
 
-// runningBeforeCrew is what the captain of a new crew thread hears about its person's sandboxes, before that thread starts one: at
-// the limit it waits, and the captain can share a sandbox or wait instead of starting more (TON-495). nil: it needs no place.
-func (s *Server) runningBeforeCrew(ctx context.Context, crew protocol.Thread, choice *protocol.CrewSandbox) *protocol.CloudRunning {
+// runningBeforeCrew is what the caller hears about their sandboxes with a new crew thread, before that starts one: at the limit it
+// waits, and a captain can share a sandbox or wait instead of starting more (TON-495). nil: it needs no place, or the caller may
+// not hear it, such as a crew thread that starts another one.
+func (s *Server) runningBeforeCrew(ctx context.Context, c cloudCaller, crew protocol.Thread, choice *protocol.CrewSandbox) *protocol.CloudRunning {
 	if crew.CaptainID == "" || !isCloudTargetID(crew.TargetID) || (choice != nil && choice.Shared) || s.cloudFor(ctx) == nil {
 		return nil
 	}
-	return s.cloud.RunningOf(ctx, crew.CreatedByUserID)
+	return s.ownRunningFor(ctx, c)
 }
 
 // writeCreatedCrew answers a create. What it says about sandboxes stands beside the thread's own fields.
