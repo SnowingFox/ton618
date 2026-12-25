@@ -40,6 +40,11 @@ type ThreadCloudChanges struct {
 	Summary               *CloudSyncSummary `json:"summary,omitempty"`
 	LastApply             *CloudApplyResult `json:"lastApply,omitempty"`
 	ExpiresAt             string            `json:"expiresAt,omitempty"`
+	// Git work that a person brought along (TON-372): it goes back to the device with the thread. SavedAt is when the server
+	// last stored it, NotSaved why newer work in the sandbox isn't in it.
+	Carried  bool   `json:"carried,omitempty"`
+	SavedAt  string `json:"savedAt,omitempty"`
+	NotSaved string `json:"notSaved,omitempty"`
 }
 
 // CloudFolderCopyInfo is returned by GET /api/projects/{id}/cloud-folder-copy.

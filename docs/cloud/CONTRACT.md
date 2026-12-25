@@ -198,6 +198,9 @@ Search fields for `q`: request id, sandbox id, provider sandbox id, thread code 
 Threads:
 - `POST /threads {runOn: "cloud", cloudSize?}` creates a cloud thread.
 - `PATCH /threads/{id} {runOn: "cloud"}` is **Continue in cloud**. It is refused with 409 while a turn is live.
+- **Local work comes along only when a person asks for it.** `carryLocal: true` on `POST /threads`, `POST /workstreams` and `PATCH /threads/{id}`. `GET /projects/{id}/local-work` (people only, for the owner of the device) says what would come along, what stays, or why the device refuses: a merge or rebase under way, conflicts, a secret in an unpushed commit. Nothing is ever pushed to the person's remote for it.
+- **A start whose code or promised local work didn't arrive stops.** `checkoutStatus` has `phase: "error"`, a `fix` (`retry`, `connect_github`, `set_git_address`, …) and `without` (`code` or `local_work`) when the thread can start anyway. `POST /threads/{id}/checkout/retry` tries again. With `{without}` it starts without that, for people only and only for what was offered. A thread without a project, an empty project, and a thread whose sandbox exists start as before.
+- **Carried Git work goes back with the thread.** When the folder still has exactly what left it, the work goes in there, on its branch. Otherwise it goes into a new worktree on a branch that is free. Nothing on the device is overwritten. A device that is offline gets it before the next turn there. When the newest work couldn't be saved, nothing goes back, the thread says why, and the sandbox is kept.
 - `Thread.runOn` is `"cloud"` for cloud threads. Their `targetId` is the workspace's virtual cloud target (`kind: "cloud"`), which `GET /targets` and every device list hide.
 
 Usage: `GET /usage/summary` returns `cloud?: CloudUsage` with `seconds`, `sandboxes`, `micros`, per-bucket `secondsSeries`/`microsSeries`, and the included machine minutes.

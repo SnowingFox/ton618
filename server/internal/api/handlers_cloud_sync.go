@@ -147,6 +147,12 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 	out.FolderName = row.FolderName
 	out.SourceDeviceName = firstNonEmpty(row.BaseSourceDeviceName, row.HandoffSourceDeviceName)
 	out.PendingReturnTargetID = row.PendingReturnTargetID
+	if row.Mode == "git_overlay" && row.GitImported {
+		out.Carried, out.NotSaved = true, row.HandoffSummary.NotNewest
+		if row.HandoffAt != nil {
+			out.SavedAt = row.HandoffAt.UTC().Format(time.RFC3339)
+		}
+	}
 	if row.BaseUploadedAt != nil {
 		out.BaseUploadedAt = row.BaseUploadedAt.UTC().Format(time.RFC3339)
 	}

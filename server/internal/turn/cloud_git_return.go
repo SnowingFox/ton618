@@ -121,6 +121,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	res := protocol.CloudApplyResult{Files: row.HandoffSummary.Files, TargetID: targetID, TargetName: name, AppliedAt: now.Format(time.RFC3339)}
 	row.ChangesetAppliedAt, row.ChangesetApplyResult, row.PendingReturnTargetID = &now, &res, ""
 	row.GitImported = false // it lives on the device now: the next sandbox gets what the person brings then
+	row.HandoffBlobKey, row.HandoffSHA256 = "", "" // and never this state again, also when the device is offline then
 	if _, err := ss.UpsertCloudThreadSync(ctx, row); err != nil {
 		return nil, false, err
 	}

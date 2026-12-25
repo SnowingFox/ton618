@@ -100,7 +100,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("the thread is on %q in %q, worktree %q", th.Branch, th.Cwd, th.WorktreePath)
 		}
 		row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
-		if err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult == nil || row.GitImported {
+		if err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult == nil || row.GitImported || row.HandoffBlobKey != "" {
 			t.Errorf("stored: %+v, %v", row, err)
 		}
 	})

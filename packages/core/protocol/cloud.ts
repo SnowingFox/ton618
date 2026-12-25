@@ -818,6 +818,12 @@ export interface ThreadCloudChanges {
   summary?: CloudSyncSummary;
   lastApply?: CloudApplyResult;
   expiresAt?: string;
+  /** Git work that a person brought along (TON-372): it goes back to the device with the thread. */
+  carried?: boolean;
+  /** When the server last stored that work. */
+  savedAt?: string;
+  /** Why newer work in the sandbox isn't in what is stored. */
+  notSaved?: string;
 }
 
 /**
