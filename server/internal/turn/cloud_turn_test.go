@@ -43,6 +43,7 @@ type cloudNodesUp struct{}
 
 func (cloudNodesUp) Connected(string) bool { return true }
 func (cloudNodesUp) Disconnect(string)     {}
+func (cloudNodesUp) Drop(string, string)   {}
 
 // cloudStore adds the sandbox request id column to memStore.
 type cloudStore struct {

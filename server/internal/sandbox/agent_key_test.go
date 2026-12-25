@@ -176,6 +176,15 @@ func (n *versionNodes) AgentVersion(id string) string {
 	return n.is[id]
 }
 
+// Drop: the agent is alive and comes back by itself.
+func (n *versionNodes) Drop(id, reason string) {
+	was := n.Connected(id)
+	n.nodes.Drop(id, reason)
+	if was {
+		time.AfterFunc(100*time.Millisecond, func() { n.nodes.set(id, true) })
+	}
+}
+
 // An agent of an earlier build is exchanged when its sandbox wakes, never while somebody works there.
 func TestOldAgentIsExchangedAtAWake(t *testing.T) {
 	e := newEnv(t, func(c *sandbox.Config) { longLived(c) }, "one")

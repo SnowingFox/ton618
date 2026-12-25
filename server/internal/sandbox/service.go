@@ -165,6 +165,8 @@ type NodeTokens interface {
 type Nodes interface {
 	Connected(nodeID string) bool
 	Disconnect(nodeID string)
+	// Drop closes a connection that is dead. The daemon may come back, and what runs there goes on then.
+	Drop(nodeID, reason string)
 }
 
 // AgentVersions is implemented by Nodes that know which version of the agent is connected ("" = none, or it didn't say).

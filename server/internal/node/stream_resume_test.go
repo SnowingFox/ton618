@@ -184,6 +184,35 @@ func TestStreamSurvivesTwoDropsWhileOutputFlows(t *testing.T) {
 
 // The process is silent and waits for input (a pending approval, a long tool call) when the
 // socket is cut: input sent during the gap and after it arrives once and in order.
+// The server knows that a sandbox sleeps before any heartbeat fails. It closes the connection then, and what runs there goes on
+// with the next one (TON-488).
+func TestADroppedDeviceComesBackWithItsStreams(t *testing.T) {
+	rig := startResumeRig(t, device("dev-drop"))
+	proc, lines := rig.stream(t, `echo one; read x; echo "two $x"`)
+	if got := nextLine(t, lines); got != "one" {
+		t.Fatalf("the first line: %q", got)
+	}
+	before, _ := rig.hub.GetNode(rig.nodeID)
+	rig.hub.Drop(rig.nodeID, "its sandbox was paused")
+	if now, ok := rig.hub.GetNode(rig.nodeID); ok && now == before {
+		t.Error("the dropped connection is still the device's")
+	}
+	waitFor(t, "the device to come back", 10*time.Second, func() bool {
+		now, ok := rig.hub.GetNode(rig.nodeID)
+		return ok && now != before
+	})
+	if _, err := proc.Stdin.Write([]byte("more\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextLine(t, lines); got != "two more" {
+		t.Errorf("after the drop: %q", got)
+	}
+	if err := waitProc(t, proc); err != nil {
+		t.Errorf("the program: %v", err)
+	}
+	rig.hub.Drop("nobody", "it isn't there")
+}
+
 func TestStreamInputWorksAcrossADrop(t *testing.T) {
 	rig := startResumeRig(t, device("device-input"))
 	proc, lines := rig.stream(t, `echo ready; while read -r l; do echo "got $l"; done; echo bye`)

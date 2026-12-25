@@ -81,6 +81,11 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		r = outcome.Row
 		s.emit(r)
 		req.progress(protocol.SandboxStageResuming, "Resuming sandbox", &r)
+		if s.nodes != nil {
+			// The agent slept too, so its connection from before the pause is dead. It takes the server's heartbeats a minute to
+			// notice, and until then every command on it waits (TON-488). The agent opens a new one, or is started again.
+			s.nodes.Drop(NodeIDFor(r.ID), "its sandbox was paused")
+		}
 	} else if req.TurnID == "" {
 		// The provider may have paused it since we last looked: Connect would wake it.
 		done, err := s.beginStart(ctx, r)

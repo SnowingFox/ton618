@@ -83,6 +83,7 @@ type allConnected struct{}
 
 func (allConnected) Connected(string) bool { return true }
 func (allConnected) Disconnect(string)     {}
+func (allConnected) Drop(string, string)   {}
 
 func (f *shareEnv) addThread(in protocol.Thread) protocol.Thread {
 	f.t.Helper()

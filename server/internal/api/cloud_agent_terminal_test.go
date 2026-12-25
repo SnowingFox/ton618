@@ -58,6 +58,7 @@ type terminalAgents struct {
 
 func (*terminalAgents) Connected(string) bool { return true }
 func (*terminalAgents) Disconnect(string)     {}
+func (*terminalAgents) Drop(string, string)   {}
 func (a *terminalAgents) HasTerminal(string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
