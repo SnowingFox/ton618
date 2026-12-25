@@ -151,7 +151,7 @@ func TestTheWayOutOfACopyWithoutItsSecretFiles(t *testing.T) {
 	for _, line := range strings.Split(string(note), "\n") {
 		if line = strings.TrimSpace(line); strings.HasPrefix(line, "git ") {
 			steps++
-			line = strings.NewReplacer("<address of your repository>", remote, "<your branch>", "main", ":(exclude,glob)**/.env'", ":(exclude,glob)**/.env' ':(exclude,glob)**/.env.example'").Replace(line)
+			line = strings.NewReplacer("<address of your repository>", remote, "<your branch>", "main").Replace(line)
 			if said, err := run(line); err != nil {
 				t.Fatalf("%s: %v\n%s", line, err, said)
 			}

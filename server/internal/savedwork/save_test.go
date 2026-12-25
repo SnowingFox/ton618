@@ -146,7 +146,7 @@ func TestASaveSaysWhatItDoesNotHave(t *testing.T) {
 			r.git("r", "tag", "-d", "inner")
 		}, roomy, []string{"r/.git"}, 1, true},
 		"a repository with a doubt": {func(r repo) { put(r.t, r.dir, "r/.git/NOTES", "x") }, roomy, []string{"r/.git"}, 1, true},
-		"a damaged repository":      {func(r repo) { put(r.t, r.dir, "r/.git/refs/heads/odd", "garbage\n") }, roomy, nil, 1, true},
+		"a damaged repository":      {func(r repo) { put(r.t, r.dir, "r/.git/refs/heads/odd", "garbage\n") }, roomy, []string{"r/.git"}, 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

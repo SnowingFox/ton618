@@ -44,20 +44,30 @@ type FileList struct {
 	Repositories []string `json:"repositories,omitempty"`
 	Secret       []string `json:"secret,omitempty"`    // on the deny list: named, never saved
 	Installed    []string `json:"installed,omitempty"` // packages and caches: named once, never saved
+	// Copies are files and links with exactly the content of a secret file that Git has: named, never saved.
+	Copies []Copied `json:"copies,omitempty"`
 	// Doubts say why this may not be all. With one of them the list proves nothing.
 	Doubts []string `json:"doubts,omitempty"`
+
+	contents map[string]blobName // by path: what Git would call the content
+}
+
+// Copied is a file with the content that Git has as Object (Clone.LeftOut).
+type Copied struct {
+	Path   string `json:"path"`
+	Object string `json:"object"`
 }
 
 // Same reports whether two scans found the same work. A scan with a doubt is like no other.
 func (l FileList) Same(other FileList) bool {
 	return len(l.Doubts) == 0 && len(other.Doubts) == 0 && slices.Equal(l.Entries, other.Entries) && slices.Equal(l.Repositories, other.Repositories) &&
-		slices.Equal(l.Secret, other.Secret) && slices.Equal(l.Installed, other.Installed)
+		slices.Equal(l.Secret, other.Secret) && slices.Equal(l.Installed, other.Installed) && slices.Equal(l.Copies, other.Copies)
 }
 
 // ListFiles scans the workspace at dir and reads every file in it. It follows no link. err: the scan itself did not work.
 // Whatever it can't read or doesn't know becomes a doubt.
 func ListFiles(ctx context.Context, dir string) (FileList, error) {
-	var l FileList
+	l := FileList{contents: map[string]blobName{}}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return l, fmt.Errorf("open the workspace: %w", err)
@@ -167,9 +177,12 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 			l.doubt(p, "links to a name that can't be saved")
 			return nil
 		}
+		to := newBlobHash(int64(len(e.Target)))
+		_, _ = io.WriteString(to, e.Target)
+		l.contents[p] = to.name()
 	case st.Mode().IsRegular():
 		e.Kind = KindFile
-		e.Size, e.SHA256, err = hashFile(dir, name, st)
+		e.Size, e.SHA256, l.contents[p], err = hashFile(dir, name, st)
 	default:
 		l.doubt(p, "is not a file, a folder or a link")
 		return nil
@@ -190,31 +203,32 @@ func (l *FileList) doubt(p, why string) { l.Doubts = append(l.Doubts, fmt.Sprint
 var errChanged = errors.New("the file changed while it was read")
 
 // hashFile reads the file that st describes. Another one at the same place, or a change while it reads, is errChanged.
-func hashFile(dir *os.Root, name string, st fs.FileInfo) (int64, string, error) {
+func hashFile(dir *os.Root, name string, st fs.FileInfo) (int64, string, blobName, error) {
 	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0) // a pipe that took its place must not hold the scan
 	if err != nil {
-		return 0, "", err
+		return 0, "", blobName{}, err
 	}
 	defer f.Close()
 	before, err := f.Stat()
 	if err != nil {
-		return 0, "", err
+		return 0, "", blobName{}, err
 	}
 	if !os.SameFile(st, before) || !before.Mode().IsRegular() {
-		return 0, "", errChanged
+		return 0, "", blobName{}, errChanged
 	}
-	n, sum, err := hashExactly(f, before.Size())
+	blob := newBlobHash(before.Size())
+	n, sum, err := hashExactly(io.TeeReader(f, blob), before.Size())
 	if err != nil {
-		return 0, "", err
+		return 0, "", blobName{}, err
 	}
 	after, err := f.Stat()
 	if err != nil {
-		return 0, "", err
+		return 0, "", blobName{}, err
 	}
 	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || st.Mode() != after.Mode() {
-		return 0, "", errChanged
+		return 0, "", blobName{}, errChanged
 	}
-	return n, sum, nil
+	return n, sum, blob.name(), nil
 }
 
 // hashExactly reads size bytes and looks whether there is one more. A log that somebody writes all the time has no end.

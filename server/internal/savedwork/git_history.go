@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +17,12 @@ var EveryObject = []string{"--all", "--reflog", "--indexed-objects"}
 
 // history is what the objects of a repository say.
 type history struct {
-	secret    []string // Clone.Secret
-	leftOut   []string // Clone.LeftOut
-	tagged    []string // what the tags with a text are on
-	elsewhere bool     // a version of a file is only a pointer, and its content is somewhere else
+	secrets   secrets
+	trees     []string        // every folder of every version
+	roots     map[string]bool // those that are the whole of a version
+	missing   []string        // objects that aren't there. Only the contents of secret files may be missing, after a save
+	tagged    []string        // what the tags with a text are on
+	elsewhere bool            // a version of a file is only a pointer, and its content is somewhere else
 }
 
 // pointers begin the files that Git LFS puts in the place of the real ones. They are always small.
@@ -46,16 +47,16 @@ func everyObject(ctx context.Context, dir string, names string) (there []string,
 // readHistory looks at every object that a save would have, and at what is staged in these worktrees. For the names it reads
 // the folders themselves: rev-list says only one name for each object, so a harmless name can hide a secret one.
 func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history, error) {
-	var h history
+	h := history{secrets: newSecrets()}
 	objects, missing, err := everyObject(ctx, dir, "--no-object-names")
 	if err != nil {
 		return h, err
 	}
+	h.missing = missing
 	kinds, err := gitBatch(ctx, dir, strings.Join(objects, "\n"), "--batch-check=%(objecttype) %(objectname) %(objectsize)")
 	if err != nil {
 		return h, err
 	}
-	var trees []string
 	var tags, pointer strings.Builder // pointer: the files that can be one
 	for _, line := range strings.Split(string(kinds), "\n") {
 		if line == "" {
@@ -70,7 +71,7 @@ func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history
 		case err != nil:
 			return h, errUnclear
 		case f[0] == "tree":
-			trees = append(trees, f[1])
+			h.trees = append(h.trees, f[1])
 		case f[0] == "tag":
 			tags.WriteString(f[1] + "\n")
 		case f[0] == "blob" && size <= maxPointer:
@@ -97,17 +98,29 @@ func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history
 	if err != nil {
 		return h, err
 	}
-	s := secrets{names: map[string]bool{}, files: map[string]bool{}, trees: map[string]bool{}}
-	if err := s.find(ctx, dir, trees, worktrees); err != nil {
+	roots, _, err := git(ctx, dir, "log", "--all", "--reflog", "--format=%T")
+	if err != nil {
 		return h, err
 	}
-	if slices.ContainsFunc(missing, func(object string) bool { return !s.files[object] }) {
-		return h, errUnclear // the repository is damaged
+	h.roots = map[string]bool{}
+	for _, tree := range strings.Fields(roots) {
+		h.roots[tree] = true
 	}
-	if len(s.files) > 0 { // only empty files have no content that could be secret
-		h.secret, h.leftOut = slices.Sorted(maps.Keys(s.names)), slices.Sorted(maps.Keys(s.files))
+	return h, h.secrets.find(ctx, dir, h.trees, worktrees)
+}
+
+// readDamaged finds secret files in a repository that Git can't read, or whose history is in another place. A save has its
+// files all the same, so it helps to know what is secret in them. It takes what it can get.
+func readDamaged(ctx context.Context, dir string) (h history) {
+	h.secrets = newSecrets()
+	out, _ := gitCommand(ctx, dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)").Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		if tree, ok := strings.CutPrefix(line, "tree "); ok {
+			h.trees = append(h.trees, tree)
+		}
 	}
-	return h, nil
+	_ = h.secrets.find(ctx, dir, h.trees, nil)
+	return h
 }
 
 // gitBatch runs cat-file over a list of objects.

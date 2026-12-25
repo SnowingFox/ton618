@@ -46,7 +46,7 @@ func (r repo) commit(message string) string {
 
 func (r repo) read() GitState {
 	r.t.Helper()
-	g, err := ReadGit(context.Background(), r.dir, list(r.t, r.dir).Repositories)
+	g, _, err := readGit(context.Background(), r.dir, list(r.t, r.dir).Repositories, nil)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -142,6 +142,22 @@ func TestSecretNamesInTheHistory(t *testing.T) {
 			put(r.t, r.dir, "r/ok", "")
 			r.commit("x")
 		}, nil},
+		"with nothing to hide": {func(r repo) {
+			put(r.t, r.dir, "r/.claude/settings.json", "{}\n")
+			put(r.t, r.dir, "r/tsconfig.json", "{}\n")
+			r.commit("x")
+		}, nil},
+		"in the first folder before": {func(r repo) {
+			r.git("r", "rm", "-q", "a.txt")
+			put(r.t, r.dir, "r/config", "key")
+			r.commit("this folder")
+			r.git("r", "mv", "config", ".aws")
+			must(r.t, os.MkdirAll(filepath.Join(r.dir, "r"), 0o755))
+			r.git("r", "mv", ".aws", "config")
+			must(r.t, os.MkdirAll(filepath.Join(r.dir, "r/.aws"), 0o755))
+			r.git("r", "mv", "config", ".aws/config")
+			r.commit("is this folder later")
+		}, []string{".aws/", "config"}},
 		"a template": {func(r repo) { put(r.t, r.dir, "r/.env.example", "A="); r.commit("x") }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

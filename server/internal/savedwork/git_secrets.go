@@ -4,22 +4,39 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"io"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
-// secrets are the secret files in the objects of a repository. Everything else that is in the history can be saved without them:
-// the commits keep their names, and Git only can't show or push these files.
+// secrets are the secret files in the objects of one repository. Everything else that is in the history can be saved without
+// them: the commits keep their names, and Git only can't show or push these files.
+//
+// A content is what is secret, not a name. Wherever it is in the workspace, it is left out: in the versions of another
+// repository, and in every file (FileList.leaveOut).
 type secrets struct {
 	names map[string]bool // of the files, and of folders with a "/" behind them
-	files map[string]bool // their contents. The same content under a harmless name is the same object, so it is left out too
+	files map[string]bool // their contents
 	trees map[string]bool // folders that lie in a secret one
 }
 
-// noContent are the names of an empty file. Most repositories have some.
-var noContent = map[string]bool{"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391": true, "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813": true}
+func newSecrets() secrets { return secrets{map[string]bool{}, map[string]bool{}, map[string]bool{}} }
+
+// noContent are the Git names of files that hide nothing, whatever they are called. Many projects have some, and every file with
+// the content of a secret one is left out.
+var noContent = func() map[string]bool {
+	names := map[string]bool{}
+	for _, text := range []string{"", "\n", "{}", "{}\n", "[]", "[]\n"} {
+		h := newBlobHash(int64(len(text)))
+		_, _ = io.WriteString(h, text)
+		n := h.name()
+		names[hex.EncodeToString(n.sha1[:])], names[hex.EncodeToString(n.sha256[:])] = true, true
+	}
+	return names
+}()
 
 func (s secrets) add(name, object string) {
 	if !noContent[object] {
@@ -85,25 +102,44 @@ func (s secrets) find(ctx context.Context, dir string, trees []string, worktrees
 			}
 		}
 	}
-	if len(s.files) == 0 {
+	return nil
+}
+
+// share finds what the repository has of contents that are secret anywhere in the workspace, also under harmless names: whoever
+// reads what is missing has to know about those too.
+func (s secrets) share(ctx context.Context, dir string, h history, worktrees []Worktree, everywhere map[string]bool) error {
+	if len(everywhere) == 0 {
 		return nil
 	}
-	// Whoever reads what is missing also has to know about the harmless names.
 	for _, w := range worktrees {
 		for _, e := range w.Index {
-			if s.files[e.Object] && secretPart(e.Path) == "" {
-				s.name(path.Base(e.Path))
+			if everywhere[e.Object] && secretPart(e.Path) == "" {
+				s.add(path.Base(e.Path), e.Object)
 			}
 		}
 	}
-	return eachEntry(ctx, dir, all, func(tree string, e treeEntry) {
+	return eachEntry(ctx, dir, strings.Join(h.trees, "\n"), func(tree string, e treeEntry) {
 		switch {
-		case s.trees[tree]:
+		case s.trees[tree] && !h.roots[tree]: // the name of its folder says it
 		case e.folder && s.trees[e.object] && !cloudsync.IsSecretPath(e.name+"/x"):
 			s.name(e.name + "/")
-		case !e.folder && s.files[e.object]:
-			s.name(e.name)
+		case !e.folder && everywhere[e.object]:
+			s.add(e.name, e.object)
 		}
+	})
+}
+
+// leaveOut takes the files and links with one of these contents out of the list and names them.
+func (l *FileList) leaveOut(everywhere map[string]bool) {
+	l.Entries = slices.DeleteFunc(l.Entries, func(e Entry) bool {
+		object := ""
+		if e.Kind != KindFolder {
+			object = l.contents[e.Path].among(everywhere)
+		}
+		if object != "" {
+			l.Copies = append(l.Copies, Copied{Path: e.Path, Object: object}) // in the order of the paths, like the entries
+		}
+		return object != ""
 	})
 }
 

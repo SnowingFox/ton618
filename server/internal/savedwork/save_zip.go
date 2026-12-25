@@ -13,6 +13,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // zipFolder is where the workspace is in a ZIP. The note about what is missing lies beside it, so it can't hide a file.
@@ -46,7 +48,7 @@ func ZipSave(ctx context.Context, in io.Reader, tmp string, limit Limits, out io
 		}
 		return err
 	}
-	if note := m.proof().note(); note != "" {
+	if note := m.note(); note != "" {
 		if err := add("NOT IN THIS COPY.txt", 0o644, strings.NewReader(note)); err != nil {
 			return err
 		}
@@ -179,36 +181,84 @@ func relativeWorktrees(dir string, c Clone) error {
 	return nil
 }
 
-// takeOver is how the commits get out of a copy without its secret files. Git's settings are not in a save, so the copy knows no address.
-const takeOver = `Git stops with an error where it needs one of them. First get what your Git host has:
-
-  git remote add origin <address of your repository>
-  git fetch --refetch origin
-
-After that you can push a branch whose new commits don't change such a file. Of any other one, make patches without
-these files, and use them in your own clone with "git am". A merge gives no patch.
-
-  git format-patch -o patches <your branch> --not --remotes=origin -- . ':(exclude,glob)**/.env'
-
-`
-
 // note names for a person what a save doesn't have, "" when it has everything.
-func (p Proof) note() string {
+func (m Manifest) note() string {
+	p := m.proof()
 	var b strings.Builder
 	if !p.Complete {
 		b.WriteString("This copy is not complete.\n\n")
 	}
 	list := func(title string, names []string) {
 		if len(names) > 0 {
-			b.WriteString(title + "\n\n  " + strings.Join(names, "\n  ") + "\n\n")
+			b.WriteString(title + "\n\n")
+			for _, n := range names {
+				b.WriteString("  " + oneLine(n) + "\n")
+			}
+			b.WriteString("\n")
 		}
 	}
 	list("These are not in this copy:", p.NotSaved)
 	if len(p.Emptied) > 0 {
-		list("Every commit is in this copy, but not what these files had in it, because it can be a password:", p.Emptied)
+		list("Every commit is in this copy, but not what these files had in it, because it can be a password. Files with exactly\nthe same content are left out too:", p.Emptied)
 		b.WriteString(takeOver)
+		for _, c := range m.clones() {
+			if len(c.Secret) > 0 {
+				b.WriteString(c.takeOver())
+			}
+		}
 	}
 	list("ton618 can't tell whether these are complete:", p.Doubts)
 	list("Installed packages and caches are never copied:", p.Installed)
+	return b.String()
+}
+
+// oneLine keeps a name that somebody in the sandbox has chosen from adding lines to the note.
+func oneLine(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return '?'
+		}
+		return r
+	}, name)
+}
+
+const takeOver = `Git stops with an error where it needs one of them. This is how you take the commits over:
+
+1. Run the commands below. The first two get what your Git host has. The last one makes patches of the commits that it
+   doesn't have, without any file that has one of the names above. A merge gives no patch.
+2. In your own clone: git am <the patches>
+
+After the first two, you can also push a branch from here, if its new commits don't change such a file.
+
+`
+
+// takeOver are the commands for the repository c. Git's settings are not in a save, so the copy knows no address.
+func (c Clone) takeOver() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "In %s:\n\n  git remote add origin <address of your repository>\n  git fetch --refetch origin\n", oneLine(path.Join(zipFolder, c.Path)))
+	b.WriteString("  git format-patch -o patches <your branch> --not --remotes=origin -- .")
+	for _, name := range c.Secret {
+		folder, in := strings.CutSuffix(name, "/")
+		if name = asPattern(folder); in {
+			name += "/**"
+		}
+		b.WriteString(" ':(exclude,glob)**/" + strings.ReplaceAll(name, "'", `'\''`) + "'")
+	}
+	return b.String() + "\n\n"
+}
+
+// asPattern is a pattern of Git for exactly this name. What can't be in a line, or got lost on the way here, matches anything.
+func asPattern(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case unicode.IsControl(r), r == utf8.RuneError:
+			b.WriteByte('*')
+		case strings.ContainsRune(`*?[]\`, r):
+			b.WriteString(`\` + string(r))
+		default:
+			b.WriteRune(r)
+		}
+	}
 	return b.String()
 }

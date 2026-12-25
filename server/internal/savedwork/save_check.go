@@ -21,7 +21,7 @@ type Proof struct {
 	Digest string
 
 	Complete  bool     // everything that the save promises came back
-	NotSaved  []string // by name: secret files, files over the limit, and the Git state of a repository
+	NotSaved  []string // by name: secret files and files with the same content, files over the limit, and the Git state of a repository
 	Emptied   []string // by name: files without their content in the commits of a repository, which are all there (Clone.LeftOut)
 	Doubts    []string // why the list itself may not be all
 	Installed []string // packages and caches. No save has them, and that is no fault of it
@@ -44,8 +44,22 @@ func (m Manifest) restored() Inventory {
 	return out
 }
 
+// secretElsewhere are the secret contents of repositories that aren't in the save. Nothing that is in it says that they are
+// secret. The rest has to have a secret name there, or the check fails.
+func (m Manifest) secretElsewhere() (out []string) {
+	for _, c := range m.Inventory.Git.Clones {
+		if !c.saved() {
+			out = append(out, c.LeftOut...)
+		}
+	}
+	return out
+}
+
 func (m Manifest) proof() Proof {
 	p := Proof{NotSaved: slices.Concat(m.Inventory.Files.Secret, m.TooLarge), Doubts: m.Inventory.Doubts(), Installed: m.Inventory.Files.Installed}
+	for _, c := range m.Inventory.Files.Copies {
+		p.NotSaved = append(p.NotSaved, c.Path)
+	}
 	for _, c := range m.Inventory.Git.Clones {
 		if !c.saved() {
 			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git"))
@@ -73,7 +87,7 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	if err != nil {
 		return Proof{}, err
 	}
-	got, err := TakeInventory(ctx, dir)
+	got, err := takeInventory(ctx, dir, m.secretElsewhere())
 	if err != nil {
 		return Proof{}, err
 	}

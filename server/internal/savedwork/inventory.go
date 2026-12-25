@@ -66,11 +66,18 @@ func (i Inventory) Digest() (string, error) {
 
 // TakeInventory looks at the workspace at dir.
 func TakeInventory(ctx context.Context, dir string) (Inventory, error) {
+	return takeInventory(ctx, dir, nil)
+}
+
+// takeInventory is TakeInventory with contents that are known to be secret (readGit).
+func takeInventory(ctx context.Context, dir string, known []string) (Inventory, error) {
 	files, err := ListFiles(ctx, dir)
 	if err != nil {
 		return Inventory{}, err
 	}
-	git, err := ReadGit(ctx, dir, files.Repositories)
+	git, secret, err := readGit(ctx, dir, files.Repositories, known)
+	files.leaveOut(secret)
+	files.contents = nil
 	return Inventory{Version: inventoryVersion, Files: files, Git: git}, err
 }
 
@@ -190,8 +197,9 @@ func (i Inventory) wellFormed() bool {
 			}
 		}
 	}
-	var trees []string
+	var trees, leftOut []string
 	for _, c := range i.Git.Clones {
+		leftOut = append(leftOut, c.LeftOut...)
 		if !c.wellFormed() {
 			return false
 		}
@@ -202,6 +210,12 @@ func (i Inventory) wellFormed() bool {
 			trees = append(trees, w.Path)
 		}
 	}
+	entry := func(e Entry, p string) int { return strings.Compare(e.Path, p) }
+	for _, c := range i.Files.Copies { // each has the content of a secret file that Git has, or it would only be lost
+		if _, listed := slices.BinarySearchFunc(i.Files.Entries, c.Path, entry); listed || !fs.ValidPath(c.Path) || !slices.Contains(leftOut, c.Object) {
+			return false
+		}
+	}
 	// Every repository that the scan found has its Git state, or a doubt says why not.
 	slices.Sort(trees)
 	return len(i.Doubts()) > 0 || slices.Equal(trees, slices.Sorted(slices.Values(i.Files.Repositories)))
@@ -209,13 +223,16 @@ func (i Inventory) wellFormed() bool {
 
 // wellFormed is the same for the Git state of one repository.
 func (c Clone) wellFormed() bool {
+	if (len(c.LeftOut) == 0) != (len(c.Secret) == 0) || !slices.IsSorted(c.LeftOut) || slices.ContainsFunc(c.LeftOut, func(s string) bool { return !objectName(s) }) {
+		return false
+	}
 	if !c.saved() { // only named: nothing else of it may be there
 		for _, w := range c.Worktrees {
 			if !fs.ValidPath(w.Path) || w.Head != "" || w.Branch != "" || len(w.Index) > 0 {
 				return false
 			}
 		}
-		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged)+len(c.LeftOut) == 0 && len(c.Worktrees) > 0
+		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged) == 0 && len(c.Worktrees) > 0
 	}
 	for _, r := range c.Refs {
 		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
@@ -228,9 +245,6 @@ func (c Clone) wellFormed() bool {
 		}
 	}
 	if !slices.IsSorted(c.Logged) || slices.ContainsFunc(c.Logged, func(s string) bool { return !objectName(s) }) {
-		return false
-	}
-	if (len(c.LeftOut) == 0) != (len(c.Secret) == 0) || !slices.IsSorted(c.LeftOut) || slices.ContainsFunc(c.LeftOut, func(s string) bool { return !objectName(s) }) {
 		return false
 	}
 	for _, w := range c.Worktrees {

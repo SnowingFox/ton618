@@ -160,7 +160,7 @@ func TestAFileThatChangesWhileItIsRead(t *testing.T) {
 			st, err := root.Lstat("a.txt")
 			must(t, err)
 			change(t, filepath.Join(dir, "a.txt"))
-			if _, sum, err := hashFile(root, "a.txt", st); !errors.Is(err, errChanged) {
+			if _, sum, _, err := hashFile(root, "a.txt", st); !errors.Is(err, errChanged) {
 				t.Errorf("%q, %v", sum, err)
 			}
 		})
