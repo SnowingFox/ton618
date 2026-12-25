@@ -17,7 +17,8 @@ import type {
 import { ErrorBoundary, Pressable, cn } from "@ton618/ui";
 import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
 import type { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
-import { isOfficialSelection, type LastTurnError } from "../billing/credits-model";
+import { useLastError } from "../billing/credits-account";
+import { isOfficialSelection } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
@@ -105,8 +106,6 @@ export interface ThreadBottomDockProps {
   onHarnessChange: (h: HarnessId) => void;
   modelKey: string;
   routeId: string;
-  /** The thread's last turn, when it failed. */
-  lastError?: LastTurnError;
   onSelectModel: (entry: ModelCatalogEntry) => void;
   effort: EffortLevel;
   onEffortChange: (effort: EffortLevel) => void;
@@ -188,7 +187,6 @@ export function ThreadBottomDock({
   onHarnessChange,
   modelKey,
   routeId,
-  lastError,
   onSelectModel,
   effort,
   onEffortChange,
@@ -214,6 +212,7 @@ export function ThreadBottomDock({
   subagentUsage,
 }: ThreadBottomDockProps): React.JSX.Element {
   const showFooterUsage = Boolean(isBot || thread?.isCaptain);
+  const lastError = useLastError();
   const requestsPill = React.useRef<HTMLButtonElement>(null);
 
   return (
@@ -381,7 +380,6 @@ export function ThreadBottomDock({
           <ComposerCreditsNotice
             usesOfficialModel={isOfficialSelection(routeId, modelKey)}
             runsOnCloud={onCloud}
-            lastError={lastError}
           />
         )}
         {/* Not when the last turn, right above, failed for exactly that. */}

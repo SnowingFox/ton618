@@ -35,7 +35,9 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
   const posts = [], asked = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
-  await context.routeWebSocket(/.*/, () => undefined);
+  let events;
+  await context.addInitScript(() => { window.liveWorkspace = true; });
+  await context.routeWebSocket(/.*/, (ws) => { if (new URL(ws.url()).pathname === "/ws/events") events = ws; });
   await context.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -58,7 +60,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`https://fixture.invalid${path}`);
-  return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+  return { page, posts, asked, errors, billingUpdated: () => events.send(JSON.stringify({ workspaceId: "ws", type: "billing.updated" })), section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
 const resetsAt="2097-01-01T00:00:00Z"; // the app compares it with today
@@ -202,18 +204,50 @@ for(const width of [390,1440])for(const [name,opts,patch,pays] of [
   expect(await line.getByRole("link",{name:"Add credits"}).count()).toBe(pays?1:0);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });
-for(const width of [390,1440])for(const [name,paused,lastMonth,pays] of [
+// The refusal can be here before the account is read again. The line, the send and the sheet must agree all the same.
+for(const width of [390,1440])for(const allowance of [false,true])for(const [name,paused,lastMonth,pays] of [
  ["the account says it too",true,false,false],
  ["the account is still the old one",false,false,false],
  ["it was last month",false,true,true],
-])test("refused at the cap where nothing is free: "+name+" "+width,async()=>{
+])test("refused at the cap: "+name+", "+(allowance?"their allowance is used up ":"nothing is free ")+width,async()=>{
  const t0=lastMonth?at(45*1440):at(1);
  const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey:flash.key,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
  const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey:flash.key,routeId:"official",status:"failed",errorCode:"free_models_used_up",errorMessage:"Free models are used up for this month",startedAt:t0,completedAt:t0};
- const answers={...scenario({cap:paused,allowance:false}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ const answers={...scenario({cap:paused,allowance,left:0}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ Object.assign(answers["/api/billing/account"],{stripeConfigured:true,checkout:"stripe"});
  const t=await open("/threads/th-a",{answers,width,role:"owner"});
  try{
   await t.page.locator('[data-slot="route-error-notice"]').waitFor();await t.page.waitForTimeout(300);
-  expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);expect(t.errors).toEqual([]);
+  expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);
+  const editor=t.page.locator("textarea:visible").first();await editor.fill("Keep this draft");await editor.press("Enter");
+  const box=t.page.getByRole("dialog");await box.waitFor();
+  expect(await box.getByRole("button",{name:"Add $20",exact:true}).count()).toBe(pays?1:0);
+  expect(await t.page.locator('[data-slot="official-used-up"]').count()).toBe(pays?0:1);
+  expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+
+// The dialog is open when the account changes under it.
+const ownKey={...flash,id:"byok:own",key:"byok-1/deepseek-v4.1-flash",routeKind:"byok",routeId:"byok-1",badge:"BYOK",routeLabel:"Own key"};
+for(const width of [390,1440])for(const [name,known,cloud,pays] of [
+ ["the account knew the cap",true,false,false],
+ ["only the refusal knew it",false,false,false],
+ ["a payment for Cloud stays open",true,true,true],
+])test("another admin adds credits while the dialog is open: "+name+" "+width,async()=>{
+ const t0=at(1),modelKey=cloud?ownKey.key:flash.key,routeId=cloud?ownKey.routeId:"official";
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",...(cloud?{runOn:"cloud"}:{}),harness:"claude-code",modelKey,routeId,effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey,routeId,status:cloud?"completed":"failed",...(cloud?{}:{errorCode:"free_models_used_up",errorMessage:"Free models are used up for this month"}),startedAt:t0,completedAt:t0};
+ const answers={...scenario({cap:known,left:0,cloud}),...officialKeys,"/api/models":[flash,ownKey],"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ const account=answers["/api/billing/account"];Object.assign(account,{stripeConfigured:true,checkout:"stripe"});
+ const t=await open("/threads/th-a",{answers,width,role:"owner"});
+ try{
+  const editor=t.page.locator("textarea:visible").first();await editor.waitFor();await t.page.waitForTimeout(300);
+  await editor.fill("Keep this draft");await editor.press("Enter");
+  const box=t.page.getByRole("dialog"),pay=box.getByRole("button",{name:"Add $20",exact:true});await box.waitFor();
+  expect(await pay.count()).toBe(pays?1:0);
+  Object.assign(account,{officialPausedUntil:resetsAt,balanceMicros:20_000_000,outOfCredits:false});
+  const read=t.page.waitForResponse("**/api/billing/account");t.billingUpdated();await read;await t.page.waitForTimeout(400);
+  expect(await pay.count()).toBe(pays?1:0);expect(await t.page.locator('[data-slot="official-used-up"]').count()).toBe(pays?0:1);
+  expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });

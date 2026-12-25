@@ -27,7 +27,7 @@ import {
   type TurnReplyRef,
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
-import { isOfficialSelection } from "../billing/credits-model";
+import { isOfficialSelection, type LastTurnError } from "../billing/credits-model";
 import { useFundingGate, type FundingNeed } from "../billing/funding-sheet";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
 import { planRefusedMessage } from "./plan-send-refusal";
@@ -61,6 +61,8 @@ export interface UseThreadSendParams {
   targets: readonly ExecutionTarget[];
   activeTurnId: string | null;
   chatRoomViewerId: string | undefined;
+  /** The thread's last turn, when it failed. */
+  lastError?: LastTurnError;
   questionRouting: {
     answerAsOther: boolean;
     submitText: (text: string) => boolean;
@@ -73,6 +75,7 @@ export function useThreadSend({
   targets,
   activeTurnId,
   chatRoomViewerId,
+  lastError,
   questionRouting,
 }: UseThreadSendParams) {
   const sendTurn = useSendTurn();
@@ -80,7 +83,7 @@ export function useThreadSend({
   const cancelTurn = useCancelTurn();
   const steerTurn = useSteerTurn();
   const compactThread = useCompactThread();
-  const fundingGate = useFundingGate();
+  const fundingGate = useFundingGate(lastError);
   const [fundingOpen, setFundingOpen] = React.useState(false);
   const [fundingNeeds, setFundingNeeds] = React.useState<FundingNeed[]>([]);
 

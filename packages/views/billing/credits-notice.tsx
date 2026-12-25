@@ -7,12 +7,11 @@ import { AppLink } from "../navigation";
 import {
   creditsNeeds,
   creditsNoticeCopy,
-  officialUsedUp,
   refusedAtTheCap,
   usageCreditsNotice,
   type CreditsContext,
-  type LastTurnError,
 } from "./credits-model";
+import { useCreditsAccount, useLastError } from "./credits-account";
 import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 
 /**
@@ -23,23 +22,19 @@ import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 export function ComposerCreditsNotice({
   usesOfficialModel,
   runsOnCloud,
-  lastError,
   onUseLocal,
   className,
 }: CreditsContext & {
-  /** The thread's last turn, when it failed: its own notice is right above. */
-  lastError?: LastTurnError;
   /** Switch the composer to the user's own device (cloud notice alternative). */
   onUseLocal?: () => void;
   className?: string;
 }): React.JSX.Element | null {
-  const accountQuery = useBillingAccount();
+  const { account } = useCreditsAccount();
+  // The last turn's own notice is right above.
+  const saidAbove = refusedAtTheCap(useLastError());
   const [sheetOpen, setSheetOpen] = React.useState(false);
-  const account = accountQuery.data;
-  const atTheCap = refusedAtTheCap(lastError);
-  // Right after a refusal at the cap the account may still be the old one: no way to pay below a line that says it won't help.
-  const needs = creditsNeeds(account, { usesOfficialModel, runsOnCloud }).filter((need) => need !== "official" || !atTheCap || officialUsedUp(account));
-  const copy = creditsNoticeCopy(account, needs, atTheCap);
+  const needs = creditsNeeds(account, { usesOfficialModel, runsOnCloud });
+  const copy = creditsNoticeCopy(account, needs, saidAbove);
   if (!copy) return null;
 
   const alternative =
