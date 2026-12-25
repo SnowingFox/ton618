@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,8 +57,7 @@ func (m Manifest) clones() (out []Clone) {
 // packPart is how much of a pack is in one part of a save. Its size isn't known before its end.
 const packPart = 4 << 20
 
-// WriteSave writes the work in dir that inv lists: a gzipped tar with the manifest, the files, and a pack and the index files
-// of each repository. A file that isn't as inv says ends it with an error.
+// WriteSave writes the work in dir that inv lists: a gzipped tar with the manifest, the files, and a pack of each repository. A file that isn't as inv says ends it with an error.
 func WriteSave(ctx context.Context, dir string, inv Inventory, limit Limits, w io.Writer) error {
 	m, left := Manifest{Inventory: inv}, limit.Bytes
 	for _, e := range inv.Files.Entries {
@@ -127,12 +126,32 @@ func putFile(t *tar.Writer, root *os.Root, e Entry) error {
 	return nil
 }
 
+// putClone writes the pack of c. It goes from the starting points once more, and packs exactly what it finds on the way.
 func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, left *int64) error {
+	own, remove, err := borrow(ctx, filepath.Join(dir, c.Path), c.Format)
+	if err != nil {
+		return err
+	}
+	defer remove()
+	for _, w := range c.Worktrees {
+		if staged, problem, err := stagedFolder(ctx, own, filepath.Join(dir, w.Path)); err != nil {
+			return err
+		} else if problem != "" || staged != w.Staged {
+			return errChanged
+		}
+	}
+	found, err := walk(ctx, own, c)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(found.leftOut)), c.LeftOut) || !slices.Equal(found.paths(), c.Secret) {
+		return errChanged
+	}
 	var stderr bytes.Buffer
 	p := &packWriter{t: t, name: fmt.Sprintf("git/%d/pack", i), left: left}
-	cmd := gitCommand(ctx, filepath.Join(dir, c.Path), append([]string{"pack-objects", "-q", "--stdout", "--delta-base-offset"}, EveryObject...)...)
-	cmd.Stdout, cmd.Stderr = p, &stderr
-	err := cmd.Run()
+	cmd := gitCommand(ctx, own, "pack-objects", "-q", "--stdout", "--delta-base-offset")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(strings.Join(found.objects, "\n")), p, &stderr
+	err = cmd.Run()
 	p.flush()
 	switch {
 	case ctx.Err() != nil:
@@ -141,23 +160,6 @@ func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, le
 		return p.err
 	case err != nil || stderr.Len() > 0:
 		return errUnclear
-	}
-	for j, w := range c.Worktrees {
-		at := filepath.Join(dir, w.Path)
-		file, _, err := git(ctx, at, "rev-parse", "--path-format=absolute", "--git-path", "index")
-		if err != nil {
-			return err
-		}
-		index, err := os.ReadFile(strings.TrimSuffix(file, "\n"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) { // a new repository has none
-			return err
-		}
-		if *left -= int64(len(index)); *left < 0 {
-			return ErrSaveTooLarge
-		}
-		if err := putPart(t, fmt.Sprintf("git/%d/index/%d", i, j), index); err != nil {
-			return err
-		}
 	}
 	return nil
 }

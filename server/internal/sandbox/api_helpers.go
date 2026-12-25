@@ -203,6 +203,7 @@ func (s *Service) ConfigView(ctx context.Context, workspaceID string) protocol.C
 		out.Services = s.ServiceSummaries()
 		out.Running = s.Running(ctx, workspaceID)
 	}
+	out.Copies = s.KeepsCopies(ctx)
 	return out
 }
 

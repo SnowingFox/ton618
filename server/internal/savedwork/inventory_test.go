@@ -174,28 +174,37 @@ func TestTheGitPartOfAListIsNotTrusted(t *testing.T) {
 	object := strings.Repeat("ab", 20)
 	good := func() Clone {
 		return Clone{Path: "r", Format: "sha1", Refs: []Ref{{Name: "refs/heads/main", Object: object}}, Stashes: []Stash{{Object: object, Message: "x"}},
-			Worktrees: []Worktree{{Path: "r", Head: object, Branch: "refs/heads/main", Index: []IndexEntry{{Path: "a", Mode: "100644", Object: object, Flag: "H"}}}}}
+			Worktrees: []Worktree{{Path: "r", Head: object, Branch: "refs/heads/main", Staged: object}}}
 	}
 	if !good().wellFormed() {
 		t.Fatal("a good one is refused")
 	}
 	for name, spoil := range map[string]func(c *Clone){
-		"a branch outside of refs":          func(c *Clone) { c.Refs[0].Name = "heads/main" },
-		"a branch with a way out":           func(c *Clone) { c.Refs[0].Name = "refs/../../config" },
-		"a branch without an object":        func(c *Clone) { c.Refs[0].Object = "" },
-		"an option for an object":           func(c *Clone) { c.Refs[0].Object = "--upload-pack=x" },
-		"a stash without an object":         func(c *Clone) { c.Stashes[0].Object = "HEAD" },
-		"a HEAD that is no object":          func(c *Clone) { c.Worktrees[0].Head = "main" },
-		"no HEAD at all":                    func(c *Clone) { c.Worktrees[0].Head, c.Worktrees[0].Branch = "", "" },
-		"a staged path with a way out":      func(c *Clone) { c.Worktrees[0].Index[0].Path = "../a" },
-		"a staged file without an object":   func(c *Clone) { c.Worktrees[0].Index[0].Object = "" },
-		"a worktree outside":                func(c *Clone) { c.Worktrees[0].Path = "/etc" },
-		"a branch with a line end":          func(c *Clone) { c.Worktrees[0].Branch = "refs/heads/a\nb" },
-		"an unknown format":                 func(c *Clone) { c.Format = "md5" },
-		"a logged commit that is none":      func(c *Clone) { c.Logged = []string{"HEAD@{1}"} },
-		"the state of one that is left out": func(c *Clone) { c.Secret = []string{".env"} },
-		"a branch of one that is left out": func(c *Clone) {
-			c.Secret, c.Stashes, c.Worktrees = []string{".env"}, nil, []Worktree{{Path: "r"}}
+		"a branch outside of refs":           func(c *Clone) { c.Refs[0].Name = "heads/main" },
+		"a branch with a way out":            func(c *Clone) { c.Refs[0].Name = "refs/../../config" },
+		"a branch without an object":         func(c *Clone) { c.Refs[0].Object = "" },
+		"an option for an object":            func(c *Clone) { c.Refs[0].Object = "--upload-pack=x" },
+		"a stash without an object":          func(c *Clone) { c.Stashes[0].Object = "HEAD" },
+		"a HEAD that is no object":           func(c *Clone) { c.Worktrees[0].Head = "main" },
+		"no HEAD at all":                     func(c *Clone) { c.Worktrees[0].Head, c.Worktrees[0].Branch = "", "" },
+		"a staged folder that is none":       func(c *Clone) { c.Worktrees[0].Staged = "--all" },
+		"no staged folder":                   func(c *Clone) { c.Worktrees[0].Staged = "" },
+		"a secret path without its content":  func(c *Clone) { c.Secret = []string{".env"} },
+		"a content left out for no path":     func(c *Clone) { c.LeftOut = []string{object} },
+		"an option for one that is left out": func(c *Clone) { c.Secret, c.LeftOut = []string{".env"}, []string{"--all"} },
+		"a worktree outside":                 func(c *Clone) { c.Worktrees[0].Path = "/etc" },
+		"a branch with a line end":           func(c *Clone) { c.Worktrees[0].Branch = "refs/heads/a\nb" },
+		"an unknown format":                  func(c *Clone) { c.Format = "md5" },
+		"the names of one that is left out":  func(c *Clone) { c.Doubtful = true },
+		"a secret path of one that is left out": func(c *Clone) {
+			*c = Clone{Path: "r", Doubtful: true, Worktrees: []Worktree{{Path: "r"}}, Secret: []string{".env"}}
+		},
+		"a name without a path of one that is left out": func(c *Clone) {
+			*c = Clone{Path: "r", Doubtful: true, Worktrees: []Worktree{{Path: "r"}}, Pathless: []string{"refs/tags/x"}}
+		},
+		"a name without a path that is none": func(c *Clone) { c.Pathless = []string{"../x"} },
+		"a HEAD of one that is left out": func(c *Clone) {
+			*c = Clone{Path: "r", Doubtful: true, Worktrees: []Worktree{{Path: "r", Head: object}}}
 		},
 		"no worktree": func(c *Clone) { c.Worktrees = nil },
 	} {

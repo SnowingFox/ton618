@@ -14,14 +14,15 @@ import (
 //
 // Known isn't saved. The settings can hold access data and the hooks are programs, so both stay out of a save on purpose.
 var gitNames = []string{
-	"HEAD", "refs", "packed-refs", "logs", "index", "objects", "worktrees", // in the inventory, or in the pack of a save
+	"HEAD", "refs", "packed-refs", "logs", "index", "objects", "worktrees", // what a save has of them is built anew (git_data.go)
 	"config", "config.worktree", "hooks", "info", "description", "branches", // settings
 	"gitdir", "commondir", "locked", // where a worktree is
 	"ORIG_HEAD", "FETCH_HEAD", "REBASE_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "gc.log", // left by a command that has ended
 	"fsmonitor--daemon", "fsmonitor--daemon.ipc", "lfs", // tools; what LFS keeps is looked at one by one
-	"CLAUDE_BASE",     // Claude Code's note of the commit that a worktree began with
-	"cloud-base.json", // ton618's own: what it copied into the sandbox
-	"shallow",         // a doubt of its own (readClone)
+	"CLAUDE_BASE",          // Claude Code's note of the commit that a worktree began with
+	"cloud-base.json",      // ton618's own: what it copied into the sandbox
+	"shallow",              // a doubt of its own (readClone)
+	"rr-cache", "MERGE_RR", // how conflicts were resolved. A save doesn't have that, and says so
 }
 
 // readGitFolder looks at everything in the .git folder of the clone at p but the objects, which readHistory reads. It opens

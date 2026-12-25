@@ -71,6 +71,7 @@ func (s *Server) copyViews(ctx context.Context, p auth.Principal, row db.CloudSa
 		}
 		v := protocol.CloudDiskCopy{ID: c.ID, At: c.CheckedAt.UTC().Format(time.RFC3339), Bytes: c.Bytes, Complete: c.Complete, Threads: threads,
 			NotSaved: c.Report.NotSaved[:min(len(c.Report.NotSaved), maxCopyNames)], NotSavedN: len(c.Report.NotSaved),
+			Emptied: c.Report.Emptied[:min(len(c.Report.Emptied), maxCopyNames)], EmptiedN: len(c.Report.Emptied),
 			Doubts: c.Report.Doubts[:min(len(c.Report.Doubts), maxCopyNames)], Installed: c.Report.Installed[:min(len(c.Report.Installed), maxCopyNames)]}
 		if c.KeptUntil != nil {
 			v.KeptUntil = c.KeptUntil.UTC().Format(time.RFC3339)

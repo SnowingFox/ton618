@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 var errBadSave = errors.New("the save can't be read")
@@ -248,36 +247,15 @@ func (r *saveReader) clone(ctx context.Context, dir string, i int, c Clone) erro
 		}
 	}
 	for j, w := range c.Worktrees {
-		if err := r.worktree(ctx, dir, i, j, c, w); err != nil {
+		if err := makeWorktree(ctx, dir, j, c, w); err != nil {
 			return err
 		}
 	}
-	return writeLogged(filepath.Join(at, ".git", "logs", "HEAD"), c.Logged)
+	return nil
 }
 
-// writeLogged puts commits that only a log names before what is in the log of HEAD, so git reflog shows them, and the next
-// save has them too. Git keeps such an entry for 30 days, counted from now.
-func writeLogged(file string, commits []string) error {
-	if len(commits) == 0 {
-		return nil
-	}
-	had, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	var b strings.Builder
-	last := strings.Repeat("0", len(commits[0]))
-	for _, c := range commits {
-		fmt.Fprintf(&b, "%s %s ton618 <noreply@ton618.dev> %d +0000\trestored: only a log had this commit\n", last, c, time.Now().Unix())
-		last = c
-	}
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(file, append([]byte(b.String()), had...), 0o644)
-}
-
-func (r *saveReader) worktree(ctx context.Context, dir string, i, j int, c Clone, w Worktree) error {
+// makeWorktree makes a checkout with its HEAD and an index of what was staged. Its files are there already.
+func makeWorktree(ctx context.Context, dir string, j int, c Clone, w Worktree) error {
 	own := filepath.Join(dir, c.Path, ".git")
 	if w.Path != c.Path {
 		own = filepath.Join(own, "worktrees", fmt.Sprintf("w%d", j))
@@ -301,14 +279,5 @@ func (r *saveReader) worktree(ctx context.Context, dir string, i, j int, c Clone
 	} else if err := gitWrite(ctx, filepath.Dir(own), nil, "update-ref", "--no-deref", "HEAD", w.Head); err != nil {
 		return err
 	}
-	n, err := r.take(fmt.Sprintf("git/%d/index/%d", i, j))
-	if err != nil || n == 0 { // a new repository has none
-		return err
-	}
-	f, err := os.OpenFile(filepath.Join(own, "index"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, r.t)
-	return errors.Join(err, f.Close())
+	return gitWrite(ctx, filepath.Join(dir, w.Path), nil, "read-tree", w.Staged)
 }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { History } from "lucide-react";
 import { Ton618ApiError, useCloudConfig, useSandboxUsage, useUsageSummary } from "@ton618/core";
+import { COPIES_NOTICE } from "@ton618/core/cloud/copies-notice";
 import { Button, Notice, NoticeAction, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
 import { SANDBOX_HISTORY, sandboxesPath } from "../../cloud/cloud-model";
 import { SandboxDrawer } from "../../cloud/sandbox-drawer";
@@ -19,7 +20,8 @@ export function SandboxesSection({ pageLoading }: {
   /** The cards above still change their height. */
   pageLoading: boolean;
 }): React.JSX.Element | null {
-  const enabled = useCloudConfig().data?.enabled === true;
+  const config = useCloudConfig().data;
+  const enabled = config?.enabled === true;
   const nav = useNavigation();
   const opened = nav.searchParams.get("sandbox");
   const section = React.useRef<HTMLElement>(null);
@@ -43,6 +45,7 @@ export function SandboxesSection({ pageLoading }: {
       </div>
       <SandboxMemoryCard onOpenSandbox={open} />
       <SandboxUsageRange onOpenSandbox={open} />
+      {config.copies && <p data-slot="cloud-copies-notice" className="px-0.5 text-micro text-pretty text-muted-foreground-2">{COPIES_NOTICE.en}</p>}
       {opened && (
         <SandboxDrawer sandboxId={opened === SANDBOX_HISTORY ? null : opened} onOpen={open} onClose={() => nav.replace(nav.pathname)} />
       )}

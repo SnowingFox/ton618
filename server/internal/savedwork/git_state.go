@@ -1,10 +1,12 @@
 package savedwork
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,18 +15,20 @@ import (
 	"unicode/utf8"
 )
 
-// Clone is Git's own state of one repository with all its worktrees. The objects themselves are in the pack of a save.
+// Clone are the starting points of one repository with all its worktrees. A save has everything that they lead to (git_data.go).
 type Clone struct {
-	Path     string  `json:"path"`               // of the folder that has the .git folder
-	Format   string  `json:"format"`             // of the names of its objects: sha1 or sha256
-	Doubtful bool    `json:"doubtful,omitempty"` // one of the doubts is about it
-	Refs     []Ref   `json:"refs,omitempty"`
-	Stashes  []Stash `json:"stashes,omitempty"` // the newest first
-	// Logged are commits that only a log still names, as after a reset. A save brings them back in the log of HEAD, without
-	// the words of the old logs: those can hold an address with a password.
-	Logged    []string   `json:"logged,omitempty"`
+	Path      string     `json:"path"`               // of the folder that has the .git folder
+	Format    string     `json:"format"`             // of the names of its objects: sha1 or sha256
+	Doubtful  bool       `json:"doubtful,omitempty"` // one of the doubts is about it: a save has nothing of its Git data
+	Refs      []Ref      `json:"refs,omitempty"`
+	Stashes   []Stash    `json:"stashes,omitempty"` // the newest first
 	Worktrees []Worktree `json:"worktrees"`
-	Secret    []string   `json:"secret,omitempty"` // names on the deny list, anywhere in the history
+	// Pathless are names that lead to no commit but to a file or a folder. No path says what that is, so a save hasn't got it.
+	Pathless []string `json:"pathless,omitempty"`
+	// Secret are secret-looking paths in any version, in a stash or staged, and others with the same content. LeftOut are the
+	// contents. A save has the commits and folders with these paths, and never the contents.
+	Secret  []string `json:"secret,omitempty"`
+	LeftOut []string `json:"leftOut,omitempty"`
 }
 
 // Ref is a branch, a tag or any other name for an object. Target: it only points to another name.
@@ -34,14 +38,13 @@ type Ref struct {
 	Target string `json:"target,omitempty"`
 }
 
-// saved reports whether a save has the Git state of c. Not with a secret file in its history, and not with a doubt: nothing
-// could check what comes back. The files of its checkouts are saved all the same.
-func (c Clone) saved() bool { return !c.Doubtful && len(c.Secret) == 0 }
+// saved reports whether a save has Git data of c. Not with a doubt: then nobody can say what is there. The files of its checkouts
+// are saved all the same, by their own names.
+func (c Clone) saved() bool { return !c.Doubtful }
 
-// onlyNamed is what a save says about a repository that it leaves out: where it was, and why. Not its branches, its staged
-// files or the messages of its stashes, which would be all that is there of them.
+// onlyNamed is what a save says about a repository that it leaves out: where it was.
 func (c Clone) onlyNamed() Clone {
-	out := Clone{Path: c.Path, Format: c.Format, Doubtful: c.Doubtful, Secret: c.Secret}
+	out := Clone{Path: c.Path, Format: c.Format, Doubtful: true}
 	for _, w := range c.Worktrees {
 		out.Worktrees = append(out.Worktrees, Worktree{Path: w.Path})
 	}
@@ -53,21 +56,13 @@ type Stash struct {
 	Message string `json:"message"`
 }
 
-// Worktree is one checkout. Branch is empty for a HEAD without a branch, Head for a branch without a commit.
+// Worktree is one checkout. Branch is empty for a HEAD without a branch, Head for a branch without a commit. Staged is what is
+// staged, as a folder.
 type Worktree struct {
-	Path   string       `json:"path"`
-	Head   string       `json:"head,omitempty"`
-	Branch string       `json:"branch,omitempty"`
-	Index  []IndexEntry `json:"index,omitempty"`
-}
-
-// IndexEntry is a file as it is staged. Flag is H, or what ls-files -v says about a file that git doesn't look at, or N for
-// one that is only announced (git add -N): its object is that of an empty file.
-type IndexEntry struct {
 	Path   string `json:"path"`
-	Mode   string `json:"mode"`
-	Object string `json:"object"`
-	Flag   string `json:"flag"`
+	Head   string `json:"head,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Staged string `json:"staged,omitempty"`
 }
 
 // GitState is what Git keeps in a workspace.
@@ -90,6 +85,14 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 	if err != nil {
 		return g, fmt.Errorf("open the workspace: %w", err)
 	}
+	leftOut := func(p, why string, trees []string) { // its files are saved, and nothing of its Git data
+		g.doubt(p, why)
+		c := Clone{Path: p, Doubtful: true}
+		for _, t := range slices.Sorted(slices.Values(trees)) {
+			c.Worktrees = append(c.Worktrees, Worktree{Path: t})
+		}
+		g.Clones = append(g.Clones, c)
+	}
 	clones := map[string][]string{} // the folder with the .git folder -> its worktrees
 	for _, p := range repositories {
 		common, ok, err := git(ctx, filepath.Join(dir, p), "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -97,14 +100,14 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 			return g, err
 		}
 		if err != nil || !ok {
-			g.doubt(p, "is a repository that Git can't read")
+			leftOut(p, "is a repository that Git can't read", []string{p})
 			continue
 		}
 		// Its history has to be in a .git folder that the scan found too, or nothing here says what is in it.
 		main, err := filepath.Rel(dir, filepath.Dir(strings.TrimSuffix(common, "\n")))
 		st, serr := os.Lstat(filepath.Join(dir, main, ".git"))
 		if err != nil || serr != nil || !st.IsDir() || filepath.Base(strings.TrimSuffix(common, "\n")) != ".git" || !slices.Contains(repositories, main) {
-			g.doubt(p, "has its history in another place")
+			leftOut(p, "has its history in another place", []string{p})
 			continue
 		}
 		clones[main] = append(clones[main], p)
@@ -112,8 +115,8 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 	for main, trees := range clones {
 		c, before := Clone{Path: main}, len(g.Doubts)
 		if err := g.readClone(ctx, dir, &c, trees); errors.Is(err, errUnclear) {
-			g.doubt(main, "is a repository that Git can't read completely")
-			continue // half of its state would only mislead
+			leftOut(main, "is a repository that Git can't read completely", trees)
+			continue
 		} else if err != nil {
 			return g, err
 		}
@@ -128,7 +131,7 @@ func ReadGit(ctx context.Context, dir string, repositories []string) (GitState, 
 }
 
 func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []string) error {
-	at := filepath.Join(dir, c.Path)
+	at, before := filepath.Join(dir, c.Path), len(g.Doubts)
 	if err := g.readGitFolder(ctx, c.Path, filepath.Join(at, ".git")); err != nil {
 		return err
 	}
@@ -175,56 +178,70 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 			c.Stashes = append(c.Stashes, Stash{Object: object, Message: message})
 			odd = odd || !utf8.ValidString(message)
 		}
-		if len(c.Stashes) == 0 || c.Stashes[0].Object != c.Refs[i].Object {
+		list, err := os.ReadFile(filepath.Join(at, ".git", "logs", "refs", "stash")) // Git skips one that is gone and says nothing
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return errUnclear
+		}
+		if len(c.Stashes) == 0 || c.Stashes[0].Object != c.Refs[i].Object || len(c.Stashes) != bytes.Count(list, []byte("\n")) {
 			g.doubt(c.Path, "has stashes whose list is lost")
 		}
 	}
 	if odd {
 		g.doubt(c.Path, "has a name that can't be saved")
 	}
-	if c.Logged, err = onlyLogged(ctx, at, c.Stashes); err != nil {
+	own, remove, err := borrow(ctx, at, c.Format)
+	if err != nil {
 		return err
 	}
-	if err := g.readWorktrees(ctx, dir, c, trees); err != nil {
+	defer remove()
+	if err := g.readWorktrees(ctx, dir, own, c, trees); err != nil || len(g.Doubts) > before {
 		return err
 	}
-	h, err := readHistory(ctx, at, c.Worktrees)
-	if c.Secret = h.secret; h.elsewhere {
+	if err := c.leavePathless(ctx, own); err != nil {
+		return err
+	}
+	w, err := walk(ctx, own, *c)
+	if err != nil {
+		return err
+	}
+	if c.Secret, c.LeftOut = w.paths(), slices.Sorted(maps.Keys(w.leftOut)); w.lfs {
 		g.doubt(c.Path, "keeps the content of files outside Git (LFS)")
 	}
-	return err
+	return nil
 }
 
-// onlyLogged are the commits that a log names, and that no name, no checkout and no stash leads to.
-func onlyLogged(ctx context.Context, at string, stashes []Stash) ([]string, error) {
-	args := []string{"rev-list", "--reflog", "--not", "--all"}
-	for _, s := range stashes {
-		args = append(args, s.Object)
+// leavePathless takes the names out that lead to no commit.
+func (c *Clone) leavePathless(ctx context.Context, own string) error {
+	var objects []string
+	for _, r := range c.Refs {
+		objects = append(objects, r.Object)
 	}
-	alone, _, err := git(ctx, at, args...)
-	if err != nil || alone == "" {
-		return nil, err
-	}
-	named, _, err := git(ctx, at, "rev-list", "--no-walk=unsorted", "--reflog") // it fails when there is no log at all
+	leads, _, err := peel(ctx, own, objects)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	unreached := map[string]bool{}
-	for _, c := range strings.Fields(alone) {
-		unreached[c] = true
-	}
-	out := slices.DeleteFunc(strings.Fields(named), func(c string) bool { return !unreached[c] })
-	slices.Sort(out)
-	return slices.Compact(out), nil
+	c.Refs = slices.DeleteFunc(c.Refs, func(r Ref) bool {
+		if leads[r.Object] != "" {
+			return false
+		}
+		c.Pathless = append(c.Pathless, r.Name)
+		return true
+	})
+	return nil
 }
 
 // readWorktrees reads every checkout of c. Git and the scan have to know the same ones.
-func (g *GitState) readWorktrees(ctx context.Context, dir string, c *Clone, trees []string) error {
+func (g *GitState) readWorktrees(ctx context.Context, dir, own string, c *Clone, trees []string) error {
 	out, _, err := git(ctx, filepath.Join(dir, c.Path), "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return err
 	}
-	for _, block := range strings.Split(strings.TrimSuffix(out, "\x00\x00"), "\x00\x00") {
+	blocks := strings.Split(strings.TrimSuffix(out, "\x00\x00"), "\x00\x00")
+	linked, err := os.ReadDir(filepath.Join(dir, c.Path, ".git", "worktrees"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) || len(blocks) != 1+len(linked) {
+		return errUnclear // Git leaves a damaged one out of its list
+	}
+	for _, block := range blocks {
 		w := Worktree{}
 		for _, line := range strings.Split(block, "\x00") {
 			switch key, value, _ := strings.Cut(line, " "); key {
@@ -244,7 +261,7 @@ func (g *GitState) readWorktrees(ctx context.Context, dir string, c *Clone, tree
 			g.doubt(c.Path, fmt.Sprintf("has a worktree that is not in the workspace: %q", w.Path))
 			continue
 		}
-		if err := g.readWorktree(ctx, dir, &w); err != nil {
+		if err := g.readWorktree(ctx, dir, own, &w); err != nil {
 			return err
 		}
 		c.Worktrees = append(c.Worktrees, w)
@@ -261,61 +278,26 @@ func (g *GitState) readWorktrees(ctx context.Context, dir string, c *Clone, tree
 // unfinished are the files of a git operation that somebody has begun. A save doesn't have them.
 var unfinished = []string{"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"}
 
-func (g *GitState) readWorktree(ctx context.Context, dir string, w *Worktree) error {
+func (g *GitState) readWorktree(ctx context.Context, dir, own string, w *Worktree) error {
 	at := filepath.Join(dir, w.Path)
-	own, _, err := git(ctx, at, "rev-parse", "--absolute-git-dir")
+	part, _, err := git(ctx, at, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return err
 	}
 	for _, name := range unfinished {
-		if _, err := os.Lstat(filepath.Join(strings.TrimSuffix(own, "\n"), name)); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(filepath.Join(strings.TrimSuffix(part, "\n"), name)); !errors.Is(err, fs.ErrNotExist) {
 			g.doubt(w.Path, "has a Git operation that is not finished")
 			break
 		}
 	}
-	if own, _, err := git(ctx, at, "for-each-ref", "--count=1", "refs/worktree", "refs/bisect", "refs/rewritten"); err != nil {
+	if names, _, err := git(ctx, at, "for-each-ref", "--count=1", "refs/worktree", "refs/bisect", "refs/rewritten"); err != nil {
 		return err
-	} else if own != "" {
+	} else if names != "" {
 		g.doubt(w.Path, "has names that only this worktree knows")
 	}
-	index, _, err := git(ctx, at, "ls-files", "-z", "--stage", "-v")
-	if err != nil {
-		return err
+	staged, problem, err := stagedFolder(ctx, own, at)
+	if w.Staged = staged; problem != "" {
+		g.doubt(w.Path, problem)
 	}
-	// Compared with an empty folder, everything that is staged is new. An announced file is not there.
-	empty, _, err := git(ctx, at, "hash-object", "-t", "tree", "--stdin")
-	if err != nil {
-		return err
-	}
-	names, _, err := git(ctx, at, "diff-index", "--cached", "--ita-invisible-in-index", "--no-renames", "--name-only", "-z", strings.TrimSpace(empty))
-	if err != nil {
-		return err
-	}
-	staged := map[string]bool{}
-	for _, p := range fields(names) {
-		staged[p] = true
-	}
-	conflict, submodule, odd := false, false, false
-	for _, line := range fields(index) { // "H 100644 <object> 0\t<path>"
-		head, p, ok := strings.Cut(line, "\t")
-		f := strings.Split(head, " ")
-		if !ok || len(f) != 4 {
-			return errUnclear
-		}
-		conflict, submodule, odd = conflict || f[3] != "0", submodule || f[1] == "160000", odd || !utf8.ValidString(p)
-		if !staged[p] {
-			f[0] = "N"
-		}
-		w.Index = append(w.Index, IndexEntry{Path: p, Mode: f[1], Object: f[2], Flag: f[0]})
-	}
-	if conflict {
-		g.doubt(w.Path, "has a merge conflict")
-	}
-	if odd {
-		g.doubt(w.Path, "has a staged name that can't be saved")
-	}
-	if submodule {
-		g.doubt(w.Path, "has submodules")
-	}
-	return nil
+	return err
 }
