@@ -69,6 +69,10 @@ func (s *Service) finishEnd(ctx context.Context, r db.CloudSandboxRow, actor Act
 		if e == nil || e.driver == nil || !s.reachable(e, s.now()) {
 			return r, nil
 		}
+		if ranUntilNow(r) && s.ownTimer(r) {
+			bctx := context.WithoutCancel(ctx)
+			s.meter(bctx, r, s.ranUntil(bctx, r, s.now()))
+		}
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		res, err := e.driver.Kill(cctx, CallMeta{RequestID: reqID}, permit)
 		cancel()
@@ -94,10 +98,9 @@ func (s *Service) markGone(ctx context.Context, r db.CloudSandboxRow, version in
 	now := s.now()
 	runMS := int64(0)
 	if ranUntilNow(r) {
-		s.meter(ctx, r, now)
-		if r.LastRunningAt != nil {
-			runMS = now.Sub(*r.LastRunningAt).Milliseconds()
-		}
+		until := s.lastSeen(r, now)
+		s.meter(ctx, r, until)
+		runMS = runMillis(r, until)
 	}
 	data := map[string]any{"run_ms": runMS, "used": r.UseCount > 0}
 	if cause != nil {

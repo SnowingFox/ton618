@@ -123,7 +123,7 @@ const cloudSandboxCols = `s.id, s.request_id, s.workspace_id, s.owner_user_id, s
 	s.region, s.template, s.started_from, s.snapshot_ref, s.agent_version, s.size, s.vcpu, s.memory_mb, s.disk_mb,
 	s.state, s.state_version, s.state_reason, s.pause_mode, s.execution_seq, s.attempts, ` + cloudHolder + `, s.unavailable,
 	s.node_id, s.agent_connected_at, s.requested_at, s.started_at, s.last_running_at, s.last_active_at, s.expires_at,
-	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, s.metered_at, s.cost_micros, s.metadata, s.error,
+	s.paused_at, s.ended_at, s.end_reason, s.run_seconds, CASE WHEN s.metered_unknown THEN NULL ELSE s.metered_at END, s.cost_micros, s.metadata, s.error,
 	s.use_count, s.end_permit, s.end_permit_use, s.end_permit_failure, ` + cloudDate + `,
 	s.last_used_at, s.provider_until, s.save_failed_at, ` + cloudSaveFailure + `,
 	CASE WHEN s.save_use = s.use_count THEN s.save_tries ELSE 0 END, CASE WHEN s.save_use = s.use_count THEN s.save_outcome ELSE '' END,
@@ -449,19 +449,6 @@ func (d *DB) transitionCloudSandboxTx(ctx context.Context, tx pgx.Tx, id string,
 		}
 	}
 	return nil
-}
-
-// MeterCloudSandbox adds running seconds and cost (micro-USD) as of at. Returns the new totals.
-func (d *DB) MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET run_seconds = run_seconds + $2, cost_micros = cost_micros + $3,
-		metered_at = $4 WHERE id = $1`, id, seconds, micros, at.UTC())
-	return err
-}
-
-// SetCloudSandboxMetered sets metered_at without adding time (start of a run).
-func (d *DB) SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error {
-	_, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = $2 WHERE id = $1`, id, at.UTC())
-	return err
 }
 
 // CloudSandboxFilter selects sandboxes for a list.

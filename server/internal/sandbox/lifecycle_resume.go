@@ -94,8 +94,12 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	t0 := s.now()
-	connectTTL := s.cfg.TurnLeaseTTL
+	connectTTL, answered := s.cfg.TurnLeaseTTL, func(error) {}
 	if !wasPaused {
+		if answered, err = s.meterBeforeWake(ctx, r); err != nil {
+			cancel()
+			return nil, err
+		}
 		if r.ExpiresAt != nil {
 			if rem := r.ExpiresAt.Sub(t0); rem > 0 {
 				if candidate := rem + s.idleGrace(); candidate > connectTTL {
@@ -122,6 +126,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		conn, info, res, err = e.driver.Connect(cctx, meta, r.ProviderRef, connectTTL)
 	}
 	cancel()
+	answered(err)
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
 		if errors.Is(err, ErrNotFound) {

@@ -74,7 +74,12 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 func (s *Service) backToRunning(ctx context.Context, r db.CloudSandboxRow, why string, ev *db.CloudEventRow) (db.CloudSandboxRow, error) {
 	op := r.OpSeq
 	for range 5 {
-		out, err := s.transition(ctx, r, protocol.CloudSandboxRunning, db.CloudSandboxPatch{EndHolds: true, LookAgain: true, PauseError: &why, Op: &op}, ev)
+		patch := db.CloudSandboxPatch{EndHolds: true, LookAgain: true, PauseError: &why, Op: &op}
+		if r.PausedAt != nil { // a wake without an answer got through. Nobody knows when, so its run counts from here on
+			now := s.now()
+			patch.PausedAt, patch.LastRunningAt, patch.ExpiresAt = nilTime(), &now, timepp(&now) // the next pass pauses it
+		}
+		out, err := s.transition(ctx, r, protocol.CloudSandboxRunning, patch, ev)
 		if !errors.Is(err, db.ErrCloudStateConflict) {
 			return out, err
 		}
@@ -117,13 +122,20 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 	if at.IsZero() && r.State == protocol.CloudSandboxResuming && r.PausedAt != nil {
 		at = *r.PausedAt
 	}
+	if at.IsZero() && (info.State == ProviderPaused || info.State == ProviderStopped) {
+		at = s.lastSeen(r, now) // it was asleep when we looked, and the provider doesn't say since when
+	}
 	if at.IsZero() || at.After(now) {
 		at = now
 	}
-	runMS := int64(0)
-	if r.LastRunningAt != nil {
-		runMS = at.Sub(*r.LastRunningAt).Milliseconds()
+	if r.State == protocol.CloudSandboxResuming { // nobody saw this wake get through. It ran when the provider names a new start
+		if r.PausedAt != nil && info.StartedAt.After(*r.PausedAt) {
+			r.LastRunningAt, r.PausedAt = &info.StartedAt, nil
+		} else {
+			r.LastRunningAt = nil
+		}
 	}
+	runMS := runMillis(r, at)
 	s.meter(ctx, r, at)
 	r.ProviderUntil = s.providerUntil(r, info)
 	exp := shownDate(r)
@@ -204,10 +216,9 @@ func (s *Service) markKilled(ctx context.Context, id string, version int64, reas
 	}
 	now, runMS := s.now(), int64(0)
 	if ranUntilNow(r) {
-		s.meter(ctx, r, now)
-		if r.LastRunningAt != nil {
-			runMS = now.Sub(*r.LastRunningAt).Milliseconds()
-		}
+		until := s.lastSeen(r, now)
+		s.meter(ctx, r, until)
+		runMS = runMillis(r, until)
 	}
 	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxKilled, db.CloudSandboxPatch{EndedAt: &now, EndReason: strp(reason), EndHolds: true, ExpiresAt: nilTime(), AgentConnectedAt: nilTime()},
 		&db.CloudEventRow{Type: protocol.CloudEventKilled, ActorKind: actorOr(actor.Kind, protocol.CloudActorProvider), ActorID: actor.ID, Reason: reason,

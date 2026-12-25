@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -17,32 +16,6 @@ func jsonUnmarshal(raw json.RawMessage, v any) error {
 		return nil
 	}
 	return json.Unmarshal(raw, v)
-}
-
-// meter bills running time from metered_at to at.
-func (s *Service) meter(ctx context.Context, r db.CloudSandboxRow, at time.Time) {
-	from := r.MeteredAt
-	if from == nil {
-		from = r.LastRunningAt
-	}
-	if from == nil || !at.After(*from) || r.Kind == string(protocol.CloudSandboxKindTest) {
-		return
-	}
-	secs := int64(at.Sub(*from) / time.Second)
-	if secs <= 0 {
-		return
-	}
-	micros := s.cfg.CostMicros(secs, r.VCPU, r.MemoryMB)
-	to := from.Add(time.Duration(secs) * time.Second)
-	if err := s.db.MeterCloudSandbox(ctx, r.ID, secs, micros, to); err != nil {
-		s.logSandbox(r, "meter: %v", err)
-		return
-	}
-	if err := s.billing.RecordSandboxUsage(ctx, SandboxUsage{WorkspaceID: r.WorkspaceID, OwnerUserID: r.OwnerUserID, SandboxID: r.ID, ThreadID: r.ThreadID, RequestID: r.RequestID,
-		Seconds: secs, VCPU: r.VCPU, MemoryMB: r.MemoryMB, Micros: micros, From: *from, To: to,
-		IdempotencyKey: fmt.Sprintf("sandbox:%s:%d", r.ID, to.Unix())}); err != nil {
-		s.logSandbox(r, "bill: %v", err)
-	}
 }
 
 // Reconcile runs one pass: meter running sandboxes, apply the idle/retention/max-run policy
@@ -151,15 +124,9 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 		return
 	}
 
-	// Meter the running time so far, and tell viewers (run time and cost on the footer).
 	if r.State == protocol.CloudSandboxRunning {
-		before := r.CostMicros
-		s.meter(ctx, r, now)
 		if fresh, err := s.db.GetCloudSandbox(ctx, r.ID); err == nil {
 			r = fresh
-			if r.CostMicros != before {
-				s.emit(r)
-			}
 		}
 	}
 
@@ -186,6 +153,9 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 	if r.State == protocol.CloudSandboxPaused {
 		s.restPaused(ctx, r, info)
 		return
+	}
+	if r.State == protocol.CloudSandboxRunning {
+		s.meterRunning(ctx, r, now)
 	}
 	busy := r.BusyHolder != "" || s.Busy(r.ID)
 	_, over, tooLong := s.ranTooLong(ctx, r, now)

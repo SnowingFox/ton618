@@ -68,8 +68,10 @@ type Store interface {
 	EndingThreadSandbox(ctx context.Context, threadID string) (string, error)
 	KeepCloudDisk(ctx context.Context, disk db.CloudDisk) (db.CloudSandboxRow, error)
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
-	MeterCloudSandbox(ctx context.Context, id string, seconds, micros int64, at time.Time) error
+	MeterCloudSandbox(ctx context.Context, id string, from *time.Time, seconds, micros int64, at time.Time) (bool, error)
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
+	BeginCloudWake(ctx context.Context, id, wake string, from *time.Time, seconds, micros int64, to time.Time) (billed bool, err error)
+	EndCloudWake(ctx context.Context, id, wake string, awake bool, at time.Time) error
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
 	CountRunningCloudSandboxes(ctx context.Context, workspaceID, excludeID string) (int, error)
 
@@ -345,6 +347,9 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		MeteredAt: rfcPtr(r.MeteredAt), CostMicros: r.CostMicros, Runs: r.ExecutionSeq, Attempts: r.Attempts, Error: r.Error,
 		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: s.savesFirst(r),
 		SavedAt: rfcPtr(r.SavedAt), SavedPulls: r.SavedPulls, PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
+	}
+	if r.State == protocol.CloudSandboxRunning && r.MeteredAt == nil { // nobody knows since when it runs: the clock stands still
+		v.MeteredAt = rfc(s.now())
 	}
 	if d := shownDate(r); !d.IsZero() && !r.Spare {
 		v.KeepUntil = rfc(d)

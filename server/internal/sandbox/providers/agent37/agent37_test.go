@@ -67,6 +67,9 @@ func TestCreateSettings(t *testing.T) {
 	if v, sent := b["auto_delete_seconds"]; !sent || v != nil || b["auto_wake"] != false || b["mount_path"] != "/workspace" || b["idle_timeout_seconds"] != 3600.0 {
 		t.Errorf("settings: %v", b)
 	}
+	if b["auto_sleep"] != true || !d.Capabilities().OwnTimer { // the bill asks it before a wake or a deletion (TON-487)
+		t.Errorf("it sleeps by its own timer (%v), and the driver says %v", b["auto_sleep"], d.Capabilities().OwnTimer)
+	}
 }
 
 // The answer to a create gets lost: the repeat finds the same sandbox, and the list knows it by our names.
