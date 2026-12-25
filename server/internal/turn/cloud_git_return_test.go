@@ -1,0 +1,132 @@
+package turn_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/node"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// realDevice is the person's computer: its commands really run, in a home of the test.
+type realDevice struct {
+	*syncNodeRuntime
+	live *target.LocalTarget
+}
+
+func (d realDevice) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
+	return d.live, nil
+}
+
+// A thread brings local work into the cloud, works there, and goes back to the device (TON-372).
+func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
+	ctx := context.Background()
+	start := func(t *testing.T) (e *codeEnv, dev string, device node.NodeRuntime) {
+		remote, dev := bareRemote(t), filepath.Join(t.TempDir(), "web")
+		runGit(t, filepath.Dir(dev), "clone", "-q", remote, dev)
+		dev, err := filepath.EvalSymlinks(dev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, dev, "switch", "-qc", "feature")
+		writeFile(t, dev, "mine.txt", "mine\n")
+		e = newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
+		rt, _ := e.resolver.GetNode(e.devTgt.NodeID)
+		device = realDevice{rt.(*syncNodeRuntime), target.NewLocalTarget(dev, filepath.Join(t.TempDir(), "worktrees"), nil)}
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		note := e.onTurn
+		e.onTurn = func(req harness.TurnRequest) {
+			note(req)
+			writeFile(t, req.Cwd, "cloud.txt", "made in the cloud\n")
+			runGit(t, req.Cwd, "add", "cloud.txt")
+			runGit(t, req.Cwd, "commit", "-qm", "in the cloud")
+			writeFile(t, req.Cwd, "mine.txt", "mine, and the cloud's\n")
+		}
+		e.wantRunning(e.send())
+		return e, dev, device
+	}
+	// back is what the server does when the person picks the device.
+	back := func(t *testing.T, e *codeEnv) protocol.Thread {
+		t.Helper()
+		th, err := e.pg.GetThread(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th.TargetID, th.RunOn, th.WorktreePath, th.Cwd = e.devTgt.ID, "target", "", e.proj.Cwd
+		if th, err = e.pg.UpdateThread(ctx, th); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", th.TargetID, th.Cwd); err != nil {
+			t.Fatal(err)
+		}
+		if th, err = e.pg.GetThread(ctx, th.ID); err != nil {
+			t.Fatal(err)
+		}
+		return th
+	}
+	has := func(t *testing.T, dir string) {
+		t.Helper()
+		if a, b := readFileStr(t, dir, "cloud.txt"), readFileStr(t, dir, "mine.txt"); a != "made in the cloud\n" || b != "mine, and the cloud's\n" {
+			t.Errorf("in %s: %q and %q", dir, a, b)
+		}
+		if msg := runGit(t, dir, "log", "-1", "--format=%s"); msg != "in the cloud" {
+			t.Errorf("the last commit is %q", msg)
+		}
+	}
+
+	t.Run("into the folder it left", func(t *testing.T) {
+		e, dev, _ := start(t)
+		th := back(t, e)
+		has(t, dev)
+		if th.Branch != "feature" || th.WorktreePath != "" || th.Cwd != dev {
+			t.Errorf("the thread is on %q in %q, worktree %q", th.Branch, th.Cwd, th.WorktreePath)
+		}
+		row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
+		if err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult == nil || row.GitImported {
+			t.Errorf("stored: %+v, %v", row, err)
+		}
+	})
+	t.Run("beside the folder that changed meanwhile", func(t *testing.T) {
+		e, dev, _ := start(t)
+		writeFile(t, dev, "mine.txt", "edited on the device\n")
+		th := back(t, e)
+		if got := readFileStr(t, dev, "mine.txt"); got != "edited on the device\n" {
+			t.Errorf("the person's file has %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(dev, "cloud.txt")); !os.IsNotExist(err) {
+			t.Errorf("the folder got a file: %v", err)
+		}
+		if th.WorktreePath == "" || th.WorktreePath == dev || th.Branch != "ton618/new" {
+			t.Fatalf("the thread is on %q in %q", th.Branch, th.WorktreePath)
+		}
+		has(t, th.WorktreePath)
+		if st := th.CheckoutStatus; st == nil || !strings.Contains(st.Steps[0].Detail, "has changed since") {
+			t.Errorf("the person isn't told: %+v", st)
+		}
+	})
+	t.Run("the device is offline, and the next message brings it", func(t *testing.T) {
+		e, dev, device := start(t)
+		e.resolver.setOnline(e.devTgt.NodeID, nil)
+		th := back(t, e)
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != e.devTgt.ID {
+			t.Fatalf("stored: %+v, %v", row, err)
+		}
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		e.cwds = nil
+		var ran string
+		e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
+		if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "go on here"}); err != nil {
+			t.Fatal(err)
+		}
+		if st := e.settled(); ran != dev {
+			t.Errorf("the agent ran in %q, want %q; the thread shows %+v", ran, dev, st)
+		}
+	})
+}

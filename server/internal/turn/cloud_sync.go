@@ -551,6 +551,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			row.HandoffSHA256 = pull.ArchiveSHA256
 			row.HandoffSummary = pull.Summary
 			row.HandoffAt = &now
+			keepLeftBundle(&row, pull)
 			row.ExpiresAt = &exp
 			rowCopy := row
 			pendingPersist = &rowCopy
@@ -714,6 +715,9 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 	row, err := ss.GetCloudThreadSync(ctx, thread.ID)
 	if err != nil {
 		return nil, false, nil
+	}
+	if gitWorkToReturn(row) {
+		return c.returnGitWork(ctx, ss, blobs, row, thread, actorUserID, targetID, destPath)
 	}
 	if row.Mode != "folder" || row.ChangesetBlobKey == "" || row.BaseBlobKey == "" {
 		return nil, false, nil

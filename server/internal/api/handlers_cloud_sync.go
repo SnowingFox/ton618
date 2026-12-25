@@ -84,8 +84,9 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 // returnCloudThreadToDevice captures the live sandbox's latest change set synchronously before
 // ending the sandbox (skipping duplicate SaveWork in EndThread for sync-managed threads so it
 // never runs against the device's updated Cwd or races with ApplyCloudChangesToDevice), then
-// applies folder changes file-by-file to the destination device.
-func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) {
+// applies folder changes file-by-file to the destination device, or brings its Git work back (TON-372). It returns the thread
+// as it is then: Git work can be on another branch, in a worktree of its own.
+func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) protocol.Thread {
 	capturedSync := false
 	if s.coordinator != nil && s.cloud != nil && s.db != nil {
 		if live, err := s.db.GetLiveThreadSandbox(ctx, updated.ID); err == nil && live.State == protocol.CloudSandboxRunning {
@@ -115,6 +116,10 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 		}
 		cancel()
 	}
+	if latest, err := s.db.GetThread(ctx, updated.ID); err == nil {
+		return latest
+	}
+	return updated
 }
 
 // GET /api/threads/{id}/cloud-changes
