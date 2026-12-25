@@ -47,7 +47,7 @@ import {
 } from "../settings/responsive";
 import { hasIncludedPlan } from "./billing-checkout-model";
 import { useCreditsAccount } from "./credits-account";
-import { creditsNeeds, officialUsedUp, type CreditsNeed, type LastTurnError } from "./credits-model";
+import { creditsNeeds, officialPausedUntil, type CreditsNeed, type LastTurnError } from "./credits-model";
 import { OfficialUsedUpDialog } from "./official-used-up-dialog";
 import {
   BillingIntervalToggle,
@@ -175,8 +175,9 @@ export function FundingSheet({
   const checkoutUnavailable =
     Boolean(account) && !billingCheckoutAvailable(account);
   const needsLlm = needs.includes("llm");
-  // At the service's cap a payment for Official models buys nothing: no form, and nothing that submits one.
-  const paused = needsLlm && officialUsedUp(account);
+  // At the service's cap a payment for Official models buys nothing, whatever the balance is: no form, and nothing that
+  // submits one. The balance can change while this is open, for example when another admin adds credits.
+  const paused = needsLlm && Boolean(officialPausedUntil(account));
   const canBuy = canManage && !checkoutUnavailable && !paused;
   const showNonAdminNotice =
     !meQuery.isLoading && !canManage && !checkoutUnavailable;

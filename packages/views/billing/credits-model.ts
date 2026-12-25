@@ -55,11 +55,6 @@ export function freeModelsLeft(account: BillingAccount | undefined): number {
   return account?.modelFree && !officialPausedUntil(account) ? account.modelFree.left : 0;
 }
 
-/** Nothing pays for Official models, and credits wouldn't help. The server itself refuses those who still have credits. */
-export function officialUsedUp(account: BillingAccount | undefined): boolean {
-  return creditsExhausted(account) && Boolean(officialPausedUntil(account));
-}
-
 /** The thread's last turn, when it failed. */
 export type LastTurnError = Pick<TurnRecord, "errorCode" | "modelKey" | "startedAt" | "completedAt">;
 

@@ -6,7 +6,7 @@ import {
   creditsExhausted,
   creditsNeeds,
   creditsNoticeCopy,
-  officialUsedUp,
+  officialPausedUntil,
   refusedAtTheCap,
   usageCreditsNotice,
   withRefusal,
@@ -136,11 +136,12 @@ describe("credits on hosted ton618 with zero credits", () => {
     const copy = creditsNoticeCopy(now, creditsNeeds(now, official))!;
     expect(copy.title).toBe("Free models are used up for this month");
     expect(copy.actionLabel).toBeUndefined();
-    expect(officialUsedUp(now)).toBe(true);
+    expect(officialPausedUntil(now)).toBe("2097-01-01T00:00:00Z");
+    expect(officialPausedUntil({ ...now, outOfCredits: false, balanceMicros: 20_000_000 })).toBe("2097-01-01T00:00:00Z");
     // Money still helps Cloud, and an account that was read last month says nothing about this one.
     expect(usageCreditsNotice(now, true)!).toMatchObject({ addCredits: true, title: "Credits used up" });
     const old = paused("2026-01-01T00:00:00Z");
-    expect(officialUsedUp(old)).toBe(false);
+    expect(officialPausedUntil(old)).toBeUndefined();
     expect(usageCreditsNotice(old, false)!).toMatchObject({ addCredits: true, title: "Official models need credits" });
   });
 
