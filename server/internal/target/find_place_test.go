@@ -52,6 +52,8 @@ func TestPrivatePlaces(t *testing.T) {
 		"/home/node/.claude.json.backup":                                  true,
 		"/home/node/.codex/auth.json":                                     true,
 		"/home/node/.config/gh/hosts":                                     true,
+		"/home/node/.config/magpie/auth.json":                             true,
+		"/home/node/.config/magpie":                                       true,
 		"/root/.netrc":                                                    true,
 		home + "/.ton618/env":                                             true,
 		home + "/.config/app/a":                                           false,

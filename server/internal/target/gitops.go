@@ -675,7 +675,7 @@ func lastLine(s string) string {
 
 // GitStatusSummary returns a cheap working-tree summary (no diffs) for cwd.
 func (g GitOps) GitStatusSummary(ctx context.Context, cwd string) (*protocol.GitStatusSummary, error) {
-	res, err := g.git(ctx, cwd, 8*time.Second, "status", "--porcelain=v1", "-b")
+	res, err := g.git(ctx, cwd, 8*time.Second, "status", "--porcelain=v1", "-z", "-b")
 	if err != nil {
 		return nil, err
 	}

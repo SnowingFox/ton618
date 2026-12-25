@@ -719,7 +719,7 @@ func (s *Server) handleEnableTargetBypassPermissions(w http.ResponseWriter, r *h
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
-	cwd, ok := s.folderIfThere(w, r, tgtCfg, execTarget, in.Cwd)
+	cwd, _, ok := s.folderIfThere(w, r, tgtCfg, execTarget, in.Cwd)
 	if !ok {
 		return
 	}

@@ -40,22 +40,23 @@ func foundFolder(w http.ResponseWriter, r *http.Request, exec target.ExecutionTa
 	return place, err == nil
 }
 
-// folderIfThere is askedFolder for what also works without a folder: "" when there is none for the caller.
-func (s *Server) folderIfThere(w http.ResponseWriter, r *http.Request, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, cwd string) (string, bool) {
+// folderIfThere is askedFolder for what also works without a folder: "" when there is none for the caller. anywhere: they
+// use every folder of the computer.
+func (s *Server) folderIfThere(w http.ResponseWriter, r *http.Request, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, cwd string) (folder string, anywhere, ok bool) {
 	if cwd = firstNonEmptyString(strings.TrimSpace(cwd), strings.TrimSpace(tgt.DefaultCwd)); cwd == "" {
-		return "", true
+		return "", false, true
 	}
 	allowed, err := s.usableFolders(r, tgt, cwd)
 	if err != nil {
 		handleDBError(w, err, "folder not found")
-		return "", false
+		return "", false, false
 	}
 	place, err := target.FindFolder(r.Context(), exec.ExecOnce, cwd, allowed)
 	if err != nil && !errors.Is(err, target.ErrNoSuchPlace) {
 		writePlaceError(w, err, "", "")
-		return "", false
+		return "", false, false
 	}
-	return place.Path, true
+	return place.Path, allowed.Anywhere, true
 }
 
 func writePlaceError(w http.ResponseWriter, err error, code, missing string) {
@@ -153,7 +154,8 @@ func (s *Server) foldersOfThread(ctx context.Context, th protocol.Thread, tgt pr
 	if th.IsCaptain {
 		out = append(out, th.BotHome)
 	}
-	if strings.TrimSpace(th.ProjectID) == "" {
+	// In a sandbox the thread names its folder itself. What a project stores is about computers.
+	if inSandbox || strings.TrimSpace(th.ProjectID) == "" {
 		return out, nil
 	}
 	proj, err := s.db.GetProject(ctx, th.ProjectID)
@@ -162,12 +164,6 @@ func (s *Server) foldersOfThread(ctx context.Context, th protocol.Thread, tgt pr
 	}
 	if err != nil {
 		return nil, err
-	}
-	if inSandbox || tgt.MachineID != "" {
-		out = append(out, protocol.MachineCheckoutPathFor(proj))
-	}
-	if inSandbox { // the stored folders are those of computers
-		return out, nil
 	}
 	folders, err := s.foldersOfProjects(ctx, []protocol.Project{proj}, tgt.ID)
 	return append(out, folders...), err

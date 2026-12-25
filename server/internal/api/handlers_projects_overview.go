@@ -101,6 +101,9 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, overview)
 }
 
+// projectReadmeNames are looked for in this order.
+var projectReadmeNames = []string{"README.md", "readme.md", "README.MD", "README.mdx", "README.txt", "README"}
+
 func inspectProjectOverview(
 	ctx context.Context,
 	execTarget target.ExecutionTarget,
@@ -114,6 +117,15 @@ func inspectProjectOverview(
 	}
 	if execTarget == nil || strings.TrimSpace(proj.Cwd) == "" {
 		out.Error = "project directory unavailable"
+		return out
+	}
+
+	folder, readme, readmeFile, err := target.FindFirstFile(ctx, execTarget.ExecOnce, proj.Cwd, projectReadmeNames)
+	if err != nil {
+		out.Error = "project directory not found on target"
+		if !errors.Is(err, target.ErrNoSuchPlace) {
+			out.Error = err.Error()
+		}
 		return out
 	}
 
@@ -154,21 +166,16 @@ else
   files=$(find . -maxdepth 4 -not -path '*/.*' -not -path '*/node_modules/*' -type f 2>/dev/null | head -n 2000 | wc -l | tr -d ' ')
   printf '__TON_FILES_COUNT__=%%s\n' "$files"
 fi
-readme=""
-for f in README.md readme.md README.MD README.mdx README.txt README; do
-  if [ -f "$f" ]; then
-    readme="$f"
-    break
-  fi
-done
+readme=%s
+file=%s
 if [ -n "$readme" ]; then
   printf '__TON_README_PATH__=%%s\n' "$readme"
   echo "__TON_README_B64_BEGIN__"
-  head -c %d "$readme" | base64 | tr -d '\n'
+  head -c %d "$file" | base64 | tr -d '\n'
   echo ""
   echo "__TON_README_B64_END__"
 fi
-`, shellExpandHomeExpr(proj.Cwd), commitLimit, readmeBytes)
+`, target.ShellQuote(folder.Path), commitLimit, target.ShellQuote(readme), target.ShellQuote(readmeFile.Path), readmeBytes)
 
 	runCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
@@ -600,14 +607,14 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "project not found")
 		return
 	}
-	paths, err := execTarget.ListFiles(r.Context(), proj.Cwd, query, limit)
+	place, ok := foundFolder(w, r, execTarget, proj.Cwd, target.AllowedFolders{Folders: []string{proj.Cwd}})
+	if !ok {
+		return
+	}
+	paths, err := execTarget.ListFiles(r.Context(), place.Path, query, limit)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "list_files_failed", err.Error())
 		return
 	}
-	out := make([]protocol.TargetFileEntry, 0, len(paths))
-	for _, p := range paths {
-		out = append(out, protocol.TargetFileEntry{Path: p, Name: path.Base(strings.ReplaceAll(p, "\\", "/"))})
-	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, shownFiles(place, paths))
 }

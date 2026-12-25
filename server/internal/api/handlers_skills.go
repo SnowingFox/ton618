@@ -46,13 +46,13 @@ func (s *Server) handleListTargetSkills(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	cwd, ok := s.folderIfThere(w, r, tgtCfg, execTarget, r.URL.Query().Get("cwd"))
+	cwd, anywhere, ok := s.folderIfThere(w, r, tgtCfg, execTarget, r.URL.Query().Get("cwd"))
 	if !ok {
 		return
 	}
 	harnessID := protocol.HarnessID(strings.TrimSpace(r.URL.Query().Get("harness")))
 
-	skills, err := target.DiscoverSkills(r.Context(), execTarget, cwd, harnessID)
+	skills, err := target.DiscoverSkills(r.Context(), execTarget, cwd, harnessID, anywhere)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list_skills_failed", err.Error())
 		return

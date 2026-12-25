@@ -30,6 +30,7 @@ var privateHomePlaces = map[string][]string{
 	".zsh_history":          nil,
 	".config/gcloud":        nil,
 	".config/gh":            nil,
+	".config/magpie":        nil, // more than deniedMagpieFiles (node.go): no request needs the others here
 	".config/git":           nil,
 	".config/op":            nil,
 	".local/share/keyrings": nil,

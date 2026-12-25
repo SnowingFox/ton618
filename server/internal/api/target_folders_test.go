@@ -221,6 +221,117 @@ func (d *folderDisk) checkFilesAndPictures(f *sharingFixture, token, targetID, t
 	}
 }
 
+// Everybody who sees a project can change its name and its folder. Neither says where a thread works in its sandbox.
+func TestAProjectOpensNoFolderInASandbox(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	tgt, err := d.store.GetTarget(d.ctx, db.CloudTargetID(d.teamWS.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	folders := func(set string, args ...any) []string {
+		t.Helper()
+		d.sql(set, append([]any{d.owner.ID}, args...)...)
+		th, err := d.store.GetThread(d.ctx, d.owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := d.srv.foldersOfThread(d.ctx, th, tgt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(out, func(f string) bool { return f == "" })
+	}
+	for _, change := range []map[string]any{{}, {"name": "scratch"}, {"targetId": tgt.ID, "cwd": "/workspace/other"}} {
+		if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, change); rec.Code != http.StatusOK {
+			t.Fatalf("change %v: %d %s", change, rec.Code, rec.Body)
+		}
+		if got := folders(`UPDATE threads SET worktree_path = '/home/node/wt', cwd = '/workspace/widgets' WHERE id = $1`); !slices.Equal(got, []string{"/home/node/wt", "/workspace/widgets"}) {
+			t.Errorf("after %v: %v", change, got)
+		}
+		if got := folders(`UPDATE threads SET worktree_path = '', cwd = '' WHERE id = $1`); !slices.Equal(got, []string{protocol.MachineWorkspaceRoot}) {
+			t.Errorf("a thread without a folder after %v: %v", change, got)
+		}
+	}
+}
+
+// What a repository links to, or how Git writes a name, gives nobody a private file.
+func TestLinksAndNamesOpenNothing(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	tgt := "tgt-" + f.teamWS.ID
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode("node-"+f.teamWS.ID, f.teamWS.ID, "", ""))
+	th := f.thread("workspace", false)
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", TargetID: tgt, Cwd: disk.repo, CreatedByUserID: f.creator.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(q string, args ...any) {
+		t.Helper()
+		if _, err := f.store.Pool().Exec(f.ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := func(what string) string {
+		t.Helper()
+		rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, "/api/projects/"+proj.ID+what, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	set(`UPDATE threads SET cwd = $2 WHERE id = $1`, th.ID, disk.repo)
+	for at, to := range map[string]string{
+		"README.md": disk.home + "/.ton618/env", ".claude/skills/a/SKILL.md": disk.home + "/.ton618/env", ".claude/skills/c": disk.outside + "/.claude/skills/" + madeUp,
+		".claude/commands/b.md": disk.temp + "/mcp.json", ".claude/commands/d.md": disk.outside + "/env",
+	} {
+		if err := os.MkdirAll(filepath.Dir(disk.repo+"/"+at), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, disk.repo+"/"+at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skills := folderCall{method: "GET", path: "/skills?harness=claude-code"}
+	if _, _, body := skills.in(f, f.viewerTok, tgt, th.ID, disk.repo); strings.Contains(body, madeUp) || !strings.Contains(body, `"ours"`) {
+		t.Errorf("skills: %s", body)
+	}
+	if body := project("/overview"); strings.Contains(body, madeUp+`"`) || strings.Contains(body, "KEY=") || strings.Contains(body, "readmePath") {
+		t.Errorf("a README that is a link: %s", body)
+	}
+	disk.write(disk.repo+"/README.txt", "# Fine\n")
+	if body := project("/overview"); !strings.Contains(body, "# Fine") {
+		t.Errorf("the project's own README: %s", body)
+	}
+
+	// A repository around the home folder.
+	set(`UPDATE threads SET cwd = $2 WHERE id = $1`, th.ID, disk.home)
+	set(`UPDATE projects SET cwd = $2 WHERE id = $1`, proj.ID, disk.home)
+	names := []string{".ssh/config", ".ssh/schl\u00fcssel", `.ssh/a "b"`, "notes.txt"}
+	for _, n := range names {
+		disk.write(disk.home+"/"+n, "old\n")
+	}
+	isolatedGit(t, disk.home, "init", "-q", "-b", "main")
+	isolatedGit(t, disk.home, "add", "-f", ".ssh", "notes.txt")
+	isolatedGit(t, disk.home, "commit", "-q", "-m", "one")
+	for _, n := range names {
+		disk.write(disk.home+"/"+n, "changed-"+madeUp+"\n")
+	}
+	disk.write(disk.home+"/notes.txt", "changed\n")
+	git := folderCall{method: "GET", path: "/git"}
+	for _, setting := range []string{"", "diff.mnemonicPrefix", "diff.noprefix", "diff.relative"} {
+		if setting != "" {
+			isolatedGit(t, disk.home, "config", setting, "true")
+		}
+		status, _, body := git.in(f, f.viewerTok, tgt, th.ID, disk.home)
+		if status != http.StatusOK || strings.Contains(body, madeUp) || strings.Contains(body, ".ssh") || !strings.Contains(body, "notes.txt") {
+			t.Errorf("changes with %q: %d %s", setting, status, body)
+		}
+	}
+	if body := project("/files"); strings.Contains(body, ".ssh") || strings.Contains(body, "/env") || !strings.Contains(body, "notes.txt") {
+		t.Errorf("files of the project: %s", body)
+	}
+}
+
 func TestAFolderOnASharedComputerBelongsToAThreadOrProject(t *testing.T) {
 	f := newSharingFixture(t)
 	disk := newFolderDisk(t)

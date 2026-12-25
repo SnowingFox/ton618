@@ -94,7 +94,6 @@ server/internal/sandbox/providers/e2b/envd.go 769
 server/internal/sandbox/providers/fake/fake.go 681
 server/internal/sandbox/providers/fake/vnc.go 756
 server/internal/sandbox/service_test.go 1393
-server/internal/target/target.go 604
 server/internal/telemetry/query.go 911
 server/internal/turn/bot_wake.go 808
 server/internal/turn/checkout_status.go 754

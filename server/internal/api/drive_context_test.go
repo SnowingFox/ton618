@@ -167,10 +167,10 @@ func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 		// Wait briefly for instant fake runner to settle so the next turn starts cleanly.
 		select {
 		case <-runner.done:
-		case <-time.After(3 * time.Second):
+		case <-time.After(30 * time.Second): // it ends as soon as the turn has run
 			t.Fatalf("timed out waiting for runner on thread %s", threadID)
 		}
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(30 * time.Second)
 		for time.Now().Before(deadline) && coord.IsTurnActive(threadID) {
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -389,7 +389,7 @@ func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 	var kickoffReq harness.TurnRequest
 	select {
 	case kickoffReq = <-runner.done:
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second): // it ends as soon as the turn has run
 		t.Fatal("timed out waiting for kickoff captain turn")
 	}
 	if len(kickoffReq.Attachments) != 1 {

@@ -55,6 +55,31 @@ func FindFile(ctx context.Context, exec ExecFunc, folder, rel string, allowed Al
 	return found[1], nil
 }
 
+// FindFirstFile returns the folder and the first of the named files in it that FindFile would find, "" when there is none.
+func FindFirstFile(ctx context.Context, exec ExecFunc, folder string, names []string) (Place, string, Place, error) {
+	if folder == "" || ValidateTargetPath(folder) != nil {
+		return Place{}, "", Place{}, ErrNoSuchPlace
+	}
+	words := []string{ShellPathExpr(folder)}
+	for _, n := range names {
+		words = append(words, ShellPathExpr(folder)+"/"+ShellQuote(n))
+	}
+	real, home, err := realPaths(ctx, exec, words)
+	if err != nil {
+		return Place{}, "", Place{}, err
+	}
+	in := Place{Path: real[0], home: home}
+	if privatePlace(in.Path, home) {
+		return Place{}, "", Place{}, ErrNoSuchPlace
+	}
+	for i, n := range names {
+		if p := real[i+1]; p != "" && insideFolder(p, in.Path) && in.Shows(p) {
+			return in, n, Place{Path: p, home: home}, nil
+		}
+	}
+	return in, "", Place{}, nil
+}
+
 // FindAnyFile looks up a file by a shell word, anywhere but in the places that nobody reads.
 func FindAnyFile(ctx context.Context, exec ExecFunc, word string) (Place, error) {
 	real, home, err := realPaths(ctx, exec, []string{word})
@@ -91,10 +116,10 @@ func findPlaces(ctx context.Context, exec ExecFunc, folder string, files []strin
 	}
 	out := make([]Place, asked)
 	for i, p := range real[:asked] {
-		if privatePlace(p, home) { // also when it is not there
+		out[i] = Place{Path: p, home: home}
+		if p == "" || !out[i].Shows(p) {
 			return nil, ErrNoSuchPlace
 		}
-		out[i] = Place{Path: p, home: home}
 	}
 	return out, nil
 }
@@ -103,19 +128,26 @@ const (
 	placesBegin = "__TON_PLACES__"
 	placesEnd   = "__TON_PLACES_END__"
 	// realPathShellFn prints the path of a folder or file without any link, or an empty line. "cd -P" goes the way the
-	// system does: "link/.." is the folder above the one that the link names.
-	realPathShellFn = `real_path() {
-  p=$1; n=0; r=
+	// system does: "link/.." is the folder above the one that the link names. The shell drops line breaks at the end of an
+	// answer, so each one ends with a dot, and a path with a line break in it is left out.
+	realPathShellFn = `nl='
+'
+cr=$(printf '\r')
+real_path() {
+  p=$1; n=0; d=; f=
   while [ -L "$p" ] && [ ! -d "$p" ]; do
     n=$((n + 1)); [ "$n" -gt 40 ] && break
-    l=$(readlink "$p") || break
+    l=$(readlink "$p" && echo .) || break
+    l=${l%"$nl."}
     case "$l" in /*) p=$l ;; *) p=${p%/*}/$l ;; esac
   done
-  if [ -d "$p" ]; then
-    r=$(cd -P -- "$p" 2>/dev/null && pwd -P) || r=
-  elif [ -f "$p" ] && [ ! -L "$p" ]; then
-    r=$(cd -P -- "${p%/*}/" 2>/dev/null && pwd -P) && r=${r%/}/${p##*/} || r=
+  if [ -d "$p" ]; then d=$p
+  elif [ -f "$p" ] && [ ! -L "$p" ]; then d=${p%/*}/; f=/${p##*/}
   fi
+  [ -n "$d" ] && r=$(cd -P -- "$d" 2>/dev/null && pwd -P && echo .) || r=
+  r=${r%"$nl."}
+  [ -n "$r" ] && [ -n "$f" ] && r=${r%/}$f
+  case "$r" in *"$nl"*|*"$cr"*) r= ;; esac
   printf '%s\n' "$r"
 }
 `
@@ -126,26 +158,36 @@ func realPaths(ctx context.Context, exec ExecFunc, words []string) ([]string, st
 	const limit = 8 * time.Second
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	script := realPathShellFn + "echo " + placesBegin + "\nreal_path \"${HOME:-/nonexistent}\"\n"
-	for _, w := range words {
-		script += "real_path " + w + "\n"
-	}
-	res, err := exec(ctx, ExecRequest{Command: script + "echo " + placesEnd, Shell: true, Timeout: limit})
+	res, err := exec(ctx, ExecRequest{Command: realPathsScript(words), Shell: true, Timeout: limit})
 	if err != nil {
 		return nil, "", fmt.Errorf("look up a folder: %w", err)
 	}
 	if res == nil {
 		return nil, "", errors.New("look up a folder: no answer")
 	}
-	lines := strings.Split(strings.ReplaceAll(res.Stdout, "\r\n", "\n"), "\n")
+	return parseRealPaths(res.Stdout, len(words))
+}
+
+func realPathsScript(words []string) string {
+	script := realPathShellFn + "echo " + placesBegin + "\nreal_path \"${HOME:-/nonexistent}\"\n"
+	for _, w := range words {
+		script += "real_path " + w + "\n"
+	}
+	return script + "echo " + placesEnd + "\n"
+}
+
+// parseRealPaths reads the answer of realPathsScript for n words.
+func parseRealPaths(stdout string, n int) ([]string, string, error) {
+	lines := strings.Split(strings.ReplaceAll(stdout, "\r\n", "\n"), "\n")
 	begin := slices.Index(lines, placesBegin)
-	end := begin + len(words) + 2
-	if begin < 0 || end >= len(lines) || lines[end] != placesEnd { // also a name with a line break
+	end := begin + n + 2
+	if begin < 0 || end >= len(lines) || lines[end] != placesEnd {
 		return nil, "", ErrNoSuchPlace
 	}
 	real := lines[begin+2 : end]
 	for i, p := range real {
-		if p != "" && (path.Clean(p) != p || !strings.HasPrefix(p, "/")) {
+		// A space at the end would be cut off on the way to a command, and the path name another place.
+		if p != "" && (path.Clean(p) != p || !strings.HasPrefix(p, "/") || strings.TrimSpace(p) != p) {
 			real[i] = ""
 		}
 	}
