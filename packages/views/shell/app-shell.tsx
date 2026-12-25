@@ -5,6 +5,7 @@ import {
 } from "@ton618/core";
 import { Sheet, SheetContent, TooltipProvider, cn } from "@ton618/ui";
 import { CaptainDialogHost } from "../captains/captain-dialog";
+import { DeleteCaptainDialogHost } from "../captains/delete-captain-question";
 import { SharedWorkDialogHost } from "../cloud/shared-work-dialog";
 import { DeleteSandboxDialogHost } from "../thread/delete-with-sandbox";
 import { NewWorkstreamDialogHost } from "../workstreams/new-workstream-dialog";
@@ -198,6 +199,7 @@ export function Ton618Shell({
         </SectionErrorBoundary>
         <SectionErrorBoundary>
           <CaptainDialogHost />
+          <DeleteCaptainDialogHost />
           <DeleteSandboxDialogHost />
           <SharedWorkDialogHost />
           <NewWorkstreamDialogHost />

@@ -401,16 +401,6 @@ func (s *Server) handleDeleteBot(w http.ResponseWriter, r *http.Request) {
 	if !s.deleteThreadAndSandboxes(w, r, bot, "bot not found") {
 		return
 	}
-	if s.realtimeHub != nil {
-		ev := protocol.WorkspaceEvent{
-			WorkspaceID: bot.WorkspaceID,
-			Type:        "thread.deleted",
-			ThreadID:    bot.ID,
-		}
-		if ev.ScopeToThread(bot) {
-			s.realtimeHub.BroadcastWorkspaceEvent(ev)
-		}
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -346,11 +346,24 @@ type turnsPeer struct {
 }
 
 func (p *turnsPeer) ActiveTurnID(string) string { return "turn-live" }
+
+// CancelTurn would keep the background work of a turn: a deletion must not use it.
 func (p *turnsPeer) CancelTurn(_ context.Context, threadID string) error {
+	return p.count(threadID, 100)
+}
+func (p *turnsPeer) StopAll(_ context.Context, threadID string) error { return p.count(threadID, 1) }
+
+func (p *turnsPeer) count(threadID string, n int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.stopped[threadID]++
+	p.stopped[threadID] += n
 	return nil
+}
+
+func (p *turnsPeer) stops(threadID string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopped[threadID]
 }
 
 // A refused deletion stops nobody's turn. One that works stops the turns of everything that went with it: the captain, its
@@ -376,12 +389,12 @@ func TestDeletionStopsTurnsOnlyWhenItWorks(t *testing.T) {
 		t.Fatalf("a refused deletion stopped %v", peer.stopped)
 	}
 	k.as(k.creatorTok, http.MethodDelete, path+"?disks="+r.ID+":1:0", http.StatusNoContent)
+	k.wait(r.ID, protocol.CloudSandboxKilled) // the turns are stopped before that
 	for _, id := range want {
-		if peer.stopped[id] != 1 {
-			t.Errorf("thread %s stopped %d times, want once: %v", id, peer.stopped[id], peer.stopped)
+		if n := peer.stops(id); n != 1 {
+			t.Errorf("thread %s stopped %d times, want once and with its background work", id, n)
 		}
 	}
-	k.wait(r.ID, protocol.CloudSandboxKilled)
 }
 
 // seenNow is a sandbox as a person sees it at this moment.

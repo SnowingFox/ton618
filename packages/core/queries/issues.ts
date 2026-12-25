@@ -28,8 +28,8 @@ import type {
   IssueLink,
   ListIssuesParams,
 } from "../protocol/issues";
-import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { queryKeys } from "./keys";
+import { forgetThread } from "./thread-access-loss";
 import type { DeleteTarget } from "./threads";
 
 type QueryOptionOverrides<
@@ -545,7 +545,7 @@ export function useDeleteBot() {
   return useMutation<void, Error, DeleteTarget>({
     mutationFn: ({ id, ...choice }) => api.deleteBot(id, choice),
     onSuccess: (_data, { id: botId }) => {
-      useThreadStreamStore.getState().clearThread(botId);
+      forgetThread(queryClient, botId); // its row goes now, also while the socket is away
       queryClient.removeQueries({ queryKey: queryKeys.threads.detail(botId) });
       queryClient.removeQueries({ queryKey: ["bots", botId] });
       void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all });

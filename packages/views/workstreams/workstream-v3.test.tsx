@@ -205,11 +205,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
         diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
         isStreaming={false}
         onRename={noop}
-        onPinToggle={noop}
         onPromoteToCaptain={noop}
         onCompact={noop}
         onOpenChanges={noop}
-        onArchiveToggle={noop}
         onDelete={noop}
       />,
     );
@@ -229,11 +227,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
         diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
         isStreaming={false}
         onRename={noop}
-        onPinToggle={noop}
         onPromoteToCaptain={noop}
         onCompact={noop}
         onOpenChanges={noop}
-        onArchiveToggle={noop}
         onDelete={noop}
       />,
     );
@@ -249,11 +245,9 @@ describe("Workstreams v3 polish (TON-240)", () => {
         diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
         isStreaming={false}
         onRename={noop}
-        onPinToggle={noop}
         onPromoteToCaptain={noop}
         onCompact={noop}
         onOpenChanges={noop}
-        onArchiveToggle={noop}
         onDelete={noop}
       />,
     );

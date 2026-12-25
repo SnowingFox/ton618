@@ -17,6 +17,7 @@ type ThreadDeletion struct {
 	DriveBlobKeys []string
 	Threads       []string          // it and every thread that went with it: their turns have to stop
 	Crew          []protocol.Thread // archived, because their captain is gone
+	Connectors    []string          // chat connections that went with a captain: their runners have to stop
 	Sandboxes     []CloudSandboxRow // with a stored permit: the caller deletes them at the provider
 }
 
@@ -97,6 +98,12 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	}
 	if out.Crew, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (protocol.Thread, error) { return scanThread(r) }); err != nil {
 		return out, fmt.Errorf("archive crew: %w", err)
+	}
+	if rows, err = tx.Query(ctx, `SELECT id FROM connectors WHERE bot_id = ANY($1)`, tree); err != nil {
+		return out, fmt.Errorf("list connectors of deleted threads: %w", err)
+	}
+	if out.Connectors, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return out, fmt.Errorf("list connectors of deleted threads: %w", err)
 	}
 	for _, q := range []string{
 		`SELECT blob_key FROM drive_entry_versions WHERE captain_id = ANY($1) UNION SELECT blob_key FROM drive_entries WHERE captain_id = ANY($1)`,

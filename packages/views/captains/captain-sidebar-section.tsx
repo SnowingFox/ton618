@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronRight, MoreHorizontal, Pencil, Plus, Radar } from "lucide-react";
+import { MoreHorizontal, Plus, Radar } from "lucide-react";
 import {
   useCaptains,
   type CaptainCard,
@@ -20,48 +20,15 @@ import { Pressable,
   cn,
 } from "@ton618/ui";
 import { formatRelativeTime, getThreadStatusMeta } from "../common/format";
-import { ThreadEntityChip } from "../entities";
-import { ThreadGlyph } from "../entities/thread-glyph";
 import { AppLink, captainRoutePath, useNavigation } from "../navigation";
+import { ThreadOverflowMenu, type ThreadMenuHandle } from "../thread/thread-overflow-menu";
 import { CaptainAvatar } from "./captain-avatar";
+import { sidebarCaptains } from "./captain-order";
 import { plainPreview } from "./fleet-shared";
-import {
-  openEditCaptainDialog,
-  openNewCaptainDialog,
-} from "./captain-dialog-store";
+import { openNewCaptainDialog } from "./captain-dialog-store";
 
-const EXPANDED_STORAGE_KEY = "ton618.sidebar.captains.expanded";
-
-function readExpanded(): Record<string, boolean> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(EXPANDED_STORAGE_KEY);
-    const parsed: unknown = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, boolean>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function useExpandedCaptains() {
-  const [expanded, setExpanded] = React.useState<Record<string, boolean>>(() =>
-    readExpanded(),
-  );
-  const toggle = React.useCallback((id: string) => {
-    setExpanded((prev) => {
-      const next = { ...prev, [id]: !prev[id] };
-      try {
-        window.localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  }, []);
-  return { expanded, toggle };
-}
+/** Which rows were open, saved by versions before TON-498. */
+const OLD_EXPANDED_KEY = "ton618.sidebar.captains.expanded";
 
 /* -------------------------------------------------------------------------- */
 /* Captain row                                                                 */
@@ -69,11 +36,9 @@ function useExpandedCaptains() {
 
 export interface CaptainRowProps {
   captain: CaptainCard;
+  /** Its crew threads that the sidebar has loaded: their status is newer than the counts of the card. */
   crew: Thread[];
   active: boolean;
-  activeThreadPath: string;
-  expanded: boolean;
-  onToggleExpanded: () => void;
   onNavigate?: () => void;
 }
 
@@ -81,9 +46,6 @@ export function CaptainRow({
   captain,
   crew,
   active,
-  activeThreadPath,
-  expanded,
-  onToggleExpanded,
   onNavigate,
 }: CaptainRowProps): React.JSX.Element {
   const working = captain.status === "running";
@@ -97,9 +59,14 @@ export function CaptainRow({
     captain.openCrewCount ?? 0,
     crew.filter((t) => t.status !== "idle" && t.status !== "archived").length,
   );
-  const canExpand = crew.length > 0;
   const name = captain.title || "Captain";
   const preview = plainPreview(captain.preview);
+  const menu = React.useRef<ThreadMenuHandle>(null);
+  const openMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.target as Node)) return; // the menu itself, which React puts inside the row
+    e.preventDefault();
+    menu.current?.openAt(e.clientX, e.clientY);
+  };
 
   let secondary: React.ReactNode;
   if (needsYou) {
@@ -125,146 +92,75 @@ export function CaptainRow({
   }
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <div
-        className={cn(
-          "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
-          active ? "bg-row-active" : "hover:bg-row-hover",
-        )}
-      >
-        <AppLink
-          to={captainRoutePath(captain)}
-          onClick={onNavigate}
-          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none"
-        >
-          <span className="relative shrink-0">
-            <CaptainAvatar
-              avatar={captain.captainAvatar}
-              name={name}
-              seed={captain.id}
-              size={28}
-            />
-            {needsYou && (
-              <span
-                title="Needs you"
-                className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-chrome"
-              />
-            )}
-            {working && !needsYou && (
-              <span className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-[4px] bg-chrome text-foreground/80 shadow-plate">
-                <DotGridLoader size={8} label="Working" />
-              </span>
-            )}
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="flex min-w-0 items-center gap-1">
-              <span
-                className={cn(
-                  "mask-fade-r min-w-0 flex-1 overflow-hidden text-caption whitespace-nowrap",
-                  active || needsYou
-                    ? "font-medium text-foreground"
-                    : "text-foreground/85",
-                )}
-              >
-                {name}
-              </span>
-              {/* Fixed slot shared with the hover actions (absolute, top-right) */}
-              <span className="w-[44px] shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/captain:opacity-0 group-has-[:focus-visible]/captain:opacity-0">
-                {formatRelativeTime(captain.lastActivityAt)}
-              </span>
-            </span>
-            <span className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
-              {secondary}
-              {crewCount > 0 && (
-                <span className="ml-auto shrink-0 pl-1 text-muted-foreground-3 tabular-nums">
-                  {openCrew > 0 ? `${openCrew}/${crewCount}` : crewCount} crew
-                </span>
-              )}
-            </span>
-          </span>
-        </AppLink>
-
-        {/* Hover actions */}
-        <div className="absolute top-1.5 right-2 flex w-[44px] items-center justify-end gap-0.5 pointer-events-none opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible]/captain:pointer-events-auto group-has-[:focus-visible]/captain:opacity-100">
-          {canExpand && (
-            <Pressable
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                onToggleExpanded();
-              }}
-              aria-expanded={expanded}
-              aria-label={expanded ? "Hide crew threads" : "Show crew threads"}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
-            >
-              <ChevronRight
-                className={cn(
-                  "size-3 transition-transform duration-150",
-                  expanded && "rotate-90",
-                )}
-              />
-            </Pressable>
-          )}
-          <Pressable
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              openEditCaptainDialog(captain.id);
-            }}
-            aria-label="Edit Captain"
-            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground-2 hover:bg-secondary-hover hover:text-foreground"
-          >
-            <Pencil className="size-3" />
-          </Pressable>
-        </div>
-      </div>
-
-      {expanded && crew.length > 0 && (
-        <div className="animate-rise-in ml-[22px] flex flex-col gap-px border-l border-border-1 py-0.5 pl-2">
-          {crew.map((t) => {
-            const meta = getThreadStatusMeta(t.status);
-            const isActive = activeThreadPath === `/threads/${t.id}`;
-            return (
-              <ThreadEntityChip
-                key={t.id}
-                thread={t}
-                variant="reference"
-                linkProps={{ onClick: onNavigate }}
-                className={cn(
-                  "flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-micro transition-colors",
-                  isActive
-                    ? "bg-row-active text-foreground"
-                    : "text-foreground/80 hover:bg-row-hover",
-                )}
-              >
-                <ThreadGlyph threadId={t.id} status={t.status} size={12} />
-                {meta.tone === "working" ? (
-                  <TextShimmer tone="primary" className="min-w-0 flex-1 truncate">
-                    {t.title || "Untitled thread"}
-                  </TextShimmer>
-                ) : (
-                  <span className="min-w-0 flex-1 truncate">
-                    {t.title || "Untitled thread"}
-                  </span>
-                )}
-                <span
-                  title={meta.label}
-                  className={cn(
-                    "size-1.5 shrink-0 rounded-full",
-                    meta.dotClass,
-                    meta.pulse && "animate-pulse",
-                  )}
-                />
-                <span className="shrink-0 text-muted-foreground-3 tabular-nums">
-                  {formatRelativeTime(t.lastActivityAt)}
-                </span>
-              </ThreadEntityChip>
-            );
-          })}
-        </div>
+    <div
+      onContextMenu={openMenu}
+      className={cn(
+        "group/captain relative flex min-w-0 items-center overflow-hidden rounded-md transition-colors",
+        active ? "bg-row-active" : "hover:bg-row-hover has-[[aria-expanded=true],[data-share-open]]:bg-row-hover",
       )}
+    >
+      <AppLink
+        to={captainRoutePath(captain)}
+        onClick={onNavigate}
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 pl-1.5 outline-none pointer-coarse:pr-10"
+      >
+        <span className="relative shrink-0">
+          <CaptainAvatar
+            avatar={captain.captainAvatar}
+            name={name}
+            seed={captain.id}
+            size={28}
+          />
+          {needsYou && (
+            <span
+              title="Needs you"
+              className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-foreground ring-2 ring-chrome"
+            />
+          )}
+          {working && !needsYou && (
+            <span className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-[4px] bg-chrome text-foreground/80 shadow-plate">
+              <DotGridLoader size={8} label="Working" />
+            </span>
+          )}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              className={cn(
+                "mask-fade-r min-w-0 flex-1 overflow-hidden text-caption whitespace-nowrap",
+                active || needsYou
+                  ? "font-medium text-foreground"
+                  : "text-foreground/85",
+              )}
+            >
+              {name}
+            </span>
+            {/* Fixed slot, shared with the ⋯ button that lies over it */}
+            <span className="w-[44px] shrink-0 text-right text-micro text-muted-foreground-3 tabular-nums transition-opacity duration-100 group-hover/captain:opacity-0 group-has-[:focus-visible,[aria-expanded=true],[data-share-open]]/captain:opacity-0 pointer-coarse:opacity-100!">
+              {formatRelativeTime(captain.lastActivityAt)}
+            </span>
+          </span>
+          <span className="flex min-w-0 items-center gap-1 text-micro text-muted-foreground-2">
+            {secondary}
+            {crewCount > 0 && (
+              <span className="ml-auto shrink-0 pl-1 text-muted-foreground-3 tabular-nums">
+                {openCrew > 0 ? `${openCrew}/${crewCount}` : crewCount} crew
+              </span>
+            )}
+          </span>
+        </span>
+      </AppLink>
+
+      {/* A touch screen has no hover: there the button is always shown, in a column of its own. */}
+      <div className="pointer-events-none absolute top-1.5 right-2 flex w-[44px] items-center justify-end opacity-0 transition-opacity duration-100 group-hover/captain:pointer-events-auto group-hover/captain:opacity-100 group-has-[:focus-visible,[aria-expanded=true],[data-share-open]]/captain:pointer-events-auto group-has-[:focus-visible,[aria-expanded=true],[data-share-open]]/captain:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:inset-y-0 pointer-coarse:right-0.5 pointer-coarse:w-9 pointer-coarse:justify-center pointer-coarse:opacity-100">
+        <ThreadOverflowMenu
+          ref={menu}
+          thread={captain}
+          isStreaming={working || waitingOnYou}
+          label={`Actions for ${name}`}
+          triggerClassName="size-5 rounded-sm text-muted-foreground-2 hover:bg-secondary-hover aria-expanded:bg-secondary-hover pointer-coarse:size-9"
+        />
+      </div>
     </div>
   );
 }
@@ -288,16 +184,19 @@ export function CaptainRowSkeleton({
   nameWidth = "40%",
   previewWidth = "70%",
   showCrew = true,
+  hasMenu = true,
 }: {
   nameWidth?: string;
   previewWidth?: string;
   showCrew?: boolean;
+  /** The row has a ⋯ button, which takes a column of its own on touch screens. */
+  hasMenu?: boolean;
 }): React.JSX.Element {
   return (
     <div
       data-slot="captain-row-skeleton"
       aria-hidden="true"
-      className="flex min-w-0 items-center gap-2 py-1.5 pr-2 pl-1.5"
+      className={cn("flex min-w-0 items-center gap-2 py-1.5 pr-2 pl-1.5", hasMenu && "pointer-coarse:pr-10")}
     >
       <span className="relative shrink-0">
         <Skeleton className="inline-block size-7 rounded-[7px] align-baseline" />
@@ -339,35 +238,15 @@ export function SidebarCaptainsSection({
 }: SidebarCaptainsSectionProps): React.JSX.Element {
   const nav = useNavigation();
   const captainsQuery = useCaptains();
-  const { expanded, toggle } = useExpandedCaptains();
+  React.useEffect(() => {
+    try {
+      window.localStorage.removeItem(OLD_EXPANDED_KEY);
+    } catch {
+      // no storage, nothing saved
+    }
+  }, []);
 
-  const threadById = React.useMemo(() => {
-    const map = new Map<string, Thread>();
-    for (const t of threads) map.set(t.id, t);
-    return map;
-  }, [threads]);
-
-  const captains = React.useMemo(() => {
-    // Workstreams (team captains) live in their own section below (TON-228).
-    const list = (captainsQuery.data ?? []).filter((c) => !c.archived && c.captainKind !== "workstream");
-    // Prefer the live thread row (ws-updated) for status/title.
-    return list
-      .map((c) => {
-        const live = threadById.get(c.id);
-        return live
-          ? {
-              ...c,
-              status: live.status,
-              title: live.title || c.title,
-              lastActivityAt: live.lastActivityAt || c.lastActivityAt,
-            }
-          : c;
-      })
-      .sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        return Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt);
-      });
-  }, [captainsQuery.data, threadById]);
+  const captains = React.useMemo(() => sidebarCaptains(captainsQuery.data ?? [], threads), [captainsQuery.data, threads]);
 
   const crewByCaptain = React.useMemo(() => {
     const map = new Map<string, Thread[]>();
@@ -478,9 +357,6 @@ export function SidebarCaptainsSection({
             captain={captain}
             crew={crewByCaptain.get(captain.id) ?? []}
             active={nav.pathname === captainRoutePath(captain)}
-            activeThreadPath={nav.pathname}
-            expanded={Boolean(expanded[captain.id])}
-            onToggleExpanded={() => toggle(captain.id)}
             onNavigate={onNavigate}
           />
         ))

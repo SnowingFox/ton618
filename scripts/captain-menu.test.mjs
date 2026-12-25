@@ -1,0 +1,266 @@
+// The ⋯ menu of a captain, in its sidebar row and at the top of its page, and "Delete captain" (TON-498).
+// The real app with invented captains in Chromium, no live API.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, hasChromium } from "./chat-motion-browser.mjs";
+import { buildApp, buttonOf, captain, menuOf, menuRows, openApp, rowOf, world } from "./captain-menu-page.mjs";
+
+let script, css, browser;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildApp(), buildAppCss()]);
+  browser = await chromium.launch();
+}, 90_000);
+afterAll(() => browser?.close());
+
+const pathOf = (page) => new URL(page.url()).pathname;
+const question = (page) => page.locator('[data-slot="delete-captain-dialog"]');
+const names = (page) => page.locator('[data-slot="sidebar-captains"] a[href^="/captains/"]').evaluateAll((rows) => rows.map((a) => a.getAttribute("href").split("/").pop()));
+
+/** Runs `body` on the app and closes it. No page may have thrown. */
+async function inApp(options, body) {
+  const app = await openApp(browser, { script, css, ...options });
+  try {
+    await body({ ...app, p: app.page });
+    expect(app.errors).toEqual([]);
+  } finally {
+    await app.close();
+  }
+}
+async function askToDelete(p, title) {
+  await rowOf(p, title).hover();
+  await buttonOf(p, title).click();
+  await p.getByRole("menuitem", { name: "Delete captain", exact: true }).click();
+  await question(p).waitFor();
+}
+const confirm = (p) => question(p).getByRole("button", { name: "Delete captain", exact: true }).click();
+
+describe.skipIf(!hasChromium())("the ⋯ menu of a captain", () => {
+  test("the row and the page have the same menu, and nothing in the row moves for the button", () => inApp({}, async ({ p }) => {
+    await rowOf(p, "Handbook").waitFor();
+    const boxes = () => rowOf(p, "Handbook").locator("span, a").evaluateAll((all) => all.map((el) => { const r = el.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round); }));
+    const shown = () => buttonOf(p, "Handbook").evaluate((el) => Number(getComputedStyle(el.parentElement).opacity));
+    await p.mouse.move(900, 500);
+    const atRest = await boxes();
+    expect(await shown()).toBe(0);
+    await rowOf(p, "Handbook").hover();
+    await p.waitForFunction((el) => getComputedStyle(el.parentElement).opacity === "1", await buttonOf(p, "Handbook").elementHandle());
+    expect(await boxes()).toEqual(atRest);
+    expect(await rowOf(p, "Handbook").getByRole("button").count()).toBe(1); // no arrow, no pencil
+
+    await buttonOf(p, "Handbook").click();
+    await menuOf(p).waitFor();
+    const inRow = await menuRows(p);
+    expect(inRow).toEqual(["Move to a device", "Captain settings", "Pin", "Mark as unread U", "Share Workspace", "Copy link", "Archive A", "Delete captain"]);
+    await p.mouse.move(900, 500);
+    expect(await shown()).toBe(1); // while its menu is open
+    await p.keyboard.press("Escape");
+    await menuOf(p).waitFor({ state: "detached" });
+
+    await p.getByRole("button", { name: "Thread actions" }).click();
+    await menuOf(p).waitFor();
+    expect(await menuRows(p)).toEqual(inRow);
+  }), 30_000);
+
+  test("a right click opens it at the pointer, and the keyboard reaches the button", () => inApp({}, async ({ p }) => {
+    const row = await rowOf(p, "Handbook").boundingBox();
+    await p.mouse.click(row.x + 60, row.y + 20, { button: "right" });
+    await menuOf(p).waitFor();
+    const menu = await menuOf(p).boundingBox();
+    expect(Math.abs(menu.x - (row.x + 60))).toBeLessThan(6);
+    expect(Math.abs(menu.y - (row.y + 20))).toBeLessThan(12);
+    expect(await menuRows(p)).toContain("Delete captain");
+    expect(pathOf(p)).toBe("/captains/shop");
+    await p.keyboard.press("Escape");
+    await menuOf(p).waitFor({ state: "detached" });
+    await p.locator('a[href="/captains/docs"]').first().focus();
+    await p.keyboard.press("Tab");
+    expect(await p.evaluate(() => document.activeElement.getAttribute("aria-label"))).toBe("Actions for Handbook");
+    await p.keyboard.press("Enter");
+    await menuOf(p).waitFor();
+  }), 30_000);
+
+  test("a touch screen shows the button without a hover, and it covers nothing", () => inApp({ width: 1024, touch: true }, async ({ p }) => {
+    // Chromium reports a coarse pointer only when it emulates a phone or tablet.
+    const cdp = await p.context().newCDPSession(p);
+    await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] });
+    const coarse = await p.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    if (!coarse) return console.log("no coarse pointer in this Chromium: not checked");
+    const button = await buttonOf(p, "Handbook").boundingBox();
+    expect(await buttonOf(p, "Handbook").evaluate((el) => getComputedStyle(el.parentElement).opacity)).toBe("1");
+    expect(Math.min(button.width, button.height)).toBeGreaterThanOrEqual(36);
+    const texts = await rowOf(p, "Storefront").locator("a span").evaluateAll((all) => Math.max(...all.map((el) => el.getBoundingClientRect().right)));
+    expect(texts).toBeLessThanOrEqual((await buttonOf(p, "Storefront").boundingBox()).x + 1);
+    await buttonOf(p, "Handbook").tap();
+    await menuOf(p).waitFor();
+  }), 30_000);
+
+  test("Pin, Mark as unread and Archive work from the row and show there at once", () => inApp({}, async ({ p, calls }) => {
+    await rowOf(p, "Release desk").hover();
+    await buttonOf(p, "Release desk").click();
+    await p.getByRole("menuitem", { name: "Pin", exact: true }).click();
+    await p.waitForFunction(() => document.querySelector('[data-slot="sidebar-captains"] a[href^="/captains/"]').getAttribute("href") === "/captains/ops");
+    await rowOf(p, "Release desk").hover(); // it moved to the top
+    await buttonOf(p, "Release desk").click();
+    await menuOf(p).waitFor();
+    await p.keyboard.press("u");
+    await menuOf(p).waitFor({ state: "detached" });
+    await buttonOf(p, "Release desk").click();
+    await p.getByRole("menuitem", { name: /Mark as read/ }).waitFor();
+    await p.keyboard.press("a");
+    await rowOf(p, "Release desk").waitFor({ state: "detached" });
+    expect(calls).toEqual(['PATCH {"pinned":true}', "unread", 'PATCH {"archived":true}']);
+    expect(pathOf(p)).toBe("/captains/shop"); // another captain was archived
+  }), 30_000);
+
+  test("the saved open rows of earlier versions go", () => inApp({}, async ({ p }) => {
+    await rowOf(p, "Storefront").waitFor();
+    await p.evaluate(() => localStorage.setItem("ton618.sidebar.captains.expanded", '{"shop":true}'));
+    await p.reload();
+    await rowOf(p, "Storefront").waitFor();
+    expect(await p.evaluate(() => localStorage.getItem("ton618.sidebar.captains.expanded"))).toBeNull();
+    expect(await p.locator('[data-slot="sidebar-captains"]').getByText("Crew c1").count()).toBe(0);
+  }), 30_000);
+});
+
+describe.skipIf(!hasChromium())("Delete captain", () => {
+  test("Captain settings and the Edit dialog ask the same question, over themselves, and close with the captain", async () => {
+    for (const from of ["settings", "edit"]) {
+      await inApp({}, async ({ p, calls }) => {
+        if (from === "settings") {
+          await rowOf(p, "Storefront").hover();
+          await buttonOf(p, "Storefront").click();
+          await p.getByRole("menuitem", { name: "Captain settings" }).click();
+        } else {
+          await p.getByRole("button", { name: "New tab" }).click();
+          await p.getByText("Setup", { exact: true }).first().click();
+          await p.getByRole("button", { name: "Edit", exact: true }).click();
+        }
+        const dialog = p.getByRole("dialog").filter({ hasText: from === "settings" ? "Turn back" : "Edit Captain" });
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await question(p).getByText("3 crew threads.").waitFor();
+        await p.waitForFunction(() => document.activeElement.closest('[data-slot="delete-captain-dialog"]'));
+        await p.keyboard.press("Escape");
+        await question(p).waitFor({ state: "detached" });
+        expect(await dialog.count()).toBe(1);
+        await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+        await confirm(p);
+        await p.waitForURL("**/captains/docs");
+        await dialog.waitFor({ state: "detached" });
+        expect(calls).toEqual(["DELETE /api/bots/shop"]);
+      });
+    }
+  }, 40_000);
+
+  test("asks once, with what goes and what stays, and then opens the next captain", () => inApp({}, async ({ p, calls }) => {
+    await askToDelete(p, "Storefront");
+    await question(p).getByText("3 crew threads. 2 are working right now, and their turns are stopped.").waitFor();
+    const text = (await question(p).innerText()).replace(/\s+/g, " ");
+    for (const part of ["Delete Storefront?", "Chat, memory, Drive files, flows, automations, outcomes, chat connections.", "Issues, without a captain. Files in its home folder on the computer.", "This can’t be undone."]) expect(text).toContain(part);
+    expect(calls).toEqual([]);
+    await p.keyboard.press("Escape");
+    await question(p).waitFor({ state: "detached" });
+    expect(calls).toEqual([]);
+
+    await askToDelete(p, "Storefront");
+    await confirm(p);
+    await p.waitForURL("**/captains/docs");
+    expect(await names(p)).toEqual(["docs", "ops"]);
+    expect(calls).toEqual(["DELETE /api/bots/shop"]);
+  }), 30_000);
+
+  test("Enter pressed twice in the menu asks and deletes nothing", () => inApp({}, async ({ p, calls }) => {
+    await rowOf(p, "Storefront").hover();
+    await buttonOf(p, "Storefront").click();
+    await menuOf(p).waitFor();
+    await p.waitForFunction(() => document.activeElement.closest('[data-slot="thread-actions-menu"]'));
+    await p.keyboard.press("End");
+    await p.waitForFunction(() => document.activeElement.innerText === "Delete captain");
+    await p.keyboard.press("Enter");
+    await question(p).waitFor();
+    await p.waitForFunction(() => document.activeElement.closest('[data-slot="delete-captain-dialog"]'));
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(300);
+    expect(await question(p).count()).toBe(1);
+    expect(calls).toEqual([]);
+    await p.keyboard.press("Tab");
+    expect(await p.evaluate(() => document.activeElement.innerText)).toBe("Delete captain");
+  }), 30_000);
+
+  test("a private captain takes its issues with it, and a cloud one has no folder on a computer", () => inApp(
+    { server: world({ captains: [captain("shop", "Storefront", 2, { visibility: "private", runOn: "cloud" })], threads: [] }) },
+    async ({ p }) => {
+      await askToDelete(p, "Storefront");
+      const text = (await question(p).innerText()).replace(/\s+/g, " ");
+      expect(text).toContain("its issues, because it is private.");
+      expect(text).not.toContain("Stays");
+      expect(text).not.toContain("Archived");
+      await confirm(p);
+      await p.waitForURL("**/new"); // it was the last one
+    },
+  ), 30_000);
+
+  test("another captain than the open one: the page stays", () => inApp({}, async ({ p }) => {
+    await askToDelete(p, "Handbook");
+    await confirm(p);
+    await rowOf(p, "Handbook").waitFor({ state: "detached" });
+    expect(pathOf(p)).toBe("/captains/shop");
+  }), 30_000);
+
+  test("work in a cloud sandbox has its own question first, and a refusal deletes nothing", () => {
+    let asked = 0;
+    const onDelete = () => (asked++ === 0 ? { status: 409, json: { code: "sandbox_has_work", message: "Work on disk", error: "Work on disk", details: { disks: [{ id: "d", use: 1, failure: 0 }] } } } : undefined);
+    return inApp({ onDelete }, async ({ p, calls }) => {
+      await askToDelete(p, "Storefront");
+      await confirm(p);
+      await p.locator('[data-slot="delete-sandbox-dialog"]').waitFor();
+      expect(await names(p)).toEqual(["shop", "docs", "ops"]);
+      await p.getByRole("button", { name: "Delete both", exact: true }).click();
+      await p.waitForURL("**/captains/docs");
+      expect(calls).toEqual(["DELETE /api/bots/shop", "DELETE /api/bots/shop"]);
+    });
+  }, 30_000);
+
+  test("an editor can't delete it, and a viewer has only what changes nothing", async () => {
+    const shared = (more) => ({ server: world({ me: "noa", captains: [captain("shop", "Storefront", 2, more)], threads: [] }) });
+    for (const [more, rows] of [
+      [{ editorUserIds: ["noa"] }, ["Move to a device", "Captain settings", "Pin", "Mark as unread U", "Share Workspace", "Copy link", "Archive A"]],
+      [{}, ["Mark as unread U", "Share Workspace", "Copy link"]],
+    ]) {
+      await inApp(shared(more), async ({ p }) => {
+        await rowOf(p, "Storefront").hover();
+        await buttonOf(p, "Storefront").click();
+        await menuOf(p).waitFor();
+        expect(await menuRows(p)).toEqual(rows);
+      });
+    }
+  }, 30_000);
+
+  test("another window loses the row at once, without reading the list again", () => {
+    const sockets = [];
+    return inApp({ sockets, path: "/captains/docs" }, async ({ p, page }) => {
+      await rowOf(p, "Storefront").waitFor();
+      await p.waitForTimeout(500);
+      let held = 0;
+      await page.context().route("**/api/captains", (route) => { held++; return new Promise(() => route); });
+      const events = sockets.filter((s) => new URL(s.url()).pathname === "/ws/events");
+      expect(events.length).toBeGreaterThan(0);
+      for (const s of events) s.send(JSON.stringify({ type: "thread.deleted", workspaceId: "ws", threadId: "shop" }));
+      await rowOf(p, "Storefront").waitFor({ state: "detached", timeout: 1500 });
+      expect(await names(p)).toEqual(["docs", "ops"]);
+      expect(pathOf(p)).toBe("/captains/docs");
+    });
+  }, 30_000);
+
+  test("another window that has it open says that it is gone", () => {
+    const sockets = [];
+    return inApp({ sockets }, async ({ p, server }) => {
+      await p.getByText("Hello Storefront").first().waitFor();
+      server.remove("shop");
+      for (const s of sockets) if (new URL(s.url()).pathname === "/ws/events") s.send(JSON.stringify({ type: "thread.deleted", workspaceId: "ws", threadId: "shop" }));
+      await p.getByText("This thread was deleted, or it isn't shared with you.").waitFor();
+      expect(await p.getByText("Hello Storefront").count()).toBe(0);
+      expect(await names(p)).toEqual(["docs", "ops"]);
+    });
+  }, 30_000);
+});

@@ -420,13 +420,22 @@ func (h *PeerHub) MarkTurnForOwner(ctx context.Context, threadID, turnID, via st
 }
 
 func (h *PeerHub) CancelTurn(ctx context.Context, threadID string) error {
+	return h.cancel(ctx, threadID, "")
+}
+
+// StopAll is turn.FullStopPeer. A server too old to know it does what CancelTurn does.
+func (h *PeerHub) StopAll(ctx context.Context, threadID string) error {
+	return h.cancel(ctx, threadID, "?all=1")
+}
+
+func (h *PeerHub) cancel(ctx context.Context, threadID, query string) error {
 	pc := h.peerFor(threadID)
 	if pc == nil {
 		return turn.ErrNoActiveTurn
 	}
 	reqCtx, cancel := withPeerFallbackTimeout(ctx, peerControlFallbackTimeout)
 	defer cancel()
-	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/cancel", nil, nil)
+	return doPeerJSON(reqCtx, pc.client, http.MethodPost, "/threads/"+url.PathEscape(threadID)+"/cancel"+query, nil, nil)
 }
 
 func (h *PeerHub) DecideApproval(ctx context.Context, threadID, approvalID string, decision protocol.ApprovalDecision) error {
