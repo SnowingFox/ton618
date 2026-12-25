@@ -20,6 +20,7 @@ import {
   type ChatBlock,
   type ThreadDetail,
   type TurnRecord,
+  type WaitsForOwner,
 } from "@ton618/core";
 import { TooltipProvider } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
@@ -27,6 +28,8 @@ import { ChatRoomContext, type ChatRoom } from "../../workstreams/chat-presentat
 import { ThreadReadOnlyContext } from "../thread-read-only";
 import { TranscriptList } from "../transcript-list";
 import { useThreadSend } from "../use-thread-send";
+import { WaitsForOwnerLine } from "../waits-for-owner-line";
+import { READ_WAITING_MESSAGE } from "../waits-for-owner-model";
 
 const THREAD = "cap-1";
 const queryClient = createDefaultQueryClient();
@@ -59,6 +62,7 @@ const room: ChatRoom = {
 let setMounted: (on: boolean) => void = () => undefined;
 let setInChat: (on: boolean) => void = () => undefined;
 let setReadOnly: (on: boolean) => void = () => undefined;
+let setWaits: (items: WaitsForOwner[]) => void = () => undefined;
 /** Leaving the chat entirely: the transcript and the send hook both unmount. */
 let setHookMounted: (on: boolean) => void = () => undefined;
 
@@ -89,6 +93,8 @@ function Transcript(): React.JSX.Element | null {
   setInChat = setChat;
   const [readOnly, setOnlyRead] = React.useState(false);
   setReadOnly = setOnlyRead;
+  const [waits, setWaiting] = React.useState<WaitsForOwner[]>([]);
+  setWaits = setWaiting;
   setMounted = (on) => {
     setOn(on);
     if (on) setHookOn(true);
@@ -110,6 +116,7 @@ function Transcript(): React.JSX.Element | null {
           loadingEarlier={history.loadingEarlier}
           totalTurns={history.totalTurns}
           onLoadEarlier={history.loadEarlier}
+          afterLastTurn={waits.length > 0 ? <WaitsForOwnerLine items={waits} onRead={() => sendViaHook(READ_WAITING_MESSAGE)} /> : undefined}
         /></ThreadReadOnlyContext.Provider>
         <div data-testid="after-marker" style={{ height: 1 }} />
       </div>
@@ -153,6 +160,8 @@ declare global {
       asCrewThread: () => void;
       /** Somebody who may only read. */
       asReader: () => void;
+      /** What another person set off in this captain, as its owner's page has it. */
+      waits: (items: WaitsForOwner[]) => void;
       /** Leave the chat: unmount the transcript and the send hook. */
       unmountAll: () => void;
       /** Another thread's sends in this tab (fills the send registry). */
@@ -195,6 +204,7 @@ window.fixture = {
   mount: (on) => setMounted(on),
   asCrewThread: () => setInChat(false),
   asReader: () => setReadOnly(true),
+  waits: (items) => setWaits(items),
   unmountAll: () => setHookMounted(false),
   sendElsewhere: (count) => {
     for (let i = 0; i < count; i++) {
