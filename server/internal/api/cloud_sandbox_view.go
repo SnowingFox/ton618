@@ -233,6 +233,11 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "could not list sandboxes")
 		return
 	}
+	copies, err := s.cloud.CopyLimitsReached(r.Context())
+	if err != nil {
+		handleDBError(w, err, "could not read the limits for copies")
+		return
+	}
 	view := func(rows []db.CloudSandboxRow) []protocol.CloudSandbox {
 		out := make([]protocol.CloudSandbox, 0, len(rows))
 		for _, row := range rows {
@@ -242,7 +247,7 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		}
 		return out
 	}
-	writeJSON(w, http.StatusOK, protocol.CloudKept{CantPause: view(kept.CantPause), CantSave: view(kept.CantSave), Leftovers: view(kept.Leftovers), Waiting: kept.Waiting})
+	writeJSON(w, http.StatusOK, protocol.CloudKept{CantPause: view(kept.CantPause), CantSave: view(kept.CantSave), Leftovers: view(kept.Leftovers), Waiting: kept.Waiting, Copies: copies})
 }
 
 // POST /api/admin/cloud/sandboxes/{id}/end {use, failure}: an operator ends a disk that no thread uses any more. Like

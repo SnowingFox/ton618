@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -19,6 +20,7 @@ type Rows interface {
 	DropCloudSaveCopy(ctx context.Context, id string) (gone bool, err error)
 	CloudSavesTaken(ctx context.Context) (int64, error)
 	KeptCloudSaves(ctx context.Context) ([]string, error)
+	CloudSaves(ctx context.Context, sandboxID string) ([]db.CloudSave, error)
 	ForgetCloudSaves(ctx context.Context, ids []string) error
 	CloudSaveIDs(ctx context.Context) (map[string]bool, error)
 }
@@ -86,7 +88,8 @@ func look(ctx context.Context, work Work) (string, error) {
 // Stage stores the work of the sandbox r, whose operation the caller holds, reads it back from the disk and brings it back
 // once. It looks at the work itself before and after: a save can bring back all that it lists, and still list too little. Only
 // when all three are the same it is staged. It becomes the thread's save with the pause that the caller confirms next
-// (db.PauseWithCloudSave), and until then the former one stays. After any error there is nothing new.
+// (db.PauseWithCloudSave), and until then the former one stays. After any error there is nothing new. When the first look finds
+// what the newest kept save has, that one is returned (Unchanged), and nothing is sent.
 func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (out db.CloudSave, err error) {
 	select {
 	case k.one <- struct{}{}:
@@ -117,6 +120,12 @@ func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (ou
 	if err != nil {
 		return out, err
 	}
+	if same, ok := k.unchanged(ctx, r, out, before); ok {
+		if gone, derr := k.Rows.DropCloudSaveCopy(ctx, id); derr != nil || !gone {
+			return out, errors.Join(errors.New("give the room for a save back"), derr)
+		}
+		return same, nil
+	}
 	in, pw := io.Pipe()
 	go func() { pw.CloseWithError(work.Send(ctx, pw)) }()
 	out.Bytes, out.SHA256, err = k.Files.Store(ctx, id, in, k.Limit.Packed())
@@ -138,8 +147,28 @@ func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (ou
 	if proof.Digest != before {
 		return out, ErrChanged
 	}
-	out.Complete, out.Report = proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
+	out.Digest, out.Complete, out.Report = before, proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
 	return out, k.Rows.StageCloudSave(ctx, out)
+}
+
+// unchanged returns the newest kept save of the sandbox r when it still has all that a look has found: the same list without a
+// doubt, the same threads, and its file as it was stored. now is the attempt that isn't needed then.
+func (k *Keeper) unchanged(ctx context.Context, r db.CloudSandboxRow, now db.CloudSave, digest string) (db.CloudSave, bool) {
+	kept, err := k.Rows.CloudSaves(ctx, r.ID)
+	if err != nil || len(kept) == 0 || kept[0].Digest != digest || digest == "" || len(kept[0].Report.Doubts) > 0 || !slices.Equal(kept[0].Threads, now.Threads) {
+		return db.CloudSave{}, false
+	}
+	same := kept[0]
+	file, err := k.Files.Open(same.ID, same.Bytes, same.SHA256)
+	if err != nil {
+		return db.CloudSave{}, false
+	}
+	defer file.Close()
+	if _, err := io.Copy(io.Discard, file); err != nil {
+		return db.CloudSave{}, false
+	}
+	same.Use, same.Op, same.Unchanged = now.Use, now.Op, true
+	return same, true
 }
 
 // Forget deletes the files of saves that a newer one has replaced. What it misses, the sweep finds.

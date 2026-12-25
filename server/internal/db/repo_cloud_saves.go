@@ -23,6 +23,8 @@ type CloudSave struct {
 	Bytes                      int64
 	SHA256                     string
 	Complete                   bool
+	Digest                     string // of the list of the work in it ("" = not known)
+	Unchanged                  bool   // from Stage: this kept save still has everything, so there is no new one
 	Report                     CloudSaveReport
 	CreatedAt                  time.Time
 	CheckedAt                  *time.Time
@@ -53,14 +55,14 @@ const lockCloudSaves = `SELECT pg_advisory_xact_lock(618000362)`
 // CloudSaveKept is how long a save stays after its sandbox has ended (TH-74, 2026-12-24).
 const CloudSaveKept = 30 * 24 * time.Hour
 
-const cloudSaveCols = `c.id, c.workspace_id, c.sandbox_id, c.use_count, c.op_seq, c.number, c.state = 'kept', c.bytes, c.sha256, c.complete, c.report, c.created_at, c.checked_at,
+const cloudSaveCols = `c.id, c.workspace_id, c.sandbox_id, c.use_count, c.op_seq, c.number, c.state = 'kept', c.bytes, c.sha256, c.complete, c.digest, c.report, c.created_at, c.checked_at,
 	ARRAY(SELECT t.thread_id FROM cloud_save_threads t WHERE t.save_id = c.id ORDER BY t.thread_id),
 	(SELECT GREATEST(b.ended_at, c.checked_at) FROM cloud_sandboxes b WHERE b.id = c.sandbox_id AND b.state IN ('killed', 'failed'))`
 
 func scanCloudSave(row pgx.CollectableRow) (s CloudSave, err error) {
 	var report []byte
 	var ended *time.Time
-	if err = row.Scan(&s.ID, &s.WorkspaceID, &s.SandboxID, &s.Use, &s.Op, &s.Number, &s.Kept, &s.Bytes, &s.SHA256, &s.Complete, &report, &s.CreatedAt, &s.CheckedAt, &s.Threads, &ended); err != nil {
+	if err = row.Scan(&s.ID, &s.WorkspaceID, &s.SandboxID, &s.Use, &s.Op, &s.Number, &s.Kept, &s.Bytes, &s.SHA256, &s.Complete, &s.Digest, &report, &s.CreatedAt, &s.CheckedAt, &s.Threads, &ended); err != nil {
 		return s, err
 	}
 	if ended != nil {
@@ -173,8 +175,8 @@ func (d *DB) StageCloudSave(ctx context.Context, s CloudSave) error {
 		if err := lockCloudSave(ctx, tx, s); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE cloud_saves SET state = 'staged', bytes = $2, sha256 = $3, complete = $4, report = $5, checked_at = clock_timestamp()
-			WHERE id = $1 AND state = 'storing' AND $2 <= bytes`, s.ID, s.Bytes, s.SHA256, s.Complete, report)
+		tag, err := tx.Exec(ctx, `UPDATE cloud_saves SET state = 'staged', bytes = $2, sha256 = $3, complete = $4, report = $5, digest = $6, checked_at = clock_timestamp()
+			WHERE id = $1 AND state = 'storing' AND $2 <= bytes`, s.ID, s.Bytes, s.SHA256, s.Complete, report, s.Digest)
 		if err == nil && tag.RowsAffected() == 0 {
 			err = ErrCloudSaveLate
 		}
@@ -232,12 +234,35 @@ func keepCloudSaveTx(ctx context.Context, tx pgx.Tx, s CloudSave) (replaced []st
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// stillCloudSaveTx notes that the kept save s has the work of the disk as it is now, under the claim s.Op.
+func stillCloudSaveTx(ctx context.Context, tx pgx.Tx, s CloudSave) error {
+	if there, err := lockThreads(ctx, tx, s.Threads); err != nil {
+		return err
+	} else if !there {
+		return ErrCloudSaveNobodys
+	}
+	if err := lockSavedSandbox(ctx, tx, s.SandboxID, s.Threads, s.Use, s.Op); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE cloud_saves c SET use_count = $2, op_seq = $3, checked_at = clock_timestamp() WHERE id = $1 AND state = 'kept'
+		AND NOT EXISTS (SELECT 1 FROM cloud_saves n WHERE n.sandbox_id = c.sandbox_id AND n.number > c.number AND n.state <> 'storing')`, s.ID, s.Use, s.Op)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrCloudSaveLate
+	}
+	return err
+}
+
 // PauseWithCloudSave writes the pause that the provider has confirmed, and makes the staged save s the current one with it. The
 // sandbox is still the one that s was made for, under the same claim, or neither happens.
 func (d *DB) PauseWithCloudSave(ctx context.Context, s CloudSave, patch CloudSandboxPatch, ev *CloudEventRow) (r CloudSandboxRow, replaced []string, err error) {
 	patch.Op = &s.Op // the end of the claim
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if replaced, err = keepCloudSaveTx(ctx, tx, s); err != nil {
+		if s.Unchanged {
+			err = stillCloudSaveTx(ctx, tx, s)
+		} else {
+			replaced, err = keepCloudSaveTx(ctx, tx, s)
+		}
+		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET copy_fails = 0, copy_next = NULL WHERE id = $1`, s.SandboxID); err != nil {

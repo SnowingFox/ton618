@@ -23,6 +23,7 @@ type rows struct {
 	dropped       []string
 	isStaged      bool // the drop finds a staged one
 	kept, forgot  []string
+	has           []db.CloudSave // the kept ones of the sandbox
 }
 
 func (r *rows) BeginCloudSaveCopy(_ context.Context, id string, _ db.CloudSandboxRow, bytes, _ int64, _ time.Duration) (db.CloudSave, error) {
@@ -49,6 +50,9 @@ func (r *rows) DropCloudSaveCopy(_ context.Context, id string) (bool, error) {
 }
 
 func (r *rows) KeptCloudSaves(context.Context) ([]string, error) { return r.kept, nil }
+func (r *rows) CloudSaves(context.Context, string) ([]db.CloudSave, error) {
+	return r.has, nil
+}
 func (r *rows) ForgetCloudSaves(_ context.Context, ids []string) error {
 	r.forgot = append(r.forgot, ids...)
 	return nil
@@ -124,6 +128,58 @@ func TestKeepingASave(t *testing.T) {
 	}
 	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.NotSaved, []string{".env"}) {
 		t.Errorf("with a secret file: %+v, %v", s, err)
+	}
+}
+
+// The kept save still has everything: nothing is sent, and its room is given back. Anything that could be new makes a new one.
+func TestAnUnchangedDiskNeedsNoNewSave(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, k *Keeper, r *rows, work string)
+		same   bool
+	}{
+		"nothing": {func(*testing.T, *Keeper, *rows, string) {}, true},
+		"a file": {func(t *testing.T, _ *Keeper, _ *rows, work string) {
+			if err := os.WriteFile(filepath.Join(work, "report.csv"), []byte("a,c\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"the stored file is damaged": {func(t *testing.T, k *Keeper, r *rows, _ string) {
+			p := filepath.Join(k.Files.Dir, r.has[0].ID+".save")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b[len(b)/2] ^= 1
+			if err := errors.Join(os.Chmod(p, 0o600), os.WriteFile(p, b, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"the stored file is gone":           {func(_ *testing.T, k *Keeper, r *rows, _ string) { _ = k.Files.Remove(r.has[0].ID) }, false},
+		"somebody else worked on it":        {func(_ *testing.T, _ *Keeper, r *rows, _ string) { r.has[0].Threads = []string{"another"} }, false},
+		"the list was in doubt":             {func(_ *testing.T, _ *Keeper, r *rows, _ string) { r.has[0].Report.Doubts = []string{"x"} }, false},
+		"a save from before the list's sum": {func(_ *testing.T, _ *Keeper, r *rows, _ string) { r.has[0].Digest = "" }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &rows{}
+			k, work := newKeeper(t, r)
+			first, err := k.Stage(ctx, db.CloudSandboxRow{}, from(work))
+			if err != nil || first.Unchanged || first.Digest == "" {
+				t.Fatal(first, err)
+			}
+			first.Kept = true
+			r.has, r.staged, r.dropped = []db.CloudSave{first}, nil, nil
+			tc.change(t, k, r, work)
+			b, sent := from(work), 0
+			b.send = func(ctx context.Context, w io.Writer) error {
+				sent++
+				return from(work).Send(ctx, w)
+			}
+			got, err := k.Stage(ctx, db.CloudSandboxRow{}, b)
+			if err != nil || got.Unchanged != tc.same || (got.ID == first.ID) != tc.same || (sent == 0) != tc.same || (len(r.staged) == 0) != tc.same || (len(r.dropped) == 1) != tc.same {
+				t.Errorf("unchanged %v, the same save %v, sent %d times, %d staged, %d dropped: %v", got.Unchanged, got.ID == first.ID, sent, len(r.staged), len(r.dropped), err)
+			}
+		})
 	}
 }
 

@@ -6,6 +6,7 @@ import { CopyableId } from "../cloud/cloud-state";
 import { endSeen } from "../cloud/end-sandbox-warning";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNow } from "./admin-shared";
+import { copyLimitText } from "./copy-limit-text";
 
 /**
  * What an operator should look at (TON-362): sandboxes that can't be paused, those past their date whose work may
@@ -14,7 +15,7 @@ import { useNow } from "./admin-shared";
 export function CloudKeptSection(): React.JSX.Element {
   const kept = useCloudKept();
   const now = useNow(60_000);
-  const { cantPause = [], cantSave = [], leftovers = [], waiting = 0 } = kept.data ?? {};
+  const { cantPause = [], cantSave = [], leftovers = [], waiting = 0, copies = [] } = kept.data ?? {};
   return (
     <SettingsSection
       title="Sandboxes to look at"
@@ -67,6 +68,9 @@ export function CloudKeptSection(): React.JSX.Element {
               </Note>
             )}
             {cantPause.length + cantSave.length + leftovers.length + waiting === 0 && <Note>None.</Note>}
+            {copies.map((limit) => (
+              <Note key={`${limit.serviceName} ${limit.reason}`}>{copyLimitText(limit)}</Note>
+            ))}
           </>
         )}
       </SettingsCard>

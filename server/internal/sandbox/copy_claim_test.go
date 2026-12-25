@@ -47,7 +47,7 @@ func TestTheClaimOfACopyRunsOutWhileItWaits(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			e, _, r := newCopyEnv(t)
-			out, err := e.store.AdmitCloudCopy(ctx, r, db.CloudServiceAdmission{ServiceID: r.ServiceID}, db.CloudLimits{})
+			out, err := e.store.AdmitCloudCopy(ctx, r, db.CloudServiceAdmission{ServiceID: r.ServiceID}, db.CloudLimits{}, e.cfg.CopyLimits)
 			if err != nil || out.RefusedCode != "" {
 				t.Fatal(err, out.RefusedCode)
 			}

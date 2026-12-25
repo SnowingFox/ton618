@@ -71,7 +71,10 @@ type Store interface {
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, from *time.Time, seconds, micros int64, at time.Time) (bool, error)
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
-	AddCloudCopyTime(ctx context.Context, id string, seconds int64) error
+	EndCloudCopyRun(ctx context.Context, id string, op int64, took time.Duration) error
+	SettleCloudCopyRuns(ctx context.Context) error
+	CloudCopyTime(ctx context.Context) (map[string]time.Duration, error)
+	CloudCopiesUsedUp(ctx context.Context, services []string, l db.CloudCopyLimits) ([]string, error)
 	BeginCloudWake(ctx context.Context, id, wake string, from *time.Time, seconds, micros int64, to time.Time) (billed bool, err error)
 	EndCloudWake(ctx context.Context, id, wake string, awake bool, at time.Time) error
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
@@ -103,8 +106,8 @@ type Store interface {
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
 
-	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration) (db.CloudSandboxRow, error)
-	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits) (db.CloudAdmissionOutcome, error)
+	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration, l db.CloudCopyLimits) (db.CloudSandboxRow, error)
+	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits, copies db.CloudCopyLimits) (db.CloudAdmissionOutcome, error)
 	StopCloudCopies(ctx context.Context, id string) ([]string, error)
 	KeepCloudCopy(ctx context.Context, id string, op int64) (bool, error)
 	LastClaimOfCopy(ctx context.Context, id string, op int64) (bool, error)
@@ -256,6 +259,7 @@ type Service struct {
 	copier         DiskCopier // nil: this server copies no disks
 	sweepCopies    func(ctx context.Context) (int, error)
 	copyProblem    atomic.Pointer[string] // why there are no copies now, as it was logged
+	copyLimitsSaid atomic.Pointer[string] // the limits for copies that are reached, as they were logged
 	places         placeQueue
 	uses           openUses
 	terminals      terminals

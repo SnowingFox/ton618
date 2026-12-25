@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
 // Config is the Cloud policy and the env-seeded service (design §3.4). Read with LoadConfig.
@@ -71,6 +73,8 @@ type Config struct {
 	// looks for one, and CopyRest how long a sandbox sleeps before that: whoever has just saved it may want to delete it.
 	Copies              bool
 	CopyEvery, CopyRest time.Duration
+	// CopyLimits bound what copies cost us in 24 hours (copy_limits.go). TON618_CLOUD_COPY_TIME_PER_DAY is that of one service.
+	CopyLimits db.CloudCopyLimits
 
 	// AgentURL (TON618_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
 	// the linux ton618-daemon ("{arch}" = amd64|arm64). Default: this server's
@@ -198,6 +202,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Copies:              strings.EqualFold(get("TON618_CLOUD_COPIES"), "on"),
 		CopyEvery:           time.Minute,
 		CopyRest:            2 * time.Minute,
+		CopyLimits:          copyLimits(dur("TON618_CLOUD_COPY_TIME_PER_DAY", 5*time.Hour, time.Minute)),
 		EnvE2B: EnvE2B{
 			APIKey:          get("E2B_API_KEY"),
 			APIURL:          get("E2B_API_URL"),
