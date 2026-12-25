@@ -16,6 +16,7 @@ import type {
   SteerReceipt,
 } from "../protocol/fleet";
 import type {
+  CheckoutWithout,
   PermissionMode,
   TurnAttachment,
   TurnIntent,
@@ -227,11 +228,11 @@ export const turnClientMethods = {
     });
   },
 
-  /** Re-run a thread whose project checkout failed (the Retry fix action). */
-  retryCheckout(this: Ton618ApiTransport, threadId: string): Promise<TurnRecord | undefined> {
+  /** Re-run a thread whose project checkout failed. `without`: the person starts it without what is missing (TON-372). */
+  retryCheckout(this: Ton618ApiTransport, threadId: string, without?: CheckoutWithout): Promise<TurnRecord | undefined> {
     return this.request<TurnRecord | undefined>(
       `/api/threads/${enc(threadId)}/checkout/retry`,
-      { method: "POST" },
+      { method: "POST", ...(without ? { body: { without } } : {}) },
     );
   },
 

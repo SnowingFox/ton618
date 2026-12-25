@@ -143,6 +143,8 @@ export interface CreateWorkstreamInput {
   targetId?: string;
   machineId?: string;
   runOn?: "cloud" | "target";
+  /** Bring local work into the cloud, as for a thread (TON-372). */
+  carryLocal?: boolean;
 }
 
 /** A send to a workstream while another member's turn runs: it waits (202 `{queued}`). */

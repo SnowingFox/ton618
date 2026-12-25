@@ -1,5 +1,6 @@
 import type {
   CheckoutFix,
+  CheckoutWithout,
   CheckoutPhase,
   CheckoutPlace,
   CheckoutStep,
@@ -73,6 +74,8 @@ export interface SetupEnvironmentView {
   errorReason?: string;
   /** Single inline fix action when phase === "error". */
   fix?: { kind: CheckoutFix; label: string; userId?: string };
+  /** phase === "error" only: the person can start the thread without this (TON-372). */
+  without?: CheckoutWithout;
   /** True when rendering a side thread whose harness & runtime are locked to its parent (TON-217). */
   isSideThread?: boolean;
   /**
@@ -111,6 +114,12 @@ export const CHECKOUT_FIX_LABELS: Record<CheckoutFix, string> = {
   add_repo_access: "Add repository access",
   use_cloud: "Continue in cloud",
   add_machine: "Add a machine",
+  set_git_address: "Set Git address",
+};
+
+export const START_WITHOUT_LABELS: Record<CheckoutWithout, string> = {
+  code: "Start without code",
+  local_work: "Start without local work",
 };
 
 /**
@@ -474,6 +483,7 @@ export function setupEnvironmentView(
         label: CHECKOUT_FIX_LABELS[kind] ?? CHECKOUT_FIX_LABELS.retry,
         ...(status.fixUserId ? { userId: status.fixUserId } : {}),
       },
+      ...(status.without && !opts.isSideThread ? { without: status.without } : {}),
       ...(opts.isSideThread ? { isSideThread: true } : {}),
       ...cloudExtras,
       ...(resolvedRequestId ? { requestId: resolvedRequestId } : {}),

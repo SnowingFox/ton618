@@ -306,6 +306,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "create workstream failed")
 		return
 	}
+	s.prepareCloudHandoff(ctx, r, protocol.Thread{WorkspaceID: wsID, ProjectID: created.ProjectID}, created, in.CarryLocal)
 	s.broadcastIssueEvent("issue.created", issue.ID, &issue)
 	s.knowWorkstreamRooms(created.ID) // TON-342: crew snapshots find the room without a query
 	if s.realtimeHub != nil {

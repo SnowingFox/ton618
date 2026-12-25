@@ -40,6 +40,7 @@ import type {
   QueuedSendResponse,
 } from "../protocol/workstreams";
 import type {
+  CheckoutWithout,
   ThreadDetail,
   TurnAttachment,
   TurnIntent,
@@ -165,6 +166,14 @@ export function useRetryCheckout() {
   const api = useApi();
   return useMutation<TurnRecord | undefined, Error, string>({
     mutationFn: (threadId) => api.retryCheckout(threadId),
+  });
+}
+
+/** Start a stopped cloud thread without what is missing (TON-372). */
+export function useStartWithout() {
+  const api = useApi();
+  return useMutation<TurnRecord | undefined, Error, { threadId: string; without: CheckoutWithout }>({
+    mutationFn: ({ threadId, without }) => api.retryCheckout(threadId, without),
   });
 }
 

@@ -5,7 +5,9 @@ import {
   useGitHubIntegration,
   usePlatform,
   useRetryCheckout,
+  useStartWithout,
   useUpdateThread,
+  type CheckoutWithout,
   type Thread,
 } from "@ton618/core";
 import { NoticeAction, Pressable, toast, useInNotice } from "@ton618/ui";
@@ -14,7 +16,7 @@ import { useOptionalNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { useOpenGitHub } from "../settings/integrations/use-open-github";
-import { CHECKOUT_FIX_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
+import { CHECKOUT_FIX_LABELS, START_WITHOUT_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
 
 /** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
 export function CheckoutFixAction({
@@ -123,6 +125,9 @@ export function CheckoutFixButton({
       case "connect_gitlab":
         nav?.push("/settings/account/integrations/gitlab");
         return;
+      case "set_git_address":
+        if (thread.projectId) nav?.push(`/projects/${encodeURIComponent(thread.projectId)}?tab=settings`);
+        return;
       case "add_repo_access": {
         const owner = view.repo.split("/")[0]?.toLowerCase();
         const manageUrl = integration.data?.installations.find((i) => i.account.toLowerCase() === owner)?.manageUrl;
@@ -160,6 +165,18 @@ export function CheckoutFixButton({
       label={fix.label}
       onClick={onClick}
       pending={retry.isPending || github.pending || updateThread.isPending}
+    />
+  );
+}
+
+/** Beside the fix: the person lets a stopped cloud thread start without what is missing (TON-372). */
+export function StartWithoutAction({ threadId, without }: { threadId: string; without: CheckoutWithout }): React.JSX.Element {
+  const start = useStartWithout();
+  return (
+    <CheckoutFixAction
+      label={START_WITHOUT_LABELS[without]}
+      onClick={() => start.mutate({ threadId, without }, { onError: (e) => toast.error(e.message) })}
+      pending={start.isPending}
     />
   );
 }

@@ -820,6 +820,26 @@ export interface ThreadCloudChanges {
   expiresAt?: string;
 }
 
+/**
+ * What a new cloud thread could bring along from the project's folder on the viewer's device (TON-372). Mirrors
+ * ProjectLocalWork in cloud_sync.go. Nothing was sent for this answer.
+ */
+export interface ProjectLocalWork {
+  /** Absent when there is no such folder that the viewer may read. */
+  deviceId?: string;
+  deviceName?: string;
+  online: boolean;
+  /** "folder": the project has no Git address, the whole folder is copied. */
+  mode?: "git" | "folder";
+  branch?: string;
+  /** Absent when the device did not say it: offline, no answer in time, refused, or a folder. */
+  changes?: CloudSyncSummary;
+  /** Everything there is on the remote already. */
+  empty?: boolean;
+  /** Why the device can't hand it over now, in words. */
+  refused?: string;
+}
+
 /** GET /api/projects/{id}/cloud-folder-copy (TON-213). */
 export interface CloudFolderCopyInfo {
   id: string;

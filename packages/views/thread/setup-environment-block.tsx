@@ -4,7 +4,7 @@ import { CollapsibleStep, Notice, NumberRoll, ShellToolView, cn, formatDuration 
 import { useOptionalNavigation } from "../navigation";
 import { CopyableId } from "../cloud/cloud-state";
 import { shortRequestId } from "../cloud/cloud-model";
-import { CheckoutFixAction, CheckoutFixButton } from "./checkout-fix-button";
+import { CheckoutFixAction, CheckoutFixButton, StartWithoutAction } from "./checkout-fix-button";
 import {
   formatSettledSetupDuration,
   liveRunningSteps,
@@ -284,7 +284,10 @@ function SetupErrorLineForView({
     ) : thread && view.fix.kind === "add_machine" ? (
       <AddMachineFix thread={thread} label={view.fix.label} />
     ) : thread ? (
-      <CheckoutFixButton thread={thread} view={{ ...view, fix: view.fix }} />
+      <>
+        <CheckoutFixButton thread={thread} view={{ ...view, fix: view.fix }} />
+        {view.without && <StartWithoutAction threadId={thread.id} without={view.without} />}
+      </>
     ) : null
   ) : null;
 
