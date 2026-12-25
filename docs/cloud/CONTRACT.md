@@ -71,8 +71,10 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - With `TON618_CLOUD_COPIES=on` the server copies `/workspace` of a used sandbox after it was paused, once for each pause that something came before: a wake counts too, because programs may have changed files. The sandbox is started once more for it, without the programs that ran before and with ton618's agent only. For everybody it still shows as paused, and nobody gets in.
 - **Whoever needs it comes first.** A message, a shell, a wake or an End stops the copy of that sandbox. A start that finds no place stops all copies. A hold on new turns does the same.
 - **Only a checked copy counts.** The server lists the files itself before and after, reads the stored copy back, brings it back once into an empty folder without a network, and compares. The copy becomes the current one in the same transaction as the confirmed pause after it. When that answer is lost, the former one stays and the next pass copies again.
+- **It has limits,** because we pay for it. A sandbox gets at most 4 copies in 24 hours, at least 2 hours apart, and at most 30 minutes of copy time. A service has 5 hours for all of them (`TON618_CLOUD_COPY_TIME_PER_DAY`). Every start counts, also one that failed, was stopped or found nothing new. The time that is left bounds how long a copy may work. No copy starts while a prepaid balance is below `TON618_CLOUD_BALANCE_LOW` or can't be read. The operator reads about a limit that is reached in the log and in `GET /admin/cloud/kept` (`copies`); people don't. The save before an end is no copy and has none of these limits.
+- **An unchanged disk needs no new copy.** When the server's first look finds what the newest copy has, that one stays, and nothing is sent.
 - **It permits no end.** A copy changes nothing about dates, warnings or what ends a sandbox.
-- **It costs the person nothing.** The time that a sandbox runs for a copy is in no usage, no run time and no bill, however the copy ends. A person who takes the sandbox over pays from their own start. For the operator the seconds are in `cloud_sandboxes.copy_seconds`.
+- **It costs the person nothing.** The time that a sandbox runs for a copy is in no usage, no run time and no bill, however the copy ends. A person who takes the sandbox over pays from their own start. For the operator the seconds are in `cloud_sandboxes.copy_seconds`, and every run of the last 30 days is in `cloud_copy_runs`.
 - **What is not in it:** secret files like `.env`, installed packages and caches, files over the limit, and what is outside `/workspace`. `/workspace/.drive` is not in it either: those files go to the captain's Drive. The copy names the rest (`notSaved`, `doubts`, `installed`).
 - **One copy for the whole disk.** It names every thread that ever worked there. Only somebody who can open all of them sees it or gets it, and no agent. When one of these threads or its project is deleted, the copy is deleted with it, and that disk gets no other one.
 - It is kept as long as the sandbox, and 30 days after its end (`copyUntil`). A complete one stays beside a newer one that isn't.
@@ -183,7 +185,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `POST /admin/cloud/services/{id}/test` | operator | **never** | `CloudServiceTestResult` |
 | `GET /admin/cloud/sandboxes?q=&workspaceId=&serviceId=&…` | operator | **never** | `CloudSandboxPage` (cross-workspace) |
 | `GET /admin/cloud/sandboxes/{id}` | operator | **never** | `CloudSandboxDetail` |
-| `GET /admin/cloud/kept` | operator | **never** | `CloudKept` (`cantPause`, `cantSave`: past their date without a result of the last save, `leftovers`: no thread uses them, `waiting`: how many are past their date and wait for their person) |
+| `GET /admin/cloud/kept` | operator | **never** | `CloudKept` (`cantPause`, `cantSave`: past their date without a result of the last save, `leftovers`: no thread uses them, `waiting`: how many are past their date and wait for their person, `copies`: limits for copies of files that are reached) |
 | `POST /admin/cloud/sandboxes/{id}/end {use, failure?}` | operator | **never** | `CloudSandbox`. Only for `leftovers` |
 
 Search fields for `q`: request id, sandbox id, provider sandbox id, thread code or id, workspace id or name.
@@ -279,6 +281,7 @@ On-demand desktop stack inside desktop-capable templates (never started at conta
 | `TON618_CLOUD_MAX_KEPT` | `100` running and paused sandboxes per workspace, on Agent37 no limit. At the limit no new one starts (`kept_limit_reached`), and no kept one is deleted for it |
 | `TON618_CLOUD_MAX_KEPT_PERSON` | `20`, on Agent37 no limit: running and paused sandboxes per person, over all workspaces |
 | `TON618_CLOUD_COPIES` | `off`. `on` copies the files of paused sandboxes into `TON618_CLOUD_SAVES_DIR` (see "Copies of the files"). Off, no new ones are made; those that are there keep their date |
+| `TON618_CLOUD_COPY_TIME_PER_DAY` | `5h`: how long the sandboxes of one service may run for copies in 24 hours, all together. At least `1m`; a copy needs 4 minutes of it to start |
 | `TON618_CLOUD_SAVES_DIR` | empty: this server stores no checked saves. The folder for them, one file each. The server's backup has to leave it out, and it must not be in the folder for attachments |
 | `TON618_CLOUD_SAVE_MAX_MB`, `TON618_CLOUD_SAVE_FILE_MAX_MB` | `500`, `500`: one save, and one file in it, before the compression |
 | `TON618_CLOUD_SAVES_MAX_MB`, `TON618_CLOUD_SAVES_MIN_FREE_MB` | `5120`, `15360`: all saves together, with those under way at their full size, and the free disk space below which nothing new is stored |

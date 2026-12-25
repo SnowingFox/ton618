@@ -281,6 +281,19 @@ export interface CloudKept {
   waiting?: number;
   /** Disks that no thread uses any more and that may have work. Only an operator ends them. */
   leftovers: CloudSandbox[];
+  /** Why disks that wait for a copy of their files get none now. */
+  copies?: CloudCopyLimit[];
+}
+
+/** A limit for copies of files that a service has reached. Only an operator reads it. */
+export interface CloudCopyLimit {
+  serviceName: string;
+  reason: "service_day" | "sandbox_day" | "balance" | (string & {});
+  /** Of `service_day`. */
+  usedSeconds?: number;
+  limitSeconds?: number;
+  /** Of `sandbox_day`: how many sandboxes have used up their number or their time. */
+  sandboxes?: number;
 }
 
 /** What members see of a service (GET /api/cloud). */

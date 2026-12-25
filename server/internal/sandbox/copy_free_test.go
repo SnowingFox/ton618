@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -80,6 +81,18 @@ func (h *oneBoxHost) describe(w http.ResponseWriter, since bool) {
 		}
 	}
 	fmt.Fprintf(w, `{"sandboxID":%q,"state":%q,"startedAt":%q%s}`, h.ref, h.state, h.started.UTC().Format(time.RFC3339Nano), at)
+}
+
+// ownRows is a database in which a pass finds only the sandboxes of one service. Without it, tests that run beside each other mark
+// each other's sandboxes as unavailable, because every server here knows only its own service, and then no copy starts.
+type ownRows struct {
+	*db.DB
+	service string
+}
+
+func (o ownRows) ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error) {
+	all, err := o.DB.ListLiveCloudSandboxes(ctx)
+	return slices.DeleteFunc(all, func(r db.CloudSandboxRow) bool { return r.ServiceID != o.service }), err
 }
 
 // noAgent runs no command: a copy starts ton618's agent in the sandbox, and here is none.
@@ -158,7 +171,7 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 			h.sleep()
 			w.WriteHeader(502)
 		}}, ours: true},
-		"the last pause is refused": {host: &oneBoxHost{pause: refuse(400, `{"message":"no"}`)}, ours: true, state: protocol.CloudSandboxRunning},
+		"the last pause is refused": {host: &oneBoxHost{pause: refuse(400, `{"message":"no"}`)}, state: protocol.CloudSandboxRunning}, // its time is noted when it sleeps
 		"somebody needs the sandbox": {host: &oneBoxHost{}, during: func(e *env, _ *oneBoxHost, r db.CloudSandboxRow) {
 			if _, err := e.store.StopCloudCopies(context.Background(), r.ID); err != nil {
 				e.t.Error(err)
@@ -180,6 +193,7 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 		}, ours: true, state: protocol.CloudSandboxKilled},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel() // each has passes of its own (ownRows)
 			ctx := context.Background()
 			e, c, r := newCopyEnv(t)
 			h := tc.host
@@ -193,7 +207,17 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 			if driver.Check(ctx, sandbox.CallMeta{}); !driver.Capabilities().CleanStart {
 				t.Fatal("setup: it needs a clean start")
 			}
-			e.svc = e.serves(func(*fake.Driver) sandbox.Driver { return noAgent{driver} })
+			e.svc = sandbox.New(sandbox.Options{Store: ownRows{e.store, r.ServiceID}, Config: e.cfg, Billing: e.bill, Tokens: tokens{}, Nodes: &nodes{up: map[string]bool{"*": true}}, Scope: e.svc.Scope(), ServerWSURL: "ws://test/ws/nodes",
+				Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(row db.CloudServiceRow) (sandbox.Driver, error) {
+					if row.ID != r.ServiceID {
+						return nil, sandbox.ErrUnsupported
+					}
+					return noAgent{driver}, nil
+				}}})
+			if err := e.svc.LoadServices(ctx); err != nil {
+				t.Fatal(err)
+			}
+			e.svc.SetWorkSaver(proven)
 			e.svc.SetDiskCopier(c)
 			if tc.before != "" {
 				e.sql(`UPDATE cloud_sandboxes SET `+tc.before+` WHERE id = $1`, r.ID)
@@ -225,6 +249,9 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 			e.expireOperation(r.ID)
 			for range 2 {
 				e.svc.Reconcile(ctx)
+			}
+			if err := e.store.SettleCloudCopyRuns(ctx); err != nil {
+				t.Fatal(err)
 			}
 			got, want := e.get(r.ID), tc.state
 			if want == "" {
@@ -309,6 +336,48 @@ func TestWhoeverTakesASandboxOverPaysFromTheirOwnStart(t *testing.T) {
 			e.svc.Reconcile(ctx)
 			if after, _ := e.billed(r.ID); after-before < 119 || after-before > 150 {
 				t.Errorf("%d seconds were billed for two minutes of their own", after-before)
+			}
+		})
+	}
+}
+
+// A copy has run. Then a person's wake gets no answer, and it never reached the service, whose last run is still that of the
+// copy. When the wake did get through, they pay for their own run only.
+func TestALostWakeAfterACopy(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		started, paused time.Duration // from the wake on, as the service says
+		want            int64
+	}{
+		"it never got through": {-10 * time.Minute, -5 * time.Minute, 0},
+		"it got through":       {time.Minute, 3 * time.Minute, 120},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, r := newCopyEnv(t)
+			e.copyOnce(r.ID)
+			e.sql(`UPDATE cloud_sandboxes SET paused_at = NOW() - INTERVAL '1 hour', metered_at = NOW() - INTERVAL '1 hour', last_running_at = NOW() - INTERVAL '2 hours' WHERE id = $1`, r.ID)
+			e.drivers[r.ServiceID].FailNext("connect", noAnswer())
+			if _, err := e.ensure(); err == nil {
+				t.Fatal("setup: it woke up")
+			}
+			e.sql(`UPDATE cloud_sandboxes SET metered_at = metered_at - INTERVAL '4 minutes', paused_at = paused_at - INTERVAL '4 minutes' WHERE id = $1`, r.ID) // so long ago
+			asked := time.Now().Add(-4 * time.Minute)
+			svc := e.serves(func(d *fake.Driver) sandbox.Driver {
+				return timedDriver{d, asked.Add(tc.started), asked.Add(tc.paused), false}
+			})
+			before, _ := e.billed(r.ID)
+			told := len(e.events(r.ID))
+			e.expireOperation(r.ID)
+			svc.Reconcile(ctx)
+			after, _ := e.billed(r.ID)
+			got := e.get(r.ID)
+			if billed := after - before; got.State != protocol.CloudSandboxPaused || billed < tc.want-1 || billed > tc.want {
+				t.Errorf("%s, %d seconds were billed, want %d", got.State, billed, tc.want)
+			}
+			for _, ev := range e.events(r.ID)[told:] {
+				if ms, _ := ev.Data["run_ms"].(float64); (ms > 0) != (tc.want > 0) {
+					t.Errorf("the timeline says %v ms", ms)
+				}
 			}
 		})
 	}

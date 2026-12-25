@@ -49,6 +49,7 @@ type CloudAdmissionOutcome struct {
 	Place          *CloudPlace // of a refusal that ends when another sandbox pauses
 	WorkspaceCount int
 	ServiceID      string
+	CopyFor        time.Duration // of a wake for a copy: how long the copy may work
 }
 
 func lockCloudWorkspaceTx(ctx context.Context, tx pgx.Tx, workspaceID string) error {
@@ -284,11 +285,11 @@ func (d *DB) AdmitResumeCloudSandbox(
 	limits CloudLimits,
 	evResuming CloudEventRow,
 ) (CloudAdmissionOutcome, error) {
-	return d.admitWake(ctx, id, expectVersion, workspaceID, svc, limits, evResuming, 0)
+	return d.admitWake(ctx, id, expectVersion, workspaceID, svc, limits, evResuming, nil)
 }
 
-// admitWake is AdmitResumeCloudSandbox. copyFor > 0: the wake is for a copy of the disk, and its claim is that long.
-func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, workspaceID string, svc CloudServiceAdmission, limits CloudLimits, evResuming CloudEventRow, copyFor time.Duration) (CloudAdmissionOutcome, error) {
+// admitWake is AdmitResumeCloudSandbox. copies: the wake is for a copy of the disk, within these limits.
+func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, workspaceID string, svc CloudServiceAdmission, limits CloudLimits, evResuming CloudEventRow, copies *CloudCopyLimits) (CloudAdmissionOutcome, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return CloudAdmissionOutcome{}, err
@@ -318,6 +319,12 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 		}
 	}
 
+	if copies != nil {
+		if err := lockCloudCopies(ctx, tx, svc.ServiceID); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+	}
+
 	var cur struct {
 		state, ws, request, service string
 		version                     int64
@@ -338,12 +345,12 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 	default:
 		return CloudAdmissionOutcome{}, ErrCloudStateConflict
 	}
-	claim, copies := CloudWakeClaim, "copy_op = 0, " // no copy has it any more
-	if copyFor > 0 {
+	claim, copyMark := CloudWakeClaim, "copy_op = 0, " // no copy has it any more
+	if copies != nil {
 		if err := admitCopyTx(ctx, tx, id); err != nil {
 			return CloudAdmissionOutcome{}, err
 		}
-		claim, copies = copyFor, cloudCopyBegins+", "
+		claim, copyMark = CloudCopyClaim, cloudCopyBegins+", "
 	}
 
 	others := func(where, value string) (n, mb int, err error) {
@@ -386,8 +393,15 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 		return out, err
 	}
 
+	var copyFor time.Duration
+	if copies != nil {
+		if copyFor, err = beginCloudCopyRun(ctx, tx, id, cur.service, *copies); err != nil {
+			return CloudAdmissionOutcome{}, err
+		}
+	}
+	// Nobody pays for a run from before this wake: the last one can be that of a copy, which is after paused_at.
 	if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes
-		SET state = $2, `+copies+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
+		SET state = $2, metered_at = CASE WHEN state = 'paused' THEN clock_timestamp() ELSE metered_at END, metered_unknown = metered_unknown AND state <> 'paused', `+copyMark+cloudLookAgain+`, state_version = state_version + 1, updated_at = NOW(), op_seq = op_seq + 1, op_until = clock_timestamp() + make_interval(secs => $3)
 		WHERE id = $1`, id, string(protocol.CloudSandboxResuming), claim.Seconds()); err != nil {
 		return CloudAdmissionOutcome{}, cloudGuardError(err)
 	}
@@ -418,5 +432,5 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 	if err != nil {
 		return CloudAdmissionOutcome{}, err
 	}
-	return CloudAdmissionOutcome{Row: out, ServiceID: cur.service}, nil
+	return CloudAdmissionOutcome{Row: out, ServiceID: cur.service, CopyFor: copyFor}, nil
 }

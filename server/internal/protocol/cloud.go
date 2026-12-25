@@ -606,7 +606,26 @@ type CloudKept struct {
 	Waiting int `json:"waiting"`
 	// Leftovers: disks that no thread uses any more and that may have work. Only an operator ends them.
 	Leftovers []CloudSandbox `json:"leftovers"`
+	// Copies: why disks that wait for a copy get none now.
+	Copies []CloudCopyLimit `json:"copies,omitempty"`
 }
+
+// CloudCopyLimit is a limit for copies of disks that a service has reached. Only an operator reads it.
+type CloudCopyLimit struct {
+	ServiceName string `json:"serviceName"`
+	Reason      string `json:"reason"` // CloudCopyLimit...
+	// Of service_day.
+	UsedSeconds  int64 `json:"usedSeconds,omitempty"`
+	LimitSeconds int64 `json:"limitSeconds,omitempty"`
+	// Of sandbox_day: how many sandboxes have used up their number or their time.
+	Sandboxes int `json:"sandboxes,omitempty"`
+}
+
+const (
+	CloudCopyLimitService = "service_day" // the time of the whole service for 24 hours is used up
+	CloudCopyLimitSandbox = "sandbox_day"
+	CloudCopyLimitBalance = "balance" // the prepaid balance is low
+)
 
 // CloudAdminOverview is GET /api/admin/cloud: services grouped by provider type, plus deployment
 // defaults (base template and size ladder).

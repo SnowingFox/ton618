@@ -15,7 +15,7 @@ import (
 // A paused sandbox is started once more to copy its disk to the server (TON-362). It starts without the programs that ran
 // before, only with ton618's agent, and nobody gets in: the row stays "resuming" under one claim until it sleeps again. The
 // copy counts only together with that last pause. No copy permits an end. Nobody asked for that run, so no person pays for it
-// (lastRun). What copies cost us is in cloud_sandboxes.copy_seconds.
+// (lastRun). What copies cost us is in cloud_copy_runs, for each sandbox in copy_seconds, and has limits (copy_limits.go).
 
 // DiskCopier copies the disk of a sandbox to the server and checks the copy.
 type DiskCopier interface {
@@ -58,13 +58,19 @@ func (s *Service) CopiesDeleted(ctx context.Context) {
 	}
 }
 
-// copyServices are the services whose sandboxes can be started with their files exactly as they were at the pause.
-func (s *Service) copyServices() (ids []string) {
+// canCopy: a service whose sandboxes can be started with their files exactly as they were at the pause.
+func (s *Service) canCopy(e *svcEntry) bool {
+	if e.driver == nil {
+		return false
+	}
+	_, can := e.driver.(FreshStarter)
+	return can && e.driver.Capabilities().CleanStart && e.driver.Capabilities().Pause
+}
+
+// copyServices are the services that can make copies now.
+func (s *Service) copyServices(ctx context.Context) (ids []string) {
 	for _, e := range s.entries() {
-		if e.driver == nil || !s.reachable(e, s.now()) || !s.hasDisk(e, wakeDiskFloor) {
-			continue
-		}
-		if _, can := e.driver.(FreshStarter); can && e.driver.Capabilities().CleanStart && e.driver.Capabilities().Pause {
+		if s.canCopy(e) && s.reachable(e, s.now()) && s.hasDisk(e, wakeDiskFloor) && s.moneyForCopies(ctx, e) {
 			ids = append(ids, e.row.ID)
 		}
 	}
@@ -76,16 +82,20 @@ func (s *Service) CopyDisks(ctx context.Context) {
 	if s.copier == nil {
 		return
 	}
+	if err := s.db.SettleCloudCopyRuns(ctx); err != nil && ctx.Err() == nil {
+		s.logf("cloud: %v", err)
+	}
+	defer s.sayCopyLimits(ctx)
 	skip := []string{} // no nil: SQL compares nothing with it
 	for ctx.Err() == nil {
 		s.places.mu.Lock()
 		waits := len(s.places.line) > 0
 		s.places.mu.Unlock()
-		ids := s.copyServices()
+		ids := s.copyServices(ctx)
 		if waits || len(ids) == 0 {
 			return
 		}
-		r, err := s.db.CloudCopyDue(ctx, ids, skip, s.cfg.CopyRest, s.lastSaveWindow()+copyTime)
+		r, err := s.db.CloudCopyDue(ctx, ids, skip, s.cfg.CopyRest, s.lastSaveWindow()+copyTime, s.cfg.CopyLimits)
 		if errors.Is(err, db.ErrNotFound) {
 			return
 		}
@@ -114,11 +124,11 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	if !can {
 		return
 	}
-	r, ok := s.admitCopy(ctx, e, r)
+	r, takes, ok := s.admitCopy(ctx, e, r)
 	if !ok {
 		return
 	}
-	cctx, cancel := context.WithTimeout(ctx, copyTime)
+	cctx, cancel := context.WithTimeout(ctx, takes)
 	defer cancel()
 	cctx, stop := context.WithCancelCause(cctx)
 	defer stop(nil)
@@ -126,9 +136,9 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	go func() { defer close(watched); s.watchCopy(cctx, r, stop) }()
 
 	asked := s.now()
-	conn, _, _, err := fresh.StartFresh(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, copyTime+s.idleGrace())
+	conn, _, _, err := fresh.StartFresh(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, takes+s.cfg.CopyLimits.Tail) // the time that is noted for it
 	var saved *db.CloudSave
-	started, sleeps := err == nil, err != nil && neverStarted(err)
+	started, startErr, sleeps := err == nil, err, false
 	if started {
 		st := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: true, forCopy: true}
 		if err = s.startAgent(cctx, StartRequest{}, st, true); err == nil {
@@ -142,12 +152,22 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 		if cctx.Err() == nil { // a start that we cut off ourselves says nothing about the service
 			s.recordCallFailure(ctx, e, err)
 		}
-		s.settleFailedStart(ctx, e, r, err)
-	} else if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
-		err = perr
+		sleeps = s.settleFailedStart(ctx, e, r, err)
+	} else {
+		var perr error
+		if sleeps, perr = s.restAfterCopy(ctx, e, r, saved); err == nil {
+			err = perr
+		}
 	}
-	if !sleeps {
-		s.countCopyTime(ctx, r, s.now().Sub(asked))
+	var took time.Duration // 0: it never woke up
+	if started || !neverStarted(startErr) {
+		took = max(s.now().Sub(asked), time.Second)
+		s.logSandbox(r, "it ran for %s for a copy of its disk", took.Round(time.Second))
+	}
+	if sleeps {
+		if err := s.db.EndCloudCopyRun(context.WithoutCancel(ctx), r.ID, r.OpSeq, took); err != nil {
+			s.logSandbox(r, "%v", err)
+		}
 	}
 	if errors.Is(err, ErrUnsupported) && !started {
 		err = errors.Join(ErrCopyPointless, err)
@@ -161,36 +181,27 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	<-watched
 }
 
-// countCopyTime notes what a copy cost us: the time from its start to the answer to its last pause, as this server saw it. The
-// copy of a server that died is not in that number.
-func (s *Service) countCopyTime(ctx context.Context, r db.CloudSandboxRow, took time.Duration) {
-	seconds := int64((took + time.Second - 1) / time.Second)
-	if err := s.db.AddCloudCopyTime(context.WithoutCancel(ctx), r.ID, seconds); err != nil {
-		s.logSandbox(r, "%v", err)
-	}
-	s.logSandbox(r, "it ran for %d seconds for a copy of its disk", seconds)
-}
-
-// admitCopy asks for the place and the claim. ok is false when it can't be copied now; then nothing has changed.
-func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow) (db.CloudSandboxRow, bool) {
+// admitCopy asks for the place, the claim and the time: takes is how long the copy may work. ok is false when it can't be copied
+// now; then nothing has changed.
+func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow) (_ db.CloudSandboxRow, takes time.Duration, ok bool) {
 	unlock, err := s.tryLockThreads(ctx, r)
 	if err != nil {
-		return r, false // a turn is starting. Later ones end the copy (waitForOperation)
+		return r, 0, false // a turn is starting. Later ones end the copy (waitForOperation)
 	}
 	defer unlock()
 	if s.refuse(r.OwnerUserID) != nil { // no Cloud for this person any more
-		return r, false
+		return r, 0, false
 	}
 	limits := s.limitsFor(r.OwnerUserID)
 	limits.Waits = true // a refusal is no news for anybody
-	out, err := s.db.AdmitCloudCopy(ctx, r, s.serviceAdmission(e), limits)
+	out, err := s.db.AdmitCloudCopy(ctx, r, s.serviceAdmission(e), limits, s.cfg.CopyLimits)
 	if err != nil {
-		if !errors.Is(err, db.ErrCloudStateConflict) && !errors.Is(err, db.ErrTurnsHeld) && ctx.Err() == nil {
+		if !errors.Is(err, db.ErrCloudStateConflict) && !errors.Is(err, db.ErrTurnsHeld) && !errors.Is(err, db.ErrCloudCopyLimit) && ctx.Err() == nil {
 			s.logSandbox(r, "begin a copy of its disk: %v", err)
 		}
-		return r, false
+		return r, 0, false
 	}
-	return out.Row, out.RefusedCode == ""
+	return out.Row, out.CopyFor, out.RefusedCode == ""
 }
 
 // watchCopy keeps the claim of a copy while it is wanted, and stops the copy when it isn't.
@@ -221,21 +232,22 @@ func (s *Service) watchCopy(ctx context.Context, r db.CloudSandboxRow, stop cont
 
 // restAfterCopy pauses the sandbox again. Only when the provider confirms that at once, the copy saved becomes the one that
 // counts, in the same transaction. Without a clear answer it may have run on: then nobody uses that copy, the former one
-// stays, and the reconciler settles the sandbox like every open wake. The error says why saved doesn't count.
-func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, saved *db.CloudSave) error {
+// stays, and the reconciler settles the sandbox like every open wake. The error says why saved doesn't count. slept: the provider
+// has confirmed the pause.
+func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, saved *db.CloudSave) (slept bool, _ error) {
 	ctx = context.WithoutCancel(ctx)
 	system := Actor{Kind: protocol.CloudActorSystem}
 	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil {
-		return err // not known is not ours. The reconciler settles it when the claim runs out
+		return false, err // not known is not ours. The reconciler settles it when the claim runs out
 	} else if !ours {
-		return fmt.Errorf("%w: the sandbox ends, or another server has it", errCopyStopped)
+		return false, fmt.Errorf("%w: the sandbox ends, or another server has it", errCopyStopped)
 	}
 	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	pr, res, err := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
 	cancel()
 	cur, gerr := s.db.GetCloudSandbox(ctx, r.ID)
 	if gerr != nil || cur.OpSeq != r.OpSeq || cur.State != protocol.CloudSandboxResuming {
-		return fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
+		return err == nil, fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
 	}
 	if err != nil {
 		s.recordCallFailure(ctx, e, err)
@@ -243,19 +255,19 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
 			s.logSandbox(r, "leave that pause open: %v", err)
 		}
-		return fmt.Errorf("the pause after the copy has no clear answer: %w", err)
+		return false, fmt.Errorf("the pause after the copy has no clear answer: %w", err)
 	}
 	info := Info{PauseMode: pr.Mode}
 	var why error
 	if saved != nil {
 		if _, why = s.writePaused(ctx, r.ID, anyVersion, &r.OpSeq, info, system, pausedAfterCopy, r.RequestID, res.ProviderRequestID, saved); why == nil {
-			return nil
+			return true, nil
 		}
 	}
 	if _, err = s.writePaused(ctx, r.ID, anyVersion, &r.OpSeq, info, system, pausedAfterCopy, r.RequestID, res.ProviderRequestID, nil); err != nil {
 		s.logSandbox(r, "it sleeps again after a copy: %v", err) // the reconciler settles it when the claim runs out
 	}
-	return why
+	return true, why
 }
 
 // pausedAfterCopy is the reason of a pause that is no news: for everybody else the sandbox slept all the time.
@@ -267,15 +279,15 @@ func neverStarted(why error) bool {
 }
 
 // settleFailedStart is for a start that gave no clear yes. Mostly the sandbox sleeps on. When the request may have got through,
-// the provider settles it: a pause waits there for a start that is still under way.
-func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, why error) {
+// the provider settles it: a pause waits there for a start that is still under way. slept: the provider has confirmed that it sleeps.
+func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, why error) (slept bool) {
 	ctx = context.WithoutCancel(ctx)
 	if neverStarted(why) {
 		s.sleepsOn(ctx, r)
-		return
+		return true
 	}
 	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil || !ours {
-		return // the reconciler settles it when the claim runs out, or somebody else has it
+		return false // the reconciler settles it when the claim runs out, or somebody else has it
 	}
 	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	_, _, perr := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
@@ -286,9 +298,10 @@ func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.Cloud
 		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
 			s.logSandbox(r, "leave that start open: %v", err)
 		}
-		return
+		return false
 	}
 	s.sleepsOn(ctx, r)
+	return true
 }
 
 // errNotAsked marks a failed start whose driver never asked the provider for it.
@@ -345,6 +358,9 @@ func copyProblem(why error) string {
 func copiedEvent(c db.CloudSave, paused *db.CloudEventRow) *db.CloudEventRow {
 	ev := *paused
 	ev.Type = protocol.CloudEventDiskCopied
+	if c.Unchanged { // no news: the copy that was there still has everything
+		return nil
+	}
 	ev.Data = map[string]any{"bytes": c.Bytes, "complete": c.Complete, "threads": len(c.Threads)}
 	if n := len(c.Report.NotSaved); n > 0 {
 		ev.Data["not_saved"], ev.Data["not_saved_count"] = c.Report.NotSaved[:min(n, maxNotSavedNames)], n

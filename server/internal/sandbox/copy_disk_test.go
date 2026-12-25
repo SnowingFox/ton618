@@ -28,6 +28,7 @@ type copier struct {
 	err    error
 	begun  atomic.Int32
 	forgot []string
+	same   bool // the disk is as it was: it returns the copy that is there
 }
 
 func (c *copier) Ready(context.Context) (string, error) { return "", nil }
@@ -47,6 +48,14 @@ func (c *copier) Stage(ctx context.Context, r db.CloudSandboxRow, _ string) (db.
 	if c.err != nil {
 		return db.CloudSave{}, c.err
 	}
+	if kept, err := c.store.CloudSaves(ctx, r.ID); c.same && err == nil && len(kept) > 0 {
+		if _, err := c.store.DropCloudSaveCopy(ctx, s.ID); err != nil {
+			return db.CloudSave{}, err
+		}
+		was := kept[0]
+		was.Use, was.Op, was.Unchanged = s.Use, s.Op, true
+		return was, nil
+	}
 	s.Bytes, s.SHA256, s.Complete = 40, "ab", true
 	return s, c.store.StageCloudSave(ctx, s)
 }
@@ -57,6 +66,7 @@ func newCopyEnv(t *testing.T) (*env, *copier, db.CloudSandboxRow) {
 	e := newEnv(t, func(c *sandbox.Config) {
 		sevenDays(c)
 		c.CopyRest, c.IdleAction, c.CircuitAfter = 0, sandbox.IdlePause, 100
+		c.CopyLimits.Runs, c.CopyLimits.Gap = 100, 0 // copy_limits_test.go is about the real ones
 	}, "a")
 	c := &copier{store: e.store}
 	e.svc.SetDiskCopier(c)
@@ -115,6 +125,27 @@ func TestADiskIsCopiedOnceForEachPause(t *testing.T) {
 	}
 }
 
+// A wake that has changed nothing leaves the copy that is there. It counts for the disk as it is now, and nobody hears about it.
+func TestAnUnchangedDiskKeepsItsCopy(t *testing.T) {
+	ctx := context.Background()
+	e, c, r := newCopyEnv(t)
+	first := e.copyOnce(r.ID)
+	checked := e.get(r.ID).CopiedAt
+	e.wake(r.ID)
+	e.pauseByHand(r.ID)
+	c.same = true
+	told := len(e.events(r.ID))
+	if again := e.copyOnce(r.ID); again != first || c.begun.Load() != 2 || len(c.forgot) != 0 {
+		t.Fatalf("copy %s, want %s; %d looks, forgotten %q", again, first, c.begun.Load(), c.forgot)
+	}
+	if got := e.get(r.ID); !got.CopiedAt.After(*checked) || got.CopyFails != 0 || len(e.events(r.ID)) != told {
+		t.Errorf("checked %v, before %v; %d fails; events %v", got.CopiedAt, checked, got.CopyFails, eventTypes(e.events(r.ID)))
+	}
+	if e.svc.CopyDisks(ctx); c.begun.Load() != 2 {
+		t.Error("it looks again without a wake")
+	}
+}
+
 // Whoever read the sandbox before it was woken and paused again gets no claim, and asks the provider for nothing (TH-2784).
 func TestACopyOnlyOfExactlyThatPause(t *testing.T) {
 	ctx := context.Background()
@@ -129,7 +160,7 @@ func TestACopyOnlyOfExactlyThatPause(t *testing.T) {
 			e, _, r := newCopyEnv(t)
 			change(e, r)
 			before := e.get(r.ID)
-			if _, err := e.store.AdmitCloudCopy(ctx, r, db.CloudServiceAdmission{ServiceID: r.ServiceID}, db.CloudLimits{}); !errors.Is(err, db.ErrCloudStateConflict) {
+			if _, err := e.store.AdmitCloudCopy(ctx, r, db.CloudServiceAdmission{ServiceID: r.ServiceID}, db.CloudLimits{}, e.cfg.CopyLimits); !errors.Is(err, db.ErrCloudStateConflict) {
 				t.Errorf("claim: %v", err)
 			}
 			if got := e.get(r.ID); got.OpSeq != before.OpSeq || got.State != before.State {
