@@ -522,28 +522,8 @@ func (s *Server) handleDockerAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	tgtCfg, err := s.db.GetTarget(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
-		return
-	}
-	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
+	tgtCfg, execTarget, ok := s.targetToRead(w, r)
 	if !ok {
-		if tgtCfg.Kind == protocol.TargetKindCloud {
-			writeSandboxNotRunning(w)
-			return
-		}
-		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
-			writeMachineAsleep(w)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
-		return
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "target_error", err.Error())
 		return
 	}
 
@@ -576,24 +556,8 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	tgtCfg, err := s.db.GetTarget(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
-		return
-	}
-	rt, ok := s.resolveTargetNode(tgtCfg)
+	tgtCfg, execTarget, ok := s.targetToRead(w, r)
 	if !ok {
-		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
-			writeMachineAsleep(w)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
-		return
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "target_error", err.Error())
 		return
 	}
 
@@ -611,28 +575,8 @@ func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	tgtCfg, err := s.db.GetTarget(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
-		return
-	}
-	rt, tgtCfg, ok := s.targetRuntimeFor(r, tgtCfg)
+	tgtCfg, execTarget, ok := s.targetToRead(w, r)
 	if !ok {
-		if tgtCfg.Kind == protocol.TargetKindCloud {
-			writeSandboxNotRunning(w)
-			return
-		}
-		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
-			writeMachineAsleep(w)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
-		return
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "target_error", err.Error())
 		return
 	}
 
@@ -656,24 +600,8 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(chi.URLParam(r, "id"))
-	tgtCfg, err := s.db.GetTarget(r.Context(), id)
-	if err != nil {
-		handleDBError(w, err, "target not found")
-		return
-	}
-	rt, ok := s.resolveTargetNode(tgtCfg)
+	tgtCfg, execTarget, ok := s.targetToRead(w, r)
 	if !ok {
-		if tgtCfg.MachineID != "" && s.machineAsleep(r.Context(), tgtCfg.ID) {
-			writeMachineAsleep(w)
-			return
-		}
-		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
-		return
-	}
-	execTarget, err := rt.Target(tgtCfg)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "target_error", err.Error())
 		return
 	}
 
@@ -686,8 +614,7 @@ func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Names only, and also of a folder that is being picked for a new project.
-	place, ok := foundFolder(w, r, execTarget, cwd, target.AllowedFolders{Anywhere: true})
+	place, ok := s.folderForBranches(w, r, tgtCfg, execTarget, cwd)
 	if !ok {
 		return
 	}

@@ -18,12 +18,14 @@ type AllowedFolders struct {
 	Folders []string
 	// Anywhere: every folder of the computer.
 	Anywhere bool
+	// Without: folders of this name are left out, wherever they are.
+	Without string
 }
 
 // Place is a folder or file on a computer by its real path, without links.
 type Place struct {
-	Path string
-	home string
+	Path          string
+	home, without string
 }
 
 // Shows reports whether p, relative to the place or absolute, may be shown to anybody at all.
@@ -31,7 +33,7 @@ func (f Place) Shows(p string) bool {
 	if !strings.HasPrefix(p, "/") {
 		p = f.Path + "/" + p
 	}
-	return !privatePlace(p, f.home)
+	return !privatePlace(p, f.home) && (f.without == "" || !slices.Contains(strings.Split(p, "/"), f.without))
 }
 
 // FindFolder looks up a folder on the computer. It has to be in one of the allowed folders after all links are resolved.
@@ -92,6 +94,24 @@ func FindAnyFile(ctx context.Context, exec ExecFunc, word string) (Place, error)
 	return Place{Path: real[0], home: home}, nil
 }
 
+// OpenFileShellFn is open_file: it opens the real path $1 as 3 and once more as 4, and fails when the path leads somewhere
+// else by now (TON-509). It enters the folder first, so nothing above the file can change any more, and what it opened has to
+// be the file that lies there. Call it in a subshell: it changes the folder, and an error can end the shell.
+const OpenFileShellFn = `file_id() { stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1" 2>/dev/null; }
+opened_id() {
+  if [ -d /proc/self/fd ]; then stat -L -c %d:%i "/proc/self/fd/$1" 2>/dev/null
+  elif [ "$1" = 3 ]; then { stat -L -c %d:%i - || stat -f %d:%i; } <&3 2>/dev/null
+  else { stat -L -c %d:%i - || stat -f %d:%i; } <&4 2>/dev/null; fi
+}
+open_file() {
+  dir=${1%/*}; dir=${dir:-/}; name=./${1##*/}
+  cd -P -- "$dir" 2>/dev/null && [ "$(pwd -P)" = "$dir" ] && [ -f "$name" ] || return 1
+  exec 3< "$name" 4< "$name" || return 1
+  id=$(file_id "$name")
+  [ ! -L "$name" ] && [ -n "$id" ] && [ "$id" = "$(opened_id 3)" ] && [ "$id" = "$(opened_id 4)" ]
+}
+`
+
 // findPlaces returns the folder and then the files, given as shell words.
 func findPlaces(ctx context.Context, exec ExecFunc, folder string, files []string, allowed AllowedFolders) ([]Place, error) {
 	if folder == "" || ValidateTargetPath(folder) != nil {
@@ -116,7 +136,7 @@ func findPlaces(ctx context.Context, exec ExecFunc, folder string, files []strin
 	}
 	out := make([]Place, asked)
 	for i, p := range real[:asked] {
-		out[i] = Place{Path: p, home: home}
+		out[i] = Place{Path: p, home: home, without: allowed.Without}
 		if p == "" || !out[i].Shows(p) {
 			return nil, ErrNoSuchPlace
 		}
@@ -137,8 +157,8 @@ real_path() {
   p=$1; n=0; d=; f=
   while [ -L "$p" ] && [ ! -d "$p" ]; do
     n=$((n + 1)); [ "$n" -gt 40 ] && break
-    l=$(readlink "$p" && echo .) || break
-    l=${l%"$nl."}
+    l=$(readlink -n "$p" && echo .) || break
+    l=${l%.}
     case "$l" in /*) p=$l ;; *) p=${p%/*}/$l ;; esac
   done
   if [ -d "$p" ]; then d=$p

@@ -426,6 +426,14 @@ func ValidateProjectFolderPathWithHome(raw, targetHome string) error {
 			return unsafeFolderPathf("home directory %q is not allowed as a project folder", cleanHome)
 		}
 	}
+	return ValidateNotPrivate(raw, targetHome)
+}
+
+// ValidateNotPrivate refuses a real path in one of the places that no request reads (TON-504).
+func ValidateNotPrivate(real, targetHome string) error {
+	if strings.HasPrefix(real, "/") && privatePlace(real, strings.TrimSpace(targetHome)) {
+		return unsafeFolderPathf("%q holds sign-ins or keys", real)
+	}
 	return nil
 }
 

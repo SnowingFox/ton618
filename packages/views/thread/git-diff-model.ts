@@ -74,7 +74,8 @@ export function fileStatusBadge(status: GitFileStatus | string): {
 }
 
 export function splitFilePath(fullPath: string): { dir: string; name: string } {
-  const idx = fullPath.lastIndexOf("/");
+  // A new folder is listed as "dev/": that is its name.
+  const idx = fullPath.lastIndexOf("/", fullPath.length - 2);
   if (idx === -1) return { dir: "", name: fullPath };
   return { dir: fullPath.slice(0, idx + 1), name: fullPath.slice(idx + 1) };
 }

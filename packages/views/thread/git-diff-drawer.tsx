@@ -79,7 +79,7 @@ export function GitDiffDrawer({
   const refresh = refreshInFolder(folder, gitQuery.refetch);
   const unavailable = resolveWorkspaceFilesState({
     isCloud: false,
-    error: folder.error ?? (folder.byServer && !data ? gitQuery.error : null),
+    error: folder.error ?? (data ? null : gitQuery.error),
   });
   const allItems = React.useMemo(
     () => buildReviewFiles(data?.files ?? [], data?.diffs ?? []),

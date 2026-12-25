@@ -172,6 +172,35 @@ func verifyPrimaryGitFolderForCreate(ctx context.Context, w http.ResponseWriter,
 	return "", false
 }
 
+// mayMoveProjectTo: only the person who added a project, or an admin, changes where it is (TON-509). The new folder opens to
+// everybody who sees the project. So on a computer that they may not change, the person needs what a new project needs: a Git
+// repository there.
+func (s *Server) mayMoveProjectTo(w http.ResponseWriter, r *http.Request, proj protocol.Project) bool {
+	ctx, p := r.Context(), auth.FromContext(r.Context())
+	if own := proj.CreatedByUserID != "" && proj.CreatedByUserID == s.principalUserID(p); !own && !s.canDecideForProject(p, proj) {
+		s.auditDenied(r, p, "move of project "+proj.ID)
+		writeError(w, http.StatusForbidden, "forbidden", "Only the person who added this project or an admin can move it")
+		return false
+	}
+	if s.cfg.AuthMode != "jwt" || proj.TargetID == "" || proj.Cwd == "" || isCloudTargetID(proj.TargetID) {
+		return true
+	}
+	tgt, err := s.db.GetTarget(ctx, proj.TargetID)
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return false
+	}
+	if s.targetOwnedBy(ctx, p, tgt) || s.canChangeWorkspaceConfig(p) {
+		return true
+	}
+	var exec target.ExecutionTarget
+	if rt, ok := s.resolveTargetNode(tgt); ok {
+		exec, _ = rt.Target(tgt)
+	}
+	_, ok := verifyPrimaryGitFolderForCreate(ctx, w, exec, proj.Cwd)
+	return ok
+}
+
 // cloudProjectOverviewError returns provider-appropriate preview guidance for targetless repo projects (L1).
 func cloudProjectOverviewError(proj protocol.Project) string {
 	if projectRepoSlug(proj) == "" {

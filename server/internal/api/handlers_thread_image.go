@@ -167,6 +167,9 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 	if _, isImage := threadImageContentType(file.Path); err == nil && (!isImage || !mayReadDrive(file.Path)) {
 		err = target.ErrNoSuchPlace
 	}
+	if err == nil {
+		err = s.mayShowPicture(r, thread, tgtCfg, execTarget, file, imgPath)
+	}
 	if err != nil {
 		if !errors.Is(err, target.ErrNoSuchPlace) || !s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
 			writePlaceError(w, err, "not_found", "image not found")
@@ -337,7 +340,7 @@ type targetImage struct {
 // readTargetImage reads an image file through the target shell. The device reports the file's
 // sha256 and mtime first and checks them against cond, so when the browser's copy is current it
 // answers "not modified" without sending the bytes; otherwise it sends them base64-encoded.
-func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, fullExpr string, cond imageConditions) (targetImage, int, string, string) {
+func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, realExpr string, cond imageConditions) (targetImage, int, string, string) {
 	anyMatch := "0"
 	if cond.any {
 		anyMatch = "1"
@@ -346,19 +349,17 @@ func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, ful
 	if !cond.since.IsZero() && cond.since.Unix() > 0 {
 		since = strconv.FormatInt(cond.since.Unix(), 10)
 	}
-	script := fmt.Sprintf(`
-full=%s
-if [ ! -f "$full" ]; then
-  echo "__TON_NOT_FOUND__"
-  exit 0
-fi
-size=$(wc -c < "$full" | tr -d ' ')
+	script := target.OpenFileShellFn + fmt.Sprintf(`
+(open_file %s) || { echo "__TON_NOT_FOUND__"; exit 0; }
+open_file %s
+size=$(wc -c < "$name" | tr -d ' ')
 if [ "$size" -gt %d ]; then
   printf '__TON_TOO_LARGE__=%%s\n' "$size"
   exit 0
 fi
-mtime=$(stat -c %%Y "$full" 2>/dev/null || stat -f %%m "$full" 2>/dev/null)
-sum=$({ sha256sum "$full" || shasum -a 256 "$full" || openssl dgst -sha256 -r "$full"; } 2>/dev/null | awk 'NR==1{print $1}')
+mtime=$(stat -c %%Y "$name" 2>/dev/null || stat -f %%m "$name" 2>/dev/null)
+hash_tool() { command -v "$1" >/dev/null 2>&1; }
+sum=$({ if hash_tool sha256sum; then sha256sum; elif hash_tool shasum; then shasum -a 256; else openssl dgst -sha256 -r; fi; } <&3 2>/dev/null | awk 'NR==1{print $1}')
 printf '__TON_META__ %%s %%s\n' "$sum" "$mtime"
 want=%s
 any=%s
@@ -372,10 +373,10 @@ if [ -n "$sum" ]; then
   fi
 fi
 echo "__TON_B64_BEGIN__"
-base64 < "$full" | tr -d '\n'
+base64 <&4 | tr -d '\n'
 echo ""
 echo "__TON_B64_END__"
-`, fullExpr, maxThreadImageBytes, target.ShellQuote(strings.Join(cond.digests, " ")), anyMatch, target.ShellQuote(since))
+`, realExpr, realExpr, maxThreadImageBytes, target.ShellQuote(strings.Join(cond.digests, " ")), anyMatch, target.ShellQuote(since))
 
 	runCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

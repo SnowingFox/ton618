@@ -130,18 +130,31 @@ func TestTitleEditNotBlockedByReconcilerOnLockedStep(t *testing.T) {
 	if _, err := tx.Exec(fx.ctx, `DELETE FROM threads WHERE id = $1`, crew.ID); err != nil {
 		t.Fatal(err)
 	}
-	// The reconciler works on the flow concurrently with the person's edit.
+	// The reconciler ends while the delete still holds the step, and never waits for it.
 	recDone := make(chan struct{})
 	go func() { fx.srv.reconcileFlowsOnce(fx.ctx); close(recDone) }()
-	time.Sleep(50 * time.Millisecond)
-	ctx, cancel := context.WithTimeout(fx.owner, 200*time.Millisecond)
+	for working := true; working; {
+		var waiting int
+		if err := fx.store.Pool().QueryRow(fx.ctx, `SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+			WHERE NOT l.granted AND a.datname = current_database()`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			t.Fatal("the reconciler waits for a row that somebody else holds")
+		}
+		select {
+		case <-recDone:
+			working = false
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	// So a person's edit goes through, also while the step is held.
+	ctx, cancel := context.WithTimeout(fx.owner, 30*time.Second)
 	defer cancel()
 	title := "Held (renamed) " + fx.sfx
-	start := time.Now()
 	if err := fx.store.UpdateFlow(ctx, f.ID, &title, nil, nil); err != nil {
-		t.Fatalf("a title edit was blocked by the reconciler: %v (after %v)", err, time.Since(start))
+		t.Fatalf("a title edit was blocked by the reconciler: %v", err)
 	}
-	<-recDone
 	release()
 	if !fx.srv.flowRec().isDirty(f.ID) {
 		t.Fatal("the skipped flow stays marked for a retry")

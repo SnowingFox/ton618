@@ -407,7 +407,7 @@ skill_record() {
   r=$(real_path "$4")
   case "$r$4" in *"$tab"*|*"$nl"*) return 0 ;; esac
   printf '` + skillRecordMarker + `%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$r" "$3" "$4"
-  [ -n "$r" ] && head -n 45 "$r" 2>/dev/null
+  (open_file "$r" && head -n 45 <&3) 2>/dev/null || true
   printf '\n'
 }
 scan_skill_dir() {
@@ -437,7 +437,7 @@ func DiscoverSkillsViaExec(
 	roots := skillRootsForHarness(harness, cwd != "")
 
 	var script strings.Builder
-	script.WriteString(realPathsScript([]string{ShellPathExpr(cwd)}) + scanSkillsShellFn)
+	script.WriteString(realPathsScript([]string{ShellPathExpr(cwd)}) + OpenFileShellFn + scanSkillsShellFn)
 
 	for _, root := range roots {
 		var dirExpr string

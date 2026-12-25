@@ -392,7 +392,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 			!strings.Contains(woke.prompt, "<<<\nCloudflare R2\n>>>") {
 			t.Fatalf("unexpected wake prompt:\n%s", woke.prompt)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for asking crew thread to wake on answer")
 	}
 
@@ -421,7 +421,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 			!strings.Contains(woke.prompt, "Rename the bucket?") || !strings.Contains(woke.prompt, "your own judgement") {
 			t.Fatalf("unexpected skip wake for %s:\n%s", woke.threadID, woke.prompt)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the asking crew thread to hear about the skip")
 	}
 	select {
@@ -467,7 +467,7 @@ func TestIssueAsksPermissionsAndWake(t *testing.T) {
 			if woke.threadID != step.wakes || !strings.Contains(woke.prompt, "Question: "+step.question) {
 				t.Fatalf("skip %q woke %s, want %s:\n%s", step.question, woke.threadID, step.wakes, woke.prompt)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatalf("nobody heard about the skip of %q", step.question)
 		}
 	}

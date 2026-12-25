@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -26,7 +28,11 @@ type folderDisk struct {
 
 func newFolderDisk(t *testing.T) *folderDisk {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	root, err := os.MkdirTemp("/tmp", "folder-disk-") // a project can't be under /var
+	if err == nil {
+		t.Cleanup(func() { _ = os.RemoveAll(root) })
+		root, err = filepath.EvalSymlinks(root)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,16 +161,6 @@ func TestAFolderInASandboxBelongsToTheThread(t *testing.T) {
 	d.sql(`UPDATE threads SET cwd = $2 WHERE id = $1`, d.owner.ID, disk.repo)
 	tgt := db.CloudTargetID(d.teamWS.ID)
 	calls := folderCalls()
-	noSandbox := func(c folderCall) bool { return c.name == "git" || c.name == "branches" }
-	for _, c := range calls {
-		if !noSandbox(c) {
-			continue
-		}
-		if status, _, body := c.in(d.sharingFixture, d.editorTok, tgt, d.owner.ID, disk.repo); status != http.StatusServiceUnavailable {
-			t.Errorf("%s reached the sandbox: %d %s", c.name, status, body)
-		}
-	}
-	calls = slices.DeleteFunc(calls, noSandbox)
 	checkFolders(t, d.sharingFixture, "viewer", d.viewerTok, tgt, d.owner.ID, disk.repo, disk.notOurs(), reads(calls))
 	checkFolders(t, d.sharingFixture, "editor", d.editorTok, tgt, d.owner.ID, disk.repo, disk.notOurs(), calls)
 
@@ -180,11 +176,15 @@ func TestAFolderInASandboxBelongsToTheThread(t *testing.T) {
 	d.sql(`UPDATE threads SET cwd = $2 WHERE id = $1`, d.joined.ID, disk.outside)
 	checkFolders(t, d.sharingFixture, "viewer of the other thread", d.viewerTok, tgt, d.owner.ID, disk.repo, []string{disk.outside}, reads(calls))
 	// The folder that is stored for a project is not one of the sandbox.
-	rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, map[string]any{"targetId": tgt, "cwd": disk.outside})
-	if rec.Code != http.StatusOK {
-		t.Errorf("the project's folder: %d %s", rec.Code, rec.Body)
+	for _, by := range []struct {
+		token string
+		want  int
+	}{{d.viewerTok, 403}, {d.creatorTok, 200}} {
+		if rec := d.do(by.token, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, map[string]any{"targetId": tgt, "cwd": disk.outside}); rec.Code != by.want {
+			t.Errorf("the project's folder: %d %s, want %d", rec.Code, rec.Body, by.want)
+		}
 	}
-	checkFolders(t, d.sharingFixture, "viewer who moved the project", d.viewerTok, tgt, d.owner.ID, disk.repo, []string{disk.outside}, reads(calls))
+	checkFolders(t, d.sharingFixture, "viewer after the project moved", d.viewerTok, tgt, d.owner.ID, disk.repo, []string{disk.outside}, reads(calls))
 	// A captain's home is for the captain itself.
 	home := disk.home + "/.ton618/bots/cap"
 	disk.write(home+"/note.txt", "fine\n")
@@ -209,10 +209,21 @@ func (d *folderDisk) checkFilesAndPictures(f *sharingFixture, token, targetID, t
 			}
 		}
 	}
-	d.write(d.outside+"/shot.png", "picture")
-	d.write(d.temp+"/shot.png", "picture")
+	for _, p := range []string{d.outside + "/shot.png", d.outside + "/two words.png", d.outside + "/other.png", d.temp + "/shot.png", d.repo + "/ours.png"} {
+		d.write(p, "picture")
+	}
+	say := func(kind, text string) {
+		d.t.Helper()
+		if _, err := f.store.Pool().Exec(f.ctx, `INSERT INTO thread_blocks (id, thread_id, kind, seq, payload) VALUES ($1, $2, $3, 1, jsonb_build_object('content', $4::text))`,
+			"b-"+randomHex(8), threadID, kind, text); err != nil {
+			d.t.Fatal(err)
+		}
+	}
+	say("text", "Look: ![shot]("+d.outside+"/shot.png) and ![two](file://"+d.outside+"/two%20words.png) and ![key]("+d.temp+"/shot.png)")
+	say("tool_call", d.outside+"/other.png") // what a tool printed names nothing
 	for p, want := range map[string]int{
-		d.outside + "/shot.png": 200, "temp.png": 404, "home.png": 404, d.repo + "/temp.png": 404, d.temp + "/shot.png": 404, "/nonexistent/a.png": 404,
+		d.outside + "/shot.png": 200, d.outside + "/two words.png": 200, d.outside + "/other.png": 404, "ours.png": 200, d.repo + "/ours.png": 200,
+		"temp.png": 404, "home.png": 404, d.repo + "/temp.png": 404, d.temp + "/shot.png": 404, "/nonexistent/a.png": 404,
 	} {
 		rec := f.do(token, f.teamWS.ID, http.MethodGet, "/api/threads/"+threadID+"/image?path="+url.QueryEscape(p), nil)
 		if rec.Code != want || strings.Contains(rec.Body.String(), madeUp) {
@@ -221,7 +232,146 @@ func (d *folderDisk) checkFilesAndPictures(f *sharingFixture, token, targetID, t
 	}
 }
 
-// Everybody who sees a project can change its name and its folder. Neither says where a thread works in its sandbox.
+// The page asks for the changes of a thread in a sandbox like for its files (TON-506).
+func TestChangesOfAThreadInASandbox(t *testing.T) {
+	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
+	disk := newFolderDisk(t)
+	tgt := db.CloudTargetID(d.teamWS.ID)
+	d.sql(`UPDATE threads SET cwd = $2 WHERE id = $1`, d.owner.ID, disk.repo)
+	git := folderCall{method: "GET", path: "/git"}
+	d.sql(`UPDATE cloud_sandboxes SET state = 'paused' WHERE id = $1`, d.st.Row.ID)
+	if status, code, _ := git.in(d.sharingFixture, d.viewerTok, tgt, d.owner.ID, disk.repo); status != http.StatusConflict || code != "sandbox_not_running" {
+		t.Errorf("a paused sandbox: %d %s", status, code)
+	}
+	d.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode(sandbox.NodeIDFor(d.st.Row.ID), d.teamWS.ID, "", ""))
+	d.sql(`UPDATE cloud_sandboxes SET state = 'running' WHERE id = $1`, d.st.Row.ID)
+	disk.write(disk.repo+"/main.txt", "fine\nmore\n")
+	disk.write(disk.repo+"/说明.md", "new\n")
+	var st protocol.GitStatusAndDiff
+	d.get(d.viewerTok, "/api/targets/"+tgt+"/git?threadId="+d.owner.ID+"&cwd="+url.QueryEscape(disk.repo), &st)
+	has := func(p string) bool {
+		return slices.ContainsFunc(st.Files, func(f protocol.GitFileChange) bool { return f.Path == p })
+	}
+	if !st.IsRepo || !has("main.txt") || !has("说明.md") {
+		t.Errorf("changes: %+v", st.Files)
+	}
+
+	// The captain's Drive in the sandbox is for those who can open the captain.
+	disk.write(disk.repo+"/.drive/plan.md", "fine\n")
+	plan := folderCall{method: "GET", path: "/file?path=" + url.QueryEscape(".drive/plan.md")}
+	files := folderCall{method: "GET", path: "/files"}
+	for _, visibility := range []string{"workspace", "private"} {
+		d.sql(`UPDATE threads SET visibility = $2 WHERE id = $1`, d.owner.CaptainID, visibility)
+		status, _, _ := plan.in(d.sharingFixture, d.viewerTok, tgt, d.owner.ID, disk.repo)
+		_, _, list := files.in(d.sharingFixture, d.viewerTok, tgt, d.owner.ID, disk.repo)
+		if open := visibility == "workspace"; (status == http.StatusOK) != open || strings.Contains(list, "plan.md") != open || !strings.Contains(list, "main.txt") {
+			t.Errorf("Drive of a %s captain: %d %s", visibility, status, list)
+		}
+	}
+}
+
+func TestProjectFoldersFollowTheSameRule(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	tgt := "tgt-" + f.teamWS.ID
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode("node-"+f.teamWS.ID, f.teamWS.ID, "", ""))
+	if _, err := f.store.CreateTarget(f.ctx, protocol.ExecutionTarget{ID: "tgt2-" + f.teamWS.ID, WorkspaceID: f.teamWS.ID, NodeID: "node-" + f.teamWS.ID, Name: "Second", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", TargetID: tgt, Cwd: disk.repo, CreatedByUserID: f.editor.ID,
+		RepoURL: "https://github.com/acme/widgets.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Dir(disk.repo) + "/plain"
+	disk.write(plain+"/a.txt", "x")
+	move := func(token, folder string) (int, string) {
+		rec := f.do(token, f.teamWS.ID, http.MethodPatch, "/api/projects/"+proj.ID, map[string]any{"cwd": folder})
+		return rec.Code, codeOf(rec)
+	}
+	for _, tc := range []struct {
+		who, token, folder string
+		status             int
+		code               string
+	}{
+		{"another member", f.viewerTok, disk.outside, 403, "forbidden"},
+		{"another member", f.viewerTok, disk.repo, 200, ""}, // it is there already
+		{"owner", f.editorTok, plain, 400, "not_a_git_repo"},
+		{"owner", f.editorTok, disk.home + "/.ton618", 422, "unsafe_path"},
+		{"owner", f.editorTok, disk.temp, 422, "unsafe_path"},
+		{"owner", f.editorTok, disk.repo + "/linked", 200, ""}, // a repository, which a new project could use too
+		{"admin", f.adminTok, plain, 200, ""},
+		{"owner", f.editorTok, disk.repo, 200, ""},
+	} {
+		if status, code := move(tc.token, tc.folder); status != tc.status || code != tc.code {
+			t.Errorf("%s moves the project to %s: %d %s, want %d %s", tc.who, tc.folder, status, code, tc.status, tc.code)
+		}
+	}
+	for folder, want := range map[string]int{disk.temp: 422, disk.home + "/.ton618/claude": 422, plain: 200} {
+		rec := f.do(f.adminTok, f.teamWS.ID, http.MethodPost, "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": "tgt2-" + f.teamWS.ID, "path": folder})
+		if rec.Code != want {
+			t.Errorf("a place of the project at %s: %d %s, want %d", folder, rec.Code, rec.Body, want)
+		}
+	}
+
+	// The overview and the skills show no file that a link in the repository leads to.
+	overview := func() (out protocol.ProjectOverview) {
+		t.Helper()
+		rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodGet, "/api/projects/"+proj.ID+"/overview", nil)
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("overview: %d %s", rec.Code, rec.Body)
+		}
+		return out
+	}
+	if err := os.Symlink(disk.outside+"/env", disk.repo+"/README.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(disk.outside+"/.claude/skills/"+madeUp, disk.repo+"/.claude/skills/linked"); err != nil {
+		t.Fatal(err)
+	}
+	if got := overview(); !got.IsGitRepo || got.ReadmePath != "" || got.ReadmeContent != "" {
+		t.Errorf("a README that is a link: %+v", got)
+	}
+	skills := folderCall{method: "GET", path: "/skills?harness=claude-code"}
+	if _, _, body := skills.in(f, f.viewerTok, tgt, "", disk.repo); strings.Contains(body, madeUp) || !strings.Contains(body, `"ours"`) {
+		t.Errorf("skills: %s", body)
+	}
+	disk.write(disk.repo+"/README.txt", "# Fine\n")
+	if got := overview(); !strings.Contains(got.ReadmeContent, "# Fine") {
+		t.Errorf("the next README: %+v", got)
+	}
+}
+
+// Only the settings of a folder that the caller may use are looked at.
+func TestBypassSettingsOfAFolder(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", disk.home+"/claude-config")
+	tgt := "tgt-" + f.teamWS.ID
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode("node-"+f.teamWS.ID, f.teamWS.ID, "", ""))
+	th := f.thread("workspace", false)
+	if _, err := f.store.Pool().Exec(f.ctx, `UPDATE threads SET cwd = $2 WHERE id = $1`, th.ID, disk.repo); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{disk.repo, disk.outside} {
+		disk.write(dir+"/.claude/settings.json", `{"permissions":{"disableBypassPermissionsMode":"disable"}}`)
+	}
+	for folder, blocked := range map[string]bool{disk.repo: true, disk.outside: false, disk.temp: false, "": false} {
+		rec := f.do(f.editorTok, f.teamWS.ID, http.MethodPost, "/api/targets/"+tgt+"/enable-bypass-permissions", map[string]any{"cwd": folder})
+		var res protocol.EnableBypassPermissionsResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s: %d %s", folder, rec.Code, rec.Body)
+		}
+		if res.StillBlockedBy == "managed" {
+			t.Skip("this computer's own settings forbid it")
+		}
+		if (res.StillBlockedBy == "project") != blocked || res.Enabled == blocked {
+			t.Errorf("in %q: %+v, blocked by the project %v", folder, res, blocked)
+		}
+	}
+}
+
+// The name and the folder of a project say nothing about where a thread works in its sandbox.
 func TestAProjectOpensNoFolderInASandbox(t *testing.T) {
 	d := newSharedDisk(t, "https://github.com/acme/widgets.git")
 	tgt, err := d.store.GetTarget(d.ctx, db.CloudTargetID(d.teamWS.ID))
@@ -242,7 +392,7 @@ func TestAProjectOpensNoFolderInASandbox(t *testing.T) {
 		return slices.DeleteFunc(out, func(f string) bool { return f == "" })
 	}
 	for _, change := range []map[string]any{{}, {"name": "scratch"}, {"targetId": tgt.ID, "cwd": "/workspace/other"}} {
-		if rec := d.do(d.viewerTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, change); rec.Code != http.StatusOK {
+		if rec := d.do(d.creatorTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, change); rec.Code != http.StatusOK {
 			t.Fatalf("change %v: %d %s", change, rec.Code, rec.Body)
 		}
 		if got := folders(`UPDATE threads SET worktree_path = '/home/node/wt', cwd = '/workspace/widgets' WHERE id = $1`); !slices.Equal(got, []string{"/home/node/wt", "/workspace/widgets"}) {
@@ -250,6 +400,19 @@ func TestAProjectOpensNoFolderInASandbox(t *testing.T) {
 		}
 		if got := folders(`UPDATE threads SET worktree_path = '', cwd = '' WHERE id = $1`); !slices.Equal(got, []string{protocol.MachineWorkspaceRoot}) {
 			t.Errorf("a thread without a folder after %v: %v", change, got)
+		}
+		// On a cloud machine there can be other people's work beside it.
+		th, err := d.store.GetThread(d.ctx, d.owner.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		machine := protocol.ExecutionTarget{ID: "tgt-machine", WorkspaceID: d.teamWS.ID, Kind: protocol.TargetKindDocker, MachineID: "m1", DefaultCwd: protocol.MachineWorkspaceRoot}
+		if got, err := d.srv.foldersOfThread(d.ctx, th, machine); err != nil || firstNonEmptyString(got...) != "" {
+			t.Errorf("a thread without a folder on a machine after %v: %v, %v", change, got, err)
+		}
+		ctx := auth.WithPrincipal(d.ctx, auth.Principal{Kind: auth.PrincipalUser, UserID: d.viewer.ID, WorkspaceID: d.teamWS.ID, Role: auth.RoleMember})
+		if got, err := d.srv.usableFolders(httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx), machine, machine.DefaultCwd); err != nil || got.Anywhere || firstNonEmptyString(got.Folders...) != "" {
+			t.Errorf("a machine without a thread after %v: %+v, %v", change, got, err)
 		}
 	}
 }

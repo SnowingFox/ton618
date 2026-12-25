@@ -8,8 +8,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -30,6 +33,43 @@ func (s *Server) askedFolder(w http.ResponseWriter, r *http.Request, tgt protoco
 		return target.Place{}, false
 	}
 	return foundFolder(w, r, exec, cwd, allowed)
+}
+
+// targetToRead resolves {id} for a request that looks at files: the running sandbox of the thread, or the computer.
+func (s *Server) targetToRead(w http.ResponseWriter, r *http.Request) (protocol.ExecutionTarget, target.ExecutionTarget, bool) {
+	tgt, err := s.db.GetTarget(r.Context(), strings.TrimSpace(chi.URLParam(r, "id")))
+	if err != nil {
+		handleDBError(w, err, "target not found")
+		return tgt, nil, false
+	}
+	rt, tgt, ok := s.targetRuntimeFor(r, tgt)
+	switch {
+	case ok:
+	case tgt.Kind == protocol.TargetKindCloud:
+		writeSandboxNotRunning(w)
+		return tgt, nil, false
+	case tgt.MachineID != "" && s.machineAsleep(r.Context(), tgt.ID):
+		writeMachineAsleep(w)
+		return tgt, nil, false
+	default:
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your device is offline")
+		return tgt, nil, false
+	}
+	exec, err := rt.Target(tgt)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "target_error", err.Error())
+		return tgt, nil, false
+	}
+	return tgt, exec, true
+}
+
+// folderForBranches: on a computer the branches of every folder can be listed, names only, because it may be one that is
+// being picked for a new project. In a sandbox the folder is the thread's.
+func (s *Server) folderForBranches(w http.ResponseWriter, r *http.Request, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, cwd string) (target.Place, bool) {
+	if isCloudTargetID(tgt.ID) {
+		return s.askedFolder(w, r, tgt, exec, cwd)
+	}
+	return foundFolder(w, r, exec, cwd, target.AllowedFolders{Anywhere: true})
 }
 
 func foundFolder(w http.ResponseWriter, r *http.Request, exec target.ExecutionTarget, cwd string, allowed target.AllowedFolders) (target.Place, bool) {
@@ -81,7 +121,7 @@ func (s *Server) usableFolders(r *http.Request, tgt protocol.ExecutionTarget, cw
 		if threadID = cloudThreadOf(s.withCloudThread(r)); threadID == "" {
 			return target.AllowedFolders{}, nil
 		}
-	} else if s.cfg.AuthMode != "jwt" || s.targetOwnedBy(ctx, p, tgt) {
+	} else if s.usesWholeComputer(r, tgt) {
 		return target.AllowedFolders{Anywhere: true}, nil
 	}
 	var out []string
@@ -109,7 +149,7 @@ func (s *Server) usableFolders(r *http.Request, tgt protocol.ExecutionTarget, cw
 		if out, err = s.foldersOfProjects(ctx, s.visibleProjects(p, projects), tgt.ID); err != nil {
 			return target.AllowedFolders{}, err
 		}
-		if path.Clean(cwd) == path.Clean(tgt.DefaultCwd) { // where a thread without a project starts
+		if tgt.MachineID == "" && path.Clean(cwd) == path.Clean(tgt.DefaultCwd) { // where a thread without a project starts
 			out = append(out, cwd)
 		}
 	}
@@ -123,7 +163,19 @@ func (s *Server) usableFolders(r *http.Request, tgt protocol.ExecutionTarget, cw
 		}
 		out = append(out, own...)
 	}
-	return target.AllowedFolders{Folders: out}, nil
+	allowed := target.AllowedFolders{Folders: out}
+	if isCloudTargetID(tgt.ID) && len(threads) == 1 {
+		// The captain's Drive in the sandbox is for those who may read it, as for pictures.
+		if id := s.driveCaptainIDForImageThread(ctx, threads[0]); id != "" && !s.canReadCaptainDriveForImage(r, tgt.WorkspaceID, id) {
+			allowed.Without = drive.SandboxDriveDirName
+		}
+	}
+	return allowed, nil
+}
+
+// usesWholeComputer: tgt is the caller's own computer.
+func (s *Server) usesWholeComputer(r *http.Request, tgt protocol.ExecutionTarget) bool {
+	return !isCloudTargetID(tgt.ID) && (s.cfg.AuthMode != "jwt" || s.targetOwnedBy(r.Context(), auth.FromContext(r.Context()), tgt))
 }
 
 // mayUseThreadFolder: looking needs the right to open the thread, everything else the right to write in it.
@@ -140,9 +192,10 @@ func (s *Server) foldersOfThread(ctx context.Context, th protocol.Thread, tgt pr
 		th = parent
 	}
 	var out []string
-	inSandbox := isCloudTargetID(tgt.ID)
-	if inSandbox {
-		if out = append(out, th.WorktreePath, th.Cwd); firstNonEmptyString(out...) == "" {
+	inCloud := isCloudTargetID(tgt.ID) || tgt.MachineID != ""
+	if inCloud {
+		out = append(out, th.WorktreePath, th.Cwd)
+		if isCloudTargetID(tgt.ID) && firstNonEmptyString(out...) == "" { // a cloud machine can have other people's work there
 			out = append(out, protocol.MachineWorkspaceRoot)
 		}
 	} else if folder, err := s.folderRules().ThreadFolder(ctx, th, tgt, nil); err == nil {
@@ -154,8 +207,8 @@ func (s *Server) foldersOfThread(ctx context.Context, th protocol.Thread, tgt pr
 	if th.IsCaptain {
 		out = append(out, th.BotHome)
 	}
-	// In a sandbox the thread names its folder itself. What a project stores is about computers.
-	if inSandbox || strings.TrimSpace(th.ProjectID) == "" {
+	// In the cloud the thread names its folder itself. What a project stores is about computers.
+	if inCloud || strings.TrimSpace(th.ProjectID) == "" {
 		return out, nil
 	}
 	proj, err := s.db.GetProject(ctx, th.ProjectID)

@@ -229,7 +229,11 @@ func (s *Server) handleAddProjectLocation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	exists, resolved := dirExistsOnTarget(ctx, execTarget, path)
+	exists, resolved, home := dirAndHomeOnTarget(ctx, execTarget, path)
+	if err := target.ValidateNotPrivate(resolved, home); err != nil {
+		writeProjectFolderPathError(w, "path", err)
+		return
+	}
 	switch {
 	case exists:
 		// Keep what the person chose ("~/dev/web" reads better than its /Users/… form, and
@@ -347,22 +351,6 @@ func (s *Server) handleRemoveProjectLocation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, s.withProjectLocationsOne(r, fresh))
-}
-
-// dirExistsOnTarget reports whether path is a directory on the target and, when it is, its
-// absolute path there ("~" expanded on the target).
-func dirExistsOnTarget(ctx context.Context, execTarget target.ExecutionTarget, path string) (bool, string) {
-	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	res, err := execTarget.ExecOnce(cctx, target.ExecRequest{
-		Command: `p=` + target.ShellPathExpr(path) + `; [ -d "$p" ] && cd -- "$p" && pwd -P`,
-		Shell:   true,
-		Timeout: 8 * time.Second,
-	})
-	if err != nil || res == nil || res.ExitCode != 0 {
-		return false, ""
-	}
-	return true, strings.TrimSpace(res.Stdout)
 }
 
 // sameDirPath compares two target paths ignoring surrounding space and trailing slashes.

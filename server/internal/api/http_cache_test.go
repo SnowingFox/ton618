@@ -498,7 +498,10 @@ func TestConversationFileCaching(t *testing.T) {
 
 // The device itself answers "not modified": no image bytes leave it on a revalidation.
 func TestReadTargetImageDecidesOnDevice(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(dir, "a.png")
 	data := []byte("\x89PNG\r\n\x1a\ndevice-side")
 	if err := os.WriteFile(file, data, 0o600); err != nil {
