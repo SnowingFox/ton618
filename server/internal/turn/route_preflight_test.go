@@ -88,7 +88,7 @@ func TestRoutePreflightFailsTurnBeforeHarnessStarts(t *testing.T) {
 // and not the (harness, route, model) coherence guard.
 func modelFor(routeID string) string {
 	if routeID == "official" {
-		return "official/anthropic/claude-opus-5-5"
+		return "official/zai/glm-5.4"
 	}
 	return "claude-opus-5-5"
 }

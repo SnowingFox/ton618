@@ -687,6 +687,8 @@ release() {
 
   # The gateway's magpie keys and allow-lists follow this release's routes.json; the gateway
   # itself is handled by upgrade_gateway (the sync leaves it alone).
+  # The tool comes from this release too: an older one would sync the new routes by its own rules.
+  install -m 0755 "$ROOT/current/deploy/lighthouse/magpie/magpie-supply" /usr/local/sbin/magpie-supply
   TON618_GATEWAY_ROUTES="$ROOT/current/deploy/lighthouse/gateway/routes.json" MAGPIE_SUPPLY_SKIP_GATEWAY=1 \
     /usr/local/sbin/magpie-supply sync >/dev/null
   upgrade_gateway "$gw_changed"

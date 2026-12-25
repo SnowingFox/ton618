@@ -47,7 +47,8 @@ import {
   useIsPhone,
 } from "../settings/responsive";
 import { hasIncludedPlan } from "./billing-checkout-model";
-import { creditsNeeds, type CreditsNeed } from "./credits-model";
+import { creditsNeeds, officialUsedUp, type CreditsNeed } from "./credits-model";
+import { OfficialUsedUpDialog } from "./official-used-up-dialog";
 import {
   BillingIntervalToggle,
   BillingUnavailableNotice,
@@ -267,6 +268,7 @@ export function FundingSheet({
   };
 
   if (included || (open && accountQuery.isLoading)) return null;
+  if (account && needsLlm && officialUsedUp(account)) return <OfficialUsedUpDialog account={account} open={open} onOpenChange={onOpenChange} />;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

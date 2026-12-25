@@ -351,5 +351,6 @@ export function getEffortTriggerLabel(effort?: EffortLevel | string): string {
 export function formatUsdPer1M(value?: number): string {
   if (value === undefined || value === null || Number.isNaN(value)) return "—";
   if (value === 0) return "Free";
-  return `$${Number.isInteger(value) ? value : Number(value.toFixed(2))}`;
+  // Small prices keep their digits: "$0.044" is not "$0.04", and "$0.003" is not "$0".
+  return `$${Number(value < 1 ? value.toPrecision(3) : value.toFixed(2))}`;
 }

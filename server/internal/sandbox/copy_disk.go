@@ -67,6 +67,16 @@ func (s *Service) canCopy(e *svcEntry) bool {
 	return can && e.driver.Capabilities().CleanStart && e.driver.Capabilities().Pause
 }
 
+// KeepsCopies reports whether people's files are, or can come, into copies on this server: somebody who asks what happens to
+// them has to read about it (TON-362). Off, those that are there keep their date.
+func (s *Service) KeepsCopies(ctx context.Context) bool {
+	if s.copier != nil && slices.ContainsFunc(s.entries(), s.canCopy) {
+		return true
+	}
+	kept, err := s.db.KeptCloudSaves(ctx)
+	return err == nil && len(kept) > 0
+}
+
 // copyServices are the services that can make copies now.
 func (s *Service) copyServices(ctx context.Context) (ids []string) {
 	for _, e := range s.entries() {
@@ -365,6 +375,9 @@ func copiedEvent(c db.CloudSave, paused *db.CloudEventRow) *db.CloudEventRow {
 	ev.Data = map[string]any{"bytes": c.Bytes, "complete": c.Complete, "threads": len(c.Threads)}
 	if n := len(c.Report.NotSaved); n > 0 {
 		ev.Data["not_saved"], ev.Data["not_saved_count"] = c.Report.NotSaved[:min(n, maxNotSavedNames)], n
+	}
+	if n := len(c.Report.Emptied); n > 0 {
+		ev.Data["emptied"], ev.Data["emptied_count"] = c.Report.Emptied[:min(n, maxNotSavedNames)], n
 	}
 	if n := len(c.Report.Doubts); n > 0 {
 		ev.Data["doubts"] = c.Report.Doubts[:min(n, 5)]

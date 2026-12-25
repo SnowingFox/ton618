@@ -34,6 +34,7 @@ type CloudSave struct {
 // CloudSaveReport names what a save doesn't have.
 type CloudSaveReport struct {
 	NotSaved  []string `json:"notSaved,omitempty"`
+	Emptied   []string `json:"emptied,omitempty"` // secret files without their content in commits that are all there
 	Doubts    []string `json:"doubts,omitempty"`
 	Installed []string `json:"installed,omitempty"`
 }

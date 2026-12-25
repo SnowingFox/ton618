@@ -39,6 +39,7 @@ const (
 	SourceIncludedModel   = "included_model"
 	SourceBalance         = "balance"
 	SourceExternal        = "external"
+	SourceFree            = "free" // the person's free allowance for Official models, amount 0
 )
 
 // Out-of-credits policies (billing_accounts.out_of_credits_policy).
@@ -61,6 +62,11 @@ const (
 	CodeOutOfCredits   = "out_of_credits"
 	CodeUnknownSize    = "unknown_size"
 	CodeUnavailable    = "billing_unavailable"
+	// CodeFreeModelsUsedUp: the calls of this month cost what the service allows (TON-490).
+	CodeFreeModelsUsedUp = "free_models_used_up"
+	CodeRateLimited      = "rate_limited"
+	// CodeFreeModelsTooLittle: something is left, but this call costs more; a cheaper model still runs.
+	CodeFreeModelsTooLittle = "free_models_too_little"
 )
 
 // BalanceOnlyMemoryCapGB is the awake-memory cap of a workspace with purchased balance and no
@@ -216,6 +222,8 @@ type Ledger struct {
 	cloud cloudGate
 	// freeCloud: unit minutes a month that every person has for nothing (SetCloudFree).
 	freeCloud atomic.Int64
+	// freeModels: what every person has of the Official models for nothing (SetModelFree).
+	freeModels atomic.Pointer[ModelFreeLimits]
 }
 
 var _ Service = (*Ledger)(nil)

@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
+import { connection } from "next/server"
 import { AD_TOPICS } from "@ton618/core/ads/ad-topics"
+import { COPIES_NOTICE, serverKeepsCopies } from "@ton618/core/cloud/copies-notice"
 
 import { Container } from "@/components/site/primitives"
 import { SiteFooter } from "@/components/site/site-footer"
@@ -100,11 +102,15 @@ const CLOUD = {
   zh: "如果你在 ton618.ai-skills.sh 上用 Cloud 运行对话，你的代码、你发给 AI 的消息和它生成的文件会在 Agent37（agent37.com）位于美国的机器上。沙盒删除后，Agent37 还会保留一份备份 7 天。不使用 Cloud，就不会有任何内容发给 Agent37。",
 }
 
-function Cloud({ lang, title, body }: { lang: "en" | "zh-CN"; title: string; body: string }) {
+function Cloud({ lang, title, body }: { lang: "en" | "zh-CN"; title: string; body: string[] }) {
   return (
     <section lang={lang} className="max-w-[68ch]">
       <h2 className="text-[28px] leading-tight font-[550] tracking-[-0.03em]">{title}</h2>
-      <p className="mt-4 text-[15px] leading-7 text-pretty text-muted-foreground">{body}</p>
+      {body.map((p) => (
+        <p key={p} className="mt-4 text-[15px] leading-7 text-pretty text-muted-foreground">
+          {p}
+        </p>
+      ))}
     </section>
   )
 }
@@ -139,7 +145,9 @@ function Article({ lang, title, since, blocks, topics, contact }: { lang: "en" |
 
 const link = "font-medium text-foreground underline underline-offset-4 hover:opacity-70"
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  await connection() // asked for each visitor: the switch for copies is the server's, and it can change without a new build
+  const copies = await serverKeepsCopies(process.env.TON618_INTERNAL_SERVER_URL || process.env.TON618_SERVER_URL)
   return (
     <>
       <SiteHeader />
@@ -182,7 +190,7 @@ export default function PrivacyPage() {
               />
             </div>
             <div id="cloud" className="scroll-mt-24">
-              <Cloud lang="en" title="What happens when you use Cloud" body={CLOUD.en} />
+              <Cloud lang="en" title="What happens when you use Cloud" body={copies ? [CLOUD.en, COPIES_NOTICE.en] : [CLOUD.en]} />
             </div>
             <div id="zh" className="scroll-mt-24">
               <Article
@@ -202,7 +210,7 @@ export default function PrivacyPage() {
                 }
               />
             </div>
-            <Cloud lang="zh-CN" title="隐私说明：Cloud" body={CLOUD.zh} />
+            <Cloud lang="zh-CN" title="隐私说明：Cloud" body={copies ? [CLOUD.zh, COPIES_NOTICE.zh] : [CLOUD.zh]} />
           </div>
         </Container>
       </main>

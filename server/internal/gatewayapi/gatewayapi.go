@@ -135,6 +135,8 @@ func mac(payload string, key []byte) []byte {
 // run-time error UX keys off these only.
 const (
 	CodeOutOfCredits        = "out_of_credits"          // 402: the workspace's credits can't cover the call
+	CodeFreeModelsUsedUp    = "free_models_used_up"     // 402: the calls of this month cost what the service allows
+	CodeFreeModelsTooLittle = "free_models_too_little"  // 402: the call costs more than what is left; a cheaper one may run
 	CodeRateLimited         = "rate_limited"            // 429: the caller's own rate limit
 	CodeSupplyExhausted     = "supply_exhausted"        // 429: every operator account for the model is used up
 	CodeUpstreamBusy        = "upstream_busy"           // 429/529: provider rate limit or overload
@@ -154,6 +156,8 @@ type ReserveRequest struct {
 	UserID      string `json:"userId"`
 	RequestID   string `json:"requestId"`
 	Micros      int64  `json:"micros"`
+	// MinMicros is what the call costs at least: its prompt and a short answer.
+	MinMicros int64 `json:"minMicros,omitempty"`
 }
 
 // ReserveResponse is the hold, or a refusal.
@@ -162,9 +166,11 @@ type ReserveResponse struct {
 	Micros  int64  `json:"micros"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// MaxOutputTokens: the person's free allowance pays, so the answer is bounded and the whole call has to fit into the hold.
+	MaxOutputTokens int64 `json:"maxOutputTokens,omitempty"`
 }
 
-// ExtendRequest grows a hold mid-stream.
+// ExtendRequest grows a hold, or keeps it from expiring.
 type ExtendRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	RequestID   string `json:"requestId"`
@@ -183,35 +189,38 @@ const (
 	// UsageEstimate: an operator subscription served the owner (or team); never billed, recorded
 	// as an estimated cost at list price.
 	UsageEstimate = "estimate"
-	// UsageRelease: the call produced no usage; the hold is released.
+	// UsageRelease: the call surely cost nothing; the hold is given back.
 	UsageRelease = "release"
+	// UsageUnknown: nobody knows what the call cost. The person pays nothing, and the service counts the whole hold as spent.
+	UsageUnknown = "unknown"
 )
 
 // UsageReport is what one Official request used. Idempotent on RequestID.
 type UsageReport struct {
-	Kind             string    `json:"kind"`
-	WorkspaceID      string    `json:"workspaceId"`
-	UserID           string    `json:"userId"`
-	APIKeyID         string    `json:"apiKeyId,omitempty"`
-	ThreadID         string    `json:"threadId,omitempty"`
-	TurnID           string    `json:"turnId,omitempty"`
-	RequestID        string    `json:"requestId"`
-	Tier             Tier      `json:"tier"`
-	ModelKey         string    `json:"modelKey"`
-	Endpoint         string    `json:"endpoint"`
-	ServedBy         string    `json:"servedBy,omitempty"` // provider/account from magpie
-	Status           int       `json:"status"`
-	ErrorCode        string    `json:"errorCode,omitempty"`
-	InputTokens      int64     `json:"inputTokens"`
-	OutputTokens     int64     `json:"outputTokens"`
-	CacheReadTokens  int64     `json:"cacheReadTokens"`
-	CacheWriteTokens int64     `json:"cacheWriteTokens"`
-	ListCostMicros   int64     `json:"listCostMicros"`
-	UpstreamCost     string    `json:"upstreamCost,omitempty"`
-	Stream           bool      `json:"stream"`
-	LatencyMS        int64     `json:"latencyMs"`
-	TTFBMS           int64     `json:"ttfbMs"`
-	Started          time.Time `json:"started"`
+	Kind             string `json:"kind"`
+	WorkspaceID      string `json:"workspaceId"`
+	UserID           string `json:"userId"`
+	APIKeyID         string `json:"apiKeyId,omitempty"`
+	ThreadID         string `json:"threadId,omitempty"`
+	TurnID           string `json:"turnId,omitempty"`
+	RequestID        string `json:"requestId"`
+	Tier             Tier   `json:"tier"`
+	ModelKey         string `json:"modelKey"`
+	Endpoint         string `json:"endpoint"`
+	ServedBy         string `json:"servedBy,omitempty"` // provider/account from magpie
+	Status           int    `json:"status"`
+	ErrorCode        string `json:"errorCode,omitempty"`
+	InputTokens      int64  `json:"inputTokens"`
+	OutputTokens     int64  `json:"outputTokens"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	ListCostMicros   int64  `json:"listCostMicros"`
+	// UpstreamMicros is what the provider says a billed call cost. Only an older gateway leaves it out.
+	UpstreamMicros *int64    `json:"upstreamMicros,omitempty"`
+	Stream         bool      `json:"stream"`
+	LatencyMS      int64     `json:"latencyMs"`
+	TTFBMS         int64     `json:"ttfbMs"`
+	Started        time.Time `json:"started"`
 }
 
 // UsageResponse reports what was charged.

@@ -117,7 +117,8 @@ func TestPatchRefusesIncompatibleModel(t *testing.T) {
 		wantBad bool
 	}{
 		{protocol.HarnessClaudeCode, "subscription:codex", "gpt-6.3-astra", true},
-		{protocol.HarnessCodex, "official", "official/anthropic/claude-opus-5-5", true},
+		{protocol.HarnessCodex, "official", "official/zai/glm-5.4", true},
+		{protocol.HarnessClaudeCode, "official", "official/anthropic/claude-opus-5-5", true},
 		{protocol.HarnessClaudeCode, "official", "official/openai/gpt-6.3-astra", false},
 		{protocol.HarnessCodex, "subscription:codex", "gpt-6.3-astra", false},
 		// An offline device's Magpie isn't in the catalog right now: accepted, preflight decides.

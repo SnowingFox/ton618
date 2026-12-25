@@ -39,7 +39,7 @@ func TestOfficialCatalogShape(t *testing.T) {
 		}
 	}
 	// Capy reference list from TON-63 (free-with-ads variants excluded).
-	for _, id := range []string{"anthropic/claude-opus-5-5", "openai/gpt-6.1-terra", "xai/grok-4.5", "moonshotai/kimi-k3.1-pro",
+	for _, id := range []string{"zai/glm-5.4", "deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4-pro-0813", "openai/gpt-6.1-terra", "xai/grok-4.5", "moonshotai/kimi-k3.1-pro",
 		"zai/glm-5.3-flash", "deepseek/deepseek-v4-flash-0731", "google/gemini-3.8-flash", "qwen/qwen3.8-max", "minimax/minimax-m4"} {
 		if !seen[id] {
 			t.Fatalf("missing %s", id)
@@ -48,8 +48,39 @@ func TestOfficialCatalogShape(t *testing.T) {
 	if seen["zai/glm-5.3-flash-ads"] || seen["deepseek/deepseek-v4.1-flash-ads"] {
 		t.Fatal("free-with-ads variants must not be listed")
 	}
-	if len(seen) != 28 {
-		t.Fatalf("catalog has %d models, want 28", len(seen))
+	if len(seen) != 24 || makers["anthropic"] {
+		t.Fatalf("catalog has %d models, want 24 and none of Anthropic", len(seen))
+	}
+}
+
+// Official offers no Claude, but a person's own key, Magpie and old turns still know its name, price and family.
+func TestRetiredModelsStayKnown(t *testing.T) {
+	for _, id := range []string{"anthropic/claude-opus-5-5", "official/anthropic/claude-haiku-5-5", "claude-fable-5-2", "zai/glm-5.3"} {
+		if m, ok := LookupOfficialModel(id); ok {
+			t.Errorf("Official offers %s", m.ID)
+		}
+		if m, ok := LookupKnownModel(id); !ok || !m.Retired || ModelDisplayName(id) != m.Name || PricingForModelKey(id) == nil {
+			t.Errorf("%s is not known any more: %+v", id, m)
+		}
+	}
+	if m, ok := LookupModelFamily("team-relay/claude-opus-5-5"); !ok || len(m.Efforts) != 5 {
+		t.Errorf("family of a person's own Claude: %+v %v", m, ok)
+	}
+}
+
+// What a new thread starts with is cheap: with a free allowance an expensive one is gone after two calls.
+func TestFeaturedOfficialModelsAreCheap(t *testing.T) {
+	codex := 0
+	for _, m := range OfficialCatalog() {
+		if (m.Featured || m.Default) && (m.Input > 0.2 || m.Output > 1) {
+			t.Errorf("%s costs %v / %v", m.ID, m.Input, m.Output)
+		}
+		if m.Featured && m.Maker == "openai" {
+			codex++
+		}
+	}
+	if codex != 1 {
+		t.Errorf("Codex has %d models to start with, want 1", codex)
 	}
 }
 
@@ -78,7 +109,7 @@ func TestOfficialEntryFields(t *testing.T) {
 	if !ok {
 		t.Fatal("lookup by key failed")
 	}
-	if _, ok := LookupOfficialModel("claude-opus-5-5"); !ok {
+	if _, ok := LookupOfficialModel("glm-5.4"); !ok {
 		t.Fatal("lookup by bare name failed")
 	}
 	e := m.Entry()
@@ -132,17 +163,17 @@ func TestOfficialSourceAvailability(t *testing.T) {
 		t.Fatalf("unreachable upstream: %+v %+v", down.Provider, down.Models[0])
 	}
 
-	// A gateway status wins: only Anthropic routed.
+	// A gateway status wins: only Z.ai routed.
 	src := NewOfficialSource("", "")
 	src.SetStatus(func(maker string) (bool, string) {
-		if maker == "anthropic" || maker == "" {
+		if maker == "zai" || maker == "" {
 			return true, ""
 		}
 		return false, "Official gateway not configured"
 	})
 	res, _ = src.Discover(context.Background(), nil, "")
 	for _, m := range res.Models {
-		if (m.Maker == "anthropic") == m.Unavailable {
+		if (m.Maker == "zai") == m.Unavailable {
 			t.Fatalf("model %s disabled=%v", m.Key, m.Unavailable)
 		}
 	}

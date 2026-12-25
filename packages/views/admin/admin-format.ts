@@ -87,6 +87,7 @@ export const LEDGER_SOURCE_LABEL: Record<string, string> = {
   included_model: "Included model credits",
   balance: "Balance",
   external: "External",
+  free: "Free models",
 };
 
 /**

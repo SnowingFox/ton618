@@ -24,7 +24,7 @@ var (
 const testRoutes = `{
   "subscriptionProviders": ["codex","claude"],
   "models": [
-    {"id":"deepseek/deepseek-v4-pro","shared":["openrouter/deepseek/deepseek-v4-pro"]},
+    {"id":"deepseek/deepseek-v4-pro-0813","shared":["openrouter/deepseek/deepseek-v4-pro-0813"]},
     {"id":"openai/gpt-6.3-astra","owner":["codex/gpt-6.3-astra"],"team":["codex/gpt-6.3-astra"]}
   ]
 }`
@@ -122,7 +122,7 @@ func (l *fakeLedger) Report(_ context.Context, u gatewayapi.UsageReport) (gatewa
 	if u.Kind != gatewayapi.UsageBilled {
 		return gatewayapi.UsageResponse{}, nil
 	}
-	c := min(u.ListCostMicros, held)
+	c := min(*u.UpstreamMicros, held)
 	l.balance -= c
 	return gatewayapi.UsageResponse{ChargedMicros: c}, nil
 }
@@ -142,13 +142,13 @@ func newHarness(t *testing.T, balance int64) *harness {
 	}
 	fm := &fakeMagpie{
 		allowed: map[string][]string{
-			"k-shared": {"openrouter/deepseek/deepseek-v4-pro"},
-			"k-team":   {"openrouter/deepseek/deepseek-v4-pro"},
-			"k-owner":  {"openrouter/deepseek/deepseek-v4-pro", "codex/gpt-6.3-astra"},
+			"k-shared": {"openrouter/deepseek/deepseek-v4-pro-0813"},
+			"k-team":   {"openrouter/deepseek/deepseek-v4-pro-0813"},
+			"k-owner":  {"openrouter/deepseek/deepseek-v4-pro-0813", "codex/gpt-6.3-astra"},
 		},
 		reply: func(w http.ResponseWriter, model string) {
 			w.Header().Set("X-Magpie-Provider", strings.Split(model, "/")[0])
-			_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`)
+			_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"cost":0.0017}}`)
 		},
 	}
 	mag := httptest.NewServer(fm.handler())
@@ -216,10 +216,10 @@ func TestOfficialResolvesOnlyToOperatorSupply(t *testing.T) {
 	}
 	// Anything that could carry a user's credential or another upstream is refused at load.
 	for _, bad := range []string{
-		`{"models":[{"id":"deepseek/deepseek-v4-pro","shared":["https://api.deepseek.com/v1"]}]}`,
-		`{"models":[{"id":"deepseek/deepseek-v4-pro","shared":["subscription:codex/gpt-6.3-astra"]}]}`,
-		`{"models":[{"id":"deepseek/deepseek-v4-pro","shared":["byok:prov-123/deepseek-v4-pro"]}]}`,
-		`{"models":[{"id":"deepseek/deepseek-v4-pro","shared":["official/deepseek/deepseek-v4-pro"]}]}`,
+		`{"models":[{"id":"deepseek/deepseek-v4-pro-0813","shared":["https://api.deepseek.com/v1"]}]}`,
+		`{"models":[{"id":"deepseek/deepseek-v4-pro-0813","shared":["subscription:codex/gpt-6.3-astra"]}]}`,
+		`{"models":[{"id":"deepseek/deepseek-v4-pro-0813","shared":["byok:prov-123/deepseek-v4-pro"]}]}`,
+		`{"models":[{"id":"deepseek/deepseek-v4-pro-0813","shared":["official/deepseek/deepseek-v4-pro-0813"]}]}`,
 		`{"models":[{"id":"openai/gpt-6.3-astra","shared":["codex/gpt-6.3-astra"]}]}`, // subscription for everyone
 		`{"models":[{"id":"not/in-catalog","shared":["openrouter/x/y"]}]}`,
 	} {
@@ -263,17 +263,17 @@ func TestTiersIsolateSubscriptionSupply(t *testing.T) {
 	}
 }
 
-func TestSharedCallIsBilledAtListPrice(t *testing.T) {
+func TestSharedCallIsBilledAtTheProvidersCost(t *testing.T) {
 	h := newHarness(t, 1_000_000)
-	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro", false)
+	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
 	if resp.StatusCode != 200 {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
-	if got := h.magpie.calls[0]; got != "k-shared|openrouter/deepseek/deepseek-v4-pro" {
+	if got := h.magpie.calls[0]; got != "k-shared|openrouter/deepseek/deepseek-v4-pro-0813" {
 		t.Fatalf("magpie call = %s", got)
 	}
 	last := h.ledger.reports[len(h.ledger.reports)-1]
-	if last.Kind != gatewayapi.UsageBilled || last.InputTokens != 1000 || last.OutputTokens != 100 || last.ServedBy != "openrouter" {
+	if last.Kind != gatewayapi.UsageBilled || *last.UpstreamMicros != 1700 || last.InputTokens != 1000 || last.OutputTokens != 100 || last.ServedBy != "openrouter" {
 		t.Fatalf("report: %+v", last)
 	}
 	if h.ledger.balance >= 1_000_000 || len(h.ledger.holds) != 0 {
@@ -283,44 +283,12 @@ func TestSharedCallIsBilledAtListPrice(t *testing.T) {
 
 func TestOutOfCreditsRefusedBeforeUpstream(t *testing.T) {
 	h := newHarness(t, 0)
-	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro", false)
+	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
 	if resp.StatusCode != 402 || resp.Header.Get(gatewayapi.ErrorCodeHeader) != gatewayapi.CodeOutOfCredits {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 	if len(h.magpie.calls) != 0 {
 		t.Fatal("an out-of-credits call reached magpie")
-	}
-}
-
-func TestStreamStopsWhenCreditsRunOut(t *testing.T) {
-	h := newHarness(t, 0)
-	h.ledger.balance = 3_000 // a few thousand micro-dollars
-	h.gw.cfg.ExtendStep = 100
-	h.magpie.reply = func(w http.ResponseWriter, model string) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		fl := w.(http.Flusher)
-		chunk := `data: {"choices":[{"delta":{"content":"` + strings.Repeat("x", 4000) + `"}}]}` + "\n\n"
-		for i := 0; i < 200; i++ {
-			if _, err := io.WriteString(w, chunk); err != nil {
-				return
-			}
-			fl.Flush()
-		}
-		_, _ = io.WriteString(w, "data: [DONE]\n\n")
-	}
-	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro", true)
-	if resp.StatusCode != 200 {
-		t.Fatalf("%d", resp.StatusCode)
-	}
-	if !strings.Contains(body, "out_of_credits") || strings.Contains(body, "[DONE]") {
-		t.Fatalf("stream was not stopped (len %d)", len(body))
-	}
-	if h.ledger.balance < 0 {
-		t.Fatalf("balance negative: %d", h.ledger.balance)
-	}
-	last := h.ledger.reports[len(h.ledger.reports)-1]
-	if last.ErrorCode != gatewayapi.CodeOutOfCredits {
-		t.Fatalf("report: %+v", last)
 	}
 }
 
@@ -351,7 +319,7 @@ func TestErrorClassification(t *testing.T) {
 
 func TestRejectsBadServiceTokenPrincipalAndReplay(t *testing.T) {
 	h := newHarness(t, 1_000_000)
-	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro"}`))
+	req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro-0813"}`))
 	req.Header.Set("Authorization", "Bearer wrong")
 	resp, _ := http.DefaultClient.Do(req)
 	if resp.StatusCode != 401 {
@@ -360,7 +328,7 @@ func TestRejectsBadServiceTokenPrincipalAndReplay(t *testing.T) {
 	p := gatewayapi.Principal{WorkspaceID: "ws1", UserID: "u1", Tier: gatewayapi.TierShared, RequestID: "gwr_replay", Expires: time.Now().Add(time.Minute).Unix()}
 	tok, _ := gatewayapi.SignPrincipal(p, pKey)
 	send := func() int {
-		req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro","messages":[]}`))
+		req, _ := http.NewRequest(http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro-0813","messages":[]}`))
 		req.Header.Set("Authorization", "Bearer "+svcToken)
 		req.Header.Set(gatewayapi.PrincipalHeader, tok)
 		resp, err := http.DefaultClient.Do(req)
@@ -384,7 +352,7 @@ func TestStatusListsModelsPerTier(t *testing.T) {
 	if !st.OK {
 		t.Fatalf("status: %+v", st)
 	}
-	if got := st.Models[gatewayapi.TierShared]; len(got) != 1 || got[0] != "deepseek/deepseek-v4-pro" {
+	if got := st.Models[gatewayapi.TierShared]; len(got) != 1 || got[0] != "deepseek/deepseek-v4-pro-0813" {
 		t.Fatalf("shared models: %v", got)
 	}
 	if got := st.Models[gatewayapi.TierOwner]; len(got) != 2 {

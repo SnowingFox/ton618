@@ -6,10 +6,11 @@ import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mj
 
 let browser;
 let script;
+let section;
 let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
-  [script, css] = await Promise.all([buildFixture("packages/views/cloud/__tests__/sandbox-drawer.fixture.tsx"), buildAppCss()]);
+  [script, section, css] = await Promise.all([buildFixture("packages/views/cloud/__tests__/sandbox-drawer.fixture.tsx"), buildFixture("packages/views/settings/__tests__/sandboxes-section.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
 }, 60_000);
 afterAll(async () => {
@@ -19,6 +20,7 @@ afterAll(async () => {
 const THREADS = [{ id: "t1", code: "TH-12", title: "Build the settings page" }, { id: "t2", code: "TH-13", title: "Write the tests" }];
 const COPY = { id: "sav_1", at: "2026-12-25T01:30:00Z", bytes: 48_300_000, complete: true, threads: THREADS };
 const PARTLY = { id: "sav_2", at: "2026-12-25T03:10:00Z", bytes: 51_200_000, complete: false, notSaved: ["app/.env", "deploy/key.pem", "a.pem", "b.pem"], notSavedCount: 4, threads: THREADS };
+const EMPTIED = { id: "sav_3", at: "2026-12-25T04:20:00Z", bytes: 53_100_000, complete: false, emptied: ["app/.env"], emptiedCount: 1, threads: [THREADS[0]] };
 
 const PROVIDER = { id: "e2b", label: "E2B", available: true, pause: true, metrics: false, logs: false };
 
@@ -54,7 +56,54 @@ async function open(copies, { width = 900, dark = false } = {}) {
   return page;
 }
 
+/** The Sandboxes part of the settings, with this answer of the server about Cloud. */
+async function openSection(config, { width = 900, dark = false } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 700 } });
+  page.setDefaultTimeout(5000);
+  await page.routeWebSocket(/.*/, () => undefined);
+  await page.route("**/*", (route) => {
+    const { pathname: path } = new URL(route.request().url());
+    if (path === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
+    if (path === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: section });
+    if (!path.startsWith("/api/")) {
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
+    }
+    if (path === "/api/cloud") return route.fulfill({ json: { enabled: true, provider: PROVIDER, sizes: [], limits: {}, ...config } });
+    if (path === "/api/cloud/memory") return route.fulfill({ json: { usedMb: 0, allowedMb: 16384, sandboxes: [] } });
+    return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "not here" } } });
+  });
+  await page.goto("https://fixture.invalid/");
+  await page.getByRole("heading", { name: "Sandboxes" }).waitFor();
+  await page.waitForTimeout(300);
+  return page;
+}
+
 describe.skipIf(!hasChromium())("copies of a sandbox's files", () => {
+  test("one without the secret files in its commits says that it isn't complete", async () => {
+    const page = await open([EMPTIED, COPY]);
+    try {
+      const rows = page.locator('[data-slot="cloud-disk-copies"] li');
+      expect(await rows.nth(0).innerText()).toContain("not complete");
+      expect(await rows.nth(0).innerText()).toContain("Every commit is in it, but not the content of app/.env");
+      expect(await rows.nth(1).innerText()).not.toContain("complete");
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("people read about the copies only where the server keeps some", async () => {
+    for (const copies of [true, false, undefined]) {
+      const page = await openSection({ copies });
+      try {
+        const notice = page.locator('[data-slot="cloud-copies-notice"]');
+        expect(await notice.count()).toBe(copies ? 1 : 0);
+        if (copies) expect(await notice.innerText()).toContain("keeps a copy of the files");
+      } finally {
+        await page.close();
+      }
+    }
+  }, 20_000);
+
   test("each has its time, what it lacks and a link to a ZIP file", async () => {
     const page = await open([PARTLY, COPY]);
     try {
@@ -94,10 +143,13 @@ describe.skipIf(!hasChromium())("copies of a sandbox's files", () => {
   if (process.env.SHOTS) {
     for (const [name, options] of [["light", {}], ["dark", { dark: true }], ["phone", { width: 375 }]]) {
       test(`shot: ${name}`, async () => {
-        const page = await open([PARTLY, COPY], options);
+        const page = await open([EMPTIED, PARTLY, COPY], options);
         await page.waitForTimeout(400);
         await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
         await page.close();
+        const settings = await openSection({ copies: true }, options);
+        await settings.screenshot({ path: `${process.env.SHOTS}/settings-${name}.png` });
+        await settings.close();
       }, 20_000);
     }
   }

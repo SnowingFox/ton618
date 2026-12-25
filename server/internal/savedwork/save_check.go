@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // ErrNotTheSame: a save was read back, and it doesn't bring back what was there.
@@ -20,7 +21,8 @@ type Proof struct {
 	Digest string
 
 	Complete  bool     // everything that the save promises came back
-	NotSaved  []string // by name: secret files, files over the limit, and the Git state of a repository
+	NotSaved  []string // by name: secret files, files over the limit, and the Git data of a repository or a part of it
+	Emptied   []string // by path: files in Git without their content. The commits with them are there (Clone.Secret)
 	Doubts    []string // why the list itself may not be all
 	Installed []string // packages and caches. No save has them, and that is no fault of it
 }
@@ -33,7 +35,8 @@ func (m Manifest) restored() Inventory {
 			out.Files.Entries = append(out.Files.Entries, e)
 		}
 	}
-	for _, c := range out.Git.Clones {
+	for i, c := range out.Git.Clones {
+		out.Git.Clones[i].Pathless = nil
 		for _, w := range c.Worktrees {
 			out.Files.Repositories = append(out.Files.Repositories, w.Path)
 		}
@@ -47,10 +50,18 @@ func (m Manifest) proof() Proof {
 	for _, c := range m.Inventory.Git.Clones {
 		if !c.saved() {
 			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git"))
+			continue
+		}
+		for _, name := range c.Pathless {
+			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git", name))
+		}
+		for _, secret := range c.Secret {
+			p.Emptied = append(p.Emptied, strings.TrimPrefix(c.Path+"/", "./")+secret)
 		}
 	}
 	slices.Sort(p.NotSaved)
-	p.Complete = len(p.NotSaved) == 0 && len(p.Doubts) == 0
+	slices.Sort(p.Emptied)
+	p.Complete = len(p.NotSaved)+len(p.Emptied)+len(p.Doubts) == 0
 	return p
 }
 
@@ -72,6 +83,11 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	}
 	if !m.restored().Same(got) {
 		return Proof{}, ErrNotTheSame
+	}
+	for _, c := range m.clones() {
+		if err := nothingElse(ctx, dir, c); err != nil {
+			return Proof{}, err
+		}
 	}
 	p := m.proof()
 	p.Digest, err = m.Inventory.Digest()

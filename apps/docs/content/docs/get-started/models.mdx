@@ -107,25 +107,31 @@ Magpie is a local model gateway that pools subscriptions and keys behind one Ope
 
 ## Official gateway
 
-The **TON 618 Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls are metered per token at the provider's list price, with no markup, and drawn from the plan's included model credits, then from the balance. **BYOK** means you can also run the model on your own key from its maker.
+The **TON 618 Official Gateway** offers models with no keys of your own. Each model appears once, named by its maker as `maker/model`. Calls cost what the provider charges ton618, with no markup and at most the list price below. They are drawn from your [free allowance](#free-allowance) first, then from the plan's included model credits, then from the balance. Official has no Claude models: use Claude over your Claude Code sign-in, your own Anthropic API key or Magpie. **BYOK** means you can also run the model on your own key from its maker.
+
+### Free allowance
+
+On hosted ton618 every person has a free amount of Official models each calendar month (UTC), $1 by default. It belongs to you, not to a workspace, so a second workspace doesn't add to it. **Settings → Usage & Quotas** shows what is left.
+
+- It pays before credits do. With no credits, a call has to fit into what is left. An expensive model like GPT-6.3 Astra uses it up in a call or two, so new threads start on a cheap one. A call that doesn't fit is refused before it runs, and a cheaper model may still work.
+- All Official calls together may cost the service a limited amount each month, whoever pays for them. When that is reached, no Official model runs until next month, also not with credits, and the thread says *Free models are used up for this month*. Your own subscriptions and keys keep working.
+- Without credits, a few calls run at once and per minute, and the length of one answer is limited.
+- Stopping an answer or losing your connection doesn't make it cheaper: once the provider reports the final cost, that cost counts. If an answer breaks off before that, you pay nothing.
+- Tools that the provider runs itself for a fee, like its web search, are left out of Official calls.
 
 ### Official uses only ton618's own supply
 
 Official is ton618's gateway: ton618 owns and maintains the supply and the relay behind it.
 
 - **Never your credentials.** An Official request never uses any user's subscription (web device-code or CLI sign-in) or BYOK key, never falls back to them, and never pools them. Your own subscriptions and keys stay on their own routes (`subscription`, `byok`, `magpie`) and serve only your own turns.
-- **Operator supply only.** The gateway serves Official from accounts and API keys the operator registered on the server (for example an OpenRouter key for DeepSeek, MiniMax and Z.ai). The operator's own subscription accounts serve only the operator (owner-only, the default) or the operator's workspace members (team), per account. Never anyone else.
-- **Billed, never overdrawn.** Each request reserves credits before it runs and settles at list price afterwards. A request that the credits can't cover is refused with **Out of credits**, and a stream stops when the credits run out, so the balance never goes negative. The only Official usage that isn't billed is the operator's own subscription usage, which **Usage & Quotas** shows as *Est. API value*.
+- **Operator supply only.** The gateway serves Official from accounts and API keys the operator registered on the server (for example an OpenRouter key for GPT, DeepSeek, MiniMax and Z.ai). The operator's own subscription accounts serve only the operator (owner-only, the default) or the operator's workspace members (team), per account. Never anyone else.
+- **Billed, never overdrawn.** Each request reserves its price before it runs and settles at the real cost afterwards. A request that neither the free allowance nor the credits can cover is refused before it runs, and the thread says why: the credits are used up, your free models are, the service has reached its limit for this month, or this call costs more than what is left. An answer is limited to what is reserved for it, so the balance doesn't go negative, unless the operator allows [overdraft](/docs/account/billing#balance-and-out-of-credits). The only Official usage that isn't billed is the operator's own subscription usage, which **Usage & Quotas** shows as *Est. API value*.
 - **Only what has supply.** The catalog lists only the Official models with supply for you. When Official can't serve, the thread says *Official models are temporarily unavailable. Pick another model.*
 
 Prices are USD per 1M tokens. Tiered prices apply above the context size shown in brackets.
 
 | Model | ID | Context | Input (cached) | Output | BYOK | Harnesses |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Fable 5.2 | `anthropic/claude-fable-5-2` | 1M | $8.00 ($0.20) | $40.00 | ✓ | Claude Code, OpenCode |
-| Claude Opus 5.5 (default) | `anthropic/claude-opus-5-5` | 1M | $4.00 ($0.20) | $20.00 | ✓ | Claude Code, OpenCode |
-| Claude Sonnet 5.5 | `anthropic/claude-sonnet-5-5` | 1M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
-| Claude Haiku 5.5 | `anthropic/claude-haiku-5-5` | 1M | $0.10 ($0.01); >100K $0.50 ($0.05) | $0.50; >100K $2.50 | ✓ | Claude Code, OpenCode |
 | GPT-6.3 Astra | `openai/gpt-6.3-astra` | 1.05M | $8.00 ($0.40); >272K $16.00 | $40.00; >272K $60.00 | ✓ | Claude Code, Codex, OpenCode |
 | GPT-6.2 Astra | `openai/gpt-6.2-astra` | 1.05M | $8.00 ($0.40); >272K $16.00 | $40.00; >272K $60.00 | ✓ | Claude Code, Codex, OpenCode |
 | GPT-6.2 Sol | `openai/gpt-6.2-sol` | 1.05M | $2.00 ($0.10); >272K $4.00 | $10.00; >272K $15.00 | ✓ | Claude Code, Codex, OpenCode |
@@ -137,10 +143,10 @@ Prices are USD per 1M tokens. Tiered prices apply above the context size shown i
 | Grok 4.5 | `xai/grok-4.5` | 500K | $2.00 ($0.30); ≥200K $4.00 | $6.00; ≥200K $12.00 | ✓ | Claude Code, OpenCode |
 | Kimi K3.1 Pro | `moonshotai/kimi-k3.1-pro` | 1.05M | $2.00 ($0.20) | $10.00 | | Claude Code, OpenCode |
 | Kimi K3 | `moonshotai/kimi-k3` | 1.05M | $3.00 ($0.30) | $15.00 | | Claude Code, OpenCode |
-| GLM-5.3 | `zai/glm-5.3` | 1.05M | $1.40 ($0.26) | $4.40 | | Claude Code, OpenCode |
+| GLM-5.4 | `zai/glm-5.4` | 1.05M | $1.40 ($0.26) | $4.40 | | Claude Code, OpenCode |
 | GLM-5.3-Flash | `zai/glm-5.3-flash` | 1.05M | $0.15 ($0.03) | $0.50 | | Claude Code, OpenCode |
-| DeepSeek V4.1 Flash 1017 | `deepseek/deepseek-v4.1-flash-1017` | 1.05M | $0.30 ($0.006) | $1.20 | | Claude Code, OpenCode |
-| DeepSeek V4 Pro | `deepseek/deepseek-v4-pro` | 1.05M | $1.74 ($0.145) | $3.48 | | Claude Code, OpenCode |
+| DeepSeek V4.1 Flash 1214 (default) | `deepseek/deepseek-v4.1-flash-1214` | 1.05M | $0.15 ($0.003) | $0.60 | | Claude Code, OpenCode |
+| DeepSeek V4 Pro 0813 | `deepseek/deepseek-v4-pro-0813` | 1.05M | $1.32 ($0.044) | $3.96 | | Claude Code, OpenCode |
 | DeepSeek V4 Flash 0731 | `deepseek/deepseek-v4-flash-0731` | 1.05M | $0.14 ($0.028) | $0.28 | | Claude Code, OpenCode |
 | Gemini 4 Carbon | `google/gemini-4-carbon` | 1.05M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
 | Gemini 4 Argon | `google/gemini-4-argon` | 1.05M | $2.00 ($0.10) | $10.00 | ✓ | Claude Code, OpenCode |
@@ -165,8 +171,8 @@ The Official gateway forwards to an upstream you choose (OpenRouter, a Magpie, o
 | --- | --- |
 | `TON618_OFFICIAL_UPSTREAM_URL` | Base URL of the default upstream, OpenAI- and Anthropic-compatible (e.g. `https://openrouter.ai/api`, or headless Magpie via `docker compose --profile platform-magpie up -d`). Without it the Official models are listed, but turns on them fail with an "unavailable" error. |
 | `TON618_OFFICIAL_UPSTREAM_KEY` | Bearer key sent to that upstream. |
-| `TON618_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.3=z-ai/glm-5.3,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
-| `TON618_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `ANTHROPIC`, `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
+| `TON618_OFFICIAL_MODEL_ALIASES` | Comma list `catalogId=upstreamId` when the upstream names a model differently, e.g. `zai/glm-5.4=z-ai/glm-5.4,moonshotai/kimi-k3=moonshotai/kimi-k3-0905`. |
+| `TON618_OFFICIAL_UPSTREAM_<MAKER>_URL` | Route one maker to its own upstream. `MAKER` is `OPENAI`, `XAI`, `MOONSHOTAI`, `ZAI`, `DEEPSEEK`, `GOOGLE`, `QWEN` or `MINIMAX`. |
 | `TON618_OFFICIAL_UPSTREAM_<MAKER>_KEY` | The key for that maker's upstream. |
 
 ```bash

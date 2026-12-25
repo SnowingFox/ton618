@@ -169,7 +169,7 @@ func LookupModelFamily(mid string) (OfficialCatalogModel, bool) {
 	id := strings.ToLower(strings.TrimSpace(mid))
 	id = strings.SplitN(id, "@", 2)[0]
 	id = strings.TrimSuffix(strings.TrimSuffix(id, "[1m]"), "-latest")
-	if m, ok := LookupOfficialModel(id); ok {
+	if m, ok := LookupKnownModel(id); ok {
 		return m, true
 	}
 	base := id
@@ -179,7 +179,7 @@ func LookupModelFamily(mid string) (OfficialCatalogModel, bool) {
 	if base == "" {
 		return OfficialCatalogModel{}, false
 	}
-	for _, m := range officialCatalog {
+	for _, m := range knownModels {
 		if strings.HasSuffix(m.ID, "/"+base) {
 			return m, true
 		}

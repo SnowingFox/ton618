@@ -20,7 +20,7 @@ func TestReserveModelRefusesWithoutCredits(t *testing.T) {
 	l := newLedger(store, billing.Options{})
 
 	// Free plan, no balance: nothing to reserve.
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-none", 10_000); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-none", 10_000, 0); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("reserve with no credits: %+v", adm)
 	}
 	if entries := ledger(t, l, ws); len(entries) != 0 {
@@ -31,16 +31,16 @@ func TestReserveModelRefusesWithoutCredits(t *testing.T) {
 	if _, err := l.TopUp(ctx, ws, 5_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	h, adm := l.ReserveModel(ctx, ws, "u1", "req-small", 10_000)
+	h, adm := l.ReserveModel(ctx, ws, "u1", "req-small", 10_000, 0)
 	if !adm.Allowed || h.Micros != 5_000 {
 		t.Fatalf("hold = %+v %+v, want 5000 allowed", h, adm)
 	}
 	// Everything left is held: a second request is refused until the first settles.
-	if _, adm := l.ReserveModel(ctx, ws, "u2", "req-second", 1); adm.Allowed {
+	if _, adm := l.ReserveModel(ctx, ws, "u2", "req-second", 1, 0); adm.Allowed {
 		t.Fatalf("second reservation got credits already held: %+v", adm)
 	}
 	// Reserving the same request again returns the same hold.
-	if h2, adm := l.ReserveModel(ctx, ws, "u1", "req-small", 10_000); !adm.Allowed || h2.Micros != 5_000 {
+	if h2, adm := l.ReserveModel(ctx, ws, "u1", "req-small", 10_000, 0); !adm.Allowed || h2.Micros != 5_000 {
 		t.Fatalf("repeat reserve: %+v %+v", h2, adm)
 	}
 }
@@ -53,13 +53,13 @@ func TestSettleModelCapsAtHoldAndNeverGoesNegative(t *testing.T) {
 	if _, err := l.TopUp(ctx, ws, 50_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	h, adm := l.ReserveModel(ctx, ws, "u1", "req-1", 20_000)
+	h, adm := l.ReserveModel(ctx, ws, "u1", "req-1", 20_000, 0)
 	if !adm.Allowed || h.Micros != 20_000 {
 		t.Fatalf("reserve: %+v %+v", h, adm)
 	}
 	// The call cost more than was held (the stream was stopped at the hold): only the hold is
 	// charged, the rest is recorded as unbilled.
-	charged, err := l.SettleModel(ctx, "req-1", billing.ModelUsage{WorkspaceID: ws, UserID: "u1", ModelKey: "deepseek/deepseek-v4-pro",
+	charged, err := l.SettleModel(ctx, "req-1", billing.ModelUsage{WorkspaceID: ws, UserID: "u1", ModelKey: "deepseek/deepseek-v4-pro-0813",
 		InputTokens: 10, OutputTokens: 10, CostMicros: 26_000})
 	if err != nil || charged != 20_000 {
 		t.Fatalf("settle = %d, %v; want 20000", charged, err)
@@ -89,13 +89,13 @@ func TestSettleModelCapsAtHoldAndNeverGoesNegative(t *testing.T) {
 		t.Fatalf("double settle changed the balance: %d", a.BalanceMicros)
 	}
 	// A failed call releases its hold without a charge.
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-2", 30_000); !adm.Allowed {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-2", 30_000, 0); !adm.Allowed {
 		t.Fatal(adm)
 	}
 	if err := l.ReleaseModel(ctx, ws, "req-2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-3", 30_000); !adm.Allowed {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-3", 30_000, 0); !adm.Allowed {
 		t.Fatalf("released hold still counts: %+v", adm)
 	}
 }
@@ -108,7 +108,7 @@ func TestExtendModelReservationStopsMidStream(t *testing.T) {
 	if _, err := l.TopUp(ctx, ws, 12_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-stream", 4_000); !adm.Allowed {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-stream", 4_000, 0); !adm.Allowed {
 		t.Fatal(adm)
 	}
 	// Tokens arrive: the hold grows while credits last.
@@ -127,7 +127,7 @@ func TestExtendModelReservationStopsMidStream(t *testing.T) {
 	if a := account(t, l, ws); a.BalanceMicros != 0 {
 		t.Fatalf("balance = %d, want 0 (never negative)", a.BalanceMicros)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-after", 1); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-after", 1, 0); adm.Allowed || adm.Code != billing.CodeOutOfCredits {
 		t.Fatalf("reserve after exhaustion: %+v", adm)
 	}
 }
@@ -149,7 +149,7 @@ func TestConcurrentReservationsNeverOverspend(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			id := fmt.Sprintf("req-c-%d", i)
-			h, adm := l.ReserveModel(ctx, ws, "u1", id, 15_000)
+			h, adm := l.ReserveModel(ctx, ws, "u1", id, 15_000, 0)
 			if !adm.Allowed {
 				return
 			}
@@ -210,7 +210,7 @@ func TestExtendWithinHoldRefreshesExpiry(t *testing.T) {
 	if _, err := l.TopUp(ctx, ws, 10_000, "", billing.Actor{}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-long", 8_000); !adm.Allowed {
+	if _, adm := l.ReserveModel(ctx, ws, "u1", "req-long", 8_000, 0); !adm.Allowed {
 		t.Fatal(adm)
 	}
 	// Age the hold to just before its TTL.
