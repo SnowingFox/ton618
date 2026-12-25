@@ -91,10 +91,14 @@ type RoutePreflightInput struct {
 	LaunchMeta  *harness.RouteMeta
 	WorkspaceID string
 	UserID      string
-	Harness     protocol.HarnessID
-	ModelKey    string
-	RouteID     string
-	Route       RouteInfo
+	// ThreadID is the thread the turn is for. CausedBy is who is confirmed to have caused it, "" = not known
+	// (TurnRecord.CausedBy). It can be somebody else than UserID, whom the turn acts for.
+	ThreadID string
+	CausedBy string
+	Harness  protocol.HarnessID
+	ModelKey string
+	RouteID  string
+	Route    RouteInfo
 	// TargetIsLocal: the turn runs on the owner's own paired computer, whose CLI login may
 	// serve a subscription route even without a web sign-in.
 	TargetIsLocal bool
