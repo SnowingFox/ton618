@@ -272,11 +272,12 @@ type ThreadCheckoutStatus struct {
 // CheckoutPlace is what a waiting cloud turn waits for. Of a service, only that it is busy: its numbers are the operator's.
 type CheckoutPlace struct {
 	Scope string `json:"scope"` // person | workspace | service
-	Unit  string `json:"unit"`  // memory (the MB fields) | count (Limit sandboxes)
+	Unit  string `json:"unit"`  // memory (the MB fields) | count (Used of Limit sandboxes run)
 	// UsedMB is what runs now, NeedMB what this thread wants.
 	UsedMB  int    `json:"usedMb,omitempty"`
 	LimitMB int    `json:"limitMb,omitempty"`
 	NeedMB  int    `json:"needMb,omitempty"`
+	Used    int    `json:"used,omitempty"`
 	Limit   int    `json:"limit,omitempty"`
 	Until   string `json:"until"` // the turn gives up then
 }

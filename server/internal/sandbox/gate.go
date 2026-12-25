@@ -101,6 +101,12 @@ const (
 	agent37RateGiBSecondNanos  = 266
 )
 
+// What one person's sandboxes there may be at once when nothing else is set: their number (TON-495) and their memory in GB.
+const (
+	agent37PersonRunning  = 16
+	agent37PersonMemoryGB = 200
+)
+
 // loadGate reads the list and the Agent37 settings, and returns what is wrong with them. Agent37 spends a prepaid balance
 // and public servers have open sign-up, so without a list, or with a size it doesn't have, Cloud stays off.
 func (c *Config) loadGate(get func(string) string) (errs []string) {
@@ -118,11 +124,11 @@ func (c *Config) loadGate(get func(string) string) (errs []string) {
 	if !c.RatesSet {
 		c.RateVCPUSecondNanos, c.RateGiBSecondNanos = agent37RateVCPUSecondNanos, agent37RateGiBSecondNanos
 	}
-	// The memory of what runs is the limit there, not a number. MaxKeptService stays: kept disks cost money.
+	// A person's running sandboxes are the limit there (PersonLimits). MaxKeptService stays: kept disks cost money.
 	for key, def := range map[string]struct {
 		to *int
 		n  int
-	}{"TON618_CLOUD_MAX_MEMORY_PERSON_GB": {&c.Person.MemoryMB, 200 * 1024}, "TON618_CLOUD_MAX_RUNNING": {&c.MaxRunning, 0},
+	}{"TON618_CLOUD_MAX_RUNNING": {&c.MaxRunning, 0},
 		"TON618_CLOUD_MAX_KEPT": {&c.MaxKept, 0}, "TON618_CLOUD_MAX_KEPT_PERSON": {&c.MaxKeptPerson, 0}} {
 		if get(key) == "" {
 			*def.to = def.n

@@ -37,7 +37,7 @@ func TestCloudMemory(t *testing.T) {
 		_, _ = f.store.Pool().Exec(context.Background(), `DELETE FROM cloud_services WHERE id = $1`, svcID)
 	})
 	cfg, _ := sandbox.LoadConfig(func(string) string { return "" })
-	cfg.Provider, cfg.Person.MemoryMB, cfg.IdleAfter, cfg.PausedRetention = "e2b", 200*1024, time.Hour, time.Hour
+	cfg.Provider, cfg.Person.MemoryMB, cfg.Person.Running, cfg.IdleAfter, cfg.PausedRetention = "e2b", 200*1024, 16, time.Hour, time.Hour
 	svc := sandbox.New(sandbox.Options{Store: f.store, Config: cfg, Scope: "memory-test", ServerWSURL: "ws://test/ws/nodes", ServerBaseURL: "https://cloud.example",
 		Factories: map[sandbox.ProviderID]sandbox.DriverFactory{sandbox.ProviderFake: func(r db.CloudServiceRow) (sandbox.Driver, error) {
 			if r.ID != svcID {
@@ -78,7 +78,7 @@ func TestCloudMemory(t *testing.T) {
 	}
 	size := st.Row.MemoryMB
 	got, raw := read(f.creatorTok)
-	if got.UsedMB != size || got.AllowedMB != 200*1024 || len(got.Sandboxes) != 2 || strings.Contains(raw, theirs.Row.ID) {
+	if got.Running != 1 || got.AllowedRunning != 16 || got.UsedMB != size || got.AllowedMB != 200*1024 || len(got.Sandboxes) != 2 || strings.Contains(raw, theirs.Row.ID) {
 		t.Fatalf("the creator reads %s", raw)
 	}
 	// "Working since" is the beginning of the turn, not of the sandbox.

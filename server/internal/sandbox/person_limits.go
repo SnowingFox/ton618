@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // What one person may have, and what our balance at the provider allows (TON-418). Sign-up is open and a new workspace is
@@ -44,6 +45,28 @@ func (s *Service) limitsFor(userID string) db.CloudLimits {
 		}
 	}
 	return l
+}
+
+// MostRunning is how many sandboxes of this person may run at once (0 = no limit).
+func (s *Service) MostRunning(userID string) int {
+	if s == nil {
+		return 0
+	}
+	return s.limitsFor(userID).PersonRunning
+}
+
+// RunningOf is how many sandboxes of this person run now. nil: there is no limit, or nobody knows.
+func (s *Service) RunningOf(ctx context.Context, userID string) *protocol.CloudRunning {
+	most := s.MostRunning(userID)
+	if most <= 0 || userID == "" {
+		return nil
+	}
+	n, err := s.db.CountCloudSandboxesOfPerson(ctx, userID)
+	if err != nil {
+		s.logf("cloud: %v", err)
+		return nil
+	}
+	return &protocol.CloudRunning{Running: n, Allowed: most}
 }
 
 // Balance is what is left of a prepaid account.

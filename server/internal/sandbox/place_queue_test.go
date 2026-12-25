@@ -131,7 +131,7 @@ func (e *placeEnv) states(want map[string]protocol.CloudSandboxState) {
 	}
 }
 
-// Not a number of sandboxes, their memory is the limit, over all workspaces of a person. Paused ones don't count.
+// The memory of a person's running sandboxes has a limit, over all workspaces. Paused ones don't count.
 func TestMemoryLimitPerPerson(t *testing.T) {
 	ctx := context.Background()
 	e := newPlaceEnv(t, memoryOf(8192))

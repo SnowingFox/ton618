@@ -153,7 +153,9 @@ describe("a turn that waits for its place (TON-424)", () => {
   const place = (p: Partial<CheckoutPlace>) => plain(html(<CloudPlaceNotice place={{ scope: "person", unit: "memory", until: "", ...p }} threadId="th" />));
   test("says how much is in use, or only that Cloud is busy, and offers Stop", () => {
     expect(place({ usedMb: 200_704, limitMb: 204_800 })).toBe("Your cloud threads use 196 of 200 GB. This one starts when one is done. Stop");
-    expect(place({ unit: "count", limit: 3 })).toBe("Your cloud threads are all working. This one starts when one is done. Stop");
+    expect(place({ unit: "count", used: 16, limit: 16 })).toBe("16 of 16 sandboxes running. This one starts when one is done. Stop");
+    expect(place({ scope: "workspace", unit: "count", used: 5, limit: 5 })).toBe("5 of 5 sandboxes running in this workspace. This one starts when one is done. Stop");
+    expect(place({ unit: "count", limit: 3 })).toBe("Your cloud threads are all working. This one starts when one is done. Stop"); // an older server
     expect(place({ scope: "service" })).toBe("Cloud is busy right now. This thread starts by itself when there is room. Stop");
   });
   test("it replaces the setup steps while it lasts", () => {

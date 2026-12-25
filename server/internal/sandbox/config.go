@@ -263,7 +263,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 	}
 	c.MaxRunningService = integer("TON618_CLOUD_MAX_RUNNING_SERVICE", 0)
-	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", 0), MemoryMB: 1024 * integer("TON618_CLOUD_MAX_MEMORY_PERSON_GB", 0),
+	running, memoryGB := 0, 0 // a wrong value gets these too, so on Agent37 it never means "no limit"
+	if c.Provider == string(ProviderAgent37) {
+		running, memoryGB = agent37PersonRunning, agent37PersonMemoryGB
+	}
+	c.Person = PersonLimits{Owner: get("TON618_OFFICIAL_OWNER_USER_ID"), Running: integer("TON618_CLOUD_MAX_RUNNING_PERSON", running), MemoryMB: 1024 * integer("TON618_CLOUD_MAX_MEMORY_PERSON_GB", memoryGB),
 		OwnerRunning: integer("TON618_CLOUD_MAX_RUNNING_OWNER", 3), OwnerKept: integer("TON618_CLOUD_MAX_KEPT_OWNER", 5),
 		FreeMinutes: integer("TON618_CLOUD_FREE_MINUTES", 0), FreeMaxRun: dur("TON618_CLOUD_MAX_RUN_FREE", 0, time.Second)}
 	errs = append(errs, c.loadGate(get)...)

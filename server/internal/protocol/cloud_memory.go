@@ -4,9 +4,12 @@ package protocol
 // workspaces, and what uses it.
 type CloudMemory struct {
 	// UsedMB counts what is starting, running, pausing or waking. AllowedMB 0 = no limit.
-	UsedMB    int              `json:"usedMb"`
-	AllowedMB int              `json:"allowedMb"`
-	Sandboxes []CloudMemoryUse `json:"sandboxes"`
+	UsedMB    int `json:"usedMb"`
+	AllowedMB int `json:"allowedMb"`
+	// Running is how many of them that are. AllowedRunning 0 = no limit.
+	Running        int              `json:"running"`
+	AllowedRunning int              `json:"allowedRunning"`
+	Sandboxes      []CloudMemoryUse `json:"sandboxes"`
 	// Service is the provider's account. Only the server's operator gets it.
 	Service *CloudAccountMemory `json:"service,omitempty"`
 }

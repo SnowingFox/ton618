@@ -362,7 +362,7 @@ func (d *DB) admitWake(ctx context.Context, id string, expectVersion int64, work
 		scope, where, value string
 		running, memoryMB   int
 	}{
-		{protocol.CloudPlacePerson, "kind = 'thread' AND owner_user_id", person, limits.PersonRunning, limits.PersonMemoryMB},
+		{protocol.CloudPlacePerson, cloudOwnRuns + " AND owner_user_id", person, limits.PersonRunning, limits.PersonMemoryMB},
 		{protocol.CloudPlaceWorkspace, "workspace_id", cur.ws, limits.WorkspaceRunning, 0},
 		{protocol.CloudPlaceService, "service_id", cur.service, svc.MaxRunning, svc.MaxMemoryMB},
 	} {

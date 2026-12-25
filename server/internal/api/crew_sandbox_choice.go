@@ -79,16 +79,38 @@ func (s *Server) crewWorksForThePerson(r *http.Request) bool {
 	return err == nil && (t.Source == nil || t.Source.Kind != protocol.MessageSourceConnector)
 }
 
-// writeCreatedCrew answers a create. sandbox stands beside the thread's own fields.
-func writeCreatedCrew(w http.ResponseWriter, created protocol.Thread, choice *protocol.CrewSandbox) {
-	if choice == nil {
+// ownRunningFor is how many of the caller's sandboxes run, over all workspaces. It is the only place that decides who hears it: of
+// the agents only a captain, which decides whether more crew start.
+func (s *Server) ownRunningFor(ctx context.Context, c cloudCaller) *protocol.CloudRunning {
+	if c.turnThread != "" {
+		if th, err := s.db.GetThread(ctx, c.turnThread); err != nil || !th.IsCaptain {
+			return nil
+		}
+	}
+	return s.cloud.RunningOf(ctx, c.userID)
+}
+
+// runningBeforeCrew is what the caller hears about their sandboxes with a new crew thread, before that starts one: at the limit it
+// waits, and a captain can share a sandbox or wait instead of starting more (TON-495). nil: it needs no place, or the caller may
+// not hear it, such as a crew thread that starts another one.
+func (s *Server) runningBeforeCrew(ctx context.Context, c cloudCaller, crew protocol.Thread, choice *protocol.CrewSandbox) *protocol.CloudRunning {
+	if crew.CaptainID == "" || !isCloudTargetID(crew.TargetID) || (choice != nil && choice.Shared) || s.cloudFor(ctx) == nil {
+		return nil
+	}
+	return s.ownRunningFor(ctx, c)
+}
+
+// writeCreatedCrew answers a create. What it says about sandboxes stands beside the thread's own fields.
+func writeCreatedCrew(w http.ResponseWriter, created protocol.Thread, choice *protocol.CrewSandbox, running *protocol.CloudRunning) {
+	if choice == nil && running == nil {
 		writeJSON(w, http.StatusCreated, created)
 		return
 	}
 	writeJSON(w, http.StatusCreated, struct {
 		protocol.Thread
-		Sandbox *protocol.CrewSandbox `json:"crewSandbox"`
-	}{created, choice})
+		Sandbox    *protocol.CrewSandbox  `json:"crewSandbox,omitempty"`
+		OwnRunning *protocol.CloudRunning `json:"ownRunning,omitempty"`
+	}{created, choice, running})
 }
 
 // PATCH /api/cloud/crew-per-sandbox {crew}: how many crew threads may work in one sandbox (owners and admins; 0 = unset).

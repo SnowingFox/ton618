@@ -510,6 +510,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	crewSandbox := placeCrew(ctx, created) // before its first turn, which would start a sandbox of its own
+	running := s.runningBeforeCrew(ctx, s.cloudCallerOf(r), created, crewSandbox)
 	if in.CarryLocal && isCloudTargetID(created.TargetID) {
 		s.prepareCloudHandoff(ctx, r, protocol.Thread{
 			ProjectID: created.ProjectID,
@@ -597,7 +598,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeCreatedCrew(w, created, crewSandbox)
+	writeCreatedCrew(w, created, crewSandbox, running)
 }
 
 func slugifyBranchSegment(raw string, maxLen int) string {
