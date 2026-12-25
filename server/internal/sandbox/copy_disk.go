@@ -14,7 +14,8 @@ import (
 
 // A paused sandbox is started once more to copy its disk to the server (TON-362). It starts without the programs that ran
 // before, only with ton618's agent, and nobody gets in: the row stays "resuming" under one claim until it sleeps again. The
-// copy counts only together with that last pause. No copy permits an end.
+// copy counts only together with that last pause. No copy permits an end. Nobody asked for that run, so no person pays for it
+// (lastRun). What copies cost us is in cloud_sandboxes.copy_seconds.
 
 // DiskCopier copies the disk of a sandbox to the server and checks the copy.
 type DiskCopier interface {
@@ -124,11 +125,11 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	watched := make(chan struct{})
 	go func() { defer close(watched); s.watchCopy(cctx, r, stop) }()
 
+	asked := s.now()
 	conn, _, _, err := fresh.StartFresh(cctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef, copyTime+s.idleGrace())
 	var saved *db.CloudSave
-	started, began := err == nil, s.now()
+	started, sleeps := err == nil, err != nil && neverStarted(err)
 	if started {
-		_ = s.db.SetCloudSandboxMetered(ctx, r.ID, began) // it runs from here on, not since it was asked for
 		st := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: true, forCopy: true}
 		if err = s.startAgent(cctx, StartRequest{}, st, true); err == nil {
 			var made db.CloudSave
@@ -142,8 +143,11 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 			s.recordCallFailure(ctx, e, err)
 		}
 		s.settleFailedStart(ctx, e, r, err)
-	} else if perr := s.restAfterCopy(ctx, e, r, began, saved); err == nil {
+	} else if perr := s.restAfterCopy(ctx, e, r, saved); err == nil {
 		err = perr
+	}
+	if !sleeps {
+		s.countCopyTime(ctx, r, s.now().Sub(asked))
 	}
 	if errors.Is(err, ErrUnsupported) && !started {
 		err = errors.Join(ErrCopyPointless, err)
@@ -157,6 +161,16 @@ func (s *Service) copyDisk(ctx context.Context, r db.CloudSandboxRow) {
 	<-watched
 }
 
+// countCopyTime notes what a copy cost us: the time from its start to the answer to its last pause, as this server saw it. The
+// copy of a server that died is not in that number.
+func (s *Service) countCopyTime(ctx context.Context, r db.CloudSandboxRow, took time.Duration) {
+	seconds := int64((took + time.Second - 1) / time.Second)
+	if err := s.db.AddCloudCopyTime(context.WithoutCancel(ctx), r.ID, seconds); err != nil {
+		s.logSandbox(r, "%v", err)
+	}
+	s.logSandbox(r, "it ran for %d seconds for a copy of its disk", seconds)
+}
+
 // admitCopy asks for the place and the claim. ok is false when it can't be copied now; then nothing has changed.
 func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow) (db.CloudSandboxRow, bool) {
 	unlock, err := s.tryLockThreads(ctx, r)
@@ -165,9 +179,6 @@ func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxR
 	}
 	defer unlock()
 	if s.refuse(r.OwnerUserID) != nil { // no Cloud for this person any more
-		return r, false
-	}
-	if _, err := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID); err != nil {
 		return r, false
 	}
 	limits := s.limitsFor(r.OwnerUserID)
@@ -211,7 +222,7 @@ func (s *Service) watchCopy(ctx context.Context, r db.CloudSandboxRow, stop cont
 // restAfterCopy pauses the sandbox again. Only when the provider confirms that at once, the copy saved becomes the one that
 // counts, in the same transaction. Without a clear answer it may have run on: then nobody uses that copy, the former one
 // stays, and the reconciler settles the sandbox like every open wake. The error says why saved doesn't count.
-func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, began time.Time, saved *db.CloudSave) error {
+func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, saved *db.CloudSave) error {
 	ctx = context.WithoutCancel(ctx)
 	system := Actor{Kind: protocol.CloudActorSystem}
 	if ours, err := s.db.LastClaimOfCopy(ctx, r.ID, r.OpSeq); err != nil {
@@ -219,7 +230,6 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 	} else if !ours {
 		return fmt.Errorf("%w: the sandbox ends, or another server has it", errCopyStopped)
 	}
-	asked := s.now()
 	pctx, cancel := context.WithTimeout(ctx, pauseTimeout)
 	pr, res, err := e.driver.Pause(pctx, CallMeta{RequestID: r.RequestID}, r.ProviderRef)
 	cancel()
@@ -228,7 +238,6 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		return fmt.Errorf("%w: the sandbox ends, or another server has settled it", errCopyStopped)
 	}
 	if err != nil {
-		s.meter(ctx, ranFrom(cur, began), asked) // nobody knows for how long it ran after that
 		s.recordCallFailure(ctx, e, err)
 		s.logSandbox(r, "pause after a copy of its disk: %v", err)
 		if _, err := s.forceTransition(ctx, r.ID, "", db.CloudSandboxPatch{LookAgain: true, Op: &r.OpSeq}, nil); err != nil {
@@ -236,7 +245,6 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 		}
 		return fmt.Errorf("the pause after the copy has no clear answer: %w", err)
 	}
-	s.meter(ctx, ranFrom(cur, began), s.now())
 	info := Info{PauseMode: pr.Mode}
 	var why error
 	if saved != nil {
@@ -253,12 +261,16 @@ func (s *Service) restAfterCopy(ctx context.Context, e *svcEntry, r db.CloudSand
 // pausedAfterCopy is the reason of a pause that is no news: for everybody else the sandbox slept all the time.
 const pausedAfterCopy = "copy"
 
-// settleFailedStart is for a start that gave no clear yes. Mostly the sandbox sleeps on, and that costs nothing. When the
-// request may have got through, the provider settles it: a pause waits there for a start that is still under way, and then its
-// own times say whether the sandbox ran, and since when. Nobody pays for a run that the provider doesn't confirm.
+// neverStarted: after this error of a start the sandbox sleeps on for sure. After a conflict it doesn't.
+func neverStarted(why error) bool {
+	return !errors.Is(why, ErrConflict) && (errors.Is(why, errNotAsked) || !unclear(why))
+}
+
+// settleFailedStart is for a start that gave no clear yes. Mostly the sandbox sleeps on. When the request may have got through,
+// the provider settles it: a pause waits there for a start that is still under way.
 func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.CloudSandboxRow, why error) {
 	ctx = context.WithoutCancel(ctx)
-	if !errors.Is(why, ErrConflict) && (errors.Is(why, errNotAsked) || !unclear(why)) { // a conflict: it doesn't sleep
+	if neverStarted(why) {
 		s.sleepsOn(ctx, r)
 		return
 	}
@@ -275,13 +287,6 @@ func (s *Service) settleFailedStart(ctx context.Context, e *svcEntry, r db.Cloud
 			s.logSandbox(r, "leave that start open: %v", err)
 		}
 		return
-	}
-	if r.MeteredAt != nil && info.StartedAt.After(*r.MeteredAt) { // MeteredAt is when the start was asked for
-		until := s.now()
-		if info.PausedAt.After(info.StartedAt) && info.PausedAt.Before(until) {
-			until = info.PausedAt
-		}
-		s.meter(ctx, ranFrom(r, info.StartedAt), until)
 	}
 	s.sleepsOn(ctx, r)
 }

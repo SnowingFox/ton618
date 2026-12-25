@@ -91,7 +91,7 @@ type CloudSandboxRow struct {
 	Spare         bool             // no thread uses it any more, but it still holds a place at the provider
 	OpSeq         int64            // the claim on the pause or wake under way
 	OpOpen        bool             // its server may still be at it
-	CopyOp        int64            // the claim of the last copy of its disk (Copying), negative when somebody asked for its end, 0 after the next wake
+	CopyOp        int64            // the claim of the last copy of its disk (Copying), negative when somebody asked for its end, 0 after the next wake or use
 	CopyFails     int              // copies of the work of this use that failed, with one that runs now
 	CopiedAt      *time.Time       // when the newest copy of its disk was checked
 	// SettingsVersion of the provider that it was created with. 0 = not known. It never changes.

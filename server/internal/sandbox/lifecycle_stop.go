@@ -131,7 +131,7 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 	}
 	if r.State == protocol.CloudSandboxResuming { // nobody saw this wake get through. It ran when the provider names a new start
 		if r.PausedAt != nil && info.StartedAt.After(*r.PausedAt) {
-			r = ranFrom(r, info.StartedAt)
+			r.LastRunningAt, r.PausedAt = &info.StartedAt, nil
 		} else {
 			r.LastRunningAt = nil
 		}

@@ -63,7 +63,7 @@ func (s CloudSandboxRow) Disk() CloudDiskUse {
 // UseCloudSandbox counts one use that is not a turn, before it begins (a turn takes a hold: TakeCloudHold). ErrConflict:
 // it does not run, or a pause or its end has begun.
 func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + 1, last_used_at = clock_timestamp(),
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET `+cloudTakenOver+`, use_count = use_count + 1, last_used_at = clock_timestamp(),
 		last_active_at = CASE WHEN `+cloudHolder+` = '' THEN clock_timestamp() ELSE last_active_at END,
 		state_version = state_version + 1, updated_at = NOW()
 		WHERE id = $1 AND state = 'running'`, id)
@@ -90,7 +90,7 @@ func (d *DB) UseCloudSandboxAlone(ctx context.Context, id string) (CloudSandboxR
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
+		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET `+cloudTakenOver+`, use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
 		return cloudGuardError(err)
 	})
 }

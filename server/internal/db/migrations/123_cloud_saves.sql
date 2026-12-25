@@ -48,13 +48,15 @@ $$ LANGUAGE plpgsql;
 CREATE OR REPLACE TRIGGER trg_cloud_save_loses_thread
     AFTER DELETE ON cloud_save_threads FOR EACH ROW EXECUTE FUNCTION ton618_cloud_save_loses_thread();
 
--- copy_op: the claim (op_seq) of the last copy that began, negative when somebody asked for its end, 0 after the next wake. A sandbox that is "resuming" under
+-- copy_op: the claim (op_seq) of the last copy that began, negative when somebody asked for its end, 0 after the next wake or use. A sandbox that is "resuming" under
 -- that claim is only copied, and for everybody else it still sleeps.
 -- copy_use, copy_fails, copy_next: how many copies of the work of that use have failed, and when the next one may begin.
 -- copy_number: the last number that was given to an attempt. It is never given again, also when that attempt has failed.
+-- copy_seconds: how long the sandbox has run for copies, all together. That is our cost and never in run_seconds, cost_micros or a bill.
 ALTER TABLE cloud_sandboxes
     ADD COLUMN IF NOT EXISTS copy_op     BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS copy_number BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS copy_use    BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS copy_fails  INTEGER NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS copy_next   TIMESTAMPTZ;
+    ADD COLUMN IF NOT EXISTS copy_next   TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS copy_seconds BIGINT NOT NULL DEFAULT 0;

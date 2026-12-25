@@ -77,6 +77,17 @@ func admitCopyTx(ctx context.Context, tx pgx.Tx, id string) error {
 // cloudCopyBegins notes the claim that a wake takes (op_seq + 1) as the one of a copy, and counts the try.
 const cloudCopyBegins = `copy_op = op_seq + 1, copy_fails = CASE WHEN copy_use = use_count THEN copy_fails + 1 ELSE 1 END, copy_use = use_count, copy_next = NULL`
 
+// cloudTakenOver: a person uses a running sandbox. When a copy had started it, their time begins now.
+const cloudTakenOver = `metered_at = CASE WHEN copy_op <> 0 THEN clock_timestamp() ELSE metered_at END, copy_op = 0`
+
+// AddCloudCopyTime adds what a copy of the disk cost us. No person sees that number or pays for it.
+func (d *DB) AddCloudCopyTime(ctx context.Context, id string, seconds int64) error {
+	if _, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes SET copy_seconds = copy_seconds + $2 WHERE id = $1`, id, seconds); err != nil {
+		return fmt.Errorf("add the time of a copy: %w", err)
+	}
+	return nil
+}
+
 // StopCloudCopies asks for the end of the copy of one sandbox, or of all with "": somebody needs the sandbox, or its place. The
 // server that makes it sees that (KeepCloudCopy). It returns the sandboxes that had one.
 func (d *DB) StopCloudCopies(ctx context.Context, id string) ([]string, error) {

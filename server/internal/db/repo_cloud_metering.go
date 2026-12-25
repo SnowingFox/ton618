@@ -85,8 +85,8 @@ func (d *DB) BeginCloudWake(ctx context.Context, id, wake string, from *time.Tim
 	return billed, nil
 }
 
-// EndCloudWake is the end of that call. awake: the provider confirmed that the sandbox runs, so it is billed from at, unless
-// another call is still under way. Otherwise the first pass that sees it run says since when.
+// EndCloudWake is the end of that call. awake: the provider confirmed that the sandbox runs, so it is billed from at, also when a
+// copy of its disk had started it, unless another call is still under way. Otherwise the first pass that sees it run says since when.
 func (d *DB) EndCloudWake(ctx context.Context, id, wake string, awake bool, at time.Time) error {
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := lockCloudSandboxTx(ctx, tx, id); err != nil {
@@ -95,7 +95,7 @@ func (d *DB) EndCloudWake(ctx context.Context, id, wake string, awake bool, at t
 		if _, err := tx.Exec(ctx, `DELETE FROM cloud_sandbox_wakes WHERE id = $1`, wake); err != nil || !awake {
 			return err
 		}
-		_, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = GREATEST(metered_at, $2), metered_unknown = FALSE WHERE id = $1 AND state = 'running' AND `+cloudNoWake, id, at.UTC())
+		_, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = GREATEST(metered_at, $2), metered_unknown = FALSE, copy_op = 0 WHERE id = $1 AND state = 'running' AND `+cloudNoWake, id, at.UTC())
 		return err
 	})
 	if err != nil && !errors.Is(err, ErrNotFound) {

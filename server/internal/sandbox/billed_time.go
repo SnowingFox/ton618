@@ -12,8 +12,12 @@ import (
 )
 
 // lastRun is the time that r can have run since its last start, up to at. PausedAt stays on the row until a wake got
-// through, so nothing after it was a run.
+// through, so nothing after it was a run. Nor is what a copy of the disk started: nobody asked for that, so nobody pays for it,
+// until a person takes the sandbox over (CopyOp is 0 then).
 func lastRun(r db.CloudSandboxRow, at time.Time) (from, to time.Time) {
+	if r.CopyOp != 0 {
+		return at, at
+	}
 	if r.PausedAt != nil && at.After(*r.PausedAt) {
 		at = *r.PausedAt
 	}
@@ -21,12 +25,6 @@ func lastRun(r db.CloudSandboxRow, at time.Time) (from, to time.Time) {
 		return at, at
 	}
 	return *r.LastRunningAt, at
-}
-
-// ranFrom is r with the start of a run that its row doesn't have: a copy of the disk, or a wake whose answer got lost.
-func ranFrom(r db.CloudSandboxRow, start time.Time) db.CloudSandboxRow {
-	r.LastRunningAt, r.PausedAt = &start, nil
-	return r
 }
 
 // lastSeen is until when r counts as running, when nobody knows whether it ran up to now. A pass meters only what it saw run.
