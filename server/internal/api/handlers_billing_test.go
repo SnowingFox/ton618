@@ -401,7 +401,7 @@ func TestBillingIncludedPlanAndOfficialOffAPI(t *testing.T) {
 	}
 }
 
-// The caller reads their own free Official models; what the whole service gives away only the operator.
+// The caller reads their own free Official models; what all calls of the service cost only the operator.
 func TestFreeModelsInTheAccount(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()

@@ -46,6 +46,14 @@ export function freeModelsLeft(account: BillingAccount | undefined): number {
   return account?.modelFree && !account.modelFree.serviceUsedUp ? account.modelFree.left : 0;
 }
 
+/**
+ * The calls of all people have cost what the service allows in a month, so no Official model runs, also not with credits
+ * (TON-490). The server refuses those who still have credits; this is for everybody else.
+ */
+export function officialUsedUp(account: BillingAccount | undefined): boolean {
+  return creditsExhausted(account) && Boolean(account?.modelFree?.serviceUsedUp);
+}
+
 const FREE_MODELS_USED_UP = "Free models are used up for this month";
 
 /** The month begins at the same time for everybody: UTC, like on the server. */
@@ -73,8 +81,8 @@ export function creditsNeeds(
 export interface CreditsNoticeCopy {
   title: string;
   body: string;
-  /** The one action: add credits (or pick a plan when there is none). */
-  actionLabel: string;
+  /** The one action: add credits (or pick a plan when there is none). Undefined when money doesn't help. */
+  actionLabel?: string;
   /** A quiet alternative that avoids credits entirely. */
   alternative?: { kind: "own-model" | "local"; label: string };
 }
@@ -92,6 +100,14 @@ export function creditsNoticeCopy(
   const noPlan = account?.planId === "free" && (account?.balanceMicros ?? 0) <= 0;
   const actionLabel = cloud && noPlan && !official ? "Choose a plan" : "Add credits";
 
+  if (official && account?.modelFree && officialUsedUp(account)) {
+    const again = freeAgain(account.modelFree.resetsAt);
+    return {
+      title: saidAbove ? `Official models start again on ${again}` : FREE_MODELS_USED_UP,
+      body: `${saidAbove ? "" : `Official models start again on ${again}. `}Your own subscriptions and API keys keep working.`,
+      alternative: { kind: "own-model", label: "Pick another model" },
+    };
+  }
   if (official && cloud) {
     return {
       title: "Official models and Cloud need credits",
@@ -101,11 +117,9 @@ export function creditsNoticeCopy(
     };
   }
   if (official && account?.modelFree) {
-    const again = freeAgain(account.modelFree.resetsAt);
-    const usedUp = account.modelFree.serviceUsedUp ? FREE_MODELS_USED_UP : "Your free Official models are used up";
     return {
-      title: saidAbove ? `Free models start again on ${again}` : usedUp,
-      body: `${saidAbove ? "Add credits to go on now." : `They start again on ${again}.`} Your own subscriptions and API keys keep working.`,
+      title: "Your free Official models are used up",
+      body: `They start again on ${freeAgain(account.modelFree.resetsAt)}. Your own subscriptions and API keys keep working.`,
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
     };
@@ -144,7 +158,14 @@ export function usageCreditsNotice(
   cloudOn: boolean | undefined,
 ): { title: string; body: string } | undefined {
   if (!creditsExhausted(account)) return undefined;
-  const official = account?.officialRoutes !== false && freeModelsLeft(account) <= 0;
+  const cap = account?.officialRoutes !== false && officialUsedUp(account);
+  const official = account?.officialRoutes !== false && !cap && freeModelsLeft(account) <= 0;
+  if (cap && (!cloudOn || !cloudNeedsFunding(account))) {
+    return {
+      title: FREE_MODELS_USED_UP,
+      body: `Official models start again on ${freeAgain(account!.modelFree!.resetsAt)}. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
+    };
+  }
   if (!cloudOn || !cloudNeedsFunding(account)) {
     // No Cloud here, or free Cloud time is left: credits stop only Official models.
     return official

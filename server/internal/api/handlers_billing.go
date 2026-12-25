@@ -111,7 +111,7 @@ type accountJSON struct {
 	Operator bool   `json:"operator,omitempty"`
 	// CloudFree is the caller's own free Cloud time this month, over all their workspaces.
 	CloudFree *billing.CloudFree `json:"cloudFree,omitempty"`
-	// ModelFree is the same for Official models, and ModelFreeService what the whole service gives away (operator only).
+	// ModelFree is the same for Official models, and ModelFreeService what all calls cost, against the cap (operator only).
 	ModelFree        *billing.ModelFree        `json:"modelFree,omitempty"`
 	ModelFreeService *billing.ModelFreeService `json:"modelFreeService,omitempty"`
 }

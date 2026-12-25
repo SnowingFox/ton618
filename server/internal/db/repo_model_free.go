@@ -10,9 +10,10 @@ import (
 )
 
 // The free monthly allowance for Official models (TON-490), counted per person over all their workspaces, and the cap for
-// the whole service. A month is a calendar month in UTC and is named by its first day.
+// the whole service, which counts every call, whoever pays. A month is a calendar month in UTC and is named by its first day.
 
-// ModelFreeState is what a month has given to one person and to everybody, used and held.
+// ModelFreeState is what one person has taken of their allowance in a month, and what all calls take of the cap, used and
+// held.
 type ModelFreeState struct {
 	PersonTaken  int64
 	ServiceTaken int64
@@ -23,12 +24,12 @@ type ModelFreeState struct {
 	MinuteCalls int64 // calls of the person begun in this minute
 }
 
-// ModelFreeHold is the free part of a call that runs.
+// ModelFreeHold is a call that runs.
 type ModelFreeHold struct {
 	ID, UserID, Person string
 	Month              time.Time
-	Micros             int64
-	Credits            int64 // what the workspace's credits hold for the same call
+	Micros             int64 // of the person's allowance
+	Credits            int64 // of the workspace's credits
 	ExpiresAt          time.Time
 }
 
@@ -53,7 +54,7 @@ func (b *BillingTx) LockModelFree(ctx context.Context, userID, person string, mo
 	if err != nil {
 		return s, err
 	}
-	var personUsed, personHeld, held int64
+	var personUsed, held int64
 	if err := b.tx.QueryRow(ctx, `
 		SELECT COALESCE(SUM(micros), 0)::bigint, COALESCE(SUM(minute_calls) FILTER (WHERE minute = $4), 0)::bigint
 		FROM model_free_use WHERE month = $1::date AND `+samePersonSQL,
@@ -61,12 +62,11 @@ func (b *BillingTx) LockModelFree(ctx context.Context, userID, person string, mo
 		return s, fmt.Errorf("free models of a person: %w", err)
 	}
 	if err := b.tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(CASE WHEN expires_at > $4 THEN micros ELSE micros + credits END), 0)::bigint,
-			COALESCE(SUM(micros) FILTER (WHERE expires_at > $4 AND `+samePersonSQL+`), 0)::bigint,
-			COALESCE(SUM(micros) FILTER (WHERE expires_at > $4), 0)::bigint,
+		SELECT COALESCE(SUM(micros + credits), 0)::bigint,
+			COALESCE(SUM(micros + credits) FILTER (WHERE expires_at > $4), 0)::bigint,
 			COALESCE(SUM(micros) FILTER (WHERE expires_at > $4 AND `+samePersonSQL+`), 0)::bigint
 		FROM model_free_holds WHERE month = $1::date
-	`, month, userID, person, now.UTC()).Scan(&held, &personHeld, &s.ServiceRunning, &s.PersonRunning); err != nil {
+	`, month, userID, person, now.UTC()).Scan(&held, &s.ServiceRunning, &s.PersonRunning); err != nil {
 		return s, fmt.Errorf("free models on hold: %w", err)
 	}
 	// Over all months: a call that began before midnight still runs.
@@ -74,7 +74,7 @@ func (b *BillingTx) LockModelFree(ctx context.Context, userID, person string, mo
 		now.UTC(), userID, person).Scan(&s.OpenCalls); err != nil {
 		return s, fmt.Errorf("free calls that run: %w", err)
 	}
-	s.PersonTaken, s.ServiceTaken = personUsed+personHeld, used+held
+	s.PersonTaken, s.ServiceTaken = personUsed+s.PersonRunning, used+held
 	return s, nil
 }
 
@@ -87,17 +87,20 @@ func (b *BillingTx) InsertModelFreeHold(ctx context.Context, h ModelFreeHold, no
 	`, h.ID, h.UserID, h.Person, h.Month, h.Micros, h.Credits, h.ExpiresAt.UTC(), now.UTC()); err != nil {
 		return fmt.Errorf("hold free models: %w", err)
 	}
+	if h.Micros <= 0 {
+		return nil
+	}
 	if _, err := b.tx.Exec(ctx, `
 		INSERT INTO model_free_use (user_id, month, person, minute, minute_calls) VALUES ($1, $2::date, $3, $4, $5)
 		ON CONFLICT (user_id, month) DO UPDATE SET person = EXCLUDED.person, minute = EXCLUDED.minute,
 			minute_calls = CASE WHEN model_free_use.minute = EXCLUDED.minute THEN model_free_use.minute_calls ELSE 0 END + EXCLUDED.minute_calls
-	`, h.UserID, h.Month, h.Person, now.UTC().Truncate(time.Minute), min(1, h.Micros)); err != nil {
+	`, h.UserID, h.Month, h.Person, now.UTC().Truncate(time.Minute), 1); err != nil {
 		return fmt.Errorf("count a free call: %w", err)
 	}
 	return nil
 }
 
-// GetModelFreeHold reads the free part of call id.
+// GetModelFreeHold reads call id.
 func (b *BillingTx) GetModelFreeHold(ctx context.Context, id string) (h ModelFreeHold, ok bool, err error) {
 	err = b.tx.QueryRow(ctx, `SELECT id, user_id, person, month, micros, expires_at FROM model_free_holds WHERE id = $1`, id).
 		Scan(&h.ID, &h.UserID, &h.Person, &h.Month, &h.Micros, &h.ExpiresAt)
@@ -110,7 +113,7 @@ func (b *BillingTx) GetModelFreeHold(ctx context.Context, id string) (h ModelFre
 	return h, true, nil
 }
 
-// UpdateModelFreeHold sets the amounts and the expiry. To raise micros, the caller holds the month's lock.
+// UpdateModelFreeHold sets the amounts and the expiry. To raise an amount, the caller holds the month's lock.
 func (b *BillingTx) UpdateModelFreeHold(ctx context.Context, id string, micros, credits int64, expires time.Time) error {
 	if _, err := b.tx.Exec(ctx, `UPDATE model_free_holds SET micros = $2, credits = $3, expires_at = $4 WHERE id = $1`, id, micros, credits, expires.UTC()); err != nil {
 		return fmt.Errorf("update free hold: %w", err)
@@ -118,9 +121,9 @@ func (b *BillingTx) UpdateModelFreeHold(ctx context.Context, id string, micros, 
 	return nil
 }
 
-// CloseModelFreeHold ends a call: personMicros of the person's allowance are used, and serviceMicros is what the service
-// paid. Zero gives everything back. A hold that is gone already books nothing.
-func (b *BillingTx) CloseModelFreeHold(ctx context.Context, h ModelFreeHold, personMicros, serviceMicros int64) error {
+// CloseModelFreeHold ends a call that cost costMicros, of which the person's allowance pays personMicros. Zero gives
+// everything back. A hold that is gone already books nothing.
+func (b *BillingTx) CloseModelFreeHold(ctx context.Context, h ModelFreeHold, personMicros, costMicros int64) error {
 	if _, err := b.lockModelFreeMonth(ctx, h.Month); err != nil {
 		return err
 	}
@@ -128,17 +131,19 @@ func (b *BillingTx) CloseModelFreeHold(ctx context.Context, h ModelFreeHold, per
 	if err != nil {
 		return fmt.Errorf("close free hold: %w", err)
 	}
-	if tag.RowsAffected() == 0 || (personMicros <= 0 && serviceMicros <= 0) {
+	if tag.RowsAffected() == 0 || costMicros <= 0 {
 		return nil
 	}
-	if _, err := b.tx.Exec(ctx, `
-		INSERT INTO model_free_use (user_id, month, person, micros) VALUES ($1, $2::date, $3, $4)
-		ON CONFLICT (user_id, month) DO UPDATE SET micros = model_free_use.micros + EXCLUDED.micros
-	`, h.UserID, h.Month, h.Person, max(0, personMicros)); err != nil {
-		return fmt.Errorf("book free models: %w", err)
+	if personMicros > 0 {
+		if _, err := b.tx.Exec(ctx, `
+			INSERT INTO model_free_use (user_id, month, person, micros) VALUES ($1, $2::date, $3, $4)
+			ON CONFLICT (user_id, month) DO UPDATE SET micros = model_free_use.micros + EXCLUDED.micros
+		`, h.UserID, h.Month, h.Person, personMicros); err != nil {
+			return fmt.Errorf("book free models: %w", err)
+		}
 	}
-	if _, err := b.tx.Exec(ctx, `UPDATE model_free_months SET micros = micros + $2 WHERE month = $1::date`, h.Month, max(0, serviceMicros)); err != nil {
-		return fmt.Errorf("book free models of the service: %w", err)
+	if _, err := b.tx.Exec(ctx, `UPDATE model_free_months SET micros = micros + $2 WHERE month = $1::date`, h.Month, costMicros); err != nil {
+		return fmt.Errorf("book a call of the service: %w", err)
 	}
 	return nil
 }
@@ -157,15 +162,15 @@ func (b *BillingTx) WriteOffModelFree(ctx context.Context, h ModelFreeHold, micr
 	return nil
 }
 
-// ModelFreeUsed is what a person and the whole service have used in month. Calls that run are in held; those that nobody
-// ended count as used by the service.
+// ModelFreeUsed is what a person has used of their allowance in month, and what all calls of the service cost. Calls that run
+// are in held; those that nobody ended count as used by the service.
 func (d *DB) ModelFreeUsed(ctx context.Context, userID, person string, month, now time.Time) (personUsed, serviceUsed, serviceHeld int64, err error) {
 	err = d.pool.QueryRow(ctx, `
 		SELECT
 			(SELECT COALESCE(SUM(micros), 0) FROM model_free_use WHERE month = $1::date AND `+samePersonSQL+`)::bigint,
 			(SELECT COALESCE(SUM(micros), 0) FROM model_free_months WHERE month = $1::date)::bigint
 				+ (SELECT COALESCE(SUM(micros + credits), 0) FROM model_free_holds WHERE month = $1::date AND expires_at <= $4)::bigint,
-			(SELECT COALESCE(SUM(micros), 0) FROM model_free_holds WHERE month = $1::date AND expires_at > $4)::bigint
+			(SELECT COALESCE(SUM(micros + credits), 0) FROM model_free_holds WHERE month = $1::date AND expires_at > $4)::bigint
 	`, month, userID, person, now.UTC()).Scan(&personUsed, &serviceUsed, &serviceHeld)
 	if err != nil {
 		err = fmt.Errorf("free models used: %w", err)

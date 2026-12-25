@@ -149,7 +149,7 @@ func paidCallUse(t *testing.T, e *e2e, u string, amount int64) {
 }
 
 // The provider honors the gateway's output limit. Its answer fits in one read.
-func TestAtTheCapACallFitsItsCreditsOrDoesNotRun(t *testing.T) {
+func TestACallFitsItsCreditsOrDoesNotRun(t *testing.T) {
 	for _, balance := range []int64{500_000, 0, 50_000} {
 		t.Run(fmt.Sprintf("credits_%d", balance), func(t *testing.T) {
 			e := newE2E(t)
@@ -161,16 +161,10 @@ func TestAtTheCapACallFitsItsCreditsOrDoesNotRun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if before.HeldMicros != 0 || before.UsedMicros > m.ServiceMicros {
+			if before.HeldMicros != 0 || before.UsedMicros != 0 {
 				t.Fatalf("unexpected prior use %+v", before)
 			}
-			for n := m.ServiceMicros - before.UsedMicros; n > 0; n -= m.PersonMicros {
-				paidCallUse(t, e, fmt.Sprintf("past-%s-%d", e.ws, n), min(n, m.PersonMicros))
-			}
-			_, before, err = e.ledger.ModelFree(ctx, user)
-			if err != nil || before.UsedMicros != m.ServiceMicros {
-				t.Fatalf("seed state %+v %v", before, err)
-			}
+			paidCallUse(t, e, user, m.PersonMicros)
 			if balance > 0 {
 				if _, err := e.ledger.TopUp(ctx, e.ws, balance, "", billing.Actor{}, ""); err != nil {
 					t.Fatal(err)
@@ -195,9 +189,9 @@ func TestAtTheCapACallFitsItsCreditsOrDoesNotRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			charged := balance - a.BalanceMicros
-			t.Logf("limit sent=%d tokens used=%d provider=%d credits charged=%d cap=%d service used after=%d HTTP=%d upstream bytes=%d bytes returned=%d", sent, used, price, charged, m.ServiceMicros, after.UsedMicros, status, len(payload), len(answer))
-			if after.UsedMicros > m.ServiceMicros {
-				t.Error("new spending beyond an already exhausted cap")
+			t.Logf("limit sent=%d tokens used=%d provider=%d credits charged=%d service used after=%d HTTP=%d upstream bytes=%d bytes returned=%d", sent, used, price, charged, after.UsedMicros, status, len(payload), len(answer))
+			if after.UsedMicros != m.PersonMicros+price {
+				t.Errorf("the service counts %d, want what its calls cost", after.UsedMicros)
 			}
 			if status == 200 && (len(payload) == 0 || answer != payload || price != charged) {
 				t.Error("paid request must be affordable and delivered")

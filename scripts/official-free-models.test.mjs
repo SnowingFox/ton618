@@ -100,7 +100,7 @@ for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[fa
   await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
   const card=t.page.locator('[data-slot="free-models-service"]');
   expect(t.errors).toEqual([]);expect(await card.count()).toBe(op?1:0);
-  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2027")}
+  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2027")}
  }finally{await t.close()}
 });
 const entry=(id,name,rate)=>({id:"official:"+id,key:"official/"+id,routeKind:"official",routeId:"official",name,maker:"deepseek",provider:"deepseek",harnesses:["claude-code","opencode"],badge:"Official",routeLabel:"Official",providerModelId:id,efforts:["low","medium","high"],pricing:{inputPer1M:0.15,outputPer1M:0.6,cacheReadPer1M:rate}});
@@ -109,7 +109,7 @@ const pro=entry("deepseek/deepseek-v4-pro-0813","DeepSeek V4 Pro 0813",0.044);pr
 const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
 for(const [code,message,action] of [
  ["free_models_used_up","Free models are used up for this month","Pick another model"],
- ["free_models_too_little","This call costs more than what is left of your free models","Pick a cheaper model"],
+ ["free_models_too_little","This call costs more than what is left this month","Pick a cheaper model"],
  ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Pick model"],
 ])for(const width of [1440,390])test(code+" "+width,async()=>{
  const modelKey=code==="route_mismatch"?"official/anthropic/claude-opus-5-5":flash.key;
@@ -128,8 +128,8 @@ for(const [code,message,action] of [
    await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
    expect(t.errors).toEqual([]);expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);
    if(code==="free_models_used_up")expect(body.split(message).length-1).toBe(1);
-   // Without credits the way on is to add some; nothing "goes on" by itself.
-   expect(body.includes("Add credits to go on now.")).toBe(code==="free_models_used_up");expect(body).not.toContain("Credits go on now");
+   // At the cap of the service credits don't help, so nothing offers them.
+   if(code==="free_models_used_up"){expect(body).toContain("Official models start again on Jan 1");expect(body).not.toContain("Add credits");expect(body).not.toContain("Credits go on now")}
    // The transcript has said it, so the composer doesn't say it again.
    if(code==="route_mismatch"){expect(body.split("isn't offered on Official any more").length-1).toBe(1);expect(await t.page.locator('[data-slot="retired-model-notice"]').count()).toBe(0)}
    if(code==="free_models_too_little" && width===390)expect(body).not.toContain("A cheaper model, like DeepSeek V4.1 Flash");
@@ -168,6 +168,11 @@ for(const [name,opts,modelKey,shouldSend] of [
    const calls=t.posts.filter(([p])=>p.endsWith("/turns"));
 
    expect(t.errors).toEqual([]);expect(calls.length).toBe(shouldSend?1:0);
+   if(opts.cap&&!opts.balance){
+     const box=t.page.locator('[data-slot="official-used-up"]');
+     expect(await box.innerText()).toContain("Free models are used up for this month");expect(await box.innerText()).not.toContain("credits");
+     await box.getByRole("button",{name:"Pick another model"}).click();await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
+   }
    if(shouldSend){expect(calls[0][1].modelKey).toBe(modelKey);expect(calls[0][1].routeId).toBe("official");}
    expect(await editor.inputValue()).toBe("Keep this draft");
    if(opts.retired){

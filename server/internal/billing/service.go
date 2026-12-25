@@ -62,7 +62,7 @@ const (
 	CodeOutOfCredits   = "out_of_credits"
 	CodeUnknownSize    = "unknown_size"
 	CodeUnavailable    = "billing_unavailable"
-	// CodeFreeModelsUsedUp: the service has given away what it gives in a month (TON-490).
+	// CodeFreeModelsUsedUp: the calls of this month cost what the service allows (TON-490).
 	CodeFreeModelsUsedUp = "free_models_used_up"
 	CodeRateLimited      = "rate_limited"
 	// CodeFreeModelsTooLittle: something is left, but this call costs more; a cheaper model still runs.

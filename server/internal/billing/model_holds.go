@@ -16,15 +16,15 @@ import (
 // calling workspace's credits at the catalog list price, and only what the credits allow.
 //
 //  1. ReserveModel holds a hold (what the call can cost at most, or what is left) against the person's free allowance and
-//     the workspace's credits, under locks, so concurrent calls can't spend the same twice. The caller bounds the answer to
-//     what is held, and never cuts it while it runs.
+//     the workspace's credits, and all of it against the cap of the service (model_free.go), under locks, so concurrent calls
+//     can't spend the same twice. The caller bounds the answer to what is held, and never cuts it while it runs.
 //  2. ExtendModelReservation grows the hold, or keeps the one of a long answer from expiring.
 //  3. The call ends exactly once. SettleModel books what the provider says it cost, never more than was held, so the balance
 //     never goes negative. ReleaseModel gives everything back when it surely cost nothing. WriteOffModel is for everything
 //     else: the person pays nothing, and the service counts the whole hold as spent. Ending a call twice is a no-op.
 //
 // Credit holds live in the billing_model_holds table; one that nobody ends (a crash) expires after HoldTTL and stops
-// counting, and the service counts it from then on (model_free_holds).
+// counting for the workspace and the person. For the cap it counts on (model_free_holds).
 //
 // The only non-billed Official traffic is the operator's own owner-only subscription usage:
 // RecordModelEstimate writes it with its list-price value as an estimate (no credits drawn, no
@@ -93,25 +93,21 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 			pay.credits, pay.all = wantMicros, wantMicros
 		}
 		expires := now.Add(HoldTTL)
-		var free int64
+		free, credits := int64(0), min(wantMicros, pay.credits)
 		h := db.ModelFreeHold{ID: reqID, UserID: userID, Person: person, Month: cloudFreeMonth(now), ExpiresAt: expires}
 		if freeOn {
-			if free, refused, err = holdFree(ctx, tx, limits, h, pay, now); err != nil || refused != "" {
+			if free, credits, refused, err = holdUnderCap(ctx, tx, limits, h, pay, now); err != nil || refused != "" {
 				return err
 			}
-		}
-		credits := min(wantMicros-free, pay.credits)
-		if free+credits < pay.need {
-			if refused = CodeOutOfCredits; free+pay.all >= pay.need {
-				refused = CodeRateLimited // calls that run hold the rest, and may give some of it back
-			}
-			return nil
-		}
-		if freeOn {
 			h.Micros, h.Credits = free, credits
 			if err := tx.InsertModelFreeHold(ctx, h, now); err != nil {
 				return err
 			}
+		} else if credits < pay.need {
+			if refused = CodeOutOfCredits; pay.all >= pay.need {
+				refused = CodeRateLimited // calls that run hold the rest, and may give some of it back
+			}
+			return nil
 		}
 		// Also with nothing of the credits: this row says that the request is open.
 		if err := tx.InsertModelHold(ctx, db.ModelHoldRow{ID: reqID, UserID: userID, Micros: credits, ExpiresAt: expires, CreatedAt: now}); err != nil {
@@ -127,7 +123,7 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 		return ModelHold{}, Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
 	}
 	if refused != "" {
-		return ModelHold{}, l.deny(workspaceID, refused, freeRefusal(refused, freeOn, l.now()), map[string]any{"kind": "model"})
+		return ModelHold{}, l.deny(workspaceID, refused, freeRefusal(refused, limits.PersonMicros > 0, l.now()), map[string]any{"kind": "model"})
 	}
 	return hold, Admission{Allowed: true}
 }
@@ -135,8 +131,8 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 // modelKeyOf is the ledger key of a request.
 func modelKeyOf(reqID string) string { return "gw:" + reqID }
 
-// ExtendModelReservation grows hold reqID to totalMicros, again out of the allowance first. It returns the new held amount;
-// less than totalMicros means that nothing more is left (the caller stops the stream).
+// ExtendModelReservation grows hold reqID to totalMicros, again within the cap and out of the allowance first. It returns the
+// new held amount; less than totalMicros means that nothing more is left.
 func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error) {
 	var out int64
 	err := l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, a *db.BillingAccount, p *db.BillingPlan, now time.Time) error {
@@ -155,16 +151,15 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 		// cut off as "out of credits") after HoldTTL.
 		expires := now.Add(HoldTTL)
 		grow := max(0, totalMicros-h.Micros-f.Micros)
-		if onFree {
-			if grow > 0 {
-				more, err := l.moreFree(ctx, tx, f, now)
-				if err != nil {
-					return err
-				}
-				more = min(grow, more)
-				f.Micros += more
-				grow -= more
+		if onFree && grow > 0 {
+			person, service, err := l.freeRoom(ctx, tx, f, now)
+			if err != nil {
+				return err
 			}
+			grow = min(grow, service)
+			more := min(grow, person)
+			f.Micros += more
+			grow -= more
 		}
 		if grow > 0 && !l.mayOverdraw(*a) {
 			held, err := tx.OpenModelHoldMicros(ctx, now)
@@ -219,14 +214,19 @@ func (l *Ledger) SettleModel(ctx context.Context, reqID string, u ModelUsage) (i
 			return err
 		}
 		if onFree {
-			free = min(cost, f.Micros)
-			if cost > f.Micros {
-				// Other calls may have given something back since: credits pay only after the allowance.
-				more, err := l.moreFree(ctx, tx, f, now)
+			mine := f.Micros
+			if !now.Before(f.ExpiresAt) {
+				mine = 0 // it went back to the person, who may have used it since
+			}
+			free = min(cost, mine)
+			if cost > mine {
+				// Other calls may have given something back since: credits pay only after the allowance. Who pays makes no
+				// difference for the cap.
+				person, _, err := l.freeRoom(ctx, tx, f, now)
 				if err != nil {
 					return err
 				}
-				free = min(cost, f.Micros+more)
+				free = min(cost, mine+person)
 			}
 		}
 		capped := min(cost-free, h.Micros)
@@ -236,8 +236,7 @@ func (l *Ledger) SettleModel(ctx context.Context, reqID string, u ModelUsage) (i
 		paid := drawCredits(a, *p, capped)
 		charged = paid.fromModel + paid.fromBalance
 		if onFree {
-			// Also what no hold covered: the service has paid for it.
-			if err := tx.CloseModelFreeHold(ctx, f, free, max(0, cost-charged)); err != nil {
+			if err := tx.CloseModelFreeHold(ctx, f, free, cost); err != nil {
 				return err
 			}
 		}

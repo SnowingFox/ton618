@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -13,13 +14,16 @@ import (
 )
 
 // Free Official models (TON-490): every person has an allowance a month, over all their workspaces, that pays before credits
-// do. The service gives away at most ServiceMicros a month, counted on what the calls cost us. Both are held before a call
-// runs, like credits. Where nobody knows what a call cost, the service counts its whole hold, and the person nothing.
+// do. The cap of the service is about something else: what all Official calls of a month cost us, whoever pays. From the
+// moment a call may run until it is settled, the cap counts its whole hold, also when the hold grows and after a crash. Then
+// the final cost takes its place, or nothing, or, where nobody knows the cost, the whole hold. No call runs whose hold
+// doesn't fit, so the sum stays under the cap, unless a provider asks for more than was held: that is booked as it is.
 
-// ModelFreeLimits is what the server gives away. PersonMicros or ServiceMicros of 0 switches it off.
+// ModelFreeLimits is what the server allows. Without PersonMicros nothing is free, and the cap still holds. Without
+// ServiceMicros there is no cap, and nothing is free either.
 type ModelFreeLimits struct {
-	PersonMicros  int64 // per person and calendar month (UTC)
-	ServiceMicros int64 // for everybody together, per calendar month (UTC)
+	PersonMicros  int64 // free per person and calendar month (UTC)
+	ServiceMicros int64 // the most that all calls together may cost, per calendar month (UTC)
 	// Against abuse, for calls that no credits stand behind (0 = no limit):
 	Calls           int64 // at once
 	CallsPerMinute  int64
@@ -29,15 +33,20 @@ type ModelFreeLimits struct {
 // freeDregs: with less than a cent left, a call that doesn't fit reads "used up", not "pick a cheaper model".
 const freeDregs = MicrosPerUSD / 100
 
-// SetModelFree sets what the server gives away.
+// SetModelFree sets what the server allows.
 func (l *Ledger) SetModelFree(m ModelFreeLimits) { l.freeModels.Store(&m) }
 
+// modelFreeLimits are those for a call of userID. A call of nobody has no allowance, and still counts for the cap.
 func (l *Ledger) modelFreeLimits(userID string) (ModelFreeLimits, bool) {
 	m := l.freeModels.Load()
-	if m == nil || !l.enforce || m.PersonMicros <= 0 || m.ServiceMicros <= 0 || strings.TrimSpace(userID) == "" {
+	if m == nil || !l.enforce || m.ServiceMicros <= 0 {
 		return ModelFreeLimits{}, false
 	}
-	return *m, true
+	limits := *m
+	if strings.TrimSpace(userID) == "" {
+		limits.PersonMicros = 0
+	}
+	return limits, true
 }
 
 // person is the same for accounts whose verified addresses are one mailbox, and "" when nothing is known.
@@ -76,45 +85,44 @@ type funds struct {
 	all        int64 // if those calls cost nothing
 }
 
-// holdFree finds up to p.want of the allowance for call h; the caller stores the hold in the same transaction. Allowance and credits together have to cover at least p.need.
-// refused says why it may not run at all.
-func holdFree(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.ModelFreeHold, p funds, now time.Time) (got int64, refused string, err error) {
+// holdUnderCap divides call h between the allowance and credits, within what the cap leaves. Together they have to cover at
+// least p.need; refused says why the call may not run. The caller stores the hold in the same transaction.
+func holdUnderCap(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.ModelFreeHold, p funds, now time.Time) (free, credits int64, refused string, err error) {
 	st, err := tx.LockModelFree(ctx, h.UserID, h.Person, h.Month, now)
 	if err != nil {
-		return 0, "", err
+		return 0, 0, "", err
 	}
-	need := p.need
-	h.Micros = max(0, min(p.want, m.PersonMicros-st.PersonTaken, m.ServiceMicros-st.ServiceTaken))
-	have := h.Micros + p.credits
-	// What there would be if the calls that run now cost nothing.
-	person := m.PersonMicros - st.PersonTaken + st.PersonRunning + p.all
-	service := m.ServiceMicros - st.ServiceTaken + st.ServiceRunning + p.all
-	switch {
-	case p.credits >= p.want:
-		// They can pay for it themselves, so nothing slows them down.
-	case have < need && person < min(need, freeDregs):
-		return 0, CodeOutOfCredits, nil
-	case have < need && service < min(need, freeDregs):
-		return 0, CodeFreeModelsUsedUp, nil
-	case have < need && min(person, service) < need:
-		return 0, CodeFreeModelsTooLittle, nil
-	case have < need: // calls that run hold the rest, and may give some of it back
-		return 0, CodeRateLimited, nil
-	case h.Micros == 0: // credits pay for all of it
-	case m.Calls > 0 && st.OpenCalls >= m.Calls, m.CallsPerMinute > 0 && st.MinuteCalls >= m.CallsPerMinute:
-		return 0, CodeRateLimited, nil
+	person, service := max(0, m.PersonMicros-st.PersonTaken), max(0, m.ServiceMicros-st.ServiceTaken)
+	free = min(p.want, person, service)
+	credits = min(p.want-free, p.credits, service-free)
+	if free+credits < p.need {
+		// What there would be if the calls that run now cost nothing.
+		service, own := m.ServiceMicros-st.ServiceTaken+st.ServiceRunning, max(0, m.PersonMicros-st.PersonTaken+st.PersonRunning)+p.all
+		switch few := min(p.need, freeDregs); {
+		case service < few: // first: at the cap, credits don't help
+			return 0, 0, CodeFreeModelsUsedUp, nil
+		case own < few:
+			return 0, 0, CodeOutOfCredits, nil
+		case min(own, service) < p.need:
+			return 0, 0, CodeFreeModelsTooLittle, nil
+		}
+		return 0, 0, CodeRateLimited, nil // calls that run hold the rest, and may give some of it back
 	}
-	return h.Micros, "", nil
+	// Who can pay for all of it with credits isn't slowed down.
+	if free > 0 && p.credits < p.want && (m.Calls > 0 && st.OpenCalls >= m.Calls || m.CallsPerMinute > 0 && st.MinuteCalls >= m.CallsPerMinute) {
+		return 0, 0, CodeRateLimited, nil
+	}
+	return free, credits, "", nil
 }
 
-// moreFree is what call f could still get of the allowance beyond its hold.
-func (l *Ledger) moreFree(ctx context.Context, tx *db.BillingTx, f db.ModelFreeHold, now time.Time) (int64, error) {
+// freeRoom is what is left beyond every hold for call f: of the person's allowance, and under the cap.
+func (l *Ledger) freeRoom(ctx context.Context, tx *db.BillingTx, f db.ModelFreeHold, now time.Time) (person, service int64, err error) {
 	m, on := l.modelFreeLimits(f.UserID)
 	if !on {
-		return 0, nil
+		return 0, math.MaxInt64, nil
 	}
 	st, err := tx.LockModelFree(ctx, f.UserID, f.Person, f.Month, now)
-	return max(0, min(m.PersonMicros-st.PersonTaken, m.ServiceMicros-st.ServiceTaken)), err
+	return max(0, m.PersonMicros-st.PersonTaken), max(0, m.ServiceMicros-st.ServiceTaken), err
 }
 
 // freeRefusal is what a person reads when a call may not run.
@@ -123,7 +131,7 @@ func freeRefusal(code string, freeOn bool, now time.Time) string {
 	case CodeFreeModelsUsedUp:
 		return "Free models are used up for this month"
 	case CodeFreeModelsTooLittle:
-		return "This call costs more than what is left of your free models"
+		return "This call costs more than what is left this month"
 	case CodeRateLimited:
 		return "Too many calls at once. Try again in a moment"
 	}
@@ -138,11 +146,11 @@ type ModelFree struct {
 	Micros   int64     `json:"micros"`
 	Left     int64     `json:"left"`
 	ResetsAt time.Time `json:"resetsAt"`
-	// ServiceUsedUp: the service gives nothing more this month, whatever is left of theirs.
+	// ServiceUsedUp: the cap of the service is reached. Nothing runs any more this month, also not with credits.
 	ServiceUsedUp bool `json:"serviceUsedUp,omitempty"`
 }
 
-// ModelFreeService is the same for everybody together, for the operator.
+// ModelFreeService is what all calls of the month cost, whoever paid, against the cap: for the operator.
 type ModelFreeService struct {
 	CapMicros  int64     `json:"capMicros"`
 	UsedMicros int64     `json:"usedMicros"`
@@ -150,7 +158,7 @@ type ModelFreeService struct {
 	ResetsAt   time.Time `json:"resetsAt"`
 }
 
-// ModelFree returns both, or nil when this server gives nothing or nobody is known.
+// ModelFree returns both: the first is nil when nothing is free for userID, the second when there is no cap.
 func (l *Ledger) ModelFree(ctx context.Context, userID string) (*ModelFree, *ModelFreeService, error) {
 	m, on := l.modelFreeLimits(userID)
 	if !on {
@@ -166,6 +174,9 @@ func (l *Ledger) ModelFree(ctx context.Context, userID string) (*ModelFree, *Mod
 		return nil, nil, err
 	}
 	again := month.AddDate(0, 1, 0)
-	return &ModelFree{Micros: m.PersonMicros, Left: max(0, m.PersonMicros-used), ResetsAt: again, ServiceUsedUp: m.ServiceMicros-serviceUsed < freeDregs},
-		&ModelFreeService{CapMicros: m.ServiceMicros, UsedMicros: serviceUsed, HeldMicros: held, ResetsAt: again}, nil
+	service := &ModelFreeService{CapMicros: m.ServiceMicros, UsedMicros: serviceUsed, HeldMicros: held, ResetsAt: again}
+	if m.PersonMicros <= 0 {
+		return nil, service, nil
+	}
+	return &ModelFree{Micros: m.PersonMicros, Left: max(0, m.PersonMicros-used), ResetsAt: again, ServiceUsedUp: m.ServiceMicros-serviceUsed < freeDregs}, service, nil
 }

@@ -402,9 +402,9 @@ type OfficialGatewayConfig struct {
 	OwnerUserID      string
 	OwnerWorkspaceID string
 
-	// What everybody has of the Official models for nothing (TON-490); it needs the standalone gateway.
-	// TON618_OFFICIAL_FREE_USD per person and calendar month (default 1, 0 = off), TON618_OFFICIAL_FREE_CAP_USD for the
-	// whole service (default 10), and for calls that no credits stand behind TON618_OFFICIAL_FREE_CALLS at once (4),
+	// What everybody has of the Official models for nothing, and the cap (TON-490); both need the standalone gateway.
+	// TON618_OFFICIAL_FREE_USD per person and calendar month (default 1, 0 = off), TON618_OFFICIAL_FREE_CAP_USD for
+	// all calls of the service, whoever pays (default 10, 0 = no cap and nothing free), and for calls that no credits stand behind TON618_OFFICIAL_FREE_CALLS at once (4),
 	// _CALLS_PER_MINUTE (20) and _MAX_OUTPUT_TOKENS per call (16000).
 	FreeMicros, FreeCapMicros                    int64
 	FreeCalls, FreeCallsPerMinute, FreeMaxOutput int64

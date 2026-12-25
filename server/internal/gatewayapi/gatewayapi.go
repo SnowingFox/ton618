@@ -135,8 +135,8 @@ func mac(payload string, key []byte) []byte {
 // run-time error UX keys off these only.
 const (
 	CodeOutOfCredits        = "out_of_credits"          // 402: the workspace's credits can't cover the call
-	CodeFreeModelsUsedUp    = "free_models_used_up"     // 402: the service gives nothing more for free this month
-	CodeFreeModelsTooLittle = "free_models_too_little"  // 402: the call costs more than what is left of the free allowance
+	CodeFreeModelsUsedUp    = "free_models_used_up"     // 402: the calls of this month cost what the service allows
+	CodeFreeModelsTooLittle = "free_models_too_little"  // 402: the call costs more than what is left; a cheaper one may run
 	CodeRateLimited         = "rate_limited"            // 429: the caller's own rate limit
 	CodeSupplyExhausted     = "supply_exhausted"        // 429: every operator account for the model is used up
 	CodeUpstreamBusy        = "upstream_busy"           // 429/529: provider rate limit or overload

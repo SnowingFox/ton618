@@ -123,7 +123,7 @@ func TestFreeModelsPayBeforeCredits(t *testing.T) {
 	}
 	mine, all = r.left(u)
 	r.want("left", mine, int64(0))
-	r.want("given away", all, int64(100_000))
+	r.want("the cost of all calls, whoever paid", all, int64(130_000))
 	_, code = r.reserve(r.ws, u, "c", 10, 1)
 	r.want("nothing left", code, billing.CodeOutOfCredits)
 	if h, code := r.reserve(paid, u, "d", 10, 1); code != "" || h.FreeMicros != 0 {
@@ -178,17 +178,26 @@ func TestFreeModelsCapOfTheService(t *testing.T) {
 	r.settle(r.ws, a, "a", 100_000)
 	h, _ := r.reserve(r.ws, b, "b", 100_000, 1)
 	r.want("what the cap leaves", h.Micros, int64(50_000))
-	// The provider took more than was held: nobody pays for it here, but the cap counts it.
+	// The provider took more than was held. That is no reason to hide it: the real cost is booked, also over the cap.
 	r.want("charged", r.settle(r.ws, b, "b", 80_000), int64(0))
 	mine, all := r.left(b)
-	r.want("left of theirs", mine, int64(50_000))
-	r.want("given away", all, int64(180_000))
+	r.want("left of theirs", mine, int64(20_000))
+	r.want("the cost of all calls", all, int64(180_000))
 	_, adm := r.l.ReserveModel(context.Background(), r.ws, b, "c", 10, 1)
 	if adm.Code != billing.CodeFreeModelsUsedUp || adm.Message != "Free models are used up for this month" {
 		r.Errorf("at the cap: %+v", adm)
 	}
 	if m, _, _ := r.l.ModelFree(context.Background(), b); !m.ServiceUsedUp {
 		r.Errorf("%+v", m)
+	}
+	// Credits don't help: the cap is about what the calls cost us, and nobody can be sure that a call's cost arrives.
+	paid := newWorkspace(t, r.store)
+	if _, err := r.l.TopUp(context.Background(), paid, 1_000_000, "", billing.Actor{}, ""); err != nil {
+		r.Fatal(err)
+	}
+	for _, user := range []string{b, ""} {
+		_, code := r.reserve(paid, user, "with-credits-"+user, 10, 1)
+		r.want("credits at the cap", code, billing.CodeFreeModelsUsedUp)
 	}
 	r.clk.Add(31 * 24 * time.Hour)
 	if h, code := r.reserve(r.ws, b, "d", 100_000, 1); code != "" || h.FreeMicros != 100_000 {
@@ -234,6 +243,22 @@ func TestFreeModelsComeBackOnce(t *testing.T) {
 	r.settle(r.ws, u, "midnight", 70_000)
 	mine, _ = r.left(u)
 	r.want("the new month", mine, int64(100_000))
+}
+
+// The price of a call arrives after its hold has expired. The person may have used their part since, so it isn't there twice.
+func TestALatePriceTakesNoAllowanceTwice(t *testing.T) {
+	r := newFreeRig(t, billing.ModelFreeLimits{PersonMicros: 100_000, ServiceMicros: 1_000_000})
+	u := r.user("lee@example.com")
+	r.reserve(r.ws, u, "late", 60_000, 1)
+	r.clk.Add(billing.HoldTTL + time.Second)
+	r.reserve(r.ws, u, "since", 70_000, 1)
+	r.settle(r.ws, u, "since", 70_000)
+	r.want("charged", r.settle(r.ws, u, "late", 50_000), int64(0))
+	now := r.clk.Now()
+	used, all, _, err := r.store.ModelFreeUsed(context.Background(), u, "", time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), now)
+	if err != nil || used != 100_000 || all != 120_000 {
+		r.Errorf("the person used %d, want 100000; all calls cost %d, want 120000; %v", used, all, err)
+	}
 }
 
 func TestFreeModelsAgainstAbuse(t *testing.T) {
@@ -286,15 +311,26 @@ func TestFreeModelsSayWhenACallDoesNotFit(t *testing.T) {
 }
 
 func TestFreeModelsOff(t *testing.T) {
-	for name, m := range map[string]billing.ModelFreeLimits{"person": {ServiceMicros: 1}, "service": {PersonMicros: 1}} {
+	for name, m := range map[string]billing.ModelFreeLimits{"person": {ServiceMicros: 100_000}, "service": {PersonMicros: 1}} {
 		r := newFreeRig(t, m)
 		u := r.user(name + "@example.com")
 		_, adm := r.l.ReserveModel(context.Background(), r.ws, u, "off-"+name, 10, 1)
 		if adm.Code != billing.CodeOutOfCredits || adm.Message != "Out of credits" {
 			r.Errorf("%s: %+v", name, adm)
 		}
-		if mine, all, err := r.l.ModelFree(context.Background(), u); mine != nil || all != nil || err != nil {
+		if mine, all, err := r.l.ModelFree(context.Background(), u); mine != nil || (all != nil) != (m.ServiceMicros > 0) || err != nil {
 			r.Errorf("%s: %+v %+v %v", name, mine, all, err)
+		}
+		// The cap holds also where nothing is free.
+		if _, err := r.l.TopUp(context.Background(), r.ws, 1_000_000, "", billing.Actor{}, ""); err != nil {
+			r.Fatal(err)
+		}
+		want := int64(300_000)
+		if m.ServiceMicros > 0 {
+			want = m.ServiceMicros
+		}
+		if h, code := r.reserve(r.ws, u, "paid-"+name, 300_000, 1); code != "" || h.Micros != want || h.FreeMicros != 0 {
+			r.Errorf("%s: paid with credits: %+v %q", name, h, code)
 		}
 	}
 	r := newFreeRig(t, billing.ModelFreeLimits{PersonMicros: 100, ServiceMicros: 100})

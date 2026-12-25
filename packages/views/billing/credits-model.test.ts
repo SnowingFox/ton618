@@ -115,8 +115,15 @@ describe("credits on hosted ton618 with zero credits", () => {
     const all = creditsNoticeCopy(free(500_000, true), creditsNeeds(free(500_000, true), official))!;
     expect(all.title).toBe("Free models are used up for this month");
     expect(all.alternative?.kind).toBe("own-model");
+    // At the cap of the service credits don't help, so nothing offers them.
+    expect(all.actionLabel).toBeUndefined();
+    expect(all.body).toBe("Official models start again on Jan 1. Your own subscriptions and API keys keep working.");
+    expect(creditsNoticeCopy(free(0, true), ["official", "cloud"])!.actionLabel).toBeUndefined();
+    expect(usageCreditsNotice(free(500_000, true), false)).toEqual({ title: "Free models are used up for this month", body: "Official models start again on Jan 1. Your own subscriptions, API keys and devices aren't affected." });
+    expect(usageCreditsNotice({ ...free(500_000, true), officialRoutes: false }, false)).toBeUndefined();
+    expect(creditsNeeds({ ...free(0, true), outOfCredits: false }, official)).toEqual([]);
     const again = creditsNoticeCopy(free(500_000, true), ["official"], true)!;
-    expect(again.title).toBe("Free models start again on Jan 1");
+    expect(again.title).toBe("Official models start again on Jan 1");
     expect(`${again.title} ${again.body}`).not.toContain("used up");
   });
 

@@ -316,7 +316,8 @@ credits through the server's ledger. Users' own subscriptions and BYOK keys neve
   `/etc/ton618/env`. Unset, everyone uses the shared pool.
 - Everybody gets GPT, DeepSeek, GLM and MiniMax over OpenRouter, paid per call. The owner's Codex serves the owner
   only and comes first for them. Each call names a price limit, so OpenRouter picks no provider that costs more than
-  our list price. Free use: `TON618_OFFICIAL_FREE_*` in `/etc/ton618/env`; the amount given away is on Admin > Billing.
+  our list price. Free use: `TON618_OFFICIAL_FREE_*` in `/etc/ton618/env`; what all calls cost is on Admin > Billing, and at
+  `TON618_OFFICIAL_FREE_CAP_USD` a month no Official model runs, also not with credits.
 - Backups: `magpie-backup.timer` seals `magpie backup --sign-ins` nightly into
   `/var/backups/magpie` (14 kept) with the passphrase in `/etc/ton618/backup.pass`.
 

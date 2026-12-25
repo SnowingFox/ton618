@@ -56,7 +56,7 @@ export interface BillingAccount {
   cloudFree?: { minutes: number; left: number; resetsAt: string };
   /** The caller's own free Official models this month, over all their workspaces, in micro-USD. They pay before credits. */
   modelFree?: { micros: number; left: number; resetsAt: string; serviceUsedUp?: boolean };
-  /** What the whole service gives away this month (operator only). */
+  /** What all calls of Official models cost this month, against the cap of the service (operator only). */
   modelFreeService?: { capMicros: number; usedMicros: number; heldMicros: number; resetsAt: string };
   updatedAt: string;
 }

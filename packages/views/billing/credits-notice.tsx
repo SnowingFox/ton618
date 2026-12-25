@@ -62,13 +62,15 @@ export function ComposerCreditsNotice({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {alternative && (
-            <Button type="button" size="xs" variant="ghost" onClick={alternative.onClick}>
+            <Button type="button" size="xs" variant={copy.actionLabel ? "ghost" : "outline"} onClick={alternative.onClick}>
               {alternative.label}
             </Button>
           )}
-          <Button type="button" size="xs" variant="outline" onClick={() => setSheetOpen(true)}>
-            {copy.actionLabel}
-          </Button>
+          {copy.actionLabel && (
+            <Button type="button" size="xs" variant="outline" onClick={() => setSheetOpen(true)}>
+              {copy.actionLabel}
+            </Button>
+          )}
         </div>
       </div>
       <FundingSheet

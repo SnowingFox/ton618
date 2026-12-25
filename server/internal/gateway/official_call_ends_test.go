@@ -258,7 +258,7 @@ func TestEveryEndOfAPaidCall(t *testing.T) {
 				switch end.known {
 				case "cost":
 					want.free = min(end.cost, payer.left)
-					want.credits, want.service, want.entries = end.cost-want.free, want.free, 1
+					want.credits, want.service, want.entries = end.cost-want.free, end.cost, 1
 				case "":
 					if held == 0 {
 						t.Fatal("nothing was held")

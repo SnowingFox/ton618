@@ -54,7 +54,7 @@ func TestFreeModelsOnTwoServersWithTheirOwnPools(t *testing.T) {
 	mine, used = r.left(u)
 	balance := account(t, r.l, ws).BalanceMicros
 	t.Logf("after concurrent release + settlement: free left=%d used=%d charged=%d balance=%d", mine, used, charged, balance)
-	if mine != 0 || used != 100_000 || charged != 30_000 || balance != 170_000 {
+	if mine != 0 || used != 130_000 || charged != 30_000 || balance != 170_000 {
 		t.Fatal("refund or duplicate settlement")
 	}
 }
