@@ -193,7 +193,7 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 		}, ours: true, state: protocol.CloudSandboxKilled},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			t.Parallel() // each has passes of its own (ownRows)
 			ctx := context.Background()
 			e, c, r := newCopyEnv(t)
 			h := tc.host
