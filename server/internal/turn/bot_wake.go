@@ -24,6 +24,7 @@ const (
 type crewWakeEvent struct {
 	UpdateID  string // the turn whose stored update this is ("" = none)
 	TurnIndex int    // the crew thread's turn it is about
+	TurnID    string // set while that turn runs
 	ended     bool   // how that turn ended, not something on the way
 	ThreadID  string
 	Code      string
@@ -197,6 +198,7 @@ func crewWakeSource(evs []crewWakeEvent) *protocol.MessageSource {
 			StackBehind:     ev.StackBehind,
 			RestackChildren: ev.RestackChildren,
 			UpdateID:        ev.UpdateID,
+			TurnID:          ev.TurnID,
 		})
 	}
 	return src
@@ -850,12 +852,4 @@ func (c *Coordinator) CanAutoWakeCaptain(ctx context.Context, captainID string) 
 		return false
 	}
 	return c.crewWaker.allows(captainID)
-}
-
-// AutoWakeCaptain delivers a server-initiated nudge to a captain the way a crew update does
-// (steers a live turn, else starts one) and counts it toward the auto-wake cap.
-func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource) error {
-	c.crewWaker.count(captainID)
-	_, err := c.SendOrSteer(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, Source: source})
-	return err
 }

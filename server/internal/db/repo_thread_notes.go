@@ -32,6 +32,8 @@ type Note struct {
 	Message               string
 	Attachments           []protocol.TurnAttachment
 	Source                *protocol.MessageSource
+	// CrewThreadID: it takes the place of an earlier update about this crew that nobody has read ("" = of none).
+	CrewThreadID string
 	// Wakes: it starts a turn of its own when none has started Within the first one that waits.
 	Wakes  bool
 	Within time.Duration
@@ -63,8 +65,14 @@ func (d *DB) PutNote(ctx context.Context, n Note) (msg protocol.QueuedMessage, e
 		if err := lockThread(ctx, tx, n.ThreadID); err != nil {
 			return fmt.Errorf("lock the thread of a note: %w", err)
 		}
-		var waiting int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_notes WHERE thread_id = $1 AND read_at IS NULL`, n.ThreadID).Scan(&waiting); err != nil {
+		if n.CrewThreadID != "" {
+			if _, err := tx.Exec(ctx, `DELETE FROM thread_notes WHERE thread_id = $1 AND read_at IS NULL AND turn_id = '' AND due_at IS NULL
+				AND source->>'kind' = 'crew_update' AND jsonb_array_length(source->'items') = 1 AND source->'items'->0->>'threadId' = $2`, n.ThreadID, n.CrewThreadID); err != nil {
+				return fmt.Errorf("replace a note: %w", err)
+			}
+		}
+		var waiting int // those that start a turn have a limit of their own, or the others could keep them out
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM thread_notes WHERE thread_id = $1 AND read_at IS NULL AND (due_at IS NOT NULL) = $2`, n.ThreadID, n.Wakes).Scan(&waiting); err != nil {
 			return fmt.Errorf("count notes: %w", err)
 		}
 		if waiting >= MaxNotesPerThread {

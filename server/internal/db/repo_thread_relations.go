@@ -171,11 +171,15 @@ func (d *DB) CountActiveCrew(ctx context.Context, workspaceID, botID, excludeThr
 	return n, nil
 }
 
+// CrewAtWork is a crew thread that runs a turn, and the person that turn acts for ("" = not known).
+type CrewAtWork struct{ ThreadID, ActsFor string }
+
 // CrewAtWork returns every crew thread that runs a turn and reports to botID: a captain, or an integration thread
 // for the crew it started. Never a page of them: "nobody works any more" must be true (TON-357).
-func (d *DB) CrewAtWork(ctx context.Context, botID string) ([]string, error) {
+func (d *DB) CrewAtWork(ctx context.Context, botID string) ([]CrewAtWork, error) {
 	rows, err := d.pool.Query(ctx, `
-		SELECT c.id FROM threads c
+		SELECT c.id, COALESCE(r.user_id, c.created_by_user_id, '') FROM threads c
+		LEFT JOIN turns r ON r.id = c.last_turn_id
 		LEFT JOIN threads o ON o.id = c.origin_thread_id AND NOT o.archived AND o.integration_bot_id = c.captain_id
 		WHERE c.captain_id = (SELECT CASE WHEN is_captain THEN id ELSE integration_bot_id END FROM threads WHERE id = $1)
 			AND COALESCE(o.id, c.captain_id) = $1 AND NOT c.is_captain AND NOT c.archived AND c.parent_thread_id IS NULL
@@ -183,11 +187,11 @@ func (d *DB) CrewAtWork(ctx context.Context, botID string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list crew at work: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	crew, err := pgx.CollectRows(rows, pgx.RowToStructByPos[CrewAtWork])
 	if err != nil {
 		return nil, fmt.Errorf("list crew at work: %w", err)
 	}
-	return ids, nil
+	return crew, nil
 }
 
 // ArchiveCrew archives every non-archived crew thread of a bot (captain_id is kept, so the

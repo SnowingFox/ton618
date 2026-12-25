@@ -66,6 +66,8 @@ A captain can have at most **Max concurrent crew** (default and maximum 32) runn
 
 When a crew thread finishes, errors or needs input, the captain is woken (debounced by 2 seconds, at most 10 automatic wakes in a row) so it can react: review the PR, start the next piece, or escalate. Turn this off with *Auto-wake on crew finish*.
 
+The captain works on its owner's account, so only the owner's own work wakes it. When somebody else writes to a crew thread, what follows from that (also through other crew) starts no turn: it waits, and the captain reads it with its next turn for the owner. In a workstream each member's work runs on their own account.
+
 To read along, click a crew thread in the chat or in the captain's **Overview**: it opens beside the chat, like [any other thread](/docs/agent/threads#open-a-thread-beside-another). Cmd-click or Ctrl-click opens it in a browser tab.
 
 When the crew's branch is a stacked layer, the wake also says which layers fell behind their parent (a `[stack]` line), so the captain can restack them or tell their crew to.

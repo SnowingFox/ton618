@@ -301,15 +301,15 @@ func TestQueuedCrewMessagesKeepTheDoneMark(t *testing.T) {
 }
 
 // CrewAtWork is the crew with a turn running.
-func (m *memStore) CrewAtWork(_ context.Context, botID string) (ids []string, err error) {
+func (m *memStore) CrewAtWork(_ context.Context, botID string) (crew []db.CrewAtWork, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, th := range m.threads {
 		if th.CaptainID == botID && th.Status == protocol.ThreadStatusRunning {
-			ids = append(ids, th.ID)
+			crew = append(crew, db.CrewAtWork{ThreadID: th.ID, ActsFor: th.CreatedByUserID})
 		}
 	}
-	return ids, nil
+	return crew, nil
 }
 
 // ownerMarkPeer is an older server that still runs the captain's turn.
