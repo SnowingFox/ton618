@@ -45,6 +45,7 @@ ton threads create --crew --sandbox TH-12 --message "Fix the typo in the README"
 - When sharing isn't possible, the crew gets its own sandbox and the captain hears why, for example because the other one already uses more than 60% of its memory.
 - Owners and admins set how many crew may share one in **Settings > Usage > Sandboxes**: 1 means never, up to 5. Until somebody sets it, the limit is 3.
 - The size is the one you chose as default. Subagents always work in the sandbox of their crew.
+- An operator can limit how many of your sandboxes run at once, over all workspaces. A shared one counts once, a paused one not at all. At the limit an idle one is paused to make room. When all of them work, the new crew waits and starts by itself, and the captain hears how many run.
 
 ### Hand over the original
 

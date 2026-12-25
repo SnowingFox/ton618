@@ -20,11 +20,14 @@ type placeWaitEnv struct {
 	other protocol.Thread
 }
 
-func newPlaceWaitEnv(t *testing.T, most time.Duration) *placeWaitEnv {
+func newPlaceWaitEnv(t *testing.T, most time.Duration, mutate ...func(*sandbox.Config)) *placeWaitEnv {
 	t.Helper()
 	t.Cleanup(turn.SetPlaceWaitForTest(20*time.Millisecond, most))
 	e := &placeWaitEnv{gitWaitEnv: newGitWaitEnv(t, func(int) (turn.GitAccess, error) { return mayRead, nil }, func(c *sandbox.Config) {
 		c.MaxRunning, c.Person.MemoryMB, c.PausedRetention = 0, 8192, time.Hour // one of 8 GB
+		for _, m := range mutate {
+			m(c)
+		}
 	})}
 	ctx := context.Background()
 	th, err := e.store.CreateThread(ctx, protocol.Thread{WorkspaceID: e.ws, TargetID: db.CloudTargetID(e.ws), ProjectID: e.th.ProjectID, Title: "other", TitleSource: "user",
@@ -98,6 +101,29 @@ func TestCloudTurnWaitsForAPlace(t *testing.T) {
 	}
 	e.finish <- struct{}{}
 	e.ends(e.c, next)
+}
+
+// At the limit of how many run at once it waits in the same way, and says the number (TON-495).
+func TestCloudTurnWaitsForOneOfSoManySandboxes(t *testing.T) {
+	e := newPlaceWaitEnv(t, time.Minute, func(c *sandbox.Config) { c.Person.MemoryMB, c.Person.Running = 0, 1 })
+	tr := e.start(e.c)
+	if p := e.waitsForPlace(); p.Scope != "person" || p.Unit != "count" || p.Used != 1 || p.Limit != 1 || p.LimitMB != 0 {
+		t.Errorf("place %+v", p)
+	}
+	if line := e.line(); line != "1 of 1 sandboxes running. Waiting for one of your cloud threads to finish" {
+		t.Errorf("the thread says %q", line)
+	}
+	if r, err := e.store.GetLiveThreadSandbox(context.Background(), e.other.ID); err != nil || r.State != protocol.CloudSandboxRunning {
+		t.Errorf("the one that works: %s, %v", r.State, err)
+	}
+	e.finish <- struct{}{} // the other one is done
+	if id := e.waitStarted(); id != tr.ID {
+		t.Fatalf("turn %s started, want %s", id, tr.ID)
+	}
+	e.finish <- struct{}{}
+	if got, _ := e.ends(e.c, tr.ID); got.Status != protocol.TurnStatusCompleted {
+		t.Errorf("the turn that waited: %s %q", got.Status, got.ErrorMessage)
+	}
 }
 
 func TestWhatEndsTheWaitForAPlace(t *testing.T) {

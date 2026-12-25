@@ -42,14 +42,14 @@ export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: strin
       </UsageCard>
     );
   }
-  const { usedMb = 0, allowedMb = 0, sandboxes = [], service } = memory ?? {};
+  const { usedMb = 0, allowedMb = 0, running: runs = 0, allowedRunning = 0, sandboxes = [], service } = memory ?? {};
   const running = sandboxes.filter((sb) => !isPaused(sb));
   const paused = sandboxes.filter(isPaused);
   const near = allowedMb > 0 && usedMb >= allowedMb * 0.9;
   return (
     <UsageCard title="Memory" aside="your sandboxes, now">
       <div data-slot="cloud-memory" className="flex flex-col gap-2.5">
-        <div className="flex items-baseline gap-1.5 tabular-nums">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap tabular-nums">
           {memory ? (
             <span className="text-title font-semibold tracking-[-0.02em] text-foreground">
               <NumberRoll value={usedMb} format={gbText} className="font-sans" /> GB
@@ -60,6 +60,11 @@ export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: strin
           {memory && (
             <span data-near={near || undefined} className={cn("text-caption", near ? "text-foreground" : "text-muted-foreground-2")}>
               {allowedMb > 0 ? `of ${gbText(allowedMb)} GB in use` : "in use"}
+            </span>
+          )}
+          {allowedRunning > 0 && (
+            <span data-slot="cloud-running" className={cn("ml-auto text-caption", runs >= allowedRunning ? "text-foreground" : "text-muted-foreground-2")}>
+              {runs} of {allowedRunning} running
             </span>
           )}
         </div>

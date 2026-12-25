@@ -376,16 +376,6 @@ type CloudServiceTestStep struct {
 	MS    int64  `json:"ms"`
 }
 
-// CloudLimits are the workspace's effective lifecycle limits.
-type CloudLimits struct {
-	MaxRunning                 int    `json:"maxRunning"`
-	IdleAction                 string `json:"idleAction"` // pause | kill
-	IdleAfterSeconds           int64  `json:"idleAfterSeconds"`
-	PausedRetentionSeconds     int64  `json:"pausedRetentionSeconds"`
-	MaxRunSeconds              int64  `json:"maxRunSeconds"`
-	SnapshotExpireAfterSeconds int64  `json:"snapshotExpireAfterSeconds"`
-}
-
 // CloudConfig is GET /api/cloud: is Cloud on here, with which provider, sizes and limits,
 // and how many sandboxes are running in the caller's workspace.
 type CloudConfig struct {
@@ -399,6 +389,9 @@ type CloudConfig struct {
 	// "Default size" in Devices › Cloud). WorkspaceDefaultSize "" = the deployment default.
 	DeploymentDefaultSize string `json:"deploymentDefaultSize,omitempty"`
 	WorkspaceDefaultSize  string `json:"workspaceDefaultSize,omitempty"`
+	// OwnRunning is about the caller's sandboxes over all workspaces. It is missing where nobody has such a limit, and for
+	// agents that are no captain.
+	OwnRunning *CloudRunning `json:"ownRunning,omitempty"`
 	// CanSetDefaultSize: the caller is a workspace owner or admin.
 	CanSetDefaultSize bool `json:"canSetDefaultSize,omitempty"`
 	// CrewPerSandbox is how many crew threads may work in one sandbox, 1 = never share, up to MaxCrewPerSandbox (TON-430).

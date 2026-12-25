@@ -1,4 +1,6 @@
 import type {
+  CloudConfig,
+  CloudRunning,
   MachineDetail,
   MachineDisplayStatus,
   TelemetryEvent,
@@ -156,3 +158,12 @@ export const formatSeverity = (
   severity: TelemetryEvent['severity'],
   colorize: boolean
 ): string => paint(severity ?? 'info', severityTone(severity), colorize);
+
+/** "15 of 16 sandboxes running": one person's, over all workspaces. */
+export const runningText = (r: CloudRunning): string => `${r.running} of ${r.allowed} sandboxes running`;
+
+/** What runs in the workspace, and of the caller where they have a limit. */
+export const runningLines = (cfg: Pick<CloudConfig, 'running' | 'limits' | 'ownRunning'>): string[] => [
+  `  running:    ${cfg.running}${cfg.limits.maxRunning > 0 ? ` of ${cfg.limits.maxRunning} per workspace` : ''}`,
+  ...(cfg.ownRunning ? [`  yours:      ${runningText(cfg.ownRunning)}, over all workspaces`] : []),
+];

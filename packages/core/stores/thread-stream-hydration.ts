@@ -46,6 +46,17 @@ function attachmentsDrivePathsEqual(
   return true;
 }
 
+function retryingEqual(a: TurnRecord["retrying"], b: TurnRecord["retrying"]): boolean {
+  if (!a || !b) return !a === !b;
+  return (
+    a.retryAt === b.retryAt &&
+    a.errorStatus === b.errorStatus &&
+    a.attempt === b.attempt &&
+    a.maxRetries === b.maxRetries &&
+    a.message === b.message
+  );
+}
+
 function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
   if (!a) return false;
   return (
@@ -58,8 +69,7 @@ function isTurnUnchanged(a: TurnRecord | undefined, b: TurnRecord): boolean {
     a.errorMessage === b.errorMessage &&
     a.waitingOnTasks === b.waitingOnTasks &&
     a.reconnecting === b.reconnecting &&
-    !a.retrying === !b.retrying &&
-    a.retrying?.retryAt === b.retrying?.retryAt &&
+    retryingEqual(a.retrying, b.retrying) &&
     a.usage?.outputTokens === b.usage?.outputTokens &&
     a.usage?.totalTokens === b.usage?.totalTokens &&
     (a.steers?.length ?? 0) === (b.steers?.length ?? 0) &&

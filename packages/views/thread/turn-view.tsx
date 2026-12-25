@@ -26,7 +26,7 @@ import {
   isSilentReplyText,
   silentReplyNote,
 } from "./chat-silent-turn-model";
-import { CrewSteerLabels, CrewUpdateTurn, useChatTurn, useCrewTurnView } from "./crew-update-turn";
+import { useChatTurn, useCrewTurnView } from "./use-chat-turn";
 import { EarlierUpdates } from "./earlier-updates";
 import { resolveInboundMessage } from "./inbound-message";
 import { SERVER_RESTARTED_CODE, SERVER_RESTARTED_LABEL } from "./llm-error-notice";
@@ -130,7 +130,7 @@ export const TurnView = React.memo(function TurnView({
   nextTurnId,
 }: TurnViewProps): React.JSX.Element {
   const room = useChatRoom();
-  const { turn, blocks, isActiveTurn } = useChatTurn(room, storedTurn, storedBlocks, running);
+  const { turn, blocks, isActiveTurn, ended } = useChatTurn(room, storedTurn, storedBlocks, running);
   const messageRow = useMessageRow();
   const editTurn = useEditTurn();
   const readOnly = useThreadReadOnly();
@@ -269,7 +269,7 @@ export const TurnView = React.memo(function TurnView({
   );
   const hasChronologicalSteers = allSegments.length > 1;
   // The captain chat leaves crew messages out; everything else in the turn is drawn (TON-357).
-  const crew = useCrewTurnView({ room, inbound: inboundMessage, turn, segments: allSegments, blocks, chronological: hasChronologicalSteers, hasSetupView: Boolean(setupView) || runtimeCliReason(blocks) !== null, isActiveTurn });
+  const crew = useCrewTurnView({ room, turn, segments: allSegments, blocks, isActiveTurn, ended });
   const segments = crew.segments;
   const steerKeysAtMount = useKeysAtMount(
     segments.flatMap((seg) => (seg.steerAfter ? [seg.steerAfter.id] : [])),
@@ -458,7 +458,7 @@ export const TurnView = React.memo(function TurnView({
         segments,
         captainShown: contents.map((c) => c.drawn && !silentChatTurn),
         legacySteers: hasChronologicalSteers ? undefined : turn.steers,
-        kept: crew.mode === "full" ? crew.kept : undefined, keptAbove,
+        kept: crew.kept, keptAbove,
         prev: prevTail,
         nextTurnId,
       })
@@ -594,7 +594,7 @@ export const TurnView = React.memo(function TurnView({
       onOpenDrivePath={handleOpenDrivePath}
     />
   );
-  const fullTurn = (
+  return (
     <TurnArticle turnId={turn.id} quiet={false} className={cn("flex flex-col", room ? "gap-1 pt-1" : cn("gap-2.5", rowPadding(messageRow.place)))}>
       {room && <EarlierUpdates updates={places?.prompt?.updates} onUrlClick={handleUrlClick} onFileClick={handleFileClick} />}
       {places?.prompt?.gap && <ChatRowGap />}
@@ -604,9 +604,7 @@ export const TurnView = React.memo(function TurnView({
 
       {/* Assistant turn stream (chronologically segmented around mid-turn steers) */}
       {room ? (
-        <ShownTextsContext.Provider value={crew.mode === "full" ? (crew.shown ?? null) : null}>
-          <CrewSteerLabels labels={crew.steerLabels}>{segmentStream}</CrewSteerLabels>
-        </ShownTextsContext.Provider>
+        <ShownTextsContext.Provider value={crew.shown ?? null}>{segmentStream}</ShownTextsContext.Provider>
       ) : messageRow.waiting ? null : (
         <WorkstreamCaptainFrame room={null} meta={chatMeta}>
           {setupPreStreamNode}
@@ -620,8 +618,4 @@ export const TurnView = React.memo(function TurnView({
       {places && <ChatRowsPublisher turnId={turn.id} head={places.head} tail={places.tail} above={places.tail ? undefined : prevTurnId} below={places.head ? undefined : nextTurnId} keptFirst={places.head ? places.keptFirst : places.keptLast} keptLast={places.keptLast} />}
     </TurnArticle>
   );
-  // A crew message that needs a look (a failure, a question, a file) is one update line; an error
-  // while drawing it shows the full turn (review v5 M15).
-  if (crew.mode === "row" && room) return <ShownTextsContext.Provider value={crew.shown ?? null}><CrewUpdateTurn fullTurn={fullTurn} room={room} turn={turn} blocks={blocks} decision={crew.decision} shown={crew.shown} prev={prevTail} kept={crew.kept?.flat()} keptAbove={keptAbove} nextTurnId={nextTurnId} isActiveTurn={false} durationMs={durationMs} onUrlClick={handleUrlClick} onFileClick={handleFileClick} /></ShownTextsContext.Provider>;
-  return fullTurn;
 });

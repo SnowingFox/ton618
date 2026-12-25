@@ -5,11 +5,11 @@ import { runCli } from '../../cli/app';
 const CAPTAIN = '0a7f1c22-3b44-4d55-8e66-7f8899aabbcc';
 const CREW = '5d3e2f10-1111-4222-8333-444455556666';
 
-const create = async (args: string[], crewSandbox?: object) => {
+const create = async (args: string[], crewSandbox?: object, ownRunning?: object) => {
   const ctx = createTestRuntime(
     ({ path, method }) =>
       method === 'POST' && path === '/api/threads'
-        ? { status: 201, body: { id: CREW, code: 'TH-13', title: 'crew', status: 'idle', harness: 'claude-code', captainId: CAPTAIN, crewSandbox } }
+        ? { status: 201, body: { id: CREW, code: 'TH-13', title: 'crew', status: 'idle', harness: 'claude-code', captainId: CAPTAIN, crewSandbox, ownRunning } }
         : { status: 200, body: { id: CAPTAIN, isCaptain: true, title: 'captain' } },
     { env: { TON618_CAPTAIN_ID: CAPTAIN } }
   );
@@ -38,6 +38,15 @@ describe('where a new crew works', () => {
     const { code, out } = await create(['--crew', '--sandbox', 'share', '--message', 'Review it'], { shared: false, why: 'the sandbox already uses 72% of its memory' });
     expect(code).toBe(0);
     expect(out).toContain('Gets a sandbox of its own: the sandbox already uses 72% of its memory.');
+  });
+
+  test('says how many sandboxes run, and what to do at the limit', async () => {
+    const some = await create(['--crew', '--message', 'Build it'], undefined, { running: 3, allowed: 16 });
+    expect(some.out).toContain('Before this one: 3 of 16 sandboxes running.');
+    expect(some.out).not.toContain('--sandbox share');
+    const full = await create(['--crew', '--message', 'Build it'], undefined, { running: 16, allowed: 16 });
+    expect(full.code).toBe(0);
+    expect(full.out).toContain('Before this one: 16 of 16 sandboxes running. It starts when one of them is idle or done. Share a sandbox (--sandbox share) or wait instead of starting more.');
   });
 
   test('only for crew', async () => {

@@ -7,7 +7,6 @@ import type {
   CloudConfig,
   CloudDesktopSession,
   CloudFolderCopyInfo,
-  CloudMemory,
   CloudSandboxUsage,
   CloudSandboxUsageQuery,
   CloudThreadUsage,
@@ -27,6 +26,7 @@ import type {
   CloudSandboxPage,
   ListCloudSandboxesParams,
 } from "../protocol/cloud";
+import type { CloudMemory } from "../protocol/cloud-memory";
 import {
   type Ton618ApiTransport,
   type StripThis,

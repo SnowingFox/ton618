@@ -11,6 +11,7 @@ import {
   targetPlace,
   type TonCommandRuntime,
 } from '../../runtime';
+import { runningText } from '../../ui/cloud';
 import { formatStatus, shortId } from '../../ui/format';
 import { readShares } from './shares';
 import type { ThreadsCreateOptions } from './types';
@@ -130,6 +131,14 @@ export const runThreadsCreateCommand = async (
   const place = created.crewSandbox;
   if (place) {
     writeLine(runtime, place.shared ? `Shares the sandbox of ${place.with || 'another crew'}.` : `Gets a sandbox of its own: ${place.why}.`);
+  }
+  const running = created.ownRunning;
+  if (running) {
+    const full = running.running >= running.allowed;
+    writeLine(
+      runtime,
+      `Before this one: ${runningText(running)}.${full ? ' It starts when one of them is idle or done. Share a sandbox (--sandbox share) or wait instead of starting more.' : ''}`
+    );
   }
   return 0;
 };

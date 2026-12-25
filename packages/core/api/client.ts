@@ -83,7 +83,6 @@ export {
   type SendTurnResult,
   type SteeredTurnResponse,
   type TellThreadInput,
-  type CrewReplyView,
   type TurnReaction,
   type TurnReactionsResponse,
 } from "./client-turns";

@@ -20,7 +20,7 @@ import { linkQueuedSend } from "../stores/local-send-registry";
 import { useThreadStreamStore } from "../stores/thread-stream-store";
 import { queryKeys } from "./keys";
 import { resetThreadIssueAccess } from "./workstream-access";
-import { resetCrewReplies } from "./crew-replies";
+import { resetSharedRefs } from "./shared-refs";
 
 type QueryOptionOverrides<TData, TQueryKey extends QueryKey = QueryKey> = Omit<
   UseQueryOptions<TData, Error, TData, TQueryKey>,
@@ -95,7 +95,7 @@ export function useSetWorkstreamMembers() {
     onSuccess: (detail) => {
       queryClient.setQueryData(queryKeys.workstreams.detail(detail.id), detail);
       invalidateWorkstreams(queryClient, detail.id);
-      resetCrewReplies(queryClient);
+      resetSharedRefs(queryClient);
     },
   });
 }

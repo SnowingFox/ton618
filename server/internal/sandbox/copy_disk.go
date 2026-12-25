@@ -193,7 +193,8 @@ func (s *Service) admitCopy(ctx context.Context, e *svcEntry, r db.CloudSandboxR
 		return r, 0, false
 	}
 	limits := s.limitsFor(r.OwnerUserID)
-	limits.Waits = true // a refusal is no news for anybody
+	limits.Waits = true                                // a refusal is no news for anybody
+	limits.PersonRunning, limits.PersonMemoryMB = 0, 0 // it is no run of theirs
 	out, err := s.db.AdmitCloudCopy(ctx, r, s.serviceAdmission(e), limits, s.cfg.CopyLimits)
 	if err != nil {
 		if !errors.Is(err, db.ErrCloudStateConflict) && !errors.Is(err, db.ErrTurnsHeld) && !errors.Is(err, db.ErrCloudCopyLimit) && ctx.Err() == nil {
@@ -405,6 +406,11 @@ func (s *Service) afterCopies(ctx context.Context) bool {
 	return true
 }
 
+// copiesMadeRoom is afterCopies for a refusal: a copy never has the place of its person.
+func (s *Service) copiesMadeRoom(ctx context.Context, full *db.CloudPlace) bool {
+	return (full == nil || full.Scope != protocol.CloudPlacePerson) && s.afterCopies(ctx)
+}
+
 // admitWake asks for the place of a wake.
 func (s *Service) admitWake(ctx context.Context, req StartRequest, e *svcEntry, r db.CloudSandboxRow) (db.CloudAdmissionOutcome, error) {
 	limits := s.limitsFor(r.OwnerUserID)
@@ -414,7 +420,7 @@ func (s *Service) admitWake(ctx context.Context, req StartRequest, e *svcEntry, 
 			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
 	}
 	out, err := ask(true) // so that nothing is noted before the copies are out of the way
-	if err != nil || out.RefusedCode == "" || (!s.afterCopies(ctx) && req.Waits) {
+	if err != nil || out.RefusedCode == "" || (!s.copiesMadeRoom(ctx, out.Place) && req.Waits) {
 		return out, err
 	}
 	return ask(req.Waits)
@@ -425,7 +431,7 @@ func (s *Service) admitCreate(ctx context.Context, row db.CloudSandboxRow, limit
 	waits := limits.Waits
 	limits.Waits = true
 	out, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, services, evRequested, evCreating)
-	if err != nil || out.Place == nil || out.Row.ID != "" || (!s.afterCopies(ctx) && waits) {
+	if err != nil || out.Place == nil || out.Row.ID != "" || (!s.copiesMadeRoom(ctx, out.Place) && waits) {
 		return out, err
 	}
 	limits.Waits = waits

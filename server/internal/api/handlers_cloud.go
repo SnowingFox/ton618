@@ -179,6 +179,7 @@ func (s *Server) handleCloudConfig(w http.ResponseWriter, r *http.Request) {
 	out := s.cloud.ConfigView(r.Context(), s.callerWorkspaceID(r))
 	c := s.cloudCallerOf(r)
 	out.CanSetDefaultSize = c.admin
+	out.OwnRunning = s.ownRunningFor(r.Context(), c)
 	writeJSON(w, http.StatusOK, out)
 }
 

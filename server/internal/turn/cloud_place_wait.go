@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -85,10 +86,13 @@ func (r *checkoutReporter) waitsForPlace(p db.CloudPlace, until time.Time) {
 	case p.Unit == protocol.CloudPlaceMemory:
 		out.UsedMB, out.LimitMB, out.NeedMB = p.Used, p.Limit, p.Need
 	default:
-		out.Limit = p.Limit
+		out.Used, out.Limit = p.Used, p.Limit
 	}
 	if p.Scope == protocol.CloudPlaceWorkspace {
 		line = "Waiting for a cloud thread in this workspace to finish"
+	}
+	if out.Limit > 0 {
+		line = fmt.Sprintf("%d of %d sandboxes running. %s", out.Used, out.Limit, line)
 	}
 	if r.showsPlace(*out) {
 		return
