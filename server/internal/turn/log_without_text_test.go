@@ -19,7 +19,7 @@ func TestFailedTurnLogsNoText(t *testing.T) {
 	const words = "We exited 42750 shares in June, my salary is 4200"
 	store := newMemStore()
 	store.threads["th"] = protocol.Thread{ID: "th", WorkspaceID: "default", TargetID: "local-target", Title: "x",
-		Harness: protocol.HarnessClaudeCode, ModelKey: "claude-sonnet-5-5", RouteID: "official", Status: protocol.ThreadStatusIdle}
+		Harness: protocol.HarnessClaudeCode, ModelKey: "official/zai/glm-5.4", RouteID: "official", Status: protocol.ThreadStatusIdle}
 	reg := harness.NewRegistry(nil)
 	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(context.Context, harness.TurnRequest, harness.Callbacks) (*harness.TurnOutcome, error) {
 		return &harness.TurnOutcome{ErrorCode: "gateway_auth_error", ErrorMessage: "API Error: 401 invalid or unknown token, prompt was: " + words}, nil

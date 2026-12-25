@@ -81,6 +81,9 @@ func (r *Routes) init() error {
 				if err := validTarget(t); err != nil {
 					return fmt.Errorf("routes: %s %s: %w", e.ID, tier.name, err)
 				}
+				if !r.IsSubscription(t) && !strings.HasPrefix(t, openRouter) {
+					return fmt.Errorf("routes: %s %s: %q: a paid call is settled by the cost in its answer, and only OpenRouter's answers carry one", e.ID, tier.name, t)
+				}
 				if tier.name == "shared" && r.IsSubscription(t) {
 					return fmt.Errorf("routes: %s: the shared tier serves every workspace and may not use subscription model %q", e.ID, t)
 				}

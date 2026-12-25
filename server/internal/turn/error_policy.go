@@ -347,7 +347,7 @@ func isInternalPlatformRelayError(msg string) bool {
 
 func isBillingErrorCode(code string) bool {
 	switch strings.ToLower(strings.TrimSpace(code)) {
-	case "out_of_credits", "model_out_of_credits", "insufficient_credits", "no_plan", "plan_size_locked":
+	case "out_of_credits", "model_out_of_credits", "insufficient_credits", "no_plan", "plan_size_locked", "free_models_used_up", "free_models_too_little":
 		return true
 	default:
 		return false

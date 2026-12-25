@@ -52,6 +52,6 @@ export function gatewayCurlSnippet(serverUrl: string): string {
     `curl ${base}/gateway/official/v1/messages \\`,
     `  -H "Authorization: Bearer ton_sk_…" \\`,
     `  -H "content-type: application/json" \\`,
-    `  -d '{"model":"claude-sonnet-4-5","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}'`,
+    `  -d '{"model":"deepseek/deepseek-v4.1-flash-1214","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}'`,
   ].join("\n");
 }

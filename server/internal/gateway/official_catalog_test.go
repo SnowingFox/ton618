@@ -79,21 +79,31 @@ func TestOfficialCatalogPerMakerAndAliases(t *testing.T) {
 	srv, _ := catalogGateway(t, gateway.ModelGatewayConfig{Official: gateway.OfficialRouting{
 		Default: gateway.OfficialUpstream{URL: def.srv.URL, Key: "default-key"},
 		Makers:  map[string]gateway.OfficialUpstream{"deepseek": {URL: ds.srv.URL + "/anthropic", Key: "sk-ds"}},
-		Aliases: map[string]string{"anthropic/claude-opus-5-5": "auto/claude-opus-5-5"},
+		Aliases: map[string]string{"zai/glm-5.4": "z-ai/glm-5.4"},
 	}})
-	if resp := post(t, srv, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"deepseek/deepseek-v4-pro"}`); resp.StatusCode != 200 {
+	if resp := post(t, srv, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"deepseek/deepseek-v4-pro-0813"}`); resp.StatusCode != 200 {
 		t.Fatalf("deepseek: %d %s", resp.StatusCode, readAll(t, resp))
 	}
 	req, body := ds.last()
-	if req.URL.Path != "/anthropic/v1/messages" || req.Header.Get("X-Api-Key") != "sk-ds" || !strings.Contains(body, `"model":"deepseek-v4-pro"`) {
+	if req.URL.Path != "/anthropic/v1/messages" || req.Header.Get("X-Api-Key") != "sk-ds" || !strings.Contains(body, `"model":"deepseek-v4-pro-0813"`) {
 		t.Fatalf("deepseek upstream %s %q %s", req.URL.Path, req.Header.Get("X-Api-Key"), body)
 	}
-	if resp := post(t, srv, "/gateway/official/v1/chat/completions", "ton_sk_good", `{"model":"anthropic/claude-opus-5-5"}`); resp.StatusCode != 200 {
-		t.Fatalf("opus: %d %s", resp.StatusCode, readAll(t, resp))
+	if resp := post(t, srv, "/gateway/official/v1/chat/completions", "ton_sk_good", `{"model":"zai/glm-5.4"}`); resp.StatusCode != 200 {
+		t.Fatalf("glm: %d %s", resp.StatusCode, readAll(t, resp))
 	}
 	_, body = def.last()
-	if !strings.Contains(body, `"model":"auto/claude-opus-5-5"`) {
+	if !strings.Contains(body, `"model":"z-ai/glm-5.4"`) {
 		t.Fatalf("alias not applied: %s", body)
+	}
+	// Claude is not offered, so the operator's upstream is never asked for it.
+	for _, model := range []string{"anthropic/claude-opus-5-5", "official/anthropic/claude-opus-5-5", "claude-opus-5-5"} {
+		resp := post(t, srv, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"`+model+`"}`)
+		if got := readAll(t, resp); resp.StatusCode != http.StatusBadRequest || !strings.Contains(got, "model_not_found") {
+			t.Errorf("%s: %d %s", model, resp.StatusCode, got)
+		}
+	}
+	if _, last := def.last(); last != body {
+		t.Fatalf("the upstream was asked for Claude: %s", last)
 	}
 }
 
@@ -103,7 +113,7 @@ func TestOfficialStatusReasons(t *testing.T) {
 		t.Fatalf("unconfigured: %v %q", ok, reason)
 	}
 	srv, _ := catalogGateway(t, gateway.ModelGatewayConfig{})
-	if resp := post(t, srv, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"anthropic/claude-opus-5-5"}`); resp.StatusCode != http.StatusServiceUnavailable {
+	if resp := post(t, srv, "/gateway/official/v1/messages", "ton_sk_good", `{"model":"zai/glm-5.4"}`); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("unconfigured call: %d", resp.StatusCode)
 	}
 	onlyDS := gateway.NewModelGateway(gateway.ModelGatewayConfig{Official: gateway.OfficialRouting{
@@ -112,8 +122,8 @@ func TestOfficialStatusReasons(t *testing.T) {
 	if ok, _ := onlyDS.OfficialStatus("deepseek"); !ok {
 		t.Fatal("deepseek should be routed")
 	}
-	if ok, reason := onlyDS.OfficialStatus("anthropic"); ok || reason != gateway.OfficialReasonNotConfigured {
-		t.Fatalf("anthropic: %v %q", ok, reason)
+	if ok, reason := onlyDS.OfficialStatus("zai"); ok || reason != gateway.OfficialReasonNotConfigured {
+		t.Fatalf("zai: %v %q", ok, reason)
 	}
 	down := gateway.NewModelGateway(gateway.ModelGatewayConfig{UpstreamURL: "http://127.0.0.1:1"})
 	down.Warm(context.Background())
@@ -129,7 +139,7 @@ func TestCatalogPriceLongContextTier(t *testing.T) {
 	if short != 8_000_000 || long != 16_000_000 {
 		t.Fatalf("short %d long %d", short, long)
 	}
-	if c := gateway.CostMicros(gateway.Usage{CacheReadTokens: 1_000_000}, gateway.CatalogPrice(mustModel(t, "deepseek/deepseek-v4.1-flash-1017"), 0)); c != 6_000 {
+	if c := gateway.CostMicros(gateway.Usage{CacheReadTokens: 1_000_000}, gateway.CatalogPrice(mustModel(t, "deepseek/deepseek-v4.1-flash-1214"), 0)); c != 3_000 {
 		t.Fatalf("cached price %d", c)
 	}
 }

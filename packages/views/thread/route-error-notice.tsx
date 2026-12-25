@@ -22,6 +22,9 @@ export const ROUTE_ERROR_CODES = [
   /** A cloud turn with no model route the sandbox can use (TON-209). */
   "cloud_no_route",
   "cloud_subscription",
+  /** Official models (TON-490): the month has cost what the service allows, or this call costs more than what is left. */
+  "free_models_used_up",
+  "free_models_too_little",
 ] as const;
 export type RouteErrorCode = (typeof ROUTE_ERROR_CODES)[number];
 
@@ -134,6 +137,20 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
         title: body.split(/\.\s/)[0]?.replace(/\.$/, "") || "This model isn't available here",
         body: "Pick a model this harness can run.",
         action: { label: "Pick model", pickModel: true },
+        calm: true,
+      };
+    case "free_models_used_up":
+      return {
+        title: "Free models are used up for this month",
+        body: "No Official model runs until next month, also not with credits. Your own subscriptions and API keys keep working.",
+        action: { label: "Pick another model", pickModel: true },
+        calm: true,
+      };
+    case "free_models_too_little":
+      return {
+        title: "This call costs more than what is left this month",
+        body: "A cheaper model may still fit. The picker shows the prices.",
+        action: { label: "Pick a cheaper model", pickModel: true },
         calm: true,
       };
     case "cloud_subscription":

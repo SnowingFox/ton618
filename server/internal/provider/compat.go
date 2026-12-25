@@ -87,7 +87,7 @@ func HarnessName(h protocol.HarnessID) string {
 // "official/openai/gpt-6.3-astra" and "codex/gpt-6.3-astra" become "GPT-6.3 Astra".
 func ModelDisplayName(key string) string {
 	key = strings.TrimSpace(key)
-	if m, ok := LookupOfficialModel(key); ok {
+	if m, ok := LookupKnownModel(key); ok {
 		return m.Name
 	}
 	for _, list := range [][]protocol.ModelCatalogEntry{BuiltinClaudeModels("", ""), BuiltinCodexModels("", "")} {
@@ -113,7 +113,7 @@ func ModelDisplayName(key string) string {
 			}
 		}
 	}
-	for _, m := range officialCatalog {
+	for _, m := range knownModels {
 		if strings.HasSuffix(m.ID, "/"+base) {
 			return m.Name
 		}
@@ -178,6 +178,9 @@ func CheckCompatibility(h protocol.HarnessID, routeID, modelKey string) Mismatch
 	if routeID == OfficialRouteID {
 		// A catalog model runs on the harnesses its maker speaks. Other keys are the gateway's
 		// own business: the run-time supply check (officialForCaller / preflight) decides.
+		if m, ok := LookupKnownModel(modelKey); ok && m.Retired {
+			return Mismatch{Reason: m.Name + " isn't offered on Official any more"}
+		}
 		if m, ok := LookupOfficialModel(modelKey); ok && h != "" && !containsHarness(OfficialHarnesses(m.Maker), h) {
 			return notAvailable(modelKey, h)
 		}

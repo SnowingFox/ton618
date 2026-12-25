@@ -62,9 +62,13 @@ func (u *userIssuer) IssueTurnTokenForUser(ctx context.Context, ws, userID, thre
 }
 
 func aliceThread(routeID string) protocol.Thread {
+	model := "claude-opus-5-5"
+	if routeID == "official" {
+		model = "official/zai/glm-5.4" // Official has no Claude
+	}
 	return protocol.Thread{
 		ID: "th-alice", WorkspaceID: "ws", TargetID: "local-target", Title: "x", Visibility: "workspace",
-		CreatedByUserID: "u-alice", Harness: protocol.HarnessClaudeCode, ModelKey: "claude-opus-5-5",
+		CreatedByUserID: "u-alice", Harness: protocol.HarnessClaudeCode, ModelKey: model,
 		RouteID: routeID, Status: protocol.ThreadStatusIdle,
 	}
 }

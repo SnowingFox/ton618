@@ -17,7 +17,7 @@ import type {
 import { ErrorBoundary, Pressable, cn } from "@ton618/ui";
 import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
 import type { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
-import { isOfficialSelection } from "../billing/credits-model";
+import { isOfficialSelection, type LastTurnError } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
@@ -41,6 +41,7 @@ import { CaptainRequestsPill } from "./captain-requests-pill";
 import { CaptainRequestsTray } from "./captain-requests-tray";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { RequestTrayPills, RequestTrays } from "./request-trays";
+import { RetiredModelNotice } from "./retired-model-notice";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import type { SubagentUsageItem } from "./thread-usage-popover";
@@ -104,6 +105,8 @@ export interface ThreadBottomDockProps {
   onHarnessChange: (h: HarnessId) => void;
   modelKey: string;
   routeId: string;
+  /** The thread's last turn, when it failed. */
+  lastError?: LastTurnError;
   onSelectModel: (entry: ModelCatalogEntry) => void;
   effort: EffortLevel;
   onEffortChange: (effort: EffortLevel) => void;
@@ -185,6 +188,7 @@ export function ThreadBottomDock({
   onHarnessChange,
   modelKey,
   routeId,
+  lastError,
   onSelectModel,
   effort,
   onEffortChange,
@@ -377,7 +381,12 @@ export function ThreadBottomDock({
           <ComposerCreditsNotice
             usesOfficialModel={isOfficialSelection(routeId, modelKey)}
             runsOnCloud={onCloud}
+            lastError={lastError}
           />
+        )}
+        {/* Not when the last turn, right above, failed for exactly that. */}
+        {!readOnly && !(lastError?.errorCode === "route_mismatch" && lastError.modelKey === modelKey) && (
+          <RetiredModelNotice routeId={routeId} modelKey={modelKey} />
         )}
 
         {/* The visibility observer belongs to one ad, even when this dock survives a thread switch. */}

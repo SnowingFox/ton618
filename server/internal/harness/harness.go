@@ -407,6 +407,13 @@ func BuildRouteEnv(harnessID protocol.HarnessID, req TurnRequest) map[string]str
 				env["ANTHROPIC_AUTH_TOKEN"] = "magpie"
 			}
 		}
+		if model := EffectiveModelID(req); req.RouteKind == protocol.RouteKindOfficial && model != "" {
+			// Official has no Claude models, and Claude Code asks for them by itself (small tasks, subagents).
+			for _, name := range []string{"HAIKU", "SONNET", "OPUS", "FABLE"} {
+				env["ANTHROPIC_DEFAULT_"+name+"_MODEL"] = model
+			}
+			env["ANTHROPIC_SMALL_FAST_MODEL"] = model
+		}
 
 	case protocol.HarnessCodex:
 		if baseURL != "" {

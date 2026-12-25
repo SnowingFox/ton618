@@ -136,6 +136,7 @@ describe("formatting", () => {
   });
   test("allowances", () => {
     expect(formatAllowance(3_840_000, "micros")).toBe("$3.84");
+    expect([0, 1, 9_999, 10_000].map((n) => formatAllowance(n, "micros"))).toEqual(["$0", "<$0.01", "<$0.01", "$0.01"]);
     expect(formatAllowance(20_000_000, "micros")).toBe("$20");
     expect(formatAllowance(29_328, "minutes")).toBe("29,328");
   });

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -58,8 +60,10 @@ type Config struct {
 	DefaultRPM int
 	// MaxConcurrentPerUser bounds a user's in-flight Official calls (0 = 8).
 	MaxConcurrentPerUser int
-	// ExtendStep: how far ahead of the running cost a stream's hold is kept (0 = 20,000 µ$).
-	ExtendStep int64
+	// AnswerTimeout is how long the answer to a paid call may take, whether its caller waits or not (0 = 1 hour).
+	AnswerTimeout time.Duration
+	// RenewHold is how often the hold of a call that runs is renewed (0 = 10 minutes; it expires after billing.HoldTTL).
+	RenewHold time.Duration
 }
 
 // Gateway serves Official model calls from operator supply in magpie.
@@ -90,8 +94,11 @@ func New(cfg Config) *Gateway {
 	if cfg.MaxConcurrentPerUser <= 0 {
 		cfg.MaxConcurrentPerUser = 8
 	}
-	if cfg.ExtendStep <= 0 {
-		cfg.ExtendStep = 20_000
+	if cfg.AnswerTimeout <= 0 {
+		cfg.AnswerTimeout = time.Hour
+	}
+	if cfg.RenewHold <= 0 {
+		cfg.RenewHold = 10 * time.Minute
 	}
 	cfg.MagpieURL = strings.TrimRight(strings.TrimSpace(cfg.MagpieURL), "/")
 	g := &Gateway{cfg: cfg, routes: cfg.Routes, keys: cfg.Keys, rl: newLimiter(cfg.Now), seen: newReplayCache(cfg.Now)}
@@ -204,7 +211,7 @@ func (g *Gateway) serveModel(w http.ResponseWriter, r *http.Request) {
 
 	c := &call{
 		g: g, p: p, endpoint: endpoint, model: m, stream: info.Stream, start: start, body: body,
-		maxOut: max(info.MaxTokens, info.MaxOut, info.MaxCompl),
+		maxOut: max(info.MaxTokens, info.MaxOut, info.MaxCompl), prompt: promptTokens(body),
 	}
 	c.run(w, r, targets, key, routes)
 }
@@ -220,63 +227,74 @@ type call struct {
 	body     []byte
 	maxOut   int64
 
-	billed   bool  // charged to credits (false: operator subscription, estimate only)
+	billed   bool  // charged to credits or the free allowance (false: operator subscription, estimate only)
 	held     int64 // current hold
+	limit    int64 // most output tokens that the hold or the free allowance permits (0 = the caller's own)
+	prompt   int64 // input tokens, estimated
 	servedBy string
 	ttfb     time.Time
 }
 
 func (c *call) run(w http.ResponseWriter, r *http.Request, targets []string, key string, routes *Routes) {
-	ctx := r.Context()
 	// Try targets in order until one answers with a response that is not a supply problem.
 	// Retries happen only before the first byte reaches the client.
-	var lastStatus int
-	var lastCode, lastMsg string
+	status, code, msg := http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable"
 	for i, target := range targets {
 		c.billed = !routes.IsSubscription(target)
-		if c.billed && c.held == 0 {
-			if !c.reserve(ctx, w) {
-				return
-			}
+		if c.billed && c.held == 0 && !c.reserve(r.Context(), w) {
+			return
+		}
+		ctx, cancel := r.Context(), context.CancelFunc(func() {})
+		if c.billed {
+			// Read to its end also when the caller has gone: the provider charges for what it generates, seen or not, and says
+			// how much only there.
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), c.g.cfg.AnswerTimeout)
+			go c.keepHold(ctx, c.held)
 		}
 		resp, err := c.send(ctx, target, key)
 		if err != nil {
-			if ctx.Err() != nil {
-				c.finish(gateway.Usage{}, 499, "client closed request")
-				return
-			}
-			lastStatus, lastCode, lastMsg = http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable"
-			c.g.cfg.Logger.Printf("official %s: magpie unreachable for %s: %v", c.p.RequestID, target, err)
-			continue
-		}
-		if resp.StatusCode/100 != 2 {
-			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-			resp.Body.Close()
-			status, code, msg := Classify(resp.StatusCode, raw)
-			c.g.cfg.Logger.Printf("official %s: %s answered %d (%s)", c.p.RequestID, target, resp.StatusCode, code)
-			lastStatus, lastCode, lastMsg = status, code, msg
-			if retryable(code) && i < len(targets)-1 {
+			cancel()
+			c.g.cfg.Logger.Printf("official %s: no answer from %s: %v", c.p.RequestID, target, err)
+			if neverSent(err) {
 				continue
 			}
-			if code == gatewayapi.CodeSupplyExhausted && resp.Header.Get("X-Magpie-Resets-At") != "" {
-				w.Header().Set("X-Ton618-Resets-At", resp.Header.Get("X-Magpie-Resets-At"))
+			if r.Context().Err() != nil {
+				status, code, msg = 499, "client closed request", "client closed request"
 			}
-			break
+			if c.billed {
+				c.end(gatewayapi.UsageUnknown, gateway.Usage{}, status, code)
+			} else {
+				c.end(gatewayapi.UsageRelease, gateway.Usage{}, status, code)
+			}
+			writeError(w, c.endpoint, status, code, msg)
+			return
 		}
-		c.servedBy = servedBy(resp, target)
-		if !c.billed && c.held > 0 {
-			// Served by an operator subscription after an API-key attempt: nothing to charge.
-			c.release()
+		if resp.StatusCode/100 == 2 {
+			c.servedBy = servedBy(resp, target)
+			c.stream2client(w, resp)
+			cancel()
+			return
 		}
-		c.stream2client(w, resp)
-		return
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		cancel()
+		status, code, msg = Classify(resp.StatusCode, raw)
+		c.g.cfg.Logger.Printf("official %s: %s answered %d (%s)", c.p.RequestID, target, resp.StatusCode, code)
+		if c.billed && (readErr != nil || !refused(resp.StatusCode, raw)) {
+			c.end(gatewayapi.UsageUnknown, gateway.Usage{}, status, code)
+			writeError(w, c.endpoint, status, code, msg)
+			return
+		}
+		if retryable(code) && i < len(targets)-1 {
+			continue
+		}
+		if code == gatewayapi.CodeSupplyExhausted && resp.Header.Get("X-Magpie-Resets-At") != "" {
+			w.Header().Set("X-Ton618-Resets-At", resp.Header.Get("X-Magpie-Resets-At"))
+		}
+		break
 	}
-	if lastStatus == 0 {
-		lastStatus, lastCode, lastMsg = http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable"
-	}
-	c.release()
-	writeError(w, c.endpoint, lastStatus, lastCode, lastMsg)
-	c.finish(gateway.Usage{}, lastStatus, lastCode)
+	c.end(gatewayapi.UsageRelease, gateway.Usage{}, status, code)
+	writeError(w, c.endpoint, status, code, msg)
 }
 
 // reserve holds credits for the call before anything is sent upstream.
@@ -287,10 +305,11 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 	}
 	res, err := c.g.cfg.Ledger.Reserve(ctx, gatewayapi.ReserveRequest{
 		WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID, Micros: c.initialHold(),
+		MinMicros: c.estimate(min(shortAnswer, c.mostOutput())),
 	})
 	if err != nil {
 		writeError(w, c.endpoint, http.StatusServiceUnavailable, gatewayapi.CodeBillingUnavailable, "Billing is unavailable")
-		c.finish(gateway.Usage{}, http.StatusServiceUnavailable, gatewayapi.CodeBillingUnavailable)
+		c.end(gatewayapi.UsageRelease, gateway.Usage{}, http.StatusServiceUnavailable, gatewayapi.CodeBillingUnavailable)
 		return false
 	}
 	if !res.Allowed {
@@ -298,31 +317,107 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 		if code == "" {
 			code = gatewayapi.CodeOutOfCredits
 		}
-		status := http.StatusPaymentRequired
-		if code == gatewayapi.CodeBillingUnavailable {
-			status = http.StatusServiceUnavailable
+		status, msg := http.StatusPaymentRequired, res.Message
+		switch code {
+		case gatewayapi.CodeBillingUnavailable:
+			status, msg = http.StatusServiceUnavailable, "Billing is unavailable" // the reason is ours, not theirs
+		case gatewayapi.CodeRateLimited:
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", "5")
 		}
-		writeError(w, c.endpoint, status, code, "Out of credits")
-		c.finish(gateway.Usage{}, status, code)
+		if msg == "" {
+			msg = "Out of credits"
+		}
+		writeError(w, c.endpoint, status, code, msg)
+		c.end(gatewayapi.UsageRelease, gateway.Usage{}, status, code)
 		return false
 	}
 	c.held = res.Micros
+	c.fitIntoHold(res.MaxOutputTokens)
 	return true
 }
 
-// initialHold estimates the call: the prompt (bytes/3 tokens) at the input price plus the
-// requested output (or 4k tokens) at the output price.
-func (c *call) initialHold() int64 {
-	out := c.maxOut
-	if out <= 0 || out > 32_000 {
-		out = 4_000
-	}
-	u := gateway.Usage{InputTokens: int64(len(c.body)) / 3, OutputTokens: out}
-	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens)))
+// neverSent: the request didn't reach magpie, so nobody can have charged for it.
+func neverSent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
+// refused reports whether an error answer proves that the call cost nothing. OpenRouter answers with an error status only
+// before a model has begun (its docs, "Pre-stream errors"); after that every failure is part of a 200. magpie answers the same
+// way when it lost the provider, in words of its own, and then nobody knows, unless it never got a connection.
+func refused(status int, body []byte) bool {
+	var env struct {
+		Error struct {
+			Code     any    `json:"code"`
+			Message  string `json:"message"`
+			Type     string `json:"error_type"`
+			Metadata struct {
+				Type string `json:"error_type"`
+			} `json:"metadata"`
+		} `json:"error"`
+		Type string `json:"error_type"`
+	}
+	if status < 500 && status != http.StatusRequestTimeout {
+		return true
+	}
+	if json.Unmarshal(body, &env) != nil {
+		return false
+	}
+	_, numbered := env.Error.Code.(float64)
+	return numbered || env.Type != "" || env.Error.Type != "" || env.Error.Metadata.Type != "" || strings.Contains(env.Error.Message, ": dial tcp ")
+}
+
+// shortAnswer is the least a call must be able to answer, in tokens. A reservation always covers it.
+const shortAnswer = 1_000
+
+// unknownOutput bounds the answer of a call that names no limit, on a model whose own limit isn't known.
+const unknownOutput = 128_000
+
+// mostOutput is the longest answer the call can get, in tokens.
+func (c *call) mostOutput() int64 {
+	most := int64(c.model.MaxOutput)
+	if c.maxOut > 0 && (most == 0 || c.maxOut < most) {
+		return c.maxOut
+	}
+	if most == 0 {
+		return unknownOutput
+	}
+	return most
+}
+
+// fitIntoHold holds what the call can cost at most, and where that much isn't there, bounds the answer to what is held. What
+// an answer costs shows only when it is over, and nothing cuts it before.
+// allowed is the most output tokens that the free allowance gives a call (0 = no such bound).
+func (c *call) fitIntoHold(allowed int64) {
+	most := c.mostOutput()
+	if allowed > 0 && allowed < most {
+		most, c.limit = allowed, allowed
+	} else if c.maxOut <= 0 && c.model.MaxOutput == 0 {
+		c.limit = most // the provider would take a limit of its own, and nobody knows it
+	}
+	want := c.estimate(most)
+	if want > c.held {
+		c.hold(want)
+	}
+	if c.held < want {
+		perThousand := max(1, c.estimate(1000)-c.estimate(0))
+		c.limit = max(1, min(most, (c.held-c.estimate(0))*1000/perThousand))
+	}
+}
+
+// estimate is what the call costs at most with an answer of out tokens: with OpenAI, writing the prompt to the cache costs
+// more than reading it as input.
+func (c *call) estimate(out int64) int64 {
+	u := gateway.Usage{CacheWriteTokens: c.prompt, OutputTokens: out}
+	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, c.prompt)))
+}
+
+// initialHold is a first, moderate reservation; fitIntoHold asks for the rest once it knows which bounds apply.
+func (c *call) initialHold() int64 { return c.estimate(min(4_000, c.mostOutput())) }
+
 func (c *call) send(ctx context.Context, target, key string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.g.cfg.MagpieURL+"/v1"+c.endpoint, bytes.NewReader(rewriteModel(c.body, target, c.endpoint)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.g.cfg.MagpieURL+"/v1"+c.endpoint, bytes.NewReader(c.upstreamBody(target)))
 	if err != nil {
 		return nil, err
 	}
@@ -338,8 +433,8 @@ func (c *call) send(ctx context.Context, target, key string) (*http.Response, er
 	return c.g.cfg.Client.Do(req)
 }
 
-// stream2client copies the upstream response, metering usage and keeping the credit hold ahead
-// of the running cost; when the hold can't grow (credits ran out) the stream stops.
+// stream2client copies the upstream response to the caller and reads it to its end. It never cuts an answer: what it can
+// cost at most was held, and bounded, before the call.
 func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 	defer resp.Body.Close()
 	h := w.Header()
@@ -362,104 +457,83 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 	_ = rc.Flush()
 
 	meter := gateway.NewUsageMeter(gateway.WireFormatFor("/v1"+c.endpoint), sse)
-	var firstByte time.Time
-	var outBytes int64
-	stopped := false
+	gone := false
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
 		if n > 0 {
-			if firstByte.IsZero() {
-				firstByte = c.g.cfg.Now()
+			if c.ttfb.IsZero() {
+				c.ttfb = c.g.cfg.Now()
 			}
 			_, _ = meter.Write(buf[:n])
-			outBytes += int64(n)
-			if c.billed && !c.keepAhead(meter.Usage(), outBytes) {
-				stopped = true
-				c.g.cfg.Logger.Printf("official %s: credits ran out mid-stream; stopping", c.p.RequestID)
-				if sse {
-					_, _ = w.Write(outOfCreditsEvent(c.endpoint))
-					_ = rc.Flush()
+			if !gone {
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					gone = true
 				}
+				_ = rc.Flush()
+			}
+			if gone && !c.billed {
 				break
 			}
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				break
-			}
-			_ = rc.Flush()
 		}
 		if err != nil {
 			break
 		}
 	}
 	u := meter.Usage()
-	if u.IsZero() && outBytes > 0 {
-		// The upstream sent no usage (cut off): bill what was streamed, ~4 bytes a token.
-		u = gateway.Usage{InputTokens: int64(len(c.body)) / 3, OutputTokens: outBytes / 4}
+	switch {
+	case !c.billed && u.IsZero():
+		c.end(gatewayapi.UsageRelease, u, resp.StatusCode, "")
+	case !c.billed:
+		c.end(gatewayapi.UsageEstimate, u, resp.StatusCode, "")
+	case u.Priced:
+		c.end(gatewayapi.UsageBilled, u, resp.StatusCode, "")
+	default: // no price came: broken off, or out of time
+		c.end(gatewayapi.UsageUnknown, u, resp.StatusCode, "no_final_cost")
 	}
-	status := resp.StatusCode
-	code := ""
-	if stopped {
-		code = gatewayapi.CodeOutOfCredits
-	}
-	c.ttfb = firstByte
-	c.finish(u, status, code)
 }
 
-// keepAhead grows the hold so it stays ExtendStep ahead of the cost so far. It reports false
-// when the credits can't cover what was already used.
-func (c *call) keepAhead(u gateway.Usage, outBytes int64) bool {
-	if u.OutputTokens == 0 {
-		u.OutputTokens = outBytes / 4
-	}
-	if u.InputTokens == 0 {
-		u.InputTokens = int64(len(c.body)) / 3
-	}
-	cost := gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens))
-	if cost < c.held {
-		return true
-	}
-	want := cost + c.g.cfg.ExtendStep
-	res, err := c.g.cfg.Ledger.Extend(context.WithoutCancel(context.Background()), gatewayapi.ExtendRequest{
-		WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: want,
-	})
-	if err != nil {
-		return true // billing blip: settlement still caps at the hold
-	}
-	c.held = res.Micros
-	return res.Micros > cost
-}
-
-func (c *call) release() {
-	if c.held == 0 || c.g.cfg.Ledger == nil {
-		return
-	}
+// hold grows the hold to micros, or to what there is.
+func (c *call) hold(micros int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _ = c.g.cfg.Ledger.Report(ctx, gatewayapi.UsageReport{
-		Kind: gatewayapi.UsageRelease, WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID,
-		Tier: c.p.Tier, ModelKey: c.model.ID, Endpoint: "/v1" + c.endpoint,
-	})
-	c.held = 0
+	res, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: micros})
+	if err != nil {
+		c.g.cfg.Logger.Printf("official %s: could not extend the hold: %v", c.p.RequestID, err)
+		return
+	}
+	c.held = max(c.held, res.Micros)
 }
 
-// finish reports the call: a settlement (billed), an estimate (operator subscription) or a
-// release (no usage), plus the audit fields. Every report names the user.
-func (c *call) finish(u gateway.Usage, status int, code string) {
+// keepHold keeps a hold of micros from expiring until ctx ends, also while the provider says nothing.
+func (c *call) keepHold(ctx context.Context, micros int64) {
+	tick := time.NewTicker(c.g.cfg.RenewHold)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			_, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: micros})
+			if err != nil && ctx.Err() == nil {
+				c.g.cfg.Logger.Printf("official %s: could not renew the hold: %v", c.p.RequestID, err)
+			}
+		}
+	}
+}
+
+// end settles the call, exactly once, by what is known about it:
+//   - billed: the provider's final cost arrived. That is booked, for the person and for the service.
+//   - release: the call surely cost nothing. Everything is given back.
+//   - unknown: anything else. The person pays nothing, and the service counts the whole hold as spent.
+//   - estimate: the operator's own subscription answered; there is nothing to pay.
+//
+// It also reports the audit fields. Every report names the user.
+func (c *call) end(kind string, u gateway.Usage, status int, code string) {
 	if c.g.cfg.Ledger == nil {
 		return
 	}
 	list := gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens))
-	kind := gatewayapi.UsageBilled
-	switch {
-	case u.IsZero():
-		kind = gatewayapi.UsageRelease
-	case !c.billed:
-		kind = gatewayapi.UsageEstimate
-	}
-	if kind == gatewayapi.UsageRelease && c.held == 0 && status < 400 {
-		return
-	}
 	now := c.g.cfg.Now()
 	ttfb := now.Sub(c.start)
 	if !c.ttfb.IsZero() {
@@ -472,6 +546,15 @@ func (c *call) finish(u gateway.Usage, status int, code string) {
 		CacheReadTokens: u.CacheReadTokens, CacheWriteTokens: u.CacheWriteTokens, ListCostMicros: list, Stream: c.stream,
 		LatencyMS: now.Sub(c.start).Milliseconds(), TTFBMS: ttfb.Milliseconds(), Started: c.start,
 	}
+	if kind == gatewayapi.UsageBilled {
+		rep.UpstreamMicros = &u.UpstreamMicros
+		if u.UpstreamMicros > c.held {
+			c.hold(u.UpstreamMicros) // more than it could cost: take what credits still have, the rest is the service's
+		}
+	}
+	if kind == gatewayapi.UsageUnknown {
+		c.g.cfg.Logger.Printf("official %s: nobody knows what this call cost; the service counts its hold of %d", c.p.RequestID, c.held)
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, err := c.g.cfg.Ledger.Report(ctx, rep)
@@ -483,7 +566,7 @@ func (c *call) finish(u gateway.Usage, status int, code string) {
 		c.g.cfg.Logger.Printf("official %s: usage report failed (attempt %d): %v", c.p.RequestID, attempt+1, err)
 		time.Sleep(time.Duration(attempt+1) * 500 * time.Millisecond)
 	}
-	// The hold expires on its own (billing.HoldTTL); the request log keeps the usage.
+	// Not settled: when the hold expires (billing.HoldTTL) the person gets theirs back, and the service counts all of it.
 	c.g.cfg.Logger.Printf("official %s: usage NOT recorded: kind=%s user=%s tokens=%d/%d list=%d", c.p.RequestID, kind, c.p.UserID, u.InputTokens, u.OutputTokens, list)
 }
 
@@ -500,35 +583,6 @@ func servedBy(resp *http.Response, target string) string {
 	}
 	prov, _, _ := strings.Cut(target, "/")
 	return prov
-}
-
-// rewriteModel sets the request's model to the magpie target. For streamed chat completions it
-// asks for usage in the stream so the call can be metered.
-func rewriteModel(body []byte, target, endpoint string) []byte {
-	var obj map[string]json.RawMessage
-	if json.Unmarshal(body, &obj) != nil {
-		return body
-	}
-	obj["model"], _ = json.Marshal(target)
-	if endpoint == "/chat/completions" {
-		var stream bool
-		_ = json.Unmarshal(obj["stream"], &stream)
-		if stream {
-			obj["stream_options"] = json.RawMessage(`{"include_usage":true}`)
-		}
-	}
-	out, err := json.Marshal(obj)
-	if err != nil {
-		return body
-	}
-	return out
-}
-
-func outOfCreditsEvent(endpoint string) []byte {
-	if endpoint == "/messages" {
-		return []byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"out_of_credits\",\"message\":\"Out of credits\"}}\n\n")
-	}
-	return []byte("data: {\"error\":{\"code\":\"out_of_credits\",\"type\":\"out_of_credits\",\"message\":\"Out of credits\"}}\n\n")
 }
 
 func constantTimeEqual(a, b string) bool {

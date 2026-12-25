@@ -55,9 +55,18 @@ func TestRouteCoherenceStopsTheProdCombinationBeforeLaunch(t *testing.T) {
 			name:     "official model the harness can't speak",
 			harness:  protocol.HarnessCodex,
 			routeID:  "official",
+			model:    "official/zai/glm-5.4",
+			route:    turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: harness.RouteMeta{RouteID: "official", BaseURL: "http://x/gateway/official"}},
+			wantCode: turn.ErrorCodeRouteMismatch,
+		},
+		{
+			name:     "a claude model that official had",
+			harness:  protocol.HarnessClaudeCode,
+			routeID:  "official",
 			model:    "official/anthropic/claude-opus-5-5",
 			route:    turn.RouteInfo{RouteKind: protocol.RouteKindOfficial, Meta: harness.RouteMeta{RouteID: "official", BaseURL: "http://x/gateway/official"}},
 			wantCode: turn.ErrorCodeRouteMismatch,
+			wantText: "Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

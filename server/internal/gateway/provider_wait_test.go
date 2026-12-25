@@ -63,7 +63,7 @@ func waitFixture(t *testing.T, status int, retryAfter string) (*httptest.Server,
 
 func askModel(t *testing.T, srv *httptest.Server, token, path string) *http.Response {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"model":"deepseek/deepseek-v4-pro","messages":[]}`))
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"model":"deepseek/deepseek-v4-pro-0813","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)

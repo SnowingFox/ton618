@@ -1,4 +1,4 @@
-import type { BillingAccount } from "@ton618/core";
+import type { BillingAccount, TurnRecord } from "@ton618/core";
 
 /**
  * Credits only matter for what ton618 bills: Official models and cloud machines (TON-92).
@@ -41,6 +41,40 @@ export function creditsExhausted(account: BillingAccount | undefined): boolean {
   return account.outOfCredits;
 }
 
+/**
+ * Until when no Official model runs, also not with credits: the calls of all people have cost what the service allows in a
+ * month (TON-490). An account that was read before that moment says nothing after it.
+ */
+export function officialPausedUntil(account: BillingAccount | undefined): string | undefined {
+  const until = account?.officialPausedUntil;
+  return until && Date.parse(until) > Date.now() ? until : undefined;
+}
+
+/** What the caller can still spend of their free Official models, in micro-USD. */
+export function freeModelsLeft(account: BillingAccount | undefined): number {
+  return account?.modelFree && !officialPausedUntil(account) ? account.modelFree.left : 0;
+}
+
+/** Nothing pays for Official models, and credits wouldn't help. The server itself refuses those who still have credits. */
+export function officialUsedUp(account: BillingAccount | undefined): boolean {
+  return creditsExhausted(account) && Boolean(officialPausedUntil(account));
+}
+
+/** The thread's last turn, when it failed. */
+export type LastTurnError = Pick<TurnRecord, "errorCode" | "modelKey" | "startedAt" | "completedAt">;
+
+/** The last turn was refused at the cap of the month that still runs. In a new month that says nothing any more. */
+export function refusedAtTheCap(error: LastTurnError | undefined, now = new Date()): boolean {
+  if (error?.errorCode !== "free_models_used_up") return false;
+  const at = new Date(error.completedAt ?? error.startedAt);
+  return at.getUTCFullYear() === now.getUTCFullYear() && at.getUTCMonth() === now.getUTCMonth();
+}
+
+const FREE_MODELS_USED_UP = "Free models are used up for this month";
+
+/** The month begins at the same time for everybody: UTC, like on the server. */
+const freeAgain = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 /** True when Cloud can't start: no free time left, and no plan and no balance, or out of credits. */
 export function cloudNeedsFunding(account: BillingAccount | undefined): boolean {
   if (!account || !billingEnforced(account)) return false;
@@ -55,7 +89,7 @@ export function creditsNeeds(
   ctx: CreditsContext,
 ): CreditsNeed[] {
   const needs: CreditsNeed[] = [];
-  if (ctx.usesOfficialModel && creditsExhausted(account)) needs.push("official");
+  if (ctx.usesOfficialModel && creditsExhausted(account) && freeModelsLeft(account) <= 0) needs.push("official");
   if (ctx.runsOnCloud && cloudNeedsFunding(account)) needs.push("cloud");
   return needs;
 }
@@ -63,8 +97,8 @@ export function creditsNeeds(
 export interface CreditsNoticeCopy {
   title: string;
   body: string;
-  /** The one action: add credits (or pick a plan when there is none). */
-  actionLabel: string;
+  /** The one action: add credits (or pick a plan when there is none). Undefined when money doesn't help. */
+  actionLabel?: string;
   /** A quiet alternative that avoids credits entirely. */
   alternative?: { kind: "own-model" | "local"; label: string };
 }
@@ -73,6 +107,8 @@ export interface CreditsNoticeCopy {
 export function creditsNoticeCopy(
   account: BillingAccount | undefined,
   needs: readonly CreditsNeed[],
+  /** The last turn's notice, right above, says already that the free models are used up. */
+  saidAbove = false,
 ): CreditsNoticeCopy | undefined {
   if (needs.length === 0) return undefined;
   const official = needs.includes("official");
@@ -80,10 +116,27 @@ export function creditsNoticeCopy(
   const noPlan = account?.planId === "free" && (account?.balanceMicros ?? 0) <= 0;
   const actionLabel = cloud && noPlan && !official ? "Choose a plan" : "Add credits";
 
+  const paused = officialPausedUntil(account);
+  if (official && paused) {
+    const again = freeAgain(paused);
+    return {
+      title: saidAbove ? `Official models start again on ${again}` : FREE_MODELS_USED_UP,
+      body: `${saidAbove ? "" : `Official models start again on ${again}. `}Your own subscriptions and API keys keep working.`,
+      alternative: { kind: "own-model", label: "Pick another model" },
+    };
+  }
   if (official && cloud) {
     return {
       title: "Official models and Cloud need credits",
       body: "Your workspace has used its credits. Add credits to send this, or switch to your own model and machine.",
+      actionLabel,
+      alternative: { kind: "own-model", label: "Use your own subscription" },
+    };
+  }
+  if (official && account?.modelFree) {
+    return {
+      title: "Your free Official models are used up",
+      body: `They start again on ${freeAgain(account.modelFree.resetsAt)}. Your own subscriptions and API keys keep working.`,
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
     };
@@ -97,8 +150,7 @@ export function creditsNoticeCopy(
     };
   }
   if (account?.cloudFree) {
-    // UTC, like the server: the month begins there for everybody at the same time.
-    const again = new Date(account.cloudFree.resetsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+    const again = freeAgain(account.cloudFree.resetsAt);
     return {
       title: "Your free Cloud time is used up",
       body: `It starts again on ${again}. Your own devices are free.`,
@@ -121,20 +173,30 @@ export function usageCreditsNotice(
   account: BillingAccount | undefined,
   /** Cloud is offered to this person. Undefined when the server didn't say: then the line doesn't name Cloud. */
   cloudOn: boolean | undefined,
-): { title: string; body: string } | undefined {
+): { title: string; body: string; /** Whether money helps. */ addCredits: boolean } | undefined {
   if (!creditsExhausted(account)) return undefined;
-  const official = account?.officialRoutes !== false;
+  const paused = account?.officialRoutes === false ? undefined : officialPausedUntil(account);
+  const official = account?.officialRoutes !== false && !paused && freeModelsLeft(account) <= 0;
+  if (paused && (!cloudOn || !cloudNeedsFunding(account))) {
+    return {
+      title: FREE_MODELS_USED_UP,
+      body: `Official models start again on ${freeAgain(paused)}. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
+      addCredits: false,
+    };
+  }
   if (!cloudOn || !cloudNeedsFunding(account)) {
     // No Cloud here, or free Cloud time is left: credits stop only Official models.
     return official
       ? {
           title: "Official models need credits",
           body: `They pause until you add credits or your plan renews. Your ${cloudOn ? "free Cloud time," : "own"} subscriptions, API keys and devices aren't affected.`,
+          addCredits: true,
         }
       : undefined;
   }
   return {
     title: "Credits used up",
     body: `${official ? "Official models and Cloud pause" : "Cloud pauses"} until you add credits or your plan renews. Your own subscriptions, API keys and devices aren't affected.`,
+    addCredits: true,
   };
 }

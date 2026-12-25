@@ -49,6 +49,18 @@ type Usage struct {
 	// CacheWrite1hTokens is the 1-hour TTL part of CacheWriteTokens (Anthropic
 	// cache_creation.ephemeral_1h_input_tokens), billed at 2× the prompt price.
 	CacheWrite1hTokens int64 `json:"cacheWrite1hTokens,omitempty"`
+	// UpstreamMicros is the cost the provider reports with the usage (OpenRouter's usage.cost, in USD). Priced: it did, and
+	// the cost may be 0.
+	UpstreamMicros int64 `json:"-"`
+	Priced         bool  `json:"-"`
+}
+
+// priced adds the provider's cost in USD to u. Anything but a number of at least 0 is no cost: it must not spoil the counts.
+func (u Usage) priced(raw json.RawMessage) Usage {
+	if r := ParsePrice(strings.Trim(string(raw), `"`)); r != nil {
+		u.UpstreamMicros, u.Priced = CostMicros(Usage{OutputTokens: 1}, ModelPrice{Completion: r}), true
+	}
+	return u
 }
 
 // IsZero reports whether no tokens were counted.
@@ -65,11 +77,12 @@ type anthropicUsage struct {
 		Ephemeral5mInputTokens int64 `json:"ephemeral_5m_input_tokens"`
 		Ephemeral1hInputTokens int64 `json:"ephemeral_1h_input_tokens"`
 	} `json:"cache_creation"`
+	Cost json.RawMessage `json:"cost"`
 }
 
 func (a anthropicUsage) usage() Usage {
 	u := Usage{InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
-		CacheReadTokens: a.CacheReadInputTokens, CacheWriteTokens: a.CacheCreationInputTokens}
+		CacheReadTokens: a.CacheReadInputTokens, CacheWriteTokens: a.CacheCreationInputTokens}.priced(a.Cost)
 	if c := a.CacheCreation; c != nil {
 		// The split may arrive without the total (or with a total that lags it).
 		u.CacheWriteTokens = max(u.CacheWriteTokens, c.Ephemeral5mInputTokens+c.Ephemeral1hInputTokens)
@@ -84,27 +97,29 @@ type cacheDetails struct {
 }
 
 type openAIChatUsage struct {
-	PromptTokens        int64         `json:"prompt_tokens"`
-	CompletionTokens    int64         `json:"completion_tokens"`
-	PromptTokensDetails *cacheDetails `json:"prompt_tokens_details"`
+	PromptTokens        int64           `json:"prompt_tokens"`
+	CompletionTokens    int64           `json:"completion_tokens"`
+	PromptTokensDetails *cacheDetails   `json:"prompt_tokens_details"`
+	Cost                json.RawMessage `json:"cost"`
 }
 
 func (o openAIChatUsage) usage() Usage {
-	return splitCached(o.PromptTokens, o.CompletionTokens, o.PromptTokensDetails)
+	return splitCached(o.PromptTokens, o.CompletionTokens, o.PromptTokensDetails, o.Cost)
 }
 
 type responsesUsage struct {
-	InputTokens        int64         `json:"input_tokens"`
-	OutputTokens       int64         `json:"output_tokens"`
-	InputTokensDetails *cacheDetails `json:"input_tokens_details"`
+	InputTokens        int64           `json:"input_tokens"`
+	OutputTokens       int64           `json:"output_tokens"`
+	InputTokensDetails *cacheDetails   `json:"input_tokens_details"`
+	Cost               json.RawMessage `json:"cost"`
 }
 
 func (o responsesUsage) usage() Usage {
-	return splitCached(o.InputTokens, o.OutputTokens, o.InputTokensDetails)
+	return splitCached(o.InputTokens, o.OutputTokens, o.InputTokensDetails, o.Cost)
 }
 
-func splitCached(input, output int64, d *cacheDetails) Usage {
-	u := Usage{InputTokens: input, OutputTokens: output}
+func splitCached(input, output int64, d *cacheDetails, cost json.RawMessage) Usage {
+	u := Usage{InputTokens: input, OutputTokens: output}.priced(cost)
 	if d != nil {
 		u.CacheReadTokens, u.CacheWriteTokens = d.CachedTokens, d.CacheWriteTokens
 		u.InputTokens = max(0, input-d.CachedTokens-d.CacheWriteTokens)
@@ -117,7 +132,7 @@ func splitCached(input, output int64, d *cacheDetails) Usage {
 func maxMerge(a, b Usage) Usage {
 	return Usage{InputTokens: max(a.InputTokens, b.InputTokens), OutputTokens: max(a.OutputTokens, b.OutputTokens),
 		CacheReadTokens: max(a.CacheReadTokens, b.CacheReadTokens), CacheWriteTokens: max(a.CacheWriteTokens, b.CacheWriteTokens),
-		CacheWrite1hTokens: max(a.CacheWrite1hTokens, b.CacheWrite1hTokens)}
+		CacheWrite1hTokens: max(a.CacheWrite1hTokens, b.CacheWrite1hTokens), UpstreamMicros: max(a.UpstreamMicros, b.UpstreamMicros), Priced: a.Priced || b.Priced}
 }
 
 const (
@@ -175,7 +190,7 @@ func (m *UsageMeter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Usage returns the usage seen so far; for non-stream bodies it parses the buffered JSON.
+// Usage ends the measurement: it reads what is left, for a JSON body all of it. Call it once the response is over.
 func (m *UsageMeter) Usage() Usage {
 	if m.done {
 		return m.usage
@@ -225,7 +240,10 @@ func (m *UsageMeter) onLine(line []byte) {
 		return
 	}
 	payload := bytes.TrimSpace(line[len("data:"):])
-	if len(payload) == 0 || payload[0] != '{' || !bytes.Contains(payload, usageMarker) {
+	if len(payload) == 0 || payload[0] != '{' {
+		return
+	}
+	if !bytes.Contains(payload, usageMarker) {
 		return
 	}
 	switch m.format {
