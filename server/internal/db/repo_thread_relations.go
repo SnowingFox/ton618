@@ -178,7 +178,7 @@ type CrewAtWork struct{ ThreadID, ActsFor string }
 // for the crew it started. Never a page of them: "nobody works any more" must be true (TON-357).
 func (d *DB) CrewAtWork(ctx context.Context, botID string) ([]CrewAtWork, error) {
 	rows, err := d.pool.Query(ctx, `
-		SELECT c.id, COALESCE(r.user_id, c.created_by_user_id, '') FROM threads c
+		SELECT c.id, COALESCE(NULLIF(r.caused_by, ''), r.user_id, c.created_by_user_id, '') FROM threads c
 		LEFT JOIN turns r ON r.id = c.last_turn_id
 		LEFT JOIN threads o ON o.id = c.origin_thread_id AND NOT o.archived AND o.integration_bot_id = c.captain_id
 		WHERE c.captain_id = (SELECT CASE WHEN is_captain THEN id ELSE integration_bot_id END FROM threads WHERE id = $1)

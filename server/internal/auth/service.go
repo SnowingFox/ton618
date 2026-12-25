@@ -659,6 +659,7 @@ func (s *Service) IssueTurnTokenForUser(ctx context.Context, workspaceID, userID
 		UserID:      strings.TrimSpace(userID),
 		ThreadID:    threadID,
 		TurnID:      turnID,
+		CausedBy:    CauseFrom(ctx),
 		RouteID:     routeID,
 		RouteKind:   routeKind,
 	}

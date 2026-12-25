@@ -37,6 +37,7 @@ func (s *Service) notifyFailure(ctx context.Context, a db.AutomationRecord, run 
 	_, _ = s.hooks.Send(ctx, a.CaptainID, turn.StartTurnInput{
 		Message:  msg,
 		UserID:   a.RunAsUserID,
+		CausedBy: runCause(a, run, LaunchInput{}),
 		AutoWake: true,
 		Source: &protocol.MessageSource{
 			Kind:           protocol.MessageSourceAutomation,

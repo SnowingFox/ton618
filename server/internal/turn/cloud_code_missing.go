@@ -104,6 +104,34 @@ func (r *checkoutReporter) failMissing(e *codeMissingError) {
 	})
 }
 
+// lastTurnOf is the newest of a thread's turns, nil when there is none.
+func lastTurnOf(turns []protocol.TurnRecord) (last *protocol.TurnRecord) {
+	for i := range turns {
+		if last == nil || turns[i].TurnIndex >= last.TurnIndex {
+			last = &turns[i]
+		}
+	}
+	return last
+}
+
+func retryNotYours(thread protocol.Thread, last *protocol.TurnRecord, userID string) bool {
+	return protocol.IsWorkstream(thread) && last != nil && last.UserID != "" && last.UserID != strings.TrimSpace(userID)
+}
+
+// MayRetry is ErrRetryNotYours when RetryCheckout would refuse userID. Whoever may not retry may not leave anything out either:
+// that choice stays with the thread.
+func (c *Coordinator) MayRetry(ctx context.Context, threadID, userID string) error {
+	thread, err := c.store.GetThread(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	turns, err := c.store.ListTurns(ctx, threadID)
+	if err == nil && retryNotYours(thread, lastTurnOf(turns), userID) {
+		return ErrRetryNotYours
+	}
+	return err
+}
+
 // StartWithout keeps a person's choice to start the thread without what is missing. It has to be what the stopped start
 // offered: an old window must not take the code from a thread that has it by now.
 func (c *Coordinator) StartWithout(ctx context.Context, threadID, what string) error {

@@ -718,6 +718,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		Message:     msg,
 		Attachments: in.attachments,
 		UserID:      userID,
+		CausedBy:    in.userID, // the linked person; the owner only stands in
 		Source: &protocol.MessageSource{
 			Kind:              protocol.MessageSourceConnector,
 			Via:               string(c.Kind),

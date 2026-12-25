@@ -102,8 +102,12 @@ func (s *Server) goOn(ctx context.Context, cut db.TurnToContinue) error {
 	if th.IsCaptain && !s.coordinator.CanAutoWakeCaptain(ctx, th.ID) {
 		return errors.New("the captain is not woken automatically now")
 	}
+	was, err := s.db.GetTurn(ctx, cut.TurnID)
+	if err != nil {
+		return err
+	}
 	source := &protocol.MessageSource{Kind: protocol.MessageSourceRestart, CutTurnID: cut.TurnID}
-	if _, err := s.coordinator.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: continueMessage, UserID: cut.UserID, AutoWake: true, Source: source}); err != nil {
+	if _, err := s.coordinator.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: continueMessage, UserID: cut.UserID, CausedBy: was.CausedBy, AutoWake: true, Source: source}); err != nil {
 		return err
 	}
 	if th.IsCaptain {

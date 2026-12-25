@@ -80,6 +80,7 @@ type QueuedMessage struct {
 	ID           string           `json:"id"`
 	ThreadID     string           `json:"threadId"`
 	SenderUserID string           `json:"senderUserId"`
+	CausedBy     string           `json:"-"` // TurnRecord.CausedBy of the turn it becomes
 	Message      string           `json:"message"`
 	Attachments  []TurnAttachment `json:"attachments,omitempty"`
 	Source       *MessageSource   `json:"source,omitempty"`

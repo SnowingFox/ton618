@@ -24,9 +24,9 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	if !s.startWithout(w, r, threadID) {
 		return
 	}
-	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
+	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r), CausedBy: s.causedBy(r)})
 	if err != nil {
-		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
+		if errors.Is(err, turn.ErrRetryNotYours) || errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
 			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
 			return
 		}
@@ -67,6 +67,13 @@ func (s *Server) startWithout(w http.ResponseWriter, r *http.Request, threadID s
 	}
 	if auth.FromContext(r.Context()).Kind == auth.PrincipalTurn {
 		writeError(w, http.StatusForbidden, "forbidden", "a person decides to start without the code")
+		return false
+	}
+	if err := s.coordinator.MayRetry(r.Context(), threadID, s.callerUserID(r)); errors.Is(err, turn.ErrRetryNotYours) {
+		writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
+		return false
+	} else if err != nil {
+		handleDBError(w, err, "couldn't look up the message")
 		return false
 	}
 	if err := s.coordinator.StartWithout(r.Context(), threadID, in.Without); errors.Is(err, turn.ErrNothingToRetry) {

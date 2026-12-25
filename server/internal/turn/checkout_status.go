@@ -452,6 +452,9 @@ func shortCheckoutReason(msg string) string {
 // ErrNothingToRetry: the thread's last turn didn't fail on its checkout.
 var ErrNothingToRetry = errors.New("the thread has no failed checkout to retry")
 
+// ErrRetryNotYours: somebody else wrote the message.
+var ErrRetryNotYours = errors.New("only the person who wrote this message can send it again")
+
 // RetryCheckout re-runs the thread's last turn after its project checkout failed: the cached
 // failure is forgotten so the clone runs now, and the failed turn is replaced by a new one with
 // the same message.
@@ -464,12 +467,7 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	if err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	var last *protocol.TurnRecord
-	for i := range turns {
-		if last == nil || turns[i].TurnIndex >= last.TurnIndex {
-			last = &turns[i]
-		}
-	}
+	last := lastTurnOf(turns)
 	c.forgetThreadCheckoutFailure(ctx, thread)
 	if last == nil || last.Status != protocol.TurnStatusFailed || last.ErrorCode != ErrorCodeCheckoutFailed {
 		// Nothing to re-run: prepare the checkout again so the next message finds it ready.
@@ -479,13 +477,12 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 		}
 		return protocol.TurnRecord{}, ErrNothingToRetry
 	}
+	// In a workstream the message runs on the account of whoever wrote it, so nobody else sends it again (TON-499).
+	if retryNotYours(thread, last, input.UserID) {
+		return protocol.TurnRecord{}, ErrRetryNotYours
+	}
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
-	// A workstream re-runs the failed message as the member who sent it (TON-228): any member
-	// may press Retry, but the turn keeps its sender, so it never runs on someone else's routes.
-	if protocol.IsWorkstream(thread) && strings.TrimSpace(last.UserID) != "" {
-		input.UserID = last.UserID
-	}
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)
 }
 

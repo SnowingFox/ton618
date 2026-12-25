@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -70,7 +71,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 	// The in-band control request carries text only, so questions with attachments go to the forked call below.
 	// Only the turn's own user asks it in-band (it answers with that user's model and session);
 	// anyone else gets the forked call below (TON-107).
-	inBand := c.checkTurnInput(threadID, SenderFrom(ctx)) == nil
+	inBand := c.checkTurnJoin(threadID, SenderFrom(ctx), auth.CauseFrom(ctx)) == nil
 	if active := c.ActiveHarnessTurn(threadID); active != nil {
 		if sq, ok := active.(harness.SideQuestionProvider); ok && !hasAttachments && inBand {
 			if ans, err := sq.AskSideQuestion(btwCtx, question); err == nil && strings.TrimSpace(ans) != "" {

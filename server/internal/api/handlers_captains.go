@@ -509,6 +509,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 				Message:     in.InitialMessage,
 				Attachments: boundAtts,
 				UserID:      uid,
+				CausedBy:    s.causedBy(r),
 			}); err == nil {
 				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
 					created = refreshed

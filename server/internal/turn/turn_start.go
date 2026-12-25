@@ -30,7 +30,8 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 }
 
 // startTurn is StartTurn. The queue passes the slot it reserved and the ids of the messages the turn
-// is made of. While turns are held it returns db.ErrTurnsHeld (StartOrHold stores the message).
+// is made of. While turns are held it returns db.ErrTurnsHeld, and ErrNeedsPerson when the route refuses its cause
+// (StartOrHold stores the message for both).
 func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn, queued []string) (protocol.TurnRecord, error) {
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, ErrMessageRequired
@@ -63,21 +64,20 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
 			return protocol.TurnRecord{}, ErrWorkstreamNotMember
 		}
-		// System wake: continue as the last member who wrote (never someone who left or non-owner of a personal device).
+		// Nobody is behind it (the clock, a budget): it is the room's own, so its creator's. Not that of whoever wrote
+		// last, who has nothing to do with it (TON-499).
 		if strings.TrimSpace(input.UserID) == "" {
-			if protocol.IsOwnerlessPrivateWorkstream(thread) {
+			if input.UserID = strings.TrimSpace(thread.CreatedByUserID); input.UserID == "" {
 				return protocol.TurnRecord{}, ErrWorkstreamNoSender
 			}
-			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
-				if !protocol.IsWorkstreamMember(thread, last) {
-					return protocol.TurnRecord{}, ErrWorkstreamNoSender
-				}
-				input.UserID = last
-				if err := c.checkSenderDevice(ctx, thread, input); err != nil {
-					return protocol.TurnRecord{}, err
-				}
+			if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+				return protocol.TurnRecord{}, err
 			}
 		}
+	}
+	needsPerson := c.routeNeedsPerson(ctx, thread, input)
+	if by := strings.TrimSpace(input.CausedBy); needsPerson && (by == "" || by != TurnActingUser(thread, input.UserID)) {
+		return protocol.TurnRecord{}, ErrNeedsPerson
 	}
 	// `@captain:ton618` typed by hand gets the same "Mentioned:" line as a picked one (TON-186),
 	// resolved as the user the turn acts for.
@@ -99,6 +99,8 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		cancelCtx:      cancelTurn,
 		startedAt:      time.Now(),
 		actingUser:     TurnActingUser(thread, input.UserID),
+		causedBy:       strings.TrimSpace(input.CausedBy),
+		needsPerson:    needsPerson,
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
 	}
@@ -259,6 +261,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		ID:          uuid.NewString(),
 		ThreadID:    thread.ID,
 		UserID:      input.UserID,
+		CausedBy:    strings.TrimSpace(input.CausedBy),
 		UserMessage: input.Message,
 		Attachments: input.Attachments,
 		Source:      input.Source,

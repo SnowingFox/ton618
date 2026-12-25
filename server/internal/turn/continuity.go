@@ -1042,13 +1042,12 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 	if thread == nil || thread.MessageCount <= 1 && !c.hasEarlierTurns(ctx, thread.ID, turnRecord.ID) {
 		return carryState{}
 	}
-	sender := strings.TrimSpace(turnRecord.UserID)
 	window := req.RouteMeta.ContextWindow
 	if strings.TrimSpace(thread.HarnessSessionID) != "" {
 		th := *thread
 		turnID := turnRecord.ID
 		return carryState{fallback: func() string {
-			return c.carryoverPrefix(WithSender(context.Background(), sender), th, turnID, window, carryoverReasonLost, norm)
+			return c.carryoverPrefix(onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
 		}}
 	}
 	if sid := c.moveSessionHere(ctx, *thread, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm); sid != "" {
@@ -1057,11 +1056,11 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 		th := *thread
 		turnID := turnRecord.ID
 		return carryState{fallback: func() string {
-			return c.carryoverPrefix(WithSender(context.Background(), sender), th, turnID, window, carryoverReasonLost, norm)
+			return c.carryoverPrefix(onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
 		}}
 	}
 	prev := c.lastFinishedTurn(ctx, thread.ID, turnRecord.ID)
-	prefix := c.carryoverPrefix(WithSender(ctx, sender), *thread, turnRecord.ID, window, carryoverReasonFor(*thread, prev), norm)
+	prefix := c.carryoverPrefix(onBehalfOf(ctx, turnRecord), *thread, turnRecord.ID, window, carryoverReasonFor(*thread, prev), norm)
 	return carryState{prefix: prefix, carried: prefix != ""}
 }
 

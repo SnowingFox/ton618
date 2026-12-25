@@ -112,6 +112,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:       in.PlanMode,
 		PermissionMode: strings.TrimSpace(in.PermissionMode),
 		UserID:         callerUserID,
+		CausedBy:       s.causedBy(r),
 		Intent:         protocol.NormalizeTurnIntent(in.Intent),
 		ReplyTo:        replyTo,
 	}
@@ -289,6 +290,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Message:     message,
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
+		CausedBy:    s.causedBy(r),
 		AutoWake:    true,
 		Source:      source,
 	}, mode)
@@ -381,6 +383,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		PlanMode:            in.PlanMode,
 		PermissionMode:      strings.TrimSpace(in.PermissionMode),
 		UserID:              callerUserID,
+		CausedBy:            s.causedBy(r),
 		Intent:              protocol.NormalizeTurnIntent(in.Intent),
 		ReplyTo:             replyTo,
 	})
@@ -468,6 +471,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		Message:     in.Text,
 		Attachments: in.Attachments,
 		UserID:      callerUserID,
+		CausedBy:    s.causedBy(r),
 		Intent:      protocol.NormalizeTurnIntent(in.Intent),
 		ReplyTo:     replyTo,
 	})
@@ -534,7 +538,7 @@ func (s *Server) handleRewindTurn(w http.ResponseWriter, r *http.Request) {
 		// A side thread never changed files; restoring would touch its parent's checkout.
 		in.RestoreFiles = false
 	}
-	res, err := s.coordinator.RewindTurn(turn.WithSender(r.Context(), s.callerUserID(r)), threadID, turnID, in.RestoreFiles)
+	res, err := s.coordinator.RewindTurn(auth.WithCause(turn.WithSender(r.Context(), s.callerUserID(r)), s.causedBy(r)), threadID, turnID, in.RestoreFiles)
 	if err != nil {
 		switch {
 		case errors.Is(err, turn.ErrWorkstreamHistoryShared):
@@ -558,7 +562,7 @@ func (s *Server) handleCompactThread(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
 		return
 	}
-	if err := s.coordinator.CompactThread(r.Context(), threadID); err != nil {
+	if err := s.coordinator.CompactThread(auth.WithCause(r.Context(), s.causedBy(r)), threadID); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")

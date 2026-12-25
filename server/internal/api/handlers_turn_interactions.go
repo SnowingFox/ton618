@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -40,7 +41,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
-	ans, err := s.coordinator.AskBtw(r.Context(), threadID, in.Question, in.Attachments)
+	ans, err := s.coordinator.AskBtw(auth.WithCause(r.Context(), s.causedBy(r)), threadID, in.Question, in.Attachments)
 	if err != nil {
 		var routeErr *turn.RouteError
 		switch {
@@ -105,7 +106,7 @@ func (s *Server) handleDecidePlan(w http.ResponseWriter, r *http.Request) {
 	// Approving leaves plan mode and runs with bypassPermissions whatever permissionMode the
 	// client sends; DecidePlan persists both once the planning turn has ended, so a refused
 	// decision changes nothing.
-	if err := s.coordinator.DecidePlan(r.Context(), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {
+	if err := s.coordinator.DecidePlan(auth.WithCause(r.Context(), s.causedBy(r)), threadID, planID, in.Decision, in.Markdown, in.Feedback); err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrPlanNotFound):
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
@@ -141,7 +142,11 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if err := s.coordinator.DecideApproval(r.Context(), threadID, approvalID, in.Decision); err != nil {
+	if err := s.coordinator.DecideApproval(auth.WithCause(r.Context(), s.causedBy(r)), threadID, approvalID, in.Decision); err != nil {
+		if errors.Is(err, turn.ErrTurnOwnerOnly) {
+			writeError(w, http.StatusForbidden, "turn_owner_only", "Only the member whose turn this is can approve its steps.")
+			return
+		}
 		if errors.Is(err, turn.ErrPendingNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", err.Error())
 			return
@@ -167,7 +172,7 @@ func (s *Server) handleAnswerQuestion(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	if err := s.coordinator.AnswerQuestion(r.Context(), threadID, questionID, in.Answers, in.Skipped); err != nil {
+	if err := s.coordinator.AnswerQuestion(auth.WithCause(r.Context(), s.causedBy(r)), threadID, questionID, in.Answers, in.Skipped); err != nil {
 		if errors.Is(err, turn.ErrTurnOwnerOnly) {
 			writeError(w, http.StatusForbidden, "turn_owner_only", "Only the member whose turn this is can answer its questions.")
 			return
@@ -199,7 +204,7 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
-	res, err := s.coordinator.ResumeTask(r.Context(), threadID, taskID, in.Message)
+	res, err := s.coordinator.ResumeTask(auth.WithCause(r.Context(), s.causedBy(r)), threadID, taskID, in.Message)
 	if err != nil {
 		switch {
 		case errors.Is(err, db.ErrNotFound), errors.Is(err, turn.ErrTaskNotFound):

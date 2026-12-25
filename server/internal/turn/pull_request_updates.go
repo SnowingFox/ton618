@@ -23,13 +23,19 @@ func PullRequestUpdatesOn() bool {
 var ErrNotNow = errors.New("the thread takes no message from the server now")
 
 // CanTell reports whether TellRunningTurn or StartIdle can work now: turns aren't held, no message waits in the
-// thread's queue, and the running turn, if there is one, takes messages.
+// thread's queue, and the running turn, if there is one, takes messages. Nobody is confirmed to have caused such news, so
+// a route that needs a person takes none (RouteNeedsPerson).
 func (c *Coordinator) CanTell(ctx context.Context, threadID string) (bool, error) {
 	if held, err := c.mustWait(ctx, threadID); err != nil || held {
 		return false, err
 	}
 	if qs, ok := c.queueStore(); ok {
 		if waiting, err := waitingMessages(ctx, qs, threadID); err != nil || len(waiting) > 0 {
+			return false, err
+		}
+	}
+	if c.needsPersonSet() {
+		if thread, err := c.store.GetThread(ctx, threadID); err != nil || c.routeNeedsPerson(ctx, thread, StartTurnInput{}) {
 			return false, err
 		}
 	}
@@ -60,7 +66,7 @@ func (c *Coordinator) StartIdle(ctx context.Context, threadID string, input Star
 		return ErrNotNow
 	}
 	_, err = c.StartTurn(ctx, threadID, input)
-	if errors.Is(err, ErrTurnAlreadyActive) || errors.Is(err, db.ErrTurnsHeld) {
+	if errors.Is(err, ErrTurnAlreadyActive) || errors.Is(err, db.ErrTurnsHeld) || errors.Is(err, ErrNeedsPerson) {
 		return ErrNotNow
 	}
 	return err

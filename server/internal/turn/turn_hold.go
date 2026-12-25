@@ -188,11 +188,15 @@ func (c *Coordinator) broadcastWaitingQueues(ctx context.Context) {
 	}
 }
 
-// StartOrHold starts a turn, or stores its message when turns are held (SendResult.Queued).
+// StartOrHold starts a turn, or stores its message when turns are held or its route refuses the cause
+// (SendResult.Queued).
 func (c *Coordinator) StartOrHold(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	rec, err := c.StartTurn(ctx, threadID, input)
 	if err == nil {
 		return SendResult{Turn: &rec}, nil
+	}
+	if errors.Is(err, ErrNeedsPerson) {
+		return c.waitForPerson(ctx, threadID, input)
 	}
 	if !errors.Is(err, db.ErrTurnsHeld) {
 		return SendResult{}, err

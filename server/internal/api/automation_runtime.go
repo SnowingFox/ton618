@@ -428,5 +428,5 @@ func firstNonEmptyStr(vals ...string) string {
 
 // startTurnFrom is a StartTurnInput for a message a person caused (an approval decision).
 func startTurnFrom(userID, message string, src *protocol.MessageSource) turn.StartTurnInput {
-	return turn.StartTurnInput{Message: message, UserID: userID, AutoWake: true, Source: src}
+	return turn.StartTurnInput{Message: message, UserID: userID, CausedBy: userID, AutoWake: true, Source: src}
 }
