@@ -180,7 +180,6 @@ func TestACopyCostsThePersonNothing(t *testing.T) {
 		}, ours: true, state: protocol.CloudSandboxKilled},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			ctx := context.Background()
 			e, c, r := newCopyEnv(t)
 			h := tc.host
