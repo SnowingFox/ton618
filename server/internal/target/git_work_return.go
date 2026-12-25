@@ -41,7 +41,8 @@ const returnGit = `g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false
 const notInPlace = 10
 
 // inPlaceScript moves the folder from the work that left ($b) to the work that came back ($a). git looks at every file it would
-// change before it changes one, and refuses when one isn't what $b has, or an untracked file is in the way.
+// change before it changes one, and refuses when one isn't what $b has. It would write over an ignored file, and over a file
+// where a folder comes, so new paths and the folders above them are looked at first.
 const inPlaceScript = returnGit + `
 stay() { echo "$1" >&2; exit 10; }
 branch=$(g symbolic-ref -q HEAD) || stay "no branch is checked out"
@@ -50,6 +51,9 @@ g merge-base --is-ancestor "$head" "$a^^" || stay "the commits were rewritten"
 [ "$(g write-tree 2>/dev/null)" = "$(g rev-parse "$b^^{tree}")" ] || stay "something else is staged"
 g diff-tree -r -z --no-renames --diff-filter=A --name-only "$b" "$a" | tr '\n\0' '\1\n' | while IFS= read -r f; do
   f=$(printf '%s' "$f" | tr '\1' '\n'); if [ -e "$f" ] || [ -L "$f" ]; then exit 1; fi
+  while case "$f" in */*) ;; *) false ;; esac; do
+    f=${f%/*}; if [ -L "$f" ] || { [ -e "$f" ] && [ ! -d "$f" ]; }; then exit 1; fi
+  done
 done || stay "a file is in the way"
 index=$(g rev-parse --path-format=absolute --git-path ton618-return-index) && rm -f "$index" || exit 1
 trap 'rm -f "$index" "$index.lock"' EXIT
