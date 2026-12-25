@@ -23,6 +23,7 @@ import {
   Skeleton,
   cn,
 } from "@ton618/ui";
+import { officialPausedUntil } from "../../billing/credits-model";
 import { ChartLegend, StackedColumns } from "../../admin/charts";
 import { CloudPeriodLines, monthDay } from "./cloud-period-lines";
 import { freeCloudTime } from "./free-cloud-time";
@@ -75,7 +76,7 @@ export function UsageSummarySections(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-6">
-      <WhatsLeftSection official={official} free={account.data?.modelFree} summary={summary} loading={loading} error={query.error?.message} />
+      <WhatsLeftSection official={official} free={account.data?.modelFree} paused={officialPausedUntil(account.data)} summary={summary} loading={loading} error={query.error?.message} />
       <SpendSection
         official={official}
         summary={summary}
@@ -133,12 +134,15 @@ function SectionHeader({
 function WhatsLeftSection({
   official,
   free,
+  paused,
   summary,
   loading,
   error,
 }: {
   official: boolean;
   free: BillingAccount["modelFree"];
+  /** Until when no Official model runs at all, also not with credits. */
+  paused: string | undefined;
   summary: UsageSummary | undefined;
   loading: boolean;
   error?: string;
@@ -163,14 +167,14 @@ function WhatsLeftSection({
         {loading || cards.length === 0
           ? (official ? [0, 1] : [0]).map((i) => <AllowanceCardView key={i} loading={!error} planName="" />)
           : cards.map((card) => card.key === "credits" && free && card.total <= 0 ? (
-              <AllowanceCardView key={card.key} card={freeModelsCard(card, free)} planName="" showRunsOutFirst={false} />
+              <AllowanceCardView key={card.key} card={freeModelsCard(card, free, paused)} planName="" showRunsOutFirst={false} />
             ) : (
               <AllowanceCardView
                 key={card.key}
                 card={card}
                 planName={summary?.planName ?? ""}
                 cloud={card.key === "machine_minutes" ? summary?.cloudPeriod : undefined}
-                note={card.key === "credits" && free ? freeModelsNote(free) : undefined}
+                note={card.key === "credits" ? officialNote(free, paused) : undefined}
                 showRunsOutFirst={cards.length > 1}
               />
             ))}
@@ -183,17 +187,15 @@ type FreeModels = NonNullable<BillingAccount["modelFree"]>;
 const FREE_MODELS = "Free Official models";
 
 /** Without credits, the free models are what there is. */
-function freeModelsCard(card: UsageAllowanceCard, free: FreeModels): UsageAllowanceCard {
-  const remaining = free.serviceUsedUp ? 0 : free.left;
+function freeModelsCard(card: UsageAllowanceCard, free: FreeModels, paused: string | undefined): UsageAllowanceCard {
+  const remaining = paused ? 0 : free.left;
   return { ...card, label: FREE_MODELS, remaining, total: free.micros, fractionLeft: remaining / free.micros, resetsAt: free.resetsAt, runsOutFirst: false };
 }
 
-/** With credits, one quiet line: the free models pay first. */
-function freeModelsNote(free: FreeModels): string {
-  const again = `start again ${monthDay(free.resetsAt)}`;
-  return free.serviceUsedUp
-    ? `Free models are used up for this month. Official models ${again}`
-    : `${FREE_MODELS} first: ${formatAllowance(free.left, "micros")} of ${formatAllowance(free.micros, "micros")} left, ${again}`;
+/** With credits, one quiet line: that they don't help now, or that the free models pay first. */
+function officialNote(free: BillingAccount["modelFree"], paused: string | undefined): string | undefined {
+  if (paused) return `Free models are used up for this month. Official models start again ${monthDay(paused)}`;
+  return free && `${FREE_MODELS} first: ${formatAllowance(free.left, "micros")} of ${formatAllowance(free.micros, "micros")} left, start again ${monthDay(free.resetsAt)}`;
 }
 
 function AllowanceCardView({

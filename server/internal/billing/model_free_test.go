@@ -187,8 +187,8 @@ func TestFreeModelsCapOfTheService(t *testing.T) {
 	if adm.Code != billing.CodeFreeModelsUsedUp || adm.Message != "Free models are used up for this month" {
 		r.Errorf("at the cap: %+v", adm)
 	}
-	if m, _, _ := r.l.ModelFree(context.Background(), b); !m.ServiceUsedUp {
-		r.Errorf("%+v", m)
+	if _, s, _ := r.l.ModelFree(context.Background(), b); !s.UsedUp() {
+		r.Errorf("%+v", s)
 	}
 	// Credits don't help: the cap is about what the calls cost us, and nobody can be sure that a call's cost arrives.
 	paid := newWorkspace(t, r.store)

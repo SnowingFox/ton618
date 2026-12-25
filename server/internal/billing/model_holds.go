@@ -123,6 +123,9 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 		return ModelHold{}, Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: " + err.Error()}
 	}
 	if refused != "" {
+		if refused == CodeFreeModelsUsedUp {
+			l.notify(workspaceID) // other workspaces have used the cap up: the app reads the account again
+		}
 		return ModelHold{}, l.deny(workspaceID, refused, freeRefusal(refused, limits.PersonMicros > 0, l.now()), map[string]any{"kind": "model"})
 	}
 	return hold, Admission{Allowed: true}

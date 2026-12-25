@@ -61,12 +61,12 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
-const resetsAt="2027-01-01T00:00:00Z";
+const resetsAt="2097-01-01T00:00:00Z"; // the app compares it with today
 const plan={id:"free",name:"Free",monthlyPriceMicros:0,includedMachineMinutes:0,includedModelMicros:0,memoryCapGb:0,maxSize:"",apiRpm:30,sortOrder:0};
 function scenario({balance=0,left=620000,cap=false,allowance=true,official=true,op=false,cloud=false}={}){
- const modelFree=allowance?{micros:1000000,left,serviceUsedUp:cap,resetsAt}:undefined;
+ const modelFree=allowance?{micros:1000000,left,resetsAt}:undefined;
  const modelFreeService=op?{usedMicros:3420000,heldMicros:60000,capMicros:10000000,resetsAt}:undefined;
- const account={workspaceId:"ws",planId:"free",plan,balanceMicros:balance,billingEnforced:true,outOfCredits:balance<=0,outOfCreditsPolicy:"block",officialRoutes:official,operator:op,modelFree,modelFreeService,periodStart:"2026-12-01T00:00:00Z",periodEnd:resetsAt,modelMicrosUsed:0,modelMicrosIncluded:0,machineMinutesIncluded:0,machineMinutesUsed:0};
+ const account={workspaceId:"ws",planId:"free",plan,balanceMicros:balance,billingEnforced:true,outOfCredits:balance<=0,outOfCreditsPolicy:"block",officialRoutes:official,operator:op,modelFree,modelFreeService,officialPausedUntil:cap?resetsAt:undefined,periodStart:"2026-12-01T00:00:00Z",periodEnd:resetsAt,modelMicrosUsed:0,modelMicrosIncluded:0,machineMinutesIncluded:0,machineMinutesUsed:0};
  const credit={key:"credits",unit:"micros",label:"Workspace credits",remaining:balance,total:balance,balanceMicros:balance,fractionLeft:balance?1:0,resetsAt,runsOutFirst:false};
  const minutes={key:"machine_minutes",unit:"minutes",label:"Machine minutes",remaining:0,total:0,fractionLeft:0,resetsAt,runsOutFirst:false};
  return {"/api/cloud":{...CONFIG,enabled:cloud},"/api/billing/account":account,"/api/billing/plans":[plan],"/api/usage/summary":{...SUMMARY,allowances:[credit,minutes]}};
@@ -77,6 +77,7 @@ for(const [name,options,yes,no] of [
  ["personal limit",{left:0},["$0 left","Used up for this month"],["$0.62 left"]],
  ["service cap",{cap:true},["$0 left","Used up for this month"],["$0.62 left"]],
  ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["$0.62 of $1 left","Official models need credits"]],
+ ["cap with balance and nothing free",{balance:17000000,cap:true,allowance:false},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["Official models need credits"]],
  ["off",{official:false,allowance:false},["Cloud time"],["Official models","Workspace credits"]],
  ["legacy",{allowance:false},["Workspace credits"],["Free Official models"]],
  ["free model but cloud needs credits",{cloud:true},["Cloud pauses until","$0.62 left"],["Official models and Cloud pause"]],
@@ -100,7 +101,7 @@ for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[fa
   await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
   const card=t.page.locator('[data-slot="free-models-service"]');
   expect(t.errors).toEqual([]);expect(await card.count()).toBe(op?1:0);
-  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2027")}
+  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00 spent");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2097")}
  }finally{await t.close()}
 });
 const entry=(id,name,rate)=>({id:"official:"+id,key:"official/"+id,routeKind:"official",routeId:"official",name,maker:"deepseek",provider:"deepseek",harnesses:["claude-code","opencode"],badge:"Official",routeLabel:"Official",providerModelId:id,efforts:["low","medium","high"],pricing:{inputPer1M:0.15,outputPer1M:0.6,cacheReadPer1M:rate}});
@@ -182,5 +183,37 @@ for(const [name,opts,modelKey,shouldSend] of [
      expect(body.split("Claude Opus 5.5 isn't offered on Official any more").length-1).toBe(1);
      expect(await t.page.locator('[data-slot="retired-model-notice"]').count()).toBe(1);
    }
+ }finally{await t.close()}
+});
+
+// Where credits don't help, nothing leads to a payment (TON-490).
+const freeCloud={minutes:1200,left:600,resetsAt};
+for(const width of [390,1440])for(const [name,opts,patch,pays] of [
+ ["the cap",{cap:true},{},false],
+ ["the cap with free Cloud time",{cap:true,cloud:true},{cloudFree:freeCloud},false],
+ ["the cap where nothing is free",{cap:true,allowance:false},{},false],
+ ["the cap, and Cloud needs money",{cap:true,cloud:true},{},true],
+ ["only their own allowance is used up",{left:0},{},true],
+])test("Usage leads to a payment: "+name+" "+width,async()=>{
+ const answers=scenario(opts);Object.assign(answers["/api/billing/account"],{stripeConfigured:true,checkout:"stripe"},patch);
+ const t=await open("/settings/usage",{answers,width,role:"owner"});
+ try{
+  const line=t.page.locator('[data-slot="usage-credits-notice"]');await line.waitFor();
+  expect(await line.getByRole("link",{name:"Add credits"}).count()).toBe(pays?1:0);expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+for(const width of [390,1440])for(const [name,paused,lastMonth,pays] of [
+ ["the account says it too",true,false,false],
+ ["the account is still the old one",false,false,false],
+ ["it was last month",false,true,true],
+])test("refused at the cap where nothing is free: "+name+" "+width,async()=>{
+ const t0=lastMonth?at(45*1440):at(1);
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey:flash.key,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey:flash.key,routeId:"official",status:"failed",errorCode:"free_models_used_up",errorMessage:"Free models are used up for this month",startedAt:t0,completedAt:t0};
+ const answers={...scenario({cap:paused,allowance:false}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ const t=await open("/threads/th-a",{answers,width,role:"owner"});
+ try{
+  await t.page.locator('[data-slot="route-error-notice"]').waitFor();await t.page.waitForTimeout(300);
+  expect((await t.page.locator("body").innerText()).includes("Add credits")).toBe(pays);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });

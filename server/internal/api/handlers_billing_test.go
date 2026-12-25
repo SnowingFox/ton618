@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -410,6 +411,14 @@ func TestFreeModelsInTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, wsID) })
+	month := `date_trunc('month', NOW() AT TIME ZONE 'UTC')::date`
+	clean := func() {
+		for _, table := range []string{"model_free_use", "model_free_holds", "model_free_months"} {
+			_, _ = store.Pool().Exec(context.Background(), `DELETE FROM `+table+` WHERE month = `+month)
+		}
+	}
+	clean()
+	t.Cleanup(clean)
 	ledger := billing.NewLedger(store, billing.Options{})
 	ledger.SetModelFree(billing.ModelFreeLimits{PersonMicros: 1_000_000, ServiceMicros: 10_000_000})
 	cfg := config.Load()
@@ -435,6 +444,29 @@ func TestFreeModelsInTheAccount(t *testing.T) {
 	if a := get("u-operator", false); !strings.Contains(string(a["modelFreeService"]), `"capMicros":10000000`) {
 		t.Errorf("the operator: %s", a["modelFreeService"])
 	}
+	// At the cap everybody reads until when, without the amounts, also where nothing is free. The cap is one row for the
+	// whole database, so it is this server's cap that goes down to what is used.
+	if a := get("u-lee", false); a["officialPausedUntil"] != nil {
+		t.Errorf("below the cap: %s", a["officialPausedUntil"])
+	}
+	if h, adm := ledger.ReserveModel(ctx, wsID, "u-lee", "api-cap-"+wsID, 20_000, 1); !adm.Allowed || h.Micros != 20_000 {
+		t.Fatalf("%+v %+v", h, adm)
+	}
+	if err := ledger.WriteOffModel(ctx, "api-cap-"+wsID, billing.ModelUsage{WorkspaceID: wsID, UserID: "u-lee"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, free := range []int64{1_000_000, 0} {
+		ledger.SetModelFree(billing.ModelFreeLimits{PersonMicros: free, ServiceMicros: 20_000})
+		a := get("u-lee", false)
+		var until time.Time
+		if err := json.Unmarshal(a["officialPausedUntil"], &until); err != nil || !until.After(time.Now()) || a["modelFreeService"] != nil || (a["modelFree"] != nil) != (free > 0) {
+			t.Errorf("at the cap with %d free: %s %s %s %v", free, a["officialPausedUntil"], a["modelFree"], a["modelFreeService"], err)
+		}
+		if a := get("u-lee", true); a["officialPausedUntil"] != nil {
+			t.Errorf("with Official off: %s", a["officialPausedUntil"])
+		}
+	}
+	ledger.SetModelFree(billing.ModelFreeLimits{PersonMicros: 1_000_000, ServiceMicros: 10_000_000})
 	if a := get("u-operator", true); a["modelFree"] != nil || a["modelFreeService"] != nil {
 		t.Errorf("with Official off: %s %s", a["modelFree"], a["modelFreeService"])
 	}

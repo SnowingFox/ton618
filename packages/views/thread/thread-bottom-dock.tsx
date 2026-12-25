@@ -17,7 +17,7 @@ import type {
 import { ErrorBoundary, Pressable, cn } from "@ton618/ui";
 import { AnswerAdCard, AnswerAdSample } from "../ads/answer-ad-card";
 import type { useAnswerAdSlot } from "../ads/use-answer-ad-slot";
-import { isOfficialSelection } from "../billing/credits-model";
+import { isOfficialSelection, type LastTurnError } from "../billing/credits-model";
 import { ComposerCreditsNotice } from "../billing/credits-notice";
 import { ComposerCard } from "../composer/composer-card";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
@@ -105,9 +105,8 @@ export interface ThreadBottomDockProps {
   onHarnessChange: (h: HarnessId) => void;
   modelKey: string;
   routeId: string;
-  /** Why the thread's last turn failed, if it did, and the model it ran on. */
-  lastErrorCode?: string;
-  lastErrorModel?: string;
+  /** The thread's last turn, when it failed. */
+  lastError?: LastTurnError;
   onSelectModel: (entry: ModelCatalogEntry) => void;
   effort: EffortLevel;
   onEffortChange: (effort: EffortLevel) => void;
@@ -189,8 +188,7 @@ export function ThreadBottomDock({
   onHarnessChange,
   modelKey,
   routeId,
-  lastErrorCode,
-  lastErrorModel,
+  lastError,
   onSelectModel,
   effort,
   onEffortChange,
@@ -383,11 +381,11 @@ export function ThreadBottomDock({
           <ComposerCreditsNotice
             usesOfficialModel={isOfficialSelection(routeId, modelKey)}
             runsOnCloud={onCloud}
-            lastErrorCode={lastErrorCode}
+            lastError={lastError}
           />
         )}
         {/* Not when the last turn, right above, failed for exactly that. */}
-        {!readOnly && !(lastErrorCode === "route_mismatch" && lastErrorModel === modelKey) && (
+        {!readOnly && !(lastError?.errorCode === "route_mismatch" && lastError.modelKey === modelKey) && (
           <RetiredModelNotice routeId={routeId} modelKey={modelKey} />
         )}
 

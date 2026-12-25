@@ -405,8 +405,7 @@ function ThreadPageContent({
                           : undefined
                       }
                       rateLimitMessage={stream?.rateLimit?.message}
-                      lastErrorCode={lastTurn?.status === "failed" ? lastTurn.errorCode : undefined}
-                      lastErrorModel={lastTurn?.modelKey}
+                      lastError={lastTurn?.status === "failed" ? lastTurn : undefined}
                       diffStats={d.diffStats}
                       showingChangesTab={ws.showingChangesTab}
                       onToggleDiff={ws.handleToggleDiff}

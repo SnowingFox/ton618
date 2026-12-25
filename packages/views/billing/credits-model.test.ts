@@ -6,6 +6,8 @@ import {
   creditsExhausted,
   creditsNeeds,
   creditsNoticeCopy,
+  officialUsedUp,
+  refusedAtTheCap,
   usageCreditsNotice,
 } from "./credits-model";
 
@@ -105,7 +107,7 @@ describe("credits on hosted ton618 with zero credits", () => {
   });
 
   test("free Official models let a free account send, and say when they begin again", () => {
-    const free = (left: number, serviceUsedUp?: boolean) => ({ ...hosted, modelFree: { micros: 1_000_000, left, resetsAt: "2027-01-01T00:00:00Z", serviceUsedUp } });
+    const free = (left: number, cap?: boolean) => ({ ...hosted, modelFree: { micros: 1_000_000, left, resetsAt: "2097-01-01T00:00:00Z" }, officialPausedUntil: cap ? "2097-01-01T00:00:00Z" : undefined });
     expect(creditsNeeds(free(1), official)).toEqual([]);
     expect(usageCreditsNotice(free(1), false)).toBeUndefined();
     expect(usageCreditsNotice(free(1), true)!.body).toStartWith("Cloud pauses until");
@@ -119,12 +121,35 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(all.actionLabel).toBeUndefined();
     expect(all.body).toBe("Official models start again on Jan 1. Your own subscriptions and API keys keep working.");
     expect(creditsNoticeCopy(free(0, true), ["official", "cloud"])!.actionLabel).toBeUndefined();
-    expect(usageCreditsNotice(free(500_000, true), false)).toEqual({ title: "Free models are used up for this month", body: "Official models start again on Jan 1. Your own subscriptions, API keys and devices aren't affected." });
+    expect(usageCreditsNotice(free(500_000, true), false)).toEqual({ title: "Free models are used up for this month", body: "Official models start again on Jan 1. Your own subscriptions, API keys and devices aren't affected.", addCredits: false });
     expect(usageCreditsNotice({ ...free(500_000, true), officialRoutes: false }, false)).toBeUndefined();
     expect(creditsNeeds({ ...free(0, true), outOfCredits: false }, official)).toEqual([]);
     const again = creditsNoticeCopy(free(500_000, true), ["official"], true)!;
     expect(again.title).toBe("Official models start again on Jan 1");
     expect(`${again.title} ${again.body}`).not.toContain("used up");
+  });
+
+  test("the cap of the service counts also where nothing is free, and only until it starts again", () => {
+    const paused = (until: string) => ({ ...hosted, officialPausedUntil: until });
+    const now = paused("2097-01-01T00:00:00Z");
+    const copy = creditsNoticeCopy(now, creditsNeeds(now, official))!;
+    expect(copy.title).toBe("Free models are used up for this month");
+    expect(copy.actionLabel).toBeUndefined();
+    expect(officialUsedUp(now)).toBe(true);
+    // Money still helps Cloud, and an account that was read last month says nothing about this one.
+    expect(usageCreditsNotice(now, true)!).toMatchObject({ addCredits: true, title: "Credits used up" });
+    const old = paused("2026-01-01T00:00:00Z");
+    expect(officialUsedUp(old)).toBe(false);
+    expect(usageCreditsNotice(old, false)!).toMatchObject({ addCredits: true, title: "Official models need credits" });
+  });
+
+  test("a refusal at the cap counts in its own month, in UTC", () => {
+    const at = (errorCode: string, completedAt: string) => refusedAtTheCap({ errorCode, modelKey: "official/zai/glm-5.4", startedAt: completedAt, completedAt }, new Date("2026-12-31T23:30:00Z"));
+    expect(at("free_models_used_up", "2026-12-01T08:00:00+08:00")).toBe(true);
+    expect(at("free_models_used_up", "2026-12-01T07:00:00+08:00")).toBe(false);
+    expect(at("free_models_used_up", "2025-12-31T12:00:00Z")).toBe(false);
+    expect(at("free_models_too_little", "2026-12-31T12:00:00Z")).toBe(false);
+    expect(refusedAtTheCap(undefined)).toBe(false);
   });
 
   test("Usage explains what is paused and what isn't", () => {

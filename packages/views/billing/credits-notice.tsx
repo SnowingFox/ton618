@@ -7,8 +7,11 @@ import { AppLink } from "../navigation";
 import {
   creditsNeeds,
   creditsNoticeCopy,
+  officialUsedUp,
+  refusedAtTheCap,
   usageCreditsNotice,
   type CreditsContext,
+  type LastTurnError,
 } from "./credits-model";
 import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 
@@ -20,12 +23,12 @@ import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 export function ComposerCreditsNotice({
   usesOfficialModel,
   runsOnCloud,
-  lastErrorCode,
+  lastError,
   onUseLocal,
   className,
 }: CreditsContext & {
-  /** Why the thread's last turn failed: its own notice is right above. */
-  lastErrorCode?: string;
+  /** The thread's last turn, when it failed: its own notice is right above. */
+  lastError?: LastTurnError;
   /** Switch the composer to the user's own device (cloud notice alternative). */
   onUseLocal?: () => void;
   className?: string;
@@ -33,8 +36,10 @@ export function ComposerCreditsNotice({
   const accountQuery = useBillingAccount();
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const account = accountQuery.data;
-  const needs = creditsNeeds(account, { usesOfficialModel, runsOnCloud });
-  const copy = creditsNoticeCopy(account, needs, lastErrorCode === "free_models_used_up");
+  const atTheCap = refusedAtTheCap(lastError);
+  // Right after a refusal at the cap the account may still be the old one: no way to pay below a line that says it won't help.
+  const needs = creditsNeeds(account, { usesOfficialModel, runsOnCloud }).filter((need) => need !== "official" || !atTheCap || officialUsedUp(account));
+  const copy = creditsNoticeCopy(account, needs, atTheCap);
   if (!copy) return null;
 
   const alternative =
@@ -107,13 +112,15 @@ export function UsageCreditsNotice({ className }: { className?: string }): React
         <span className="font-medium text-foreground">{notice.title}</span>
         <span className="text-muted-foreground-1">{notice.body}</span>
       </div>
-      <AppLink
-        to="/settings/billing"
-        className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-background px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
-      >
-        Add credits
-        <ArrowUpRight className="size-3" />
-      </AppLink>
+      {notice.addCredits && (
+        <AppLink
+          to="/settings/billing"
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border-[0.5px] border-border-2 bg-background px-2 text-micro font-medium text-foreground transition-colors hover:bg-secondary"
+        >
+          Add credits
+          <ArrowUpRight className="size-3" />
+        </AppLink>
+      )}
     </div>
   );
 }

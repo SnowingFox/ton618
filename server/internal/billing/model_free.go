@@ -146,8 +146,6 @@ type ModelFree struct {
 	Micros   int64     `json:"micros"`
 	Left     int64     `json:"left"`
 	ResetsAt time.Time `json:"resetsAt"`
-	// ServiceUsedUp: the cap of the service is reached. Nothing runs any more this month, also not with credits.
-	ServiceUsedUp bool `json:"serviceUsedUp,omitempty"`
 }
 
 // ModelFreeService is what all calls of the month cost, whoever paid, against the cap: for the operator.
@@ -157,6 +155,9 @@ type ModelFreeService struct {
 	HeldMicros int64     `json:"heldMicros"` // by calls that run now
 	ResetsAt   time.Time `json:"resetsAt"`
 }
+
+// UsedUp: the cap is reached. No Official model runs until ResetsAt, also not with credits and where nothing is free.
+func (s *ModelFreeService) UsedUp() bool { return s != nil && s.CapMicros-s.UsedMicros < freeDregs }
 
 // ModelFree returns both: the first is nil when nothing is free for userID, the second when there is no cap.
 func (l *Ledger) ModelFree(ctx context.Context, userID string) (*ModelFree, *ModelFreeService, error) {
@@ -178,5 +179,5 @@ func (l *Ledger) ModelFree(ctx context.Context, userID string) (*ModelFree, *Mod
 	if m.PersonMicros <= 0 {
 		return nil, service, nil
 	}
-	return &ModelFree{Micros: m.PersonMicros, Left: max(0, m.PersonMicros-used), ResetsAt: again, ServiceUsedUp: m.ServiceMicros-serviceUsed < freeDregs}, service, nil
+	return &ModelFree{Micros: m.PersonMicros, Left: max(0, m.PersonMicros-used), ResetsAt: again}, service, nil
 }

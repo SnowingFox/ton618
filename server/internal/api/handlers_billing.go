@@ -114,6 +114,8 @@ type accountJSON struct {
 	// ModelFree is the same for Official models, and ModelFreeService what all calls cost, against the cap (operator only).
 	ModelFree        *billing.ModelFree        `json:"modelFree,omitempty"`
 	ModelFreeService *billing.ModelFreeService `json:"modelFreeService,omitempty"`
+	// OfficialPausedUntil: the cap is reached. Everybody reads it, without the amounts, also where nothing is free.
+	OfficialPausedUntil *time.Time `json:"officialPausedUntil,omitempty"`
 }
 
 func (s *Server) accountResponse(r *http.Request, acct billing.AccountView) accountJSON {
@@ -126,6 +128,9 @@ func (s *Server) accountResponse(r *http.Request, acct billing.AccountView) acco
 		// Nobody reads about free models where there are none for them yet.
 		if models, known := s.modelGateway.RemoteModelsFor(r.Context(), acct.WorkspaceID, s.callerUserID(r)); !known || len(models) > 0 {
 			out.ModelFree = mine
+			if all.UsedUp() {
+				out.OfficialPausedUntil = &all.ResetsAt
+			}
 		}
 		if out.Operator {
 			out.ModelFreeService = all
