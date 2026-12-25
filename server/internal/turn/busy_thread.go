@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -84,15 +83,6 @@ func threadBusy(err error) bool {
 func waitingMessages(ctx context.Context, qs WorkstreamQueueStore, threadID string) ([]protocol.QueuedMessage, error) {
 	list, err := qs.ListThreadQueuedMessages(ctx, threadID)
 	return slices.DeleteFunc(list, func(q protocol.QueuedMessage) bool { return q.StartError != "" || q.AfterCut != "" }), err
-}
-
-// mayPass: the running turn acts for the sender and only other people's messages wait. Theirs need a
-// turn of their own anyway, so the sender can go on adding to this one.
-func (c *Coordinator) mayPass(threadID, sender string, waiting []protocol.QueuedMessage) bool {
-	sender = strings.TrimSpace(sender)
-	return sender != "" && c.turnActsAs(threadID, sender) && !slices.ContainsFunc(waiting, func(q protocol.QueuedMessage) bool {
-		return q.SenderUserID == sender || q.SenderUserID == ""
-	})
 }
 
 func (c *Coordinator) canQueue() bool {

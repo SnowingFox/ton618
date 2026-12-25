@@ -62,6 +62,8 @@ type Coordinator struct {
 	sharedSaves           SharedSaves        // the server's own save of a shared sandbox (TON-430)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer
+	dueWakes              sync.Map                                                               // threadID -> true: a crew update of queueDueNotes counts as a wake once its turn starts
+	separateCauses        atomic.Bool                                                            // SetSeparateCauses
 	mergeWindow           atomic.Int64                                                           // SetMergeWindow, a time.Duration
 	onHoldChanged         func(db.TurnHoldChange)                                                // SetOnTurnHoldChanged
 	queuedSenderCheck     func(ctx context.Context, thread protocol.Thread, userID string) error // SetQueuedSenderCheck

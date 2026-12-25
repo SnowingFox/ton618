@@ -63,19 +63,14 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		if uid := strings.TrimSpace(input.UserID); uid != "" && !protocol.IsWorkstreamMember(thread, uid) {
 			return protocol.TurnRecord{}, ErrWorkstreamNotMember
 		}
-		// System wake: continue as the last member who wrote (never someone who left or non-owner of a personal device).
+		// Nobody is behind it (the clock, a budget): it is the room's own, so its creator's. Not that of whoever wrote
+		// last, who has nothing to do with it (TON-499).
 		if strings.TrimSpace(input.UserID) == "" {
-			if protocol.IsOwnerlessPrivateWorkstream(thread) {
+			if input.UserID = strings.TrimSpace(thread.CreatedByUserID); input.UserID == "" {
 				return protocol.TurnRecord{}, ErrWorkstreamNoSender
 			}
-			if last := c.lastIntegrationSender(ctx, thread.ID); last != "" {
-				if !protocol.IsWorkstreamMember(thread, last) {
-					return protocol.TurnRecord{}, ErrWorkstreamNoSender
-				}
-				input.UserID = last
-				if err := c.checkSenderDevice(ctx, thread, input); err != nil {
-					return protocol.TurnRecord{}, err
-				}
+			if err := c.checkSenderDevice(ctx, thread, input); err != nil {
+				return protocol.TurnRecord{}, err
 			}
 		}
 	}
@@ -99,6 +94,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		cancelCtx:      cancelTurn,
 		startedAt:      time.Now(),
 		actingUser:     TurnActingUser(thread, input.UserID),
+		causedBy:       strings.TrimSpace(input.CausedBy),
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
 	}
@@ -259,6 +255,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		ID:          uuid.NewString(),
 		ThreadID:    thread.ID,
 		UserID:      input.UserID,
+		CausedBy:    strings.TrimSpace(input.CausedBy),
 		UserMessage: input.Message,
 		Attachments: input.Attachments,
 		Source:      input.Source,

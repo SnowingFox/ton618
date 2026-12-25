@@ -244,12 +244,12 @@ func TestClaimsOfWaitingMessages(t *testing.T) {
 	}
 	take := func(turnID, user string, want int) {
 		t.Helper()
-		if got, err := e.store.TakeNotes(ctx, e.bot.ID, turnID, user); err != nil || len(got) != want {
+		if got, err := e.store.TakeNotes(ctx, e.bot.ID, turnID, user, nil); err != nil || len(got) != want {
 			t.Fatalf("%s took %d, %v, want %d", turnID, len(got), err, want)
 		}
 	}
-	take(first.ID, "somebody else", 1)
-	take(first.ID, db.DefaultUserID, 1)
+	take(first.ID, "somebody else", 0) // nor what the owner's own crew reports (TON-499)
+	take(first.ID, db.DefaultUserID, 2)
 	take("second", db.DefaultUserID, 0)
 	if _, err := e.store.UpdateTurnStatus(ctx, first.ID, protocol.TurnStatusCancelled, "server_restarted", "", nil); err != nil {
 		t.Fatal(err)

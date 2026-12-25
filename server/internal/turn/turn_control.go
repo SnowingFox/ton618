@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -44,7 +45,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		}
 	}
 	// A live turn that acts as another user takes no input from this sender (TON-107).
-	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+	if err := c.checkTurnJoin(threadID, input.UserID, input.CausedBy); err != nil {
 		return SendResult{}, err
 	}
 	input.Source = sendSource(ctx, input)
@@ -52,7 +53,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 		return c.startPlanTurn(ctx, threadID, input)
 	}
-	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); err != nil {
@@ -103,7 +104,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
 		// its launch and routes this message as a steer instead of returning 409 (unless that
 		// turn acts as someone else).
-		if gErr := c.checkTurnInput(threadID, input.UserID); gErr != nil {
+		if gErr := c.checkTurnJoin(threadID, input.UserID, input.CausedBy); gErr != nil {
 			return SendResult{}, gErr
 		}
 	}
@@ -444,7 +445,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 	}
 	// Steers run inside the live turn, with its user's route and token (TON-107).
 	sender := SenderFrom(ctx)
-	if err := c.checkTurnInput(threadID, sender); err != nil {
+	if err := c.checkTurnJoin(threadID, sender, auth.CauseFrom(ctx)); err != nil {
 		return protocol.SteerReceipt{}, err
 	}
 	attachments = c.withTypedMentionsFor(ctx, threadID, sender, text, attachments)
@@ -465,7 +466,7 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 	}
 	m, active := c.liveTurn(ctx, threadID)
-	if m != nil && !inputAllowed(m.actingUser, sender) {
+	if m != nil && (!inputAllowed(m.actingUser, sender) || !c.causeJoins(m, auth.CauseFrom(ctx))) {
 		return protocol.SteerReceipt{}, ErrTurnOwnerOnly // another member's turn started meanwhile
 	}
 	if active == nil {
@@ -643,8 +644,9 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 		return ErrTurnAlreadyActive
 	}
 	_, err := c.StartOrHold(ctx, threadID, StartTurnInput{
-		Message: "/compact",
-		UserID:  SenderFrom(ctx),
+		Message:  "/compact",
+		UserID:   SenderFrom(ctx),
+		CausedBy: auth.CauseFrom(ctx),
 	})
 	return err
 }

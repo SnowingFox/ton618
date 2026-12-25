@@ -665,6 +665,7 @@ func (s *Server) handleRunAutomation(test bool) http.HandlerFunc {
 		run, err := s.automations.Launch(context.WithoutCancel(r.Context()), a, automations.LaunchInput{
 			TriggerKind:     kind,
 			StartedByUserID: s.callerUserID(r),
+			CausedBy:        s.causedBy(r),
 		})
 		if err != nil {
 			handleDBError(w, err, "run failed")
@@ -882,6 +883,7 @@ func (s *Server) handleCreateThreadWakeup(w http.ResponseWriter, r *http.Request
 		Source:            protocol.WakeupSourceTimer,
 		CreatedBy:         s.wakeupSender(r, th),
 		CreatedByThreadID: actingThread,
+		CausedBy:          s.causedBy(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())

@@ -29,6 +29,7 @@ const (
 type Note struct {
 	ThreadID, WorkspaceID string
 	UserID                string // the person the sending agent acts for ("" = the server)
+	CausedBy              string // TurnRecord.CausedBy of the turn it starts, if it starts one
 	Message               string
 	Attachments           []protocol.TurnAttachment
 	Source                *protocol.MessageSource
@@ -43,7 +44,7 @@ type Note struct {
 const freeNote = `n.read_at IS NULL AND (n.turn_id = '' OR NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = n.turn_id AND t.status IN ('queued', 'running')))`
 
 // noteCols reads a note as a message.
-const noteCols = `n.id, n.thread_id, n.user_id, n.message, n.attachments, n.source, '', NULL::jsonb, n.created_at, FALSE, NULL::jsonb, '', ''`
+const noteCols = `n.id, n.thread_id, n.user_id, n.message, n.attachments, n.source, '', NULL::jsonb, n.created_at, FALSE, NULL::jsonb, '', '', n.caused_by`
 
 // PutNote stores a note. Crew updates in its source are delivered by it. ErrCrewUpdateGone: one was already, or a newer
 // one about its CrewThreadID waits.
@@ -87,12 +88,12 @@ func (d *DB) PutNote(ctx context.Context, n Note) (msg protocol.QueuedMessage, e
 			return err
 		}
 		msg, err = scanQueuedMessage(tx.QueryRow(ctx, `
-			INSERT INTO thread_notes AS n (id, thread_id, workspace_id, user_id, message, attachments, source, due_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $8 THEN COALESCE(
+			INSERT INTO thread_notes AS n (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, due_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $10, CASE WHEN $8 THEN COALESCE(
 				(SELECT MIN(w.due_at) FROM thread_notes w WHERE w.thread_id = $2 AND w.read_at IS NULL AND w.turn_id = ''),
 				clock_timestamp() + make_interval(secs => $9)) END)
 			RETURNING `+noteCols,
-			uuid.NewString(), n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, n.Wakes, n.Within.Seconds()))
+			uuid.NewString(), n.ThreadID, n.WorkspaceID, strings.TrimSpace(n.UserID), n.Message, attJSON, sourceJSON, n.Wakes, n.Within.Seconds(), strings.TrimSpace(n.CausedBy)))
 		if err != nil {
 			return fmt.Errorf("store note: %w", err)
 		}
@@ -137,13 +138,15 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 }
 
 // TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
-// actingUser sent. Nobody else's words run with that person's rights (TON-107).
-func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string) ([]protocol.QueuedMessage, error) {
+// actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: of those that would start a turn
+// themselves only the ones that this person is confirmed to have caused (nil = all).
+func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error) {
 	rows, err := d.pool.Query(ctx, `
 		WITH mine AS (UPDATE thread_notes SET turn_id = $2 WHERE id = ANY(ARRAY(
 			SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND `+freeNote+` AND (n.user_id = '' OR $3 = '' OR n.user_id = $3)
+				AND ($5::text IS NULL OR n.due_at IS NULL OR n.caused_by = $5)
 			ORDER BY n.seq LIMIT $4 FOR UPDATE SKIP LOCKED)) RETURNING *)
-		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, turnID, strings.TrimSpace(actingUser), maxNotesPerTurn)
+		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, turnID, strings.TrimSpace(actingUser), maxNotesPerTurn, cause)
 	if err != nil {
 		return nil, fmt.Errorf("take notes: %w", err)
 	}
@@ -242,8 +245,8 @@ func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpd
 				SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+`
 					AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = $1 AND q.start_error = '' AND q.after_cut = '')
 				ORDER BY n.seq LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *)
-			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at, held, options)
-			SELECT id, thread_id, workspace_id, user_id, message, attachments, source, '', clock_timestamp(), FALSE, $2 FROM head`, threadID, options)
+			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at, held, options, caused_by)
+			SELECT id, thread_id, workspace_id, user_id, message, attachments, source, '', clock_timestamp(), FALSE, $2, caused_by FROM head`, threadID, options)
 		if err != nil {
 			return fmt.Errorf("queue a due note: %w", err)
 		}
@@ -289,8 +292,8 @@ func (d *DB) PutAside(ctx context.Context, threadID string, run []protocol.Queue
 			}
 			if _, err := tx.Exec(ctx, `
 				WITH gone AS (DELETE FROM thread_queued_messages WHERE thread_id = $1 AND id = $2 RETURNING *)
-				INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, attachments, source, created_at)
-				SELECT id, thread_id, workspace_id, $3, $4, $5, source, created_at FROM gone
+				INSERT INTO thread_notes (id, thread_id, workspace_id, user_id, message, attachments, source, caused_by, created_at)
+				SELECT id, thread_id, workspace_id, $3, $4, $5, source, caused_by, created_at FROM gone
 				ON CONFLICT (id) DO UPDATE SET user_id = EXCLUDED.user_id, message = EXCLUDED.message, attachments = EXCLUDED.attachments,
 					read_at = NULL, due_at = NULL, turn_id = ''`, threadID, q.ID, strings.TrimSpace(userID), q.Message, attJSON); err != nil {
 				return fmt.Errorf("put a queued message aside: %w", err)

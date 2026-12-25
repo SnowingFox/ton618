@@ -213,6 +213,7 @@ func (c *Coordinator) NotifyIssueAskAnswers(ctx context.Context, targetThreadID 
 	_, err = c.SendOrSteer(ctx, th.ID, StartTurnInput{
 		Message:  FormatIssueAskAnswersWakeMessage(resolved, author),
 		UserID:   senderUserID,
+		CausedBy: senderUserID,
 		AutoWake: false,
 		Source:   issueAskAnswersSource(resolved, author),
 	})

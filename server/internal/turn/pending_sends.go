@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
@@ -144,7 +145,7 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 		turnID = m.turnID
 	}
 	c.mu.RUnlock()
-	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) {
+	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) || !c.causeJoins(m, auth.CauseFrom(ctx)) {
 		return protocol.SteerReceipt{}, false, nil
 	}
 	if err := c.checkPlanSteer(ctx, threadID, sender, source); err != nil {

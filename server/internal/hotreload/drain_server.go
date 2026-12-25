@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -175,6 +176,9 @@ func StartDrainServer(sockPath string, ctrl TurnController) (*DrainServer, error
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if sender, ok := req.Header[PeerSenderHeader]; ok && len(sender) > 0 {
 				req = req.WithContext(turn.WithSender(req.Context(), sender[0]))
+			}
+			if cause := req.Header[PeerCauseHeader]; len(cause) > 0 {
+				req = req.WithContext(auth.WithCause(req.Context(), cause[0]))
 			}
 			next.ServeHTTP(w, req)
 		})
@@ -506,6 +510,9 @@ func writePeerErr(w http.ResponseWriter, status int, code, msg string) {
 
 // PeerSenderHeader carries the sending user's id (turn.SenderFrom) to a draining peer.
 const PeerSenderHeader = "X-Ton618-Peer-Sender"
+
+// PeerCauseHeader carries who is confirmed to have caused it (auth.CauseFrom, "" = not known).
+const PeerCauseHeader = "X-Ton618-Peer-Cause"
 
 func writePeerTurnErr(w http.ResponseWriter, err error) {
 	switch {

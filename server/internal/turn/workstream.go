@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/bothome"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
@@ -58,13 +59,13 @@ func (c *Coordinator) SendOrQueue(ctx context.Context, threadID string, input St
 // steerActiveOnly attempts to steer threadID's currently running turn without ever starting a new
 // turn (used when other people's messages already wait in the queue).
 func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
-	if err := c.checkTurnInput(threadID, input.UserID); err != nil {
+	if err := c.checkTurnJoin(threadID, input.UserID, input.CausedBy); err != nil {
 		return SendResult{}, err
 	}
 	if isPlanInput(input) {
 		return SendResult{}, ErrPlanNeedsIdle // a plan never joins a running turn (H2)
 	}
-	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(WithSender(ctx, input.UserID), input.Intent), input.ReplyTo), input)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
 	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); err != nil {
 		return SendResult{}, err
@@ -183,24 +184,12 @@ func (c *Coordinator) crewWakeForwardSet() bool {
 	return c.crewWakeForward != nil
 }
 
-// lastMemberSender is who a system wake (a crew update, a timer) on a workstream acts as: the
-// person behind its latest human turn, while they are still a member. "" when nobody qualifies:
-// the wake then runs as nobody's personal route (captain decision: never as another member).
-func (c *Coordinator) lastMemberSender(ctx context.Context, thread protocol.Thread) string {
-	last := c.lastIntegrationSender(ctx, thread.ID)
-	if last != "" && protocol.IsWorkstreamMember(thread, last) {
-		return last
-	}
-	return ""
-}
-
 // ErrWorkstreamNotMember: someone who is not a member of the workstream tried to run a turn in
 // it (through a system path; people who aren't members can't see it at all).
 var ErrWorkstreamNotMember = errors.New("only the workstream's members can run turns in it")
 
-// ErrWorkstreamNoSender: a system wake on a workstream whose last human sender is no longer a
-// member, so there is nobody it may act as.
-var ErrWorkstreamNoSender = errors.New("workstream wake skipped: its last sender is no longer a member")
+// ErrWorkstreamNoSender: a system wake on a workstream without a creator, so there is nobody it may act as.
+var ErrWorkstreamNoSender = errors.New("workstream wake skipped: the workstream has no owner any more")
 
 // snapshotCloudBotHome saves a cloud captain's home files so a reclaimed sandbox comes back with
 // them. Best effort, after the turn's absorb already read them.

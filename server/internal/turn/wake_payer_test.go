@@ -193,8 +193,8 @@ func TestTheOwnersCrewWakesAsBefore(t *testing.T) {
 	e.crewDone(e.other)
 	id := e.waitStarted()
 	e.reads(id, "[crew update]", "msg-bob")
-	if tr, err := e.store.GetTurn(context.Background(), id); err != nil || tr.UserID != "" || tr.Source.Report != protocol.CrewReportDone {
-		t.Fatalf("turn = %+v, %v, want an update that ends the batch, for nobody by name", tr, err)
+	if tr, err := e.store.GetTurn(context.Background(), id); err != nil || tr.UserID != e.alice || tr.Source.Report != protocol.CrewReportDone {
+		t.Fatalf("turn = %+v, %v, want an update that ends the batch, for Alice", tr, err)
 	}
 	if n := e.c.AutoWakes(e.bot.ID); n != 1 {
 		t.Fatalf("%d wakes counted, want 1", n)
@@ -274,8 +274,8 @@ func TestWakeActsFor(t *testing.T) {
 		user   string
 		starts bool
 	}{
-		"captain, nobody":                  {e.bot, "", "", true},
-		"captain, its owner":               {e.bot, e.alice, "", true},
+		"captain, nobody":                  {e.bot, "", e.alice, true},
+		"captain, its owner":               {e.bot, e.alice, e.alice, true},
 		"captain, another person":          {e.bot, e.bob, "", false},
 		"captain without a stored owner":   {old, e.bob, "", true},
 		"workstream, a member":             {room, e.bob, e.bob, true},
