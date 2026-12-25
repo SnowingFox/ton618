@@ -185,3 +185,23 @@ func TestCaptainsListHasThePersonsUnreadMark(t *testing.T) {
 		}
 	}
 }
+
+// The crew stays, archived, and so does what is in its cloud sandboxes: as when a person archives a thread.
+func TestSandboxOfADeletedCaptainsCrewIsKept(t *testing.T) {
+	k := newKeptWork(t)
+	k.svc.SetWorkSaver(provenSaver{})
+	captain := k.thread("workspace", true)
+	crew := k.thread("workspace", false)
+	if rec := k.do(k.creatorTok, k.teamWS.ID, http.MethodPatch, "/api/threads/"+crew.ID, map[string]any{"runOn": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("move to Cloud: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := k.store.SetThreadCaptain(k.ctx, crew.ID, captain.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := k.sandboxFor(crew, true)
+	k.as(k.creatorTok, http.MethodDelete, "/api/bots/"+captain.ID, http.StatusNoContent)
+	k.wait(r.ID, protocol.CloudSandboxPaused)
+	if got, err := k.store.GetThread(k.ctx, crew.ID); err != nil || !got.Archived {
+		t.Errorf("crew: archived=%v, %v", got.Archived, err)
+	}
+}
