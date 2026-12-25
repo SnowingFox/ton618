@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient } from "@tanstack/react-query";
-import { resetCrewReplies } from "./crew-replies";
-import { parseSharedRef } from "./shared-refs";
+import { parseSharedRef, resetSharedRefs } from "./shared-refs";
 import { SHARED_REFS_ROOT } from "./shared-refs-keys";
 
 test("a reference is read exactly, anything else is none", () => {
@@ -17,9 +16,9 @@ test("a change of access drops what was read from that thread, and only that", a
   const client = new QueryClient();
   const key = (thread: string) => [...SHARED_REFS_ROOT, "me", thread, "quote", "t-1"];
   for (const thread of ["cap-1", "cap-2"]) client.setQueryData(key(thread), "text");
-  resetCrewReplies(client, "cap-1");
+  resetSharedRefs(client, "cap-1");
   assert.equal(client.getQueryData(key("cap-1")), undefined);
   assert.equal(client.getQueryData(key("cap-2")), "text");
-  resetCrewReplies(client);
+  resetSharedRefs(client);
   assert.equal(client.getQueryData(key("cap-2")), undefined);
 });

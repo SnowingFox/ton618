@@ -48,7 +48,7 @@ describe("a running turn", () => {
       ...(person ? {} : { source: { kind: "thread", threadId: "crew-1", threadCode: "TH-9", title: "Import" } }),
     } as TurnRecord;
     const block = { id: "x", turnId: "t", seq: 1, kind: "text", content, streaming, createdAt: "2026-12-22T10:00:01Z" } as TextBlock;
-    const view = crewTurnView({ inChat, inbound: null, turn, segments: splitTurnIntoSegments(partitionTurnBlocks([block]), Date.parse(turn.startedAt), undefined), chronological: false, hasSetupView: false, isActiveTurn: true });
+    const view = crewTurnView({ inChat, turn, segments: splitTurnIntoSegments(partitionTurnBlocks([block]), Date.parse(turn.startedAt), undefined), isActiveTurn: true });
     return view.segments.flatMap((seg) => [...seg.pureTextBlocks, ...(seg.finalTextBlock ? [seg.finalTextBlock] : [])]).map((b) => b.content).join("");
   };
 

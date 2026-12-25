@@ -42,10 +42,10 @@ function closeSharedRefs(client: QueryClient, error: unknown, source: string): v
   for (const query of cache.findAll({ queryKey: SHARED_REFS_ROOT, predicate: (q) => isSharedFrom(q, source) })) takeRefusal(cache, query, error);
 }
 
-/** Whether a query can show something of `threadId`. Issues, crew replies and shared cards have their own reset. */
+/** Whether a query can show something of `threadId`. Issues and shared cards have their own reset. */
 function canShow(query: Query, threadId: string): boolean {
   const [root, kind, id] = query.queryKey;
-  if (!isWorkspaceScopedQuery(query) || root === "issues" || root === "crew-replies" || root === "shared-refs") return false;
+  if (!isWorkspaceScopedQuery(query) || root === "issues" || root === "shared-refs") return false;
   // Another thread may name this one in its text; that text is its own.
   return root !== "threads" || kind === "list" || kind === "side" || id === threadId;
 }

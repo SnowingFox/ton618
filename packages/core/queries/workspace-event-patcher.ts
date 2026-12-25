@@ -15,7 +15,8 @@ import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
 import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
-import { refreshPendingCrewReplies, resetCrewReplies, threadAccessChanged } from "./crew-replies";
+import { resetSharedRefs } from "./shared-refs";
+import { threadAccessChanged } from "./thread-access-change";
 import { noteThreadQueue } from "./thread-queue-during-read";
 import { scheduleThreadRefresh } from "./thread-refresh";
 import { applyMachineOrCloudWorkspaceEvent } from "./workspace-event-machines";
@@ -67,13 +68,12 @@ export function applyWorkspaceEventToQueryClient(
     }
 
     case "thread.updated": {
-      // Crew reply texts follow access (TON-349 H1): an id-only notice resets (in
+      // Shared cards follow access (TON-428): an id-only notice resets them (in
       // resetThreadIssueAccess); a full snapshot only when its sharing actually changed (M11).
       if (event.thread && threadAccessChanged(queryClient, event.threadId, event.thread)) {
-        resetCrewReplies(queryClient, event.threadId);
+        resetSharedRefs(queryClient, event.threadId);
         invalidateAnswerableIssues(queryClient);
       }
-      if (event.thread) refreshPendingCrewReplies(queryClient, event.threadId);
       if (!event.thread) resetThreadIssueAccess(queryClient, event.threadId);
       if (event.thread) {
         const patch = event.thread;
@@ -106,7 +106,6 @@ export function applyWorkspaceEventToQueryClient(
         queryKeys.threads.detail(event.threadId),
         (prev) => (prev ? { ...prev, queuedMessages } : prev),
       );
-      refreshPendingCrewReplies(queryClient, event.threadId); // a captain's waiting message left the queue
       break;
     }
 

@@ -38,7 +38,7 @@ export * from "./session-isolation";
 export * from "./session-watch";
 export * from "./cache-clear";
 export * from "./issue-panel";
-export * from "./crew-replies";
+export * from "./thread-access-change";
 export * from "./shared-refs";
 export * from "./shared-refs-keys";
 export * from "./message-return";

@@ -431,6 +431,12 @@ var shownNote = `CASE WHEN tb.payload->>'content' ~* $3 THEN FALSE ELSE COALESCE
 	SELECT tb.seq = MIN(e.seq) FILTER (WHERE e.payload->>'content' !~* $3) AND COUNT(*) FILTER (WHERE e.payload->>'content' !~* $2) = 0
 	FROM ` + partEnds("turn_id = tb.turn_id") + ` e WHERE e.seq > ` + askedAt("tb.turn_id") + `), FALSE) END`
 
+// ownNote is true for a text tb of a captain that another text follows before the next message comes in, in a turn that
+// owes nobody an answer. The previews ask from the newest text on, so the text after it was silent: the captain wrote tb
+// for itself, and the chat leaves it out (TON-496).
+var ownNote = `COALESCE((SELECT n.kind = 'text' FROM thread_blocks n WHERE n.turn_id = tb.turn_id AND n.seq > tb.seq
+	AND (n.kind = 'steer' OR (n.kind = 'text' AND n.payload->>'content' ~ '\S')) ORDER BY n.seq LIMIT 1) AND ` + askedAt("tb.turn_id") + ` IS NULL, FALSE)`
+
 // ListLatestThreadPreviews returns a map of threadID -> most recent assistant text/plan/error snippet. A
 // captain's leaves out its routine talk with crew and its silent replies (TON-398, TON-484). Each thread is read
 // from its newest block and only as far as needed.
@@ -444,7 +450,7 @@ func (d *DB) ListLatestThreadPreviews(ctx context.Context, workspaceID string) (
 		CROSS JOIN LATERAL (
 			SELECT tb.payload FROM thread_blocks tb
 			WHERE tb.thread_id = t.id AND tb.kind IN ('text', 'plan', 'error')
-				AND NOT (t.is_captain AND tb.kind = 'text' AND (CASE WHEN tb.payload->>'content' ~* $2 THEN NOT `+shownNote+` ELSE FALSE END OR `+routineCaptainTurn+`))
+				AND NOT (t.is_captain AND tb.kind = 'text' AND (CASE WHEN tb.payload->>'content' ~* $2 THEN NOT `+shownNote+` ELSE `+ownNote+` END OR `+routineCaptainTurn+`))
 			ORDER BY tb.seq DESC, tb.updated_at DESC
 			LIMIT 1
 		) tb

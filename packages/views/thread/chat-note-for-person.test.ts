@@ -50,7 +50,7 @@ describe("the note above a [no-reply]", () => {
       const turn = { id: "t", threadId: "cap", userMessage: "x", source, status: "completed", startedAt: "2026-12-24T10:00:00Z", completedAt: "2026-12-24T10:01:00Z" } as TurnRecord;
       const [from, to] = [Date.parse(turn.startedAt!), Date.parse(turn.completedAt!)];
       const segments = splitTurnIntoSegments(partitionTurnBlocks(withNoteForPerson(turn, blocks), { turnActive: false, turnStatus: "completed", turnEndedAtMs: to }), from, to);
-      const view = crewTurnView({ inChat: true, inbound: null, turn, segments, chronological: segments.length > 1, hasSetupView: false, isActiveTurn: false });
+      const view = crewTurnView({ inChat: true, turn, segments, isActiveTurn: false });
       return view.segments.flatMap((s) => [...s.pureTextBlocks, ...s.liftedTextBlocks, ...(s.finalTextBlock ? [s.finalTextBlock] : [])]).map((b) => b.content).filter((c) => c.trim());
     };
     for (const after of [[tool()], [tool(), text(" \n")], [tool(), steer(crew), text("[no-reply]")]]) {
