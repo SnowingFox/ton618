@@ -1,20 +1,19 @@
 import * as React from "react";
 import {
   queryKeys,
-  registerClientStateResetListener,
-  useCaptains,
   useCore,
   useFleetSummary,
-  useThreads,
   type CaptainCard,
   type Thread,
 } from "@ton618/core";
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Skeleton, toast } from "@ton618/ui";
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, Skeleton } from "@ton618/ui";
 import { onDeletionStart, supersedeDeletions } from "../common/deletion-attempt";
+import { deletionNotice } from "../common/deletion-notices";
 import { captainRoutePath, isPathnameForThread, useNavigation } from "../navigation";
 import { SIDEBAR_ALL_THREADS_PARAMS } from "../shell/sidebar-params";
 import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
 import { threadNoun } from "../thread/use-thread-menu-actions";
+import { CAPTAIN_CHANGED, deletionTerms, useCaptainNow } from "./agreed-captain";
 import { closeCaptainDialog, useCaptainDialogState } from "./captain-dialog-store";
 import { captainAfter, sidebarCaptains } from "./captain-order";
 import { closeCaptainSettings, getCaptainSettingsState } from "./captain-settings-store";
@@ -28,7 +27,6 @@ function emit(next: CaptainToDelete | null) {
   for (const l of listeners) l();
 }
 onDeletionStart(() => emit(null));
-registerClientStateResetListener(() => emit(null)); // another person or workspace
 
 /** Every "Delete captain" asks here, and nothing is deleted before the answer (TON-498). */
 export function askToDeleteCaptain(captain: CaptainToDelete): void {
@@ -61,14 +59,9 @@ export function DeleteCaptainDialogHost(): React.JSX.Element {
   editingRef.current = editing;
   const { remove } = useDeleteAskingAboutSandbox("captain");
   const fleet = useFleetSummary({ enabled: current !== null });
-  const captains = useCaptains({ enabled: current !== null }).data;
-  const threads = useThreads(SIDEBAR_ALL_THREADS_PARAMS, { enabled: current !== null }).data;
-
-  // What is known of it now: the socket keeps the thread list newer than the captains.
-  const known = [captains, threads].flatMap((rows: readonly Thread[] | undefined) => rows?.find((t) => t.id === current?.id) ?? []);
-  const now = known.reduce<Thread | undefined>((a, b) => (a && Date.parse(a.updatedAt) > Date.parse(b.updatedAt) ? a : b), undefined);
+  const now = useCaptainNow(current?.id);
   const captain = now ?? current;
-  const terms = captain && JSON.stringify(deletionFacts(captain, undefined));
+  const terms = captain && deletionTerms(captain);
 
   // The question ends when it is no longer about what the person was asked: the captain is gone, or other things go with it.
   const start = React.useRef<{ asked: CaptainToDelete; listed: boolean; terms: string | null } | null>(null);
@@ -79,12 +72,13 @@ export function DeleteCaptainDialogHost(): React.JSX.Element {
   const changed = Boolean(start.current && start.current.terms !== terms);
   React.useEffect(() => {
     if (gone || changed) emit(null);
-    if (changed && !gone) toast.message("The captain was changed, so nothing was deleted. Ask again to see what goes with it now.");
+    if (changed && !gone) deletionNotice("message", CAPTAIN_CHANGED);
   }, [gone, changed]);
 
   const confirm = () => {
     if (!captain || gone || changed) return;
     const { id, title } = captain;
+    const agreed = { id, terms: deletionTerms(captain), listed: now !== undefined };
     emit(null);
     const cards = () => queryClient.getQueryData<CaptainCard[]>(queryKeys.captains.all) ?? [];
     const rows = sidebarCaptains(cards(), queryClient.getQueryData<Thread[]>(queryKeys.threads.list(SIDEBAR_ALL_THREADS_PARAMS)) ?? []);
@@ -101,6 +95,7 @@ export function DeleteCaptainDialogHost(): React.JSX.Element {
         const next = captainAfter(rows.filter((c) => c.id === id || left.has(c.id)), id);
         nav.replace(next ? captainRoutePath(next) : "/new"); // Back must not lead to a page that is gone
       },
+      agreed,
       title,
     );
   };

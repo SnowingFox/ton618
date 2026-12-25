@@ -1,4 +1,5 @@
 import * as React from "react";
+import { registerClientStateResetListener } from "@ton618/core";
 import { useNavigation } from "../navigation";
 
 /**
@@ -27,6 +28,8 @@ export function supersedeDeletions(): number {
   for (const listener of [...listeners]) listener();
   return attempt;
 }
+
+registerClientStateResetListener(() => void supersedeDeletions()); // another person or workspace: every question closes
 
 /** Hears every new deletion, also one that is only asked about: a question about an earlier one closes. */
 export function onDeletionStart(listener: () => void): () => void {

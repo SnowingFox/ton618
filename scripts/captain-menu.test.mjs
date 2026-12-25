@@ -14,6 +14,7 @@ beforeAll(async () => {
 afterAll(() => browser?.close());
 
 const SANDBOX_HAS_WORK = { status: 409, json: { code: "sandbox_has_work", message: "Work on disk", error: "Work on disk", details: { disks: [{ id: "d", use: 1, failure: 0 }] } } };
+const SHARED_WORK = { status: 409, json: { code: "shared_sandbox_unsaved", message: "Work not saved", error: "Work not saved", details: { sandbox: "d", threads: [{ id: "x", title: "X" }], hidden: 0 } } };
 const pathOf = (page) => new URL(page.url()).pathname;
 const question = (page) => page.locator('[data-slot="delete-captain-dialog"]');
 const names = (page) => page.locator('[data-slot="sidebar-captains"] a[href^="/captains/"]').evaluateAll((rows) => rows.map((a) => a.getAttribute("href").split("/").pop()));
@@ -223,8 +224,7 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
   }, 30_000);
 
   test("a late answer about one captain asks nothing over the question about another", async () => {
-    const shared = { status: 409, json: { code: "shared_sandbox_unsaved", message: "Work not saved", error: "Work not saved", details: { sandbox: "d", threads: [{ id: "x", title: "X" }], hidden: 0 } } };
-    for (const refusal of [SANDBOX_HAS_WORK, shared]) {
+    for (const refusal of [SANDBOX_HAS_WORK, SHARED_WORK]) {
       const answer = Promise.withResolvers();
       await inApp({ onDelete: () => answer.promise }, async ({ p, calls }) => {
         await askToDelete(p, "Handbook");
@@ -274,6 +274,57 @@ describe.skipIf(!hasChromium())("Delete captain", () => {
       await question(p).waitFor({ state: "detached" });
       expect(calls).toEqual([]);
     });
+  }, 40_000);
+
+  test("nothing names a private captain any more after a change of person or workspace", async () => {
+    const roadmap = () => world({ captains: [captain("shop", "Storefront", 2), captain("plan", "Private roadmap", 45, { visibility: "private" })], threads: [] });
+    for (const who of ["person", "workspace"]) {
+      for (const phase of ["sandbox question", "shared question", "late notice"]) {
+        const answer = Promise.withResolvers();
+        await inApp({ server: roadmap(), path: who === "person" ? "/captains/shop" : "/new", onDelete: () => answer.promise }, async ({ p, server, calls }) => {
+          await askToDelete(p, "Private roadmap");
+          await confirm(p);
+          if (phase === "late notice") await askToDelete(p, "Storefront");
+          answer.resolve(phase === "shared question" ? SHARED_WORK : SANDBOX_HAS_WORK);
+          await p.getByText({ "sandbox question": "Delete Private roadmap and its sandbox?", "shared question": "After Private roadmap is deleted", "late notice": "Private roadmap wasn't deleted" }[phase]).waitFor();
+
+          const next = world({ me: who === "person" ? "noa" : "u", captains: [captain("office", "Office", 4)], threads: [] }).data;
+          if (who === "workspace") {
+            Object.assign(next["/api/auth/me"], { activeWorkspaceId: "ws2", workspaces: [{ id: "ws2", role: "member", name: "Other", kind: "team" }] });
+            next["/api/workspaces"] = next["/api/auth/me"].workspaces;
+          }
+          server.remove("plan");
+          Object.assign(server.data, next);
+          await p.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
+          await rowOf(p, "Office").waitFor();
+          await p.getByText("Private roadmap").waitFor({ state: "detached" });
+          expect(await p.getByRole("dialog").count()).toBe(0);
+          expect(calls).toEqual(["DELETE /api/bots/plan"]);
+        });
+      }
+    }
+  }, 90_000);
+
+  test("the sandbox questions end too when other things would go with the captain, and follow its name", async () => {
+    for (const [refusal, slot] of [[SANDBOX_HAS_WORK, "delete-sandbox-dialog"], [SHARED_WORK, "shared-work-dialog"]]) {
+      const sockets = [];
+      await inApp({ sockets, onDelete: () => refusal }, async ({ p, server, calls }) => {
+        const change = (patch, later) => {
+          const thread = server.patch("docs", { ...patch, updatedAt: new Date(Date.now() + later).toISOString() });
+          for (const s of sockets) if (new URL(s.url()).pathname === "/ws/events") s.send(JSON.stringify({ type: "thread.updated", workspaceId: "ws", threadId: "docs", thread }));
+        };
+        await askToDelete(p, "Handbook");
+        await confirm(p);
+        const next = p.locator(`[data-slot="${slot}"]`);
+        await next.waitFor();
+        change({ title: "Guide" }, 0);
+        await next.getByText(/Guide/).waitFor();
+        change({ visibility: "private" }, 1000);
+        await next.waitFor({ state: "detached" });
+        await p.getByText("The captain was changed, so nothing was deleted.").waitFor();
+        expect(calls).toEqual(["DELETE /api/bots/docs"]);
+      });
+    }
   }, 40_000);
 
   test("Setup and the Edit dialog offer an editor no deletion", () => inApp({ server: world({ me: "noa", captains: [captain("shop", "Storefront", 2, { editorUserIds: ["noa"] })], threads: [] }) }, async ({ p }) => {
