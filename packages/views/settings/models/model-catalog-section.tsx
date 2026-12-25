@@ -106,7 +106,9 @@ export function ModelCatalogSection(): React.JSX.Element {
           </div>
         ) : total === 0 ? (
           <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
-            {models.length === 0
+            {!modelsQuery.data
+              ? "Couldn't load your models. Refresh to try again."
+              : models.length === 0
               ? officialOff
                 ? "No models yet. Connect a subscription or an API key."
                 : "No models yet. Connect a subscription or an API key, or ask the server admin to configure the Official gateway."

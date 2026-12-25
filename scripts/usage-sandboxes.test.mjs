@@ -302,10 +302,11 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
 
   test("the credits line names Cloud only when the server says it is there", async () => {
     const plan = { id: "free", name: "Free", monthlyPriceMicros: 0, includedMachineMinutes: 0, includedModelMicros: 0, memoryCapGb: 0, maxSize: "", apiRpm: 30, sortOrder: 0 };
-    const account = { workspaceId: "ws-a", planId: "free", plan, balanceMicros: 0, billingEnforced: true, outOfCredits: true, outOfCreditsPolicy: "block", officialRoutes: true };
+    const account = { workspaceId: "ws-a", planId: "free", plan, balanceMicros: 0, billingEnforced: true, outOfCredits: true, outOfCreditsPolicy: "block", officialRoutes: true, checkout: "stripe" };
+    const models = [{ id: "official:a/b", key: "official/a/b", routeKind: "official", routeId: "official", name: "B", maker: "a", provider: "a", harnesses: ["claude-code"], badge: "Official", routeLabel: "Official", providerModelId: "a/b", efforts: [] }];
     const only = "Official models need credits", both = "Official models and Cloud pause until you add credits or your plan renews.";
     for (const [name, cloud, official, words] of [["on", CONFIG, true, both], ["off", { ...CONFIG, enabled: false }, true, only], ["no answer", undefined, true, only], ["no answer, no Official models", undefined, false, ""]]) {
-      const t = await open("/settings/usage", { answers: { "/api/cloud": cloud, "/api/billing/account": { ...account, officialRoutes: official } } });
+      const t = await open("/settings/usage", { answers: { "/api/cloud": cloud, "/api/models": models, "/api/billing/account": { ...account, officialRoutes: official } } });
       await t.page.getByText("Subscription limits").waitFor();
       const line = t.page.locator('[data-slot="usage-credits-notice"]');
       if (words) await line.getByText(words).waitFor();
