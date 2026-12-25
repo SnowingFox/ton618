@@ -263,7 +263,7 @@ func withoutThem(ctx context.Context, dir string, leftOut []string) error {
 	if len(leftOut) == 0 {
 		return nil
 	}
-	kinds, err := gitBatch(ctx, dir, strings.Join(leftOut, "\n"), "--batch-check=%(objecttype)")
+	kinds, err := gitBatch(ctx, gitAt{dir: dir}, strings.Join(leftOut, "\n"), "--batch-check=%(objecttype)")
 	if err != nil || strings.Count(string(kinds), " missing\n") != len(leftOut) {
 		return errors.Join(errBadSave, err)
 	}

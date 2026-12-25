@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"hash"
+	"io"
 )
 
 // blobName is what Git calls a content, in both formats: the hash of "blob <size>\0" and the content.
@@ -16,12 +17,23 @@ type blobName struct {
 
 // among returns the name that is in objects, "" when none is.
 func (n blobName) among(objects map[string]bool) string {
-	for _, name := range []string{hex.EncodeToString(n.sha1[:]), hex.EncodeToString(n.sha256[:])} {
+	for _, name := range n.both() {
 		if objects[name] {
 			return name
 		}
 	}
 	return ""
+}
+
+func (n blobName) both() []string {
+	return []string{hex.EncodeToString(n.sha1[:]), hex.EncodeToString(n.sha256[:])}
+}
+
+// textName is the name of a short content.
+func textName(text string) blobName {
+	h := newBlobHash(int64(len(text)))
+	_, _ = io.WriteString(h, text)
+	return h.name()
 }
 
 type blobHash struct{ sha1, sha256 hash.Hash }

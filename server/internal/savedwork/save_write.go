@@ -130,17 +130,13 @@ func putFile(t *tar.Writer, root *os.Root, e Entry) error {
 func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, left *int64) error {
 	var stderr bytes.Buffer
 	p := &packWriter{t: t, name: fmt.Sprintf("git/%d/pack", i), left: left}
-	args, list := EveryObject, ""
-	if len(c.LeftOut) > 0 {
-		args = nil
-		var err error
-		if list, err = withoutSecrets(ctx, filepath.Join(dir, c.Path), c.LeftOut); err != nil {
-			return err
-		}
+	list, err := passed(ctx, filepath.Join(dir, c.Path), c.LeftOut)
+	if err != nil {
+		return err
 	}
-	cmd := gitCommand(ctx, filepath.Join(dir, c.Path), append([]string{"pack-objects", "-q", "--stdout", "--delta-base-offset"}, args...)...)
+	cmd := gitCommand(ctx, filepath.Join(dir, c.Path), "pack-objects", "-q", "--stdout", "--delta-base-offset")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(list), p, &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	p.flush()
 	switch {
 	case ctx.Err() != nil:
@@ -170,19 +166,23 @@ func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, le
 	return nil
 }
 
-// withoutSecrets lists for pack-objects what a save has of a repository, without the contents of its secret files.
-func withoutSecrets(ctx context.Context, dir string, leftOut []string) (string, error) {
+// passed lists for pack-objects what a save has of a repository after secretPass.
+func passed(ctx context.Context, dir string, leftOut []string) (string, error) {
 	objects, missing, err := everyObject(ctx, dir, "--object-names") // with a name, Git finds the versions of one file
 	if err != nil {
 		return "", err
 	}
+	out := map[string]bool{}
+	for _, object := range leftOut {
+		out[object] = true
+	}
 	var list strings.Builder
 	for _, line := range objects {
-		if object, _, _ := strings.Cut(line, " "); !slices.Contains(leftOut, object) {
+		if object, _, _ := strings.Cut(line, " "); !out[object] {
 			list.WriteString(line + "\n")
 		}
 	}
-	if slices.ContainsFunc(missing, func(object string) bool { return !slices.Contains(leftOut, object) }) {
+	if slices.ContainsFunc(missing, func(object string) bool { return !out[object] }) {
 		return "", errChanged
 	}
 	return list.String(), nil

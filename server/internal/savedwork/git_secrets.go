@@ -4,36 +4,34 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"io"
 	"path"
-	"slices"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
-// secrets are the secret files in the objects of one repository. Everything else that is in the history can be saved without
-// them: the commits keep their names, and Git only can't show or push these files.
-//
-// A content is what is secret, not a name. Wherever it is in the workspace, it is left out: in the versions of another
-// repository, and in every file (FileList.leaveOut).
+// secrets are the secret-looking files that one look at Git's data has found. It only collects them: what follows from that is
+// decided in one place (secretPass).
 type secrets struct {
 	names map[string]bool // of the files, and of folders with a "/" behind them
 	files map[string]bool // their contents
 	trees map[string]bool // folders that lie in a secret one
+
+	folders map[string]bool // all that a folder of the history names
 }
 
-func newSecrets() secrets { return secrets{map[string]bool{}, map[string]bool{}, map[string]bool{}} }
+func newSecrets() secrets {
+	return secrets{map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}}
+}
 
 // noContent are the Git names of files that hide nothing, whatever they are called. Many projects have some, and every file with
 // the content of a secret one is left out.
 var noContent = func() map[string]bool {
 	names := map[string]bool{}
 	for _, text := range []string{"", "\n", "{}", "{}\n", "[]", "[]\n"} {
-		h := newBlobHash(int64(len(text)))
-		_, _ = io.WriteString(h, text)
-		n := h.name()
-		names[hex.EncodeToString(n.sha1[:])], names[hex.EncodeToString(n.sha256[:])] = true, true
+		for _, name := range textName(text).both() {
+			names[name] = true
+		}
 	}
 	return names
 }()
@@ -63,7 +61,7 @@ func secretPart(p string) string {
 }
 
 // find looks at these folders of the history and at what is staged.
-func (s secrets) find(ctx context.Context, dir string, trees []string, worktrees []Worktree) error {
+func (s secrets) find(ctx context.Context, at gitAt, trees []string, worktrees []Worktree) error {
 	var inside []string // folders in a secret one that nobody has read yet
 	enter := func(tree string) {
 		if !s.trees[tree] {
@@ -72,7 +70,10 @@ func (s secrets) find(ctx context.Context, dir string, trees []string, worktrees
 		}
 	}
 	all := strings.Join(trees, "\n")
-	err := eachEntry(ctx, dir, all, func(_ string, e treeEntry) {
+	err := eachEntry(ctx, at, all, func(_ string, e treeEntry) {
+		if e.folder {
+			s.folders[e.object] = true
+		}
 		switch {
 		case e.folder && cloudsync.IsSecretPath(e.name+"/x"):
 			s.name(e.name + "/")
@@ -84,7 +85,7 @@ func (s secrets) find(ctx context.Context, dir string, trees []string, worktrees
 	for err == nil && len(inside) > 0 {
 		next := strings.Join(inside, "\n")
 		inside = nil
-		err = eachEntry(ctx, dir, next, func(_ string, e treeEntry) {
+		err = eachEntry(ctx, at, next, func(_ string, e treeEntry) {
 			if e.folder {
 				enter(e.object)
 			} else if !noContent[e.object] {
@@ -97,17 +98,22 @@ func (s secrets) find(ctx context.Context, dir string, trees []string, worktrees
 	}
 	for _, w := range worktrees {
 		for _, e := range w.Index {
-			if part := secretPart(e.Path); part != "" && e.Mode != submodule {
-				s.add(part, e.Object)
-			}
+			s.staged(e.Path, e.Mode, e.Object)
 		}
 	}
 	return nil
 }
 
+// staged notes a file of an index when it is secret.
+func (s secrets) staged(p, mode, object string) {
+	if part := secretPart(p); part != "" && mode != submodule {
+		s.add(part, object)
+	}
+}
+
 // share finds what the repository has of contents that are secret anywhere in the workspace, also under harmless names: whoever
 // reads what is missing has to know about those too.
-func (s secrets) share(ctx context.Context, dir string, h history, worktrees []Worktree, everywhere map[string]bool) error {
+func (s secrets) share(ctx context.Context, at gitAt, h history, worktrees []Worktree, everywhere map[string]bool) error {
 	if len(everywhere) == 0 {
 		return nil
 	}
@@ -118,7 +124,7 @@ func (s secrets) share(ctx context.Context, dir string, h history, worktrees []W
 			}
 		}
 	}
-	return eachEntry(ctx, dir, strings.Join(h.trees, "\n"), func(tree string, e treeEntry) {
+	return eachEntry(ctx, at, strings.Join(h.trees, "\n"), func(tree string, e treeEntry) {
 		switch {
 		case s.trees[tree] && !h.roots[tree]: // the name of its folder says it
 		case e.folder && s.trees[e.object] && !cloudsync.IsSecretPath(e.name+"/x"):
@@ -126,20 +132,6 @@ func (s secrets) share(ctx context.Context, dir string, h history, worktrees []W
 		case !e.folder && everywhere[e.object]:
 			s.add(e.name, e.object)
 		}
-	})
-}
-
-// leaveOut takes the files and links with one of these contents out of the list and names them.
-func (l *FileList) leaveOut(everywhere map[string]bool) {
-	l.Entries = slices.DeleteFunc(l.Entries, func(e Entry) bool {
-		object := ""
-		if e.Kind != KindFolder {
-			object = l.contents[e.Path].among(everywhere)
-		}
-		if object != "" {
-			l.Copies = append(l.Copies, Copied{Path: e.Path, Object: object}) // in the order of the paths, like the entries
-		}
-		return object != ""
 	})
 }
 
@@ -152,8 +144,8 @@ type treeEntry struct {
 }
 
 // eachEntry says what is in these folders of the history, but submodules.
-func eachEntry(ctx context.Context, dir, trees string, say func(tree string, e treeEntry)) error {
-	return eachObject(ctx, dir, trees, func(tree string, hash int, body []byte) error {
+func eachEntry(ctx context.Context, at gitAt, trees string, say func(tree string, e treeEntry)) error {
+	return eachObject(ctx, at, trees, func(tree string, hash int, body []byte) error {
 		for len(body) > 0 { // "<mode> <name>\0<object>", one after the other
 			entry, rest, ok := bytes.Cut(body, []byte{0})
 			mode, name, named := strings.Cut(string(entry), " ")

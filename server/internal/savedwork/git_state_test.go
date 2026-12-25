@@ -46,11 +46,11 @@ func (r repo) commit(message string) string {
 
 func (r repo) read() GitState {
 	r.t.Helper()
-	g, _, err := readGit(context.Background(), r.dir, list(r.t, r.dir).Repositories, nil)
+	inv, err := TakeInventory(context.Background(), r.dir)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return g
+	return inv.Git
 }
 
 // Two stashes, a version that is only staged, a second worktree and a HEAD without a branch: a bundle or a push loses some
@@ -328,10 +328,10 @@ func TestEveryObjectHasAnAnswer(t *testing.T) {
 	at, one := filepath.Join(r.dir, "r"), r.git("r", "rev-parse", "HEAD^{tree}")+"\n"
 	n := 0
 	count := func(string, int, []byte) error { n++; return nil }
-	if err := eachObject(context.Background(), at, one+one, count); err != nil || n != 2 {
+	if err := eachObject(context.Background(), gitAt{dir: at}, one+one, count); err != nil || n != 2 {
 		t.Errorf("%d objects, %v", n, err)
 	}
-	if err := eachObject(context.Background(), at, one+strings.Repeat("0", 39)+"1\n", count); err == nil {
+	if err := eachObject(context.Background(), gitAt{dir: at}, one+strings.Repeat("0", 39)+"1\n", count); err == nil {
 		t.Error("a missing object is not seen")
 	}
 }

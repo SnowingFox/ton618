@@ -207,6 +207,9 @@ func (m Manifest) note() string {
 			}
 		}
 	}
+	if len(p.NotSaved)+len(p.Emptied) > 0 {
+		b.WriteString("Secret files are found by their names. A secret that also stands in another file, beside other text, is in this copy.\n\n")
+	}
 	list("ton618 can't tell whether these are complete:", p.Doubts)
 	list("Installed packages and caches are never copied:", p.Installed)
 	return b.String()

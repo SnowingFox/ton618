@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -69,16 +70,21 @@ func TakeInventory(ctx context.Context, dir string) (Inventory, error) {
 	return takeInventory(ctx, dir, nil)
 }
 
-// takeInventory is TakeInventory with contents that are known to be secret (readGit).
+// takeInventory reads everything first. The one pass at its end decides what is left out (secretPass, also for known).
 func takeInventory(ctx context.Context, dir string, known []string) (Inventory, error) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return Inventory{}, fmt.Errorf("open the workspace: %w", err)
+	}
 	files, err := ListFiles(ctx, dir)
 	if err != nil {
 		return Inventory{}, err
 	}
-	git, secret, err := readGit(ctx, dir, files.Repositories, known)
-	files.leaveOut(secret)
-	files.contents = nil
-	return Inventory{Version: inventoryVersion, Files: files, Git: git}, err
+	git, all, err := readRepositories(ctx, dir, files.Repositories)
+	if err != nil {
+		return Inventory{}, err
+	}
+	return secretPass(ctx, dir, files, git, all, known)
 }
 
 // WriteInventory runs in the sandbox's agent (cloudsync.Endpoint.ListWork).
@@ -190,16 +196,25 @@ func (i Inventory) wellFormed() bool {
 			return false
 		}
 	}
-	for _, names := range [][]string{i.Files.Repositories, i.Files.Secret, i.Files.Installed} {
+	for _, names := range [][]string{i.Files.Repositories, i.Files.Secret, i.Files.Installed, i.Files.Unread} {
 		for _, p := range names {
 			if !fs.ValidPath(p) {
 				return false
 			}
 		}
 	}
-	var trees, leftOut []string
+	var trees []string
+	leftOut := map[string]bool{}
+	for _, object := range i.Git.Elsewhere {
+		leftOut[object] = true
+	}
+	if !slices.IsSorted(i.Git.Elsewhere) || slices.ContainsFunc(i.Git.Elsewhere, func(s string) bool { return !objectName(s) }) {
+		return false
+	}
 	for _, c := range i.Git.Clones {
-		leftOut = append(leftOut, c.LeftOut...)
+		for _, object := range c.LeftOut {
+			leftOut[object] = true
+		}
 		if !c.wellFormed() {
 			return false
 		}
@@ -211,8 +226,8 @@ func (i Inventory) wellFormed() bool {
 		}
 	}
 	entry := func(e Entry, p string) int { return strings.Compare(e.Path, p) }
-	for _, c := range i.Files.Copies { // each has the content of a secret file that Git has, or it would only be lost
-		if _, listed := slices.BinarySearchFunc(i.Files.Entries, c.Path, entry); listed || !fs.ValidPath(c.Path) || !slices.Contains(leftOut, c.Object) {
+	for _, c := range i.Files.Copies { // each has a secret content, or it would only be lost
+		if _, listed := slices.BinarySearchFunc(i.Files.Entries, c.Path, entry); listed || !fs.ValidPath(c.Path) || !leftOut[c.Object] {
 			return false
 		}
 	}
@@ -223,16 +238,13 @@ func (i Inventory) wellFormed() bool {
 
 // wellFormed is the same for the Git state of one repository.
 func (c Clone) wellFormed() bool {
-	if (len(c.LeftOut) == 0) != (len(c.Secret) == 0) || !slices.IsSorted(c.LeftOut) || slices.ContainsFunc(c.LeftOut, func(s string) bool { return !objectName(s) }) {
-		return false
-	}
 	if !c.saved() { // only named: nothing else of it may be there
 		for _, w := range c.Worktrees {
 			if !fs.ValidPath(w.Path) || w.Head != "" || w.Branch != "" || len(w.Index) > 0 {
 				return false
 			}
 		}
-		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged) == 0 && len(c.Worktrees) > 0
+		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged)+len(c.Secret)+len(c.LeftOut) == 0 && len(c.Worktrees) > 0
 	}
 	for _, r := range c.Refs {
 		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
@@ -245,6 +257,9 @@ func (c Clone) wellFormed() bool {
 		}
 	}
 	if !slices.IsSorted(c.Logged) || slices.ContainsFunc(c.Logged, func(s string) bool { return !objectName(s) }) {
+		return false
+	}
+	if (len(c.LeftOut) == 0) != (len(c.Secret) == 0) || !slices.IsSorted(c.LeftOut) || slices.ContainsFunc(c.LeftOut, func(s string) bool { return !objectName(s) }) {
 		return false
 	}
 	for _, w := range c.Worktrees {

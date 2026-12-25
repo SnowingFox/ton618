@@ -24,11 +24,28 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// gitAt is where Git reads. folder: dir is a .git folder itself. Git has to be told that, or it takes another one above it when
+// this one is damaged.
+type gitAt struct {
+	dir    string
+	folder bool
+}
+
+func (a gitAt) command(ctx context.Context, args ...string) *exec.Cmd {
+	if a.folder {
+		args = append([]string{"--git-dir=" + a.dir, "--work-tree=" + a.dir}, args...) // its settings can name a checkout that is gone
+	}
+	return gitCommand(ctx, a.dir, args...)
+}
+
 // git runs one command that only reads. found is false when it ends with 1 and says nothing: what it was asked for isn't
 // there. Any warning is errUnclear, also when git ends well.
 func git(ctx context.Context, dir string, args ...string) (out string, found bool, err error) {
+	return runGit(ctx, gitCommand(ctx, dir, args...))
+}
+
+func runGit(ctx context.Context, cmd *exec.Cmd) (out string, found bool, err error) {
 	var stdout, stderr bytes.Buffer
-	cmd := gitCommand(ctx, dir, args...)
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err = cmd.Run()
 	var exit *exec.ExitError

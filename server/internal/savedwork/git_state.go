@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -46,7 +45,7 @@ func (c Clone) saved() bool { return !c.Doubtful }
 // onlyNamed is what a save says about a repository that it leaves out: where it was, and why. Not its branches, its staged
 // files or the messages of its stashes, which would be all that is there of them.
 func (c Clone) onlyNamed() Clone {
-	out := Clone{Path: c.Path, Format: c.Format, Doubtful: c.Doubtful, Secret: c.Secret, LeftOut: c.LeftOut}
+	out := Clone{Path: c.Path, Format: c.Format, Doubtful: c.Doubtful}
 	for _, w := range c.Worktrees {
 		out.Worktrees = append(out.Worktrees, Worktree{Path: w.Path})
 	}
@@ -77,43 +76,42 @@ type IndexEntry struct {
 
 // GitState is what Git keeps in a workspace.
 type GitState struct {
-	Clones []Clone  `json:"clones,omitempty"`
-	Doubts []string `json:"doubts,omitempty"` // with one of them it proves nothing
+	Clones []Clone `json:"clones,omitempty"`
+	// Elsewhere are secret contents (secretPass) that nothing in the save itself calls secret: of a file that Git doesn't know,
+	// of a repository that the save leaves out, of a version that no name leads to any more. As Git calls them.
+	Elsewhere []string `json:"elsewhere,omitempty"`
+	Doubts    []string `json:"doubts,omitempty"` // with one of them it proves nothing
 }
 
 // Same reports whether two looks found the same state. One with a doubt is like no other.
 func (g GitState) Same(other GitState) bool {
-	return len(g.Doubts) == 0 && len(other.Doubts) == 0 && reflect.DeepEqual(g.Clones, other.Clones)
+	return len(g.Doubts) == 0 && len(other.Doubts) == 0 && slices.Equal(g.Elsewhere, other.Elsewhere) && reflect.DeepEqual(g.Clones, other.Clones)
 }
 
 func (g *GitState) doubt(p, why string) { g.Doubts = append(g.Doubts, fmt.Sprintf("%q %s", p, why)) }
 
-// readRepository is one repository while all of them are read. Only then it is known what is secret.
-type readRepository struct {
+// repository is one while all of them are read. Only then it is known what is secret (secretPass).
+type repository struct {
 	Clone
 	at      string // the folder where Git reads it
 	history history
 }
 
-// readGit looks at the repositories that a scan found in the workspace at dir. known are contents that are secret, but nothing
-// in these repositories says so. secret are all of them. err: the look itself did not work.
-func readGit(ctx context.Context, dir string, repositories, known []string) (g GitState, secret map[string]bool, err error) {
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return g, nil, fmt.Errorf("open the workspace: %w", err)
-	}
-	var all []*readRepository
-	// leftOut is one that a save doesn't have, but its files are saved.
+const unclear = "is a repository that Git can't read completely"
+
+// readRepositories looks at the repositories that a scan found in the workspace at dir. err: the look itself did not work.
+func readRepositories(ctx context.Context, dir string, found []string) (g GitState, all []*repository, err error) {
+	// leftOut is one that a save doesn't have.
 	leftOut := func(p, why string, trees []string) {
 		g.doubt(p, why)
-		r := &readRepository{Clone: Clone{Path: p, Doubtful: true}, at: filepath.Join(dir, p)}
+		r := &repository{Clone: Clone{Path: p, Doubtful: true}, at: filepath.Join(dir, p)}
 		for _, t := range slices.Sorted(slices.Values(trees)) {
 			r.Worktrees = append(r.Worktrees, Worktree{Path: t})
 		}
-		r.history = readDamaged(ctx, r.at)
 		all = append(all, r)
 	}
 	clones := map[string][]string{} // the folder with the .git folder -> its worktrees
-	for _, p := range repositories {
+	for _, p := range found {
 		common, ok, err := git(ctx, filepath.Join(dir, p), "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil && !errors.Is(err, errUnclear) {
 			return g, nil, err
@@ -125,14 +123,14 @@ func readGit(ctx context.Context, dir string, repositories, known []string) (g G
 		// Its history has to be in a .git folder that the scan found too, or nothing here says what is in it.
 		main, err := filepath.Rel(dir, filepath.Dir(strings.TrimSuffix(common, "\n")))
 		st, serr := os.Lstat(filepath.Join(dir, main, ".git"))
-		if err != nil || serr != nil || !st.IsDir() || filepath.Base(strings.TrimSuffix(common, "\n")) != ".git" || !slices.Contains(repositories, main) {
+		if err != nil || serr != nil || !st.IsDir() || filepath.Base(strings.TrimSuffix(common, "\n")) != ".git" || !slices.Contains(found, main) {
 			leftOut(p, "has its history in another place", []string{p})
 			continue
 		}
 		clones[main] = append(clones[main], p)
 	}
 	for main, trees := range clones {
-		r, before := &readRepository{Clone: Clone{Path: main}, at: filepath.Join(dir, main)}, len(g.Doubts)
+		r, before := &repository{Clone: Clone{Path: main}, at: filepath.Join(dir, main)}, len(g.Doubts)
 		if err := g.readClone(ctx, dir, r, trees); errors.Is(err, errUnclear) {
 			leftOut(main, unclear, trees) // half of its state would only mislead
 			continue
@@ -142,66 +140,10 @@ func readGit(ctx context.Context, dir string, repositories, known []string) (g G
 		r.Doubtful = len(g.Doubts) > before
 		all = append(all, r)
 	}
-	secret = map[string]bool{}
-	for _, object := range known {
-		secret[object] = true
-	}
-	for _, r := range all {
-		maps.Copy(secret, r.history.secrets.files)
-	}
-	for _, r := range all {
-		if err := g.leaveOut(ctx, r, secret); err != nil {
-			return g, nil, err
-		}
-		if !r.saved() {
-			r.Clone = r.onlyNamed()
-		}
-		g.Clones = append(g.Clones, r.Clone)
-	}
-	slices.SortFunc(g.Clones, func(a, b Clone) int { return strings.Compare(a.Path, b.Path) })
-	slices.Sort(g.Doubts)
-	return g, secret, nil
+	return g, all, nil
 }
 
-const unclear = "is a repository that Git can't read completely"
-
-// leaveOut decides what a save has of the repository r without the contents that are secret.
-func (g *GitState) leaveOut(ctx context.Context, r *readRepository, secret map[string]bool) error {
-	doubt := func(why string) {
-		g.doubt(r.Path, why)
-		r.Doubtful = true
-	}
-	h, is := r.history, func(object string) bool { return secret[object] }
-	if err := h.secrets.share(ctx, r.at, h, r.Worktrees, secret); err != nil {
-		if !errors.Is(err, errUnclear) {
-			return err
-		}
-		if !r.Doubtful {
-			doubt(unclear)
-		}
-	}
-	if len(h.secrets.files) > 0 { // only empty files have no content that could be secret
-		r.Secret, r.LeftOut = slices.Sorted(maps.Keys(h.secrets.names)), slices.Sorted(maps.Keys(h.secrets.files))
-	}
-	if r.Doubtful {
-		return nil
-	}
-	if slices.ContainsFunc(h.missing, func(object string) bool { return !secret[object] }) {
-		doubt(unclear)
-	}
-	if slices.ContainsFunc(h.tagged, is) || slices.ContainsFunc(r.Refs, func(ref Ref) bool { return is(ref.Object) }) { // Git makes no name for what isn't there
-		doubt("has a tag on a secret file")
-	}
-	for object := range secret {
-		if (len(object) == 64) != (r.Format == "sha256") { // the same content has another name here
-			doubt("has another format than a repository with secret files")
-			break
-		}
-	}
-	return nil
-}
-
-func (g *GitState) readClone(ctx context.Context, dir string, r *readRepository, trees []string) error {
+func (g *GitState) readClone(ctx context.Context, dir string, r *repository, trees []string) error {
 	c, at := &r.Clone, r.at
 	if err := g.readGitFolder(ctx, c.Path, filepath.Join(at, ".git")); err != nil {
 		return err
