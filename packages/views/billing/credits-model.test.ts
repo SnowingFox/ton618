@@ -6,9 +6,10 @@ import {
   creditsExhausted,
   creditsNeeds,
   creditsNoticeCopy,
-  officialUsedUp,
+  officialPausedUntil,
   refusedAtTheCap,
   usageCreditsNotice,
+  withRefusal,
 } from "./credits-model";
 
 const freePlan: BillingPlan = {
@@ -135,12 +136,36 @@ describe("credits on hosted ton618 with zero credits", () => {
     const copy = creditsNoticeCopy(now, creditsNeeds(now, official))!;
     expect(copy.title).toBe("Free models are used up for this month");
     expect(copy.actionLabel).toBeUndefined();
-    expect(officialUsedUp(now)).toBe(true);
+    expect(officialPausedUntil(now)).toBe("2097-01-01T00:00:00Z");
+    expect(officialPausedUntil({ ...now, outOfCredits: false, balanceMicros: 20_000_000 })).toBe("2097-01-01T00:00:00Z");
     // Money still helps Cloud, and an account that was read last month says nothing about this one.
     expect(usageCreditsNotice(now, true)!).toMatchObject({ addCredits: true, title: "Credits used up" });
     const old = paused("2026-01-01T00:00:00Z");
-    expect(officialUsedUp(old)).toBe(false);
+    expect(officialPausedUntil(old)).toBeUndefined();
     expect(usageCreditsNotice(old, false)!).toMatchObject({ addCredits: true, title: "Official models need credits" });
+  });
+
+  test("a refusal at the cap takes the place of an offer to pay, until the account is read again", () => {
+    const now = new Date("2026-12-26T10:00:00Z");
+    const refused = Date.parse("2026-12-26T09:59:00Z");
+    const error = { errorCode: "free_models_used_up", modelKey: "official/zai/glm-5.4", startedAt: "2026-12-26T09:59:00Z", completedAt: "2026-12-26T09:59:00Z" };
+    const cloudToo = { ...hosted, cloudFree: { minutes: 1200, left: 0, resetsAt: "2027-01-01T00:00:00Z" } };
+    // Read before the refusal, or so soon after it that the clocks may differ.
+    for (const readAt of [refused - 3_600_000, refused + 60_000]) {
+      expect(withRefusal(hosted, readAt, error, now)?.officialPausedUntil).toBe("2027-01-01T00:00:00.000Z");
+    }
+    // Read well after it: the account knows better, for example when the operator has raised the cap.
+    expect(withRefusal(hosted, refused + 3_600_000, error, now)).toBe(hosted);
+    expect(withRefusal(hosted, refused, { ...error, errorCode: "free_models_too_little" }, now)).toBe(hosted);
+    expect(withRefusal(hosted, refused, undefined, now)).toBe(hosted);
+    expect(withRefusal(undefined, refused, error, now)).toBeUndefined();
+    expect(withRefusal(hosted, refused, { ...error, startedAt: "2026-11-30T23:59:00Z", completedAt: "2026-11-30T23:59:00Z" }, now)).toBe(hosted);
+    // Who has something left to send with isn't stopped here: the server decides.
+    const free = { ...hosted, modelFree: { micros: 1_000_000, left: 1, resetsAt: "2027-01-01T00:00:00Z" } };
+    expect(withRefusal(free, refused, error, now)).toBe(free);
+    // Cloud can still be paid for.
+    expect(cloudNeedsFunding(withRefusal(cloudToo, refused, error, now))).toBe(true);
+    expect(creditsNeeds(withRefusal(cloudToo, refused, error, now), cloud)).toEqual(["cloud"]);
   });
 
   test("a refusal at the cap counts in its own month, in UTC", () => {
