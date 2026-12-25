@@ -27,8 +27,9 @@ type Inventory struct {
 }
 
 // inventoryVersion changes when an older server would read a list wrongly, and when an older agent doesn't look at something
-// that counts for a proof. 1 knew nothing of Git LFS, a split index or a repository without a checkout.
-const inventoryVersion = 2
+// that counts for a proof. 1 knew nothing of Git LFS, a split index or a repository without a checkout. 2 left the whole history
+// out when there was a secret file in it.
+const inventoryVersion = 3
 
 // Limits of a list on its way. The unpacked one is held in memory, and the server has little of it.
 const (
@@ -214,7 +215,7 @@ func (c Clone) wellFormed() bool {
 				return false
 			}
 		}
-		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged) == 0 && len(c.Worktrees) > 0
+		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged)+len(c.LeftOut) == 0 && len(c.Worktrees) > 0
 	}
 	for _, r := range c.Refs {
 		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
@@ -227,6 +228,9 @@ func (c Clone) wellFormed() bool {
 		}
 	}
 	if !slices.IsSorted(c.Logged) || slices.ContainsFunc(c.Logged, func(s string) bool { return !objectName(s) }) {
+		return false
+	}
+	if (len(c.LeftOut) == 0) != (len(c.Secret) == 0) || !slices.IsSorted(c.LeftOut) || slices.ContainsFunc(c.LeftOut, func(s string) bool { return !objectName(s) }) {
 		return false
 	}
 	for _, w := range c.Worktrees {

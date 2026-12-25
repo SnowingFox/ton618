@@ -147,7 +147,7 @@ func (k *Keeper) Stage(ctx context.Context, r db.CloudSandboxRow, work Work) (ou
 	if proof.Digest != before {
 		return out, ErrChanged
 	}
-	out.Digest, out.Complete, out.Report = before, proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Doubts: proof.Doubts, Installed: proof.Installed}
+	out.Digest, out.Complete, out.Report = before, proof.Complete, db.CloudSaveReport{NotSaved: proof.NotSaved, Emptied: proof.Emptied, Doubts: proof.Doubts, Installed: proof.Installed}
 	return out, k.Rows.StageCloudSave(ctx, out)
 }
 

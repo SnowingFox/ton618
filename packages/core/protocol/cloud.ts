@@ -351,6 +351,8 @@ export interface CloudConfig {
   ratePerHourMicros: number;
   /** Services in priority order (names and up/down only). */
   services?: CloudServiceSummary[];
+  /** The server keeps copies of the files of sleeping sandboxes, so people have to read about it (TON-362). */
+  copies?: boolean;
 }
 
 /** Where a new crew thread works, in the answer to a create with `sandbox` (TON-430). */
@@ -518,6 +520,9 @@ export interface CloudDiskCopy {
   complete: boolean;
   notSaved?: string[];
   notSavedCount?: number;
+  /** Secret files in Git's history: every commit is there, but not what these had in it. */
+  emptied?: string[];
+  emptiedCount?: number;
   /** Why the list of the files itself may not be all. */
   doubts?: string[];
   /** Packages and caches, which are never copied. */

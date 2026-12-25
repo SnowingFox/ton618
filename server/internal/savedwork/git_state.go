@@ -24,7 +24,10 @@ type Clone struct {
 	// the words of the old logs: those can hold an address with a password.
 	Logged    []string   `json:"logged,omitempty"`
 	Worktrees []Worktree `json:"worktrees"`
-	Secret    []string   `json:"secret,omitempty"` // names on the deny list, anywhere in the history
+	// LeftOut are the contents of secret files, anywhere in the history or staged. A save has every commit and never these, so
+	// it is not complete. Secret are the names that they have: on the deny list, or of a file with the same content.
+	Secret  []string `json:"secret,omitempty"`
+	LeftOut []string `json:"leftOut,omitempty"`
 }
 
 // Ref is a branch, a tag or any other name for an object. Target: it only points to another name.
@@ -34,9 +37,9 @@ type Ref struct {
 	Target string `json:"target,omitempty"`
 }
 
-// saved reports whether a save has the Git state of c. Not with a secret file in its history, and not with a doubt: nothing
-// could check what comes back. The files of its checkouts are saved all the same.
-func (c Clone) saved() bool { return !c.Doubtful && len(c.Secret) == 0 }
+// saved reports whether a save has the Git state of c. Not with a doubt: nothing could check what comes back. The files of its
+// checkouts are saved all the same.
+func (c Clone) saved() bool { return !c.Doubtful }
 
 // onlyNamed is what a save says about a repository that it leaves out: where it was, and why. Not its branches, its staged
 // files or the messages of its stashes, which would be all that is there of them.
@@ -189,8 +192,13 @@ func (g *GitState) readClone(ctx context.Context, dir string, c *Clone, trees []
 		return err
 	}
 	h, err := readHistory(ctx, at, c.Worktrees)
-	if c.Secret = h.secret; h.elsewhere {
+	c.Secret, c.LeftOut = h.secret, h.leftOut
+	if h.elsewhere {
 		g.doubt(c.Path, "keeps the content of files outside Git (LFS)")
+	}
+	named := func(object string) bool { return slices.Contains(c.LeftOut, object) }
+	if slices.ContainsFunc(h.tagged, named) || slices.ContainsFunc(c.Refs, func(r Ref) bool { return named(r.Object) }) { // Git makes no name for what isn't there
+		g.doubt(c.Path, "has a tag on a secret file")
 	}
 	return err
 }

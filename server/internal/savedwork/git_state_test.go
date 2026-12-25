@@ -109,19 +109,39 @@ func TestSecretNamesInTheHistory(t *testing.T) {
 			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
 			r.commit("gone")
 		}, []string{".env"}},
-		"the content of a harmless file": {func(r repo) { put(r.t, r.dir, "r/.aaa", "same"); put(r.t, r.dir, "r/.env", "same"); r.commit("x") }, []string{".env"}},
-		"a folder like a harmless one":   {func(r repo) { put(r.t, r.dir, "r/a/id", "key"); put(r.t, r.dir, "r/b/.ssh/id", "key"); r.commit("x") }, []string{".ssh/", "b/.ssh/id"}}, // in the history, and staged
+		"the content of a harmless file": {func(r repo) { put(r.t, r.dir, "r/.aaa", "same"); put(r.t, r.dir, "r/.env", "same"); r.commit("x") }, []string{".aaa", ".env"}},
+		"a folder like a harmless one":   {func(r repo) { put(r.t, r.dir, "r/a/id", "key"); put(r.t, r.dir, "r/b/.ssh/id", "key"); r.commit("x") }, []string{".ssh/", "a/", "id"}},
 		"only in a stash": {func(r repo) {
 			put(r.t, r.dir, "r/.env", "A=1")
 			r.git("r", "add", "-f", ".env")
 			r.git("r", "stash", "-q")
 		}, []string{".env"}},
-		"only staged": {func(r repo) { put(r.t, r.dir, "r/k/server.pem", "x"); r.git("r", "add", "-f", ".") }, []string{"k/server.pem"}},
+		"only staged": {func(r repo) { put(r.t, r.dir, "r/k/server.pem", "x"); r.git("r", "add", "-f", ".") }, []string{"server.pem"}},
 		"staged in another worktree": {func(r repo) {
 			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
 			put(r.t, r.dir, "w/.env", "A=1")
 			r.git("w", "add", "-f", ".env")
 		}, []string{".env"}},
+		"a harmless name that is gone": {func(r repo) {
+			put(r.t, r.dir, "r/old.txt", "same")
+			put(r.t, r.dir, "r/.env", "same")
+			r.commit("x")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/old.txt")))
+			r.commit("gone")
+		}, []string{".env", "old.txt"}},
+		"in a folder of a secret one": {func(r repo) { put(r.t, r.dir, "r/.aws/deep/er/notes", "x"); r.commit("x") }, []string{".aws/"}},
+		"with a name that isn't text": {func(r repo) {
+			object := r.git("r", "hash-object", "-w", "a.txt")
+			r.git("r", "update-index", "--add", "--cacheinfo", "100644,"+object+",k/\xff\xfe.pem")
+			r.git("r", "commit", "-q", "-m", "x")
+			r.git("r", "rm", "-q", "--cached", "k/\xff\xfe.pem")
+		}, []string{"a.txt", "\ufffd.pem"}},
+		"without anything in it": {func(r repo) {
+			put(r.t, r.dir, "r/.env", "")
+			put(r.t, r.dir, "r/.ssh/x", "")
+			put(r.t, r.dir, "r/ok", "")
+			r.commit("x")
+		}, nil},
 		"a template": {func(r repo) { put(r.t, r.dir, "r/.env.example", "A="); r.commit("x") }, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -129,8 +149,8 @@ func TestSecretNamesInTheHistory(t *testing.T) {
 			r := newRepo(t)
 			tc.make(r)
 			g := r.read()
-			if len(g.Doubts) != 0 || len(g.Clones) != 1 || !slices.Equal(g.Clones[0].Secret, tc.want) {
-				t.Errorf("%+v, want %q", g, tc.want)
+			if len(g.Doubts) != 0 || len(g.Clones) != 1 || !slices.Equal(g.Clones[0].Secret, tc.want) || (len(g.Clones[0].LeftOut) == 1) != (len(tc.want) > 0) || len(g.Clones[0].LeftOut) > 1 {
+				t.Errorf("%+v, want %q and one content", g, tc.want)
 			}
 		})
 	}

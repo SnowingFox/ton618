@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,6 +129,21 @@ func TestKeepingASave(t *testing.T) {
 	}
 	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.NotSaved, []string{".env"}) {
 		t.Errorf("with a secret file: %+v, %v", s, err)
+	}
+	for _, args := range [][]string{{"init", "-q", "app"}, {"-C", "app", "commit", "-q", "--allow-empty", "-m", "one"}, {"-C", "app", "add", "-f", ".env"}, {"-C", "app", "commit", "-q", "-m", "two"}} {
+		if args[len(args)-1] == ".env" {
+			if err := os.WriteFile(filepath.Join(work, "app/.env"), []byte("B=2"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+		cmd.Dir = work
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.Emptied, []string{".env in app"}) || !slices.Equal(s.Report.NotSaved, []string{".env", "app/.env"}) {
+		t.Errorf("with one in the commits: %+v, %v", s, err)
 	}
 }
 

@@ -179,15 +179,35 @@ func relativeWorktrees(dir string, c Clone) error {
 	return nil
 }
 
+// takeOver is how the commits get out of a copy without its secret files. Git's settings are not in a save, so the copy knows no address.
+const takeOver = `Git stops with an error where it needs one of them. First get what your Git host has:
+
+  git remote add origin <address of your repository>
+  git fetch --refetch origin
+
+After that you can push a branch whose new commits don't change such a file. Of any other one, make patches without
+these files, and use them in your own clone with "git am". A merge gives no patch.
+
+  git format-patch -o patches <your branch> --not --remotes=origin -- . ':(exclude,glob)**/.env'
+
+`
+
 // note names for a person what a save doesn't have, "" when it has everything.
 func (p Proof) note() string {
 	var b strings.Builder
+	if !p.Complete {
+		b.WriteString("This copy is not complete.\n\n")
+	}
 	list := func(title string, names []string) {
 		if len(names) > 0 {
 			b.WriteString(title + "\n\n  " + strings.Join(names, "\n  ") + "\n\n")
 		}
 	}
 	list("These are not in this copy:", p.NotSaved)
+	if len(p.Emptied) > 0 {
+		list("Every commit is in this copy, but not what these files had in it, because it can be a password:", p.Emptied)
+		b.WriteString(takeOver)
+	}
 	list("ton618 can't tell whether these are complete:", p.Doubts)
 	list("Installed packages and caches are never copied:", p.Installed)
 	return b.String()

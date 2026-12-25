@@ -6,11 +6,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
 // EveryObject are the arguments of rev-list and pack-objects for all that a save has of a repository: every name, every
@@ -19,7 +18,9 @@ var EveryObject = []string{"--all", "--reflog", "--indexed-objects"}
 
 // history is what the objects of a repository say.
 type history struct {
-	secret    []string // names on the deny list, in any folder of any version, or staged
+	secret    []string // Clone.Secret
+	leftOut   []string // Clone.LeftOut
+	tagged    []string // what the tags with a text are on
 	elsewhere bool     // a version of a file is only a pointer, and its content is somewhere else
 }
 
@@ -28,19 +29,34 @@ var pointers = [][]byte{[]byte("version https://git-lfs.github.com/spec/"), []by
 
 const maxPointer = 1024
 
+// everyObject lists the objects that a save would have, one in a line, with one of its names or without, and those that are
+// missing. A repository that came out of a save has no secret files.
+func everyObject(ctx context.Context, dir string, names string) (there []string, missing []string, err error) {
+	out, _, err := git(ctx, dir, append([]string{"rev-list", "--objects", names, "--missing=print"}, EveryObject...)...)
+	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
+		if gone, ok := strings.CutPrefix(line, "?"); ok {
+			missing = append(missing, gone)
+		} else if line != "" {
+			there = append(there, line)
+		}
+	}
+	return there, missing, err
+}
+
 // readHistory looks at every object that a save would have, and at what is staged in these worktrees. For the names it reads
 // the folders themselves: rev-list says only one name for each object, so a harmless name can hide a secret one.
 func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history, error) {
 	var h history
-	objects, _, err := git(ctx, dir, append([]string{"rev-list", "--objects", "--no-object-names"}, EveryObject...)...)
+	objects, missing, err := everyObject(ctx, dir, "--no-object-names")
 	if err != nil {
 		return h, err
 	}
-	kinds, err := gitBatch(ctx, dir, objects, "--batch-check=%(objecttype) %(objectname) %(objectsize)")
+	kinds, err := gitBatch(ctx, dir, strings.Join(objects, "\n"), "--batch-check=%(objecttype) %(objectname) %(objectsize)")
 	if err != nil {
 		return h, err
 	}
-	var read strings.Builder // the folders, and the files that can be pointers
+	var trees []string
+	var tags, pointer strings.Builder // pointer: the files that can be one
 	for _, line := range strings.Split(string(kinds), "\n") {
 		if line == "" {
 			continue
@@ -53,40 +69,45 @@ func readHistory(ctx context.Context, dir string, worktrees []Worktree) (history
 		switch {
 		case err != nil:
 			return h, errUnclear
-		case f[0] == "tree", f[0] == "blob" && size <= maxPointer:
-			read.WriteString(f[1] + "\n")
-		case f[0] != "blob" && f[0] != "commit" && f[0] != "tag":
+		case f[0] == "tree":
+			trees = append(trees, f[1])
+		case f[0] == "tag":
+			tags.WriteString(f[1] + "\n")
+		case f[0] == "blob" && size <= maxPointer:
+			pointer.WriteString(f[1] + "\n")
+		case f[0] != "blob" && f[0] != "commit":
 			return h, errUnclear
 		}
 	}
-	found := map[string]bool{}
-	err = eachObject(ctx, dir, read.String(), func(kind string, hash int, body []byte) error {
-		if kind == "blob" {
-			h.elsewhere = h.elsewhere || slices.ContainsFunc(pointers, func(p []byte) bool { return bytes.HasPrefix(body, p) })
-			return nil
-		}
-		return treeNames(body, hash, func(name string, folder bool) {
-			if folder { // the deny list asks some questions only about the last name of a path
-				if cloudsync.IsSecretPath(name + "/x") {
-					found[name+"/"] = true
-				}
-			} else if cloudsync.IsSecretPath(name) {
-				found[name] = true
-			}
-		})
+	err = eachObject(ctx, dir, pointer.String(), func(_ string, _ int, body []byte) error {
+		h.elsewhere = h.elsewhere || slices.ContainsFunc(pointers, func(p []byte) bool { return bytes.HasPrefix(body, p) })
+		return nil
 	})
-	for _, w := range worktrees {
-		for _, e := range w.Index {
-			if cloudsync.IsSecretPath(e.Path) {
-				found[e.Path] = true
-			}
+	if err != nil {
+		return h, err
+	}
+	err = eachObject(ctx, dir, tags.String(), func(_ string, _ int, body []byte) error {
+		line, _, _ := strings.Cut(string(body), "\n")
+		object, ok := strings.CutPrefix(line, "object ")
+		if h.tagged = append(h.tagged, object); !ok {
+			return errUnclear
 		}
+		return nil
+	})
+	if err != nil {
+		return h, err
 	}
-	for name := range found {
-		h.secret = append(h.secret, name)
+	s := secrets{names: map[string]bool{}, files: map[string]bool{}, trees: map[string]bool{}}
+	if err := s.find(ctx, dir, trees, worktrees); err != nil {
+		return h, err
 	}
-	slices.Sort(h.secret)
-	return h, err
+	if slices.ContainsFunc(missing, func(object string) bool { return !s.files[object] }) {
+		return h, errUnclear // the repository is damaged
+	}
+	if len(s.files) > 0 { // only empty files have no content that could be secret
+		h.secret, h.leftOut = slices.Sorted(maps.Keys(s.names)), slices.Sorted(maps.Keys(s.files))
+	}
+	return h, nil
 }
 
 // gitBatch runs cat-file over a list of objects.
@@ -103,7 +124,7 @@ func gitBatch(ctx context.Context, dir, objects, format string) ([]byte, error) 
 }
 
 // eachObject reads the listed objects one after the other. One that is missing is errUnclear. hash is the length of an object's name in bytes.
-func eachObject(ctx context.Context, dir, objects string, do func(kind string, hash int, body []byte) error) error {
+func eachObject(ctx context.Context, dir, objects string, do func(object string, hash int, body []byte) error) error {
 	cmd := gitCommand(ctx, dir, "cat-file", "--batch")
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stderr = strings.NewReader(objects), &stderr
@@ -133,7 +154,7 @@ func eachObject(ctx context.Context, dir, objects string, do func(kind string, h
 			if _, err := io.ReadFull(in, body); err != nil {
 				return errUnclear
 			}
-			if err := do(f[1], len(f[0])/2, body[:size]); err != nil {
+			if err := do(f[0], len(f[0])/2, body[:size]); err != nil {
 				return err
 			}
 		}
@@ -145,18 +166,4 @@ func eachObject(ctx context.Context, dir, objects string, do func(kind string, h
 		return errUnclear
 	}
 	return rerr
-}
-
-// treeNames says every name in a folder of the history: "<mode> <name>\0<object>", one after the other.
-func treeNames(body []byte, hash int, say func(name string, folder bool)) error {
-	for len(body) > 0 {
-		entry, rest, ok := bytes.Cut(body, []byte{0})
-		mode, name, named := strings.Cut(string(entry), " ")
-		if !ok || !named || len(rest) < hash {
-			return errUnclear
-		}
-		say(name, mode == "40000")
-		body = rest[hash:]
-	}
-	return nil
 }

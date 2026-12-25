@@ -226,6 +226,9 @@ func (r *saveReader) clone(ctx context.Context, dir string, i int, c Clone) erro
 	if !end.whole() {
 		return errBadSave
 	}
+	if err := withoutThem(ctx, at, c.LeftOut); err != nil {
+		return err
+	}
 	var names strings.Builder
 	for _, ref := range c.Refs {
 		if ref.Target == "" && ref.Name != "refs/stash" {
@@ -253,6 +256,18 @@ func (r *saveReader) clone(ctx context.Context, dir string, i int, c Clone) erro
 		}
 	}
 	return writeLogged(filepath.Join(at, ".git", "logs", "HEAD"), c.Logged)
+}
+
+// withoutThem looks that none of these objects came with a save. Whether they are all that is secret, CheckSave finds out.
+func withoutThem(ctx context.Context, dir string, leftOut []string) error {
+	if len(leftOut) == 0 {
+		return nil
+	}
+	kinds, err := gitBatch(ctx, dir, strings.Join(leftOut, "\n"), "--batch-check=%(objecttype)")
+	if err != nil || strings.Count(string(kinds), " missing\n") != len(leftOut) {
+		return errors.Join(errBadSave, err)
+	}
+	return nil
 }
 
 // writeLogged puts commits that only a log names before what is in the log of HEAD, so git reflog shows them, and the next

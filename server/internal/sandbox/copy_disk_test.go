@@ -3,6 +3,7 @@ package sandbox_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,12 +24,13 @@ import (
 
 // copier stands in for the copy itself: it takes the real steps in the database.
 type copier struct {
-	store  *db.DB
-	during func(ctx context.Context) error // before the copy is staged
-	err    error
-	begun  atomic.Int32
-	forgot []string
-	same   bool // the disk is as it was: it returns the copy that is there
+	store   *db.DB
+	during  func(ctx context.Context) error // before the copy is staged
+	err     error
+	begun   atomic.Int32
+	forgot  []string
+	same    bool     // the disk is as it was: it returns the copy that is there
+	emptied []string // what it says that the commits lack
 }
 
 func (c *copier) Ready(context.Context) (string, error) { return "", nil }
@@ -56,7 +58,7 @@ func (c *copier) Stage(ctx context.Context, r db.CloudSandboxRow, _ string) (db.
 		was.Use, was.Op, was.Unchanged = s.Use, s.Op, true
 		return was, nil
 	}
-	s.Bytes, s.SHA256, s.Complete = 40, "ab", true
+	s.Bytes, s.SHA256, s.Complete, s.Report.Emptied = 40, "ab", len(c.emptied) == 0, c.emptied
 	return s, c.store.StageCloudSave(ctx, s)
 }
 
@@ -431,4 +433,29 @@ func TestACopyOfASharedDiskWithRealFiles(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(saves, "*.save")); len(left) != 0 || len(f.copies(f.box.ID)) != 0 {
 		t.Errorf("after one of them was deleted: files %q, copies %q", left, f.copies(f.box.ID))
 	}
+}
+
+// What a copy leaves out is in the timeline. Where people's files are copied, or a copy is left, they can read about it.
+func TestPeopleHearAboutCopies(t *testing.T) {
+	ctx := context.Background()
+	e, c, r := newCopyEnv(t)
+	says := func(when string, want bool) {
+		t.Helper()
+		if got := e.svc.KeepsCopies(ctx); got != want || e.svc.ConfigView(ctx, r.WorkspaceID).Copies != want {
+			t.Errorf("%s: %v, want %v", when, got, want)
+		}
+	}
+	says("switched on", true)
+	e.svc.SetDiskCopier(nil)
+	says("switched off", false)
+	e.svc.SetDiskCopier(c)
+	c.emptied = []string{".env in app"}
+	e.copyOnce(r.ID)
+	events := e.events(r.ID)
+	i := slices.IndexFunc(events, func(ev db.CloudEventRow) bool { return ev.Type == protocol.CloudEventDiskCopied })
+	if i < 0 || fmt.Sprint(events[i].Data["emptied"], events[i].Data["emptied_count"], events[i].Data["complete"]) != "[.env in app] 1 false" {
+		t.Errorf("the timeline: %+v", events)
+	}
+	e.svc.SetDiskCopier(nil)
+	says("off again, with a copy that is still there", true)
 }

@@ -64,6 +64,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - When the provider loses a used sandbox, or removes it by its own timer before everything was saved, it has `workLost: true`, and `savedAt` says when its work was last pushed or copied.
 - When only pull requests on GitHub have the work, because the branch is gone and was not merged as it is, `savedPulls` has their numbers. The thread names them after the end.
 - `pausing` and `resuming` belong to one server at a time. While its claim is open, a turn or shell waits. When it runs out, another server asks the provider and finishes the operation.
+- `GET /api/health` has `cloudCopies`: this server makes or still has copies of sandbox files. The site's `/privacy` page and Settings > Usage > Sandboxes (`copies` in `GET /api/cloud`) say it to people only then.
 - `GET /api/health` has `cloudNeedsOperator`: how many sandboxes `GET /api/admin/cloud/kept` lists. Those in `waiting` are not among them. A monitor can raise an alert on it.
 
 **Copies of the files** (TON-362, off by default)
@@ -76,6 +77,7 @@ Nothing should live only in a sandbox. When something does, it is not deleted wi
 - **It permits no end.** A copy changes nothing about dates, warnings or what ends a sandbox.
 - **It costs the person nothing.** The time that a sandbox runs for a copy is in no usage, no run time and no bill, however the copy ends. A person who takes the sandbox over pays from their own start. For the operator the seconds are in `cloud_sandboxes.copy_seconds`, and every run of the last 30 days is in `cloud_copy_runs`.
 - **What is not in it:** secret files like `.env`, installed packages and caches, files over the limit, and what is outside `/workspace`. `/workspace/.drive` is not in it either: those files go to the captain's Drive. The copy names the rest (`notSaved`, `doubts`, `installed`).
+- **A secret file in Git's history** doesn't cost the commits: they are all in the copy, also those that no remote has, with their branches, stashes and staged files. Only the contents of the secret files are left out, also under other names, and Git stops with an error where it needs one. Such a copy is never `complete`. It names these files (`emptied`), and the note in its ZIP says how to take the commits over. A tag on such a file leaves the whole `.git` out, which is a doubt.
 - **One copy for the whole disk.** It names every thread that ever worked there. Only somebody who can open all of them sees it or gets it, and no agent. When one of these threads or its project is deleted, the copy is deleted with it, and that disk gets no other one.
 - It is kept as long as the sandbox, and 30 days after its end (`copyUntil`). A complete one stays beside a newer one that isn't.
 - Only a service whose start runs nothing that somebody wrote in the sandbox gets this (`CleanStart`). Agent37 runs scripts from the home folder at every start, so its sandboxes get no copies yet.

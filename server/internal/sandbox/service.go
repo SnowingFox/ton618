@@ -109,6 +109,7 @@ type Store interface {
 	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration, l db.CloudCopyLimits) (db.CloudSandboxRow, error)
 	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits, copies db.CloudCopyLimits) (db.CloudAdmissionOutcome, error)
 	StopCloudCopies(ctx context.Context, id string) ([]string, error)
+	KeptCloudSaves(ctx context.Context) ([]string, error)
 	KeepCloudCopy(ctx context.Context, id string, op int64) (bool, error)
 	LastClaimOfCopy(ctx context.Context, id string, op int64) (bool, error)
 	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error

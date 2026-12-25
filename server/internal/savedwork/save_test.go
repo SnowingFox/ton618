@@ -130,7 +130,21 @@ func TestASaveSaysWhatItDoesNotHave(t *testing.T) {
 			put(r.t, r.dir, "r/.env", "A=1")
 			r.commit("x")
 			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
-		}, roomy, []string{"r/.git"}, 0, true},
+		}, roomy, nil, 0, false},
+		"a plain tag on a secret file": {func(r repo) {
+			put(r.t, r.dir, "r/.env", "A=1")
+			r.commit("x")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
+			r.git("r", "tag", "plain", "HEAD:.env")
+		}, roomy, []string{"r/.git"}, 1, true},
+		"a tag on a secret file": {func(r repo) {
+			put(r.t, r.dir, "r/.env", "A=1")
+			r.commit("x")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
+			r.git("r", "tag", "-a", "-m", "x", "inner", "HEAD:.env")
+			r.git("r", "tag", "-a", "-m", "x", "outer", "inner")
+			r.git("r", "tag", "-d", "inner")
+		}, roomy, []string{"r/.git"}, 1, true},
 		"a repository with a doubt": {func(r repo) { put(r.t, r.dir, "r/.git/NOTES", "x") }, roomy, []string{"r/.git"}, 1, true},
 		"a damaged repository":      {func(r repo) { put(r.t, r.dir, "r/.git/refs/heads/odd", "garbage\n") }, roomy, nil, 1, true},
 	} {
@@ -239,7 +253,7 @@ func TestASpoiledSaveProvesNothing(t *testing.T) {
 			return a
 		},
 		"a list of an older agent": func(a []part) []part {
-			a[0].data = bytes.Replace(a[0].data, []byte(`"version":2`), []byte(`"version":1`), 1)
+			a[0].data = bytes.Replace(a[0].data, []byte(`"version":3`), []byte(`"version":1`), 1)
 			return a
 		},
 		"no manifest": func(a []part) []part { return a[1:] },

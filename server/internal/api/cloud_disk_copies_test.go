@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func (d *sharedDisk) copied() db.CloudSave {
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	s.Bytes, s.SHA256, s.Report.NotSaved = 40, "ab", []string{"two/secret-plan.pem"}
+	s.Bytes, s.SHA256, s.Report.NotSaved, s.Report.Emptied = 40, "ab", []string{"two/secret-plan.pem"}, []string{".secret-plan.env in one"}
 	if err := d.store.StageCloudSave(ctx, s); err != nil {
 		d.t.Fatal(err)
 	}
@@ -69,6 +70,9 @@ func TestOnlyReadersOfEveryThreadGetACopy(t *testing.T) {
 		t.Helper()
 		var detail protocol.CloudSandboxDetail
 		text := d.get(token, box, &detail)
+		if reads && (len(detail.Copies) != 1 || !slices.Equal(detail.Copies[0].Emptied, s.Report.Emptied) || detail.Copies[0].EmptiedN != 1 || detail.Copies[0].Complete) {
+			t.Errorf("%s, %s: it doesn't say what the commits lack: %s", when, who, text)
+		}
 		if (len(detail.Copies) == 1) != reads || strings.Contains(text, "secret-plan") != reads || strings.Contains(text, s.ID) != reads {
 			t.Errorf("%s, %s: %d copies, want them %v: %s", when, who, len(detail.Copies), reads, text)
 		}

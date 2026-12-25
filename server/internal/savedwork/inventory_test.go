@@ -180,22 +180,25 @@ func TestTheGitPartOfAListIsNotTrusted(t *testing.T) {
 		t.Fatal("a good one is refused")
 	}
 	for name, spoil := range map[string]func(c *Clone){
-		"a branch outside of refs":          func(c *Clone) { c.Refs[0].Name = "heads/main" },
-		"a branch with a way out":           func(c *Clone) { c.Refs[0].Name = "refs/../../config" },
-		"a branch without an object":        func(c *Clone) { c.Refs[0].Object = "" },
-		"an option for an object":           func(c *Clone) { c.Refs[0].Object = "--upload-pack=x" },
-		"a stash without an object":         func(c *Clone) { c.Stashes[0].Object = "HEAD" },
-		"a HEAD that is no object":          func(c *Clone) { c.Worktrees[0].Head = "main" },
-		"no HEAD at all":                    func(c *Clone) { c.Worktrees[0].Head, c.Worktrees[0].Branch = "", "" },
-		"a staged path with a way out":      func(c *Clone) { c.Worktrees[0].Index[0].Path = "../a" },
-		"a staged file without an object":   func(c *Clone) { c.Worktrees[0].Index[0].Object = "" },
-		"a worktree outside":                func(c *Clone) { c.Worktrees[0].Path = "/etc" },
-		"a branch with a line end":          func(c *Clone) { c.Worktrees[0].Branch = "refs/heads/a\nb" },
-		"an unknown format":                 func(c *Clone) { c.Format = "md5" },
-		"a logged commit that is none":      func(c *Clone) { c.Logged = []string{"HEAD@{1}"} },
-		"the state of one that is left out": func(c *Clone) { c.Secret = []string{".env"} },
+		"a branch outside of refs":           func(c *Clone) { c.Refs[0].Name = "heads/main" },
+		"a branch with a way out":            func(c *Clone) { c.Refs[0].Name = "refs/../../config" },
+		"a branch without an object":         func(c *Clone) { c.Refs[0].Object = "" },
+		"an option for an object":            func(c *Clone) { c.Refs[0].Object = "--upload-pack=x" },
+		"a stash without an object":          func(c *Clone) { c.Stashes[0].Object = "HEAD" },
+		"a HEAD that is no object":           func(c *Clone) { c.Worktrees[0].Head = "main" },
+		"no HEAD at all":                     func(c *Clone) { c.Worktrees[0].Head, c.Worktrees[0].Branch = "", "" },
+		"a staged path with a way out":       func(c *Clone) { c.Worktrees[0].Index[0].Path = "../a" },
+		"a staged file without an object":    func(c *Clone) { c.Worktrees[0].Index[0].Object = "" },
+		"a worktree outside":                 func(c *Clone) { c.Worktrees[0].Path = "/etc" },
+		"a branch with a line end":           func(c *Clone) { c.Worktrees[0].Branch = "refs/heads/a\nb" },
+		"an unknown format":                  func(c *Clone) { c.Format = "md5" },
+		"a logged commit that is none":       func(c *Clone) { c.Logged = []string{"HEAD@{1}"} },
+		"the state of one that is left out":  func(c *Clone) { c.Doubtful = true },
+		"a secret file without its object":   func(c *Clone) { c.Secret = []string{".env"} },
+		"an object left out for no name":     func(c *Clone) { c.LeftOut = []string{c.Refs[0].Object} },
+		"an option for one that is left out": func(c *Clone) { c.Secret, c.LeftOut = []string{".env"}, []string{"--all"} },
 		"a branch of one that is left out": func(c *Clone) {
-			c.Secret, c.Stashes, c.Worktrees = []string{".env"}, nil, []Worktree{{Path: "r"}}
+			c.Doubtful, c.Stashes, c.Worktrees = true, nil, []Worktree{{Path: "r"}}
 		},
 		"no worktree": func(c *Clone) { c.Worktrees = nil },
 	} {

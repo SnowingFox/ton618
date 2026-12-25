@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // ErrNotTheSame: a save was read back, and it doesn't bring back what was there.
@@ -21,6 +22,7 @@ type Proof struct {
 
 	Complete  bool     // everything that the save promises came back
 	NotSaved  []string // by name: secret files, files over the limit, and the Git state of a repository
+	Emptied   []string // by name: files without their content in the commits of a repository, which are all there (Clone.LeftOut)
 	Doubts    []string // why the list itself may not be all
 	Installed []string // packages and caches. No save has them, and that is no fault of it
 }
@@ -47,10 +49,15 @@ func (m Manifest) proof() Proof {
 	for _, c := range m.Inventory.Git.Clones {
 		if !c.saved() {
 			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git"))
+			continue
+		}
+		for _, name := range c.Secret {
+			p.Emptied = append(p.Emptied, strings.TrimSuffix(name+" in "+c.Path, " in ."))
 		}
 	}
 	slices.Sort(p.NotSaved)
-	p.Complete = len(p.NotSaved) == 0 && len(p.Doubts) == 0
+	slices.Sort(p.Emptied)
+	p.Complete = len(p.NotSaved)+len(p.Emptied)+len(p.Doubts) == 0
 	return p
 }
 

@@ -416,6 +416,8 @@ type CloudConfig struct {
 	// Services is the user-visible summary: provider label + service name + up/down, in
 	// priority order (no endpoints, keys or health detail; those are operator-only).
 	Services []CloudServiceSummary `json:"services,omitempty"`
+	// Copies: this server keeps copies of the files of sleeping sandboxes, so people have to read about it (TON-362).
+	Copies bool `json:"copies,omitempty"`
 }
 
 // CloudServiceSummary is what a member sees of a service.
@@ -608,17 +610,6 @@ type CloudKept struct {
 	Leftovers []CloudSandbox `json:"leftovers"`
 	// Copies: why disks that wait for a copy get none now.
 	Copies []CloudCopyLimit `json:"copies,omitempty"`
-}
-
-// CloudCopyLimit is a limit for copies of disks that a service has reached. Only an operator reads it.
-type CloudCopyLimit struct {
-	ServiceName string `json:"serviceName"`
-	Reason      string `json:"reason"` // CloudCopyLimit...
-	// Of service_day.
-	UsedSeconds  int64 `json:"usedSeconds,omitempty"`
-	LimitSeconds int64 `json:"limitSeconds,omitempty"`
-	// Of sandbox_day: how many sandboxes have used up their number or their time.
-	Sandboxes int `json:"sandboxes,omitempty"`
 }
 
 const (

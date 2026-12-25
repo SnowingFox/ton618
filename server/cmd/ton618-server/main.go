@@ -391,6 +391,7 @@ func main() {
 				hctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				meta["cloudNeedsOperator"] = cloudSvc.NeedsOperator(hctx)
+				meta["cloudCopies"] = cloudSvc.KeepsCopies(hctx) // the site's privacy page says it then
 			}
 			return meta
 		},
