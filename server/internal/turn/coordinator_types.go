@@ -200,6 +200,8 @@ type StartTurnInput struct {
 	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
 	// they do not reset the per-bot consecutive auto-wake cap.
 	AutoWake bool
+	// CountsAsWake: when it has to wait in the queue, the turn that it becomes counts toward that cap.
+	CountsAsWake bool
 	// Source records who sent Message when it was not the owner (another thread, a crew
 	// update, an issue comment or a connector). It is stored on the turn / steer block so the
 	// UI shows the real sender instead of the owner's bubble. Nil = the owner.

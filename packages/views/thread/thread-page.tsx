@@ -130,6 +130,7 @@ function ThreadPageContent({
   const lastTurn = d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""];
   const lastError = lastTurn?.status === "failed" ? lastTurn : undefined;
   const waitsForOwner = detail?.waitsForOwner ?? [];
+  const showsSandboxLine = Boolean(lastTurn && (d.onCloud || d.idleSandbox));
   const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
@@ -369,9 +370,9 @@ function ThreadPageContent({
                           queue={d.queuedMessages}
                           canModerate={d.chatRoom?.canModerate}
                           afterLastTurn={
-                            d.onCloud || d.idleSandbox || waitsForOwner.length > 0 ? (
+                            showsSandboxLine || waitsForOwner.length > 0 ? (
                               <>
-                                {(d.onCloud || d.idleSandbox) && (
+                                {showsSandboxLine && (
                                   <SandboxIdleLine
                                     sandbox={d.idleSandbox}
                                     startFailed={failedToStart(lastTurn)}
@@ -380,7 +381,7 @@ function ThreadPageContent({
                                 )}
                                 <WaitsForOwnerLine
                                   items={waitsForOwner}
-                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false })}
+                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true })}
                                 />
                               </>
                             ) : undefined

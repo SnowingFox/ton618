@@ -69,7 +69,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
 	} else { // behind another member's turn it runs with the workstream's settings
-		msg.Options = &protocol.QueuedTurnOptions{AutoWake: input.AutoWake}
+		msg.Options = &protocol.QueuedTurnOptions{AutoWake: input.AutoWake, CountsAsWake: input.CountsAsWake}
 	}
 	q, err := qs.EnqueueThreadMessage(ctx, msg, thread.WorkspaceID)
 	if err != nil {
@@ -157,7 +157,6 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 		if aside, err := c.putAsideForOwner(ctx, thread, run, &input); err != nil {
 			return drainIdle
 		} else if aside {
-			c.dueWakes.Delete(threadID) // it starts no turn, so it is no wake
 			c.broadcastQueue(ctx, thread)
 			continue
 		}
@@ -178,7 +177,7 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 		switch {
 		case err == nil:
 			queuedRetries.Delete(ids[0])
-			if _, wake := c.dueWakes.LoadAndDelete(threadID); wake && input.AutoWake {
+			if input.CountsAsWake {
 				c.crewWaker.count(threadID)
 			}
 			c.broadcastQueue(ctx, thread)
@@ -191,7 +190,6 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			if err := c.putAsideForPerson(ctx, thread, run); err != nil {
 				return drainIdle
 			}
-			c.dueWakes.Delete(threadID)
 			queuedRetries.Delete(ids[0])
 			c.broadcastQueue(ctx, thread)
 		case queuedRunUnsendable(err):
@@ -289,7 +287,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 	in := StartTurnInput{UserID: head.SenderUserID, CausedBy: head.CausedBy, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
 	if o := head.Options; o != nil {
 		in.Harness, in.ModelKey, in.RouteID, in.Effort = o.Harness, o.ModelKey, o.RouteID, o.Effort
-		in.FastMode, in.PlanMode, in.PromptPrefix, in.AutoWake = o.FastMode, o.PlanMode, o.PromptPrefix, o.AutoWake
+		in.FastMode, in.PlanMode, in.PromptPrefix, in.AutoWake, in.CountsAsWake = o.FastMode, o.PlanMode, o.PromptPrefix, o.AutoWake, o.CountsAsWake
 	}
 	parts := make([]string, 0, len(run))
 	for _, q := range run {
@@ -297,6 +295,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 			parts = append(parts, q.Message)
 		}
 		in.Attachments = append(in.Attachments, q.Attachments...)
+		in.CountsAsWake = in.CountsAsWake || (q.Options != nil && q.Options.CountsAsWake)
 	}
 	in.Message = strings.Join(parts, "\n\n")
 	return in
@@ -304,7 +303,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 
 func queuedOptions(in StartTurnInput) *protocol.QueuedTurnOptions {
 	return &protocol.QueuedTurnOptions{Harness: in.Harness, ModelKey: in.ModelKey, RouteID: in.RouteID, Effort: in.Effort,
-		FastMode: in.FastMode, PlanMode: in.PlanMode, PromptPrefix: in.PromptPrefix, AutoWake: in.AutoWake}
+		FastMode: in.FastMode, PlanMode: in.PlanMode, PromptPrefix: in.PromptPrefix, AutoWake: in.AutoWake, CountsAsWake: in.CountsAsWake}
 }
 
 // queuedRunUnsendable reports whether a queued run can never start as sent, so retrying it would

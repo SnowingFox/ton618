@@ -18,7 +18,7 @@ import (
 // owner writes: it never starts a turn, on nobody's account.
 
 // WaitedNote is the last line of what waited for that reason.
-const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
+const WaitedNote = db.WaitedNote
 
 const filesLeftOutNote = "[ton618: its files are not part of this message any more.]"
 
@@ -98,10 +98,11 @@ func (c *Coordinator) Wake(ctx context.Context, threadID string, input StartTurn
 }
 
 // AutoWakeCaptain delivers a server-initiated nudge to a captain the way a crew update does
-// (steers a live turn, else starts one) and counts it toward the auto-wake cap. causedBy: see Wake.
+// (steers a live turn, else starts one) and counts it toward the auto-wake cap. In the queue it counts once its turn
+// starts, and what waits for a person never does. causedBy: see Wake.
 func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource, causedBy string) error {
-	res, err := c.Wake(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, Source: source}, causedBy)
-	if err != nil || res.Queued == nil || res.Queued.Waits == "" {
+	res, err := c.Wake(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, CountsAsWake: true, Source: source}, causedBy)
+	if err != nil || res.Queued == nil {
 		c.crewWaker.count(captainID)
 	}
 	return err

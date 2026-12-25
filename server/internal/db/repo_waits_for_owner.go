@@ -17,7 +17,7 @@ func (d *DB) WaitsForOwner(ctx context.Context, threadID string) ([]protocol.Wai
 		FROM thread_notes n
 		LEFT JOIN turns t ON t.id = COALESCE(NULLIF(n.source->'items'->0->>'updateId', ''), NULLIF(n.source->'items'->0->>'turnId', ''), n.source->>'turnId')
 		LEFT JOIN users u ON u.id = COALESCE(NULLIF(t.caused_by, ''), t.user_id)
-		WHERE n.thread_id = $1 AND n.for_owner AND `+freeNote+` ORDER BY n.seq`, threadID)
+		WHERE n.thread_id = $1 AND `+forOwnerNote+` AND `+freeNote+` ORDER BY n.seq`, threadID)
 	if err != nil {
 		return nil, fmt.Errorf("list what waits for the owner: %w", err)
 	}
