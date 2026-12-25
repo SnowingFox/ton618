@@ -144,6 +144,7 @@ func runSandboxMode(args []string) int {
 		MetricsInterval: 10 * time.Second,
 		ReadRoots:       []string{root},
 		StreamGrace:     sandboxStreamGrace,
+		SleepGap:        3 * time.Second, // a pause; the connection of a shorter one is usually still there
 	})
 
 	ctx, stop := signalContext()
