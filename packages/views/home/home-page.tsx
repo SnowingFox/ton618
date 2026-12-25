@@ -97,6 +97,7 @@ import { AddProjectDialog } from "../projects/add-project-dialog";
 import { ComposerProjectPicker } from "../projects/composer-project-picker";
 import { machineSubtitleForProject, projectCwdOnTarget, targetForPickedProject, threadCreateCwd, userCloudReadinessForProject } from "../projects/new-project-model";
 import { TopBar } from "../shell/topbar";
+import { LocalWorkRow, useLocalWorkOffer } from "../cloud/local-work-offer";
 import { useCloudModel } from "./use-cloud-model";
 
 
@@ -256,7 +257,7 @@ export function HomePage(): React.JSX.Element {
       selectedProject?.defaultBranch ||
       "main";
 
-  const runsOnCloudSelected = isCloudAuto;
+  const localWork = useLocalWorkOffer(selectedProject, isCloudAuto);
   useCloudModel({ onCloud: isCloudAuto, models, harness, modelKey, routeId, setModel });
   const selectedModelEntry = findModelEntry(models, modelKey, routeId);
   const usesOfficialSelected = isOfficialSelection(
@@ -284,10 +285,6 @@ export function HomePage(): React.JSX.Element {
 
   const handleSelectModel = (entry: ModelCatalogEntry) => {
     setModel(entry.key, entry.routeId);
-  };
-
-  const selectCloudAuto = () => {
-    setSelectedTargetId(CLOUD_AUTO_TARGET_ID);
   };
 
   const selectTarget = (target: ExecutionTarget) => {
@@ -382,6 +379,7 @@ export function HomePage(): React.JSX.Element {
         const thread = await createThread.mutateAsync({
           projectId: selectedProject?.id,
           runOn: isCloudAuto ? "cloud" : "target",
+          carryLocal: localWork.carryLocal,
           targetId: isCloudAuto ? undefined : activeTarget?.id,
           visibility: threadVisibility,
           // A repo project off its home machine sends no cwd: the server uses the recorded
@@ -432,6 +430,7 @@ export function HomePage(): React.JSX.Element {
       harness,
       isCloudAuto,
       isFolder,
+      localWork.carryLocal,
       modelKey,
       models,
       nav,
@@ -549,7 +548,7 @@ export function HomePage(): React.JSX.Element {
                   selected={isCloudAuto}
                   unavailable={projectPlaceProblem(selectedProject, "cloud") && DEVICE_ONLY_HINT}
                   onSelect={() => {
-                    selectCloudAuto();
+                    setSelectedTargetId(CLOUD_AUTO_TARGET_ID);
                     setTargetMenuOpen(false);
                   }}
                 />
@@ -749,13 +748,14 @@ export function HomePage(): React.JSX.Element {
           </div>
 
           <PlaceProblem className="mb-2 px-1">{placeProblem}</PlaceProblem>
+          {!placeProblem && <LocalWorkRow offer={localWork} className="mb-2 px-1" />}
 
           {/* Credits only where they matter: an Official model or Cloud on a server
               that bills them, and the workspace can't pay (TON-92). */}
           <ComposerCreditsNotice
             className="mb-2"
             usesOfficialModel={usesOfficialSelected}
-            runsOnCloud={runsOnCloudSelected}
+            runsOnCloud={isCloudAuto}
             onUseLocal={
               defaultLocalTarget ? () => selectTarget(defaultLocalTarget) : undefined
             }

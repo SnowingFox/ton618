@@ -515,7 +515,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		s.prepareCloudHandoff(ctx, r, protocol.Thread{
 			ProjectID: created.ProjectID,
 			Cwd:       strings.TrimSpace(in.Cwd),
-			Branch:    strings.TrimSpace(in.Branch),
+			// No branch: in.Branch is where the new thread starts, not what is checked out on the device (TON-372).
 		}, created, true)
 	}
 

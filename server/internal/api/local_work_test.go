@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -97,5 +99,102 @@ func TestLocalWorkIsOfferedToThePersonWhoseDeviceItIs(t *testing.T) {
 	localWorkGit(t, repo, "merge", "-q", "--no-commit", "--no-ff", "feature")
 	if got := ask(f.creatorTok); got.Refused == "" || got.Changes != nil || got.Branch != "other" {
 		t.Errorf("in the middle of a merge: %+v", got)
+	}
+}
+
+// Both ways to start in the cloud take the choice the same way, and without it nothing is asked of the device (TON-372).
+func TestANewCloudThreadBringsLocalWorkOnlyWhenAsked(t *testing.T) {
+	f := newSharingFixture(t)
+	cloudOn(t, f)
+	device := "dev-carry-" + randomHex(4)
+	if _, err := f.store.UpsertNode(f.ctx, protocol.NodeInfo{ID: device, WorkspaceID: f.teamWS.ID, Name: "Creator Mac", Kind: "device", OwnerUserID: f.creator.ID, Access: "personal", Status: protocol.NodeStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	tgt, err := f.store.CreateTarget(f.ctx, protocol.ExecutionTarget{ID: db.DeviceTargetID(device), WorkspaceID: f.teamWS.ID, NodeID: device, Name: "Creator Mac", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "web", TargetID: tgt.ID, Cwd: "/Users/creator/web", RepoURL: "https://github.com/octo/web.git", DefaultBranch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, start := range map[string]struct {
+		path string
+		body map[string]any
+	}{
+		"a thread":     {"/api/threads", map[string]any{"title": "Go on"}},
+		"a workstream": {"/api/workstreams", map[string]any{"name": "Go on"}},
+	} {
+		for _, carry := range []any{nil, false, true} {
+			body := map[string]any{"projectId": proj.ID, "runOn": "cloud", "branch": "main"}
+			for k, v := range start.body {
+				body[k] = v
+			}
+			if carry != nil {
+				body["carryLocal"] = carry
+			}
+			rec := f.do(f.creatorTok, f.teamWS.ID, "POST", start.path, body)
+			var made struct{ ID string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+			}
+			row, err := f.store.GetCloudThreadSync(f.ctx, made.ID)
+			if carry != true {
+				if !errors.Is(err, db.ErrNotFound) {
+					t.Errorf("%s with carryLocal %v asks the device: %+v, %v", name, carry, row, err)
+				}
+				continue
+			}
+			// The device's own branch comes along, whatever branch the new thread starts from.
+			if err != nil || !row.HandoffPending || row.Mode != "git_overlay" || row.HandoffSourceTargetID != tgt.ID || row.HandoffSourcePath != "/Users/creator/web" || row.HandoffSourceBranch != "" || row.HandoffRequestedBy != f.creator.ID {
+				t.Errorf("%s: %+v, %v", name, row, err)
+			}
+		}
+	}
+}
+
+// A person, and only for what the stopped start offered, can let a thread start without its code.
+func TestStartWithoutCodeIsAPersonsChoice(t *testing.T) {
+	f := newSharingFixture(t)
+	cloudOn(t, f)
+	cloud, err := f.store.EnsureCloudTarget(f.ctx, f.teamWS.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th := f.thread("workspace", false)
+	th.TargetID = cloud.ID
+	if th, err = f.store.UpdateThread(f.ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	stopped := func(without string) {
+		t.Helper()
+		if err := f.store.SetThreadCheckoutStatus(f.ctx, th.ID, &protocol.ThreadCheckoutStatus{Phase: protocol.CheckoutPhaseError, Error: "no code", Without: without}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retry := func(token, without string) *httptest.ResponseRecorder {
+		return f.do(token, f.teamWS.ID, "POST", "/api/threads/"+th.ID+"/checkout/retry", map[string]any{"without": without})
+	}
+	mode := func() string {
+		row, err := f.store.GetCloudThreadSync(f.ctx, th.ID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			t.Fatal(err)
+		}
+		return row.Mode
+	}
+
+	stopped(protocol.CheckoutWithoutCode)
+	token, err := f.authn.IssueTurnTokenForUser(f.ctx, f.teamWS.ID, f.creator.ID, th.ID, "tu-"+randomHex(4), "", "", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := retry(token, protocol.CheckoutWithoutCode); rec.Code != http.StatusForbidden || mode() != "" {
+		t.Errorf("an agent decided it: %d %s", rec.Code, rec.Body)
+	}
+	if rec := retry(f.creatorTok, protocol.CheckoutWithoutLocalWork); rec.Code != http.StatusConflict || mode() != "" {
+		t.Errorf("not what was offered: %d %s", rec.Code, rec.Body)
+	}
+	if rec := retry(f.creatorTok, protocol.CheckoutWithoutCode); rec.Code != http.StatusAccepted || mode() != "empty" {
+		t.Errorf("the person's choice: %d %s, mode %q", rec.Code, rec.Body, mode())
 	}
 }

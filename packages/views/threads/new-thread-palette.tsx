@@ -36,6 +36,7 @@ import {
   cn,
   toast,
 } from "@ton618/ui";
+import { LocalWorkRow, useLocalWorkOffer } from "../cloud/local-work-offer";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
@@ -172,6 +173,7 @@ function NewThreadPaletteBody({
     cloudEnabled: cloudLoading ? undefined : cloudEnabled,
   });
   const cloudProblem = projectPlaceProblem(project, "cloud");
+  const localWork = useLocalWorkOffer(project, onCloud);
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -222,6 +224,7 @@ function NewThreadPaletteBody({
       const thread = await createThread.mutateAsync({
         projectId: project?.id,
         runOn: onCloud ? "cloud" : "target",
+        carryLocal: localWork.carryLocal,
         targetId: onCloud ? undefined : target?.id,
         cwd: onCloud ? undefined : threadCreateCwd(project, target?.id, cwdOnTarget),
         branch: branch || undefined,
@@ -304,6 +307,7 @@ function NewThreadPaletteBody({
       />
 
       <PlaceProblem className="px-4 pb-1.5">{placeProblem}</PlaceProblem>
+      {!placeProblem && <LocalWorkRow offer={localWork} className="px-4 pb-1.5" />}
       {/* Where it runs: machine, branch, model. */}
       <div className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-2 text-caption text-muted-foreground-1">
         <DropdownMenu>

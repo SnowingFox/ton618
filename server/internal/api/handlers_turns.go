@@ -489,47 +489,6 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleRetryCheckout re-runs a thread whose project checkout failed (the Retry fix action).
-func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
-	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
-		return
-	}
-	if s.coordinator.IsTurnActive(threadID) {
-		writeError(w, http.StatusConflict, "turn_already_active", "the thread is already running")
-		return
-	}
-	if !s.startWithout(w, r, threadID) {
-		return
-	}
-	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)})
-	if err != nil {
-		if errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
-			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())
-			return
-		}
-		if errors.Is(err, turn.ErrNothingToRetry) {
-			writeError(w, http.StatusConflict, "nothing_to_retry", err.Error())
-			return
-		}
-		if errors.Is(err, turn.ErrSenderNotDeviceOwner) {
-			writeError(w, http.StatusForbidden, errCodePersonalDevice, personalDeviceMessage)
-			return
-		}
-		if errors.Is(err, turn.ErrParentThreadUnavailable) {
-			writeError(w, http.StatusConflict, "parent_thread_unavailable", err.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "retry_failed", err.Error())
-		return
-	}
-	if rec.ID == "" {
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	writeJSON(w, http.StatusAccepted, s.turnForViewer(r, &rec))
-}
-
 func (s *Server) handleCancelSteer(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
 	if _, ok := s.loadWritableThread(w, r, threadID); !ok {
