@@ -57,8 +57,10 @@ export function CheckoutFixButton({
   view: SetupEnvironmentView & { fix: NonNullable<SetupEnvironmentView["fix"]> };
 }): React.JSX.Element {
   const me = useAuthMe();
-  const places = useProjectPlaces(view.fix.kind === "use_cloud" ? thread.projectId : null);
-  const fix = places.problemAt("cloud")
+  const places = useProjectPlaces(view.fix.kind === "use_cloud" || view.fix.kind === "set_git_address" ? thread.projectId : null);
+  // The address is set by now: what is left is to try again.
+  const addressSet = view.fix.kind === "set_git_address" && Boolean(places.project?.repoUrl?.trim());
+  const fix = addressSet || (view.fix.kind === "use_cloud" && places.problemAt("cloud"))
     ? { kind: "retry" as const, label: CHECKOUT_FIX_LABELS.retry }
     : checkoutFixFor(view.fix, me.data?.userId);
   const retry = useRetryCheckout();
