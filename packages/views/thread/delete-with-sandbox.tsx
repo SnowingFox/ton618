@@ -1,7 +1,9 @@
 import * as React from "react";
-import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useDeleteBot, useDeleteThread, type DeletionChoice } from "@ton618/core";
+import { disksInUse, sameScope, sharedWorkUnsaved, useAskAboutSharedWork, useCore, useDeleteBot, useDeleteThread, type AgreedDeletion, type DeletionChoice } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
+import { agreementEnd, CAPTAIN_CHANGED, captainInCache, useAgreedCaptain } from "../captains/agreed-captain";
 import { onDeletionStart, useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
+import { deletionNotice } from "../common/deletion-notices";
 import { useNavigation } from "../navigation";
 
 /**
@@ -10,6 +12,10 @@ import { useNavigation } from "../navigation";
  */
 interface Question {
   what: "thread" | "captain";
+  /** Its title, when the caller knew it. */
+  name?: string;
+  /** What the person agreed to in the question before this one. */
+  agreed?: AgreedDeletion;
   /** How many cloud sandboxes with work would go too: a captain's integration threads have their own. */
   sandboxes: number;
   deleteBoth: () => void;
@@ -24,9 +30,9 @@ function ask(next: Question | null) {
 }
 onDeletionStart(() => ask(null));
 
-/** What a late answer says instead of asking. It names nothing: the person may no longer see it. */
-export function notDeletedText(what: string, attempt: DeletionAttempt): string {
-  return `The ${attempt.isLatest() ? "" : "other "}${what} wasn't deleted: work in its cloud sandbox isn't saved.`;
+/** What a late answer says instead of asking. Without a name, the person may no longer see what it was. */
+export function notDeletedText(what: string, attempt: DeletionAttempt, name?: string): string {
+  return `${name ?? `The ${attempt.isLatest() ? "" : "other "}${what}`} wasn't deleted: work in its cloud sandbox isn't saved.`;
 }
 
 export function useDeleteAskingAboutSandbox(what: Question["what"]) {
@@ -35,14 +41,23 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
   const mutation = what === "thread" ? thread : captain;
   const askAboutSharedWork = useAskAboutSharedWork();
   const start = useStartDeletion();
-  /** `onDeleted` hears whether the person is still on the page where they deleted it. Only then may it take them elsewhere. */
-  const remove = (id: string, onDeleted?: (onPage: boolean) => void) => {
+  const { queryClient } = useCore();
+  /**
+   * `onDeleted` hears whether the person is still on the page where they deleted it. Only then may it take them elsewhere.
+   * `agreed`: what they were told about a captain. When that is no longer so, nothing is sent or asked any more.
+   */
+  const remove = (id: string, onDeleted?: (onPage: boolean) => void, agreed?: AgreedDeletion, title?: string) => {
     const stillHere = sameScope();
+    const now = () => (agreed ? captainInCache(queryClient, id) : undefined);
+    const ended = () => (agreed ? agreementEnd(agreed, now()) : null);
     const attempt = start();
     const mayAsk = () => attempt.isLatest() && attempt.isOnPage();
     // `from`: the refusal that the person acted on. Without it, this is their first try.
     const run = async (choice: DeletionChoice = {}, from?: number): Promise<void> => {
       if (!stillHere()) return;
+      const before = ended();
+      if (before === "changed") deletionNotice("message", CAPTAIN_CHANGED);
+      if (before) return;
       try {
         await mutation.mutateAsync({ id, ...choice });
       } catch (err) {
@@ -50,15 +65,20 @@ export function useDeleteAskingAboutSandbox(what: Question["what"]) {
         const used = disksInUse(err);
         const work = sharedWorkUnsaved(err);
         const text = (err as Error).message || `Couldn't delete the ${what}`;
+        const why = work || used ? ended() : null;
+        if (why === "changed") return deletionNotice("message", CAPTAIN_CHANGED);
+        const name = why === "gone" ? undefined : (now()?.title ?? title); // gone: maybe no longer theirs to see
         let asked = false;
-        if (work) {
-          asked = mayAsk() && askAboutSharedWork({ work, what, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from);
+        if (why) {
+          // nothing is left to ask about
+        } else if (work) {
+          asked = mayAsk() && askAboutSharedWork({ work, what, name, agreed, problem: choice.save ? text : undefined, retry: (save, at) => run({ ...choice, save }, at) }, from);
         } else if (used && mayAsk()) {
           // Asked again when something ran in between: the answer is about exactly these disks and uses.
-          ask({ what, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
+          ask({ what, name, agreed, sandboxes: used.length, deleteBoth: () => void run({ ...choice, disks: used }) });
           asked = true;
         }
-        if (!asked) toast.error(work || used ? notDeletedText(what, attempt) : text);
+        if (!asked) deletionNotice("error", work || used ? notDeletedText(what, attempt, name) : text);
         return;
       }
       if (!stillHere()) return;
@@ -82,15 +102,20 @@ export function DeleteSandboxDialogHost(): React.JSX.Element {
   );
   const { pathname } = useNavigation();
   React.useEffect(() => ask(null), [pathname]); // it doesn't say what it deletes, so it stays on the page that shows it
+  const now = useAgreedCaptain(current?.agreed, (why) => {
+    ask(null);
+    if (why === "changed") deletionNotice("message", CAPTAIN_CHANGED);
+  });
   // The text stays while the dialog closes.
   const last = React.useRef(current);
-  if (current) last.current = current;
+  if (current) last.current = { ...current, name: now?.title ?? current.name };
   const what = last.current?.what ?? "thread";
+  const name = last.current?.name;
   const many = (last.current?.sandboxes ?? 1) > 1;
   return (
     <Dialog open={current !== null} onOpenChange={(open) => !open && ask(null)}>
       <DialogContent forceBackdrop className="sm:max-w-[380px]" data-slot="delete-sandbox-dialog">
-        <DialogTitle className="pr-6">Delete the {what} and its {many ? "sandboxes" : "sandbox"}?</DialogTitle>
+        <DialogTitle className="pr-6 leading-tight">Delete {name ?? `the ${what}`} and its {many ? "sandboxes" : "sandbox"}?</DialogTitle>
         <DialogDescription>
           {many
             ? `${last.current?.sandboxes} cloud sandboxes of the ${what} and its threads are deleted too, with all work in them that isn't pushed.`

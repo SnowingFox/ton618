@@ -28,6 +28,7 @@ type fakeTurnController struct {
 	steerDelay     time.Duration
 	btwDelay       time.Duration
 	cancelledID    string
+	stoppedAll     bool
 	markedForOwner string
 	approvedID     string
 	approvedDec    protocol.ApprovalDecision
@@ -91,6 +92,13 @@ func (f *fakeTurnController) CancelSteer(_ context.Context, threadID, steerID st
 		return harness.ErrSteerNotFound
 	}
 	return nil
+}
+
+func (f *fakeTurnController) StopAll(ctx context.Context, threadID string) error {
+	f.mu.Lock()
+	f.stoppedAll = true
+	f.mu.Unlock()
+	return f.CancelTurn(ctx, threadID)
 }
 
 func (f *fakeTurnController) CancelTurn(_ context.Context, threadID string) error {
@@ -362,6 +370,12 @@ func TestDrainServerAndPeerHubRelayAndProxy(t *testing.T) {
 	}
 	if err := hub.CancelTurn(ctx, "thread-1"); err != nil || ctrl.cancelledID != "thread-1" {
 		t.Fatalf("CancelTurn failed: err=%v cancelledID=%q", err, ctrl.cancelledID)
+	}
+	if ctrl.stoppedAll {
+		t.Fatal("Stop ended the background work of the turn too")
+	}
+	if err := hub.StopAll(ctx, "thread-1"); err != nil || !ctrl.stoppedAll {
+		t.Fatalf("StopAll failed: err=%v stoppedAll=%v", err, ctrl.stoppedAll)
 	}
 
 	// Verify turn_finished clears ownership and fires OnTurnDone.

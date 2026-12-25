@@ -2,6 +2,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SharedWorkUnsaved } from "../api/shared-work-unsaved";
 import { queryKeys } from "./query-key-factory";
 
+/** What the person agreed to when they confirmed a deletion. A later question about it closes when that is no longer so. */
+export interface AgreedDeletion {
+  id: string;
+  /** What goes and what stays with it, as the first question said it. */
+  terms: string;
+  /** It was in this person's lists then. Only so does its absence say that it is gone. */
+  listed: boolean;
+}
+
 /**
  * A deletion that was refused because work is only in a shared sandbox (TON-430). It lives in the query cache, so it goes with
  * the account, with the workspace, and when the person loses one of the threads (forgetThread, by their ids). It names no
@@ -11,6 +20,9 @@ export interface SharedWorkRefusal {
   work: SharedWorkUnsaved;
   /** What they wanted to delete. */
   what: "thread" | "captain" | "project";
+  /** Its title, when the caller knew it. It goes with everything else here. */
+  name?: string;
+  agreed?: AgreedDeletion;
   /** Why saving it didn't work, after a try. It can name files, so it goes with everything else here. */
   problem?: string;
   /**
@@ -43,7 +55,7 @@ export function useSharedWorkRefusal() {
  */
 export function useAskAboutSharedWork() {
   const client = useQueryClient();
-  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "retry" | "problem">, instead?: number): boolean => {
+  return (refusal: Pick<SharedWorkRefusal, "work" | "what" | "name" | "agreed" | "retry" | "problem">, instead?: number): boolean => {
     const at = ++count;
     const now = client.setQueryData<SharedWorkRefusal>(queryKeys.cloud.sharedWork(), (prev) =>
       (prev?.open ? prev.at : undefined) === instead ? { ...refusal, open: true, at } : prev,

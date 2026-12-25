@@ -132,11 +132,21 @@ func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
 // restart either: dontContinue comes first, so a turn that starts by itself right now is found by cancelTurn.
 // No turn found can also mean that a draining server has just cut it and let the thread go on: once more, then.
 func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
+	return c.stop(ctx, threadID, false)
+}
+
+// StopAll is CancelTurn for a thread that nobody goes on with, because it was deleted or its captain was: background
+// subagents and shells of the turn end too.
+func (c *Coordinator) StopAll(ctx context.Context, threadID string) error {
+	return c.stop(ctx, threadID, true)
+}
+
+func (c *Coordinator) stop(ctx context.Context, threadID string, all bool) error {
 	err := c.dontContinue(ctx, threadID)
-	cancelErr := c.cancelTurn(ctx, threadID)
+	cancelErr := c.cancelTurn(ctx, threadID, all)
 	if errors.Is(cancelErr, ErrNoActiveTurn) {
 		err = c.dontContinue(ctx, threadID)
-		cancelErr = c.cancelTurn(ctx, threadID)
+		cancelErr = c.cancelTurn(ctx, threadID, all)
 	}
 	if err != nil {
 		return err // the turn is stopped, but nobody may believe that this is all
@@ -144,25 +154,32 @@ func (c *Coordinator) CancelTurn(ctx context.Context, threadID string) error {
 	return cancelErr
 }
 
-func (c *Coordinator) cancelTurn(ctx context.Context, threadID string) error {
+func (c *Coordinator) cancelTurn(ctx context.Context, threadID string, all bool) error {
 	c.mu.RLock()
 	m, ok := c.active[threadID]
-	var active harness.ActiveTurn
-	if ok {
-		m.stopped.Store(true)
-		active = m.active
-	}
 	c.mu.RUnlock()
 	if !ok {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
+			if full, ok := p.(FullStopPeer); ok && all {
+				return full.StopAll(ctx, threadID)
+			}
 			return p.CancelTurn(ctx, threadID)
 		}
 		return c.reconcileStuckThread(ctx, threadID)
 	}
+	return c.endTurn(ctx, m, all)
+}
+
+// endTurn stops exactly this turn, whatever runs in its thread now.
+func (c *Coordinator) endTurn(ctx context.Context, m *managedTurn, all bool) error {
+	c.mu.RLock()
+	m.stopped.Store(true)
+	active := m.active
+	c.mu.RUnlock()
 	// If background subagents or shells are running, interrupt only the main turn so
 	// those background tasks keep running (matches Claude Code ESC behaviour). A device that is
 	// away can't answer an interrupt: Stop then ends the whole turn at once (TON-374).
-	if active != nil && !m.device.waiting() {
+	if active != nil && !all && !m.device.waiting() {
 		if interruptible, ok := active.(harness.InterruptibleTurn); ok {
 			if keptAlive, err := interruptible.InterruptMain(ctx); err == nil && keptAlive {
 				return nil

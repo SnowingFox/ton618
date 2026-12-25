@@ -37,6 +37,7 @@ import {
   type ThreadAccess,
 } from "./thread-access";
 import type {
+  CaptainCard,
   ThreadContextUsage,
 } from "../protocol/fleet";
 import type {
@@ -416,6 +417,13 @@ export function useUpdateThread() {
         (prev) => (prev ? detailWithThread(prev, { ...updated, unread: prev.thread.unread }) : prev),
       );
       scheduleThreadRefresh(queryClient, updated.id);
+      if (updated.isCaptain) {
+        // Pinned moves and archived leaves in the sidebar now, not with the next read.
+        queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, (rows) =>
+          rows?.map((c) => (c.id === updated.id ? { ...c, ...updated, unread: c.unread } : c)),
+        );
+        void queryClient.invalidateQueries({ queryKey: queryKeys.captains.all, exact: true });
+      }
       if (vars.patch.targetId !== undefined || vars.patch.machineId !== undefined) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.machines.all });
         void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all });
@@ -439,11 +447,12 @@ export function useSetThreadUnread() {
     queryClient.setQueryData<ThreadDetail>(queryKeys.threads.detail(id), (prev) =>
       prev && Boolean(prev.thread.unread) !== unread ? { ...prev, thread: { ...prev.thread, unread } } : prev,
     );
-    queryClient.setQueriesData<Thread[]>({ queryKey: ["threads", "list"] }, (prev) =>
+    const mark = <T extends Thread>(prev: T[] | undefined) =>
       Array.isArray(prev) && prev.some((t) => t.id === id && Boolean(t.unread) !== unread)
         ? prev.map((t) => (t.id === id ? { ...t, unread } : t))
-        : prev,
-    );
+        : prev;
+    queryClient.setQueriesData<Thread[]>({ queryKey: ["threads", "list"] }, mark);
+    queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, mark);
   };
   return useMutation<{ id: string; unread: boolean }, Error, { id: string; unread: boolean }, { previous: boolean }>({
     mutationFn: ({ id, unread }) => api.setThreadUnread(id, unread),

@@ -16,7 +16,6 @@ export interface SetupTabProps {
   botId: string;
   thread?: Thread;
   onOpenEditDialog?: () => void;
-  onDeleted?: () => void;
   onDemoted?: () => void;
   className?: string;
   /**
@@ -34,7 +33,6 @@ export function SetupTab({
   botId,
   thread,
   onOpenEditDialog,
-  onDeleted,
   onDemoted,
   className,
   only,
@@ -117,7 +115,7 @@ export function SetupTab({
       {!only && (
         <SetupLifecycleCard
           botId={botId}
-          onDeleted={onDeleted}
+          bot={bot}
           onDemoted={onDemoted}
         />
       )}

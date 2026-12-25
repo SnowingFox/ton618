@@ -3,14 +3,21 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // endSandboxOnRequest ends a sandbox for the person who asked. The body is what they decided about. When its
@@ -92,6 +99,10 @@ func confirmedDisks(r *http.Request) []db.CloudDiskUse {
 // deleteThreadAndSandboxes deletes a thread or a captain with everything that goes with it, and then stops what still runs
 // there. A refused deletion changes nothing. It has answered the request when it returns false.
 func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request, th protocol.Thread, missing string) bool {
+	if th.IsCaptain && s.isAgentRequest(r) { // with everything it keeps: that is for a person to decide
+		writeError(w, http.StatusForbidden, "people_only", "only a person can delete a captain")
+		return false
+	}
 	var gone db.ThreadDeletion
 	mayStill := func(ctx context.Context, p auth.Principal) (bool, error) {
 		now, err := s.db.GetThread(ctx, th.ID)
@@ -115,23 +126,70 @@ func (s *Server) deleteThreadAndSandboxes(w http.ResponseWriter, r *http.Request
 		return false
 	}
 	ctx := context.WithoutCancel(r.Context()) // it is deleted, whether or not somebody waits for the answer
-	for _, id := range gone.Threads {
-		s.stopTurn(ctx, id)
+	// What runs now is taken before anybody hears of it: a crew thread can be restored and run again at once.
+	var running []turn.RunningTurn
+	if s.coordinator != nil {
+		running = s.coordinator.RunningTurns(slices.Concat(gone.Threads, crewIDs(gone.Crew), gone.CrewSides))
+	}
+	if ev := (protocol.WorkspaceEvent{WorkspaceID: th.WorkspaceID, Type: "thread.deleted", ThreadID: th.ID}); s.realtimeHub != nil && ev.ScopeToThread(th) {
+		s.realtimeHub.BroadcastWorkspaceEvent(ev)
 	}
 	for _, c := range gone.Crew { // a captain's crew would otherwise fall into the owner's thread list
-		s.stopTurn(ctx, c.ID)
 		s.broadcastThreadUpdated(c)
 	}
-	s.cleanupOrphanDriveBlobs(ctx, gone.DriveBlobKeys)
-	if s.cloud != nil && len(gone.Sandboxes) > 0 {
-		go s.cloud.EndDeletedThreads(ctx, gone.Sandboxes)
+	for _, id := range gone.Connectors {
+		s.reloadConnector(id)
 	}
+	s.cleanupOrphanDriveBlobs(ctx, gone.DriveBlobKeys)
 	go s.cloud.CopiesDeleted(ctx)
+	// The person doesn't wait for the turns: an agent can take seconds to end. A server that stops now cuts the turns itself,
+	// nothing goes on in a deleted or an archived thread, the stored permits end the sandboxes, and the idle rule those of
+	// the crew.
+	go func() {
+		for _, id := range gone.Threads {
+			s.recheckCloudWSThread(id)
+		}
+		ended := stopRunning(ctx, running)
+		if s.cloud != nil && len(gone.Sandboxes) > 0 {
+			s.cloud.EndDeletedThreads(ctx, gone.Sandboxes)
+		}
+		for _, used := range gone.CrewSandboxes {
+			if ended { // else something may still work in one of them, and the idle rule looks later
+				s.cloud.RestUnused(ctx, used)
+			}
+		}
+	}()
 	return true
 }
 
-func (s *Server) stopTurn(ctx context.Context, threadID string) {
-	if s.coordinator != nil && s.coordinator.IsTurnActive(threadID) {
-		_ = s.coordinator.CancelTurn(ctx, threadID)
+func crewIDs(crew []protocol.Thread) []string {
+	ids := make([]string, len(crew))
+	for i, c := range crew {
+		ids[i] = c.ID
 	}
+	return ids
+}
+
+// stopRunning ends these turns with their background work, and says whether all have ended. All at once: an agent that
+// doesn't end when asked is killed only after target.DefaultGracePeriod.
+func stopRunning(ctx context.Context, running []turn.RunningTurn) bool {
+	var left atomic.Int32
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 16)
+	for _, t := range running {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if err := t.StopAll(ctx); err != nil && !errors.Is(err, turn.ErrNoActiveTurn) {
+				log.Printf("thread %s: stop what runs there after its deletion: %s", t.ThreadID, errkind.Of(err))
+			}
+			idle, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if t.Wait(idle) != nil {
+				left.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	return left.Load() == 0
 }

@@ -292,3 +292,14 @@ func (d *DB) MembersOfCloudSandboxes(ctx context.Context, sandboxIDs []string) (
 	}
 	return out, rows.Err()
 }
+
+// CloudSandboxHasOpenThread reports whether a thread that isn't archived works in this sandbox.
+func (d *DB) CloudSandboxHasOpenThread(ctx context.Context, id string) (open bool, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_sandboxes s JOIN threads t ON NOT t.archived
+		AND (t.id = s.thread_id OR EXISTS (SELECT 1 FROM cloud_sandbox_members m WHERE m.sandbox_id = s.id AND m.thread_id = t.id AND m.left_at IS NULL))
+		WHERE s.id = $1)`, id).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("look for open threads of a sandbox: %w", err)
+	}
+	return open, nil
+}

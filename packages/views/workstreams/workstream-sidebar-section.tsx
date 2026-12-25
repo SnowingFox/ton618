@@ -77,7 +77,7 @@ export function SidebarWorkstreamsSection({
       {query.isPending ? (
         <div data-slot="sidebar-workstreams-loading" className="flex flex-col gap-0.5">
           <span className="sr-only">Loading workstreams</span>
-          <CaptainRowSkeleton nameWidth="44%" previewWidth="70%" showCrew={false} />
+          <CaptainRowSkeleton nameWidth="44%" previewWidth="70%" showCrew={false} hasMenu={false} />
         </div>
       ) : rows.length === 0 ? (
         // Multi-line clickable sidebar row (mirrors WorkstreamRow's AppLink geometry); intentionally

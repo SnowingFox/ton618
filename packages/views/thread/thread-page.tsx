@@ -200,11 +200,9 @@ function ThreadPageContent({
       workspacePanelAttention={docks.workspacePanelAttention}
       onToggleWorkspacePanel={docks.handleToggleWorkspacePanel}
       onRename={ws.startTitleEdit}
-      onPinToggle={ws.handlePinToggle}
       onPromoteToCaptain={ws.handlePromoteToCaptain}
       onCompact={send.handleCompact}
       onOpenChanges={() => ws.handleOpenDiff()}
-      onArchiveToggle={ws.handleArchiveToggle}
       onDelete={ws.handleDeleteThread}
     />
   );

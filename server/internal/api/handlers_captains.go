@@ -305,15 +305,6 @@ func (s *Server) buildCaptainCard(ctx context.Context, captain protocol.Thread, 
 	}
 }
 
-func (s *Server) handleListCaptains(w http.ResponseWriter, r *http.Request) {
-	summary, err := s.BuildFleetSummaryForViewer(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r))
-	if err != nil {
-		handleDBError(w, err, "list captains failed")
-		return
-	}
-	writeJSON(w, http.StatusOK, summary.Captains)
-}
-
 func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title              string                    `json:"title"`

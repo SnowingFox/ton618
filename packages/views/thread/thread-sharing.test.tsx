@@ -15,7 +15,8 @@ import {
 import { DropdownMenu, TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ReadOnlyComposer } from "./read-only-composer";
-import { ThreadOverflowMenuItems, ThreadTopBarActions } from "./thread-actions-menu";
+import { ThreadTopBarActions } from "./thread-actions-menu";
+import { ThreadOverflowMenuItems } from "./thread-overflow-menu";
 import { ThreadReadOnlyContext } from "./thread-read-only";
 import { ThreadSharePanel } from "./thread-share-popover";
 import { SetupEnvironmentLine } from "./setup-environment-block";
@@ -90,11 +91,9 @@ const topBar = (thread: Thread, shareOpen?: boolean) => (
     diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
     isStreaming={false}
     onRename={noop}
-    onPinToggle={noop}
     onPromoteToCaptain={noop}
     onCompact={noop}
     onOpenChanges={noop}
-    onArchiveToggle={noop}
     onDelete={noop}
     shareOpen={shareOpen}
   />
@@ -104,23 +103,11 @@ const overflowItems = (thread: Thread) => (
   <DropdownMenu>
     <ThreadOverflowMenuItems
       thread={thread}
-      diffStats={{ fileCount: 0, additions: 0, deletions: 0 } as never}
       isStreaming={false}
-      onRename={noop}
-      onPinToggle={noop}
-      onPromoteToCaptain={noop}
-      onCompact={noop}
-      onOpenChanges={noop}
-      onArchiveToggle={noop}
-      onDelete={noop}
-      onCopyLink={noop}
-      onCopyId={noop}
-      onToggleUnread={noop}
+      tools={{ diffStats: { fileCount: 0, additions: 0, deletions: 0 } as never, onRename: noop, onPromoteToCaptain: noop, onCompact: noop, onOpenChanges: noop, onDelete: noop }}
+      actions={{ togglePin: noop, toggleUnread: noop, toggleArchive: noop, copyLink: noop, copyId: noop }}
       onOpenShare={noop}
       onOpenLarkDialog={noop}
-      showWorkstreamLarkItem={false}
-      boundLarkId=""
-      boundLarkName=""
     />
   </DropdownMenu>
 );

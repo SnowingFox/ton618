@@ -123,7 +123,8 @@ export function useUpdateCaptain() {
       if (card?.id) {
         queryClient.setQueryData(queryKeys.bots.card(card.id), card);
         queryClient.setQueryData<CaptainCard[]>(queryKeys.captains.all, (list) =>
-          list?.map((c) => (c.id === card.id ? card : c)),
+          // The answer has no per-person fields (unread, TON-170): keep the cached one.
+          list?.map((c) => (c.id === card.id ? { ...card, unread: c.unread } : c)),
         );
       }
       invalidateCaptainQueries(queryClient);

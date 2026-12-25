@@ -43,8 +43,7 @@ import {
   type SettingsNavItem,
 } from "@ton618/ui";
 import { CaptainAutomationsPane } from "../automations/captain-automations-pane";
-import { useDeleteAskingAboutSandbox } from "../thread/delete-with-sandbox";
-import { isPathnameForThread, useNavigation } from "../navigation";
+import { useNavigation } from "../navigation";
 import { CaptainLarkPane } from "../settings/connectors/captain-lark-pane";
 import { WorkstreamLarkSettingsPane } from "../workstreams/workstream-lark-dialog";
 import { ThreadSharePanel } from "../thread/thread-share-popover";
@@ -59,6 +58,7 @@ import {
   useCaptainSettingsState,
   type CaptainSettingsPane,
 } from "./captain-settings-store";
+import { askToDeleteCaptain } from "./delete-captain-question";
 
 /** Nav labels and line icons, in Capy's order (TON-170, ref-1). */
 export const CAPTAIN_SETTINGS_NAV: Record<CaptainSettingsPane, { label: string; icon: React.ReactNode }> = {
@@ -409,8 +409,6 @@ function DriveSection({ captain, canEdit }: { captain: CaptainCard; canEdit: boo
   );
 }
 
-type RemoveAction = "demote" | "delete" | null;
-
 function RemoveSection({
   captain,
   canEdit,
@@ -424,9 +422,7 @@ function RemoveSection({
 }): React.JSX.Element {
   const nav = useNavigation();
   const update = useUpdateCaptain();
-  const remove = useDeleteAskingAboutSandbox("captain");
-  const [confirm, setConfirm] = React.useState<RemoveAction>(null);
-  const onPage = isPathnameForThread(nav.pathname, captain.id);
+  const [confirmDemote, setConfirmDemote] = React.useState(false);
 
   const archive = () =>
     update.mutate(
@@ -444,7 +440,7 @@ function RemoveSection({
       { id: captain.id, patch: { isCaptain: false } },
       {
         onSuccess: () => {
-          setConfirm(null);
+          setConfirmDemote(false);
           closeCaptainSettings();
           toast.success("Turned back into a thread");
           nav.push(`/threads/${captain.id}`);
@@ -452,12 +448,6 @@ function RemoveSection({
         onError: (err) => toast.error(err.message || "Couldn’t change it"),
       },
     );
-  const destroy = () =>
-    remove.remove(captain.id, (still) => {
-      setConfirm(null);
-      closeCaptainSettings();
-      if (onPage && still) nav.push("/new");
-    });
 
   return (
     <PaneSection label="Remove">
@@ -468,7 +458,7 @@ function RemoveSection({
             title="Turn back into a thread"
             description="Keeps the chat; its crew becomes ordinary threads"
             control={
-              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirm("demote")}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDemote(true)}>
                 <ArrowDownLeft />
                 Turn back
               </Button>
@@ -492,9 +482,9 @@ function RemoveSection({
           <SettingsRow
             size="roomy"
             title="Delete"
-            description="Deletes it and its integration threads; crew is archived"
+            description="Deletes its chat, memory and files; crew is archived"
             control={
-              <Button type="button" variant="destructiveGhost" size="sm" onClick={() => setConfirm("delete")}>
+              <Button type="button" variant="destructiveGhost" size="sm" onClick={() => askToDeleteCaptain(captain)}>
                 <Trash2 />
                 Delete
               </Button>
@@ -503,29 +493,19 @@ function RemoveSection({
         )}
       </SettingsCard>
 
-      <Dialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+      <Dialog open={confirmDemote} onOpenChange={setConfirmDemote}>
         <DialogContent forceBackdrop className="sm:max-w-[380px]">
-          <DialogTitle className="truncate pr-6">
-            {confirm === "delete" ? `Delete ${captain.title}?` : `Turn ${captain.title} back into a thread?`}
-          </DialogTitle>
+          <DialogTitle className="truncate pr-6">Turn {captain.title} back into a thread?</DialogTitle>
           <DialogDescription>
-            {confirm === "delete"
-              ? "The captain and its integration threads are deleted and its crew is archived. This can’t be undone."
-              : "It stops being a captain. The chat stays, and its crew becomes ordinary threads."}
+            It stops being a captain. The chat stays, and its crew becomes ordinary threads.
           </DialogDescription>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
+            <Button variant="ghost" size="sm" onClick={() => setConfirmDemote(false)}>
               Cancel
             </Button>
-            {confirm === "delete" ? (
-              <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={destroy}>
-                {remove.isPending ? "Deleting…" : "Delete"}
-              </Button>
-            ) : (
-              <Button variant="outline" size="sm" disabled={update.isPending} onClick={demote}>
-                Turn back
-              </Button>
-            )}
+            <Button variant="outline" size="sm" disabled={update.isPending} onClick={demote}>
+              Turn back
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
