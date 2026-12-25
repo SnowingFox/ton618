@@ -32,6 +32,8 @@ func noteNotNewest(ctx context.Context, ss CloudSyncStore, row db.CloudThreadSyn
 		return nil
 	}
 	row.HandoffSummary.NotNewest = why
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) // the time for packing may be what ran out
+	defer cancel()
 	_, err := ss.UpsertCloudThreadSync(ctx, row)
 	return err
 }

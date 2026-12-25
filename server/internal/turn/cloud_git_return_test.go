@@ -6,11 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -23,6 +26,14 @@ type realDevice struct {
 
 func (d realDevice) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return d.live, nil
+}
+
+// outOfTime is a sandbox that answers a request to pack only when the time for it is over.
+type outOfTime struct{ *syncNodeRuntime }
+
+func (outOfTime) CloudSync(ctx context.Context, _ cloudsync.Request) (cloudsync.Response, error) {
+	<-ctx.Done()
+	return cloudsync.Response{}, ctx.Err()
 }
 
 // A thread brings local work into the cloud, works there, and goes back to the device (TON-372).
@@ -128,6 +139,28 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		}
 		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult != nil {
 			t.Errorf("stored: %+v, %v", row, err)
+		}
+	})
+	t.Run("no time was left to save the newest work", func(t *testing.T) {
+		e, dev, _ := start(t)
+		th, err := e.pg.GetThread(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live, err := e.pg.GetLiveThreadSandbox(ctx, th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, e.cwds[0], "mine.txt", "newer than the last save\n")
+		sandboxNode := e.resolver.sandbox
+		e.resolver.sandbox = outOfTime{sandboxNode.(*syncNodeRuntime)}
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if _, _, err := e.coord.CaptureCloudChanges(short, sandbox.NodeIDFor(live.ID), th, th.WorktreePath); err == nil {
+			t.Fatal("it was saved after all")
+		}
+		if th = back(t, e); th.WorktreePath != "" || readFileStr(t, dev, "mine.txt") != "mine\n" {
+			t.Errorf("an older state came back: worktree %q, file %q", th.WorktreePath, readFileStr(t, dev, "mine.txt"))
 		}
 	})
 	t.Run("a return that can't work is a person's choice", func(t *testing.T) {

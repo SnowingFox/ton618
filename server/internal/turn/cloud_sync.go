@@ -639,6 +639,9 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	}
 	sbSync, err := c.resolveSandboxSyncNode(ctx, thread, sandboxNodeID)
 	if err != nil {
+		if row.Mode != "folder" {
+			err = errors.Join(err, noteNotNewest(ctx, ss, row, "the sandbox couldn't be reached"))
+		}
 		return true, "", err
 	}
 	now := time.Now().UTC()
