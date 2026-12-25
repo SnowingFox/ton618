@@ -98,8 +98,8 @@ func (c *Coordinator) Wake(ctx context.Context, threadID string, input StartTurn
 }
 
 // AutoWakeCaptain delivers a server-initiated nudge to a captain the way a crew update does
-// (steers a live turn, else starts one) and counts it toward the auto-wake cap. In the queue it counts once its turn
-// starts, and what waits for a person never does. causedBy: see Wake.
+// (steers a live turn, else starts one) and counts it toward the auto-wake cap. In the queue it holds its
+// slot and counts once its turn starts (takenWakes), and what waits for a person never does. causedBy: see Wake.
 func (c *Coordinator) AutoWakeCaptain(ctx context.Context, captainID, message string, source *protocol.MessageSource, causedBy string) error {
 	res, err := c.Wake(ctx, captainID, StartTurnInput{Message: message, AutoWake: true, CountsAsWake: true, Source: source}, causedBy)
 	if err != nil || res.Queued == nil {

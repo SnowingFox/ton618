@@ -61,6 +61,7 @@ type crewWakeCoalescer struct {
 	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
 	dropped        func(botID string, source *protocol.MessageSource) // updates that the cap holds back
 	crewDone       func(botID string) bool                            // no crew of the bot works any more
+	taken          func(botID string) (int, error)                    // takenWakes, nil = consecutive alone
 	pastCap        map[string]bool                                    // the end of a batch that went past the cap
 	delivering     int
 	idle           chan struct{} // closed when delivering is 0 again
@@ -163,8 +164,14 @@ func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
 			evs = append(evs, ev)
 		}
 	}
+	taken := w.ConsecutiveCount(botID)
+	if w.taken != nil {
+		if n, err := w.taken(botID); err == nil { // else it goes out: one wake too many is better than a lost question
+			taken = n
+		}
+	}
 	w.mu.Lock()
-	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
+	over, passed := taken >= w.maxConsecutive, w.pastCap[botID]
 	w.mu.Unlock()
 	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
 		if len(evs) > 0 && w.dropped != nil {
@@ -824,13 +831,21 @@ func (w *crewWakeCoalescer) allows(botID string) bool {
 	if w == nil {
 		return true
 	}
+	taken := w.ConsecutiveCount(botID)
+	if w.taken != nil {
+		n, err := w.taken(botID)
+		if err != nil {
+			return false // asked again later
+		}
+		taken = n
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	limit := w.maxConsecutive
 	if limit <= 0 {
 		limit = maxConsecutiveAutoWakes
 	}
-	return !w.stopped && w.consecutive[strings.TrimSpace(botID)] < limit
+	return !w.stopped && taken < limit
 }
 
 // count takes one slot of botID's consecutive auto-wake budget.
