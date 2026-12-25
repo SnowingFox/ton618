@@ -169,13 +169,14 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	if conn.Domain != "" {
 		patch.ProviderDomain = strp(conn.Domain)
 	}
+	memoryLost := wasPaused && (startedFresh || r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause)
 	if wasPaused {
 		patch.ExpiresAt = timepp(&expires)
 		patch.BumpExecution = true
 		patch.Op = &r.OpSeq
 		patch.LastRunningAt = &now
 		mode := "restore"
-		if startedFresh || r.PauseMode == "filesystem" || !e.driver.Capabilities().MemoryPause {
+		if memoryLost {
 			mode = "reboot"
 		}
 		r, err = s.transition(ctx, r, protocol.CloudSandboxRunning, patch, &db.CloudEventRow{Type: protocol.CloudEventResumed, ActorKind: protocol.CloudActorProvider,
@@ -225,7 +226,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		return nil, err
 	}
 	s.setConn(r.ID, conn)
-	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused}
+	started := &Started{Row: r, Conn: conn, NodeID: NodeIDFor(r.ID), Resumed: wasPaused, Reused: !wasPaused, MemoryLost: memoryLost}
 	if berr := s.bootstrap(ctx, req, started); berr != nil {
 		if wasPaused {
 			s.cleanupFailedPausedResume(started.Row, e, berr.Error(), ctx.Err() == nil && r.UseCount == 0)

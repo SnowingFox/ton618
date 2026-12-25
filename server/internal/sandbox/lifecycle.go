@@ -46,8 +46,11 @@ type Started struct {
 	Snapshot *db.CloudSnapshotRow // the snapshot it started from (nil = template)
 	// SnapshotUnavailable: a snapshot existed but could not be used (evicted/broken).
 	SnapshotUnavailable bool
-	// RestartedAgent: the daemon had to be started again (filesystem-only resume).
+	// RestartedAgent: the daemon had to be started again. That alone says nothing about the other programs: after a pause with
+	// memory they still run, and only the agent didn't come back in time.
 	RestartedAgent bool
+	// MemoryLost: it was paused or started without its memory, so no program from before runs any more.
+	MemoryLost bool
 	// Reused: the sandbox was already running (a later turn on the same sandbox).
 	Reused bool
 	// agentFile is the version that the agent's file was settled for in this start ("" = it wasn't), see uploadAgent.
