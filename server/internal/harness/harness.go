@@ -493,13 +493,6 @@ func ExtractPlanTitle(markdown string) string {
 	return "Implementation Plan"
 }
 
-func truncateString(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return strings.TrimSpace(s[:maxLen]) + "..."
-}
-
 // BuildEditToolDiff constructs a JSON-encoded DiffFileSummary when an edit/write tool input contains patchable text.
 func BuildEditToolDiff(toolName string, input map[string]any) json.RawMessage {
 	if len(input) == 0 {

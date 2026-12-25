@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
@@ -346,7 +347,7 @@ func isAuthRejected(low string) bool {
 // rawDetail keeps the provider's first error line (never a stack trace) for the user's own
 // routes, so a key problem stays debuggable: "\n\nDetails: API Error: 401 invalid x-api-key".
 func rawDetail(msg string) string {
-	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(msg), "\n", 2)[0])
+	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(hiddentoken.Hide(msg)), "\n", 2)[0])
 	if line == "" {
 		return ""
 	}

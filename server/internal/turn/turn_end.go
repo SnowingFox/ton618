@@ -41,6 +41,7 @@ type chatAnswerStore interface {
 // sendCrewUpdate. While something can't be stored, the turn counts as running in the database: a hold is
 // not ready, and the thread's queue waits. The queue sweeper tries again.
 func (c *Coordinator) writeTurnEnd(ctx context.Context, e turnEnd) (update *db.CrewUpdate) {
+	e = e.withoutTokens()
 	for try := 1; ; try++ {
 		u, err := c.storeTurnEnd(ctx, &e)
 		if u != nil {

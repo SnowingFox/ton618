@@ -8,6 +8,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/machines/lifecycle"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -53,7 +54,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		Sandbox            string                    `json:"sandbox"` // cloud crew: "new" (default), "share", or the crew thread to share with (TON-430)
 		messageShares
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -423,7 +424,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	title := strings.TrimSpace(in.Title)
+	title := hiddentoken.Hide(strings.TrimSpace(in.Title))
 	titleSource := "default"
 	if title != "" && title != "New Thread" && title != "New Captain" {
 		titleSource = "user"

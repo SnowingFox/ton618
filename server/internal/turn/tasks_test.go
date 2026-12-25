@@ -80,6 +80,30 @@ func TestPriorTaskInterruptedThenUpdatedInPlace(t *testing.T) {
 	}
 }
 
+func TestAnEarlierTasksUpdateHasNoToken(t *testing.T) {
+	store := newMemStore()
+	store.threads["th"] = protocol.Thread{ID: "th", WorkspaceID: "default", TargetID: "local-target", Title: "T", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusIdle}
+	reg := harness.NewRegistry(nil)
+	reg.Register(&fakeRunner{id: protocol.HarnessClaudeCode, run: func(_ context.Context, req harness.TurnRequest, cb harness.Callbacks) (*harness.TurnOutcome, error) {
+		prior := cb.LookupTask("k", "")
+		if prior == nil {
+			cb.OnEvent(protocol.StreamEvent{Type: "task_started", TurnID: req.TurnID, TaskID: "k", Task: &protocol.BackgroundTask{ID: "k", Title: "build", Status: protocol.BackgroundTaskRunning}})
+			return &harness.TurnOutcome{}, nil
+		}
+		prior.Summary = "it is " + ownToken
+		cb.UpdatePriorTask(*prior, protocol.StreamEvent{Type: "task_completed", TaskID: "k", Status: "stopped", Summary: prior.Summary, Task: prior})
+		return &harness.TurnOutcome{}, nil
+	}})
+	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}, reg, nil, nil)
+	for _, message := range []string{"one", "two"} {
+		if _, err := c.StartTurn(context.Background(), "th", turn.StartTurnInput{Message: message}); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.WaitThreadIdle(context.Background(), "th")
+	}
+	hidden(t, "the earlier task", seen(t, store, "th"))
+}
+
 func TestResumeTaskStartsTurnWithSendMessagePrompt(t *testing.T) {
 	store := newMemStore()
 	store.threads["thr-rs"] = protocol.Thread{ID: "thr-rs", WorkspaceID: "default", TargetID: "local-target",

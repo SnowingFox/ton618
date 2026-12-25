@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -87,6 +88,7 @@ func (c *Coordinator) autoTitleAsync(
 		}
 	}
 
+	rawTitle = hiddentoken.Hide(rawTitle)
 	cleaned := CleanGeneratedTitle(rawTitle)
 	if cleaned == "" {
 		if attempted && strings.TrimSpace(rawTitle) != "" {

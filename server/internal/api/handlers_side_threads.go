@@ -74,7 +74,7 @@ func (s *Server) handleCreateSideThread(w http.ResponseWriter, r *http.Request) 
 		// Harness may be sent by older clients; it must be the parent's (locked).
 		Harness protocol.HarnessID `json:"harness"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

@@ -4,6 +4,8 @@ import (
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 )
 
 // MaxActivityLen caps a live-activity line.
@@ -69,6 +71,7 @@ func firstLine(s string) string {
 }
 
 func truncate(s string, max int) string {
+	s = hiddentoken.Hide(s) // half a token would have no format any more
 	if utf8.RuneCountInString(s) <= max {
 		return s
 	}

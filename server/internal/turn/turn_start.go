@@ -13,6 +13,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -33,6 +34,7 @@ func (c *Coordinator) StartTurn(ctx context.Context, threadID string, input Star
 // is made of. While turns are held it returns db.ErrTurnsHeld, and ErrNeedsPerson when the route refuses its cause
 // (StartOrHold stores the message for both).
 func (c *Coordinator) startTurn(ctx context.Context, threadID string, input StartTurnInput, reserved *managedTurn, queued []string) (protocol.TurnRecord, error) {
+	input = input.withoutTokens()
 	if strings.TrimSpace(input.Message) == "" && len(input.Attachments) == 0 {
 		return protocol.TurnRecord{}, ErrMessageRequired
 	}
@@ -396,7 +398,7 @@ func (c *Coordinator) dropMainCheckoutWorktree(ctx context.Context, thread proto
 }
 
 func deriveThreadTitle(msg string) string {
-	line := strings.TrimSpace(strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n")[0])
+	line := strings.TrimSpace(strings.Split(strings.ReplaceAll(hiddentoken.Hide(msg), "\r\n", "\n"), "\n")[0])
 	if len(line) > 72 {
 		return strings.TrimSpace(line[:72]) + "..."
 	}

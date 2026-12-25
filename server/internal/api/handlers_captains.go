@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -613,13 +614,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		s.pruneIncompatibleCrewPlacement(ctx, &existing)
 	}
 	if in.Title != nil {
-		trimmed := strings.TrimSpace(*in.Title)
+		trimmed := hiddentoken.Hide(strings.TrimSpace(*in.Title))
 		if trimmed != "" {
 			existing.Title = trimmed
 			existing.TitleSource = "user"
 		}
 	} else if in.Name != nil {
-		trimmed := strings.TrimSpace(*in.Name)
+		trimmed := hiddentoken.Hide(strings.TrimSpace(*in.Name))
 		if trimmed != "" {
 			existing.Title = trimmed
 			existing.TitleSource = "user"

@@ -37,6 +37,8 @@ type Normalizer struct {
 	unstored  int  // events since the blocks were last stored
 	turnEnded bool // the turn's last event is in the blocks
 	held      heldEvents
+	open      []*openText // ends of streaming text that can become a token
+	watching  bool        // a timer looks at open
 
 	mu             sync.Mutex
 	blocks         *turnblocks.State
@@ -46,6 +48,7 @@ type Normalizer struct {
 	retrying       *protocol.TurnRetry // the wait of the last turn_retrying, until the model says something
 	lastUsage      *protocol.TurnUsage
 	finalText      strings.Builder
+	wrote          bool // the agent has written something, also when it still waits (open)
 }
 
 // NewNormalizer creates a per-turn Normalizer.
@@ -107,7 +110,10 @@ func (n *Normalizer) Reconnecting() bool {
 func (n *Normalizer) HasVisibleOutput() bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	visible := false
+	visible := n.wrote
+	if visible {
+		return true
+	}
 	n.blocks.Each(func(blk *protocol.ChatBlock) bool {
 		switch blk.Kind {
 		case protocol.BlockKindToolCall:
@@ -127,7 +133,8 @@ const maxUnstoredEvents = 256
 
 // Emit persists ev in thread_events (assigning monotonic seq), updates the turn's blocks, stores
 // them when one begins or ends, and broadcasts the event to thread WS subscribers. While the database
-// is away ev waits in memory (hold): then there is no record yet, and no error.
+// is away ev waits in memory (hold), and so does a piece of text that can be the start of a token (openText): then there is no
+// record yet, and no error.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
 	if ev.TurnID == "" {
 		ev.TurnID = n.turnID
@@ -140,8 +147,7 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	}
 	// The cumulative session snapshot is server-internal: it never leaves with the event.
 	e.usage, ev.UsageSnapshot = ev.UsageSnapshot, nil
-	// TON-348: a GitHub token in tool output never reaches the transcript or other clients.
-	redactEventGitHubTokens(&ev)
+	ev = hideInEvent(ev)
 
 	// Ensure plan_proposed always carries a normalized Overview for floating plan trays.
 	if ev.Type == "plan_proposed" && ev.Overview == "" && ev.Markdown != "" {
@@ -151,7 +157,9 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
 	n.waitForRoom()
+	n.endOpen(ctx, ev)
 	n.mu.Lock()
+	n.wrote = n.wrote || ((ev.Type == "text_delta" || ev.Type == "thinking_delta") && ev.Delta != "")
 	switch ev.Type {
 	case "turn_retrying":
 		n.retrying = retryOf(ev)
@@ -184,14 +192,12 @@ func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protoco
 	}
 	n.mu.Unlock()
 
-	e.ev = ev
-	if len(n.held.events) == 0 {
-		if rec, err := n.storeEvent(ctx, e); !db.Away(err) {
-			return rec, err
-		}
+	ev, send := n.passPieces(ev)
+	if !send {
+		return protocol.ThreadEventRecord{}, nil
 	}
-	n.hold(e)
-	return protocol.ThreadEventRecord{}, nil
+	e.ev = ev
+	return n.put(ctx, e)
 }
 
 // storeEvent gives an event its block and its number, stores it and tells the subscribers. Callers hold emitMu.
@@ -251,6 +257,7 @@ func (n *Normalizer) storeEvent(ctx context.Context, e *emitted) (protocol.Threa
 func (n *Normalizer) FlushDirty(ctx context.Context) {
 	n.emitMu.Lock()
 	defer n.emitMu.Unlock()
+	n.endOpenIf(ctx, func(*openText) bool { return true })
 	n.mu.Lock()
 	n.blocks.EndStreaming(time.Now().UTC().Format(time.RFC3339Nano))
 	n.mu.Unlock()

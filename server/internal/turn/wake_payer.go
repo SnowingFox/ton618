@@ -114,6 +114,8 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	if !ok {
 		return SendResult{}, ErrQueueUnavailable
 	}
+	input.Source = sendSource(ctx, input)
+	input = input.withoutTokens()
 	if strings.TrimSpace(input.Message) == "" {
 		return SendResult{}, ErrMessageRequired
 	}

@@ -183,7 +183,7 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 		GitHubIssueNumber int      `json:"githubIssueNumber"`
 		DueAt             string   `json:"dueAt"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -351,7 +351,7 @@ func (s *Server) handleUpdateIssue(w http.ResponseWriter, r *http.Request) {
 		Labels           *[]string           `json:"labels"`
 		DueAt            nullableStringField `json:"dueAt"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -486,7 +486,7 @@ func (s *Server) handleAddIssueLink(w http.ResponseWriter, r *http.Request) {
 		PRNumber int                    `json:"prNumber"`
 		PRURL    string                 `json:"prUrl"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -574,7 +574,7 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Body string `json:"body"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -876,7 +876,7 @@ func (s *Server) handleImportGitHubIssues(w http.ResponseWriter, r *http.Request
 		Numbers   []int  `json:"numbers"`
 		State     string `json:"state"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

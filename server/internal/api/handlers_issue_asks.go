@@ -129,7 +129,7 @@ func (s *Server) handleAskIssue(w http.ResponseWriter, r *http.Request) {
 		AllowOther *bool                     `json:"allowOther"`
 		For        string                    `json:"for"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -169,7 +169,7 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 		Answer  string `json:"answer"`
 		Skipped bool   `json:"skipped"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

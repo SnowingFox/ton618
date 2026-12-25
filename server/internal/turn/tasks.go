@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -76,7 +77,8 @@ func (c *Coordinator) updatePriorTask(ctx context.Context, threadID string, task
 		return
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	cp := task
+	ev = hiddentoken.In(ev)
+	cp := hiddentoken.In(task)
 	blk.Task = &cp
 	blk.Title = cp.Title
 	blk.Status = string(cp.Status)

@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -237,7 +238,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if in.Title != nil {
-		trimmedTitle := strings.TrimSpace(*in.Title)
+		trimmedTitle := hiddentoken.Hide(strings.TrimSpace(*in.Title))
 		if trimmedTitle != "" {
 			existing.Title = trimmedTitle
 			existing.TitleSource = "user"
