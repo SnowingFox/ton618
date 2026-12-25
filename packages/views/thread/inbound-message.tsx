@@ -38,6 +38,12 @@ function statusLabel(status: string | undefined): string {
   return status.replace(/_/g, " ");
 }
 
+/** The crew that are just done stand last: a narrow line starts with what somebody has to look at. */
+function crewNeedingALookFirst(items: readonly MessageSourceItem[]): MessageSourceItem[] {
+  const isDone = (it: MessageSourceItem) => it.status === "completed" || it.status === "cancelled";
+  return [...items.filter((it) => !isDone(it)), ...items.filter(isDone)];
+}
+
 /* -------------------------------------------------------------------------- */
 /* View                                                                       */
 /* -------------------------------------------------------------------------- */
@@ -272,12 +278,12 @@ function MessageFromLine({
       // The crew chips carry their own thread glyph.
       if (message.items.length > 0) icon = null;
       from = message.items.length > 0 ? (
-        <span className="inline-flex min-w-0 items-center gap-x-1">
-          {message.items.map((it, idx) => (
-            <React.Fragment key={`${it.threadId || it.threadCode}-${idx}`}>
+        <span data-slot="inbound-crew" className="inline-flex min-w-0 flex-wrap items-center justify-end gap-x-1">
+          {crewNeedingALookFirst(message.items).map((it, idx) => (
+            <span key={`${it.threadId || it.threadCode}-${idx}`} className="inline-flex min-w-0 items-center gap-x-1">
               <ThreadRefChip threadId={it.threadId || undefined} threadCode={it.threadCode} className={chipClass} footer={itemSection?.(it)} />
               {it.status && it.status !== "completed" && <span className="shrink-0">{statusLabel(it.status)}</span>}
-            </React.Fragment>
+            </span>
           ))}
         </span>
       ) : (

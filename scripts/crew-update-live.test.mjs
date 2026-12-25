@@ -95,5 +95,30 @@ describe.skipIf(!hasChromium())("a failed crew in a real browser (TON-496)", () 
         }
       });
     }
+
+    test(`${width}px: in a large batch every crew can be read, the ones that need a look first`, async () => {
+      const page = await mountChat(browser, { script, css, width, height });
+      try {
+        const item = (n, status) => ({ threadId: `crew-${n}`, threadCode: `TH-28${n}`, title: `Work ${n}`, status });
+        const source = { kind: "crew_update", items: [item(10, "completed"), item(11, "completed"), item(12, "completed"), item(13, "completed"), item(14, "question_requested"), item(15, "failed")] };
+        await page.evaluate(([t]) => window.fixture.hydrate([t], []), [turn("cb", "[crew update]", { senderUserId: undefined, source })]);
+        const items = page.locator('[data-transcript-turn="cb"] [data-slot="inbound-crew"] > span');
+        await items.first().waitFor();
+        const texts = await items.allInnerTexts();
+        expect(texts.map((t) => t.replace(/\s+/g, " ").trim())).toEqual(["TH-2814 question requested", "TH-2815 failed", "TH-2810", "TH-2811", "TH-2812", "TH-2813"]);
+        // Nothing is cut off: every one lies within each box around it.
+        const cut = await items.evaluateAll((els) => els.filter((el) => {
+          const r = el.getBoundingClientRect();
+          for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+            const box = up.getBoundingClientRect();
+            if (getComputedStyle(up).overflowX !== "visible" && (r.left < box.left - 1 || r.right > box.right + 1)) return true;
+          }
+          return r.left < 0 || r.right > innerWidth;
+        }).length);
+        expect(cut).toBe(0);
+      } finally {
+        await page.close();
+      }
+    });
   }
 });
