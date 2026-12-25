@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { CoreProvider, createDefaultQueryClient, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
+import { applyWorkspaceEventToQueryClient, CoreProvider, createDefaultQueryClient, useComposerStore, useProjects, type ExecutionTarget, type PlatformAdapter, type Thread } from "@ton618/core";
 import { Button, Toaster, TooltipProvider } from "@ton618/ui";
 import { CaptainDialogHost } from "../../captains/captain-dialog";
 import { openEditCaptainDialog, openNewCaptainDialog } from "../../captains/captain-dialog-store";
@@ -96,9 +96,13 @@ function Page(): React.JSX.Element {
   }
 }
 
+const queryClient = createDefaultQueryClient();
+/** A test calls it when it changed a project "in another tab": what the server's event does here. */
+(window as unknown as { projectsUpdated: () => void }).projectsUpdated = () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never);
+
 createRoot(document.getElementById("root")!).render(
   <MemoryRouter>
-    <CoreProvider platform={platform} queryClient={createDefaultQueryClient()} autoConnectWorkspaceEvents={false}>
+    <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
       <WebNavigationProvider>
         <TooltipProvider>
           <Page />

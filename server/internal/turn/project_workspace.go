@@ -27,6 +27,13 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		return false
 	}
 	ws.systemInstructions = proj.Instructions
+	if why, err := c.StaysWithoutCode(ctx, *thread); err != nil || why != "" {
+		if err == nil {
+			err = &ProjectFolderError{Message: why}
+		}
+		c.refuseProjectFolder(ctx, l, c.newCheckoutReporter(*thread, proj, tgtCfg), err)
+		return false
+	}
 	if why := proj.PlaceProblem(tgtCfg); why != "" && ownFolder {
 		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
 		return false

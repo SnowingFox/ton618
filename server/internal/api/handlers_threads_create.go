@@ -21,6 +21,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		MachineID       string `json:"machineId"`
 		RunOn           string `json:"runOn"`           // "cloud" | "target" (cloud sandbox when Cloud is on; legacy lazy cloud machine otherwise)
 		CarryLocal      bool   `json:"carryLocal"`      // explicit opt-in (TON-213): upload local folder / git overlay on first cloud turn
+		LocalWorkSource string `json:"localWorkSource"` // what the person agreed to bring (GET local-work)
 		MachineSize     string `json:"machineSize"`     // optional size for lazy cloud machine
 		MachineProvider string `json:"machineProvider"` // optional provider for lazy cloud machine
 		Visibility      string `json:"visibility"`      // "workspace" | "private"
@@ -297,6 +298,10 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 		s.refuseOnlyYouSharing(ctx, w, in.ProjectID, strings.TrimSpace(in.Visibility) == "workspace") {
 		return
 	}
+	bring, ok := s.askedLocalWork(w, r, in.CarryLocal, in.LocalWorkSource, protocol.Thread{WorkspaceID: wsID, ProjectID: strings.TrimSpace(in.ProjectID), Cwd: strings.TrimSpace(in.Cwd)}, targetID)
+	if !ok {
+		return
+	}
 	// Check the effective route, including a captain's crew or project default.
 	if !s.refuseForeignPersonalRoute(w, r, wsID, routeID) {
 		return
@@ -511,12 +516,12 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 	crewSandbox := placeCrew(ctx, created) // before its first turn, which would start a sandbox of its own
 	running := s.runningBeforeCrew(ctx, s.cloudCallerOf(r), created, crewSandbox)
-	if in.CarryLocal && isCloudTargetID(created.TargetID) {
-		s.prepareCloudHandoff(ctx, r, protocol.Thread{
-			ProjectID: created.ProjectID,
-			Cwd:       strings.TrimSpace(in.Cwd),
-			// No branch: in.Branch is where the new thread starts, not what is checked out on the device (TON-372).
-		}, created, true)
+	if bring != nil {
+		// No branch: in.Branch is where the new thread starts, not what is checked out on the device (TON-372).
+		if err := s.recordHandoff(ctx, r, *bring, created, ""); err != nil {
+			handleDBError(w, err, "couldn't keep the choice to bring local work")
+			return
+		}
 	}
 
 	// Link and transition the requested issue before launching any initial turn so the agent sees it immediately.

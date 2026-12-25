@@ -144,12 +144,15 @@ type Summary struct {
 	LeftOut      []string `json:"leftOut,omitempty"`      // the first maxLeftOutNames names
 	LeftOutCount int      `json:"leftOutCount,omitempty"` // all of them
 	names        bool
-	// NotNewest is the server's own note on a stored bundle: why the work that came after it isn't in it.
+	// NotNewest is the server's own note on a stored copy: why the work that came after it isn't in it.
 	NotNewest string `json:"notNewest,omitempty"`
 }
 
 // AllUndone is NotNewest when the sandbox has nothing of its own any more. That is a result, not a failure.
 const AllUndone = "everything was undone there"
+
+// NotFinished is NotNewest while a save runs, and after one that never came to its end.
+const NotFinished = "the last save didn't finish"
 
 func (s *Summary) check(l Limits) error {
 	l = l.Normalized()

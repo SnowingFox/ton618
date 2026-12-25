@@ -102,6 +102,8 @@ export interface CreateThreadInput {
   runOn?: "cloud" | "target";
   /** Explicit opt-in (TON-213): upload local folder / git overlay on first cloud turn. */
   carryLocal?: boolean;
+  /** With carryLocal: ProjectLocalWork.source of the work the person agreed to. 409 local_work_changed when it is another one now. */
+  localWorkSource?: string;
   /** Size id from the Cloud size ladder (GET /api/cloud); default: the project's or "large". */
   cloudSize?: string;
   /** @deprecated cloud machines (operator-only). */

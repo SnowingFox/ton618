@@ -34,6 +34,20 @@ func (c *Coordinator) startsWithoutCode(ctx context.Context, threadID string) (b
 	return row.Mode == cloudModeEmpty, err
 }
 
+// withoutCodeStays is why a thread that a person started without its project's code can't work on a device: there it would open
+// the project's folder. The choice holds as long as the thread does.
+const withoutCodeStays = "This thread was started without the code of its project, so it stays in the cloud. Start a new thread to work in the project's folder"
+
+// StaysWithoutCode returns that reason for such a thread, and for a side chat of one, "" for every other. When nobody can say it,
+// the error stops the caller.
+func (c *Coordinator) StaysWithoutCode(ctx context.Context, thread protocol.Thread) (string, error) {
+	empty, err := c.startsWithoutCode(ctx, firstNonEmptyStr(strings.TrimSpace(thread.ParentThreadID), thread.ID))
+	if err != nil || !empty {
+		return "", err
+	}
+	return withoutCodeStays, nil
+}
+
 // codeOnlyOnDevice stops a start, before there is a sandbox, when the project's code is only on a device and nobody handed it
 // over. A thread that has a sandbox goes on: what it works on is there.
 func (c *Coordinator) codeOnlyOnDevice(ctx context.Context, l turnLaunch, thread protocol.Thread, proj *protocol.Project) error {
@@ -41,13 +55,18 @@ func (c *Coordinator) codeOnlyOnDevice(ctx context.Context, l turnLaunch, thread
 	if !ok || proj == nil || strings.TrimSpace(proj.RepoURL) != "" || c.goesOnWithoutGit(ctx, l, thread) {
 		return nil
 	}
-	device := c.projectDeviceName(ctx, *proj, &thread)
-	if device == "" {
-		return nil // empty on purpose
-	}
 	row, err := cloudThreadSync(ctx, ss, thread.ID)
 	if err != nil {
 		return err
+	}
+	name := firstNonEmptyStr(strings.TrimSpace(proj.Name), "This project")
+	if row.HandoffPending && row.Mode == "git_overlay" {
+		// Asked for were the changes on top of a clone. Without an address that would become a copy of the whole folder.
+		return &codeMissingError{line: name + " has no Git address any more, so the local work has nothing to go on top of", fix: protocol.CheckoutFixGitAddress, without: protocol.CheckoutWithoutCode}
+	}
+	device := c.projectDeviceName(ctx, *proj, &thread)
+	if device == "" {
+		return nil // empty on purpose
 	}
 	if row.HandoffPending || row.Mode == "folder" || row.Mode == cloudModeEmpty {
 		return nil
@@ -55,16 +74,17 @@ func (c *Coordinator) codeOnlyOnDevice(ctx context.Context, l turnLaunch, thread
 	if c.hasLiveSandbox(ctx, thread.ID) {
 		return nil
 	}
-	name := firstNonEmptyStr(strings.TrimSpace(proj.Name), "This project")
 	return &codeMissingError{line: name + " has no Git address, and its code is only on " + device, fix: protocol.CheckoutFixGitAddress, without: protocol.CheckoutWithoutCode}
+}
+
+type liveSandboxStore interface {
+	GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
 }
 
 // hasLiveSandbox reports whether the thread may have a sandbox with work in it. Not known counts as yes: nobody is offered to
 // start without code where there may be some.
 func (c *Coordinator) hasLiveSandbox(ctx context.Context, threadID string) bool {
-	live, ok := c.store.(interface {
-		GetLiveThreadSandbox(ctx context.Context, threadID string) (db.CloudSandboxRow, error)
-	})
+	live, ok := c.store.(liveSandboxStore)
 	if !ok {
 		return false
 	}

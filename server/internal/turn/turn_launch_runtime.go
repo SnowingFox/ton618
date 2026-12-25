@@ -312,6 +312,9 @@ func (c *Coordinator) resolveLaunchWorkspace(
 			return launchWorkspace{}, false
 		}
 		ws.systemInstructions = ws.botCheckout.instructions
+		if cloud == nil && persona.ID == thread.ID && !c.returnBotWork(ctx, l, thread, &ws) {
+			return launchWorkspace{}, false
+		}
 		if ws.effectiveCwd == "" {
 			ws.effectiveCwd = strings.TrimSpace(thread.BotHome)
 		}

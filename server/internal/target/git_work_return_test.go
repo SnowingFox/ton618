@@ -22,7 +22,6 @@ type workTrip struct {
 	sandbox string
 	left    []byte // the bundle that left the device
 	base    string
-	hash    string
 }
 
 func (w *workTrip) git(dir string, args ...string) string {
@@ -144,7 +143,7 @@ func newWorkTrip(t *testing.T) *workTrip {
 
 	var sum cloudsync.Summary
 	w.left, sum = w.pack(w.repo, false, cloudsync.Request{Default: "main"})
-	w.base, w.hash = sum.Base, sum.ManifestHash
+	w.base = sum.Base
 	w.git(root, "clone", "-q", remote, w.sandbox)
 	w.git(w.sandbox, "switch", "-qc", "ton618/go-on")
 	ep := &cloudsync.Endpoint{}
@@ -169,21 +168,17 @@ func newWorkTrip(t *testing.T) *workTrip {
 	return w
 }
 
-// comeBack is what the server does: it asks the device whether the folder has what left it, and brings the work back.
+// comeBack is what the server does with the bundle of the sandbox.
 func (w *workTrip) comeBack() (target.GitWorkReturned, error) {
 	w.t.Helper()
 	back, _ := w.pack(w.sandbox, true, cloudsync.Request{Base: w.base, Branch: "ton618/go-on"})
-	_, now := w.pack(w.repo, false, cloudsync.Request{Default: "main"})
-	return target.ReturnGitWork(w.t.Context(), w.device, target.GitWorkReturn{Repo: w.repo, Before: bytes.NewReader(w.left), After: bytes.NewReader(back), Branch: "ton618/go-on"}, now.ManifestHash == w.hash)
+	return target.ReturnGitWork(w.t.Context(), w.device, target.GitWorkReturn{Repo: w.repo, Work: bytes.NewReader(back), Branch: "ton618/go-on"})
 }
 
 func (w *workTrip) wantClean() {
 	w.t.Helper()
 	if refs := w.git(w.repo, "for-each-ref", "refs/ton618"); refs != "" {
 		w.t.Errorf("left on the device: %s", refs)
-	}
-	if left, _ := filepath.Glob(filepath.Join(w.repo, ".git", "ton618-return-index*")); len(left) != 0 {
-		w.t.Errorf("left in the repository: %v", left)
 	}
 }
 
@@ -195,39 +190,15 @@ func TestCloudWorkComesBack(t *testing.T) {
 			t.Errorf("left on the device: %v", now)
 		}
 	})
-	t.Run("into the unchanged folder", func(t *testing.T) { t.Parallel(); intoTheFolder(t, trip.again(t)) })
 	t.Run("nothing stays after a failure", func(t *testing.T) { t.Parallel(); failsCleanly(t, trip.again(t)) })
 	for name, change := range changedSince {
 		t.Run("beside a folder where "+name, func(t *testing.T) { t.Parallel(); besideTheFolder(t, trip.again(t), change) })
 	}
 }
 
-func intoTheFolder(t *testing.T, w *workTrip) {
-	got, err := w.comeBack()
-	if err != nil || !got.InPlace || got.Branch != "feature" || got.Worktree != "" {
-		t.Fatalf("%+v, %v", got, err)
-	}
-	if head := w.git(w.repo, "rev-parse", "HEAD"); head != w.git(w.sandbox, "rev-parse", "HEAD") {
-		t.Errorf("the commit of the cloud is not there: %s", head)
-	}
-	if a, b := w.git(w.repo, "status", "--porcelain"), w.git(w.sandbox, "status", "--porcelain"); strings.ReplaceAll(a, "?? .env\n", "") != b {
-		t.Errorf("staged and changed on the device:\n%s\nin the sandbox:\n%s", a, b)
-	}
-	for name, want := range map[string]string{"a.txt": "cloud edit\n", "b.txt": "cloud commit\n", "staged.txt": "cloud staged\n", "new.txt": "untracked\n", "cloud/made.txt": "made there\n", "dir/keep.txt": "base\n", "ignored.txt": "ignored\n", ".env": "KEY=1\n"} {
-		if got := w.read(w.repo, name); got != want {
-			t.Errorf("%s has %q, want %q", name, got, want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(w.repo, "gone.txt")); !os.IsNotExist(err) {
-		t.Errorf("a file that was deleted in the cloud: %v", err)
-	}
-	if n := w.git(w.repo, "worktree", "list"); strings.Contains(n, "\n") {
-		t.Errorf("worktrees: %s", n)
-	}
-	w.wantClean()
-}
-
 var changedSince = map[string]func(w *workTrip){
+	"nothing changed":            func(*workTrip) {},
+	"the same commit is on main": func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-qC", "main") },
 	"a file was edited":          func(w *workTrip) { w.write(w.repo, "a.txt", "mine\n") },
 	"something else is staged":   func(w *workTrip) { w.git(w.repo, "add", "a.txt") },
 	"nothing is staged any more": func(w *workTrip) { w.git(w.repo, "reset", "-q") },
@@ -252,12 +223,12 @@ var changedSince = map[string]func(w *workTrip){
 	"the branch's name is in use there": func(w *workTrip) { w.git(w.repo, "branch", "ton618/go-on"); w.write(w.repo, "a.txt", "mine\n") },
 }
 
-// Whatever changed on the device since: its folder stays byte for byte, and the work of the cloud is beside it.
+// The folder it left stays byte for byte, whatever changed there since or didn't, and the work of the cloud is beside it.
 func besideTheFolder(t *testing.T, w *workTrip, change func(w *workTrip)) {
 	change(w)
 	before, refs := w.state(w.repo), w.git(w.repo, "for-each-ref", "refs/heads")
 	got, err := w.comeBack()
-	if err != nil || got.InPlace || got.Worktree == "" {
+	if err != nil || got.Worktree == "" || got.Worktree == w.repo {
 		t.Fatalf("%+v, %v", got, err)
 	}
 	if now := w.state(w.repo); now != before {
@@ -267,6 +238,9 @@ func besideTheFolder(t *testing.T, w *workTrip, change func(w *workTrip)) {
 		if !strings.Contains(w.git(w.repo, "for-each-ref", "refs/heads"), ref) {
 			t.Errorf("a branch of the person moved: %s", ref)
 		}
+	}
+	if _, err := os.Stat(filepath.Join(got.Worktree, "gone.txt")); !os.IsNotExist(err) {
+		t.Errorf("a file that was deleted in the cloud: %v", err)
 	}
 	w.write(w.repo, ".git/info/exclude", "") // a rule of a case counts in the worktree too
 	if a, b := w.git(got.Worktree, "status", "--porcelain"), w.git(w.sandbox, "status", "--porcelain"); a != b {
@@ -298,11 +272,11 @@ func (b brokenAt) ExecOnce(ctx context.Context, r target.ExecRequest) (*target.E
 
 func failsCleanly(t *testing.T, w *workTrip) {
 	before, branches := w.state(w.repo), w.git(w.repo, "for-each-ref", "refs/heads")
-	if _, err := target.ReturnGitWork(t.Context(), w.device, target.GitWorkReturn{Repo: w.repo, After: io.LimitReader(bytes.NewReader(w.left), 100), Branch: "x"}, true); err == nil {
+	if _, err := target.ReturnGitWork(t.Context(), w.device, target.GitWorkReturn{Repo: w.repo, Work: io.LimitReader(bytes.NewReader(w.left), 100), Branch: "x"}); err == nil {
 		t.Error("half a bundle came back")
 	}
 	back, _ := w.pack(w.sandbox, true, cloudsync.Request{Base: w.base, Branch: "ton618/go-on"})
-	if _, err := target.ReturnGitWork(t.Context(), brokenAt{w.device, "read-tree -m -u HEAD"}, target.GitWorkReturn{Repo: w.repo, After: bytes.NewReader(back), Branch: "ton618/go-on"}, false); err == nil {
+	if _, err := target.ReturnGitWork(t.Context(), brokenAt{w.device, "read-tree -m -u HEAD"}, target.GitWorkReturn{Repo: w.repo, Work: bytes.NewReader(back), Branch: "ton618/go-on"}); err == nil {
 		t.Error("a worktree without its files")
 	}
 	if now := w.state(w.repo); now != before || w.git(w.repo, "for-each-ref", "refs/heads") != branches {

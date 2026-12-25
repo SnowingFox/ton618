@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -8,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -23,6 +26,19 @@ func localWorkGit(t *testing.T, dir string, args ...string) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v: %s", args, err, out)
 	}
+}
+
+// publishedDaemon is v0.2.1: it drops a request that it doesn't know.
+type publishedDaemon struct{ node.NodeRuntime }
+
+func (d publishedDaemon) Info() protocol.NodeInfo {
+	info := d.NodeRuntime.Info()
+	info.Version = "v0.2.1"
+	return info
+}
+func (publishedDaemon) CloudSync(ctx context.Context, _ cloudsync.Request) (cloudsync.Response, error) {
+	<-ctx.Done()
+	return cloudsync.Response{}, ctx.Err()
 }
 
 // The creator's own computer has a checkout with work that is nowhere else. Only they are told about it.
@@ -77,9 +93,16 @@ func TestLocalWorkIsOfferedToThePersonWhoseDeviceItIs(t *testing.T) {
 	}
 	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode(device, f.teamWS.ID, "", t.TempDir()))
 	got := ask(f.creatorTok)
-	if !got.Online || got.Mode != "git" || got.Branch != "feature" || got.Empty || got.Refused != "" || got.Changes == nil || got.Changes.Commits != 1 || got.Changes.Files != 1 {
+	if got.Source == "" || !got.Online || got.Mode != "git" || got.Branch != "feature" || got.Empty || got.Refused != "" || got.Changes == nil || got.Changes.Commits != 1 || got.Changes.Files != 1 {
 		t.Errorf("online: %+v, changes %+v", got, got.Changes)
 	}
+	// The daemon that people have today never answers such a request: the offer says so instead of showing a switch.
+	current, _ := f.srv.nodeHub.GetNode(device)
+	f.srv.nodeHub.RegisterRuntime(publishedDaemon{current})
+	if got := ask(f.creatorTok); !got.Online || !strings.Contains(got.Refused, "too old for this (v0.2.1)") || got.Changes != nil {
+		t.Errorf("with the published daemon: %+v", got)
+	}
+	f.srv.nodeHub.RegisterRuntime(current)
 	if got := ask(f.editorTok); got != (protocol.ProjectLocalWork{}) {
 		t.Errorf("somebody else was told about the creator's computer: %+v", got)
 	}
@@ -131,7 +154,7 @@ func TestANewCloudThreadBringsLocalWorkOnlyWhenAsked(t *testing.T) {
 				body[k] = v
 			}
 			if carry != nil {
-				body["carryLocal"] = carry
+				body["carryLocal"], body["localWorkSource"] = carry, localWorkSource(f, f.creatorTok, proj.ID)
 			}
 			rec := f.do(f.creatorTok, f.teamWS.ID, "POST", start.path, body)
 			var made struct{ ID string }

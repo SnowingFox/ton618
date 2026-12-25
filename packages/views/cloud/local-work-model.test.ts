@@ -16,10 +16,14 @@ describe("localWorkView (TON-372)", () => {
   });
 
   test("a folder without a Git address is copied as a whole", () => {
-    expect(localWorkView({ ...mac, mode: "folder" })).toEqual({ title: "Copy the folder from Studio Mac", detail: "Ignored and secret files stay there", canBring: true });
+    expect(localWorkView({ ...mac, mode: "folder" })).toEqual({ title: "Copy the folder from Studio Mac", detail: "Everything but ignored files, files with secret names and very large files", canBring: true });
   });
 
   test("says why there is nothing to bring", () => {
+    const old = "ton618 there is too old for this (v0.2.1). Update it on that computer first";
+    for (const mode of ["git", "folder"] as const) {
+      expect(localWorkView({ ...mac, mode, refused: old })).toEqual({ title: "Local work on Studio Mac can't come along", detail: old, canBring: false });
+    }
     expect(localWorkView({ ...mac, online: false })).toMatchObject({ title: "Studio Mac is offline", canBring: false });
     expect(localWorkView({ ...mac, refused: "a merge, rebase or similar isn't finished there" })).toEqual({
       title: "Local work on Studio Mac can't come along",

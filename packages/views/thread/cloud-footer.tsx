@@ -53,7 +53,7 @@ import { Pressable,
   cn,
   toast,
 } from "@ton618/ui";
-import { carriedWorkLine, moveToDeviceText } from "../cloud/carried-work-model";
+import { carriedWorkLine, moveToDeviceText, staysInCloud } from "../cloud/carried-work-model";
 import { CLOUD_STATES, SANDBOX_HISTORY, cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, sandboxesPath, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
@@ -521,7 +521,7 @@ function MoveToDeviceView({
         ) : devices.length === 0 ? (
           <span className="px-2.5 py-2 text-caption text-muted-foreground-2">No devices yet. Add one on Devices.</span>
         ) : (
-          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || Boolean(problemAt(t))} onClick={() => move(t)} />)
+          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || staysInCloud(changes) || Boolean(problemAt(t))} onClick={() => move(t)} />)
         )}
       </div>
     </div>

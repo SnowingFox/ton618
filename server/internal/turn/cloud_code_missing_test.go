@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -23,6 +24,17 @@ type codeEnv struct {
 	th   protocol.Thread
 	cwds []string // of the turns whose agent started
 	body []string // their instructions
+}
+
+// publishedDaemon is v0.2.1 on a device: it drops a request that it doesn't know, so whoever asks waits for nothing.
+type publishedDaemon struct{ *syncNodeRuntime }
+
+func (publishedDaemon) Info() protocol.NodeInfo {
+	return protocol.NodeInfo{Version: "v0.2.1", Status: protocol.NodeStatusOnline}
+}
+func (publishedDaemon) CloudSync(ctx context.Context, _ cloudsync.Request) (cloudsync.Response, error) {
+	<-ctx.Done()
+	return cloudsync.Response{}, ctx.Err()
 }
 
 func newCodeEnv(t *testing.T, proj protocol.Project, handoff *db.CloudThreadSyncRow) *codeEnv {
@@ -154,6 +166,13 @@ func TestACloudThreadWithoutItsCodeWaitsForAPerson(t *testing.T) {
 			t.Errorf("the folder came with %q", got)
 		}
 	})
+	t.Run("the folder's device has the published daemon", func(t *testing.T) {
+		dir := t.TempDir()
+		e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dir}, &db.CloudThreadSyncRow{Mode: "folder", HandoffSourcePath: dir, FolderName: "notes"})
+		device, _ := e.resolver.GetNode(e.devTgt.NodeID)
+		e.resolver.setOnline(e.devTgt.NodeID, publishedDaemon{device.(*syncNodeRuntime)})
+		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutCode, "Update it on that computer")
+	})
 	t.Run("the folder's device is offline", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, dir, "a.txt", "a")
@@ -181,6 +200,26 @@ func TestACloudThreadWaitsForTheLocalWorkItWasPromised(t *testing.T) {
 		e.wantRunning(e.again(""))
 		if got := readFileStr(t, e.cwds[0], "mine.txt"); got != "mine" {
 			t.Errorf("the local work came with %q", got)
+		}
+	})
+	t.Run("the device has the published daemon, then a new one", func(t *testing.T) {
+		e, _ := setup(t)
+		device, _ := e.resolver.GetNode(e.devTgt.NodeID)
+		e.resolver.setOnline(e.devTgt.NodeID, publishedDaemon{device.(*syncNodeRuntime)})
+		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "too old for this (v0.2.1)")
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		e.wantRunning(e.again(""))
+	})
+	t.Run("the Git address is removed before the start", func(t *testing.T) {
+		e, dev := setup(t)
+		writeFile(t, dev, "private.txt", "never asked for")
+		if _, err := e.pg.Pool().Exec(context.Background(), `UPDATE projects SET repo_url = '' WHERE id = $1`, e.proj.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.wantStopped(e.send(), protocol.CheckoutFixGitAddress, protocol.CheckoutWithoutCode, "no Git address any more")
+		var copies int
+		if err := e.pg.Pool().QueryRow(context.Background(), `SELECT COUNT(*) FROM cloud_folder_copies WHERE project_id = $1`, e.proj.ID).Scan(&copies); err != nil || copies != 0 {
+			t.Errorf("the whole folder was copied: %d, %v", copies, err)
 		}
 	})
 	t.Run("in the middle of a merge, and the person goes on without", func(t *testing.T) {
@@ -244,7 +283,7 @@ func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
 	writeFile(t, dev, "mine.txt", "mine")
 	e := newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
 	ctx := context.Background()
-	owner, err := e.pg.CreateUser(ctx, protocol.User{Name: "Lee", Email: "lee-" + e.wsID[:8] + "@example.com"})
+	owner, err := e.pg.CreateUser(ctx, protocol.User{WorkspaceID: e.wsID, Name: "Lee", Email: "lee-" + e.wsID[:8] + "@example.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,6 +309,27 @@ func TestAWorkstreamBringsLocalWorkLikeAThread(t *testing.T) {
 	e.again("")
 	if len(e.cwds) != 1 || readFileStr(t, e.cwds[0], "mine.txt") != "mine" {
 		t.Errorf("the workstream ran in %v", e.cwds)
+	}
+}
+
+// Such a thread never works in the project's folder. The API refuses the move; when an older server made it, no turn starts.
+func TestAThreadWithoutCodeNeverOpensTheProjectsFolder(t *testing.T) {
+	ctx, dev := context.Background(), t.TempDir()
+	writeFile(t, dev, "project-file.txt", "theirs")
+	e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dev}, nil)
+	e.wantStopped(e.send(), protocol.CheckoutFixGitAddress, protocol.CheckoutWithoutCode, "only on Studio Mac")
+	e.wantRunning(e.again(protocol.CheckoutWithoutCode))
+	th, err := e.pg.GetThread(ctx, e.th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	th.RunOn, th.TargetID, th.Cwd, th.WorktreePath, th.HarnessSessionID = "target", e.devTgt.ID, dev, "", ""
+	if e.th, err = e.pg.UpdateThread(ctx, th); err != nil {
+		t.Fatal(err)
+	}
+	e.cwds = nil
+	if st := e.send(); len(e.cwds) != 0 || st == nil || !strings.Contains(st.Error, "without the code of its project") {
+		t.Errorf("it ran in %v, the thread shows %+v", e.cwds, st)
 	}
 }
 

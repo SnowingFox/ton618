@@ -31,6 +31,7 @@ type createWorkstreamInput struct {
 	TargetID      string                  `json:"targetId"`
 	MachineID     string                  `json:"machineId"`
 	CarryLocal    bool                    `json:"carryLocal"` // as for a thread: bring local work into the cloud (TON-372)
+	LocalSource   string                  `json:"localWorkSource"`
 	Harness       protocol.HarnessID      `json:"harness"`
 	ModelKey      string                  `json:"modelKey"`
 	RouteID       string                  `json:"routeId"`

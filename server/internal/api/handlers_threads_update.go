@@ -193,7 +193,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			nextMachineID = tgt.MachineID
 		}
 		if newTargetID != "" && newTargetID != existing.TargetID {
-			if s.refusePlace(r.Context(), w, existing.ProjectID, newTargetID) {
+			if s.refuseMove(r.Context(), w, existing, newTargetID) {
 				return
 			}
 			switchedRuntime = true

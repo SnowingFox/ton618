@@ -93,6 +93,22 @@ func (s *Server) refusePlace(ctx context.Context, w http.ResponseWriter, project
 	return s.refuseProjectPlace(ctx, w, proj, targetID)
 }
 
+// refuseMove is refusePlace for a thread that exists. One that was started without its project's code stays in the cloud, on a
+// device it would open the project's folder (TON-372).
+func (s *Server) refuseMove(ctx context.Context, w http.ResponseWriter, thread protocol.Thread, targetID string) bool {
+	if s.coordinator != nil && !isCloudTargetID(targetID) {
+		switch why, err := s.coordinator.StaysWithoutCode(ctx, thread); {
+		case err != nil:
+			handleDBError(w, err, "couldn't look up how the thread was started")
+			return true
+		case why != "":
+			writeError(w, http.StatusConflict, "thread_without_code", why)
+			return true
+		}
+	}
+	return s.refusePlace(ctx, w, thread.ProjectID, targetID)
+}
+
 // refuseProjectPlace is refusePlace for a project as it is now, or as a request leaves it.
 func (s *Server) refuseProjectPlace(ctx context.Context, w http.ResponseWriter, proj protocol.Project, targetID string) bool {
 	place := protocol.ExecutionTarget{ID: targetID}

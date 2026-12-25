@@ -805,7 +805,8 @@ export interface CloudApplyResult {
 /** GET /api/threads/{id}/cloud-changes (TON-213). */
 export interface ThreadCloudChanges {
   threadId: string;
-  mode?: "" | "folder" | "git_overlay";
+  /** "empty": a person started the thread without its project's code. */
+  mode?: "" | "folder" | "git_overlay" | "empty";
   hasChanges: boolean;
   downloadable: boolean;
   pendingApply?: boolean;
@@ -844,6 +845,8 @@ export interface ProjectLocalWork {
   empty?: boolean;
   /** Why the device can't hand it over now, in words. */
   refused?: string;
+  /** Names this person, project, device, folder and Git address. A create that asks for the work sends it back. */
+  source?: string;
 }
 
 /** GET /api/projects/{id}/cloud-folder-copy (TON-213). */

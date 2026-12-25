@@ -199,7 +199,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
         routeId,
         effort,
         runOn: runtime === "cloud" ? "cloud" : "target",
-        carryLocal: localWork.carryLocal,
+        ...localWork.input,
         targetId: runtime === "cloud" ? undefined : selectedTarget?.id,
         machineId: selectedMachine?.id,
       },

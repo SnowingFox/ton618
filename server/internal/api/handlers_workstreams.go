@@ -260,6 +260,10 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	if !ok || s.refusePlace(ctx, w, in.ProjectID, targetID) || s.refuseOnlyYouSharing(ctx, w, in.ProjectID, len(members) > 0) {
 		return
 	}
+	bring, ok := s.askedLocalWork(w, r, in.CarryLocal, in.LocalSource, protocol.Thread{WorkspaceID: wsID, ProjectID: strings.TrimSpace(in.ProjectID)}, targetID)
+	if !ok {
+		return
+	}
 	ws, err := s.db.GetWorkspace(ctx, wsID)
 	if err != nil {
 		handleDBError(w, err, "workspace policy unavailable")
@@ -306,7 +310,12 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		handleDBError(w, err, "create workstream failed")
 		return
 	}
-	s.prepareCloudHandoff(ctx, r, protocol.Thread{WorkspaceID: wsID, ProjectID: created.ProjectID}, created, in.CarryLocal)
+	if bring != nil {
+		if err := s.recordHandoff(ctx, r, *bring, created, ""); err != nil {
+			handleDBError(w, err, "couldn't keep the choice to bring local work")
+			return
+		}
+	}
 	s.broadcastIssueEvent("issue.created", issue.ID, &issue)
 	s.knowWorkstreamRooms(created.ID) // TON-342: crew snapshots find the room without a query
 	if s.realtimeHub != nil {

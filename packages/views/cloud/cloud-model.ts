@@ -706,6 +706,7 @@ export function shortSandboxId(id: string): string {
 export function runtimeSwitchError(err: unknown): { quiet: boolean; message: string } {
   const e = err as { status?: number; code?: string; message?: string } | null;
   const code = e?.code ?? "";
+  if (code === "thread_without_code") return { quiet: true, message: e?.message || "This thread stays in the cloud." };
   if (e?.status === 409 || code === "thread_running" || code === "turn_already_active") {
     return { quiet: true, message: "Wait for the current turn to finish, then switch." };
   }

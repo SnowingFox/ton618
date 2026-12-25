@@ -24,10 +24,11 @@ export function localWorkView(work: ProjectLocalWork | undefined, failed = false
   if (!work.deviceId) return null;
   const device = work.deviceName?.trim() || "your device";
   if (!work.online) return { title: `${device} is offline`, detail: "Its local work stays there", canBring: false };
-  if (work.mode === "folder") {
-    return { title: `Copy the folder from ${device}`, detail: "Ignored and secret files stay there", canBring: true };
-  }
   if (work.refused) return { title: `Local work on ${device} can't come along`, detail: work.refused, canBring: false };
+  if (work.mode === "folder") {
+    // Secret files are known by their names, so nothing is promised about what is written in the others.
+    return { title: `Copy the folder from ${device}`, detail: "Everything but ignored files, files with secret names and very large files", canBring: true };
+  }
   const secrets = work.changes?.secrets ?? 0;
   const large = work.changes?.skipped?.length ?? 0;
   const left = [

@@ -183,18 +183,6 @@ export function useProjectGitAddress(project: Pick<Project, "id" | "repoUrl">) {
   });
 }
 
-/** What a new cloud thread could bring along from the viewer's device (TON-372). The device looks each time it is asked. */
-export function useProjectLocalWork(projectId: string | undefined) {
-  const api = useApi();
-  return useQuery({
-    queryKey: queryKeys.projectLocalWork(projectId ?? ""),
-    queryFn: ({ signal }) => api.getProjectLocalWork(projectId!, signal),
-    enabled: Boolean(projectId),
-    staleTime: 15_000,
-    retry: false,
-  });
-}
-
 /** Puts a just-created project in the cached list so pickers can show it as selected
  * before the refetch lands (TON-139). */
 export function upsertProjectInList(

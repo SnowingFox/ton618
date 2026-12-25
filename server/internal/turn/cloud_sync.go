@@ -163,7 +163,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 	if err != nil {
 		return true, err
 	}
-	if !cloudWorksOnFolder(row, proj) {
+	if !cloudWorksOnFolder(row) {
 		return false, nil
 	}
 
@@ -220,6 +220,11 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
 		if online && strings.TrimSpace(sourcePath) != "" {
+			if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+				why = "The folder on " + deviceName + " can't be copied: " + why
+				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, why, "", "")
+				return true, &codeMissingError{line: why, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutCode}
+			}
 			rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Uploading folder from "+deviceName)
 			pull, perr := cloudsync.PullFromNode(ctx, devSync.CloudSync, uploader, cloudsync.PullRequest{
 				WorkspaceID: owner.WorkspaceID,
@@ -508,6 +513,9 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
 		if online && strings.TrimSpace(row.HandoffSourcePath) != "" {
+			if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+				return localWorkMissing(rep, "The local work on "+deviceName+" can't come along: "+why)
+			}
 			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Packing local changes from "+deviceName)
 			pull, perr := cloudsync.PullFromNode(ctx, devSync.CloudSync, uploader, cloudsync.PullRequest{
 				WorkspaceID: owner.WorkspaceID,
@@ -551,7 +559,6 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			row.HandoffSHA256 = pull.ArchiveSHA256
 			row.HandoffSummary = pull.Summary
 			row.HandoffAt = &now
-			keepLeftBundle(&row, pull)
 			row.ExpiresAt = &exp
 			rowCopy := row
 			pendingPersist = &rowCopy
@@ -643,14 +650,16 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	}
 	sbSync, err := c.resolveSandboxSyncNode(ctx, thread, sandboxNodeID)
 	if err != nil {
-		if row.Mode != "folder" {
-			err = errors.Join(err, noteNotNewest(ctx, ss, row, "the sandbox couldn't be reached"))
-		}
-		return true, "", err
+		return true, "", errors.Join(err, noteNotNewest(ctx, ss, row, "the sandbox couldn't be reached"))
 	}
 	now := time.Now().UTC()
 	exp := now.Add(db.DefaultCloudSyncRetention)
 
+	// Until the new copy is stored, the one before counts as older: whatever stops this save, nobody takes that one for the
+	// thread's work (TON-372).
+	if err := noteNotNewest(ctx, ss, row, cloudsync.NotFinished); err != nil {
+		return true, "", err
+	}
 	if row.Mode == "folder" {
 		notCopied, err := captureCloudFolder(ctx, ss, uploader, sbSync, row, thread, workdir)
 		return true, notCopied, err
@@ -677,12 +686,19 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 		return true, "", errors.Join(perr, noteNotNewest(ctx, ss, row, firstNonEmptyStr(cloudsync.Refusal(perr), "it couldn't be packed")))
 	}
 	if pullBundle.Empty {
-		return true, notCopiedText(pullBundle.Summary), noteNotNewest(ctx, ss, row, cloudsync.AllUndone)
+		why, left := cloudsync.AllUndone, notCopiedText(pullBundle.Summary)
+		if left != "" {
+			why = "only files are left that aren't copied: " + left
+		}
+		return true, left, noteNotNewest(ctx, ss, row, why)
 	}
 	row.HandoffBlobKey = pullBundle.BlobKey
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256
 	row.HandoffSummary = pullBundle.Summary
-	row.HandoffAt = &now
+	row.HandoffAt, row.ExpiresAt = &now, &exp
+	if err := storeSync(ctx, ss, row); err != nil { // the patch below may take the rest of the time
+		return true, "", err
+	}
 
 	pullPatch, patchErr := cloudsync.PullFromNode(ctx, sbSync.CloudSync, uploader, cloudsync.PullRequest{
 		WorkspaceID: thread.WorkspaceID,
@@ -698,15 +714,16 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 			Limits: cloudsync.Policy(),
 		},
 	})
-	if patchErr == nil && !pullPatch.Empty {
+	if patchErr != nil { // only for a download; the work is stored
+		log.Printf("cloud sync: thread %s: make the patch: %s", thread.ID, errkind.Of(patchErr))
+	} else if !pullPatch.Empty {
 		row.ChangesetBlobKey = pullPatch.BlobKey
 		row.ChangesetSHA256 = pullPatch.ArchiveSHA256
 		row.ChangesetBytes = pullPatch.ArchiveBytes
 		row.ChangesetSummary = pullPatch.Summary
 		row.ChangesetAt = &now
+		err = storeSync(ctx, ss, row)
 	}
-	row.ExpiresAt = &exp
-	_, err = ss.UpsertCloudThreadSync(ctx, row)
 	return true, notCopiedText(pullBundle.Summary), err
 }
 
@@ -727,6 +744,10 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 		return c.returnGitWork(ctx, ss, blobs, row, thread, actorUserID, targetID, destPath)
 	}
 	if row.Mode != "folder" || row.ChangesetBlobKey == "" || row.BaseBlobKey == "" {
+		return nil, false, nil
+	}
+	if why := notNewest(row); why != "" {
+		c.sayNotBack(ctx, thread, targetID, why)
 		return nil, false, nil
 	}
 	if strings.TrimSpace(destPath) == "" && targetID == row.BaseSourceTargetID {
@@ -753,6 +774,11 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 		_, _ = ss.UpsertCloudThreadSync(ctx, row)
 		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes pending", fmt.Sprintf("waiting for %s · download changes anytime", deviceName))
 		return nil, false, nil
+	}
+	if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+		row.PendingReturnTargetID = targetID
+		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes pending", why+" · download changes anytime")
+		return nil, false, storeSync(ctx, ss, row)
 	}
 
 	resp, err := cloudsync.PushToNode(ctx, devSync.CloudSync, blobs, row.ChangesetBlobKey, row.BaseBlobKey, cloudsync.Request{

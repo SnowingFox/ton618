@@ -224,7 +224,7 @@ function NewThreadPaletteBody({
       const thread = await createThread.mutateAsync({
         projectId: project?.id,
         runOn: onCloud ? "cloud" : "target",
-        carryLocal: localWork.carryLocal,
+        ...localWork.input,
         targetId: onCloud ? undefined : target?.id,
         cwd: onCloud ? undefined : threadCreateCwd(project, target?.id, cwdOnTarget),
         branch: branch || undefined,

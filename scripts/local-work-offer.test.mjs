@@ -13,11 +13,16 @@ beforeAll(async () => {
 afterAll(() => browser?.close());
 
 const project = (id, name, more = {}) => ({ id, name, targetId: "mac", cwd: `/w/${id}`, repoUrl: `https://github.com/acme/${id}.git`, defaultBranch: "main", runsOn: { anyDevice: true, cloud: true, machines: false }, ...more });
-const WORK = { deviceId: "mac", deviceName: "Studio Mac", online: true, mode: "git", branch: "feature", changes: { files: 3, commits: 1, bytes: 9, secrets: 1 } };
+const WORK = { source: "s-mac", deviceId: "mac", deviceName: "Studio Mac", online: true, mode: "git", branch: "feature", changes: { files: 3, commits: 1, bytes: 9, secrets: 1 } };
 const TITLE = "Bring local work from Studio Mac";
 const SHOTS = process.env.LOCAL_WORK_SHOTS; // a folder for pictures
 
-async function open(place, { work = WORK, projects = [project("p", "Notes")], width = 1280, dark = false } = {}) {
+const until = async (done) => {
+  for (let i = 0; i < 60 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+  expect(done()).toBe(true);
+};
+
+async function open(place, { refuse, work = WORK, projects = [project("p", "Notes")], width = 1280, dark = false } = {}) {
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height: 800 }, colorScheme: dark ? "dark" : "light" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
@@ -46,7 +51,10 @@ async function open(place, { work = WORK, projects = [project("p", "Notes")], wi
       const answer = await (typeof work === "function" ? work(path) : work);
       return answer ? route.fulfill({ json: answer }) : route.fulfill({ status: 503, json: { message: "Unavailable" } });
     }
-    if (request.method() !== "GET") sent.push({ path, body: request.postDataJSON() });
+    if (request.method() !== "GET") {
+      sent.push({ path, body: request.postDataJSON() });
+      if (refuse && ["/api/threads", "/api/workstreams"].includes(path)) return route.fulfill(refuse);
+    }
     return route.fulfill({ json: answers[path] ?? [] });
   });
   await page.goto(`https://fixture.invalid/${place}`);
@@ -107,7 +115,50 @@ describe.skipIf(!hasChromium())("bringing local work into the cloud", () => {
       const t = await open(place);
       await t.pick("Notes");
       await t.row.getByRole("switch", { name: TITLE }).click();
-      expect(await t.start()).toMatchObject([{ projectId: "p", runOn: "cloud", carryLocal: true }]);
+      expect(await t.start()).toMatchObject([{ projectId: "p", runOn: "cloud", carryLocal: true, localWorkSource: "s-mac" }]);
+      await t.close();
+    }, 30_000);
+
+    // The project keeps its id while its folder, its device or its Git address changes in another tab.
+    for (const [what, more, work] of [
+      ["another device", { targetId: "other", cwd: "/w/other", repoUrl: "https://github.com/acme/other.git" }, { ...WORK, source: "s-other", deviceId: "other", deviceName: "Other Mac" }],
+      ["another folder there", { cwd: "/w/other" }, { ...WORK, source: "s-folder" }],
+      ["no Git address any more", { repoUrl: "" }, { source: "s-copy", deviceId: "mac", deviceName: "Studio Mac", online: true, mode: "folder" }],
+    ])
+      test(`${place}: ${what} turns the switch off`, async () => {
+        const projects = [project("p", "Notes")];
+        let now = WORK;
+        const t = await open(place, { projects, work: () => now });
+        await t.pick("Notes");
+        await t.row.getByRole("switch", { name: TITLE }).click();
+        [projects[0], now] = [project("p", "Notes", more), work];
+        await t.page.evaluate(() => window.projectsUpdated());
+        await until(() => t.asked.length === 2);
+        const choice = t.row.getByRole("switch");
+        await choice.waitFor();
+        expect(await choice.isChecked()).toBe(false);
+        await choice.click(); // it can be chosen again, for what is there now
+        expect(await choice.isChecked()).toBe(true);
+        await choice.click();
+        const [sent] = await t.start();
+        expect(sent.projectId).toBe("p");
+        expect(sent.carryLocal).toBeUndefined();
+        expect(sent.localWorkSource).toBeUndefined();
+        await t.close();
+      }, 30_000);
+
+    test(`${place}: a refused start keeps the draft and asks again`, async () => {
+      let now = WORK;
+      const t = await open(place, { work: () => now, refuse: { status: 409, json: { code: "local_work_changed", message: "Look at the local work again" } } });
+      await t.pick("Notes");
+      await t.row.getByRole("switch", { name: TITLE }).click();
+      now = { ...WORK, source: "s-other", deviceName: "Other Mac" };
+      expect(await t.start()).toMatchObject([{ carryLocal: true, localWorkSource: "s-mac" }]);
+      const choice = t.row.getByRole("switch", { name: "Bring local work from Other Mac" });
+      await choice.waitFor();
+      expect(await choice.isChecked()).toBe(false);
+      const field = place === "workstream" ? t.page.getByRole("textbox", { name: "Workstream name" }) : t.page.locator(place === "home" ? '[data-slot="composer-card"] textarea' : "textarea").first();
+      expect(await field.inputValue()).toBe("Go on");
       await t.close();
     }, 30_000);
 

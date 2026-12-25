@@ -379,7 +379,7 @@ export function HomePage(): React.JSX.Element {
         const thread = await createThread.mutateAsync({
           projectId: selectedProject?.id,
           runOn: isCloudAuto ? "cloud" : "target",
-          carryLocal: localWork.carryLocal,
+          ...localWork.input,
           targetId: isCloudAuto ? undefined : activeTarget?.id,
           visibility: threadVisibility,
           // A repo project off its home machine sends no cwd: the server uses the recorded
@@ -430,7 +430,7 @@ export function HomePage(): React.JSX.Element {
       harness,
       isCloudAuto,
       isFolder,
-      localWork.carryLocal,
+      localWork.input,
       modelKey,
       models,
       nav,

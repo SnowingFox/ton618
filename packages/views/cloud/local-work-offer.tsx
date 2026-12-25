@@ -4,8 +4,8 @@ import { Skeleton, Switch, cn } from "@ton618/ui";
 import { hasDeviceFolder, localWorkView, type LocalWorkView } from "./local-work-model";
 
 export interface LocalWorkOffer {
-  /** For the create call: true only when the person switched it on for this project, and it can come along. */
-  carryLocal: true | undefined;
+  /** For the create call: empty unless the person switched it on for exactly this work, and it can come along. */
+  input: { carryLocal?: true; localWorkSource?: string };
   loading: boolean;
   view: LocalWorkView | null;
   on: boolean;
@@ -14,13 +14,15 @@ export interface LocalWorkOffer {
 
 /** What a new cloud thread or workstream could bring from the person's device (TON-372). Off until they switch it on. */
 export function useLocalWorkOffer(project: Project | null | undefined, onCloud: boolean): LocalWorkOffer {
-  const asked = onCloud && hasDeviceFolder(project) ? project?.id : undefined;
+  const asked = onCloud && project && hasDeviceFolder(project) ? project : undefined;
   const query = useProjectLocalWork(asked);
-  // The choice belongs to the project it was made for.
+  // The choice belongs to the work it was made for: another project, folder, device or Git address is another source.
   const [chosen, setChosen] = React.useState<string>();
   const view = asked ? localWorkView(query.data, query.isError) : null;
-  const on = Boolean(asked && view?.canBring && chosen === asked);
-  return { carryLocal: on || undefined, loading: Boolean(asked) && query.isPending, view, on, setOn: (next) => setChosen(next ? asked : undefined) };
+  const source = asked && view?.canBring ? query.data?.source : undefined;
+  const on = Boolean(source && chosen === source);
+  const input = React.useMemo(() => (on ? { carryLocal: true as const, localWorkSource: source } : {}), [on, source]);
+  return { input, loading: Boolean(asked) && query.isPending, view, on, setOn: (next) => setChosen(next ? source : undefined) };
 }
 
 // A title and two small lines: the row is as high before the answer as after it, whatever the answer is.
