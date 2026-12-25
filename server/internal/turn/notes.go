@@ -44,6 +44,7 @@ type NoteStore interface {
 	ThreadsWithDueNotes(ctx context.Context) ([]string, error)
 	QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error)
 	NoteAgain(ctx context.Context, threadID string, ids []string) (rest []string, err error)
+	PutAside(ctx context.Context, threadID string, run []protocol.QueuedMessage, userID string) error
 	DropOldNotes(ctx context.Context) error
 }
 

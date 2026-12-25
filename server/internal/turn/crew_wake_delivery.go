@@ -286,19 +286,6 @@ func storedUpdateIDs(source *protocol.MessageSource) (ids []string) {
 	return ids
 }
 
-// drop gives up on what the auto-wake cap holds back.
-func (w *crewWakeCoalescer) drop(b *botWakeBucket) {
-	var ids []string
-	for _, ev := range b.events {
-		if ev.UpdateID != "" {
-			ids = append(ids, ev.UpdateID)
-		}
-	}
-	if len(ids) > 0 && w.dropped != nil {
-		w.dropped(ids)
-	}
-}
-
 func (w *crewWakeCoalescer) delivered() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

@@ -15,8 +15,15 @@ import (
 )
 
 // TON-499: a reminder about a step that another person moved last names that person, so it starts no turn on the
-// account of the captain's owner. The owner's own steps, and those only the captain moved, wake it as before.
+// account of the captain's owner. The owner's own steps, and those only the captain moved, wake it as before. In a
+// workstream every reminder names its person, also the creator: without a name it runs as whoever wrote last.
 func TestIdleReminderNamesWhoMovedTheStep(t *testing.T) {
+	t.Run("captain", func(t *testing.T) { idleReminderNames(t, false, "bob his", "nobody own,hers") })
+	t.Run("workstream", func(t *testing.T) { idleReminderNames(t, true, "alice hers", "bob his", "nobody own") })
+}
+
+func idleReminderNames(t *testing.T, room bool, want ...string) {
+	t.Helper()
 	store := openAPITestDB(t)
 	store.SetFlowIdleAfter(12 * time.Hour)
 	cfg := config.Load()
@@ -44,6 +51,11 @@ func TestIdleReminderNamesWhoMovedTheStep(t *testing.T) {
 		return th
 	}
 	captain := thread("")
+	if room {
+		if _, err := store.Pool().Exec(ctx, `UPDATE threads SET captain_kind = 'workstream' WHERE id = $1`, captain.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	hers, his := thread(captain.ID), thread(captain.ID)
 	old := time.Now().Add(-14 * time.Hour)
 	for th, by := range map[string]string{hers.ID: alice, his.ID: bob} {
@@ -79,10 +91,10 @@ func TestIdleReminderNamesWhoMovedTheStep(t *testing.T) {
 				steps = append(steps, key)
 			}
 		}
-		got = append(got, map[string]string{"": "owner", bob: "bob"}[waker.causes[i]]+" "+strings.Join(steps, ","))
+		got = append(got, map[string]string{"": "nobody", alice: "alice", bob: "bob"}[waker.causes[i]]+" "+strings.Join(steps, ","))
 	}
 	slices.Sort(got)
-	if want := []string{"bob his", "owner own,hers"}; !slices.Equal(got, want) {
+	if !slices.Equal(got, want) {
 		t.Fatalf("reminders = %q, want %q", got, want)
 	}
 	// Alice changes his step by hand: from then on it is her doing.

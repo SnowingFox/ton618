@@ -27,7 +27,8 @@ func (s *Server) nudgesByCause(ctx context.Context, captainID string, nudges []i
 		if err != nil {
 			return nil, err
 		}
-		if captain.CreatedByUserID == "" || who == captain.CreatedByUserID {
+		// In a workstream it runs on the account of whoever moved the step, also when that is its creator.
+		if !protocol.IsWorkstream(captain) && (captain.CreatedByUserID == "" || who == captain.CreatedByUserID) {
 			who = ""
 		}
 		i := slices.IndexFunc(groups, func(g nudgeGroup) bool { return g.causedBy == who })

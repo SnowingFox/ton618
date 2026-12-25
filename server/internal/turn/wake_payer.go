@@ -3,10 +3,12 @@ package turn
 import (
 	"context"
 	"errors"
+	"log"
 	"slices"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -17,6 +19,8 @@ import (
 
 // WaitedNote is the last line of what waited for that reason.
 const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
+
+const filesLeftOutNote = "[ton618: its files are not part of this message any more.]"
 
 // ErrWaitsWithoutFiles: a file of another person that can't be loaded would fail the owner's turn.
 var ErrWaitsWithoutFiles = errors.New("the captain reads this later, with a turn of its owner, and such a message carries no files: send it again without them")
@@ -104,11 +108,7 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	if slices.ContainsFunc(input.Attachments, needsHydration) {
 		return SendResult{}, ErrWaitsWithoutFiles
 	}
-	reader := ""
-	if thread.IsCaptain && !protocol.IsWorkstream(thread) {
-		reader = thread.CreatedByUserID
-	}
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: reader, Message: input.Message + "\n" + WaitedNote,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: waitsFor(thread), Message: input.Message + "\n" + WaitedNote,
 		// What it mentions is looked up with the access of the person behind it: the sender gets the answer to see.
 		Attachments: c.withTypedMentions(ctx, thread, causedBy, input.Message, input.Attachments), Source: sendSource(ctx, input), CrewThreadID: crewID})
 	if err != nil {
@@ -116,6 +116,51 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	}
 	q.SenderUserID, q.Waits = causedBy, protocol.QueuedWaitsNextTurn
 	return SendResult{Queued: &q}, nil
+}
+
+// waitsFor is the person whose turn reads what waits ("" = whoever's turn comes next).
+func waitsFor(thread protocol.Thread) string {
+	if thread.IsCaptain && !protocol.IsWorkstream(thread) {
+		return thread.CreatedByUserID
+	}
+	return ""
+}
+
+// putAsideForOwner looks once more at a queued wake that is about to start: a server without this rule may have
+// queued it, or scheduled it in thread_notes. One that must not start waits for the owner instead (aside). Else
+// input gets the person it acts for. In a batch of several people the owner's part still starts it.
+func (c *Coordinator) putAsideForOwner(ctx context.Context, thread protocol.Thread, run []protocol.QueuedMessage, input *StartTurnInput) (aside bool, err error) {
+	ns, ok := c.store.(NoteStore)
+	if !ok || input.Source == nil {
+		return false, nil
+	}
+	starts := true
+	switch input.Source.Kind {
+	case protocol.MessageSourceThread:
+		if !protocol.IsWorkstream(thread) { // there its members are checked, and nobody else's messages run
+			_, starts, err = c.WakeActsFor(ctx, thread, input.UserID)
+		}
+	case protocol.MessageSourceCrewUpdate:
+		var parts []crewWakePart
+		if parts, err = c.crewWakeParts(ctx, thread, input.Source); err == nil {
+			last := parts[len(parts)-1] // those that start come last
+			if starts = last.starts; starts && strings.TrimSpace(input.UserID) == "" {
+				input.UserID = last.userID
+			}
+		}
+	}
+	if err != nil || starts {
+		return false, err
+	}
+	run = slices.Clone(run)
+	for i, q := range run {
+		kept := slices.DeleteFunc(slices.Clone(q.Attachments), needsHydration)
+		if len(kept) < len(q.Attachments) {
+			run[i].Message += "\n" + filesLeftOutNote
+		}
+		run[i].Attachments, run[i].Message = kept, run[i].Message+"\n"+WaitedNote
+	}
+	return true, ns.PutAside(ctx, thread.ID, run, waitsFor(thread))
 }
 
 // crewWakePart are the updates of a batch that act for the same person.
@@ -133,7 +178,7 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 	}
 	var parts []crewWakePart
 	for _, item := range source.Items {
-		cause, err := c.crewItemCause(ctx, item)
+		cause, err := c.crewItemCause(ctx, &item)
 		userID, starts := "", false // the turn is gone: nobody is known to have set it off
 		if err == nil {
 			userID, starts, err = c.WakeActsFor(ctx, bot, cause)
@@ -165,13 +210,38 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 }
 
 // crewItemCause is the person behind the crew turn that an update is about. An older server that hands over during
-// an update names no turn for a question or an approval: then it is the thread's last one.
-func (c *Coordinator) crewItemCause(ctx context.Context, item protocol.MessageSourceItem) (string, error) {
+// an update names no turn for a question or an approval: then it is the thread's last one, and item gets it.
+func (c *Coordinator) crewItemCause(ctx context.Context, item *protocol.MessageSourceItem) (string, error) {
 	crew, err := c.store.GetThread(ctx, item.ThreadID)
 	if err != nil {
 		return "", err
 	}
-	return c.TurnCause(ctx, crew, firstNonEmptyString(item.UpdateID, item.TurnID, crew.LastTurnID))
+	if item.UpdateID == "" && item.TurnID == "" {
+		item.TurnID = crew.LastTurnID
+	}
+	return c.TurnCause(ctx, crew, firstNonEmptyString(item.UpdateID, item.TurnID))
+}
+
+// dropCrewUpdates gives up on what the cap on wakes holds back. What starts no turn anyway is no wake: it waits for
+// the owner. When that can't be decided now, all of it stays in crew_updates and is tried again.
+func (c *Coordinator) dropCrewUpdates(botID string, source *protocol.MessageSource) {
+	ctx, cancel := context.WithTimeout(context.Background(), crewDeliveryTimeout)
+	defer cancel()
+	bot, err := c.store.GetThread(ctx, botID)
+	var parts []crewWakePart
+	if err == nil {
+		parts, err = c.crewWakeParts(ctx, bot, source)
+	}
+	for _, p := range parts {
+		if p.starts {
+			c.settleCrewUpdates(storedUpdateIDs(p.source))
+		} else if noteErr := c.noteCrewUpdates(ctx, bot, p.source); noteErr != nil {
+			err = noteErr
+		}
+	}
+	if err != nil {
+		log.Printf("thread %s: crew update not delivered yet: %s", botID, errkind.Of(err))
+	}
 }
 
 // noteCrewUpdates lets updates wait that another person set off. A turn that somebody stopped is no news. What

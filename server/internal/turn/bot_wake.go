@@ -59,9 +59,9 @@ type crewWakeCoalescer struct {
 	pending        map[string]*botWakeBucket
 	consecutive    map[string]int
 	deliver        func(botID, message string, source *protocol.MessageSource) (started bool)
-	dropped        func(updateIDs []string) // stored updates that will never be delivered
-	crewDone       func(botID string) bool  // no crew of the bot works any more
-	pastCap        map[string]bool          // the end of a batch that went past the cap
+	dropped        func(botID string, source *protocol.MessageSource) // updates that the cap holds back
+	crewDone       func(botID string) bool                            // no crew of the bot works any more
+	pastCap        map[string]bool                                    // the end of a batch that went past the cap
 	delivering     int
 	idle           chan struct{} // closed when delivering is 0 again
 }
@@ -157,18 +157,20 @@ func (w *crewWakeCoalescer) flushBucket(botID string, expected *botWakeBucket, g
 // it is counted here only. Two batches for one bot at the same moment may go over the cap by one. The end of
 // the crew's work passes the cap once: a summary would be missing without it.
 func (w *crewWakeCoalescer) send(botID string, b *botWakeBucket) {
-	w.mu.Lock()
-	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
-	w.mu.Unlock()
-	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
-		w.drop(b)
-		return
-	}
 	evs := make([]crewWakeEvent, 0, len(b.order))
 	for _, tid := range b.order {
 		if ev, ok := b.events[tid]; ok {
 			evs = append(evs, ev)
 		}
+	}
+	w.mu.Lock()
+	over, passed := w.consecutive[botID] >= w.maxConsecutive, w.pastCap[botID]
+	w.mu.Unlock()
+	if over && (passed || w.crewDone == nil || !w.crewDone(botID)) {
+		if len(evs) > 0 && w.dropped != nil {
+			w.dropped(botID, crewWakeSource(evs))
+		}
+		return
 	}
 	if len(evs) > 0 && w.deliver != nil && w.deliver(botID, formatCrewWakeMessage(evs), crewWakeSource(evs)) {
 		w.count(botID)

@@ -304,3 +304,98 @@ func TestWakeActsFor(t *testing.T) {
 		t.Fatalf("a message with a file: %v", err)
 	}
 }
+
+// crewTurn is a turn of the crew thread that acted for person.
+func (e *payEnv) crewTurn(person string) protocol.TurnRecord {
+	e.t.Helper()
+	tr, err := e.store.CreateTurn(context.Background(), protocol.TurnRecord{ThreadID: e.crew.ID, UserID: person, UserMessage: "work", Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tr
+}
+
+// An older server scheduled an update, or queued it, without looking at who set it off. The new one looks before it
+// starts, and in a batch of both people Alice's part still wakes her captain.
+func TestWakesOfAnOlderServer(t *testing.T) {
+	ctx := context.Background()
+	for _, how := range []string{"scheduled", "queued"} {
+		for name, people := range map[string][]string{"bob": {"bob"}, "alice": {"alice"}, "both": {"bob", "alice"}} {
+			t.Run(how+", "+name, func(t *testing.T) {
+				e := newPayEnv(t)
+				src := &protocol.MessageSource{Kind: protocol.MessageSourceCrewUpdate, Report: protocol.CrewReportRoutine}
+				for _, who := range people {
+					tr := e.crewTurn(map[string]string{"alice": e.alice, "bob": e.bob}[who])
+					src.Items = append(src.Items, protocol.MessageSourceItem{ThreadID: e.crew.ID, Status: "completed", TurnID: tr.ID})
+				}
+				var err error
+				if how == "scheduled" {
+					_, err = e.store.PutNote(ctx, db.Note{ThreadID: e.bot.ID, WorkspaceID: e.ws, Message: "[crew update] old", Source: src, Wakes: true})
+				} else {
+					_, err = e.store.EnqueueThreadMessage(ctx, protocol.QueuedMessage{ThreadID: e.bot.ID, Message: "[crew update] old", Source: src}, e.ws)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "bob" {
+					e.captainStays(1)
+					if q := e.c.QueuedMessages(ctx, e.bot.ID); len(q) != 0 {
+						t.Fatalf("still queued: %+v", q)
+					}
+					e.aliceReads("[crew update] old", turn.WaitedNote)
+					return
+				}
+				e.windowOver(e.c)
+				id := e.waitStarted()
+				if tr, err := e.store.GetTurn(ctx, id); err != nil || tr.ThreadID != e.bot.ID || turn.TurnActingUser(e.bot, tr.UserID) != e.alice {
+					t.Fatalf("turn = %+v, %v, want the captain on Alice's account", tr, err)
+				}
+			})
+		}
+	}
+}
+
+// A message of Bob's agent that an older server queued for the captain waits too, without its files.
+func TestQueuedMessageOfAnotherPerson(t *testing.T) {
+	e := newPayEnv(t)
+	if _, err := e.store.EnqueueThreadMessage(context.Background(), protocol.QueuedMessage{ThreadID: e.bot.ID, SenderUserID: e.bob, Message: "msg-queued",
+		Attachments: []protocol.TurnAttachment{{Kind: "file", Name: "a", BlobID: "b"}}, Source: &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: e.crew.ID}}, e.ws); err != nil {
+		t.Fatal(err)
+	}
+	e.captainStays(1)
+	e.aliceReads("msg-queued", "its files are not part of this message")
+}
+
+// The cap on wakes without a person gives up on wakes. What starts none waits for Alice as always.
+func TestAnotherPersonsUpdateAtTheWakeCap(t *testing.T) {
+	e := newPayEnv(t)
+	for range 10 {
+		e.c.CountAutoWake(e.bot.ID)
+	}
+	e.writes(e.alice, e.other, "still working")
+	e.endedFor(e.bob, "failed")
+	e.captainStays(1)
+	e.aliceReads("[failed]")
+}
+
+// The updates of a crew arrive in any order. The one that waits is the newest by the order of the turns, and how a
+// turn ended beats what happened on its way.
+func TestALateUpdateDoesNotReplaceANewerOne(t *testing.T) {
+	e := newPayEnv(t)
+	ctx := context.Background()
+	question := func(tr protocol.TurnRecord) {
+		e.c.ReportCrewProgress(ctx, e.bot.ID, tr, "question_requested")
+		e.c.FlushPendingCrewWakes()
+	}
+	first, second := e.crewTurn(e.bob), e.crewTurn(e.bob)
+	question(first)
+	e.captainStays(1)
+	if err := e.c.SaveCrewTurnEnd(ctx, second, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	e.c.FlushPendingCrewWakes()
+	question(first)
+	question(second)
+	e.captainStays(1)
+	e.aliceReads("[failed]")
+}

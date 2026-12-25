@@ -153,6 +153,12 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			return drainIdle // kept until Cloud is on again
 		}
 		input, ids := queuedRunInput(run), queuedIDs(run)
+		if aside, err := c.putAsideForOwner(ctx, thread, run, &input); err != nil {
+			return drainIdle
+		} else if aside {
+			c.broadcastQueue(ctx, thread)
+			continue
+		}
 		if protocol.IsWorkstream(thread) && !protocol.IsWorkstreamMember(thread, input.UserID) && strings.TrimSpace(input.UserID) != "" {
 			// A message from someone who is no longer a member never runs (captain decision).
 			if input.Source != nil {
