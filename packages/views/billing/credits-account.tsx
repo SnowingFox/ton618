@@ -10,19 +10,20 @@ export const LastErrorProvider = LastErrorContext.Provider;
 export const useLastError = (): LastTurnError | undefined => React.useContext(LastErrorContext);
 
 /**
- * The account for every question about paying (TON-490): what the server said last, plus what the thread's last turn has
- * learnt since, plus whether there is any Official model for this person (TON-502). The line above the composer, the check before a send and the funding sheet all ask here, so none of them
- * offers a payment that another one knows is useless. Only the thread page itself, above the provider, passes its error.
+ * The account for every question about paying (TON-490): what the server said last, what the thread's last turn has learnt
+ * since, and whether there are Official models for this person (TON-502). The line above the composer, the check before a
+ * send, the funding sheet and Usage all ask here, so none of them offers a payment that another one knows is useless. Only
+ * the thread page itself, above the provider, passes its error.
  */
 export function useCreditsAccount({ enabled, lastError }: { enabled?: boolean; lastError?: LastTurnError } = {}) {
   const around = useLastError();
   const error = lastError ?? around;
   const query = useBillingAccount({ enabled });
   const models = useModels({ enabled });
-  const noOfficialModel = hasNoOfficialModel(models.data);
+  const officialModels = !models.data ? "unknown" : hasNoOfficialModel(models.data) ? "none" : "some";
   const account = React.useMemo((): CreditsAccount | undefined => {
     const known = withRefusal(query.data, query.dataUpdatedAt, error);
-    return known && noOfficialModel ? { ...known, noOfficialModel } : known;
-  }, [query.data, query.dataUpdatedAt, error, noOfficialModel]);
-  return { account, isLoading: query.isLoading, modelsLoading: models.isLoading };
+    return known && { ...known, officialModels };
+  }, [query.data, query.dataUpdatedAt, error, officialModels]);
+  return { account, isLoading: query.isLoading, modelsLoading: models.isLoading, reloadModels: models.refetch };
 }

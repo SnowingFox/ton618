@@ -52,6 +52,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
     asked.push(p + url.search);
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
     if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
+    if (typeof api[p] === "function") return api[p](route);
     if (api[p]) return route.fulfill({ json: api[p] });
     if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
@@ -60,7 +61,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(`https://fixture.invalid${path}`);
-  return { page, posts, asked, errors, billingUpdated: () => events.send(JSON.stringify({ workspaceId: "ws", type: "billing.updated" })), section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+  return { page, posts, asked, errors, billingUpdated: () => events.send(JSON.stringify({ workspaceId: "ws", type: "billing.updated" })), modelsUpdated: () => events.send(JSON.stringify({ workspaceId: "ws", type: "providers.updated" })), section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
 const resetsAt="2097-01-01T00:00:00Z"; // the app compares it with today
@@ -293,5 +294,45 @@ for(const width of [390,1440])for(const [name,models,status,yes,no] of [
   const card=t.page.locator("section",{has:t.page.getByText("TON 618 Official Gateway",{exact:true})}).last();await card.waitFor();await t.page.waitForTimeout(400);
   const text=await card.innerText();
   for(const x of yes)expect(text).toContain(x);for(const x of no)expect(text).not.toContain(x);expect(t.errors).toEqual([]);
+ }finally{await t.close()}
+});
+
+// The sheet is open when the model list arrives, changes or fails: a payment for Official needs a model that is there.
+for(const width of [390,1440])for(const [name,first,then,cloud,before,after] of [
+ ["the list comes late, with none for this person","held",[own],false,"official-unknown","official-none"],
+ ["the list comes late, with one for this person","held",[flash,own],false,"official-unknown","pay"],
+ ["the last Official model goes",[flash,own],[own],false,"pay","official-none"],
+ ["the last Official model goes, and Cloud needs money",[flash,own],[own],true,"pay","pay"],
+ ["the list can't be loaded, then it can","fails",[flash,own],false,"official-unknown","pay"],
+ ["the list can't be loaded, and Cloud needs money","fails",[own],true,"pay","pay"],
+])test("an open payment sheet: "+name+" "+width,async()=>{
+ let entries=first,release;const gate=new Promise(r=>{release=r});
+ const list=async route=>{
+  if(entries==="held")await gate;
+  return entries==="fails"?route.fulfill({status:503,json:{code:"unavailable",error:"no list"}}):route.fulfill({json:entries});
+ };
+ const t0=at(1);
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",...(cloud?{runOn:"cloud"}:{}),harness:"claude-code",modelKey:flash.key,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey:flash.key,routeId:"official",status:"completed",startedAt:t0,completedAt:t0};
+ const t=await open("/threads/th-a",{answers:{...scenario({allowance:false,cloud}),"/api/models":list,"/api/targets":officialKeys["/api/targets"],...gateway(),"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}},role:"owner",width});
+ try{
+  const editor=t.page.locator("textarea:visible").first(),box=t.page.getByRole("dialog"),pay=box.getByRole("button",{name:"Add $20",exact:true});
+  const shows=async what=>{await (what==="pay"?pay:t.page.locator(`[data-slot="${what}"]`)).waitFor();expect(await pay.count()).toBe(what==="pay"?1:0)};
+  await editor.waitFor();if(first==="fails")await t.page.waitForTimeout(4000);else await t.page.waitForTimeout(400);
+  await editor.fill("Keep this draft");await editor.press("Enter");await shows(before);
+  entries=then;release();
+  if(before==="official-unknown"&&first==="fails")await box.getByRole("button",{name:"Try again"}).click();else if(first!=="held")t.modelsUpdated();
+  await t.page.waitForTimeout(400);await shows(after);
+  if(after==="official-none"){await box.getByRole("button",{name:"Pick model"}).click();await t.page.getByPlaceholder("Search models").waitFor()}
+  if(cloud)expect(await box.innerText()).not.toContain("Official models");
+  expect(await editor.inputValue()).toBe("Keep this draft");expect(t.posts.filter(([p])=>p.endsWith("/turns")||p.includes("checkout"))).toHaveLength(0);expect(t.errors).toEqual([]);
+ }finally{release();await t.close()}
+});
+for(const path of ["/settings/models","/settings/usage"])test("the model list can't be loaded, "+path,async()=>{
+ const t=await open(path,{answers:{...scenario({allowance:false}),...gateway(),"/api/models":route=>route.fulfill({status:503,json:{code:"unavailable",error:"no list"}})},role:"owner"});
+ try{
+  if(path.endsWith("models"))await t.page.getByText("Not checked",{exact:true}).waitFor();else await t.page.waitForTimeout(4300);
+  const body=await t.page.locator("body").innerText();
+  for(const x of ["Connected","Official models need credits","Add credits","No models yet"])expect(body).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}
 });

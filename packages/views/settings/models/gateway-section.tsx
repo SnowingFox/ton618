@@ -80,8 +80,10 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
   const account = billingQuery.data;
   // The gateway can be up for somebody else only, for example with the operator's own accounts (TON-502).
   const noneForMe = Boolean(status?.officialAvailable) && hasNoOfficialModel(modelsQuery.data);
-  const officialActive = Boolean(status?.officialAvailable) && !noneForMe;
   const checking = gatewayQuery.isLoading || modelsQuery.isLoading;
+  // The list failed to load: whether there is anything for this person isn't known.
+  const listMissing = Boolean(status?.officialAvailable) && !checking && !modelsQuery.data;
+  const officialActive = Boolean(status?.officialAvailable) && !noneForMe && !listMissing;
   // No Official provider on this server (TON618_OFFICIAL_ROUTES=off): no Official card at all.
   const officialOff = Boolean(status?.officialOff);
   // Older servers don't send officialConfigured; treat "available" as configured there.
@@ -119,6 +121,8 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 ? "Checking official gateway…"
                 : noneForMe
                   ? "It has no models for you yet. Your own subscriptions and API keys work without it."
+                  : listMissing
+                    ? "Your models couldn't be loaded, so it isn't known what it has for you. Refresh to try again."
                   : officialActive
                   ? `Models with no key of your own, at provider list price, billed to ${account?.modelFree ? "your free monthly allowance, then to workspace credits" : "workspace credits"}.`
                   : officialConfigured
@@ -140,6 +144,8 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 ? "Checking"
                 : noneForMe
                   ? "No models yet"
+                  : listMissing
+                    ? "Not checked"
                   : officialActive
                   ? "Connected"
                   : officialConfigured
@@ -203,7 +209,7 @@ export function GatewaySection({ ref }: { ref?: React.Ref<HTMLElement> }): React
                 </span>
               </StatusLine>
             )}
-            {!officialActive && (
+            {!officialActive && !listMissing && (
               <StatusLine label="Meanwhile">
                 <span className="text-caption text-muted-foreground-2">
                   {noneForMe ? "Add an API key under Your models." : "Add an API key under Your models to use these models."}

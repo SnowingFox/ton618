@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BillingAccount, BillingPlan } from "@ton618/core";
+import type { BillingPlan } from "@ton618/core";
 import {
   billingEnforced,
   cloudNeedsFunding,
@@ -7,10 +7,12 @@ import {
   creditsNeeds,
   creditsNoticeCopy,
   hasNoOfficialModel,
+  officialOffer,
   officialPausedUntil,
   refusedAtTheCap,
   usageCreditsNotice,
   withRefusal,
+  type CreditsAccount,
 } from "./credits-model";
 
 const freePlan: BillingPlan = {
@@ -26,8 +28,9 @@ const freePlan: BillingPlan = {
 };
 
 /** A free workspace with zero credits: what the owner's friend had (TON-92). */
-function zeroCredits(over: Partial<BillingAccount> = {}): BillingAccount {
+function zeroCredits(over: Partial<CreditsAccount> = {}): CreditsAccount {
   return {
+    officialModels: "some",
     workspaceId: "ws",
     planId: "free",
     plan: freePlan,
@@ -185,7 +188,7 @@ describe("credits on hosted ton618 with zero credits", () => {
   });
 
   test("Usage never says that Cloud pauses while free Cloud time is left", () => {
-    const free = (left: number, over: Partial<BillingAccount> = {}) => ({ ...hosted, cloudFree: { minutes: 1200, left, resetsAt: "2027-01-01T00:00:00Z" }, ...over });
+    const free = (left: number, over: Partial<CreditsAccount> = {}) => ({ ...hosted, cloudFree: { minutes: 1200, left, resetsAt: "2027-01-01T00:00:00Z" }, ...over });
     const left = usageCreditsNotice(free(1163), true)!;
     expect(left.title).toBe("Official models need credits");
     expect(left.body).toBe("They pause until you add credits or your plan renews. Your free Cloud time, subscriptions, API keys and devices aren't affected.");
@@ -212,7 +215,7 @@ describe("credits on hosted ton618 with zero credits", () => {
   });
 
   test("somebody without an Official model reads nothing about credits for them", () => {
-    const none = { ...hosted, noOfficialModel: true };
+    const none = { ...hosted, officialModels: "none" as const };
     expect(usageCreditsNotice(none, false)).toBeUndefined();
     expect(usageCreditsNotice({ ...none, officialPausedUntil: "2097-01-01T00:00:00Z" }, false)).toBeUndefined();
     expect(usageCreditsNotice(none, true)!.body).toStartWith("Cloud pauses until");
@@ -223,6 +226,23 @@ describe("credits on hosted ton618 with zero credits", () => {
     expect(hasNoOfficialModel([])).toBe(true);
     expect(hasNoOfficialModel([entry("byok"), entry("official")])).toBe(false);
     expect(hasNoOfficialModel(undefined)).toBe(false); // not known yet
+  });
+
+  test("only a known Official model that can run is worth a payment", () => {
+    const until = "2097-01-01T00:00:00Z";
+    expect(officialOffer(hosted)).toBe("yes");
+    expect(officialOffer({ ...hosted, officialPausedUntil: until })).toBe("paused");
+    expect(officialOffer({ ...hosted, outOfCredits: false, balanceMicros: 20_000_000, officialPausedUntil: until })).toBe("paused");
+    expect(officialOffer({ ...hosted, officialModels: "none", officialPausedUntil: until })).toBe("none");
+    expect(officialOffer({ ...hosted, officialModels: "unknown" })).toBe("unknown");
+    expect(officialOffer(undefined)).toBe("unknown");
+    // While it isn't known, the need stands, so nothing is sent, but nothing offers a payment for it.
+    const unknown = { ...hosted, officialModels: "unknown" as const };
+    expect(creditsNeeds(unknown, official)).toEqual(["official"]);
+    expect(creditsNoticeCopy(unknown, ["official"])).toBeUndefined();
+    expect(creditsNoticeCopy(unknown, ["official", "cloud"])!.title).toBe("Cloud needs a plan or credits");
+    expect(usageCreditsNotice(unknown, false)).toBeUndefined();
+    expect(usageCreditsNotice(unknown, true)!.body).toStartWith("Cloud pauses until");
   });
 
   test("Usage names Cloud only to people who have it", () => {
