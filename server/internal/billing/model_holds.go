@@ -50,8 +50,7 @@ type ModelHold struct {
 
 // ReserveModel holds up to wantMicros for request reqID: first of the person's free allowance (model_free.go), then of the
 // workspace's credits (included model credits plus balance, minus open holds). It holds less when less is left and refuses
-// when nothing is. Where there is a free allowance, a call also has to get minMicros. Repeating a reqID returns the existing
-// hold.
+// when that isn't enough for minMicros. The caller bounds a call to what is held. Repeating a reqID returns the existing hold.
 func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID string, wantMicros, minMicros int64) (ModelHold, Admission) {
 	if strings.TrimSpace(workspaceID) == "" || strings.TrimSpace(reqID) == "" {
 		return ModelHold{}, Admission{Allowed: false, Code: CodeUnavailable, Message: "Billing is unavailable: a hold needs a workspace and a request id"}
@@ -89,21 +88,23 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 		if err != nil {
 			return err
 		}
-		avail := max(0, spendableMicros(*a, *p)-held)
+		pay := funds{want: wantMicros, need: min(max(1, minMicros), wantMicros), credits: max(0, spendableMicros(*a, *p)-held), all: spendableMicros(*a, *p)}
 		if l.mayOverdraw(*a) {
-			avail = wantMicros
+			pay.credits, pay.all = wantMicros, wantMicros
 		}
 		expires := now.Add(HoldTTL)
 		var free int64
 		if freeOn {
 			h := db.ModelFreeHold{ID: reqID, UserID: userID, Person: person, Month: cloudFreeMonth(now), ExpiresAt: expires}
-			if free, refused, err = holdFree(ctx, tx, limits, h, wantMicros, min(max(1, minMicros), wantMicros), avail, now); err != nil || refused != "" {
+			if free, refused, err = holdFree(ctx, tx, limits, h, pay, now); err != nil || refused != "" {
 				return err
 			}
 		}
-		credits := min(wantMicros-free, avail)
-		if free+credits <= 0 {
-			refused = CodeOutOfCredits
+		credits := min(wantMicros-free, pay.credits)
+		if free+credits < pay.need {
+			if refused = CodeOutOfCredits; free+pay.all >= pay.need {
+				refused = CodeRateLimited // calls that run hold the rest, and may give some of it back
+			}
 			return nil
 		}
 		// Also with nothing of the credits: this row says that the request is open.
@@ -111,8 +112,8 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 			return err
 		}
 		hold = ModelHold{ID: reqID, WorkspaceID: workspaceID, Micros: free + credits, FreeMicros: free, ExpiresAt: expires}
-		if free > 0 && credits == avail && !l.mayOverdraw(*a) {
-			hold.MaxOutputTokens = limits.MaxOutputTokens // no credits behind it: the call has to fit into its hold
+		if free > 0 && credits == pay.credits && !l.mayOverdraw(*a) {
+			hold.MaxOutputTokens = limits.MaxOutputTokens // no credits behind it
 		}
 		return nil
 	})

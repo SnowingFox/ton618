@@ -83,6 +83,8 @@ export interface CreditsNoticeCopy {
 export function creditsNoticeCopy(
   account: BillingAccount | undefined,
   needs: readonly CreditsNeed[],
+  /** The last turn's notice, right above, says already that the free models are used up. */
+  saidAbove = false,
 ): CreditsNoticeCopy | undefined {
   if (needs.length === 0) return undefined;
   const official = needs.includes("official");
@@ -99,9 +101,11 @@ export function creditsNoticeCopy(
     };
   }
   if (official && account?.modelFree) {
+    const again = freeAgain(account.modelFree.resetsAt);
+    const usedUp = account.modelFree.serviceUsedUp ? FREE_MODELS_USED_UP : "Your free Official models are used up";
     return {
-      title: account.modelFree.serviceUsedUp ? FREE_MODELS_USED_UP : "Your free Official models are used up",
-      body: `They start again on ${freeAgain(account.modelFree.resetsAt)}. Your own subscriptions and API keys keep working.`,
+      title: saidAbove ? `Free models start again on ${again}` : usedUp,
+      body: `${saidAbove ? "Credits go on now." : `They start again on ${again}.`} Your own subscriptions and API keys keep working.`,
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
     };

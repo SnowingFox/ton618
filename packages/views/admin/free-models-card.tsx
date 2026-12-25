@@ -1,13 +1,15 @@
 import * as React from "react";
 import type { BillingAccount } from "@ton618/core";
-import { formatDate, formatMicros } from "./admin-format";
+import { formatMicros } from "./admin-format";
 import { AdminCard, Meter } from "./admin-shared";
 
 /** Operator only: what the service gives away of the Official models this month, against its cap. */
 export function FreeModelsCard({ service }: { service: NonNullable<BillingAccount["modelFreeService"]> }): React.JSX.Element {
   const { capMicros, usedMicros, heldMicros, resetsAt } = service;
+  // UTC, like in Settings > Usage: the month begins at the same time for everybody.
+  const again = new Date(resetsAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
   return (
-    <AdminCard title="Free Official models" aside={`Whole service · starts again ${formatDate(resetsAt)}`}>
+    <AdminCard title="Free Official models" aside={`Whole service · starts again ${again}`}>
       <div data-slot="free-models-service" className="flex flex-col gap-1.5">
         <div className="flex items-baseline justify-between gap-3 text-caption tabular-nums">
           <span className="text-foreground">{formatMicros(usedMicros)} of {formatMicros(capMicros)} given away</span>

@@ -41,6 +41,7 @@ import { CaptainRequestsPill } from "./captain-requests-pill";
 import { CaptainRequestsTray } from "./captain-requests-tray";
 import { ReadOnlyComposer } from "./read-only-composer";
 import { RequestTrayPills, RequestTrays } from "./request-trays";
+import { RetiredModelNotice } from "./retired-model-notice";
 import { SteerQueue, type QueuedSteer } from "./steer-queue";
 import type { DiffChangeStats, ThreadUsageTotals } from "./thread-metrics";
 import type { SubagentUsageItem } from "./thread-usage-popover";
@@ -104,6 +105,8 @@ export interface ThreadBottomDockProps {
   onHarnessChange: (h: HarnessId) => void;
   modelKey: string;
   routeId: string;
+  /** Why the thread's last turn failed, if it did. */
+  lastErrorCode?: string;
   onSelectModel: (entry: ModelCatalogEntry) => void;
   effort: EffortLevel;
   onEffortChange: (effort: EffortLevel) => void;
@@ -185,6 +188,7 @@ export function ThreadBottomDock({
   onHarnessChange,
   modelKey,
   routeId,
+  lastErrorCode,
   onSelectModel,
   effort,
   onEffortChange,
@@ -377,8 +381,10 @@ export function ThreadBottomDock({
           <ComposerCreditsNotice
             usesOfficialModel={isOfficialSelection(routeId, modelKey)}
             runsOnCloud={onCloud}
+            lastErrorCode={lastErrorCode}
           />
         )}
+        {!readOnly && <RetiredModelNotice routeId={routeId} modelKey={modelKey} />}
 
         {/* The visibility observer belongs to one ad, even when this dock survives a thread switch. */}
         {answerAd === "sample" ? <AnswerAdSample /> : answerAd && (

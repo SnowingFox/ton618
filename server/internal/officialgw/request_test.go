@@ -1,11 +1,13 @@
 package officialgw
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/gatewayapi"
 	"github.com/SnowingFox/ton618/server/internal/provider"
@@ -139,5 +141,68 @@ func TestPublicRoutes(t *testing.T) {
 	}
 	if m := model(t, "deepseek/deepseek-v4.1-flash-1214"); !m.Default || len(r.Targets(m.ID, gatewayapi.TierShared)) == 0 {
 		t.Error("the default model has no route")
+	}
+}
+
+// Hanging up early must not make an answer free: the provider generates and charges to the end, and says only then how much.
+func TestACallerWhoLeavesStillPaysForTheAnswer(t *testing.T) {
+	h := newHarness(t, 10_000)
+	leave, left := make(chan struct{}), make(chan struct{})
+	h.magpie.reply = func(w http.ResponseWriter, _ string) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"}}]}`+"\n\n")
+		w.(http.Flusher).Flush()
+		close(leave)
+		<-left
+		time.Sleep(50 * time.Millisecond) // the gateway notices
+		_, _ = io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2000,"cost":0.008}}`+"\n\n")
+	}
+	p := gatewayapi.Principal{WorkspaceID: "ws1", UserID: "u1", Tier: gatewayapi.TierShared, RequestID: "gwr_leaves", Expires: time.Now().Add(time.Minute).Unix()}
+	tok, err := gatewayapi.SignPrincipal(p, pKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro-0813","stream":true,"messages":[]}`))
+	req.Header.Set("Authorization", "Bearer "+svcToken)
+	req.Header.Set(gatewayapi.PrincipalHeader, tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-leave
+	cancel()
+	_ = resp.Body.Close()
+	close(left)
+	for range 100 {
+		h.ledger.mu.Lock()
+		n := len(h.ledger.reports)
+		h.ledger.mu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.ledger.mu.Lock()
+	defer h.ledger.mu.Unlock()
+	if len(h.ledger.reports) != 1 || h.ledger.reports[0].UpstreamMicros != 8_000 || h.ledger.reports[0].OutputTokens != 2_000 {
+		t.Fatalf("reports: %+v", h.ledger.reports)
+	}
+}
+
+// No answer to a paid call: the provider may have charged for it, so its hold isn't given back. An address that nobody
+// listens on has charged for nothing.
+func TestAPaidCallWithoutAnAnswerKeepsItsHold(t *testing.T) {
+	h := newHarness(t, 1_000_000)
+	h.magpie.reply = func(http.ResponseWriter, string) { panic(http.ErrAbortHandler) }
+	resp, _ := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
+	if resp.StatusCode != http.StatusServiceUnavailable || len(h.ledger.holds) != 1 || len(h.ledger.reports) != 0 {
+		t.Errorf("sent: %d, holds %v, reports %+v", resp.StatusCode, h.ledger.holds, h.ledger.reports)
+	}
+	h = newHarness(t, 1_000_000)
+	h.gw.cfg.MagpieURL = "http://127.0.0.1:1"
+	resp, _ = h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
+	if resp.StatusCode != http.StatusServiceUnavailable || len(h.ledger.holds) != 0 {
+		t.Errorf("never sent: %d, holds %v", resp.StatusCode, h.ledger.holds)
 	}
 }

@@ -1,0 +1,176 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
+
+// Free Official models on the real pages, with invented answers of the server (TON-490).
+let browser, script, css;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/thread-tabs.fixture.tsx"), buildAppCss()]);
+  browser = await chromium.launch();
+}, 60_000);
+afterAll(() => browser?.close());
+
+const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+const day = (n) => at(n * 1440).slice(0, 10);
+const TITLES = ["Readme", "Checkout", "Prices", "Search", "Payments", "Emails", "Uploads"];
+const row = (i, patch = {}) => ({ id: `sbx_${i}`, threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], memoryMb: 4096, state: "running", working: i === 0, since: at(5), used: true, useCount: 3, failure: 0, savesFirst: true, ...patch });
+const paused = row(6, { state: "paused", working: false, keepUntil: "2096-12-30T10:00:00Z" });
+const MEMORY = { usedMb: 24576, allowedMb: 204800, sandboxes: [...Array.from({ length: 6 }, (_, i) => row(i)), paused] };
+const USAGE = {
+  from: at(2880), to: at(0), seconds: 3900, unitSeconds: 7800, freeUnitSeconds: 7800, planUnitSeconds: 0, paidUnitSeconds: 0, started: 5, peakMemoryMb: 12288, micros: 88_000,
+  days: [{ date: day(1), seconds: 1200, sandboxes: 1 }, { date: day(0), seconds: 2700, sandboxes: 4 }],
+  threads: [...Array.from({ length: 6 }, (_, i) => ({ threadId: `th-${i}`, threadCode: `TH-${i}`, threadTitle: TITLES[i], seconds: 600, unitSeconds: 1200, sandboxes: 1, micros: 10_000, lastSandboxId: `sbx_${i}` })), { seconds: 300, unitSeconds: 600, sandboxes: 2, micros: 0 }],
+  sizes: [{ vcpu: 2, memoryMb: 4096, seconds: 3900, sandboxes: 5 }],
+};
+const sandbox = (id, patch = {}) => ({ id, kind: "thread", threadId: "th-1", thread: { id: "th-1", code: "TH-1", title: TITLES[1] }, provider: "agent37", requestId: `req_${id}`, size: "small", state: "killed", display: "ended", requestedAt: at(90), startedAt: at(90), endedAt: at(30), endReason: "request", runSeconds: 600, costMicros: 0, runs: 1, ...patch });
+const SUMMARY = {
+  from: at(2880), to: at(0), bucket: "day", source: "all", timeZone: "UTC", planId: "free", planName: "Free", period: { start: at(2880), end: at(-2880), daysLeft: 2 },
+  allowances: [], totals: { billedMicros: 0, modelBilledMicros: 0, machineBilledMicros: 0, estApiMicros: 0, tokens: 0, cacheReadShare: 0, unpricedTokens: 0, unpricedModels: [] }, buckets: [], splits: { model: [], member: [], private: [] },
+  cloud: { seconds: 36_000, sandboxes: 12, micros: 0, secondsSeries: [], microsSeries: [], includedSeconds: 0, includedRemaining: 0 },
+};
+const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
+
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
+  const posts = [], asked = [], errors = [];
+  const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
+  await context.routeWebSocket(/.*/, () => undefined);
+  await context.route("**/*", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const p = url.pathname;
+    if (p === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
+    if (p === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body>` });
+    if (request.method() !== "GET") {
+      posts.push([p, request.postDataJSON(), request.headers()["x-workspace-id"]]);
+      return route.fulfill({ json: p === "/api/workspaces/switch" ? workspaces.find((w) => w.id === request.postDataJSON().workspaceId) : {} });
+    }
+    asked.push(p + url.search);
+    if (p === "/api/auth/me" || p === "/api/auth/whoami") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
+    if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
+    if (api[p]) return route.fulfill({ json: api[p] });
+    if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
+    return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(`https://fixture.invalid${path}`);
+  return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+}
+
+const resetsAt="2027-01-01T00:00:00Z";
+const plan={id:"free",name:"Free",monthlyPriceMicros:0,includedMachineMinutes:0,includedModelMicros:0,memoryCapGb:0,maxSize:"",apiRpm:30,sortOrder:0};
+function scenario({balance=0,left=620000,cap=false,allowance=true,official=true,op=false,cloud=false}={}){
+ const modelFree=allowance?{micros:1000000,left,serviceUsedUp:cap,resetsAt}:undefined;
+ const modelFreeService=op?{usedMicros:3420000,heldMicros:60000,capMicros:10000000,resetsAt}:undefined;
+ const account={workspaceId:"ws",planId:"free",plan,balanceMicros:balance,billingEnforced:true,outOfCredits:balance<=0,outOfCreditsPolicy:"block",officialRoutes:official,operator:op,modelFree,modelFreeService,periodStart:"2026-12-01T00:00:00Z",periodEnd:resetsAt,modelMicrosUsed:0,modelMicrosIncluded:0,machineMinutesIncluded:0,machineMinutesUsed:0};
+ const credit={key:"credits",unit:"micros",label:"Workspace credits",remaining:balance,total:balance,balanceMicros:balance,fractionLeft:balance?1:0,resetsAt,runsOutFirst:false};
+ const minutes={key:"machine_minutes",unit:"minutes",label:"Machine minutes",remaining:0,total:0,fractionLeft:0,resetsAt,runsOutFirst:false};
+ return {"/api/cloud":{...CONFIG,enabled:cloud},"/api/billing/account":account,"/api/billing/plans":[plan],"/api/usage/summary":{...SUMMARY,allowances:[credit,minutes]}};
+}
+for(const [name,options,yes,no] of [
+ ["free",{width:390},["Free Official models","$0.62 left","starts again Jan 1"],["Official models need credits"]],
+ ["with balance",{balance:17000000},["$17 left","$0.62 of $1 left"],["need credits"]],
+ ["personal limit",{left:0},["$0 left","Used up for this month"],["$0.62 left"]],
+ ["service cap",{cap:true},["$0 left","Used up for this month"],["$0.62 left"]],
+ ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month"],["$0.62 of $1 left","Official models need credits"]],
+ ["off",{official:false,allowance:false},["Cloud time"],["Official models","Workspace credits"]],
+ ["legacy",{allowance:false},["Workspace credits"],["Free Official models"]],
+ ["free model but cloud needs credits",{cloud:true},["Cloud pauses until","$0.62 left"],["Official models and Cloud pause"]],
+ ["subcent",{left:4000},["<$0.01 left"],["$0.00 left"]],
+ ["subcent with balance",{left:4000,balance:17000000},["<$0.01 of $1 left"],["$0.00 of $1 left"]],
+]){
+ test("Usage "+name,async()=>{
+  const t=await open("/settings/usage",{answers:scenario(options),width:options.width||1440,timezoneId:"America/Los_Angeles"});
+  try{
+   await t.page.getByText("Cloud time",{exact:true}).first().waitFor();
+   await t.page.waitForTimeout(120);
+   const body=await t.page.locator("body").innerText();
+   
+   expect(t.errors).toEqual([]);for(const x of yes)expect(body).toContain(x);for(const x of no)expect(body).not.toContain(x);
+  }finally{await t.close()}
+ });
+}
+for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[false,"America/Los_Angeles"]])test("operator "+op+" "+zone,async()=>{
+ const t=await open("/admin/billing",{role:"owner",answers:scenario({op}),timezoneId:zone});
+ try{
+  await t.page.getByText("Credit sources",{exact:true}).first().waitFor();await t.page.waitForTimeout(300);
+  const card=t.page.locator('[data-slot="free-models-service"]');
+  expect(t.errors).toEqual([]);expect(await card.count()).toBe(op?1:0);
+  if(op){const body=await t.page.locator("body").innerText();expect(body).toContain("$3.42 of $10.00");expect(body).toContain("$0.06 held");expect(body).toContain("Whole service · starts again Jan 1, 2027")}
+ }finally{await t.close()}
+});
+const entry=(id,name,rate)=>({id:"official:"+id,key:"official/"+id,routeKind:"official",routeId:"official",name,maker:"deepseek",provider:"deepseek",harnesses:["claude-code","opencode"],badge:"Official",routeLabel:"Official",providerModelId:id,efforts:["low","medium","high"],pricing:{inputPer1M:0.15,outputPer1M:0.6,cacheReadPer1M:rate}});
+const flash=entry("deepseek/deepseek-v4.1-flash-1214","DeepSeek V4.1 Flash 1214",0.003);
+const pro=entry("deepseek/deepseek-v4-pro-0813","DeepSeek V4 Pro 0813",0.044);pro.pricing.inputPer1M=1.32;pro.pricing.outputPer1M=3.96;
+const officialKeys={"/api/models":[flash,pro],"/api/targets":[{id:"local",name:"Mac",kind:"local",status:"online",defaultCwd:"/repo"}],"/api/gateway/status":{officialAvailable:true,officialConfigured:true,officialOff:false}};
+for(const [code,message,action] of [
+ ["free_models_used_up","Free models are used up for this month","Pick another model"],
+ ["free_models_too_little","This call costs more than what is left of your free models","Pick a cheaper model"],
+ ["route_mismatch","Claude Opus 5.5 isn't offered on Official any more. Pick a model to continue.","Pick model"],
+])for(const width of [1440,390])test(code+" "+width,async()=>{
+ const modelKey=code==="route_mismatch"?"official/anthropic/claude-opus-5-5":flash.key;
+ const t0=at(1);
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turn={id:"turn-1",threadId:thread.id,userMessage:"Example question",senderUserId:"u-me",harness:thread.harness,modelKey,routeId:"official",status:"failed",errorCode:code,errorMessage:message,startedAt:t0,completedAt:t0};
+ const data={...scenario({cap:code==="free_models_used_up",left:code==="free_models_too_little"?100:620000}),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns:[turn],blocks:[]}};
+ const t=await open("/threads/th-a",{answers:data,width,role:"owner"});
+ try{
+   await t.page.waitForTimeout(480);
+   const line=t.page.locator('[data-slot="route-error-notice"]');
+   const body=await t.page.locator("body").innerText();
+   expect(await line.count()).toBe(1);expect(await line.getAttribute("data-tone")).toBe("calm");
+   expect(await line.innerText()).toContain(message.split(". Pick")[0]);
+   await line.getByRole("button",{name:action}).click();
+   await t.page.getByPlaceholder("Search models").waitFor({timeout:2000});
+   expect(t.errors).toEqual([]);expect(t.posts.filter(([p])=>p.endsWith("/turns"))).toHaveLength(0);
+   if(code==="free_models_used_up")expect(body.split(message).length-1).toBe(1);
+   if(code==="free_models_too_little" && width===390)expect(body).not.toContain("A cheaper model, like DeepSeek V4.1 Flash");
+   if(code==="free_models_too_little" && width===1440){
+     const detail=t.page.locator('[data-slot="picker-detail-card"]');
+     await detail.getByText("$0.003",{exact:true}).waitFor({timeout:2000});
+     await t.page.getByPlaceholder("Search models").fill("0813");
+     await t.page.getByText(pro.name,{exact:true}).first().hover({timeout:2000});
+     await detail.getByText(pro.name,{exact:true}).first().waitFor({timeout:2000});
+     
+     expect(await detail.innerText()).toContain("$0.044");
+   }
+ }finally{await t.close()}
+});
+
+for(const [name,opts,modelKey,shouldSend] of [
+ ["retired model after a successful turn",{width:1440,retired:true},"official/anthropic/claude-opus-5-5",false],
+ ["retired model after a successful turn (phone)",{width:390,retired:true},"official/anthropic/claude-opus-5-5",false],
+ ["cap and no credits",{cap:true},flash.key,false],
+ ["cap with credits",{cap:true,balance:17000000},flash.key,true],
+ ["no credits with free left",{},flash.key,true],
+])test("new message on existing thread "+name,async()=>{
+ const t0=at(1);
+ const thread={id:"th-a",code:"TH-1",title:"Example",workspaceId:"ws",targetId:"local",cwd:"/repo",harness:"claude-code",modelKey,routeId:"official",effort:"high",status:"idle",permissionMode:"default",createdByUserId:"u-me",createdAt:t0,updatedAt:t0,lastActivityAt:t0};
+ const turns=[{id:"turn-before",threadId:thread.id,userMessage:"Previous successful question",senderUserId:"u-me",harness:thread.harness,modelKey,routeId:"official",status:"completed",startedAt:t0,completedAt:t0}];
+ const data={...scenario(opts),...officialKeys,"/api/threads":[thread],"/api/threads/th-a":{thread,latestSeq:5,totalTurns:1,liveActive:false,turns,blocks:[]}};
+ const t=await open("/threads/th-a",{answers:data,role:"member",width:opts.width||1440});
+ try{
+   const editor=t.page.locator("textarea:visible").first();
+   await editor.waitFor();await t.page.waitForTimeout(350);
+   await t.page.route("**/api/threads/th-a/turns",async route=>{
+     t.posts.push(["/api/threads/th-a/turns",route.request().postDataJSON()]);
+     await route.fulfill({status:503,json:{code:"busy",error:"Try again later",message:"Try again later"}});
+   });
+   await editor.fill("Keep this draft");await editor.press("Enter");await t.page.waitForTimeout(500);
+   const calls=t.posts.filter(([p])=>p.endsWith("/turns"));
+   
+   expect(t.errors).toEqual([]);expect(calls.length).toBe(shouldSend?1:0);
+   if(shouldSend){expect(calls[0][1].modelKey).toBe(modelKey);expect(calls[0][1].routeId).toBe("official");}
+   expect(await editor.inputValue()).toBe("Keep this draft");
+   if(opts.retired){
+     const body=await t.page.locator("body").innerText();
+     await t.page.getByText("Select model",{exact:true}).first().click({timeout:1600});
+     await t.page.getByPlaceholder("Search models").waitFor({timeout:1800});
+     expect(body).toContain("Claude Opus 5.5 isn't offered on Official any more");
+   }
+ }finally{await t.close()}
+});

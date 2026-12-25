@@ -75,6 +75,27 @@ ensure_key() {
   unset secret
 }
 
+# ready_openrouter: OpenRouter's Responses address is set and the routes' models are exposed, as magpie itself reports it
+# afterwards. Without the address magpie translates those requests, and the price limit and the reported cost get lost.
+ready_openrouter() {
+  local url=https://openrouter.ai/api/v1 models listed m ok=0
+  models="$(json 'import json,sys
+print(" ".join(sorted({t for r in json.load(open(sys.argv[1]))["models"] for t in r.get("shared",[]) if t.startswith("openrouter/")})))' "$ROUTES")"
+  mp provider set openrouter "responses=$url" >/dev/null || true
+  # shellcheck disable=SC2046,SC2086
+  [ -z "$models" ] || mp provider models openrouter $(printf '+%s ' ${models//openrouter\//}) >/dev/null || true
+  listed="$(mp provider show openrouter 2>/dev/null || true)"
+  if ! grep -qE "^ +responses +$url\$" <<<"$listed"; then
+    echo "openrouter: magpie has no Responses address for it" >&2
+    ok=1
+  fi
+  listed="$(mp models 2>/dev/null | awk '{print $1}' || true)"
+  for m in $models; do
+    grep -qxF "$m" <<<"$listed" || { echo "openrouter: magpie doesn't list $m" >&2; ok=1; }
+  done
+  return "$ok"
+}
+
 cmd_sync() {
   ensure_supply_file
   local gw_before
@@ -85,14 +106,11 @@ cmd_sync() {
   ensure_key ton618-ro TON618_GATEWAY_MAGPIE_KEY_RO
   local shared owner team ro
   shared="$(key_id ton618-shared)" owner="$(key_id ton618-owner)" team="$(key_id ton618-team)" ro="$(key_id ton618-ro)"
-  # Without its Responses address magpie translates those requests, and the price limit and the reported cost get lost.
-  if mp provider show openrouter >/dev/null 2>&1; then
-    mp provider set openrouter responses=https://openrouter.ai/api/v1 >/dev/null || echo "openrouter: no Responses address set" >&2
-    local exposed
-    exposed="$(json 'import json,sys
-print(" ".join(sorted({"+"+t.split("/",1)[1] for r in json.load(open(sys.argv[1]))["models"] for t in r.get("shared",[]) if t.startswith("openrouter/")})))' "$ROUTES")"
-    # shellcheck disable=SC2086
-    [ -z "$exposed" ] || mp provider models openrouter $exposed >/dev/null || echo "openrouter: could not expose the routes' models" >&2
+  # Not right: nobody gets OpenRouter's models until the next sync, and the rest goes on.
+  local openrouter_off=""
+  if mp provider show openrouter >/dev/null 2>&1 && ! ready_openrouter; then
+    openrouter_off=1
+    echo "ERROR: OpenRouter's models stay off for everybody; fix the above, then run: magpie-supply sync" >&2
   fi
   mp gateway-key access "$ro" read-only >/dev/null
   for k in "$shared" "$owner" "$team" "$ro"; do mp gateway-key admin "$k" off >/dev/null; done
@@ -110,7 +128,7 @@ for r in routes["models"]:
         for t in r.get(tier,[]):
             if t.split("/")[0] in subs and tier=="shared":
                 sys.exit("routes.json: shared tier of %s names subscription model %s" % (r["id"],t))
-            tiers[tier].add(t)
+            if not (sys.argv[3] and t.startswith("openrouter/")): tiers[tier].add(t)
 print("SHARED "+" ".join(sorted(tiers["shared"])))
 owner_only=[a for a,v in supply.get("accounts",{}).items() if v.get("visibility","owner")!="team"]
 team_models=tiers["shared"]|(tiers["team"] if team_accts else set())
@@ -118,7 +136,7 @@ print("TEAM "+" ".join(sorted(team_models)))
 print("TEAMDENY "+" ".join(sorted(a.split("/",1)[0]+"/!"+a.split("/",1)[1] for a in owner_only)))
 print("OWNER "+" ".join(sorted(tiers["owner"]|tiers["team"]|tiers["shared"])))
 print("TEAMACCTS "+" ".join(sorted(team_accts)))
-print("SUBS "+" ".join(subs))' "$ROUTES" "$SUPPLY")"
+print("SUBS "+" ".join(subs))' "$ROUTES" "$SUPPLY" "$openrouter_off")"
   local shared_models team_models owner_models team_accts subs
   shared_models="$(sed -n 's/^SHARED //p' <<<"$plan")"
   team_models="$(sed -n 's/^TEAM //p' <<<"$plan")"

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -220,10 +222,11 @@ type call struct {
 	body     []byte
 	maxOut   int64
 
-	billed   bool  // charged to credits or the free allowance (false: operator subscription, estimate only)
-	held     int64 // current hold
-	limit    int64 // most output tokens of a call on the free allowance (0 = the caller's own)
-	prompt   int64 // input tokens, estimated
+	billed   bool      // charged to credits or the free allowance (false: operator subscription, estimate only)
+	held     int64     // current hold
+	limit    int64     // most output tokens that the hold or the free allowance permits (0 = the caller's own)
+	renewed  time.Time // when the hold was last made or renewed
+	prompt   int64     // input tokens, estimated
 	servedBy string
 	ttfb     time.Time
 }
@@ -241,18 +244,26 @@ func (c *call) run(w http.ResponseWriter, r *http.Request, targets []string, key
 				return
 			}
 		}
-		resp, err := c.send(ctx, target, key)
+		upstream, cancel := ctx, context.CancelFunc(func() {})
+		if c.toTheEnd() {
+			upstream, cancel = context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+		}
+		defer cancel()
+		resp, err := c.send(upstream, target, key)
 		if err != nil {
-			if ctx.Err() != nil {
-				var u gateway.Usage
-				if c.billed && c.limit > 0 {
-					u.InputTokens = c.prompt // the provider may have read it already, and nobody says so
-				}
-				c.finish(u, 499, "client closed request")
+			if ctx.Err() != nil && (!c.billed || neverSent(err)) {
+				c.finish(gateway.Usage{}, 499, "client closed request")
 				return
 			}
 			lastStatus, lastCode, lastMsg = http.StatusServiceUnavailable, gatewayapi.CodeOfficialUnavailable, "Official models are temporarily unavailable"
 			c.g.cfg.Logger.Printf("official %s: magpie unreachable for %s: %v", c.p.RequestID, target, err)
+			if c.billed && !neverSent(err) {
+				// The provider may be answering, and charging, right now. So the hold isn't given back: the free part stays
+				// counted for the month, and credits come back when it expires.
+				c.g.cfg.Logger.Printf("official %s: no answer to a paid call; its hold of %d stays", c.p.RequestID, c.held)
+				writeError(w, c.endpoint, lastStatus, lastCode, lastMsg)
+				return
+			}
 			continue
 		}
 		if resp.StatusCode/100 != 2 {
@@ -293,7 +304,7 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 	}
 	res, err := c.g.cfg.Ledger.Reserve(ctx, gatewayapi.ReserveRequest{
 		WorkspaceID: c.p.WorkspaceID, UserID: c.p.UserID, RequestID: c.p.RequestID, Micros: c.initialHold(),
-		MinMicros: c.estimate(c.shortAnswer()),
+		MinMicros: c.estimate(min(shortAnswer, c.mostOutput())),
 	})
 	if err != nil {
 		writeError(w, c.endpoint, http.StatusServiceUnavailable, gatewayapi.CodeBillingUnavailable, "Billing is unavailable")
@@ -320,51 +331,72 @@ func (c *call) reserve(ctx context.Context, w http.ResponseWriter) bool {
 		c.finish(gateway.Usage{}, status, code)
 		return false
 	}
-	c.held = res.Micros
-	if res.MaxOutputTokens > 0 {
-		c.fitIntoHold(ctx, res.MaxOutputTokens)
-	}
+	c.held, c.renewed = res.Micros, c.g.cfg.Now()
+	c.fitIntoHold(ctx, res.MaxOutputTokens)
 	return true
 }
 
-// fitIntoHold bounds the answer of a call on the free allowance, so that it can't cost more than what is held for it.
-func (c *call) fitIntoHold(ctx context.Context, most int64) {
-	c.limit = most
-	if c.maxOut > 0 {
-		c.limit = min(most, c.maxOut)
+// neverSent: the request didn't reach magpie, so nobody can have charged for it.
+func neverSent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// toTheEnd: the answer is read to its end also when the caller has gone. The provider charges for what it generates, seen
+// or not, and says how much only at the end. Otherwise hanging up early, during hidden reasoning or before a JSON body,
+// would be a way around the allowance and the cap. A stream that credits pay in full stops with its caller.
+func (c *call) toTheEnd() bool { return c.billed && (c.limit > 0 || !c.stream) }
+
+// shortAnswer is the least a call must be able to answer, in tokens. A reservation always covers it.
+const shortAnswer = 1_000
+
+// unknownOutput bounds the answer of a call that names no limit, on a model whose own limit isn't known.
+const unknownOutput = 128_000
+
+// mostOutput is the longest answer the call can get, in tokens.
+func (c *call) mostOutput() int64 {
+	most := int64(c.model.MaxOutput)
+	if c.maxOut > 0 && (most == 0 || c.maxOut < most) {
+		return c.maxOut
 	}
-	if want := c.estimate(c.limit); want > c.held {
-		if res, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: want}); err == nil {
+	if most == 0 {
+		return unknownOutput
+	}
+	return most
+}
+
+// fitIntoHold holds what the call can cost at most, and where that much isn't there, bounds the answer to what is held. What
+// an answer costs shows only when it is over (unstreamed, or with hidden reasoning), and then it is too late to stop it.
+// allowed is the most output tokens that the free allowance gives a call (0 = no such bound).
+func (c *call) fitIntoHold(ctx context.Context, allowed int64) {
+	most := c.mostOutput()
+	if allowed > 0 && allowed < most {
+		most, c.limit = allowed, allowed
+	} else if c.maxOut <= 0 && c.model.MaxOutput == 0 {
+		c.limit = most // the provider would take a limit of its own, and nobody knows it
+	}
+	want := c.estimate(most)
+	if want > c.held {
+		res, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: want})
+		if err == nil {
 			c.held = max(c.held, res.Micros)
 		}
-		// The reservation has made sure of a short answer.
+	}
+	if c.held < want {
 		perThousand := max(1, c.estimate(1000)-c.estimate(0))
-		c.limit = min(c.limit, max(c.shortAnswer(), (c.held-c.estimate(0))*1000/perThousand))
+		c.limit = max(1, min(most, (c.held-c.estimate(0))*1000/perThousand))
 	}
 }
 
-// shortAnswer is the least a call must be able to answer, in tokens.
-func (c *call) shortAnswer() int64 {
-	if c.maxOut > 0 {
-		return min(c.maxOut, 1_000)
-	}
-	return 1_000
-}
-
-// estimate is what the call costs with an answer of out tokens.
+// estimate is what the call costs at most with an answer of out tokens: with OpenAI, writing the prompt to the cache costs
+// more than reading it as input.
 func (c *call) estimate(out int64) int64 {
-	u := gateway.Usage{InputTokens: c.prompt, OutputTokens: out}
-	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens)))
+	u := gateway.Usage{CacheWriteTokens: c.prompt, OutputTokens: out}
+	return max(1, gateway.CostMicros(u, gateway.CatalogPrice(c.model, c.prompt)))
 }
 
-// initialHold estimates the call: the prompt at the input price plus the requested output (or 4k tokens) at the output price.
-func (c *call) initialHold() int64 {
-	out := c.maxOut
-	if out <= 0 || out > 32_000 {
-		out = 4_000
-	}
-	return c.estimate(out)
-}
+// initialHold is a first, moderate reservation; fitIntoHold asks for the rest once it knows which bounds apply.
+func (c *call) initialHold() int64 { return c.estimate(min(4_000, c.mostOutput())) }
 
 func (c *call) send(ctx context.Context, target, key string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.g.cfg.MagpieURL+"/v1"+c.endpoint, bytes.NewReader(c.upstreamBody(target)))
@@ -409,7 +441,7 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 	meter := gateway.NewUsageMeter(gateway.WireFormatFor("/v1"+c.endpoint), sse)
 	var firstByte time.Time
 	var outBytes int64
-	stopped, complete := false, false
+	stopped, complete, gone := false, false, false
 	buf := make([]byte, 32<<10)
 	for {
 		n, err := resp.Body.Read(buf)
@@ -419,7 +451,8 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 			}
 			_, _ = meter.Write(buf[:n])
 			outBytes += int64(n)
-			if c.billed && !c.keepAhead(meter.Usage(), meter.StreamedTokens()) {
+			// A JSON body is finished and paid for by now: stopping it would save nothing.
+			if c.billed && sse && !c.keepAhead(meter.SoFar(), meter.StreamedTokens()) {
 				stopped = true
 				c.g.cfg.Logger.Printf("official %s: credits ran out mid-stream; stopping", c.p.RequestID)
 				if sse {
@@ -428,10 +461,14 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 				}
 				break
 			}
-			if _, werr := w.Write(buf[:n]); werr != nil {
-				break
+			if !gone {
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					if gone = true; !c.toTheEnd() {
+						break
+					}
+				}
+				_ = rc.Flush()
 			}
-			_ = rc.Flush()
 		}
 		if err != nil {
 			complete = err == io.EOF
@@ -450,6 +487,9 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 		}
 		u.OutputTokens = max(u.OutputTokens, streamed)
 	}
+	if c.billed {
+		c.cover(u)
+	}
 	status := resp.StatusCode
 	code := ""
 	if stopped {
@@ -462,7 +502,10 @@ func (c *call) stream2client(w http.ResponseWriter, resp *http.Response) {
 // keepAhead grows the hold so it stays ExtendStep ahead of the cost so far. It reports false
 // when the credits can't cover what was already used.
 func (c *call) keepAhead(u gateway.Usage, streamed int64) bool {
-	if c.limit > 0 {
+	if u.UpstreamMicros > 0 {
+		return true // the answer is complete
+	}
+	if c.limit > 0 && streamed <= 2*c.limit {
 		streamed = min(streamed, c.limit) // the provider stops there; the text is only an estimate
 	}
 	u.OutputTokens = max(u.OutputTokens, streamed)
@@ -470,18 +513,37 @@ func (c *call) keepAhead(u gateway.Usage, streamed int64) bool {
 		u.InputTokens = c.prompt
 	}
 	cost := gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens))
-	if cost <= c.held {
-		return true
-	}
 	want := cost + c.g.cfg.ExtendStep
+	if cost <= c.held {
+		if c.g.cfg.Now().Sub(c.renewed) < 10*time.Minute {
+			return true
+		}
+		want = c.held // only so that the hold doesn't expire under a long stream
+	}
 	res, err := c.g.cfg.Ledger.Extend(context.WithoutCancel(context.Background()), gatewayapi.ExtendRequest{
 		WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: want,
 	})
 	if err != nil {
 		return true // billing blip: settlement still caps at the hold
 	}
-	c.held = res.Micros
-	return res.Micros > cost
+	c.held, c.renewed = res.Micros, c.g.cfg.Now()
+	return res.Micros >= cost
+}
+
+// cover grows the hold to what the finished call really cost, for a provider that went beyond its limit.
+func (c *call) cover(u gateway.Usage) {
+	cost := u.UpstreamMicros
+	if cost == 0 {
+		cost = gateway.CostMicros(u, gateway.CatalogPrice(c.model, u.InputTokens+u.CacheReadTokens+u.CacheWriteTokens))
+	}
+	if cost <= c.held {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if res, err := c.g.cfg.Ledger.Extend(ctx, gatewayapi.ExtendRequest{WorkspaceID: c.p.WorkspaceID, RequestID: c.p.RequestID, Micros: cost}); err == nil {
+		c.held = max(c.held, res.Micros)
+	}
 }
 
 func (c *call) release() {

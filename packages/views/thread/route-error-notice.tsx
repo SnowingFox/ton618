@@ -149,7 +149,7 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
     case "free_models_too_little":
       return {
         title: "This call costs more than what is left of your free models",
-        body: "A cheaper model, like DeepSeek V4.1 Flash or GPT-6 Luna, may still fit. The picker shows the prices.",
+        body: "A cheaper model may still fit. The picker shows the prices.",
         action: { label: "Pick a cheaper model", pickModel: true },
         calm: true,
       };

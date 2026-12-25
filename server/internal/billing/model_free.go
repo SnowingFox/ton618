@@ -69,20 +69,28 @@ func mailbox(email string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// holdFree holds up to want of the allowance for call h. credits is what the workspace could pay itself; both together
-// have to cover at least need. refused says why it may not run at all.
-func holdFree(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.ModelFreeHold, want, need, credits int64, now time.Time) (got int64, refused string, err error) {
+// funds is what a call asks for and what the workspace could pay of it.
+type funds struct {
+	want, need int64
+	credits    int64 // beyond what other calls hold
+	all        int64 // if those calls cost nothing
+}
+
+// holdFree holds up to p.want of the allowance for call h. Allowance and credits together have to cover at least p.need.
+// refused says why it may not run at all.
+func holdFree(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.ModelFreeHold, p funds, now time.Time) (got int64, refused string, err error) {
 	st, err := tx.LockModelFree(ctx, h.UserID, h.Person, h.Month, now)
 	if err != nil {
 		return 0, "", err
 	}
-	h.Micros = max(0, min(want, m.PersonMicros-st.PersonTaken, m.ServiceMicros-st.ServiceTaken))
-	have := h.Micros + credits
+	need := p.need
+	h.Micros = max(0, min(p.want, m.PersonMicros-st.PersonTaken, m.ServiceMicros-st.ServiceTaken))
+	have := h.Micros + p.credits
 	// What there would be if the calls that run now cost nothing.
-	person := m.PersonMicros - st.PersonTaken + st.PersonRunning + credits
-	service := m.ServiceMicros - st.ServiceTaken + st.ServiceRunning + credits
+	person := m.PersonMicros - st.PersonTaken + st.PersonRunning + p.all
+	service := m.ServiceMicros - st.ServiceTaken + st.ServiceRunning + p.all
 	switch {
-	case credits >= want:
+	case p.credits >= p.want:
 		// They can pay for it themselves, so nothing slows them down.
 	case have < need && person < min(need, freeDregs):
 		return 0, CodeOutOfCredits, nil
@@ -117,6 +125,9 @@ func freeRefusal(code string, freeOn bool, now time.Time) string {
 	case CodeFreeModelsTooLittle:
 		return "This call costs more than what is left of your free models"
 	case CodeRateLimited:
+		if !freeOn {
+			return "Calls that run now hold the rest of your credits. Try again in a moment"
+		}
 		return "Too many calls at once on the free models. Try again in a moment"
 	}
 	if freeOn {

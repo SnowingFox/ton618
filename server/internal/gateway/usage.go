@@ -239,7 +239,11 @@ func (m *UsageMeter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Usage returns the usage seen so far; for non-stream bodies it parses the buffered JSON.
+// SoFar is the usage that complete events of a stream have reported. It leaves unfinished input alone, so it may be asked
+// between reads. A JSON body reports nothing before Usage.
+func (m *UsageMeter) SoFar() Usage { return m.usage }
+
+// Usage ends the measurement: it reads what is left, for a JSON body all of it. Call it once the response is over.
 func (m *UsageMeter) Usage() Usage {
 	if m.done {
 		return m.usage

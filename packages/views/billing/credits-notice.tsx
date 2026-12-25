@@ -20,9 +20,12 @@ import { FundingSheet, toFundingNeeds } from "./funding-sheet";
 export function ComposerCreditsNotice({
   usesOfficialModel,
   runsOnCloud,
+  lastErrorCode,
   onUseLocal,
   className,
 }: CreditsContext & {
+  /** Why the thread's last turn failed: its own notice is right above. */
+  lastErrorCode?: string;
   /** Switch the composer to the user's own device (cloud notice alternative). */
   onUseLocal?: () => void;
   className?: string;
@@ -31,7 +34,7 @@ export function ComposerCreditsNotice({
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const account = accountQuery.data;
   const needs = creditsNeeds(account, { usesOfficialModel, runsOnCloud });
-  const copy = creditsNoticeCopy(account, needs);
+  const copy = creditsNoticeCopy(account, needs, lastErrorCode === "free_models_used_up");
   if (!copy) return null;
 
   const alternative =

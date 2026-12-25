@@ -115,6 +115,9 @@ describe("credits on hosted ton618 with zero credits", () => {
     const all = creditsNoticeCopy(free(500_000, true), creditsNeeds(free(500_000, true), official))!;
     expect(all.title).toBe("Free models are used up for this month");
     expect(all.alternative?.kind).toBe("own-model");
+    const again = creditsNoticeCopy(free(500_000, true), ["official"], true)!;
+    expect(again.title).toBe("Free models start again on Jan 1");
+    expect(`${again.title} ${again.body}`).not.toContain("used up");
   });
 
   test("Usage explains what is paused and what isn't", () => {

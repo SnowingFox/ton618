@@ -125,6 +125,7 @@ function ThreadPageContent({
   const d = useThreadDerived({ threadId, chatRouteKind, detail, stream });
   const conversation = conversationView(d.layoutShape, chatRouteKind, Boolean(d.transcriptStream));
 
+  const lastTurn = d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""];
   const answerAd = useAnswerAdSlot(detail, d.transcriptStream, d.activeTurnId !== null);
 
   const docks = useThreadDocks({
@@ -368,7 +369,7 @@ function ThreadPageContent({
                             d.onCloud || d.idleSandbox ? (
                               <SandboxIdleLine
                                 sandbox={d.idleSandbox}
-                                startFailed={failedToStart(d.transcriptStream?.turnsById[d.transcriptStream.turnOrder.at(-1) ?? ""])}
+                                startFailed={failedToStart(lastTurn)}
                                 retentionSeconds={d.cloudConfig?.limits.pausedRetentionSeconds}
                               />
                             ) : undefined
@@ -404,6 +405,7 @@ function ThreadPageContent({
                           : undefined
                       }
                       rateLimitMessage={stream?.rateLimit?.message}
+                      lastErrorCode={lastTurn?.status === "failed" ? lastTurn.errorCode : undefined}
                       diffStats={d.diffStats}
                       showingChangesTab={ws.showingChangesTab}
                       onToggleDiff={ws.handleToggleDiff}
