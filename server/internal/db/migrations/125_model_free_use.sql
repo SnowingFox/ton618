@@ -21,13 +21,15 @@ CREATE TABLE IF NOT EXISTS model_free_months (
 );
 
 -- The free part of a call that runs. No reference to the workspace: one that is deleted during a call must not give the
--- allowance back. A hold that is never settled stays counted, because the call may have cost us that much.
+-- service its money back. A hold that nobody ends (a crash) counts for the service from expires_at on, with the part that
+-- credits would have paid, because the call may have cost us that much. The person gets theirs back.
 CREATE TABLE IF NOT EXISTS model_free_holds (
     id         TEXT PRIMARY KEY,          -- the gateway request id
     user_id    TEXT NOT NULL,
     person     TEXT NOT NULL DEFAULT '',
     month      DATE NOT NULL,
     micros     BIGINT NOT NULL CHECK (micros >= 0),
+    credits    BIGINT NOT NULL DEFAULT 0 CHECK (credits >= 0), -- what credits hold for the same call
     expires_at TIMESTAMPTZ NOT NULL,      -- from then on it no longer counts as a call that runs
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -122,7 +122,7 @@ func (l *fakeLedger) Report(_ context.Context, u gatewayapi.UsageReport) (gatewa
 	if u.Kind != gatewayapi.UsageBilled {
 		return gatewayapi.UsageResponse{}, nil
 	}
-	c := min(u.ListCostMicros, held)
+	c := min(*u.UpstreamMicros, held)
 	l.balance -= c
 	return gatewayapi.UsageResponse{ChargedMicros: c}, nil
 }
@@ -148,7 +148,7 @@ func newHarness(t *testing.T, balance int64) *harness {
 		},
 		reply: func(w http.ResponseWriter, model string) {
 			w.Header().Set("X-Magpie-Provider", strings.Split(model, "/")[0])
-			_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}`)
+			_, _ = io.WriteString(w, `{"id":"x","choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"cost":0.0017}}`)
 		},
 	}
 	mag := httptest.NewServer(fm.handler())
@@ -263,7 +263,7 @@ func TestTiersIsolateSubscriptionSupply(t *testing.T) {
 	}
 }
 
-func TestSharedCallIsBilledAtListPrice(t *testing.T) {
+func TestSharedCallIsBilledAtTheProvidersCost(t *testing.T) {
 	h := newHarness(t, 1_000_000)
 	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
 	if resp.StatusCode != 200 {
@@ -273,7 +273,7 @@ func TestSharedCallIsBilledAtListPrice(t *testing.T) {
 		t.Fatalf("magpie call = %s", got)
 	}
 	last := h.ledger.reports[len(h.ledger.reports)-1]
-	if last.Kind != gatewayapi.UsageBilled || last.InputTokens != 1000 || last.OutputTokens != 100 || last.ServedBy != "openrouter" {
+	if last.Kind != gatewayapi.UsageBilled || *last.UpstreamMicros != 1700 || last.InputTokens != 1000 || last.OutputTokens != 100 || last.ServedBy != "openrouter" {
 		t.Fatalf("report: %+v", last)
 	}
 	if h.ledger.balance >= 1_000_000 || len(h.ledger.holds) != 0 {
@@ -289,38 +289,6 @@ func TestOutOfCreditsRefusedBeforeUpstream(t *testing.T) {
 	}
 	if len(h.magpie.calls) != 0 {
 		t.Fatal("an out-of-credits call reached magpie")
-	}
-}
-
-func TestStreamStopsWhenCreditsRunOut(t *testing.T) {
-	h := newHarness(t, 0)
-	h.ledger.balance = 3_000 // a few thousand micro-dollars
-	h.gw.cfg.ExtendStep = 100
-	h.magpie.reply = func(w http.ResponseWriter, model string) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		fl := w.(http.Flusher)
-		chunk := `data: {"choices":[{"delta":{"content":"` + strings.Repeat("x", 4000) + `"}}]}` + "\n\n"
-		for i := 0; i < 200; i++ {
-			if _, err := io.WriteString(w, chunk); err != nil {
-				return
-			}
-			fl.Flush()
-		}
-		_, _ = io.WriteString(w, "data: [DONE]\n\n")
-	}
-	resp, body := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", true)
-	if resp.StatusCode != 200 {
-		t.Fatalf("%d", resp.StatusCode)
-	}
-	if !strings.Contains(body, "out_of_credits") || strings.Contains(body, "[DONE]") {
-		t.Fatalf("stream was not stopped (len %d)", len(body))
-	}
-	if h.ledger.balance < 0 {
-		t.Fatalf("balance negative: %d", h.ledger.balance)
-	}
-	last := h.ledger.reports[len(h.ledger.reports)-1]
-	if last.ErrorCode != gatewayapi.CodeOutOfCredits {
-		t.Fatalf("report: %+v", last)
 	}
 }
 

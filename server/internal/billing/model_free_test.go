@@ -211,7 +211,7 @@ func TestFreeModelsComeBackOnce(t *testing.T) {
 	r.want("after a release", mine, int64(100_000))
 	r.want("given away", all, int64(0))
 
-	// A call that nobody ends (a crash) stays counted, also when its workspace is deleted, but blocks no other call.
+	// A call that nobody ends (a crash): the service counts it, also when its workspace is deleted, and the person gets theirs back.
 	gone := newWorkspace(t, r.store)
 	r.reserve(gone, u, "lost", 30_000, 1)
 	if _, err := r.store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, gone); err != nil {
@@ -219,16 +219,16 @@ func TestFreeModelsComeBackOnce(t *testing.T) {
 	}
 	r.clk.Add(billing.HoldTTL + time.Second)
 	mine, all = r.left(u)
-	r.want("after a crash", mine, int64(70_000))
+	r.want("after a crash", mine, int64(100_000))
 	r.want("given away", all, int64(30_000))
 
 	// A call over the end of a month belongs to the month it began in.
 	month := r.clk.Now()
 	end := time.Date(month.Year(), month.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	r.clk.Add(end.Sub(month) - time.Minute)
-	r.reserve(r.ws, u, "midnight", 70_000, 1)
+	r.reserve(r.ws, u, "midnight", 100_000, 1)
 	r.clk.Add(2 * time.Minute)
-	if got, err := r.l.ExtendModelReservation(context.Background(), r.ws, "midnight", 90_000); err != nil || got != 70_000 {
+	if got, err := r.l.ExtendModelReservation(context.Background(), r.ws, "midnight", 120_000); err != nil || got != 100_000 {
 		r.Errorf("it grew out of the new month: %d %v", got, err)
 	}
 	r.settle(r.ws, u, "midnight", 70_000)
@@ -300,5 +300,36 @@ func TestFreeModelsOff(t *testing.T) {
 	r := newFreeRig(t, billing.ModelFreeLimits{PersonMicros: 100, ServiceMicros: 100})
 	if _, code := r.reserve(r.ws, "", "nobody", 10, 1); code != billing.CodeOutOfCredits {
 		r.Errorf("free for nobody: %q", code)
+	}
+}
+
+// Nobody knows what the call cost: the person pays nothing, whoever would have paid, and the service counts the whole hold.
+func TestAnUnknownCostIsTheServices(t *testing.T) {
+	r := newFreeRig(t, billing.ModelFreeLimits{PersonMicros: 100_000, ServiceMicros: 1_000_000})
+	u, ctx := r.user("lee@example.com"), context.Background()
+	if _, err := r.l.TopUp(ctx, r.ws, 500_000, "", billing.Actor{}, ""); err != nil {
+		r.Fatal(err)
+	}
+	h, _ := r.reserve(r.ws, u, "broken", 300_000, 1)
+	r.want("free part", h.FreeMicros, int64(100_000))
+	for range 2 {
+		if err := r.l.WriteOffModel(ctx, "broken", billing.ModelUsage{WorkspaceID: r.ws, UserID: u, ModelKey: "official/zai/glm-5.4"}); err != nil {
+			r.Fatal(err)
+		}
+	}
+	r.want("charged afterwards", r.settle(r.ws, u, "broken", 50_000), int64(0))
+	mine, all := r.left(u)
+	r.want("left of theirs", mine, int64(100_000))
+	r.want("balance", account(t, r.l, r.ws).BalanceMicros, int64(500_000))
+	r.want("counted by the service", all, int64(300_000))
+
+	// The same after a crash, with the part that credits would have paid.
+	r.reserve(r.ws, u, "crash", 300_000, 1)
+	r.clk.Add(billing.HoldTTL + time.Second)
+	mine, all = r.left(u)
+	r.want("left after a crash", mine, int64(100_000))
+	r.want("counted after a crash", all, int64(600_000))
+	if h, code := r.reserve(r.ws, u, "next", 500_000, 1); code != "" || h.FreeMicros != 100_000 {
+		r.Errorf("credits after a crash: %+v %q", h, code)
 	}
 }

@@ -14,7 +14,7 @@ import (
 
 // Free Official models (TON-490): every person has an allowance a month, over all their workspaces, that pays before credits
 // do. The service gives away at most ServiceMicros a month, counted on what the calls cost us. Both are held before a call
-// runs, like credits, and a hold that is never settled stays counted: the call may have cost us that much.
+// runs, like credits. Where nobody knows what a call cost, the service counts its whole hold, and the person nothing.
 
 // ModelFreeLimits is what the server gives away. PersonMicros or ServiceMicros of 0 switches it off.
 type ModelFreeLimits struct {
@@ -76,7 +76,7 @@ type funds struct {
 	all        int64 // if those calls cost nothing
 }
 
-// holdFree holds up to p.want of the allowance for call h. Allowance and credits together have to cover at least p.need.
+// holdFree finds up to p.want of the allowance for call h; the caller stores the hold in the same transaction. Allowance and credits together have to cover at least p.need.
 // refused says why it may not run at all.
 func holdFree(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.ModelFreeHold, p funds, now time.Time) (got int64, refused string, err error) {
 	st, err := tx.LockModelFree(ctx, h.UserID, h.Person, h.Month, now)
@@ -104,7 +104,7 @@ func holdFree(ctx context.Context, tx *db.BillingTx, m ModelFreeLimits, h db.Mod
 	case m.Calls > 0 && st.OpenCalls >= m.Calls, m.CallsPerMinute > 0 && st.MinuteCalls >= m.CallsPerMinute:
 		return 0, CodeRateLimited, nil
 	}
-	return h.Micros, "", tx.InsertModelFreeHold(ctx, h, now)
+	return h.Micros, "", nil
 }
 
 // moreFree is what call f could still get of the allowance beyond its hold.
@@ -125,10 +125,7 @@ func freeRefusal(code string, freeOn bool, now time.Time) string {
 	case CodeFreeModelsTooLittle:
 		return "This call costs more than what is left of your free models"
 	case CodeRateLimited:
-		if !freeOn {
-			return "Calls that run now hold the rest of your credits. Try again in a moment"
-		}
-		return "Too many calls at once on the free models. Try again in a moment"
+		return "Too many calls at once. Try again in a moment"
 	}
 	if freeOn {
 		return fmt.Sprintf("Your free Official models are used up until %s", cloudFreeMonth(now).AddDate(0, 1, 0).Format("Jan 2"))

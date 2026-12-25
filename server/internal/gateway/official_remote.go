@@ -46,6 +46,7 @@ type RemoteLedger interface {
 	ExtendModelReservation(ctx context.Context, workspaceID, reqID string, totalMicros int64) (int64, error)
 	SettleModel(ctx context.Context, reqID string, u billing.ModelUsage) (int64, error)
 	ReleaseModel(ctx context.Context, workspaceID, reqID string) error
+	WriteOffModel(ctx context.Context, reqID string, u billing.ModelUsage) error
 	RecordModelEstimate(ctx context.Context, u billing.ModelUsage) error
 }
 
@@ -393,8 +394,8 @@ func (g *ModelGateway) serveUsage(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch in.Kind {
 	case gatewayapi.UsageBilled:
-		if in.UpstreamMicros > 0 {
-			u.CostMicros = in.UpstreamMicros // people pay what the call cost us
+		if in.UpstreamMicros != nil {
+			u.CostMicros = *in.UpstreamMicros // people pay what the call cost us
 		}
 		charged, err = g.remote.Ledger.SettleModel(r.Context(), in.RequestID, u)
 	case gatewayapi.UsageEstimate:
@@ -405,6 +406,8 @@ func (g *ModelGateway) serveUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = g.remote.Ledger.ReleaseModel(r.Context(), in.WorkspaceID, in.RequestID)
 		err = g.remote.Ledger.RecordModelEstimate(r.Context(), u)
+	case gatewayapi.UsageUnknown:
+		err = g.remote.Ledger.WriteOffModel(r.Context(), in.RequestID, u)
 	case gatewayapi.UsageRelease:
 		err = g.remote.Ledger.ReleaseModel(r.Context(), in.WorkspaceID, in.RequestID)
 	default:

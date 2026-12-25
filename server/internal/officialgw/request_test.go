@@ -1,9 +1,7 @@
 package officialgw
 
 import (
-	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -88,39 +86,6 @@ func TestAnImageIsNotCountedAsText(t *testing.T) {
 	}
 }
 
-func lastReport(h *harness) gatewayapi.UsageReport { return h.ledger.reports[len(h.ledger.reports)-1] }
-
-// What the provider says it cost is reported, and a stream that breaks off still counts what it brought.
-func TestTheRealCostIsReported(t *testing.T) {
-	h := newHarness(t, 10_000_000)
-	stream := func(events ...string) {
-		h.magpie.reply = func(w http.ResponseWriter, _ string) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "data: "+strings.Join(events, "\n\ndata: ")+"\n\n")
-			if !strings.Contains(events[len(events)-1], "usage") {
-				w.(http.Flusher).Flush()
-				panic(http.ErrAbortHandler)
-			}
-		}
-	}
-	text := `{"choices":[{"delta":{"content":"` + strings.Repeat("x", 30_000) + `"}}]}`
-	stream(text, `{"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":100,"cost":0.00123}}`)
-	h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", true)
-	if r := lastReport(h); r.UpstreamMicros != 1_230 || r.OutputTokens != 100 {
-		t.Errorf("with a cost: %+v", r)
-	}
-	stream(text, `{"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":100,"cost":"nonsense"}}`)
-	h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", true)
-	if r := lastReport(h); r.UpstreamMicros != 0 || r.OutputTokens != 100 || r.InputTokens != 1000 {
-		t.Errorf("a cost that is none: %+v", r)
-	}
-	stream(text)
-	h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", true)
-	if r := lastReport(h); r.Kind != gatewayapi.UsageBilled || r.OutputTokens != 10_000 || r.InputTokens == 0 {
-		t.Errorf("cut off: %+v", r)
-	}
-}
-
 // The routes that public prod runs with.
 func TestPublicRoutes(t *testing.T) {
 	r, err := LoadRoutes("../../../deploy/lighthouse/gateway/routes.json")
@@ -144,65 +109,55 @@ func TestPublicRoutes(t *testing.T) {
 	}
 }
 
-// Hanging up early must not make an answer free: the provider generates and charges to the end, and says only then how much.
-func TestACallerWhoLeavesStillPaysForTheAnswer(t *testing.T) {
-	h := newHarness(t, 10_000)
-	leave, left := make(chan struct{}), make(chan struct{})
-	h.magpie.reply = func(w http.ResponseWriter, _ string) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"}}]}`+"\n\n")
-		w.(http.Flusher).Flush()
-		close(leave)
-		<-left
-		time.Sleep(50 * time.Millisecond) // the gateway notices
-		_, _ = io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2000,"cost":0.008}}`+"\n\n")
-	}
-	p := gatewayapi.Principal{WorkspaceID: "ws1", UserID: "u1", Tier: gatewayapi.TierShared, RequestID: "gwr_leaves", Expires: time.Now().Add(time.Minute).Unix()}
-	tok, err := gatewayapi.SignPrincipal(p, pKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.srv.URL+"/v1/chat/completions", strings.NewReader(`{"model":"deepseek/deepseek-v4-pro-0813","stream":true,"messages":[]}`))
-	req.Header.Set("Authorization", "Bearer "+svcToken)
-	req.Header.Set(gatewayapi.PrincipalHeader, tok)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	<-leave
-	cancel()
-	_ = resp.Body.Close()
-	close(left)
-	for range 100 {
-		h.ledger.mu.Lock()
-		n := len(h.ledger.reports)
-		h.ledger.mu.Unlock()
-		if n > 0 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	h.ledger.mu.Lock()
-	defer h.ledger.mu.Unlock()
-	if len(h.ledger.reports) != 1 || h.ledger.reports[0].UpstreamMicros != 8_000 || h.ledger.reports[0].OutputTokens != 2_000 {
-		t.Fatalf("reports: %+v", h.ledger.reports)
+// Only OpenRouter's answers carry the cost that a paid call is settled by.
+func TestPaidRoutesReportACost(t *testing.T) {
+	_, err := ParseRoutes([]byte(`{"models":[{"id":"zai/glm-5.4","shared":["zai/glm-5.4"]}]}`))
+	if err == nil || !strings.Contains(err.Error(), "settled by the cost") {
+		t.Errorf("a paid provider without a cost: %v", err)
 	}
 }
 
-// No answer to a paid call: the provider may have charged for it, so its hold isn't given back. An address that nobody
-// listens on has charged for nothing.
-func TestAPaidCallWithoutAnAnswerKeepsItsHold(t *testing.T) {
-	h := newHarness(t, 1_000_000)
-	h.magpie.reply = func(http.ResponseWriter, string) { panic(http.ErrAbortHandler) }
-	resp, _ := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
-	if resp.StatusCode != http.StatusServiceUnavailable || len(h.ledger.holds) != 1 || len(h.ledger.reports) != 0 {
-		t.Errorf("sent: %d, holds %v, reports %+v", resp.StatusCode, h.ledger.holds, h.ledger.reports)
+// Error answers as OpenRouter and magpie 0.1.6363 really word them.
+func TestRefused(t *testing.T) {
+	for body, want := range map[string]map[int]bool{
+		`{"error":{"code":502,"message":"OpenRouter: x (HTTP 502)"}}`:                                                              {502: true, 408: true},
+		`{"type":"error","error":{"type":"api_error","message":"x","error_type":"provider_unavailable"}}`:                          {503: true},
+		`{"error":{"code":"server_error","message":"x","metadata":{"error_type":"provider_unavailable"}}}`:                         {502: true},
+		`{"status":"failed","error":{"code":"server_error","message":"x"},"error_type":"server"}`:                                  {500: true},
+		`{"error":{"code":null,"message":"OpenRouter: Post \"http://a\": dial tcp 1.2.3.4:443: connect: connection refused"}}`:     {502: true},
+		`{"error":{"code":null,"message":"OpenRouter: Post \"http://a\": read tcp 1.2.3.4:5->6: read: connection reset by peer"}}`: {502: false, 429: true},
+		`Bad gateway`: {502: false, 504: false, 400: true, 404: true},
+		``:            {500: false, 408: false},
+	} {
+		for status, cost := range want {
+			if got := refused(status, []byte(body)); got != cost {
+				t.Errorf("%d %s: surely free = %v", status, body, got)
+			}
+		}
 	}
-	h = newHarness(t, 1_000_000)
-	h.gw.cfg.MagpieURL = "http://127.0.0.1:1"
-	resp, _ = h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
-	if resp.StatusCode != http.StatusServiceUnavailable || len(h.ledger.holds) != 0 {
-		t.Errorf("never sent: %d, holds %v", resp.StatusCode, h.ledger.holds)
+}
+
+// The provider may think for longer than a hold lasts, without a byte.
+func TestTheHoldOfALongAnswerIsRenewed(t *testing.T) {
+	h := newHarness(t, 1_000_000)
+	h.gw.cfg.RenewHold = 5 * time.Millisecond
+	answer := h.magpie.reply
+	h.magpie.reply = func(w http.ResponseWriter, model string) {
+		for range 200 {
+			h.ledger.mu.Lock()
+			n := h.ledger.extended
+			h.ledger.mu.Unlock()
+			if n >= 4 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		answer(w, model)
+	}
+	resp, _ := h.call(t, gatewayapi.TierShared, "deepseek/deepseek-v4-pro-0813", false)
+	h.ledger.mu.Lock()
+	defer h.ledger.mu.Unlock()
+	if resp.StatusCode != 200 || h.ledger.extended < 4 || len(h.ledger.holds) != 0 {
+		t.Errorf("%d, renewed %d times, holds %v", resp.StatusCode, h.ledger.extended, h.ledger.holds)
 	}
 }

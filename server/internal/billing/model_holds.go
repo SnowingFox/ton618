@@ -15,16 +15,16 @@ import (
 // Official is ton618's own gateway and it is billed: every Official request is charged to the
 // calling workspace's credits at the catalog list price, and only what the credits allow.
 //
-//  1. ReserveModel holds a hold (an estimate for the call, at most what is left) against the
-//     workspace's credits under the account lock, so concurrent streams can't spend the same
-//     credits twice. A workspace with nothing left is refused (out_of_credits).
-//  2. The call streams. ExtendModelReservation grows the hold as tokens arrive; when it can't
-//     (the credits ran out mid-stream) the gateway stops the stream.
-//  3. SettleModel releases the hold and charges the actual cost, never more than was held, so
-//     the balance never goes negative. Settling twice (or after the hold expired) is a no-op.
+//  1. ReserveModel holds a hold (what the call can cost at most, or what is left) against the person's free allowance and
+//     the workspace's credits, under locks, so concurrent calls can't spend the same twice. The caller bounds the answer to
+//     what is held, and never cuts it while it runs.
+//  2. ExtendModelReservation grows the hold, or keeps the one of a long answer from expiring.
+//  3. The call ends exactly once. SettleModel books what the provider says it cost, never more than was held, so the balance
+//     never goes negative. ReleaseModel gives everything back when it surely cost nothing. WriteOffModel is for everything
+//     else: the person pays nothing, and the service counts the whole hold as spent. Ending a call twice is a no-op.
 //
-// Holds live in the billing_model_holds table; a hold that is never settled (a crash) expires
-// after HoldTTL and stops counting.
+// Credit holds live in the billing_model_holds table; one that nobody ends (a crash) expires after HoldTTL and stops
+// counting, and the service counts it from then on (model_free_holds).
 //
 // The only non-billed Official traffic is the operator's own owner-only subscription usage:
 // RecordModelEstimate writes it with its list-price value as an estimate (no credits drawn, no
@@ -94,8 +94,8 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 		}
 		expires := now.Add(HoldTTL)
 		var free int64
+		h := db.ModelFreeHold{ID: reqID, UserID: userID, Person: person, Month: cloudFreeMonth(now), ExpiresAt: expires}
 		if freeOn {
-			h := db.ModelFreeHold{ID: reqID, UserID: userID, Person: person, Month: cloudFreeMonth(now), ExpiresAt: expires}
 			if free, refused, err = holdFree(ctx, tx, limits, h, pay, now); err != nil || refused != "" {
 				return err
 			}
@@ -106,6 +106,12 @@ func (l *Ledger) ReserveModel(ctx context.Context, workspaceID, userID, reqID st
 				refused = CodeRateLimited // calls that run hold the rest, and may give some of it back
 			}
 			return nil
+		}
+		if freeOn {
+			h.Micros, h.Credits = free, credits
+			if err := tx.InsertModelFreeHold(ctx, h, now); err != nil {
+				return err
+			}
 		}
 		// Also with nothing of the credits: this row says that the request is open.
 		if err := tx.InsertModelHold(ctx, db.ModelHoldRow{ID: reqID, UserID: userID, Micros: credits, ExpiresAt: expires, CreatedAt: now}); err != nil {
@@ -159,9 +165,6 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 				f.Micros += more
 				grow -= more
 			}
-			if err := tx.UpdateModelFreeHold(ctx, reqID, f.Micros, expires); err != nil {
-				return err
-			}
 		}
 		if grow > 0 && !l.mayOverdraw(*a) {
 			held, err := tx.OpenModelHoldMicros(ctx, now)
@@ -169,6 +172,11 @@ func (l *Ledger) ExtendModelReservation(ctx context.Context, workspaceID, reqID 
 				return err
 			}
 			grow = min(grow, max(0, spendableMicros(*a, *p)-held)) // what is left beyond every open hold
+		}
+		if onFree {
+			if err := tx.UpdateModelFreeHold(ctx, reqID, f.Micros, h.Micros+grow, expires); err != nil {
+				return err
+			}
 		}
 		out = h.Micros + grow + f.Micros
 		return tx.UpdateModelHold(ctx, reqID, h.Micros+grow, expires)
@@ -292,7 +300,42 @@ func (l *Ledger) SettleModel(ctx context.Context, reqID string, u ModelUsage) (i
 	return charged, nil
 }
 
-// ReleaseModel drops a hold without charging (the call failed before any usage).
+// WriteOffModel closes the hold of a call whose cost nobody knows: the answer broke off, or none came. The person pays
+// nothing, neither allowance nor credits, and the service counts the whole hold as spent, against the cap of the month the
+// call began in. A request that is settled already stays as it is.
+func (l *Ledger) WriteOffModel(ctx context.Context, reqID string, u ModelUsage) error {
+	err := l.withAccount(ctx, u.WorkspaceID, func(tx *db.BillingTx, _ *db.BillingAccount, _ *db.BillingPlan, now time.Time) error {
+		h, ok, err := tx.GetModelHold(ctx, reqID, time.Time{})
+		if err != nil || !ok {
+			return err
+		}
+		f, onFree, err := tx.GetModelFreeHold(ctx, reqID)
+		if err != nil {
+			return err
+		}
+		if err := tx.DeleteModelHold(ctx, reqID); err != nil {
+			return err
+		}
+		if !onFree {
+			f = db.ModelFreeHold{ID: reqID, UserID: h.UserID, Month: cloudFreeMonth(h.CreatedAt)}
+		}
+		if err := tx.WriteOffModelFree(ctx, f, h.Micros+f.Micros); err != nil {
+			return err
+		}
+		_, err = writeEntries(ctx, tx, modelKeyOf(reqID), []db.BillingLedgerEntry{{
+			EntryType: EntryModelUsage, Source: SourceFree, ThreadID: u.ThreadID, TurnID: u.TurnID, UserID: u.UserID, APIKeyID: u.APIKeyID,
+			ModelKey: u.ModelKey, CreatedAt: now, Description: modelLabel(u.ModelKey) + ", the answer broke off, not charged",
+			Quantity: map[string]any{"official": true, "costUnknown": true, "heldMicros": h.Micros + f.Micros},
+		}})
+		return err
+	})
+	if err == nil {
+		l.notify(u.WorkspaceID)
+	}
+	return err
+}
+
+// ReleaseModel drops a hold without charging (the call surely cost nothing).
 func (l *Ledger) ReleaseModel(ctx context.Context, workspaceID, reqID string) error {
 	return l.withAccount(ctx, workspaceID, func(tx *db.BillingTx, _ *db.BillingAccount, _ *db.BillingPlan, _ time.Time) error {
 		if f, ok, err := tx.GetModelFreeHold(ctx, reqID); err != nil {

@@ -170,7 +170,7 @@ type ReserveResponse struct {
 	MaxOutputTokens int64 `json:"maxOutputTokens,omitempty"`
 }
 
-// ExtendRequest grows a hold mid-stream.
+// ExtendRequest grows a hold, or keeps it from expiring.
 type ExtendRequest struct {
 	WorkspaceID string `json:"workspaceId"`
 	RequestID   string `json:"requestId"`
@@ -189,35 +189,38 @@ const (
 	// UsageEstimate: an operator subscription served the owner (or team); never billed, recorded
 	// as an estimated cost at list price.
 	UsageEstimate = "estimate"
-	// UsageRelease: the call produced no usage; the hold is released.
+	// UsageRelease: the call surely cost nothing; the hold is given back.
 	UsageRelease = "release"
+	// UsageUnknown: nobody knows what the call cost. The person pays nothing, and the service counts the whole hold as spent.
+	UsageUnknown = "unknown"
 )
 
 // UsageReport is what one Official request used. Idempotent on RequestID.
 type UsageReport struct {
-	Kind             string    `json:"kind"`
-	WorkspaceID      string    `json:"workspaceId"`
-	UserID           string    `json:"userId"`
-	APIKeyID         string    `json:"apiKeyId,omitempty"`
-	ThreadID         string    `json:"threadId,omitempty"`
-	TurnID           string    `json:"turnId,omitempty"`
-	RequestID        string    `json:"requestId"`
-	Tier             Tier      `json:"tier"`
-	ModelKey         string    `json:"modelKey"`
-	Endpoint         string    `json:"endpoint"`
-	ServedBy         string    `json:"servedBy,omitempty"` // provider/account from magpie
-	Status           int       `json:"status"`
-	ErrorCode        string    `json:"errorCode,omitempty"`
-	InputTokens      int64     `json:"inputTokens"`
-	OutputTokens     int64     `json:"outputTokens"`
-	CacheReadTokens  int64     `json:"cacheReadTokens"`
-	CacheWriteTokens int64     `json:"cacheWriteTokens"`
-	ListCostMicros   int64     `json:"listCostMicros"`
-	UpstreamMicros   int64     `json:"upstreamMicros,omitempty"` // what the call cost us, when the provider says so
-	Stream           bool      `json:"stream"`
-	LatencyMS        int64     `json:"latencyMs"`
-	TTFBMS           int64     `json:"ttfbMs"`
-	Started          time.Time `json:"started"`
+	Kind             string `json:"kind"`
+	WorkspaceID      string `json:"workspaceId"`
+	UserID           string `json:"userId"`
+	APIKeyID         string `json:"apiKeyId,omitempty"`
+	ThreadID         string `json:"threadId,omitempty"`
+	TurnID           string `json:"turnId,omitempty"`
+	RequestID        string `json:"requestId"`
+	Tier             Tier   `json:"tier"`
+	ModelKey         string `json:"modelKey"`
+	Endpoint         string `json:"endpoint"`
+	ServedBy         string `json:"servedBy,omitempty"` // provider/account from magpie
+	Status           int    `json:"status"`
+	ErrorCode        string `json:"errorCode,omitempty"`
+	InputTokens      int64  `json:"inputTokens"`
+	OutputTokens     int64  `json:"outputTokens"`
+	CacheReadTokens  int64  `json:"cacheReadTokens"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens"`
+	ListCostMicros   int64  `json:"listCostMicros"`
+	// UpstreamMicros is what the provider says a billed call cost. Only an older gateway leaves it out.
+	UpstreamMicros *int64    `json:"upstreamMicros,omitempty"`
+	Stream         bool      `json:"stream"`
+	LatencyMS      int64     `json:"latencyMs"`
+	TTFBMS         int64     `json:"ttfbMs"`
+	Started        time.Time `json:"started"`
 }
 
 // UsageResponse reports what was charged.

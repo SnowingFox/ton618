@@ -81,7 +81,11 @@ ready_openrouter() {
   local url=https://openrouter.ai/api/v1 models listed m ok=0
   models="$(json 'import json,sys
 print(" ".join(sorted({t for r in json.load(open(sys.argv[1]))["models"] for t in r.get("shared",[]) if t.startswith("openrouter/")})))' "$ROUTES")"
-  mp provider set openrouter "responses=$url" >/dev/null || true
+  # A paid call goes out once: magpie asks again up to seven times otherwise, and any of those may have cost something.
+  if ! mp provider set openrouter "responses=$url" patience=off >/dev/null || ! mp provider retry-in-place openrouter no >/dev/null; then
+    echo "openrouter: magpie took no address, or still asks again by itself" >&2
+    ok=1
+  fi
   # shellcheck disable=SC2046,SC2086
   [ -z "$models" ] || mp provider models openrouter $(printf '+%s ' ${models//openrouter\//}) >/dev/null || true
   listed="$(mp provider show openrouter 2>/dev/null || true)"
@@ -106,10 +110,14 @@ cmd_sync() {
   ensure_key ton618-ro TON618_GATEWAY_MAGPIE_KEY_RO
   local shared owner team ro
   shared="$(key_id ton618-shared)" owner="$(key_id ton618-owner)" team="$(key_id ton618-team)" ro="$(key_id ton618-ro)"
-  # Not right: nobody gets OpenRouter's models until the next sync, and the rest goes on.
-  local openrouter_off=""
-  if mp provider show openrouter >/dev/null 2>&1 && ! ready_openrouter; then
-    openrouter_off=1
+  # Nobody gets OpenRouter's models before magpie has confirmed them, and the rest goes on.
+  local openrouter_off=1 providers
+  providers="$(mp providers 2>/dev/null || true)"
+  if [ -n "$providers" ] && ! grep -qw openrouter <<<"$providers"; then
+    echo "openrouter: not added yet, its models stay off (magpie-supply provider-add openrouter <key file>)" >&2
+  elif ready_openrouter; then
+    openrouter_off=""
+  else
     echo "ERROR: OpenRouter's models stay off for everybody; fix the above, then run: magpie-supply sync" >&2
   fi
   mp gateway-key access "$ro" read-only >/dev/null

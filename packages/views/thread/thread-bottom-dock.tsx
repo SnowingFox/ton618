@@ -105,8 +105,9 @@ export interface ThreadBottomDockProps {
   onHarnessChange: (h: HarnessId) => void;
   modelKey: string;
   routeId: string;
-  /** Why the thread's last turn failed, if it did. */
+  /** Why the thread's last turn failed, if it did, and the model it ran on. */
   lastErrorCode?: string;
+  lastErrorModel?: string;
   onSelectModel: (entry: ModelCatalogEntry) => void;
   effort: EffortLevel;
   onEffortChange: (effort: EffortLevel) => void;
@@ -189,6 +190,7 @@ export function ThreadBottomDock({
   modelKey,
   routeId,
   lastErrorCode,
+  lastErrorModel,
   onSelectModel,
   effort,
   onEffortChange,
@@ -384,7 +386,10 @@ export function ThreadBottomDock({
             lastErrorCode={lastErrorCode}
           />
         )}
-        {!readOnly && <RetiredModelNotice routeId={routeId} modelKey={modelKey} />}
+        {/* Not when the last turn, right above, failed for exactly that. */}
+        {!readOnly && !(lastErrorCode === "route_mismatch" && lastErrorModel === modelKey) && (
+          <RetiredModelNotice routeId={routeId} modelKey={modelKey} />
+        )}
 
         {/* The visibility observer belongs to one ad, even when this dock survives a thread switch. */}
         {answerAd === "sample" ? <AnswerAdSample /> : answerAd && (

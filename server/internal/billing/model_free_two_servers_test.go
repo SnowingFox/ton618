@@ -80,7 +80,7 @@ func TestFreeModelsMonthCrashAndDeletion(t *testing.T) {
 	other := newLedger(openTestDB(t), billing.Options{Now: r.clk.Now})
 	other.SetModelFree(m)
 	h, adm := other.ReserveModel(ctx, r.ws, u, "two-servers-old", 90_000, 1)
-	if !adm.Allowed || h.FreeMicros != 60_000 {
+	if !adm.Allowed || h.FreeMicros != 90_000 {
 		t.Fatalf("crash hold %+v %+v", h, adm)
 	}
 	r.clk.Add(2 * time.Minute)
@@ -96,7 +96,7 @@ func TestFreeModelsMonthCrashAndDeletion(t *testing.T) {
 	}
 	left, used := r.left(u)
 	t.Logf("old: person=%d service=%d held=%d, new: left=%d used=%d", old, all, held, left, used)
-	if old != 65_000 || all != 65_000 || held != 0 || left != 25_000 || used != 75_000 {
+	if old != 25_000 || all != 65_000 || held != 0 || left != 25_000 || used != 75_000 {
 		t.Error("misapplied hold or month")
 	}
 }

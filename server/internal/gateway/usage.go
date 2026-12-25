@@ -49,17 +49,18 @@ type Usage struct {
 	// CacheWrite1hTokens is the 1-hour TTL part of CacheWriteTokens (Anthropic
 	// cache_creation.ephemeral_1h_input_tokens), billed at 2× the prompt price.
 	CacheWrite1hTokens int64 `json:"cacheWrite1hTokens,omitempty"`
-	// UpstreamMicros is the cost the provider reports with the usage (OpenRouter's usage.cost, in USD); 0 when it doesn't.
+	// UpstreamMicros is the cost the provider reports with the usage (OpenRouter's usage.cost, in USD). Priced: it did, and
+	// the cost may be 0.
 	UpstreamMicros int64 `json:"-"`
+	Priced         bool  `json:"-"`
 }
 
-// upstreamMicros reads a cost in USD. Anything but a positive number is no cost: it must not spoil the token counts.
-func upstreamMicros(raw json.RawMessage) int64 {
-	r := ParsePrice(strings.Trim(string(raw), `"`))
-	if r == nil {
-		return 0
+// priced adds the provider's cost in USD to u. Anything but a number of at least 0 is no cost: it must not spoil the counts.
+func (u Usage) priced(raw json.RawMessage) Usage {
+	if r := ParsePrice(strings.Trim(string(raw), `"`)); r != nil {
+		u.UpstreamMicros, u.Priced = CostMicros(Usage{OutputTokens: 1}, ModelPrice{Completion: r}), true
 	}
-	return CostMicros(Usage{OutputTokens: 1}, ModelPrice{Completion: r})
+	return u
 }
 
 // IsZero reports whether no tokens were counted.
@@ -81,7 +82,7 @@ type anthropicUsage struct {
 
 func (a anthropicUsage) usage() Usage {
 	u := Usage{InputTokens: a.InputTokens, OutputTokens: a.OutputTokens,
-		CacheReadTokens: a.CacheReadInputTokens, CacheWriteTokens: a.CacheCreationInputTokens, UpstreamMicros: upstreamMicros(a.Cost)}
+		CacheReadTokens: a.CacheReadInputTokens, CacheWriteTokens: a.CacheCreationInputTokens}.priced(a.Cost)
 	if c := a.CacheCreation; c != nil {
 		// The split may arrive without the total (or with a total that lags it).
 		u.CacheWriteTokens = max(u.CacheWriteTokens, c.Ephemeral5mInputTokens+c.Ephemeral1hInputTokens)
@@ -118,7 +119,7 @@ func (o responsesUsage) usage() Usage {
 }
 
 func splitCached(input, output int64, d *cacheDetails, cost json.RawMessage) Usage {
-	u := Usage{InputTokens: input, OutputTokens: output, UpstreamMicros: upstreamMicros(cost)}
+	u := Usage{InputTokens: input, OutputTokens: output}.priced(cost)
 	if d != nil {
 		u.CacheReadTokens, u.CacheWriteTokens = d.CachedTokens, d.CacheWriteTokens
 		u.InputTokens = max(0, input-d.CachedTokens-d.CacheWriteTokens)
@@ -131,7 +132,7 @@ func splitCached(input, output int64, d *cacheDetails, cost json.RawMessage) Usa
 func maxMerge(a, b Usage) Usage {
 	return Usage{InputTokens: max(a.InputTokens, b.InputTokens), OutputTokens: max(a.OutputTokens, b.OutputTokens),
 		CacheReadTokens: max(a.CacheReadTokens, b.CacheReadTokens), CacheWriteTokens: max(a.CacheWriteTokens, b.CacheWriteTokens),
-		CacheWrite1hTokens: max(a.CacheWrite1hTokens, b.CacheWrite1hTokens), UpstreamMicros: max(a.UpstreamMicros, b.UpstreamMicros)}
+		CacheWrite1hTokens: max(a.CacheWrite1hTokens, b.CacheWrite1hTokens), UpstreamMicros: max(a.UpstreamMicros, b.UpstreamMicros), Priced: a.Priced || b.Priced}
 }
 
 const (
@@ -148,56 +149,6 @@ type UsageMeter struct {
 	overflow bool
 	usage    Usage
 	done     bool
-	text     int64 // bytes of answer in the stream so far
-}
-
-// StreamedTokens estimates the answer so far from its text. Providers report the real number only at the end.
-func (m *UsageMeter) StreamedTokens() int64 { return (m.text + 2) / 3 }
-
-// answerText is how many bytes of answer an event carries: text, reasoning and tool arguments.
-func (m *UsageMeter) answerText(payload []byte) int64 {
-	var n int
-	switch m.format {
-	case WireAnthropicMessages:
-		var ev struct {
-			Delta struct {
-				Text     string `json:"text"`
-				Thinking string `json:"thinking"`
-				JSON     string `json:"partial_json"`
-			} `json:"delta"`
-		}
-		_ = json.Unmarshal(payload, &ev)
-		n = len(ev.Delta.Text) + len(ev.Delta.Thinking) + len(ev.Delta.JSON)
-	case WireOpenAIChat:
-		var ev struct {
-			Choices []struct {
-				Delta struct {
-					Content          string `json:"content"`
-					Reasoning        string `json:"reasoning"`
-					ReasoningContent string `json:"reasoning_content"`
-					ToolCalls        []struct {
-						Function struct {
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"delta"`
-			} `json:"choices"`
-		}
-		_ = json.Unmarshal(payload, &ev)
-		for _, c := range ev.Choices {
-			n += len(c.Delta.Content) + max(len(c.Delta.Reasoning), len(c.Delta.ReasoningContent))
-			for _, t := range c.Delta.ToolCalls {
-				n += len(t.Function.Arguments)
-			}
-		}
-	case WireOpenAIResponses:
-		var ev struct {
-			Delta string `json:"delta"`
-		}
-		_ = json.Unmarshal(payload, &ev)
-		n = len(ev.Delta)
-	}
-	return int64(n)
 }
 
 // NewUsageMeter returns a meter for format; stream selects SSE parsing (text/event-stream).
@@ -238,10 +189,6 @@ func (m *UsageMeter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
-
-// SoFar is the usage that complete events of a stream have reported. It leaves unfinished input alone, so it may be asked
-// between reads. A JSON body reports nothing before Usage.
-func (m *UsageMeter) SoFar() Usage { return m.usage }
 
 // Usage ends the measurement: it reads what is left, for a JSON body all of it. Call it once the response is over.
 func (m *UsageMeter) Usage() Usage {
@@ -286,7 +233,7 @@ func (m *UsageMeter) Usage() Usage {
 	return m.usage
 }
 
-var usageMarker, deltaMarker = []byte(`"usage"`), []byte(`"delta"`)
+var usageMarker = []byte(`"usage"`)
 
 func (m *UsageMeter) onLine(line []byte) {
 	if !bytes.HasPrefix(line, []byte("data:")) {
@@ -295,9 +242,6 @@ func (m *UsageMeter) onLine(line []byte) {
 	payload := bytes.TrimSpace(line[len("data:"):])
 	if len(payload) == 0 || payload[0] != '{' {
 		return
-	}
-	if bytes.Contains(payload, deltaMarker) {
-		m.text += m.answerText(payload)
 	}
 	if !bytes.Contains(payload, usageMarker) {
 		return

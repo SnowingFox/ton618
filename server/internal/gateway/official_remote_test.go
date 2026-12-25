@@ -59,6 +59,14 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = store.Pool().Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1`, e.ws) })
+	// The cap is one row a month for the whole database: every test begins and leaves with nothing given away.
+	clean := func() {
+		for _, table := range []string{"model_free_use", "model_free_holds", "model_free_months"} {
+			_, _ = store.Pool().Exec(context.Background(), `DELETE FROM `+table+` WHERE month = date_trunc('month', NOW() AT TIME ZONE 'UTC')::date`)
+		}
+	}
+	clean()
+	t.Cleanup(clean)
 	e.ledger = billing.NewLedger(store, billing.Options{})
 
 	// A user's own BYOK upstream: Official must never reach it.
@@ -103,7 +111,7 @@ func newE2E(t *testing.T) *e2e {
 		w.Header().Set("X-Magpie-Provider", strings.Split(body.Model, "/")[0])
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"}}]}`+"\n\n")
-		_, _ = io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":20000,"completion_tokens":2000}}`+"\n\n")
+		_, _ = io.WriteString(w, `data: {"choices":[],"usage":{"prompt_tokens":20000,"completion_tokens":2000,"cost":0.03432}}`+"\n\n")
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(magpie.Close)

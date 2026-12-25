@@ -56,7 +56,7 @@ func main() {
 	}
 	client := &http.Client{Transport: &http.Transport{
 		MaxIdleConns: 64, MaxIdleConnsPerHost: 32, IdleConnTimeout: 90 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Minute,
+		ResponseHeaderTimeout: time.Hour, // officialgw reads a paid answer to its end, with this limit
 	}}
 	gw := officialgw.New(officialgw.Config{
 		MagpieURL:    envOr("TON618_GATEWAY_MAGPIE_URL", "http://10.86.0.1:3425"),

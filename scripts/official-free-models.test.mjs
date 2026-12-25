@@ -89,7 +89,7 @@ for(const [name,options,yes,no] of [
    await t.page.getByText("Cloud time",{exact:true}).first().waitFor();
    await t.page.waitForTimeout(120);
    const body=await t.page.locator("body").innerText();
-   
+
    expect(t.errors).toEqual([]);for(const x of yes)expect(body).toContain(x);for(const x of no)expect(body).not.toContain(x);
   }finally{await t.close()}
  });
@@ -135,7 +135,7 @@ for(const [code,message,action] of [
      await t.page.getByPlaceholder("Search models").fill("0813");
      await t.page.getByText(pro.name,{exact:true}).first().hover({timeout:2000});
      await detail.getByText(pro.name,{exact:true}).first().waitFor({timeout:2000});
-     
+
      expect(await detail.innerText()).toContain("$0.044");
    }
  }finally{await t.close()}
@@ -162,7 +162,7 @@ for(const [name,opts,modelKey,shouldSend] of [
    });
    await editor.fill("Keep this draft");await editor.press("Enter");await t.page.waitForTimeout(500);
    const calls=t.posts.filter(([p])=>p.endsWith("/turns"));
-   
+
    expect(t.errors).toEqual([]);expect(calls.length).toBe(shouldSend?1:0);
    if(shouldSend){expect(calls[0][1].modelKey).toBe(modelKey);expect(calls[0][1].routeId).toBe("official");}
    expect(await editor.inputValue()).toBe("Keep this draft");

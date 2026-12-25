@@ -105,7 +105,7 @@ export function creditsNoticeCopy(
     const usedUp = account.modelFree.serviceUsedUp ? FREE_MODELS_USED_UP : "Your free Official models are used up";
     return {
       title: saidAbove ? `Free models start again on ${again}` : usedUp,
-      body: `${saidAbove ? "Credits go on now." : `They start again on ${again}.`} Your own subscriptions and API keys keep working.`,
+      body: `${saidAbove ? "Add credits to go on now." : `They start again on ${again}.`} Your own subscriptions and API keys keep working.`,
       actionLabel,
       alternative: { kind: "own-model", label: "Use your own subscription" },
     };
