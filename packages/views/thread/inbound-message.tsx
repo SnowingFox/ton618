@@ -274,13 +274,10 @@ function MessageFromLine({
       from = message.items.length > 0 ? (
         <span className="inline-flex min-w-0 items-center gap-x-1">
           {message.items.map((it, idx) => (
-            <ThreadRefChip
-              key={`${it.threadId || it.threadCode}-${idx}`}
-              threadId={it.threadId || undefined}
-              threadCode={it.threadCode}
-              className={chipClass}
-              footer={itemSection?.(it)}
-            />
+            <React.Fragment key={`${it.threadId || it.threadCode}-${idx}`}>
+              <ThreadRefChip threadId={it.threadId || undefined} threadCode={it.threadCode} className={chipClass} footer={itemSection?.(it)} />
+              {it.status && it.status !== "completed" && <span className="shrink-0">{statusLabel(it.status)}</span>}
+            </React.Fragment>
           ))}
         </span>
       ) : (

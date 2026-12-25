@@ -46,6 +46,8 @@ func TestCaptainPreviewLeavesOutRoutineTurns(t *testing.T) {
 		"a message without a mark":        {protocol.TurnRecord{Source: from("")}, []protocol.ChatBlock{text("Told TH-7.")}, "Told TH-7.", true},
 		"a person":                        {protocol.TurnRecord{}, []protocol.ChatBlock{text("All good."), text("[no-reply]")}, "All good.", true},
 		"a note to itself":                {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("All is out.\n\n[no-reply]")}, "Earlier.", true},
+		"a failed crew, dealt with":       {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("It was stopped."), {Kind: protocol.BlockKindToolCall, ToolName: "Bash"}, text("I use another one."), text("[no-reply]"), steer(from(done)), text("[no-reply]")}, "Earlier.", true},
+		"an answer, then a silent end":    {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("PR 1 is ready."), steer(from(done)), text("Told TH-8."), text("[no-reply]")}, "PR 1 is ready.", true},
 		"a note, a person only got that":  {protocol.TurnRecord{}, []protocol.ChatBlock{text("Looking."), text("All is out.\n\n[no-reply]")}, "All is out.", true},
 		"a note after a person's answer":  {protocol.TurnRecord{}, []protocol.ChatBlock{text("Yes."), steer(from(done)), text("All is out.\n[no-reply]")}, "Yes.", true},
 		"a note, a person wrote later":    {protocol.TurnRecord{Source: from(done)}, []protocol.ChatBlock{text("PR 1 is ready."), steer(nil), text("All is out.\n[no-reply]")}, "All is out.", true},

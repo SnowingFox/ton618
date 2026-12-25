@@ -62,17 +62,17 @@ const opened = (source: MessageSource | undefined, blocks: ChatBlock[], live = f
 const ANSWER = 'data-slot="chat-answer"';
 const LIVE = 'data-slot="chat-working-summary"';
 const EARLIER = 'data-slot="earlier-updates"';
-const ROWS = ['data-slot="crew-update-row"', 'data-slot="inbound-message"'];
+const ROW = 'data-slot="inbound-message"';
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const nothing = (html: string) => {
   expect(html).toContain('data-quiet="true"');
-  for (const drawn of [...ROWS, ANSWER, EARLIER, LIVE, 'data-slot="chat-captain"']) expect(html).not.toContain(drawn);
+  for (const drawn of [ROW, ANSWER, EARLIER, LIVE, 'data-slot="chat-captain"']) expect(html).not.toContain(drawn);
 };
 /** The captain's messages on screen are exactly these, with no crew row. */
 const shows = (html: string, ...texts: string[]) => {
   expect(count(html, ANSWER)).toBe(texts.length);
   for (const t of texts) expect(html).toContain(t);
-  for (const row of ROWS) expect(html).not.toContain(row);
+  expect(html).not.toContain(ROW);
 };
 
 describe("a routine crew message", () => {
@@ -117,10 +117,8 @@ describe("a finished job", () => {
     nothing(chat(opened(wrote("done"), [tool(), text("[no-reply]")])));
   });
 
-  test("a failed crew keeps its line, with the captain's message under it", () => {
-    const html = chat(opened(update("done", "failed"), [tool(), text("TH-1 is out of credits.")]));
-    expect(html).toContain(ROWS[0]!);
-    expect(html).toContain("TH-1 is out of credits.");
+  test("a failed crew shows only the captain's message", () => {
+    shows(chat(opened(update("done", "failed"), [tool(), text("TH-1 is out of credits.")])), "TH-1 is out of credits.");
   });
 
   test("its message is never lost when other crew write in between", () => {
@@ -172,7 +170,7 @@ describe("a reminder", () => {
   test("that anybody else set, or nobody knows who, shows like a person's message", () => {
     for (const blocks of [[tool(), text("It is 9:00.")], [tool(), text("[no-reply]")]]) {
       const html = chat(opened(theirs, blocks));
-      expect(html).toContain(ROWS[1]!);
+      expect(html).toContain(ROW);
       expect(html.includes("It is 9:00.")).toBe(blocks.length === 2 && html.includes(ANSWER));
     }
     expect(chat(opened(theirs, [tool()], true))).toContain(LIVE);
@@ -210,18 +208,18 @@ describe("when the server didn't say", () => {
     shows(chat(opened(wrote("routine"), [text("Told TH-7."), steer(wrote()), text("Told TH-8.")])), "Told TH-8.");
   });
 
-  test("a crew's file keeps its row and the captain's answer", () => {
+  test("the captain's answer to a crew's file shows, without a row for the file", () => {
     const t = opened(wrote("routine"), [text("Thanks.")]);
     t.turn.attachments = [{ id: "a1", kind: "file", name: "report.pdf", path: "/tmp/report.pdf" }];
-    const html = chat(t);
-    expect(ROWS.some((row) => html.includes(row))).toBe(true);
-    expect(html).toContain("Thanks.");
+    shows(chat(t), "Thanks.");
   });
 
-  test("a failed turn of the captain shows as before", () => {
+  test("a failed turn of the captain shows its words and its error, without the routine message", () => {
     const t = opened(wrote("routine"), [text("Looking.")]);
     Object.assign(t.turn, { status: "failed", errorMessage: "boom" });
-    expect(chat(t)).toContain(ROWS[1]!);
+    const html = chat(t);
+    for (const shown of ["Looking.", "boom"]) expect(html).toContain(shown);
+    expect(html).not.toContain(ROW);
   });
 });
 
@@ -274,7 +272,7 @@ describe("messages that stay away can be read", () => {
     expect(html).not.toContain("Note.");
   });
 
-  test("above a crew's line too, and one is one", () => {
+  test("above the word on a failed crew too, and one is one", () => {
     const html = chat(routine("Told TH-7."), opened(update("done", "failed"), [text("TH-1 stopped.")]));
     expect(html.replace(/<[^>]+>/g, "")).toContain("1 earlier update");
     expect(html.replace(/<[^>]+>/g, "")).not.toContain("updates");
@@ -296,11 +294,10 @@ describe("messages that stay away can be read", () => {
     }
   });
 
-  test("also in a turn that is one crew line", () => {
+  test("also above the word on a failed crew in the same turn", () => {
     const html = chat(routine("One."), opened(wrote("routine"), [text("Two."), steer(update("done", "failed")), text("TH-1 stopped.")]));
-    expect(html).toContain(ROWS[0]!);
     expect(lines(html)).toEqual(["2 earlier updates"]);
-    expect(html.indexOf(EARLIER)).toBeLessThan(html.indexOf(ROWS[0]!));
+    expect(html.indexOf(EARLIER)).toBeLessThan(html.indexOf("TH-1 stopped."));
   });
 
   test("one line for the turns above and the start of this one, and one for its end", () => {

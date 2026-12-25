@@ -7,7 +7,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../navigation/web";
 import { ChatRoomContext, type ChatRoom } from "../workstreams/chat-presentation";
 import { traceSteps } from "./chat-trace-steps";
-import { captainTexts, isRoutineCrewMessage } from "./crew-update-visibility";
+import { captainTexts, crewTurnView } from "./crew-update-visibility";
 import { partitionTurnBlocks, splitTurnIntoSegments } from "./transcript-segments";
 import { TurnView } from "./turn-view";
 
@@ -59,13 +59,12 @@ const file = { id: "a1", kind: "file" as const, name: "report.pdf", path: "/tmp/
 
 const split = (blocks: ChatBlock[]) => splitTurnIntoSegments(partitionTurnBlocks(blocks), Date.parse("2026-12-22T01:00:00Z"), Date.parse("2026-12-22T01:00:20Z"));
 const EMPTY = 'data-quiet="true"';
-const LINE = 'data-slot="crew-update-row"';
 const ROW = 'data-slot="inbound-message"';
 const ANSWER = 'data-slot="chat-answer"';
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 function expectNothing(html: string): void {
   expect(html).toContain(EMPTY);
-  for (const drawn of [LINE, ROW, ANSWER, 'data-slot="chat-captain"', "TH-"]) expect(html).not.toContain(drawn);
+  for (const drawn of [ROW, ANSWER, 'data-slot="chat-captain"', "TH-"]) expect(html).not.toContain(drawn);
 }
 
 describe("crew messages stay out of the captain chat", () => {
@@ -80,7 +79,7 @@ describe("crew messages stay out of the captain chat", () => {
     const html = render(turnFrom(wrote), [bash("gh pr view 321"), text("PR 321 is up.")]);
     expect(count(html, ANSWER)).toBe(1);
     expect(html).toContain("PR 321 is up.");
-    for (const gone of [LINE, ROW, EMPTY]) expect(html).not.toContain(gone);
+    for (const gone of [ROW, EMPTY]) expect(html).not.toContain(gone);
   });
 
   test("everything the captain wrote shows, also around a crew message that came in between", () => {
@@ -126,7 +125,7 @@ describe("a turn the captain closed with [no-reply] draws nothing, also with wor
       const html = render(turnFrom(wrote), [bash("gh pr view"), text("PR 321 is up."), ...end]);
       expect(count(html, ANSWER)).toBe(1);
       expect(html).toContain("PR 321 is up.");
-      expect(html).not.toContain(LINE);
+      expect(html).not.toContain(ROW);
     }
   });
 
@@ -155,7 +154,7 @@ describe("a turn the captain closed with [no-reply] draws nothing, also with wor
         const html = render(turnFrom(wrote), [bash("gh pr view"), bash("ls"), text(words), crewSteer(), ...end]);
         expect(count(html, ANSWER)).toBe(1);
         expect(html).toContain("Found a bug that is live now.");
-        for (const gone of [ROW, LINE, "Note to self.", "[no-reply]"]) expect(html).not.toContain(gone);
+        for (const gone of [ROW, "Note to self.", "[no-reply]"]) expect(html).not.toContain(gone);
       }
     }
   });
@@ -179,91 +178,131 @@ describe("a turn the captain closed with [no-reply] draws nothing, also with wor
     }
   });
 
-  test("a finished answer also shows under the row of a failed crew", () => {
+  test("a finished answer before a failed crew shows, and so does the word on that crew", () => {
     const html = render(turnFrom(wrote), [text("Found a bug."), steer({ text: "[crew update]", source: update("failed") }), bash("ls"), text("Asked it to retry.")]);
-    expect(html).toContain(LINE);
+    expect(html).not.toContain(ROW);
     expect(count(html, ANSWER)).toBe(2);
     expect(html.indexOf("Asked it to retry.")).toBeGreaterThan(html.indexOf("Found a bug."));
   });
-
-  test("the row of a failed crew has no bubble for a note under it, whatever the length", () => {
-    for (const size of [279, 280]) {
-      const html = render(turnFrom(update("failed")), [text("S".repeat(size)), bash("pwd")]);
-      expect(html).toContain(LINE);
-      expect(html).not.toContain(ANSWER);
-    }
-  });
 });
 
-describe("what keeps the crew row", () => {
-  test.each(["failed", "plan_proposed", "question_requested", "approval_requested"])("a crew report that says %s", (status) => {
-    expect(render(turnFrom(update("completed", status)), [text("[no-reply]")])).toContain(LINE);
-    const inPersonsTurn = render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), steer({ text: "[crew update]", source: update(status) }), text("Done.")]);
-    expect(inPersonsTurn).toContain(ROW);
+// Owner, 2026-12-25, image-2: "TH-2784 failed, Answered" under a turn that the captain had ended with [no-reply].
+describe("a crew that needs a look has one quiet line only while the captain has not dealt with it (TON-496)", () => {
+  const crewReply = () => ({ ...bash(""), toolName: "ton618_crew_reply", toolKind: "crew_reply", display: "hidden", category: "other", input: { threadId: "crew-7", via: "tell" } }) as ChatBlock;
+  const silent = () => text("[no-reply]");
+  const NEEDS = ["failed", "plan_proposed", "question_requested", "approval_requested"];
+  const inOwnersTurn = (source: MessageSource, ...after: Array<() => ChatBlock>) =>
+    render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), steer({ text: "[crew update]", source }), ...after.map((make) => make())]);
+
+  test("the turn of the screenshot: notes, answers to two crews, more news, [no-reply]", () => {
+    expectNothing(render(turnFrom({ ...update("failed", "completed"), report: "done" }), [
+      text("The reviewer's turn was stopped."), bash("ton threads create"), crewReply(), crewReply(), text("I use its branch."), silent(),
+      steer({ text: "[crew update]", source: { ...update("completed"), report: "done" } }), silent(),
+    ]));
   });
 
-  test("a file the crew sent", () => {
-    expect(render(turnFrom(wrote, { attachments: [file] }), [text("[no-reply]")])).toContain(LINE);
-    expect(render(turnFrom(wrote), [text("Ok."), crewSteer({ attachments: [file] }), text("[no-reply]")])).toContain(LINE);
+  test.each(NEEDS)("%s: gone once the captain said, answered or chose to say nothing", (status) => {
+    for (const source of [update(status), { ...update(status), report: "done" as const }]) {
+      expectNothing(render(turnFrom(source), [silent()]));
+      expectNothing(render(turnFrom(source), [text("Note."), bash("ton threads tell TH-1 x"), crewReply()]));
+      const said = render(turnFrom(source), [bash("ls"), text("TH-1 goes on.")]);
+      expect(said).toContain("TH-1 goes on.");
+      expect(said).not.toContain(ROW);
+      for (const after of [silent, crewReply, () => text("Done.")]) expect(inOwnersTurn(source, after)).not.toContain(ROW);
+    }
   });
 
-  test("a failed or cancelled turn, and one that holds a plan, a question or an approval", () => {
+  test.each(NEEDS)("%s: one line, without a pill, when the turn just ends, fails or is stopped", (status) => {
+    const words = { failed: "failed", plan_proposed: "plan proposed", question_requested: "question requested", approval_requested: "approval requested" }[status]!;
+    for (const html of [
+      render(turnFrom(update("completed", status)), []),
+      render(turnFrom(update("completed", status)), [text("Looking."), bash("ls")]),
+      render(turnFrom(update("completed", status), { status: "failed", errorMessage: "boom" }), []),
+      render(turnFrom(update("completed", status), { status: "cancelled" }), [text("Looking.")]),
+      inOwnersTurn(update("completed", status), () => bash("ls")),
+    ]) {
+      expect(count(html, ROW)).toBe(1);
+      expect(html).toContain("TH-2");
+      expect(html).toContain(`>${words}<`);
+      for (const gone of [">completed<", "Answered", "Needs captain", "crew-update"]) expect(html).not.toContain(gone);
+    }
+  });
+
+  test("[no-reply] in an earlier part settles nothing that came later", () => {
+    const later = (...after: ChatBlock[]) => render(turnFrom(wrote), [silent(), steer({ text: "[crew update]", source: update("failed") }), ...after]);
+    expect(count(later(bash("ls")), ROW)).toBe(1);
+    expectNothing(later(silent()));
+    // What came in back to back is dealt with together.
+    expectNothing(render(turnFrom(update("failed")), [crewSteer(), silent()]));
+  });
+
+  test("while the turn runs there is no line that would go away again", () => {
+    for (const source of [update("failed"), { ...update("failed"), report: "done" as const }]) {
+      expect(render(turnFrom(source, live), [bash("ls")], { live: true })).not.toContain(ROW);
+    }
+    expect(inOwnersTurn(update("failed"))).toContain(ROW);
+  });
+
+  test("crew that needs nothing never has a line: finished, stopped, a message, a file, a failed turn of the captain", () => {
+    for (const source of [update("completed"), update("cancelled"), wrote]) {
+      for (const over of [{}, { attachments: [file] }, { status: "failed" as const, errorMessage: "boom" }, { status: "cancelled" as const }]) {
+        expect(render(turnFrom(source, over), [])).not.toContain(ROW);
+      }
+      expect(inOwnersTurn(source, () => bash("ls"))).not.toContain(ROW);
+    }
+    expect(render(turnFrom(wrote), [text("Ok."), crewSteer({ attachments: [file] }), silent()])).not.toContain(ROW);
+  });
+
+  test("a turn that failed, was stopped or holds a plan, a question or an approval shows everything the captain wrote", () => {
     for (const over of [{ status: "failed" as const, errorMessage: "boom" }, { status: "cancelled" as const }]) {
-      expect(render(turnFrom(wrote, over), [text("Looking.")])).toContain(ROW);
+      expect(render(turnFrom(wrote, over), [text("Looking."), bash("ls"), text("Half of")])).toContain("Half of");
     }
     const plan: ChatBlock = { ...base(), kind: "plan", planId: "p1", title: "Plan", overview: "Do it", markdown: "Do it", status: "approved" } as ChatBlock;
     const question: ChatBlock = { ...base(), kind: "question", questionId: "q1", status: "answered", questions: [] } as unknown as ChatBlock;
     const approval: ChatBlock = { ...base(), kind: "approval", approvalId: "a1", toolName: "Bash", status: "denied" } as unknown as ChatBlock;
-    for (const gate of [plan, question, approval]) expect(render(turnFrom(wrote), [gate, text("[no-reply]")])).toContain(ROW);
+    for (const gate of [plan, question, approval]) {
+      const html = render(turnFrom(wrote), [gate, text("Here it is.")]);
+      expect(html).toContain("Here it is.");
+      expect(html).not.toContain(ROW);
+    }
   });
 
-  test("a message without a stored crew sender", () => {
+  test("every order of up to four parts after a failed crew: a line exactly when nothing was said, answered or closed", () => {
+    const PARTS = { tool: () => bash("ls"), note: () => text("NOTE"), silent, reply: crewReply, thought: () => ({ ...base(), kind: "thinking", content: "hm" }) as ChatBlock, blank: () => text("  "), news: () => crewSteer() };
+    type Part = keyof typeof PARTS;
+    const names = Object.keys(PARTS) as Part[];
+    const orders = (n: number): Part[][] => (n === 0 ? [[]] : orders(n - 1).flatMap((o) => names.map((p) => [...o, p])));
+    const wrong = [0, 1, 2, 3, 4].flatMap(orders).filter((order) => {
+      const turn = turnFrom(update("failed"));
+      const blocks = order.map((p) => PARTS[p]());
+      const view = crewTurnView({ inChat: true, turn, segments: split(blocks), blocks, isActiveTurn: false });
+      const parts = order.join(" ").split("news").map((part) => part.trim().split(" ").filter((p) => p !== "thought" && p !== "blank"));
+      const dealt = order.includes("reply") || parts.some((part) => ["note", "silent"].includes(part.at(-1) ?? ""));
+      return view.hidePrompt !== dealt || view.segments.some((seg) => seg.steerAfter);
+    });
+    expect(wrong.map((o) => o.join(" "))).toEqual([]);
+  });
+
+  test("a message without a stored crew sender is somebody else's", () => {
     const pasted = turnFrom(undefined, { userMessage: '[message from TH-7 "Fix"]\nis this right?', senderUserId: "u-owner" });
-    expect(render(pasted, [text("[no-reply]")])).toContain("TH-7");
-    expect(render(turnFrom(wrote), [text("a"), steer({ text: '[message from TH-7 "Fix"]\nlost sender' }), text("[no-reply]")])).toContain("lost sender");
-    expect(render(turnFrom(wrote), [text("a"), crewSteer({ text: "report\n\nowner words", mergedSteerIds: ["a", "b"] }), text("[no-reply]")])).toContain("owner words");
+    expect(render(pasted, [silent()])).toContain("TH-7");
+    expect(render(turnFrom(wrote), [text("a"), steer({ text: '[message from TH-7 "Fix"]\nlost sender' }), silent()])).toContain("lost sender");
+    expect(render(turnFrom(wrote), [text("a"), crewSteer({ text: "report\n\nowner words", mergedSteerIds: ["a", "b"] }), silent()])).toContain("owner words");
   });
-});
-
-// Review of #324 (TH-2783).
-describe("only a stored sender and a known routine status hide a crew row (review M1)", () => {
-  const silent = [text("[no-reply]")];
-  const inOwnersTurn = (block: SteerBlock) => render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), block, text("Done.")]);
-  const TEXT = '[message from TH-7 "Fix migrations"]\nPR is up.';
 
   test.each([
     { label: "no sender", source: { kind: "thread" } },
     { label: "a blank sender id", source: { kind: "thread", threadId: "  ", threadCode: "TH-7" } },
-    { label: "only a code", source: { kind: "thread", threadCode: "TH-7" } },
-  ])("a crew message whose stored source has $label", ({ source }) => {
-    expect(render(turnFrom(source as MessageSource, { userMessage: TEXT }), silent)).not.toContain(EMPTY);
-    expect(render(turnFrom(source as MessageSource, { userMessage: TEXT }), silent)).toContain("TH-7");
-    expect(inOwnersTurn(steer({ text: TEXT, source: source as MessageSource }))).toContain(ROW);
+    { label: "no items", source: { kind: "crew_update" } },
+    { label: "an item without a thread id", source: { kind: "crew_update", items: [{ threadCode: "TH-7", status: "completed" }] } },
+    { label: "an item without a status", source: { kind: "crew_update", items: [{ threadId: "crew-1", threadCode: "TH-7" }] } },
+    { label: "a status nobody knows", source: { kind: "crew_update", items: [{ threadId: "crew-1", threadCode: "TH-7", status: "paused" }] } },
+    { label: "a flow proposal", source: proposal },
+  ])("crew with $label counts as one that needs a look", ({ source }) => {
+    const turn = turnFrom(source as unknown as MessageSource, { userMessage: source === proposal ? PROPOSAL : '[message from TH-7 "Fix"]\nPR is up.' });
+    expect(count(render(turn, [bash("ls")]), ROW)).toBe(1);
+    expect(render(turn, [silent()])).toContain(EMPTY);
   });
-
-  test.each([
-    { label: "no items", items: undefined },
-    { label: "items that are no list", items: { 0: { threadId: "crew-1", status: "completed" } } },
-    { label: "an item without a thread id", items: [{ threadCode: "TH-1", status: "completed" }] },
-    { label: "an item with a blank thread id", items: [{ threadId: " ", threadCode: "TH-1", status: "completed" }] },
-    { label: "an item without a status", items: [{ threadId: "crew-1", threadCode: "TH-1" }] },
-    { label: "a status nobody knows", items: [{ threadId: "crew-1", threadCode: "TH-1", status: "paused" }] },
-    { label: "one good and one unclear item", items: [{ threadId: "crew-1", threadCode: "TH-1", status: "completed" }, { threadId: "", threadCode: "TH-2", status: "completed" }] },
-  ])("a crew update with $label", ({ items }) => {
-    const source = { kind: "crew_update", items } as unknown as MessageSource;
-    const message = '[crew update]\n- TH-1 "Work" [completed] — done';
-    expect(isRoutineCrewMessage(source, message, undefined)).toBe(false);
-    if (Array.isArray(items) || items === undefined) {
-      expect(render(turnFrom(source, { userMessage: message }), silent)).not.toContain(EMPTY);
-      expect(inOwnersTurn(steer({ text: message, source }))).toContain(ROW);
-    }
-  });
-});
-
-test("a flow proposal asks for a decision: its row stays, as a prompt and as a steer (review M3)", () => {
-  expect(render(turnFrom(proposal, { userMessage: PROPOSAL }), [text("[no-reply]")])).toContain(LINE);
-  const html = render(turnFrom(undefined, { userMessage: "Ship it", senderUserId: "u-owner" }), [text("On it."), steer({ text: PROPOSAL, source: proposal }), text("Done.")]);
-  expect(html).toContain(ROW);
 });
 
 describe("the captain's own words and files are never lost (review M2)", () => {
@@ -334,7 +373,7 @@ describe("the captain's own words and files are never lost (review M2)", () => {
       const plain = order.flatMap((p, i) => (p === "short" || p === "long" ? [{ mark: `${p.toUpperCase()}_${i}`, block: blocks[i]! }] : []));
       const listed = traceSteps(blocks, shown);
       const once = plain.every(({ mark, block }) => html.includes(mark) !== listed.includes(block)) && (word.length > 0 || order[last] === "media" || plain.every(({ mark }) => !html.includes(mark)));
-      const clean = !["[no-reply]", LINE, ROW, "View trace"].some((x) => html.includes(x));
+      const clean = !["[no-reply]", ROW, "View trace"].some((x) => html.includes(x));
       return inOrder && quiet && once && clean ? [] : [order.join(" ")];
     });
     expect(wrong).toEqual([]);
@@ -363,7 +402,7 @@ describe("the captain's own words and files are never lost (review M2)", () => {
       const html = render(turnFrom(wrote), [...build(before, 0), crewSteer(), ...build(after, 5)]);
       const [a, b] = [marks(before, 0), marks(after, 5)];
       const at = [...a.due, ...b.due].map((m) => html.indexOf(m));
-      const ok = at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!)) && ![...a.gone, ...b.gone, ROW, LINE, "[no-reply]"].some((x) => html.includes(x)) && html.includes(EMPTY) === (at.length === 0);
+      const ok = at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!)) && ![...a.gone, ...b.gone, ROW, "[no-reply]"].some((x) => html.includes(x)) && html.includes(EMPTY) === (at.length === 0);
       return ok ? [] : [`${before.join(" ")} | ${after.join(" ")}`];
     }));
     expect(wrong).toEqual([]);
@@ -379,7 +418,7 @@ describe("the captain's own words and files are never lost (review M2)", () => {
   test("a person's message in a silent turn stays, with nothing of the turn around it", () => {
     const html = render(turnFrom(wrote), [text("TH-7 forgot the migration."), bash("pwd"), steer({ text: "stop", fromPerson: true }), text("[no-reply]")]);
     expect(html).toContain("stop");
-    for (const gone of ["View trace", "TH-7", LINE, ROW]) expect(html).not.toContain(gone);
+    for (const gone of ["View trace", "TH-7", ROW]) expect(html).not.toContain(gone);
   });
 });
 
@@ -388,13 +427,8 @@ describe("a running turn", () => {
     for (const source of [wrote, update("completed")]) {
       const html = render(turnFrom(source, live), [bash("ton threads peek TH-7"), crewSteer()], { live: true });
       expect(html).toContain("Working");
-      for (const gone of [LINE, ROW, EMPTY, "CI is red."]) expect(html).not.toContain(gone);
+      for (const gone of [ROW, EMPTY, "CI is red."]) expect(html).not.toContain(gone);
     }
-  });
-
-  test("a crew report that needs a look shows from the start, not only once the turn ends", () => {
-    expect(render(turnFrom(update("failed"), live), [bash("ls")], { live: true })).toContain(ROW);
-    expect(render(turnFrom(proposal, { ...live, userMessage: PROPOSAL }), [bash("ls")], { live: true })).toContain(ROW);
   });
 
   test("a [no-reply] that is still arriving never shows", () => {
@@ -454,7 +488,7 @@ describe("no order of words, tools and [no-reply] loses what the captain wrote f
   const lost = (blocks: ChatBlock[]): string[] => {
     const html = render(turnFrom(wrote), blocks);
     const listed = traceSteps(blocks, captainTexts(split(blocks), (s) => (s ? "other" : "crew")).shown).flatMap((b) => (b.kind === "text" ? [b.content] : []));
-    for (const gone of ["[no-reply]", LINE, ROW]) expect(html).not.toContain(gone);
+    for (const gone of ["[no-reply]", ROW]) expect(html).not.toContain(gone);
     expect(listed.filter((t) => t.includes("no-reply"))).toEqual([]);
     const notes = blocks.flatMap((b) => (b.kind === "text" && b.content.startsWith("NOTE_") ? [b.content] : []));
     const said = blocks.filter((b) => b.kind !== "thinking").at(-1);

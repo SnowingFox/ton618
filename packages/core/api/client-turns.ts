@@ -67,22 +67,6 @@ export function isQueuedSendResponse(res: SendTurnResult | SteerReceipt | undefi
   return Boolean(res && (res as QueuedSendResponse).queued && typeof (res as QueuedSendResponse).queued.id === "string");
 }
 
-/**
- * GET /api/threads/{captain}/crew-replies/{callId} (TON-349): what a captain sent one of its crew,
- * read with the caller's access to that crew. `private` = the caller can't read the crew.
- */
-export interface CrewReplyView {
-  threadId: string;
-  via: string;
-  /** delivered (an answer) | pending (not taken yet) | cancelled (never will be) | private. */
-  status?: "delivered" | "pending" | "cancelled" | "private";
-  private?: boolean;
-  /** A queued steer the crew hasn't taken yet: no text yet, and not an answer (M8). */
-  pending?: boolean;
-  text?: string;
-  attachments?: TurnAttachment[];
-}
-
 /** Body of POST /api/threads/{id}/messages (agent-to-thread message). */
 export interface TellThreadInput {
   message: string;
@@ -181,9 +165,6 @@ export const turnClientMethods = {
   },
 
   /** A captain's reply to one of its crew, resolved with the caller's crew access (TON-349). */
-  getCrewReply(this: Ton618ApiTransport, captainId: string, callId: string, signal?: AbortSignal): Promise<CrewReplyView> {
-    return this.request<CrewReplyView>(`/api/threads/${enc(captainId)}/crew-replies/${enc(callId)}`, { signal });
-  },
 
   /** The bytes of an attachment stored on a thread. */
   async fetchThreadAttachment(this: Ton618ApiTransport, threadId: string, attachmentId: string): Promise<Uint8Array> {

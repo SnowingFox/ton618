@@ -271,7 +271,7 @@ export function nextWaiting(prev: WaitingState, { queue, turns, inChat, settled 
       const ids = run.map((e) => e.queued.id);
       entries = entries.map((e) => (open.includes(e) ? { ...e, behind: { turnId: turn.id, ids } } : e));
     }
-    if (inChat && went.length === 0 && run.every(({ queued: q }) => leavesOnceStarted(q.source, q.message, q.attachments))) {
+    if (inChat && went.length === 0 && run.every(({ queued: q }) => leavesOnceStarted(q.source))) {
       entries = entries.map((e) => (run.includes(e) ? { ...e, leaving: true, startedTurn: turn.id } : e));
       // Remembered, or a second message with the same words would go with it.
       taken = new Map([...taken].slice(1 - MAX_TAKEN)).set(turn.id, takenRun(undefined, run.map((e) => e.queued)));

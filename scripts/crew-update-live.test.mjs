@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chromium } from "playwright";
 import { buildAppCss, buildFixture, hasChromium, iso, mountChat, shell, turn } from "./chat-motion-browser.mjs";
 
-// TON-349 review v2 M9 in a real browser (real TranscriptList/TurnView, the app's compiled CSS):
+// TON-349 M9 in a real browser (real TranscriptList/TurnView, the app's compiled CSS):
 // a crew-started captain turn streams through the normal live path while it runs (text visible
 // after the first deltas) and keeps only what the captain wrote once it has ended (TON-357).
 
@@ -23,7 +23,7 @@ const crewUpdate = {
   items: [{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", status: "completed", summary: "Merged TON-342." }],
 };
 
-describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-349 M9)", () => {
+describe.skipIf(!hasChromium())("a crew-started turn while it is live (TON-349 M9)", () => {
   for (const [width, height] of [
     [1440, 900],
     [390, 844],
@@ -41,9 +41,8 @@ describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-34
           window.fixture.event({ type: "text_delta", turnId: "cw", blockId: "own", delta: "TON-342 merged; " });
           window.fixture.event({ type: "text_delta", turnId: "cw", blockId: "own", delta: "TON-345 is next." });
         });
-        // Live: the owner-facing text streams in place, no compact line yet.
+        // Live: the owner-facing text streams in place.
         await page.waitForFunction(() => document.body.innerText.includes("TON-342 merged"), null, { timeout: 4000 });
-        expect(await page.locator('[data-slot="crew-update-row"]').count()).toBe(0);
 
         await page.evaluate(() => window.fixture.event({ type: "turn_completed", turnId: "cw", completedAt: new Date().toISOString(), durationMs: 4000 }));
         // Ended: the owner text stays a captain bubble, with no crew line above it (TON-357).
@@ -51,7 +50,7 @@ describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-34
         const turnText = await page.locator('[data-transcript-turn="cw"]').innerText();
         expect(turnText).toContain("TON-342 merged; TON-345 is next.");
         expect(await page.locator('[data-transcript-turn="cw"] [data-slot="chat-answer"]').count()).toBe(1);
-        expect(await page.locator('[data-slot="crew-update-row"], [data-slot="inbound-message"]').count()).toBe(0);
+        expect(await page.locator('[data-slot="inbound-message"]').count()).toBe(0);
       } finally {
         await page.close();
       }
@@ -59,53 +58,42 @@ describe.skipIf(!hasChromium())("crew update line while the turn is live (TON-34
   }
 });
 
-// Review v5 M15: nothing about the crew line may take the turn (or the transcript) down with it.
-const question = {
-  kind: "crew_update",
-  items: [{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", status: "question_requested", summary: "Which migration number?" }],
-};
-const crewTurn = () => turn("cq", '[crew update]\n- TH-7 "Fix migrations" [question_requested] — Which migration number?', { senderUserId: undefined, source: question });
-const fullTurnShown = () => {
-  const t = document.querySelector('[data-transcript-turn="cq"]');
-  return Boolean(t?.querySelector('[data-slot="turn-view"]:not([data-crew-update])')) && !t.querySelector('[data-slot="crew-update-row"]');
-};
-
-describe.skipIf(!hasChromium())("crew update line never drops a turn (TON-349 v5 M15)", () => {
+// TON-496: a crew that failed has a line only when the captain's turn ends without having dealt with it.
+describe.skipIf(!hasChromium())("a failed crew in a real browser (TON-496)", () => {
+  const failed = { kind: "crew_update", items: [{ threadId: "crew-7", threadCode: "TH-7", title: "Fix migrations", status: "failed", summary: "Out of credits." }] };
   for (const [width, height] of [
     [1440, 900],
     [390, 844],
   ]) {
-    test(`${width}px: a mixed-case shell send keeps the turn, as Needs captain`, async () => {
-      const page = await mountChat(browser, { script, css, width, height });
-      try {
-        const blocks = [shell("cq", 1, 'ton threads Tell TH-7 "hello"'), { id: "tx-cq-2", turnId: "cq", seq: 2, kind: "text", content: "[no-reply]", createdAt: iso(1000) }];
-        await page.evaluate(([t, b]) => window.fixture.hydrate([t], b), [crewTurn(), blocks]);
-        await page.locator('[data-transcript-turn="cq"] [data-slot="crew-update-row"]').waitFor();
-        expect(await page.locator('[data-transcript-turn]').count()).toBe(1);
-        expect(await page.locator('[data-slot="crew-update-label"]').getAttribute("data-label")).toBe("needs_captain");
-      } finally {
-        await page.close();
-      }
-    });
-
-    test(`${width}px: an error while drawing the line shows the full turn instead`, async () => {
-      const page = await mountChat(browser, { script, css, width, height });
-      try {
-        // A malformed reply payload (text that is not a string) breaks the line's preview.
-        await page.route("**/crew-replies/**", (route) => route.fulfill({ json: { threadId: "crew-7", via: "tell", status: "delivered", text: { bad: true } } }));
-        const record = {
-          id: "rec-cq", callId: "crew-reply-cq", turnId: "cq", seq: 1, kind: "tool_call", toolName: "ton618_crew_reply", toolKind: "crew_reply",
-          display: "hidden", category: "other", status: "completed", input: { threadId: "crew-7", via: "tell" }, startedAt: iso(2000), createdAt: iso(2000),
-        };
-        const blocks = [record, { id: "tx-cq-2", turnId: "cq", seq: 2, kind: "text", content: "[no-reply]", createdAt: iso(1000) }];
-        await page.evaluate(([t, b]) => window.fixture.hydrate([t], b), [crewTurn(), blocks]);
-        await page.waitForFunction(fullTurnShown, null, { timeout: 4000 });
-        expect(await page.locator('[data-transcript-turn]').count()).toBe(1);
-        expect(await page.locator('[data-transcript-turn="cq"]').innerText()).toContain("Crew update from");
-        expect(await page.locator('[data-slot="error-boundary"]').count()).toBe(0);
-      } finally {
-        await page.close();
-      }
-    });
+    for (const [how, text, rows] of [["with [no-reply]: nothing at any time", "[no-reply]", 0], ["without a word: one quiet line", "", 1]]) {
+      test(`${width}px: the turn ends ${how}`, async () => {
+        const page = await mountChat(browser, { script, css, width, height });
+        try {
+          const live = turn("cf", '[crew update]\n- TH-7 "Fix migrations" [failed]', { status: "running", completedAt: undefined, startedAt: iso(3000), senderUserId: undefined, source: failed });
+          await page.evaluate(([t]) => window.fixture.hydrate([t], [], "cf"), [live]);
+          await page.locator('[data-transcript-turn="cf"]').waitFor();
+          await page.evaluate(() => {
+            window.most = 0;
+            const count = () => { window.most = Math.max(window.most, document.querySelectorAll('[data-slot="inbound-message"]').length); requestAnimationFrame(count); };
+            count();
+          });
+          await page.evaluate((delta) => delta && window.fixture.event({ type: "text_delta", turnId: "cf", blockId: "own", delta }), text);
+          await page.waitForTimeout(300);
+          expect(await page.evaluate(() => window.most)).toBe(0);
+          await page.evaluate(() => window.fixture.event({ type: "turn_completed", turnId: "cf", completedAt: new Date().toISOString(), durationMs: 4000 }));
+          await page.waitForTimeout(500);
+          expect(await page.evaluate(() => window.most)).toBe(rows);
+          const line = page.locator('[data-transcript-turn="cf"] [data-slot="inbound-message"]');
+          expect(await line.count()).toBe(rows);
+          if (rows) {
+            expect(await line.innerText()).toContain("failed");
+            expect((await line.boundingBox()).height).toBeLessThan(32);
+          }
+          expect(await page.locator('[data-slot^="crew-update"]').count()).toBe(0);
+        } finally {
+          await page.close();
+        }
+      });
+    }
   }
 });
