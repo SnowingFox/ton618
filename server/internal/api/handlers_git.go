@@ -102,15 +102,8 @@ func (s *Server) targetGitContext(w http.ResponseWriter, r *http.Request, cwd st
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return tgtCfg, nil, "", false
 	}
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
-		cwd = strings.TrimSpace(tgtCfg.DefaultCwd)
-	}
-	if cwd == "" {
-		writeError(w, http.StatusBadRequest, "validation_error", "cwd is required")
-		return tgtCfg, nil, "", false
-	}
-	return tgtCfg, target.Git(execTarget), cwd, true
+	place, ok := s.askedFolder(w, r, tgtCfg, execTarget, cwd)
+	return tgtCfg, target.Git(execTarget), place.Path, ok
 }
 
 func (s *Server) handleGetTargetHead(w http.ResponseWriter, r *http.Request) {

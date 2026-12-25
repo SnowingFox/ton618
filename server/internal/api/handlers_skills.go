@@ -46,9 +46,9 @@ func (s *Server) handleListTargetSkills(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
-	if cwd == "" {
-		cwd = tgtCfg.DefaultCwd
+	cwd, ok := s.folderIfThere(w, r, tgtCfg, execTarget, r.URL.Query().Get("cwd"))
+	if !ok {
+		return
 	}
 	harnessID := protocol.HarnessID(strings.TrimSpace(r.URL.Query().Get("harness")))
 

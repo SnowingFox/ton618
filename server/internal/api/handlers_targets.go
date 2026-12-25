@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -548,9 +547,9 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
-	if cwd == "" {
-		cwd = tgtCfg.DefaultCwd
+	place, ok := s.askedFolder(w, r, tgtCfg, execTarget, r.URL.Query().Get("cwd"))
+	if !ok {
+		return
 	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	limit := 200
@@ -560,7 +559,7 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	paths, err := execTarget.ListFiles(r.Context(), cwd, query, limit)
+	paths, err := execTarget.ListFiles(r.Context(), place.Path, query, limit)
 	if err != nil {
 		// A missing folder (e.g. a checkout not cloned yet, or another target's path) is 404
 		// so the UI shows "workspace not ready"; listing a different folder instead would
@@ -573,15 +572,7 @@ func (s *Server) handleListTargetFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	entries := make([]protocol.TargetFileEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, protocol.TargetFileEntry{
-			Path:  p,
-			Name:  path.Base(strings.ReplaceAll(p, "\\", "/")),
-			IsDir: false,
-		})
-	}
-	writeJSON(w, http.StatusOK, entries)
+	writeJSON(w, http.StatusOK, shownFiles(place, paths))
 }
 
 func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
@@ -606,15 +597,16 @@ func (s *Server) handleGetTargetGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cwd := strings.TrimSpace(r.URL.Query().Get("cwd"))
-	if cwd == "" {
-		cwd = tgtCfg.DefaultCwd
+	place, ok := s.askedFolder(w, r, tgtCfg, execTarget, r.URL.Query().Get("cwd"))
+	if !ok {
+		return
 	}
-	status, err := execTarget.GitStatusAndDiff(r.Context(), cwd)
+	status, err := execTarget.GitStatusAndDiff(r.Context(), place.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "git_status_failed", err.Error())
 		return
 	}
+	hidePrivateChanges(place, status)
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -652,7 +644,7 @@ func (s *Server) handleListTargetDirs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	dirs, err := execTarget.ListDirs(r.Context(), query, limit)
+	dirs, err := foldersToPick(r.Context(), tgtCfg, execTarget, query, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list_dirs_failed", err.Error())
 		return
@@ -694,7 +686,12 @@ func (s *Server) handleListTargetBranches(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	branches, err := execTarget.ListBranches(r.Context(), cwd)
+	// Names only, and also of a folder that is being picked for a new project.
+	place, ok := foundFolder(w, r, execTarget, cwd, target.AllowedFolders{Anywhere: true})
+	if !ok {
+		return
+	}
+	branches, err := execTarget.ListBranches(r.Context(), place.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list_branches_failed", err.Error())
 		return
@@ -722,9 +719,9 @@ func (s *Server) handleEnableTargetBypassPermissions(w http.ResponseWriter, r *h
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
-	cwd := strings.TrimSpace(in.Cwd)
-	if cwd == "" {
-		cwd = tgtCfg.DefaultCwd
+	cwd, ok := s.folderIfThere(w, r, tgtCfg, execTarget, in.Cwd)
+	if !ok {
+		return
 	}
 	res, err := harness.EnableBypassPermissionsOnTarget(r.Context(), execTarget, cwd)
 	if err != nil {

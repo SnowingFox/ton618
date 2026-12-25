@@ -382,7 +382,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.serveTargetFileContent(w, r, execTarget, proj.Cwd, relPath)
+	s.serveTargetFileContent(w, r, execTarget, proj.Cwd, relPath, target.AllowedFolders{Folders: []string{proj.Cwd}})
 }
 
 func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
@@ -426,7 +426,12 @@ func (s *Server) handleGetTargetFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.serveTargetFileContent(w, r, execTarget, cwd, relPath)
+	allowed, err := s.usableFolders(r, tgtCfg, cwd)
+	if err != nil {
+		handleDBError(w, err, "file not found")
+		return
+	}
+	s.serveTargetFileContent(w, r, execTarget, cwd, relPath, allowed)
 }
 
 func (s *Server) serveTargetFileContent(
@@ -435,28 +440,19 @@ func (s *Server) serveTargetFileContent(
 	execTarget target.ExecutionTarget,
 	cwd string,
 	relPath string,
+	allowed target.AllowedFolders,
 ) {
-	// rel is already clean and relative (sanitizeProjectRelPath); the resolved file must also stay
-	// inside the resolved directory, so a symlink in the tree (link -> /etc/passwd, ../..) never
-	// reads outside it (TON-127).
+	file, err := target.FindFile(r.Context(), execTarget.ExecOnce, cwd, relPath, allowed)
+	if err != nil {
+		writePlaceError(w, err, "not_found", "file not found")
+		return
+	}
 	script := fmt.Sprintf(`
 set -e
-dir=%s
-rel=%s
-full="$dir/$rel"
-if [ ! -f "$full" ]; then
+full=%s
+if [ ! -f "$full" ] || [ -L "$full" ]; then
   echo "__TON_NOT_FOUND__"
   exit 0
-fi
-root=$(cd -- "$dir" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
-parent=$(cd -- "$(dirname -- "$full")" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
-case "$parent/" in "$root"/*) ;; *) echo "__TON_NOT_FOUND__"; exit 0 ;; esac
-if [ -L "$full" ]; then
-  target=$(readlink -- "$full")
-  case "$target" in /*) ;; *) target="$parent/$target" ;; esac
-  tdir=$(cd -- "$(dirname -- "$target")" 2>/dev/null && pwd -P) || { echo "__TON_NOT_FOUND__"; exit 0; }
-  case "$tdir/" in "$root"/*) ;; *) echo "__TON_NOT_FOUND__"; exit 0 ;; esac
-  [ -L "$tdir/$(basename -- "$target")" ] && { echo "__TON_NOT_FOUND__"; exit 0; }
 fi
 size=$(wc -c < "$full" | tr -d ' ')
 printf '__TON_SIZE__=%%s\n' "$size"
@@ -464,7 +460,7 @@ echo "__TON_B64_BEGIN__"
 head -c %d "$full" | base64 | tr -d '\n'
 echo ""
 echo "__TON_B64_END__"
-`, shellExpandHomeExpr(cwd), target.ShellQuote(relPath), maxProjectFileBytes)
+`, target.ShellQuote(file.Path), maxProjectFileBytes)
 
 	runCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
