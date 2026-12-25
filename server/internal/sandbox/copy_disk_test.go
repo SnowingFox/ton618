@@ -449,11 +449,11 @@ func TestPeopleHearAboutCopies(t *testing.T) {
 	e.svc.SetDiskCopier(nil)
 	says("switched off", false)
 	e.svc.SetDiskCopier(c)
-	c.emptied = []string{".env in app"}
+	c.emptied = []string{"app/.env"}
 	e.copyOnce(r.ID)
 	events := e.events(r.ID)
 	i := slices.IndexFunc(events, func(ev db.CloudEventRow) bool { return ev.Type == protocol.CloudEventDiskCopied })
-	if i < 0 || fmt.Sprint(events[i].Data["emptied"], events[i].Data["emptied_count"], events[i].Data["complete"]) != "[.env in app] 1 false" {
+	if i < 0 || fmt.Sprint(events[i].Data["emptied"], events[i].Data["emptied_count"], events[i].Data["complete"]) != "[app/.env] 1 false" {
 		t.Errorf("the timeline: %+v", events)
 	}
 	e.svc.SetDiskCopier(nil)

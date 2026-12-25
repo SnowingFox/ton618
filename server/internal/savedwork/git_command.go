@@ -16,7 +16,7 @@ var errUnclear = errors.New("Git can't read all of it")
 
 // gitCommand is git in dir without the person's settings, and without a program that a repository's settings name.
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false",
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "core.commitGraph=false",
 		"-c", "core.quotePath=false", "-c", "safe.directory=*"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LC_ALL=C", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
@@ -24,24 +24,21 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// gitAt is where Git reads. folder: dir is a .git folder itself. Git has to be told that, or it takes another one above it when
-// this one is damaged.
-type gitAt struct {
-	dir    string
-	folder bool
-}
-
-func (a gitAt) command(ctx context.Context, args ...string) *exec.Cmd {
-	if a.folder {
-		args = append([]string{"--git-dir=" + a.dir, "--work-tree=" + a.dir}, args...) // its settings can name a checkout that is gone
-	}
-	return gitCommand(ctx, a.dir, args...)
-}
-
 // git runs one command that only reads. found is false when it ends with 1 and says nothing: what it was asked for isn't
 // there. Any warning is errUnclear, also when git ends well.
 func git(ctx context.Context, dir string, args ...string) (out string, found bool, err error) {
 	return runGit(ctx, gitCommand(ctx, dir, args...))
+}
+
+// gitInput is git with something to read. An answer that isn't there is errUnclear too.
+func gitInput(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	cmd := gitCommand(ctx, dir, args...)
+	cmd.Stdin = strings.NewReader(stdin)
+	out, found, err := runGit(ctx, cmd)
+	if err == nil && !found {
+		err = errUnclear
+	}
+	return out, err
 }
 
 func runGit(ctx context.Context, cmd *exec.Cmd) (out string, found bool, err error) {

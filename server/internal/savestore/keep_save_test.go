@@ -142,7 +142,7 @@ func TestKeepingASave(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.Emptied, []string{".env in app"}) || !slices.Equal(s.Report.NotSaved, []string{".env", "app/.env"}) {
+	if s, err = k.Stage(context.Background(), db.CloudSandboxRow{}, from(work)); err != nil || s.Complete || !slices.Equal(s.Report.Emptied, []string{"app/.env"}) || !slices.Equal(s.Report.NotSaved, []string{".env", "app/.env"}) {
 		t.Errorf("with one in the commits: %+v, %v", s, err)
 	}
 }

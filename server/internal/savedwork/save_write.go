@@ -11,7 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,8 +57,7 @@ func (m Manifest) clones() (out []Clone) {
 // packPart is how much of a pack is in one part of a save. Its size isn't known before its end.
 const packPart = 4 << 20
 
-// WriteSave writes the work in dir that inv lists: a gzipped tar with the manifest, the files, and a pack and the index files
-// of each repository. A file that isn't as inv says ends it with an error.
+// WriteSave writes the work in dir that inv lists: a gzipped tar with the manifest, the files, and a pack of each repository. A file that isn't as inv says ends it with an error.
 func WriteSave(ctx context.Context, dir string, inv Inventory, limit Limits, w io.Writer) error {
 	m, left := Manifest{Inventory: inv}, limit.Bytes
 	for _, e := range inv.Files.Entries {
@@ -82,17 +81,16 @@ func WriteSave(ctx context.Context, dir string, inv Inventory, limit Limits, w i
 	if err := putPart(t, "manifest.json", head); err != nil {
 		return err
 	}
-	secret := inv.secrets()
 	for _, e := range m.files() {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := putFile(t, root, e, secret); err != nil {
+		if err := putFile(t, root, e); err != nil {
 			return err
 		}
 	}
 	for i, c := range m.clones() {
-		if err := putClone(ctx, t, dir, i, c, secret, &left); err != nil {
+		if err := putClone(ctx, t, dir, i, c, &left); err != nil {
 			return err
 		}
 	}
@@ -107,7 +105,7 @@ func putPart(t *tar.Writer, name string, data []byte) error {
 	return err
 }
 
-func putFile(t *tar.Writer, root *os.Root, e Entry, secret map[string]bool) error {
+func putFile(t *tar.Writer, root *os.Root, e Entry) error {
 	f, err := root.OpenFile(filepath.FromSlash(e.Path), os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return errChanged
@@ -116,27 +114,43 @@ func putFile(t *tar.Writer, root *os.Root, e Entry, secret map[string]bool) erro
 	if err := t.WriteHeader(&tar.Header{Name: "files/" + e.Path, Mode: 0o600, Size: e.Size, Format: tar.FormatPAX}); err != nil {
 		return err
 	}
-	h, content := sha256.New(), newBlobHash(e.Size)
-	n, err := io.Copy(io.MultiWriter(t, h, content), io.LimitReader(f, e.Size))
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(t, h), io.LimitReader(f, e.Size))
 	if err != nil {
 		return err
 	}
 	more, _ := f.Read(make([]byte, 1)) // a log that somebody has written to since
-	if n != e.Size || more > 0 || hex.EncodeToString(h.Sum(nil)) != e.SHA256 || content.name().among(secret) != "" {
+	if n != e.Size || more > 0 || hex.EncodeToString(h.Sum(nil)) != e.SHA256 {
 		return errChanged
 	}
 	return nil
 }
 
-func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, secret map[string]bool, left *int64) error {
-	var stderr bytes.Buffer
-	p := &packWriter{t: t, name: fmt.Sprintf("git/%d/pack", i), left: left}
-	list, err := passed(ctx, filepath.Join(dir, c.Path), secret)
+// putClone writes the pack of c. It goes from the starting points once more, and packs exactly what it finds on the way.
+func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, left *int64) error {
+	own, remove, err := borrow(ctx, filepath.Join(dir, c.Path), c.Format)
 	if err != nil {
 		return err
 	}
-	cmd := gitCommand(ctx, filepath.Join(dir, c.Path), "pack-objects", "-q", "--stdout", "--delta-base-offset")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(list), p, &stderr
+	defer remove()
+	for _, w := range c.Worktrees {
+		if staged, problem, err := stagedFolder(ctx, own, filepath.Join(dir, w.Path)); err != nil {
+			return err
+		} else if problem != "" || staged != w.Staged {
+			return errChanged
+		}
+	}
+	found, err := walk(ctx, own, c)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(found.leftOut)), c.LeftOut) || !slices.Equal(found.paths(), c.Secret) {
+		return errChanged
+	}
+	var stderr bytes.Buffer
+	p := &packWriter{t: t, name: fmt.Sprintf("git/%d/pack", i), left: left}
+	cmd := gitCommand(ctx, own, "pack-objects", "-q", "--stdout", "--delta-base-offset")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(strings.Join(found.objects, "\n")), p, &stderr
 	err = cmd.Run()
 	p.flush()
 	switch {
@@ -147,53 +161,7 @@ func putClone(ctx context.Context, t *tar.Writer, dir string, i int, c Clone, se
 	case err != nil || stderr.Len() > 0:
 		return errUnclear
 	}
-	for j, w := range c.Worktrees {
-		index, err := indexFile(ctx, filepath.Join(dir, w.Path))
-		if err != nil {
-			return err
-		}
-		if textName(string(index)).among(secret) != "" {
-			return errChanged
-		}
-		if *left -= int64(len(index)); *left < 0 {
-			return ErrSaveTooLarge
-		}
-		if err := putPart(t, fmt.Sprintf("git/%d/index/%d", i, j), index); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-// indexFile reads the index of a checkout. A new repository has none.
-func indexFile(ctx context.Context, at string) ([]byte, error) {
-	file, _, err := git(ctx, at, "rev-parse", "--path-format=absolute", "--git-path", "index")
-	if err != nil {
-		return nil, err
-	}
-	index, err := os.ReadFile(strings.TrimSuffix(file, "\n"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	return index, err
-}
-
-// passed lists for pack-objects what a save has of a repository after secretPass.
-func passed(ctx context.Context, dir string, secret map[string]bool) (string, error) {
-	objects, missing, err := everyObject(ctx, dir, "--object-names") // with a name, Git finds the versions of one file
-	if err != nil {
-		return "", err
-	}
-	var list strings.Builder
-	for _, line := range objects {
-		if object, _, _ := strings.Cut(line, " "); !secret[object] {
-			list.WriteString(line + "\n")
-		}
-	}
-	if slices.ContainsFunc(missing, func(object string) bool { return !secret[object] }) {
-		return "", errChanged
-	}
-	return list.String(), nil
 }
 
 // packWriter cuts a pack into parts.

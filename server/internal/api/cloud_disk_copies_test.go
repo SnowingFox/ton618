@@ -49,7 +49,7 @@ func (d *sharedDisk) copied() db.CloudSave {
 	if err != nil {
 		d.t.Fatal(err)
 	}
-	s.Bytes, s.SHA256, s.Report.NotSaved, s.Report.Emptied = 40, "ab", []string{"two/secret-plan.pem"}, []string{".secret-plan.env in one"}
+	s.Bytes, s.SHA256, s.Report.NotSaved, s.Report.Emptied = 40, "ab", []string{"two/secret-plan.pem"}, []string{"one/.secret-plan.env"}
 	if err := d.store.StageCloudSave(ctx, s); err != nil {
 		d.t.Fatal(err)
 	}

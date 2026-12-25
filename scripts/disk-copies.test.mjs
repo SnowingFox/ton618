@@ -20,7 +20,7 @@ afterAll(async () => {
 const THREADS = [{ id: "t1", code: "TH-12", title: "Build the settings page" }, { id: "t2", code: "TH-13", title: "Write the tests" }];
 const COPY = { id: "sav_1", at: "2026-12-25T01:30:00Z", bytes: 48_300_000, complete: true, threads: THREADS };
 const PARTLY = { id: "sav_2", at: "2026-12-25T03:10:00Z", bytes: 51_200_000, complete: false, notSaved: ["app/.env", "deploy/key.pem", "a.pem", "b.pem"], notSavedCount: 4, threads: THREADS };
-const EMPTIED = { id: "sav_3", at: "2026-12-25T04:20:00Z", bytes: 53_100_000, complete: false, emptied: [".env in app"], emptiedCount: 1, threads: [THREADS[0]] };
+const EMPTIED = { id: "sav_3", at: "2026-12-25T04:20:00Z", bytes: 53_100_000, complete: false, emptied: ["app/.env"], emptiedCount: 1, threads: [THREADS[0]] };
 
 const PROVIDER = { id: "e2b", label: "E2B", available: true, pause: true, metrics: false, logs: false };
 
@@ -84,7 +84,7 @@ describe.skipIf(!hasChromium())("copies of a sandbox's files", () => {
     try {
       const rows = page.locator('[data-slot="cloud-disk-copies"] li');
       expect(await rows.nth(0).innerText()).toContain("not complete");
-      expect(await rows.nth(0).innerText()).toContain("Every commit is in it, but not the content of .env in app");
+      expect(await rows.nth(0).innerText()).toContain("Every commit is in it, but not the content of app/.env");
       expect(await rows.nth(1).innerText()).not.toContain("complete");
     } finally {
       await page.close();

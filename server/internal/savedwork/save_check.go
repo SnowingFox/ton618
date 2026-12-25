@@ -21,21 +21,22 @@ type Proof struct {
 	Digest string
 
 	Complete  bool     // everything that the save promises came back
-	NotSaved  []string // by name: secret files and files with the same content, files over the limit, and the Git state of a repository
-	Emptied   []string // by name: files without their content in the commits of a repository, which are all there (Clone.LeftOut)
+	NotSaved  []string // by name: secret files, files over the limit, and the Git data of a repository or a part of it
+	Emptied   []string // by path: files in Git without their content. The commits with them are there (Clone.Secret)
 	Doubts    []string // why the list itself may not be all
 	Installed []string // packages and caches. No save has them, and that is no fault of it
 }
 
 // restored is what has to be there after the save was brought back.
 func (m Manifest) restored() Inventory {
-	out := Inventory{Version: m.Inventory.Version, Git: GitState{Clones: m.clones(), Elsewhere: m.Inventory.Git.Elsewhere}}
+	out := Inventory{Version: m.Inventory.Version, Git: GitState{Clones: m.clones()}}
 	for _, e := range m.Inventory.Files.Entries {
 		if !slices.Contains(m.TooLarge, e.Path) {
 			out.Files.Entries = append(out.Files.Entries, e)
 		}
 	}
-	for _, c := range out.Git.Clones {
+	for i, c := range out.Git.Clones {
+		out.Git.Clones[i].Pathless = nil
 		for _, w := range c.Worktrees {
 			out.Files.Repositories = append(out.Files.Repositories, w.Path)
 		}
@@ -46,24 +47,16 @@ func (m Manifest) restored() Inventory {
 
 func (m Manifest) proof() Proof {
 	p := Proof{NotSaved: slices.Concat(m.Inventory.Files.Secret, m.TooLarge), Doubts: m.Inventory.Doubts(), Installed: m.Inventory.Files.Installed}
-	for _, c := range m.Inventory.Files.Copies {
-		p.NotSaved = append(p.NotSaved, c.Path)
-	}
-	for _, folder := range m.Inventory.Files.Unread {
-		if folder == "." {
-			folder = "every file in the workspace"
-		} else {
-			folder += "/"
-		}
-		p.NotSaved = append(p.NotSaved, folder)
-	}
 	for _, c := range m.Inventory.Git.Clones {
 		if !c.saved() {
 			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git"))
 			continue
 		}
-		for _, name := range c.Secret {
-			p.Emptied = append(p.Emptied, strings.TrimSuffix(name+" in "+c.Path, " in ."))
+		for _, name := range c.Pathless {
+			p.NotSaved = append(p.NotSaved, path.Join(c.Path, ".git", name))
+		}
+		for _, secret := range c.Secret {
+			p.Emptied = append(p.Emptied, strings.TrimPrefix(c.Path+"/", "./")+secret)
 		}
 	}
 	slices.Sort(p.NotSaved)
@@ -84,7 +77,7 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 	if err != nil {
 		return Proof{}, err
 	}
-	got, err := takeInventory(ctx, dir, m.Inventory.Git.Elsewhere)
+	got, err := TakeInventory(ctx, dir)
 	if err != nil {
 		return Proof{}, err
 	}
@@ -92,7 +85,7 @@ func CheckSave(ctx context.Context, in io.Reader, tmp string, limit Limits) (Pro
 		return Proof{}, ErrNotTheSame
 	}
 	for _, c := range m.clones() {
-		if err := nothingElse(ctx, filepath.Join(dir, c.Path), m.Inventory.secrets()); err != nil {
+		if err := nothingElse(ctx, dir, c); err != nil {
 			return Proof{}, err
 		}
 	}

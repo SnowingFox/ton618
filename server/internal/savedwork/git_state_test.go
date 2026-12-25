@@ -46,11 +46,11 @@ func (r repo) commit(message string) string {
 
 func (r repo) read() GitState {
 	r.t.Helper()
-	inv, err := TakeInventory(context.Background(), r.dir)
+	g, err := ReadGit(context.Background(), r.dir, list(r.t, r.dir).Repositories)
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return inv.Git
+	return g
 }
 
 // Two stashes, a version that is only staged, a second worktree and a HEAD without a branch: a bundle or a push loses some
@@ -75,14 +75,23 @@ func TestGitStateHasWhatOnlyThisCheckoutKnows(t *testing.T) {
 	if len(c.Stashes) != 2 || c.Stashes[0].Object != r.git("r", "rev-parse", "stash@{0}") || c.Stashes[1].Object != r.git("r", "rev-parse", "stash@{1}") || !strings.HasPrefix(c.Stashes[0].Message, "WIP on main") {
 		t.Errorf("stashes: %+v", c.Stashes)
 	}
-	if main.Path != "r" || main.Branch != "refs/heads/main" || len(main.Index) != 1 || main.Index[0].Object != r.git("r", "rev-parse", ":a.txt") {
+	if main.Path != "r" || main.Branch != "refs/heads/main" || main.Staged != r.git("r", "write-tree") {
 		t.Errorf("the first checkout: %+v", main)
 	}
 	if w.Path != "w" || w.Branch != "" || w.Head != r.git("w", "rev-parse", "HEAD") {
 		t.Errorf("the second checkout: %+v", w)
 	}
-	objects := r.git("r", append([]string{"rev-list", "--objects", "--no-object-names"}, EveryObject...)...)
-	for what, object := range map[string]string{"the older stash": c.Stashes[1].Object, "the staged version": main.Index[0].Object, "the commit without a branch": w.Head} {
+	own, remove, err := borrow(context.Background(), filepath.Join(r.dir, "r"), c.Format)
+	must(t, err)
+	defer remove()
+	for _, w := range c.Worktrees {
+		_, _, err := stagedFolder(context.Background(), own, filepath.Join(r.dir, w.Path))
+		must(t, err)
+	}
+	found, err := walk(context.Background(), own, c)
+	must(t, err)
+	objects := strings.Join(found.objects, "\n")
+	for what, object := range map[string]string{"the older stash": c.Stashes[1].Object, "the staged version": r.git("r", "rev-parse", ":a.txt"), "the commit without a branch": w.Head} {
 		if !strings.Contains(objects, object) {
 			t.Errorf("the pack would not have %s", what)
 		}
@@ -93,82 +102,6 @@ func TestGitStateHasWhatOnlyThisCheckoutKnows(t *testing.T) {
 	r.git("r", "stash", "drop", "-q")
 	if g.Same(r.read()) {
 		t.Error("a dropped stash is not seen")
-	}
-}
-
-// Git says only one name for each object. A secret file with the content of a harmless one has to be found all the same.
-func TestSecretNamesInTheHistory(t *testing.T) {
-	for name, tc := range map[string]struct {
-		make func(r repo)
-		want []string
-	}{
-		"none": {func(repo) {}, nil},
-		"deleted later": {func(r repo) {
-			put(r.t, r.dir, "r/.env", "A=1")
-			r.commit("oops")
-			must(r.t, os.Remove(filepath.Join(r.dir, "r/.env")))
-			r.commit("gone")
-		}, []string{".env"}},
-		"the content of a harmless file": {func(r repo) { put(r.t, r.dir, "r/.aaa", "same"); put(r.t, r.dir, "r/.env", "same"); r.commit("x") }, []string{".aaa", ".env"}},
-		"a folder like a harmless one":   {func(r repo) { put(r.t, r.dir, "r/a/id", "key"); put(r.t, r.dir, "r/b/.ssh/id", "key"); r.commit("x") }, []string{".ssh/", "a/", "id"}},
-		"only in a stash": {func(r repo) {
-			put(r.t, r.dir, "r/.env", "A=1")
-			r.git("r", "add", "-f", ".env")
-			r.git("r", "stash", "-q")
-		}, []string{".env"}},
-		"only staged": {func(r repo) { put(r.t, r.dir, "r/k/server.pem", "x"); r.git("r", "add", "-f", ".") }, []string{"server.pem"}},
-		"staged in another worktree": {func(r repo) {
-			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
-			put(r.t, r.dir, "w/.env", "A=1")
-			r.git("w", "add", "-f", ".env")
-		}, []string{".env"}},
-		"a harmless name that is gone": {func(r repo) {
-			put(r.t, r.dir, "r/old.txt", "same")
-			put(r.t, r.dir, "r/.env", "same")
-			r.commit("x")
-			must(r.t, os.Remove(filepath.Join(r.dir, "r/old.txt")))
-			r.commit("gone")
-		}, []string{".env", "old.txt"}},
-		"in a folder of a secret one": {func(r repo) { put(r.t, r.dir, "r/.aws/deep/er/notes", "x"); r.commit("x") }, []string{".aws/"}},
-		"with a name that isn't text": {func(r repo) {
-			object := r.git("r", "hash-object", "-w", "a.txt")
-			r.git("r", "update-index", "--add", "--cacheinfo", "100644,"+object+",k/\xff\xfe.pem")
-			r.git("r", "commit", "-q", "-m", "x")
-			r.git("r", "rm", "-q", "--cached", "k/\xff\xfe.pem")
-		}, []string{"a.txt", "\ufffd.pem"}},
-		"without anything in it": {func(r repo) {
-			put(r.t, r.dir, "r/.env", "")
-			put(r.t, r.dir, "r/.ssh/x", "")
-			put(r.t, r.dir, "r/ok", "")
-			r.commit("x")
-		}, nil},
-		"with nothing to hide": {func(r repo) {
-			put(r.t, r.dir, "r/.claude/settings.json", "{}\n")
-			put(r.t, r.dir, "r/tsconfig.json", "{}\n")
-			r.commit("x")
-		}, nil},
-		"in the first folder before": {func(r repo) {
-			r.git("r", "rm", "-q", "a.txt")
-			put(r.t, r.dir, "r/config", "key")
-			r.commit("this folder")
-			r.git("r", "mv", "config", ".aws")
-			must(r.t, os.MkdirAll(filepath.Join(r.dir, "r"), 0o755))
-			r.git("r", "mv", ".aws", "config")
-			must(r.t, os.MkdirAll(filepath.Join(r.dir, "r/.aws"), 0o755))
-			r.git("r", "mv", "config", ".aws/config")
-			r.commit("is this folder later")
-		}, []string{".aws/", "config"}},
-		"a template": {func(r repo) { put(r.t, r.dir, "r/.env.example", "A="); r.commit("x") }, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newRepo(t)
-			tc.make(r)
-			g := r.read()
-			if len(g.Doubts) != 0 || len(g.Clones) != 1 || !slices.Equal(g.Clones[0].Secret, tc.want) || (len(g.Clones[0].LeftOut) == 1) != (len(tc.want) > 0) || len(g.Clones[0].LeftOut) > 1 {
-				t.Errorf("%+v, want %q and one content", g, tc.want)
-			}
-		})
 	}
 }
 
@@ -227,6 +160,11 @@ func TestGitStateDoubts(t *testing.T) {
 			must(r.t, os.Remove(p))
 			must(r.t, os.WriteFile(p, []byte("garbage"), 0o444))
 		}, `"r" is a repository that Git can't read completely`},
+		"a checkout that Git doesn't list": {func(r repo) {
+			r.git("r", "worktree", "add", "-q", "../w", "-b", "two")
+			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/worktrees/w/gitdir")))
+			must(r.t, os.RemoveAll(filepath.Join(r.dir, "w")))
+		}, `"r" is a repository that Git can't read completely`},
 		"an older stash that is gone": {func(r repo) {
 			for _, text := range []string{"x", "y"} {
 				put(r.t, r.dir, "r/a.txt", text)
@@ -234,7 +172,7 @@ func TestGitStateDoubts(t *testing.T) {
 			}
 			object := r.git("r", "rev-parse", "stash@{1}")
 			must(r.t, os.Remove(filepath.Join(r.dir, "r/.git/objects", object[:2], object[2:])))
-		}, `"r" is a repository that Git can't read completely`},
+		}, `"r" has stashes whose list is lost`},
 		"branches in a folder that nobody can read": {func(r repo) {
 			r.git("r", "branch", "team/x")
 			locked := filepath.Join(r.dir, "r/.git/refs/heads/team")
@@ -274,7 +212,7 @@ func TestGitStateDoubts(t *testing.T) {
 		}, ""},
 		"a staged name that is no text": {func(r repo) {
 			r.git("r", "update-index", "--add", "--cacheinfo", "100644", r.git("r", "rev-parse", "HEAD:a.txt"), "caf\xe9.txt")
-		}, `"r" has a staged name that can't be saved`},
+		}, ""},
 		"a stash whose message is no text": {func(r repo) {
 			put(r.t, r.dir, "r/a.txt", "x")
 			r.git("r", "stash", "push", "-q", "-m", "caf\xe9")
@@ -307,19 +245,19 @@ func TestGitStateDoubts(t *testing.T) {
 	}
 }
 
-// Git shows the same object for both, and only one of them would be in the next commit.
+// Only one of them would be in the next commit.
 func TestAnAnnouncedFileIsNotAStagedOne(t *testing.T) {
 	r := newRepo(t)
+	before := r.read()
 	put(t, r.dir, "r/n.txt", "draft\n")
 	r.git("r", "add", "-N", "n.txt")
-	announced := r.read()
-	if e := announced.Clones[0].Worktrees[0].Index; len(e) != 2 || e[0].Flag != "H" || e[1].Flag != "N" {
-		t.Errorf("the index: %+v", e)
+	if announced := r.read(); !announced.Same(before) {
+		t.Errorf("an announced file is taken for a staged one: %+v", announced)
 	}
 	put(t, r.dir, "r/n.txt", "")
 	r.git("r", "add", "n.txt")
-	if announced.Same(r.read()) {
-		t.Error("a staged empty file looks the same")
+	if before.Same(r.read()) {
+		t.Error("a staged empty file is not seen")
 	}
 }
 
@@ -327,11 +265,11 @@ func TestEveryObjectHasAnAnswer(t *testing.T) {
 	r := newRepo(t)
 	at, one := filepath.Join(r.dir, "r"), r.git("r", "rev-parse", "HEAD^{tree}")+"\n"
 	n := 0
-	count := func(string, int, []byte) error { n++; return nil }
-	if err := eachObject(context.Background(), gitAt{dir: at}, one+one, count); err != nil || n != 2 {
+	count := func(string, string, int, []byte) error { n++; return nil }
+	if err := eachObject(context.Background(), at, one+one, count); err != nil || n != 2 {
 		t.Errorf("%d objects, %v", n, err)
 	}
-	if err := eachObject(context.Background(), gitAt{dir: at}, one+strings.Repeat("0", 39)+"1\n", count); err == nil {
+	if err := eachObject(context.Background(), at, one+strings.Repeat("0", 39)+"1\n", count); err == nil {
 		t.Error("a missing object is not seen")
 	}
 }

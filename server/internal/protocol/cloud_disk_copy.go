@@ -15,7 +15,7 @@ type CloudDiskCopy struct {
 	Complete  bool             `json:"complete"`           // everything in /workspace is in it, but .drive: those files go to the captain's Drive
 	NotSaved  []string         `json:"notSaved,omitempty"` // by name, at most 50
 	NotSavedN int              `json:"notSavedCount,omitempty"`
-	Emptied   []string         `json:"emptied,omitempty"` // secret files in Git's history: every commit is there, their content isn't. At most 50
+	Emptied   []string         `json:"emptied,omitempty"` // secret paths in Git: every commit is there, their content isn't. At most 50
 	EmptiedN  int              `json:"emptiedCount,omitempty"`
 	Doubts    []string         `json:"doubts,omitempty"`    // why the list itself may not be all
 	Installed []string         `json:"installed,omitempty"` // packages and caches, never copied

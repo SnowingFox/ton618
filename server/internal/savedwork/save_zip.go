@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 )
 
 // zipFolder is where the workspace is in a ZIP. The note about what is missing lies beside it, so it can't hide a file.
@@ -199,7 +201,7 @@ func (m Manifest) note() string {
 	}
 	list("These are not in this copy:", p.NotSaved)
 	if len(p.Emptied) > 0 {
-		list("Every commit is in this copy, but not what these files had in it, because it can be a password. Files with exactly\nthe same content are left out too:", p.Emptied)
+		list("Every commit is in this copy, but not what these files had in it, because it can be a password. Another file in Git\nwith exactly the same content has none either:", p.Emptied)
 		b.WriteString(takeOver)
 		for _, c := range m.clones() {
 			if len(c.Secret) > 0 {
@@ -208,10 +210,13 @@ func (m Manifest) note() string {
 		}
 	}
 	if len(p.NotSaved)+len(p.Emptied) > 0 {
-		b.WriteString("Secret files are found by their names. A secret that also stands in another file, beside other text, is in this copy.\n\n")
+		b.WriteString("Secret files are found by their names. A secret in a file with another name is in this copy.\n\n")
 	}
 	list("ton618 can't tell whether these are complete:", p.Doubts)
 	list("Installed packages and caches are never copied:", p.Installed)
+	if len(m.clones()) > 0 {
+		b.WriteString("Git's logs, resolved conflicts, settings, hooks and marks on staged files are never copied, and no commit that only a\nlog still names.\n")
+	}
 	return b.String()
 }
 
@@ -228,7 +233,7 @@ func oneLine(name string) string {
 const takeOver = `Git stops with an error where it needs one of them. This is how you take the commits over:
 
 1. Run the commands below. The first two get what your Git host has. The last one makes patches of the commits that it
-   doesn't have, without any file that has one of the names above. A merge gives no patch.
+   doesn't have, without the files that are named above. A merge gives no patch.
 2. In your own clone: git am <the patches>
 
 After the first two, you can also push a branch from here, if its new commits don't change such a file.
@@ -240,12 +245,20 @@ func (c Clone) takeOver() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "In %s:\n\n  git remote add origin <address of your repository>\n  git fetch --refetch origin\n", oneLine(path.Join(zipFolder, c.Path)))
 	b.WriteString("  git format-patch -o patches <your branch> --not --remotes=origin -- .")
-	for _, name := range c.Secret {
-		folder, in := strings.CutSuffix(name, "/")
-		if name = asPattern(folder); in {
-			name += "/**"
+	done := map[string]bool{}
+	for _, p := range c.Secret {
+		folder, all := strings.CutSuffix(p, "/")
+		pattern := asPattern(folder)
+		if all || cloudsync.IsSecretPath(p) { // no copy has a content under this name, wherever it is
+			pattern = "**/" + asPattern(path.Base(folder))
 		}
-		b.WriteString(" ':(exclude,glob)**/" + strings.ReplaceAll(name, "'", `'\''`) + "'")
+		if all {
+			pattern += "/**"
+		}
+		if !done[pattern] {
+			done[pattern] = true
+			b.WriteString(" ':(exclude,glob)" + strings.ReplaceAll(pattern, "'", `'\''`) + "'")
+		}
 	}
 	return b.String() + "\n\n"
 }
