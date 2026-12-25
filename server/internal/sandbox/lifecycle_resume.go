@@ -67,10 +67,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		if err := s.notItsTurn(req, r); err != nil {
 			return nil, err
 		}
-		limits := s.limitsFor(r.OwnerUserID)
-		limits.Waits = req.Waits
-		outcome, err := s.db.AdmitResumeCloudSandbox(ctx, r.ID, r.StateVersion, r.WorkspaceID, s.serviceAdmission(e), limits,
-			db.CloudEventRow{Type: protocol.CloudEventResuming, ActorKind: protocol.CloudActorTurn, TurnID: req.TurnID})
+		outcome, err := s.admitWake(ctx, req, e, r)
 		if err != nil {
 			return nil, heldStart(err, r)
 		}
@@ -234,7 +231,7 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 }
 
 func (s *Service) markAgent(ctx context.Context, st *Started, started bool) error {
-	if st.Row.AgentConnectedAt != nil && !started {
+	if st.forCopy || st.Row.AgentConnectedAt != nil && !started {
 		return nil
 	}
 	now := s.now()

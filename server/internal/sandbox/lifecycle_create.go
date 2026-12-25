@@ -128,7 +128,7 @@ func (s *Service) createAt(ctx context.Context, req StartRequest, tried map[stri
 	}
 	limits := s.limitsFor(req.OwnerUserID)
 	limits.Waits = req.Waits
-	outcome, err := s.db.AdmitCreateCloudSandbox(ctx, row, limits, s.serviceAdmissions(usable, sizeID),
+	outcome, err := s.admitCreate(ctx, row, limits, s.serviceAdmissions(usable, sizeID),
 		db.CloudEventRow{Type: protocol.CloudEventRequested, ToState: string(protocol.CloudSandboxRequested),
 			ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID, Data: map[string]any{"size": sizeID, "started_from": startedFrom}},
 		db.CloudEventRow{Type: protocol.CloudEventCreating, ActorKind: actor, ActorID: req.OwnerUserID, TurnID: req.TurnID,

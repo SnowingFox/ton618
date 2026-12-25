@@ -12,7 +12,7 @@ import (
 // StartRequest asks for a thread's sandbox (the turn gate) or a prebuild sandbox.
 type StartRequest struct {
 	// Fresh: a paused sandbox starts without the programs that ran before its pause, when its service can do that.
-	Fresh bool
+	Fresh       bool
 	WorkspaceID string
 	OwnerUserID string
 	ThreadID    string // "" for prebuilds
@@ -52,6 +52,7 @@ type Started struct {
 	Reused bool
 	// agentFile is the version that the agent's file was settled for in this start ("" = it wasn't), see uploadAgent.
 	agentFile string
+	forCopy   bool // only to copy the disk: nobody hears that its agent is connected
 }
 
 func (r *StartRequest) progress(stage, msg string, sb *db.CloudSandboxRow) {

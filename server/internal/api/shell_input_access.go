@@ -80,7 +80,7 @@ func (s *Server) shellRefusal(row db.CloudSandboxRow) *shellControlMsg {
 	if err := s.cloud.TerminalProblem(row); err != nil {
 		return &shellControlMsg{Type: "error", Code: "no_terminal", Message: err.Error()}
 	}
-	asleep := row.State == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing
+	asleep := row.ShownState() == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing
 	if asleep && !s.cloud.CanOpen(false) { // a page that is loaded again connects by itself; its Wake button asks for the wake
 		return &shellControlMsg{Type: "error", Code: "sandbox_sleeping", Message: "Machine is sleeping"}
 	}

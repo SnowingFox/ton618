@@ -24,6 +24,8 @@ import (
 // Options configure the fake provider.
 type Options struct {
 	Root string // default ~/.ton618/fake-sandboxes
+	// BootHooks: like Agent37, a start can run what somebody wrote in the sandbox (Capabilities.CleanStart).
+	BootHooks bool
 	// Record (tests): never spawn; record commands and report exit 0.
 	Record bool
 	// Clock overrides time.Now.
@@ -48,14 +50,14 @@ type Options struct {
 }
 
 type box struct {
-	ref       string
-	dir       string
-	state     sandbox.ProviderState
-	endAt     time.Time
-	pausedAt  time.Time
-	meta      map[string]string
-	size      sandbox.Size
-	template  string
+	ref      string
+	dir      string
+	state    sandbox.ProviderState
+	endAt    time.Time
+	pausedAt time.Time
+	meta     map[string]string
+	size     sandbox.Size
+	template string
 	procs    []*exec.Cmd
 	execs    [][]string
 	snapshot string
@@ -256,19 +258,20 @@ func (d *Driver) Capabilities() sandbox.Capabilities {
 		}
 	}
 	return sandbox.Capabilities{
-		Pause:           true,
-		MemoryPause:     d.opts.MemoryPause,
-		TimeoutAction:   true,
-		KeepsPaused:     d.opts.Retention == 0,
-		Isolation:       sandbox.IsolationNone,
-		Snapshots:       true,
-		MemorySnapshot:  false,
-		PTY:             d.opts.PTY,
-		Desktop:         d.opts.Desktop,
-		Ports:           d.opts.Ports || d.opts.Desktop,
-		DesktopPort:     desktopPort,
-		Template:        d.opts.Template,
-		OS:              d.opts.OS,
+		Pause:          true,
+		MemoryPause:    d.opts.MemoryPause,
+		TimeoutAction:  true,
+		KeepsPaused:    d.opts.Retention == 0,
+		CleanStart:     !d.opts.BootHooks,
+		Isolation:      sandbox.IsolationNone,
+		Snapshots:      true,
+		MemorySnapshot: false,
+		PTY:            d.opts.PTY,
+		Desktop:        d.opts.Desktop,
+		Ports:          d.opts.Ports || d.opts.Desktop,
+		DesktopPort:    desktopPort,
+		Template:       d.opts.Template,
+		OS:             d.opts.OS,
 	}
 }
 

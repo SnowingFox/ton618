@@ -7,6 +7,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -70,6 +71,7 @@ type Store interface {
 	AppendCloudSandboxEvent(ctx context.Context, e db.CloudEventRow) error
 	MeterCloudSandbox(ctx context.Context, id string, from *time.Time, seconds, micros int64, at time.Time) (bool, error)
 	SetCloudSandboxMetered(ctx context.Context, id string, at time.Time) error
+	AddCloudCopyTime(ctx context.Context, id string, seconds int64) error
 	BeginCloudWake(ctx context.Context, id, wake string, from *time.Time, seconds, micros int64, to time.Time) (billed bool, err error)
 	EndCloudWake(ctx context.Context, id, wake string, awake bool, at time.Time) error
 	ListLiveCloudSandboxes(ctx context.Context) ([]db.CloudSandboxRow, error)
@@ -100,6 +102,14 @@ type Store interface {
 	CloudSnapshotRefUsage(ctx context.Context, serviceID, ref string) (owned, shared bool, err error)
 	FailStaleCloudSnapshotBuilds(ctx context.Context, olderThan time.Time) (int64, error)
 	ProjectIDsForRepo(ctx context.Context, workspaceID, repo string) ([]string, error)
+
+	CloudCopyDue(ctx context.Context, services, skip []string, rest, within time.Duration) (db.CloudSandboxRow, error)
+	AdmitCloudCopy(ctx context.Context, r db.CloudSandboxRow, svc db.CloudServiceAdmission, limits db.CloudLimits) (db.CloudAdmissionOutcome, error)
+	StopCloudCopies(ctx context.Context, id string) ([]string, error)
+	KeepCloudCopy(ctx context.Context, id string, op int64) (bool, error)
+	LastClaimOfCopy(ctx context.Context, id string, op int64) (bool, error)
+	CloudCopyFailed(ctx context.Context, id string, use int64, again time.Duration, stopped bool) error
+	PauseWithCloudSave(ctx context.Context, s db.CloudSave, patch db.CloudSandboxPatch, ev *db.CloudEventRow) (db.CloudSandboxRow, []string, error)
 
 	GetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID string) (string, error)
 	SetWorkspaceCloudDefaultSize(ctx context.Context, workspaceID, size string) error
@@ -243,6 +253,9 @@ type Service struct {
 	setup          SetupRunner
 	saver          WorkSaver
 	ender          TurnEnder
+	copier         DiskCopier // nil: this server copies no disks
+	sweepCopies    func(ctx context.Context) (int, error)
+	copyProblem    atomic.Pointer[string] // why there are no copies now, as it was logged
 	places         placeQueue
 	uses           openUses
 	terminals      terminals
@@ -348,12 +361,12 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 		Unavailable: r.Unavailable, Used: r.UseCount > 0 && r.Kind == string(protocol.CloudSandboxKindThread), UseCount: r.UseCount, Failure: r.SaveFailure, SavesFirst: s.savesFirst(r),
 		SavedAt: rfcPtr(r.SavedAt), SavedPulls: r.SavedPulls, PauseError: r.PauseError, Warned: r.WarnedAt != nil, Spare: r.Spare && r.State.Live(),
 	}
-	if r.State == protocol.CloudSandboxRunning && r.MeteredAt == nil { // nobody knows since when it runs: the clock stands still
+	if r.State == protocol.CloudSandboxRunning && (r.MeteredAt == nil || r.CopyOp != 0) { // nobody knows since when it runs, or nobody pays for it: the clock stands still
 		v.MeteredAt = rfc(s.now())
 	}
 	if d := shownDate(r); !d.IsZero() && !r.Spare {
 		v.KeepUntil = rfc(d)
-		if r.State == protocol.CloudSandboxPaused {
+		if r.ShownState() == protocol.CloudSandboxPaused {
 			v.ExpiresAt = v.KeepUntil // the date can have moved since the pause
 		}
 	}
@@ -367,7 +380,12 @@ func (s *Service) View(r db.CloudSandboxRow) protocol.CloudSandbox {
 	if r.Unavailable && r.State.Live() {
 		v.ServiceProblem = s.serviceProblem(e)
 	}
-	v.Display = protocol.SandboxDisplay(r.State, r.Unavailable)
+	v.State = r.ShownState()
+	v.CopiedAt = rfcPtr(r.CopiedAt)
+	if r.CopiedAt != nil && r.State.Terminal() && r.EndedAt != nil {
+		v.CopyUntil = rfc(db.CloudCopyUntil(*r.EndedAt, *r.CopiedAt))
+	}
+	v.Display = protocol.SandboxDisplay(v.State, r.Unavailable)
 	return v
 }
 
@@ -466,6 +484,20 @@ func (s *Service) Start() {
 	}
 	ctx := s.loopCtx
 	s.wg.Add(2)
+	if s.sweepCopies != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.loop(ctx, time.Hour, s.CopiesDeleted)
+		}()
+	}
+	if s.copier != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.loop(ctx, s.cfg.CopyEvery, s.CopyDisks)
+		}()
+	}
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()

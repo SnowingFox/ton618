@@ -42,6 +42,8 @@ Environment=TON618_LOCAL_SECRET_FILE=/var/lib/ton618/local-secret
 Environment=TON618_MACHINE_ADDR_FILE=/var/lib/ton618/machine-addr.json
 Environment=TON618_BLOB_DIR=/var/lib/ton618/blobs
 Environment=TON618_WORKTREE_ROOT=/var/lib/ton618/worktrees
+# Checked saves of cloud sandboxes: a folder of their own, which ton618-backup leaves out.
+Environment=TON618_CLOUD_SAVES_DIR=/var/lib/ton618/saves
 # Handoff sockets of draining server generations: a stable path, so a server that starts after
 # a hard restart still finds (and keeps streaming) turns an older generation is draining.
 Environment=TON618_HOTRELOAD_DIR=/var/lib/ton618/hotreload

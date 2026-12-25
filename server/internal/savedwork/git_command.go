@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -44,6 +45,19 @@ func git(ctx context.Context, dir string, args ...string) (out string, found boo
 		return "", false, errUnclear
 	}
 	return stdout.String(), true, nil
+}
+
+// gitWrite runs a command that changes a repository which a save brings back.
+func gitWrite(ctx context.Context, dir string, stdin io.Reader, args ...string) error {
+	cmd := gitCommand(ctx, dir, args...)
+	cmd.Stdin = stdin
+	cmd.Env = append(cmd.Env, "GIT_COMMITTER_NAME=ton618", "GIT_COMMITTER_EMAIL=noreply@ton618.dev")
+	if err := cmd.Run(); ctx.Err() != nil {
+		return ctx.Err()
+	} else if err != nil {
+		return fmt.Errorf("git %s: %w", args[0], errBadSave)
+	}
+	return nil
 }
 
 // fields splits a list that git ends with NUL.

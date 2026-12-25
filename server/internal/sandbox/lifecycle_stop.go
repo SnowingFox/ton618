@@ -39,7 +39,7 @@ func (s *Service) pauseSandbox(ctx context.Context, id string, version int64, ac
 	switch {
 	case err != nil:
 	case r.State != protocol.CloudSandboxRunning:
-		err = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+		err = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.ShownState())
 	case version != anyVersion && r.StateVersion != version:
 		err = db.ErrCloudStateConflict
 	case !force && (s.Busy(id) || r.BusyHolder != ""): // here, or on another server
@@ -97,15 +97,16 @@ func (s *Service) backToRunning(ctx context.Context, r db.CloudSandboxRow, why s
 // markPaused records a finished pause (ours, or the provider's own one seen by the reconciler, at the version it
 // looked at) and meters the run. info is what the provider says about it.
 func (s *Service) markPaused(ctx context.Context, id string, version int64, info Info, actor Actor, reason, reqID, provReq string) (db.CloudSandboxRow, error) {
-	return s.writePaused(ctx, id, version, nil, info, actor, reason, reqID, provReq)
+	return s.writePaused(ctx, id, version, nil, info, actor, reason, reqID, provReq, nil)
 }
 
 // markPausedBy is markPaused for the server that holds r's claim. Another one's claim refuses it.
 func (s *Service) markPausedBy(ctx context.Context, r db.CloudSandboxRow, info Info, actor Actor, reason, reqID, provReq string) (db.CloudSandboxRow, error) {
-	return s.writePaused(ctx, r.ID, anyVersion, &r.OpSeq, info, actor, reason, reqID, provReq)
+	return s.writePaused(ctx, r.ID, anyVersion, &r.OpSeq, info, actor, reason, reqID, provReq, nil)
 }
 
-func (s *Service) writePaused(ctx context.Context, id string, version int64, op *int64, info Info, actor Actor, reason, reqID, provReq string) (db.CloudSandboxRow, error) {
+// writePaused writes a pause. saved: the checked copy of its disk that becomes current with it, both or neither.
+func (s *Service) writePaused(ctx context.Context, id string, version int64, op *int64, info Info, actor Actor, reason, reqID, provReq string, saved *db.CloudSave) (db.CloudSandboxRow, error) {
 	unlockOp := s.lockSandboxOp(id)
 	defer unlockOp()
 
@@ -143,12 +144,23 @@ func (s *Service) writePaused(ctx context.Context, id string, version int64, op 
 		exp = at.Add(s.cfg.PausedRetention) // nobody used it
 	}
 	mode := firstNonEmpty(info.PauseMode, "filesystem")
-	r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxPaused, db.CloudSandboxPatch{PauseMode: strp(mode), PauseError: strp(""), PausedAt: timepp(&at),
+	patch := db.CloudSandboxPatch{PauseMode: strp(mode), PauseError: strp(""), PausedAt: timepp(&at),
 		ExpiresAt: timepp(&exp), ProviderUntil: timepp(r.ProviderUntil), Op: op, EndHolds: true, AgentConnectedAt: nilTime(),
-		LookAgain: r.State != protocol.CloudSandboxPausing}, // it ran until the provider paused it
-		&db.CloudEventRow{Type: protocol.CloudEventPaused, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID, ProviderRequestID: provReq,
-			Data: map[string]any{"pause_mode": mode, "run_ms": runMS, "vcpu": r.VCPU, "memory_mb": r.MemoryMB}})
-	if err != nil {
+		LookAgain: r.State != protocol.CloudSandboxPausing} // it ran until the provider paused it
+	ev := &db.CloudEventRow{Type: protocol.CloudEventPaused, ActorKind: actor.Kind, ActorID: actor.ID, Reason: reason, RequestID: reqID, ProviderRequestID: provReq,
+		Data: map[string]any{"pause_mode": mode, "run_ms": runMS, "vcpu": r.VCPU, "memory_mb": r.MemoryMB}}
+	if saved != nil {
+		var replaced []string
+		if r, replaced, err = s.db.PauseWithCloudSave(ctx, *saved, patch, copiedEvent(*saved, ev)); err != nil {
+			return r, err
+		}
+		s.copier.Forget(replaced)
+		s.emit(r)
+	} else if reason == pausedAfterCopy {
+		if r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxPaused, patch, nil); err != nil {
+			return r, err
+		}
+	} else if r, err = s.transitionAt(ctx, id, version, protocol.CloudSandboxPaused, patch, ev); err != nil {
 		return r, err
 	}
 	s.releaseLease(id)

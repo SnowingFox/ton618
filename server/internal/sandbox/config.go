@@ -61,6 +61,17 @@ type Config struct {
 	// Hostname is the neutral machine hostname set at create time (TON618_CLOUD_HOSTNAME, default "cloud").
 	Hostname string
 
+	// SavesDir (TON618_CLOUD_SAVES_DIR) is where the checked saves of sandboxes are (package savestore). "" = this server
+	// stores none. It has to be a folder that the server's backup leaves out: a backup keeps many copies of everything.
+	SavesDir string
+	// SaveMaxMB and SaveFileMaxMB bound one save and a file in it, SavesMaxMB all of them, before the compression. Below
+	// SavesMinFreeMB of free disk space nothing new is stored.
+	SaveMaxMB, SaveFileMaxMB, SavesMaxMB, SavesMinFreeMB int
+	// Copies (TON618_CLOUD_COPIES=on): this server copies the disks of paused sandboxes into SavesDir. CopyEvery is how often it
+	// looks for one, and CopyRest how long a sandbox sleeps before that: whoever has just saved it may want to delete it.
+	Copies              bool
+	CopyEvery, CopyRest time.Duration
+
 	// AgentURL (TON618_CLOUD_AGENT_URL) is where a sandbox whose template has no agent downloads
 	// the linux ton618-daemon ("{arch}" = amd64|arm64). Default: this server's
 	// /api/cloud/agent/ton618-daemon?arch={arch} (its own build, else the release).
@@ -179,6 +190,14 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Template:            firstNonEmpty(get("TON618_E2B_TEMPLATE"), "ton618-agent"),
 		Hostname:            strings.ToLower(firstNonEmpty(get("TON618_CLOUD_HOSTNAME"), DefaultSandboxHostname)),
 		AgentURL:            get("TON618_CLOUD_AGENT_URL"),
+		SavesDir:            get("TON618_CLOUD_SAVES_DIR"),
+		SaveMaxMB:           integer("TON618_CLOUD_SAVE_MAX_MB", 500),
+		SaveFileMaxMB:       integer("TON618_CLOUD_SAVE_FILE_MAX_MB", 500),
+		SavesMaxMB:          integer("TON618_CLOUD_SAVES_MAX_MB", 5<<10),
+		SavesMinFreeMB:      integer("TON618_CLOUD_SAVES_MIN_FREE_MB", 15<<10),
+		Copies:              strings.EqualFold(get("TON618_CLOUD_COPIES"), "on"),
+		CopyEvery:           time.Minute,
+		CopyRest:            2 * time.Minute,
 		EnvE2B: EnvE2B{
 			APIKey:          get("E2B_API_KEY"),
 			APIURL:          get("E2B_API_URL"),

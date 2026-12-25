@@ -36,6 +36,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Get("/cloud/sandboxes/{id}", s.handleGetCloudSandbox)
 	api.Get("/cloud/sandboxes/{id}/events", s.handleCloudSandboxEvents)
 	api.Get("/cloud/sandboxes/{id}/metrics", s.handleCloudSandboxMetrics)
+	api.Get("/cloud/sandboxes/{id}/copies/{copyId}/download", s.handleDownloadDiskCopy)
 	api.Get("/cloud/sandboxes/{id}/logs", s.handleCloudSandboxLogs)
 	api.Post("/cloud/sandboxes/{id}/pause", s.handleCloudSandboxAction("pause"))
 	api.Post("/cloud/sandboxes/{id}/resume", s.handleCloudSandboxAction("resume"))
@@ -350,6 +351,7 @@ func (s *Server) handleGetCloudSandbox(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "sandbox not found")
 		return
 	}
+	out.Copies = s.copyViews(r.Context(), c.p, row)
 	if !full {
 		writeJSON(w, http.StatusOK, out)
 		return

@@ -512,7 +512,10 @@ type CloudSandbox struct {
 	WorkLost   bool   `json:"workLost,omitempty"`
 	SavedAt    string `json:"savedAt,omitempty"`
 	// SavedPulls: the pull requests on GitHub that have its work, where no branch has it any more (TON-469).
-	SavedPulls []int  `json:"savedPulls,omitempty"`
+	SavedPulls []int `json:"savedPulls,omitempty"`
+	// CopiedAt: the newest checked copy of its files on the server (TON-362). CopyUntil: until when that is kept, once it has ended.
+	CopiedAt   string `json:"copiedAt,omitempty"`
+	CopyUntil  string `json:"copyUntil,omitempty"`
 	PauseError string `json:"pauseError,omitempty"`
 	// Warned: its person has seen that work in it is not saved.
 	Warned bool `json:"warned,omitempty"`
@@ -567,6 +570,8 @@ type CloudSandboxDetail struct {
 	CanManage bool                `json:"canManage"`
 	// Capabilities of its provider (logs/metrics panels, Pause action).
 	Provider *CloudProviderInfo `json:"provider,omitempty"`
+	// Copies are the checked copies of its disk, the newest first. Only for somebody who can open every thread in them.
+	Copies []CloudDiskCopy `json:"copies,omitempty"`
 }
 
 // CloudSandboxPage is a list page (cursor = opaque "next").

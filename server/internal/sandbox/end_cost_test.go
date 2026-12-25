@@ -48,6 +48,11 @@ func TestTheEndOfASleepingSandboxCostsNothing(t *testing.T) {
 			e.svc.Reconcile(ctx)
 			return nil
 		}},
+		"nobody ever used it": {false, func(e *env, r db.CloudSandboxRow) error {
+			e.sql(`UPDATE cloud_sandboxes SET use_count = 0, expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, r.ID)
+			e.svc.Reconcile(ctx)
+			return nil
+		}},
 		"it runs": {true, unsaved},
 	} {
 		t.Run(name, func(t *testing.T) {

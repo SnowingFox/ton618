@@ -455,7 +455,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	// Wake a sleeping sandbox if needed.
-	if row.State == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing {
+	if row.ShownState() == protocol.CloudSandboxPaused || row.State == protocol.CloudSandboxPausing {
 		_ = writeJSONMsg(shellControlMsg{Type: "status", Stage: "waking", Message: "Waking machine"})
 		woke, werr := s.cloud.ResumeForInteractive(ctx, row.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: caller.userID})
 		if werr != nil {

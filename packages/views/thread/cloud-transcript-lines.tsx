@@ -98,7 +98,8 @@ function idleText(sandbox: CloudSandbox, unsaved: ReturnType<typeof unsavedWork>
   if (sandbox.state === "killed") {
     const after = sandbox.endReason === "retention" ? ` after ${formatRetention(retentionSeconds) || "its retention"} paused` : "";
     const kept = keptInPulls(sandbox.savedPulls);
-    return `The sandbox ended${after}.${kept && ` Its commits are ${kept}.`} Your next message starts a fresh one from the snapshot.`;
+    const copied = sandbox.copyUntil && !isPastDate(sandbox.copyUntil) ? ` A copy of its files is kept until ${keptUntil(sandbox.copyUntil)}.` : "";
+    return `The sandbox ended${after}.${kept && ` Its commits are ${kept}.`}${copied} Your next message starts a fresh one from the snapshot.`;
   }
   return null;
 }

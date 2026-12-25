@@ -22,6 +22,7 @@ const (
 	Git      = "git"
 	GitPatch = "git_patch"
 	Work     = "work" // the list of everything in a sandbox's workspace (package savedwork)
+	Save     = "save" // the work itself. It is sent while it is made (stream.go)
 	// PartSize is the resumable chunk size stored in the server's blob store (16 MB),
 	// well under edge 100 MB request limits.
 	PartSize = 16 << 20
@@ -36,7 +37,7 @@ const (
 type Request struct {
 	Action   string `json:"action"` // pack | receive | read | write | finish | close
 	ID       string `json:"id,omitempty"`
-	Kind     string `json:"kind,omitempty"` // folder | changes | git | git_patch | work
+	Kind     string `json:"kind,omitempty"` // folder | changes | git | git_patch | work | save
 	Dir      string `json:"dir,omitempty"`
 	Branch   string `json:"branch,omitempty"`
 	Default  string `json:"default,omitempty"`
@@ -70,6 +71,8 @@ type Call func(context.Context, Request) (Response, error)
 type Endpoint struct {
 	// ListWork writes the list of the Work kind for the workspace at dir. Without it this agent has no such list.
 	ListWork func(ctx context.Context, dir string, w io.Writer) error
+	// SaveWork looks at the workspace at dir and returns what writes a save of it. Without it this agent sends no saves.
+	SaveWork func(ctx context.Context, dir string, l Limits) (write func(ctx context.Context, w io.Writer) error, err error)
 
 	transfers sync.Map
 }
@@ -79,6 +82,7 @@ type transfer struct {
 	request Request
 	path    string
 	timer   *time.Timer
+	stream  *stream // of a save; it has no file
 }
 
 func (t *transfer) file(secondary bool) string {
@@ -111,10 +115,10 @@ func rootDir(path string) (string, error) {
 func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Response, error) {
 	var out Response
 	if q.Action == "pack" || q.Action == "receive" {
-		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch && (q.Kind != Work || ep.ListWork == nil) {
+		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch && (q.Kind != Work || ep.ListWork == nil) && (q.Kind != Save || ep.SaveWork == nil) {
 			return out, errors.New(UnknownKind)
 		}
-		if q.Kind == Work && (!sandbox || q.Action != "pack") { // what is on a person's device stays unlisted
+		if (q.Kind == Work || q.Kind == Save) && (!sandbox || q.Action != "pack") { // what is on a person's device stays there
 			return out, errors.New("handoff direction not allowed")
 		}
 		// Enforce direction invariants:
@@ -126,11 +130,14 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 		if q.Action == "receive" && (q.Kind == GitPatch || (!sandbox && q.Kind != Changes) || (sandbox && q.Kind == Changes)) {
 			return out, errors.New("handoff direction not allowed")
 		}
-		q.Limits = q.Limits.Normalized()
 		dir, err := rootDir(q.Dir)
 		if err != nil {
 			return out, err
 		}
+		if q.Kind == Save {
+			return ep.startStream(ctx, dir, q)
+		}
+		q.Limits = q.Limits.Normalized()
 		q.Dir = dir
 		tmp, err := os.MkdirTemp("", "cloud-sync-")
 		if err != nil {
@@ -188,6 +195,12 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 	t.Lock()
 	defer t.Unlock()
 	t.timer.Reset(15 * time.Minute)
+	if t.stream != nil {
+		if q.Action != "read" {
+			return out, errors.New("invalid transfer action")
+		}
+		return t.stream.read(ctx, q.Offset)
+	}
 	path := t.file(q.Original)
 	req := t.request
 	switch {
@@ -284,12 +297,17 @@ func (t *transfer) pack(ctx context.Context, q Request, s *Summary) error {
 func (ep *Endpoint) close(id string) {
 	if v, ok := ep.transfers.LoadAndDelete(id); ok {
 		t := v.(*transfer)
+		if t.stream != nil {
+			t.stream.stop() // before the lock: a read may wait for bytes
+		}
 		t.Lock()
 		defer t.Unlock()
 		if t.timer != nil {
 			t.timer.Stop()
 		}
-		_ = os.RemoveAll(t.path)
+		if t.path != "" {
+			_ = os.RemoveAll(t.path)
+		}
 	}
 }
 

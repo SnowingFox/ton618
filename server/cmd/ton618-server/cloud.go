@@ -24,6 +24,8 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/agent37"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/e2b"
 	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
+	"github.com/SnowingFox/ton618/server/internal/savedwork"
+	"github.com/SnowingFox/ton618/server/internal/savestore"
 	"github.com/SnowingFox/ton618/server/internal/selfupdate"
 )
 
@@ -121,13 +123,13 @@ func isEnvTruthy(s string) bool {
 // newCloudService builds the sandbox service from config, or nil when Cloud can't run here.
 // The fake provider runs agents as child processes of this server: only in local auth mode
 // without a public URL (a developer's own computer).
-func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub *node.NodeHub, ledger *billing.Ledger, logger *log.Logger, serverBaseURL string) *sandbox.Service {
+func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub *node.NodeHub, ledger *billing.Ledger, logger *log.Logger, serverBaseURL string) (*sandbox.Service, *savestore.Keeper) {
 	sc, err := sandbox.LoadConfig(os.Getenv)
 	if err != nil {
 		logger.Printf("cloud: %v", err)
 	}
 	if sc.Provider == "off" {
-		return nil
+		return nil, nil
 	}
 	base := cfg.CloudBaseURL()
 	daemonCmd := []string{"ton618-daemon", "sandbox"}
@@ -135,7 +137,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	if sc.Provider == string(sandbox.ProviderFake) {
 		if cfg.AuthMode == "jwt" || strings.TrimSpace(cfg.PublicURL) != "" {
 			logger.Printf("cloud: the fake provider runs agents on this server's own host; refused (jwt mode or a public URL). Use e2b.")
-			return nil
+			return nil, nil
 		}
 		if base == "" {
 			base = serverBaseURL
@@ -174,6 +176,18 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 			return rel.Version
 		},
 	})
+	saves, err := newCloudSaves(cfg, sc, store)
+	switch {
+	case err != nil:
+		logger.Printf("cloud: no copies of disks: %v", err)
+	case saves == nil && sc.Copies:
+		logger.Printf("cloud: TON618_CLOUD_COPIES is on, but TON618_CLOUD_SAVES_DIR names no folder for them: no copies")
+	case saves != nil:
+		svc.SetCopySweep(saves.Sweep) // also when no new ones are made: the old ones have their date
+	}
+	if saves != nil && sc.Copies {
+		svc.SetDiskCopier(savestore.Copier{Keeper: saves, Agent: hub.CloudSyncCall})
+	}
 	if ledger != nil {
 		ledger.SetCloudFree(int64(sc.Person.FreeMinutes))
 	}
@@ -191,7 +205,7 @@ func newCloudService(cfg config.Config, store *db.DB, authSvc *auth.Service, hub
 	if base == "" && sc.Provider != string(sandbox.ProviderFake) && svc.Enabled() {
 		logger.Printf("cloud: no TON618_CLOUD_SERVER_URL or TON618_PUBLIC_URL: sandboxes can't reach this server; Cloud reports unavailable")
 	}
-	return svc
+	return svc, saves
 }
 
 func fileExists(p string) bool {
@@ -284,4 +298,32 @@ func startCloudEventRetention(ctx context.Context, store *db.DB, logger *log.Log
 			}
 		}
 	}()
+}
+
+// saveTakes is how long one save may take, with its way to this server and its check.
+const saveTakes = 15 * time.Minute
+
+// newCloudSaves returns what keeps the checked saves of sandboxes, or nil when this server has no folder for them. The
+// folder must not be the one for attachments, or inside it: the backup and the storage sweep would take it for theirs.
+func newCloudSaves(cfg config.Config, sc sandbox.Config, store *db.DB) (*savestore.Keeper, error) {
+	if sc.SavesDir == "" || store == nil {
+		return nil, nil
+	}
+	dir, err := filepath.Abs(config.ExpandHome(sc.SavesDir))
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BlobDir != "" {
+		blobs, err := filepath.Abs(config.ExpandHome(cfg.BlobDir))
+		if err != nil {
+			return nil, err
+		}
+		if in, err := filepath.Rel(blobs, dir); err != nil || in == "." || !strings.HasPrefix(in, "..") {
+			return nil, fmt.Errorf("TON618_CLOUD_SAVES_DIR must not be in the folder for attachments")
+		}
+	}
+	const mb = 1 << 20
+	files := savestore.Files{Dir: dir, MinFree: int64(sc.SavesMinFreeMB) * mb}
+	limit := savedwork.Limits{Bytes: int64(sc.SaveMaxMB) * mb, FileBytes: int64(min(sc.SaveFileMaxMB, sc.SaveMaxMB)) * mb}
+	return savestore.NewKeeper(store, files, limit, int64(sc.SavesMaxMB)*mb, saveTakes), nil
 }

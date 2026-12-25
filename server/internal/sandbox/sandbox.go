@@ -86,6 +86,7 @@ type Capabilities struct {
 	MemoryPause    bool          // pause keeps RAM + processes
 	TimeoutAction  bool          // provider pauses/kills on its own at the TTL
 	KeepsPaused    bool          // it says that no timer of its own deletes a paused sandbox
+	CleanStart     bool          // FreshStarter runs nothing that somebody wrote in the sandbox, so the files are as they were at the pause
 	OwnTimer       bool          // it also pauses by a timer of its own, whatever SetTimeout has confirmed
 	MaxRun         time.Duration // 0 = unlimited
 	Isolation      Isolation
@@ -266,7 +267,8 @@ type FreshStarter interface {
 	// StartFresh starts ref with its files and without its memory. No error is the proof that none of its earlier programs
 	// ran again. It says nothing about a program that the sandbox starts at every boot, like Agent37's
 	// ~/.agent37/hooks/post-restart.sh: who needs a proof has to look for one. ErrConflict: it isn't paused. ErrUnsupported: this sandbox can only wake up as it was, and it still sleeps.
-	// After any other error nobody knows whether it runs.
+	// NotAsked marks an error from before the request to start. After any other one nobody knows whether it runs. The caller holds the sandbox's operation claim before the call and
+	// until its next pause (operation_claim.go): only the database keeps a wake by another server out, no driver can.
 	StartFresh(ctx context.Context, meta CallMeta, ref string, timeout time.Duration) (Conn, Info, CallResult, error)
 }
 

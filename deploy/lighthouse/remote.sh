@@ -126,7 +126,7 @@ setup() {
   fi
 
   id ton618 >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin ton618
-  install -d -o ton618 -g ton618 -m 0750 "$DATA" "$DATA/blobs" "$DATA/worktrees"
+  install -d -o ton618 -g ton618 -m 0750 "$DATA" "$DATA/blobs" "$DATA/worktrees" "$DATA/saves"
   install -d -o root -g root -m 0755 "$ROOT" "$ROOT/bin" "$ROOT/releases" /var/cache/ton618-bun
   install -d -o root -g root -m 0700 "$ETC"
   touch "$ETC/env" && chmod 0600 "$ETC/env"

@@ -22,7 +22,7 @@ func (s *Service) Restart(ctx context.Context, id string, actor Actor) (db.Cloud
 	if err == nil {
 		err = s.refuse(actor.person(), r.OwnerUserID) // before it pauses: whoever may not wake it would leave it asleep
 	}
-	if err == nil && r.State != protocol.CloudSandboxPaused {
+	if err == nil && r.ShownState() != protocol.CloudSandboxPaused {
 		r, err = s.Pause(ctx, id, actor, "restart")
 	}
 	if err != nil {
@@ -53,7 +53,7 @@ func (s *Service) wake(ctx context.Context, id string, actor Actor, fresh bool) 
 	if r.State == protocol.CloudSandboxRunning {
 		return r, nil
 	}
-	if r.State != protocol.CloudSandboxPaused {
+	if r.State != protocol.CloudSandboxPaused && !r.Copying() { // resume ends a copy
 		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
 	st, err := s.resume(ctx, StartRequest{WorkspaceID: r.WorkspaceID, ThreadID: r.ThreadID, ProjectID: r.ProjectID, Fresh: fresh}, r)
@@ -260,7 +260,7 @@ func (s *Service) ResumeForInteractive(ctx context.Context, id string, actor Act
 		}
 		return s.setIdleClock(ctx, r.ID, true)
 	}
-	if r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxPausing {
+	if r.State != protocol.CloudSandboxPaused && r.State != protocol.CloudSandboxPausing && !r.Copying() {
 		return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
 	}
 	req := StartRequest{
@@ -299,7 +299,7 @@ func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Act
 		req.SkipAgentBootstrap = true
 	}
 	if req.ThreadID != "" {
-		if live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID); err == nil {
+		if live, err := s.db.GetLiveThreadSandbox(ctx, req.ThreadID); err == nil && !live.Copying() {
 			switch live.State {
 			case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxResuming:
 				waited, ok, werr := s.waitForInFlightSandbox(ctx, live.ID)

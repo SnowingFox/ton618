@@ -146,16 +146,26 @@ func (s *Server) leavesSharedSandbox(ctx context.Context, th protocol.Thread) (b
 	return s.cloud.LeaveShared(sandbox.WithCheckoutHint(ctx, folder), th.ID)
 }
 
+// inWorkspaceOf is p in the workspace of row, for somebody who opens a link: the request may name no workspace, or another one.
+func (s *Server) inWorkspaceOf(ctx context.Context, p auth.Principal, row db.CloudSandboxRow) (now auth.Principal, member bool, err error) {
+	if p.WorkspaceID == row.WorkspaceID {
+		return p, true, nil
+	}
+	if p.APIKeyID != "" || p.UserID == "" || p.Kind == auth.PrincipalTurn { // a key is for its own workspace
+		return p, false, nil
+	}
+	if member, err = s.db.IsWorkspaceMember(ctx, row.WorkspaceID, p.UserID); err != nil || !member {
+		return p, false, err
+	}
+	p.WorkspaceID = row.WorkspaceID
+	return p, true, nil
+}
+
 // opensEveryThreadOf is onEverySandboxThread for somebody who opens a link: the request may name no workspace, or another one.
 func (s *Server) opensEveryThreadOf(ctx context.Context, p auth.Principal, row db.CloudSandboxRow) (bool, error) {
-	if p.WorkspaceID != row.WorkspaceID {
-		if p.APIKeyID != "" || p.UserID == "" { // a key is for its own workspace
-			return false, nil
-		}
-		if member, err := s.db.IsWorkspaceMember(ctx, row.WorkspaceID, p.UserID); err != nil || !member {
-			return false, err
-		}
-		p.WorkspaceID = row.WorkspaceID
+	p, member, err := s.inWorkspaceOf(ctx, p, row)
+	if err != nil || !member {
+		return false, err
 	}
 	return s.onEverySandboxThread(ctx, row, func(th protocol.Thread) bool { return s.canAccessThread(p, th) })
 }

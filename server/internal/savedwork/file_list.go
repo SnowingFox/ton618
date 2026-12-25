@@ -87,6 +87,10 @@ func (l *FileList) folder(ctx context.Context, dir *os.Root, p string) error {
 			return err
 		}
 	}
+	if bareRepository(found) {
+		l.doubt(path.Clean(p), "is a repository without a checkout") // its files can hold secrets that no name shows
+		return nil
+	}
 	for _, d := range found {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -96,6 +100,17 @@ func (l *FileList) folder(ctx context.Context, dir *os.Root, p string) error {
 		}
 	}
 	return nil
+}
+
+// bareRepository reports whether a folder has what Git needs to take it for a repository.
+func bareRepository(found []fs.DirEntry) bool {
+	n := 0
+	for _, d := range found {
+		if d.Name() == "HEAD" || (d.Name() == "objects" || d.Name() == "refs") && d.IsDir() {
+			n++
+		}
+	}
+	return n == 3
 }
 
 // unread is a doubt about the folder p. A workspace that can't be read is an error, and never an empty one.
@@ -114,6 +129,9 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 		l.doubt(p, "has a name that can't be saved")
 		return nil
 	case p == ".drive" || p == ".ton618": // ton618's own: the files for Drive are saved there, and checked there
+		return nil
+	case name != ".git" && strings.EqualFold(name, ".git"): // some disks take it for the real one
+		l.doubt(p, "has a name that can't be saved")
 		return nil
 	case name == ".git":
 		l.Repositories = append(l.Repositories, path.Dir(p))
@@ -145,7 +163,10 @@ func (l *FileList) add(ctx context.Context, dir *os.Root, name, p string) error 
 		return l.folder(ctx, sub, p)
 	case st.Mode()&fs.ModeSymlink != 0:
 		e.Kind, e.Mode = KindLink, 0
-		e.Target, err = dir.Readlink(name)
+		if e.Target, err = dir.Readlink(name); err == nil && !utf8.ValidString(e.Target) {
+			l.doubt(p, "links to a name that can't be saved")
+			return nil
+		}
 	case st.Mode().IsRegular():
 		e.Kind = KindFile
 		e.Size, e.SHA256, err = hashFile(dir, name, st)

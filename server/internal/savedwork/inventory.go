@@ -11,6 +11,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +26,9 @@ type Inventory struct {
 	Git     GitState `json:"git"`
 }
 
-// inventoryVersion changes when an older server would read a list wrongly.
-const inventoryVersion = 1
+// inventoryVersion changes when an older server would read a list wrongly, and when an older agent doesn't look at something
+// that counts for a proof. 1 knew nothing of Git LFS, a split index or a repository without a checkout.
+const inventoryVersion = 2
 
 // Limits of a list on its way. The unpacked one is held in memory, and the server has little of it.
 const (
@@ -49,6 +52,15 @@ func (i Inventory) Doubts() []string {
 // Same reports whether two looks found the same work. One with a doubt is like no other.
 func (i Inventory) Same(other Inventory) bool {
 	return i.Version == other.Version && i.Files.Same(other.Files) && i.Git.Same(other.Git)
+}
+
+// Digest names everything that a look found, its doubts too. Two looks with the same digest found the same.
+func (i Inventory) Digest() (string, error) {
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(i); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // TakeInventory looks at the workspace at dir.
@@ -100,7 +112,7 @@ func FetchInventory(ctx context.Context, call cloudsync.Call, dir string) (Inven
 		if err != nil {
 			return Inventory{}, fmt.Errorf("list the work: %w", err)
 		}
-		if len(part.Data) == 0 {
+		if n := int64(len(part.Data)); n == 0 || got+n > resp.Size {
 			return Inventory{}, errBadList
 		}
 		if _, err := io.MultiWriter(f, h).Write(part.Data); err != nil {
@@ -130,6 +142,9 @@ func readInventory(r io.Reader, limit int64) (Inventory, error) {
 	if limited.N <= 0 {
 		return Inventory{}, ErrListTooLarge
 	}
+	if err == nil && inv.Version > 0 && inv.Version < inventoryVersion {
+		return Inventory{}, ErrOldAgent
+	}
 	if err != nil || inv.Version != inventoryVersion || !inv.wellFormed() {
 		return Inventory{}, errBadList
 	}
@@ -141,9 +156,10 @@ func readInventory(r io.Reader, limit int64) (Inventory, error) {
 
 // wellFormed reports whether every path stays in the workspace, is there once, and every entry has what its kind needs.
 func (i Inventory) wellFormed() bool {
-	last := ""
+	last, folders := "", map[string]bool{".": true} // nothing lies below a link or a file
 	for _, e := range i.Files.Entries {
-		if !fs.ValidPath(e.Path) || e.Path == "." || e.Path <= last || e.Size < 0 || e.Mode&^uint32(fs.ModePerm) != 0 {
+		inGit := slices.ContainsFunc(strings.Split(e.Path, "/"), func(part string) bool { return strings.EqualFold(part, ".git") })
+		if !fs.ValidPath(e.Path) || e.Path == "." || inGit || !folders[path.Dir(e.Path)] || e.Path <= last || e.Size < 0 || e.Mode&^uint32(fs.ModePerm) != 0 {
 			return false
 		}
 		last = e.Path
@@ -154,6 +170,7 @@ func (i Inventory) wellFormed() bool {
 				return false
 			}
 		case KindFolder:
+			folders[e.Path] = true
 			if e.SHA256 != "" || e.Size != 0 || e.Target != "" {
 				return false
 			}
@@ -172,15 +189,67 @@ func (i Inventory) wellFormed() bool {
 			}
 		}
 	}
+	var trees []string
 	for _, c := range i.Git.Clones {
-		if !fs.ValidPath(c.Path) {
+		if !c.wellFormed() {
 			return false
 		}
 		for _, w := range c.Worktrees {
-			if !fs.ValidPath(w.Path) {
+			if !folders[w.Path] {
+				return false
+			}
+			trees = append(trees, w.Path)
+		}
+	}
+	// Every repository that the scan found has its Git state, or a doubt says why not.
+	slices.Sort(trees)
+	return len(i.Doubts()) > 0 || slices.Equal(trees, slices.Sorted(slices.Values(i.Files.Repositories)))
+}
+
+// wellFormed is the same for the Git state of one repository.
+func (c Clone) wellFormed() bool {
+	if !c.saved() { // only named: nothing else of it may be there
+		for _, w := range c.Worktrees {
+			if !fs.ValidPath(w.Path) || w.Head != "" || w.Branch != "" || len(w.Index) > 0 {
 				return false
 			}
 		}
+		return fs.ValidPath(c.Path) && len(c.Refs)+len(c.Stashes)+len(c.Logged) == 0 && len(c.Worktrees) > 0
 	}
-	return true
+	for _, r := range c.Refs {
+		if !refName(r.Name) || !objectName(r.Object) || (r.Target != "" && !refName(r.Target)) {
+			return false
+		}
+	}
+	for _, s := range c.Stashes {
+		if !objectName(s.Object) {
+			return false
+		}
+	}
+	if !slices.IsSorted(c.Logged) || slices.ContainsFunc(c.Logged, func(s string) bool { return !objectName(s) }) {
+		return false
+	}
+	for _, w := range c.Worktrees {
+		if !fs.ValidPath(w.Path) || (w.Head != "" && !objectName(w.Head)) || (w.Branch != "" && !refName(w.Branch)) || (w.Head == "" && w.Branch == "") {
+			return false
+		}
+		last := ""
+		for _, e := range w.Index {
+			if !fs.ValidPath(e.Path) || e.Path == "." || e.Path < last || len(e.Mode) != 6 || !objectName(e.Object) || len(e.Flag) != 1 {
+				return false
+			}
+			last = e.Path // twice in a merge conflict, which is a doubt
+		}
+	}
+	return (c.Format == "sha1" || c.Format == "sha256") && slices.ContainsFunc(c.Worktrees, func(w Worktree) bool { return w.Path == c.Path })
+}
+
+func refName(s string) bool {
+	return strings.HasPrefix(s, "refs/") && fs.ValidPath(s) && !strings.ContainsAny(s, " \n\t")
+}
+
+// objectName reports whether s is the full name of a Git object, in the old or the new length.
+func objectName(s string) bool {
+	_, err := hex.DecodeString(s)
+	return err == nil && (len(s) == 40 || len(s) == 64) && s == strings.ToLower(s)
 }

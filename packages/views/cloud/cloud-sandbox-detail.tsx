@@ -72,6 +72,7 @@ import {
   type TimelineRow,
 } from "./cloud-model";
 import { CloudProblemLine } from "./cloud-problem-line";
+import { DiskCopies } from "./disk-copies";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
 import { KeptChips } from "./kept-chips";
 import { SharedSandboxThreads } from "./shared-sandbox-threads";
@@ -202,6 +203,8 @@ export function CloudSandboxDetailView({
               <NextSandboxRow sandbox={sb} />
             )}
           </section>
+
+          <DiskCopies detail={detail} />
 
           {/* Resources (only once it ran) */}
           {sb.startedAt && (

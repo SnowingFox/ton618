@@ -241,8 +241,9 @@ func (d *Driver) capabilitiesForLocked(template string, probe templateProbe) san
 		c.MemoryPause, c.MemorySnapshot = false, false
 	}
 	c.KeepsPaused = d.keepsPaused
+	c.CleanStart = d.keepsPaused // our own service says that: a start there runs only its base program (TH-2662, TON-362)
 	if d.unsupported["pause"] {
-		c.Pause, c.MemoryPause, c.TimeoutAction, c.KeepsPaused = false, false, false, false
+		c.Pause, c.MemoryPause, c.TimeoutAction, c.KeepsPaused, c.CleanStart = false, false, false, false, false
 	}
 	if d.unsupported["snapshots"] {
 		c.Snapshots, c.MemorySnapshot = false, false

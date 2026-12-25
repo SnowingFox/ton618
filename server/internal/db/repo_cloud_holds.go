@@ -47,7 +47,7 @@ func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSan
 		if h.Side && publishes {
 			return fmt.Errorf("%w: %w", ErrConflict, ErrCloudPublishing)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + $2::int, last_used_at = CASE WHEN $2::int = 1 THEN clock_timestamp() ELSE last_used_at END,
+		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes s SET `+cloudTakenOver+`, use_count = use_count + $2::int, last_used_at = CASE WHEN $2::int = 1 THEN clock_timestamp() ELSE last_used_at END,
 			last_active_at = CASE WHEN EXISTS (SELECT 1 FROM cloud_sandbox_holds h WHERE h.sandbox_id = s.id AND `+cloudHoldLive+`) THEN last_active_at ELSE clock_timestamp() END,
 			state_version = state_version + 1, updated_at = NOW() WHERE id = $1`, h.SandboxID, map[bool]int{true: 1}[use]); err != nil {
 			return cloudGuardError(err)
