@@ -76,7 +76,7 @@ for(const [name,options,yes,no] of [
  ["with balance",{balance:17000000},["$17 left","$0.62 of $1 left"],["need credits"]],
  ["personal limit",{left:0},["$0 left","Used up for this month"],["$0.62 left"]],
  ["service cap",{cap:true},["$0 left","Used up for this month"],["$0.62 left"]],
- ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month"],["$0.62 of $1 left","Official models need credits"]],
+ ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["$0.62 of $1 left","Official models need credits"]],
  ["off",{official:false,allowance:false},["Cloud time"],["Official models","Workspace credits"]],
  ["legacy",{allowance:false},["Workspace credits"],["Free Official models"]],
  ["free model but cloud needs credits",{cloud:true},["Cloud pauses until","$0.62 left"],["Official models and Cloud pause"]],

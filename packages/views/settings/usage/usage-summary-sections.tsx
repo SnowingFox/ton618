@@ -192,7 +192,7 @@ function freeModelsCard(card: UsageAllowanceCard, free: FreeModels): UsageAllowa
 function freeModelsNote(free: FreeModels): string {
   const again = `start again ${monthDay(free.resetsAt)}`;
   return free.serviceUsedUp
-    ? `Free models are used up for this month, ${again}`
+    ? `Free models are used up for this month. Official models ${again}`
     : `${FREE_MODELS} first: ${formatAllowance(free.left, "micros")} of ${formatAllowance(free.micros, "micros")} left, ${again}`;
 }
 
