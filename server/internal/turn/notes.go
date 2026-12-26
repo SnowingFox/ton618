@@ -37,7 +37,7 @@ const TellRule = "`ton threads tell --no-reply` for what needs no action (merged
 // NoteStore is the optional Store extension (satisfied by *db.DB) that keeps what waits.
 type NoteStore interface {
 	PutNote(ctx context.Context, n db.Note) (protocol.QueuedMessage, error)
-	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, stays func(db.NoteFacts) bool) ([]db.TakenNote, error)
+	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, choice db.NoteChoice) ([]db.TakenNote, error)
 	NotesRead(ctx context.Context, threadID, turnID string) error
 	GiveNotesBack(ctx context.Context, threadID, turnID string) error
 	ToldLately(ctx context.Context, threadID string, crewTurns []string, within time.Duration) (bool, error)
@@ -228,14 +228,16 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 		return
 	}
 	var cause *string
-	var stays func(db.NoteFacts) bool
+	var choice db.NoteChoice
 	now := l.m.causeNow()
 	if !l.m.writtenByPerson(l.input) {
 		cause = &l.m.causedBy
-	} else if l.input.Intent != protocol.TurnIntentReadWaiting && (l.m.needsPerson || c.hostNeedsPerson(ctx, l.thread)) {
-		stays = notHarmlessFor(now)
+	} else if l.input.Intent == protocol.TurnIntentReadWaiting {
+		choice.First = offeredTo(now)
+	} else if l.m.needsPerson || c.hostNeedsPerson(ctx, l.thread) {
+		choice.Stays = notHarmlessFor(now)
 	}
-	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause, stays)
+	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause, choice)
 	if err != nil {
 		log.Printf("thread %s: its waiting messages can't be read: %s", l.thread.ID, errkind.Of(err))
 		return

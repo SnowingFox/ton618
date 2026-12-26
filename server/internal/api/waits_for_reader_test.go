@@ -144,7 +144,7 @@ func TestTheBudgetReminderIsTheServersOwnText(t *testing.T) {
 		t.Helper()
 		f.srv.wakeCaptainOnBudget(o, message, text, []string{crew.ID}) // the editor's turn led to it, so it waits
 		for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
-			notes, err := f.store.TakeNotes(f.ctx, captain.ID, "tu-"+randomHex(3), f.creator.ID, nil, nil)
+			notes, err := f.store.TakeNotes(f.ctx, captain.ID, "tu-"+randomHex(3), f.creator.ID, nil, db.NoteChoice{})
 			if err != nil {
 				t.Fatal(err)
 			}

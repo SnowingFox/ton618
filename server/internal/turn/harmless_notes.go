@@ -58,6 +58,11 @@ func notHarmlessFor(cause protocol.Cause) func(db.NoteFacts) bool {
 	return func(n db.NoteFacts) bool { return !harmless(n, cause) }
 }
 
+// offeredTo is what the page offers a person of this cause to read now, whatever else waits there.
+func offeredTo(cause protocol.Cause) func(db.NoteFacts) bool {
+	return func(n db.NoteFacts) bool { return n.ForOwner || !harmless(n, cause) }
+}
+
 // showWaiting has open pages read the thread again when a note may stay behind there: they show what does.
 func (c *Coordinator) showWaiting(ctx context.Context, thread protocol.Thread, userID string) {
 	if c.StaysBehind(ctx, thread, userID, protocol.Cause{}) != nil {

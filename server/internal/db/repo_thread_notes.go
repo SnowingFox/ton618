@@ -65,6 +65,37 @@ func (n TakenNote) Facts() NoteFacts {
 	return f
 }
 
+// NoteChoice says which of the waiting notes a turn takes. The zero value: the oldest ones.
+type NoteChoice struct {
+	Stays func(NoteFacts) bool // it leaves these behind
+	First func(NoteFacts) bool // these come before the others when there are more than one turn takes
+}
+
+// of picks from notes, oldest first, at most maxNotesPerTurn, and keeps their order.
+func (c NoteChoice) of(notes []TakenNote) []TakenNote {
+	if c.Stays != nil {
+		notes = slices.DeleteFunc(notes, func(n TakenNote) bool { return c.Stays(n.Facts()) })
+	}
+	if len(notes) <= maxNotesPerTurn || c.First == nil {
+		return notes[:min(len(notes), maxNotesPerTurn)]
+	}
+	first := 0
+	for _, n := range notes {
+		if first < maxNotesPerTurn && c.First(n.Facts()) {
+			first++
+		}
+	}
+	others := maxNotesPerTurn - first
+	return slices.DeleteFunc(notes, func(n TakenNote) bool {
+		left := &others
+		if c.First(n.Facts()) {
+			left = &first
+		}
+		*left--
+		return *left < 0
+	})
+}
+
 // withForOwner reads one more column behind those of a message.
 type withForOwner struct {
 	pgx.CollectableRow
@@ -187,12 +218,11 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 
 // TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
 // actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: the turn started by itself, so it
-// takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499). stays: what
-// the turn leaves behind (nil = nothing).
-func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, stays func(NoteFacts) bool) (out []TakenNote, err error) {
+// takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499).
+func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, choice NoteChoice) (out []TakenNote, err error) {
 	most := maxNotesPerTurn
-	if stays != nil {
-		most = 2 * MaxNotesPerThread // all: what stays must not keep the ones behind it out
+	if choice.Stays != nil || choice.First != nil {
+		most = 2 * MaxNotesPerThread // all: the oldest ones must not keep those behind them out
 	}
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+noteCols+`, `+forOwnerNote+` FROM `+nextNotes+` FOR UPDATE SKIP LOCKED`, threadID, strings.TrimSpace(actingUser), cause, most)
@@ -206,10 +236,7 @@ func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string,
 		if err != nil {
 			return err
 		}
-		if stays != nil {
-			out = slices.DeleteFunc(out, func(n TakenNote) bool { return stays(n.Facts()) })
-		}
-		out = out[:min(len(out), maxNotesPerTurn)]
+		out = choice.of(out)
 		ids := make([]string, len(out))
 		for i, n := range out {
 			ids[i] = n.ID

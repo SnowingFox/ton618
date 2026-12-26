@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -180,5 +181,30 @@ func TestReadNowGetsATurnOfItsOwn(t *testing.T) {
 	}
 	if got := e.cause(first); got != inTheApp(e.alice) {
 		t.Fatalf("her first turn: caused by %+v", got)
+	}
+}
+
+// More waits than one turn reads. Read now begins with what the page offers, also behind fifty older notes that come along
+// by themselves, and the rest is read later.
+func TestReadNowBeginsWithWhatItOffers(t *testing.T) {
+	for name, needs := range map[string]bool{"a captain on any route": false, "a route that needs a person": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newPayEnv(t)
+			if needs {
+				e.needsPerson()
+			}
+			for i := range 50 {
+				e.puts(fmt.Sprintf("msg-hers-%02d.", i), inTheApp(e.alice).Follows(), nil)
+			}
+			for _, his := range []string{"msg-bob-1.", "msg-bob-2."} {
+				e.puts(his, protocol.Cause{}, func(n *db.Note) { n.ForOwner = true })
+			}
+			e.readsNow("msg-hers-00.", "msg-hers-47.", "msg-bob-1.", "msg-bob-2.")
+			e.endTurn(e.c, e.bot.ID)
+			if n := e.count(`read_at IS NULL`); n != 2 {
+				t.Fatalf("%d wait, want the 2 that had no room", n)
+			}
+			e.reads(e.says("and now", ""), "and now", "msg-hers-48.", "msg-hers-49.")
+		})
 	}
 }
