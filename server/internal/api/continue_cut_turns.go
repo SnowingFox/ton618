@@ -31,14 +31,21 @@ const (
 
 var errDeviceAway = errors.New("the device is not connected")
 
-// ContinueCutTurns lets threads go on whose turn a planned stop of a server cut (TON-374), until ctx ends. With
-// on false (the operator's choice) they wait for a person, for good.
+// ContinueCutTurns lets threads go on whose turn a planned stop of a server or a restart of its computer cut (TON-374,
+// TON-514), until ctx ends. With on false (the operator's choice) they wait for a person, for good. Captains hear which
+// of their crew did not go on.
 func (s *Server) ContinueCutTurns(ctx context.Context, on bool) {
 	for {
-		if !on || s.automations != nil && s.automations.IsLeader() {
-			if err := s.continueCutTurns(ctx, on); err != nil && ctx.Err() == nil {
-				log.Printf("restart: cut threads: %s", errkind.Of(err))
-			}
+		leads := s.automations != nil && s.automations.IsLeader()
+		var err error
+		if !on || leads {
+			err = s.continueCutTurns(ctx, on)
+		}
+		if err == nil && leads {
+			err = s.coordinator.TellCutCrew(ctx)
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Printf("restart: cut threads: %s", errkind.Of(err))
 		}
 		select {
 		case <-ctx.Done():

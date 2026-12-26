@@ -34,7 +34,7 @@ const (
 // ReconcileOrphanedActiveState cleans up turns, threads, and blocks left in active states
 // after an unclean server shutdown/restart when no live harness processes exist in memory.
 func (d *DB) ReconcileOrphanedActiveState(ctx context.Context) (ReconcileStats, error) {
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil, nil)
 }
 
 // ReconcileOrphanedTurns ends turns whose server is gone: exactly these (thread id -> turn id, "" for the
@@ -43,7 +43,7 @@ func (d *DB) ReconcileOrphanedTurns(ctx context.Context, turns map[string]string
 	if len(turns) == 0 {
 		return ReconcileStats{}, nil
 	}
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeTurns, nil, turns)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeTurns, nil, turns, nil)
 }
 
 // ReconcileOrphanedActiveStateExcluding reconciles orphaned active state for all threads
@@ -51,12 +51,12 @@ func (d *DB) ReconcileOrphanedTurns(ctx context.Context, turns map[string]string
 // in sibling server processes remain active untouched).
 func (d *DB) ReconcileOrphanedActiveStateExcluding(ctx context.Context, excludeThreadIDs []string) (ReconcileStats, error) {
 	if len(excludeThreadIDs) == 0 {
-		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil)
+		return d.reconcileOrphanedActiveState(ctx, reconcileScopeAll, nil, nil, nil)
 	}
-	return d.reconcileOrphanedActiveState(ctx, reconcileScopeExclude, excludeThreadIDs, nil)
+	return d.reconcileOrphanedActiveState(ctx, reconcileScopeExclude, excludeThreadIDs, nil, nil)
 }
 
-func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileScope, ids []string, owned map[string]string) (ReconcileStats, error) {
+func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileScope, ids []string, owned map[string]string, start *ServerStart) (ReconcileStats, error) {
 	var stats ReconcileStats
 	now := time.Now().UTC()
 	nowStr := now.Format(time.RFC3339Nano)
@@ -124,6 +124,13 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		rows.Close()
 	}
 
+	var ended []string // their agents are gone too
+	if start != nil {
+		if ended, err = endedByReboot(ctx, tx, ids, *start); err != nil {
+			return stats, err
+		}
+	}
+
 	// The text those turns had not stored yet is still in their events: 0 marks a turn of an older
 	// server, whose rows say nothing about what they contain.
 	var ct pgconn.CommandTag
@@ -148,7 +155,7 @@ func (d *DB) reconcileOrphanedActiveState(ctx context.Context, scope reconcileSc
 		return stats, fmt.Errorf("reconcile running turns: %w", err)
 	}
 	stats.TurnsCancelled = int64(len(cancelledTurns))
-	if err := markCut(ctx, tx, cancelledTurns, false); err != nil {
+	if err := markOrphaned(ctx, tx, cancelledTurns, ended); err != nil {
 		return stats, err
 	}
 

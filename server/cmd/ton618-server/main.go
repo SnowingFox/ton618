@@ -111,7 +111,8 @@ func main() {
 		logger.Printf("attached to %d draining peer(s) with %d active turn(s)", peerHub.PeerCount(), len(alivePeerThreads))
 	}
 
-	if stats, err := store.ReconcileOrphanedActiveStateExcluding(bootCtx, alivePeerThreads); err != nil {
+	goesOn := continuesAfterRestart(os.Getenv)
+	if stats, err := store.ReconcileAtStart(bootCtx, alivePeerThreads, db.ServerStart{BootID: computerBootID(), GoOn: goesOn}); err != nil {
 		logger.Printf("warning: failed to reconcile orphaned active state: %v", err)
 	} else if stats.TurnsCancelled > 0 || stats.ThreadsReset > 0 || stats.TasksStopped > 0 || stats.ToolCallsStopped > 0 {
 		logger.Printf("reconciled orphaned state on boot: turns=%d threads=%d tasks=%d toolCalls=%d",
@@ -468,7 +469,6 @@ func main() {
 	automationSvc := automations.NewService(store, apiServer.AutomationHooks(), automations.Options{Logf: logger.Printf})
 	apiServer.SetAutomations(automationSvc)
 	automationSvc.Start(watchCtx)
-	goesOn := continuesAfterRestart(os.Getenv)
 	coordinator.SetContinueAfterRestart(goesOn)
 	go apiServer.ContinueCutTurns(watchCtx, goesOn)
 	// TON-205/TON-350: nudge captains about flow steps that sat idle (the scheduler leader only).

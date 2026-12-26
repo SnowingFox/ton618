@@ -561,7 +561,7 @@ func (s *otherServerEnds) DontContinue(ctx context.Context, threadID string) err
 }
 
 // After a hot reload the old server cuts a turn while Stop has reached the new one. By the time the new one
-// asks for the turn, it is over there.
+// asks for the turn, it is over there. The old one is from before migration 128, so it does not know turns.stop_asked.
 func TestStopWhileTheOldServerCutsTheTurn(t *testing.T) {
 	e := newCutEnv(t)
 	ctx := context.Background()
@@ -581,6 +581,9 @@ func TestStopWhileTheOldServerCutsTheTurn(t *testing.T) {
 		return slices.ContainsFunc(list, func(w db.TurnToContinue) bool { return w.TurnID == cut.ID })
 	}
 	c := e.serverOn(&otherServerEnds{DB: e.store, end: func() {
+		if _, err := e.store.Pool().Exec(ctx, `UPDATE turns SET stop_asked = FALSE WHERE id = $1`, cut.ID); err != nil {
+			t.Error(err)
+		}
 		if err := e.store.EndCutTurn(ctx, cut.ID, protocol.TurnStatusCancelled, turn.ServerRestartedCode, "", nil, true, db.GoOn{UserID: db.DefaultUserID, TargetID: th.TargetID}); err != nil {
 			t.Error(err)
 		}

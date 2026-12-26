@@ -81,13 +81,21 @@ func ignoreNotFound(err error) error {
 
 // enqueueCrewWake fills in what ev says about thread and passes it to the coalescer.
 func (c *Coordinator) enqueueCrewWake(ctx context.Context, thread protocol.Thread, wakeID string, ev crewWakeEvent) {
+	c.crewWaker.Enqueue(wakeID, c.aboutCrew(ctx, thread, ev))
+}
+
+func (c *Coordinator) aboutCrew(ctx context.Context, thread protocol.Thread, ev crewWakeEvent) crewWakeEvent {
 	ev.ThreadID, ev.Code, ev.Title, ev.Branch = thread.ID, thread.Code, thread.Title, thread.Branch
 	if iss, ok := c.crewAssignedIssue(ctx, thread); ok {
 		ev.IssueCode = strings.TrimSpace(iss.Code)
 		ev.IssueStatus = string(iss.Status)
 	}
 	ev.StackParent, ev.StackBehind, ev.RestackChildren = c.crewStackState(ctx, thread)
-	c.crewWaker.Enqueue(wakeID, ev)
+	return ev
+}
+
+func updateEvent(u db.CrewUpdate) crewWakeEvent {
+	return crewWakeEvent{UpdateID: u.TurnID, TurnIndex: u.TurnIndex, ended: true, Status: u.Status, Summary: u.Summary}
 }
 
 // replaces reports whether ev is newer than old, an event about the same crew thread. A later turn beats an
@@ -126,7 +134,7 @@ func (c *Coordinator) sendCrewUpdate(ctx context.Context, u db.CrewUpdate) {
 	if err != nil {
 		return // it stays stored; with a deleted thread it is gone
 	}
-	c.enqueueCrewWake(ctx, thread, u.BotID, crewWakeEvent{UpdateID: u.TurnID, TurnIndex: u.TurnIndex, ended: true, Status: u.Status, Summary: u.Summary})
+	c.enqueueCrewWake(ctx, thread, u.BotID, updateEvent(u))
 }
 
 // sendLeftCrewUpdates delivers what a stopped server left behind, and what could not be delivered.

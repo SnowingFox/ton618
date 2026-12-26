@@ -117,7 +117,7 @@ A lost connection doesn't end running agents. They keep working on the computer,
 
 Agents continue for up to 3 hours without the server, then they stop and the thread says why. Set `TON618_STREAM_GRACE` (for example `30m`, or `0` to stop them at once) and run `ton618-daemon pair --server https://your-server` again to change that. Removing a device in **Devices** stops its agents, also while it is offline.
 
-A restart of the server process itself still ends running turns; send a message to continue them. Hot reloads don't.
+A restart of the server process itself still ends running turns. After a planned one, threads whose agents were working go on by themselves; after a crash, send a message to continue them. Hot reloads don't end turns.
 
 This needs a server and a `ton618-daemon` that both support it. With an older version on either side, a lost connection stops the running agents as before.
 

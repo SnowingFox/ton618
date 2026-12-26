@@ -76,6 +76,9 @@ func (c *Coordinator) SaveCrewTurnEnd(ctx context.Context, tr protocol.TurnRecor
 	return err
 }
 
+// TellCutCrewNow is TellCutCrew without the wait.
+func (c *Coordinator) TellCutCrewNow(ctx context.Context) error { return c.tellCutCrew(ctx, 0) }
+
 // ReportCrewProgress is something that happens while tr runs.
 func (c *Coordinator) ReportCrewProgress(ctx context.Context, captainID string, tr protocol.TurnRecord, status string) {
 	c.enqueueCrewWake(ctx, protocol.Thread{ID: tr.ThreadID}, captainID, crewWakeEvent{TurnIndex: tr.TurnIndex, TurnID: tr.ID, Status: status})
