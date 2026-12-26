@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp/githubstub"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/node"
@@ -45,16 +44,16 @@ func (n hubSandboxNodes) Drop(id, reason string) {
 }
 
 // TestSandboxCredentialSecurityMatrix verifies every TON-257 attack vector end-to-end:
-//   - prebuild sandboxes (Kind="prebuild", ThreadID="") cannot mint GitHub/GitLab credentials or
+//   - prebuild sandboxes (Kind="prebuild", ThreadID="") cannot mint GitHub/Forge credentials or
 //     git identity (even when forging another thread's ID);
 //   - killed, failed, killing, paused, pausing, creating, and missing sandboxes cannot mint;
 //   - cross-repo requests (unrelated workspace repo, path traversal, no-project thread, folder-only
-//     project, GitLab project asking for github.com) are denied;
+//     project, Forge project asking for github.com) are denied;
 //   - foreign req.ThreadID (unrelated thread or another parent's side thread) is denied;
 //   - unset TON618_THREAD_ID still binds {Type: "thread", ID: sb.ThreadID} from DB so explicit
 //     thread-level read-only grants are enforced by the real grants.CredentialBroker;
 //   - active side-thread lease (HoldSideChecked) refuses write credentials on BOTH GitHub and
-//     GitLab even when TON618_THREAD_ID is unset OR forged to the parent thread's ID, and recovers
+//     Forge even when TON618_THREAD_ID is unset OR forged to the parent thread's ID, and recovers
 //     cleanly once the side-thread lease releases;
 //   - Kill() immediately disconnects a live /ws/nodes sandbox DaemonClient and revokes its token.
 func TestSandboxCredentialSecurityMatrix(t *testing.T) {
@@ -103,7 +102,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	svc.SetWorkSaver(provenSaver{}) // Kill ends a used sandbox at once only when its work is saved
 	f.srv.SetCloud(svc)
 
-	// Projects: GitHub primary, unrelated GitHub repo, folder-only (no repo), and GitLab repo.
+	// Projects: GitHub primary, unrelated GitHub repo, folder-only (no repo), and Forge repo.
 	ghProj, err := f.store.CreateProject(ctx, protocol.Project{
 		WorkspaceID: f.teamWS.ID, Name: "Widgets", TargetID: "tgt-" + f.teamWS.ID,
 		Cwd: "/srv/widgets", RepoURL: "https://github.com/acme/widgets.git", DefaultBranch: "main",
@@ -120,8 +119,8 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		t.Fatal(err)
 	}
 	glProj, err := f.store.CreateProject(ctx, protocol.Project{
-		WorkspaceID: f.teamWS.ID, Name: "GitLabSvc", TargetID: "tgt-" + f.teamWS.ID,
-		Cwd: "/srv/gl", RepoURL: "https://gitlab.example.org/team/service.git", DefaultBranch: "main",
+		WorkspaceID: f.teamWS.ID, Name: "ForgeSvc", TargetID: "tgt-" + f.teamWS.ID,
+		Cwd: "/srv/gl", RepoURL: "https://forge.example.com/team/service.git", DefaultBranch: "main",
 		CreatedByUserID: f.creator.ID,
 	})
 	if err != nil {
@@ -269,7 +268,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		t.Fatal("cross-workspace sandbox identity must be refused")
 	}
 
-	// 3. Cross-repo requests, path traversal, no-project thread, folder-only project, and GitLab
+	// 3. Cross-repo requests, path traversal, no-project thread, folder-only project, and Forge
 	//    project asking for github.com MUST all be denied!
 	for _, badPath := range []string{
 		"acme/other-secret.git",
@@ -300,7 +299,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	if _, err := f.srv.HandleNodeFrame(glSB, credFrame(node.CredentialRequestPayload{
 		Protocol: "https", Host: "github.com", Path: "team/service.git", ThreadID: glThread.ID, Action: "read",
 	})); err == nil {
-		t.Fatal("GitLab project sandbox must not mint github.com credentials")
+		t.Fatal("Forge project sandbox must not mint github.com credentials")
 	}
 	_, _ = f.store.Pool().Exec(ctx, `DELETE FROM cloud_sandboxes WHERE id = $1`, glSBID)
 
@@ -357,7 +356,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	}
 	relMain(ctx)
 
-	// 7. Active side-thread lease ALSO blocks non-GitHub (GitLab) write credentials with forged parent ID!
+	// 7. Active side-thread lease ALSO blocks non-GitHub write credentials with forged parent ID!
 	box, err := grants.NewSecretBox(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -365,15 +364,7 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 	f.srv.db.SetSecretSealer(box)
 	gl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { gitRefsAnswer(w) }))
 	defer gl.Close()
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(string) string { return gl.URL }}))
-	if _, err := f.store.SaveUserGitHostToken(ctx, db.GitHostTokenRow{
-		UserID: f.creator.ID, Host: "gitlab.example.org", HostKind: string(githost.HostGitLab),
-		TokenKind: "pat", AccountLogin: "project_55_bot_abc", AccessToken: "glpat-project-scoped-1234",
-		AllowSandbox: true,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	f.srv.SetGitHosts(newForge(func() string { return gl.URL }, map[string]string{f.creator.ID: forgeToken}).reg)
 	glSt, err := svc.Ensure(ctx, sandbox.StartRequest{
 		WorkspaceID: f.teamWS.ID, OwnerUserID: f.creator.ID, ThreadID: glThread.ID, ProjectID: glProj.ID,
 		Kind: protocol.CloudSandboxKindThread, SkipAgentBootstrap: true,
@@ -387,22 +378,24 @@ func TestSandboxCredentialSecurityMatrix(t *testing.T) {
 		t.Fatalf("HoldSideChecked gl: %v", err)
 	}
 	if _, err := f.srv.HandleNodeFrame(glLiveSB, credFrame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "gitlab.example.org", Path: "team/service.git", ThreadID: glThread.ID, Action: "write",
+		Protocol: "https", Host: "forge.example.com", Path: "team/service.git", ThreadID: glThread.ID, Action: "write",
 	})); err == nil {
-		t.Fatal("GitLab write credential with forged parent ThreadID MUST be refused while side-thread lease is active")
+		t.Fatal("Forge write credential with forged parent ThreadID MUST be refused while side-thread lease is active")
 	}
 	relGLSide(ctx)
-	// Empty ThreadID on GitLab write remains refused; explicit main ThreadID succeeds once side releases.
+	// Empty ThreadID on Forge write remains refused; explicit main ThreadID succeeds once side releases.
 	if _, err := f.srv.HandleNodeFrame(glLiveSB, credFrame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "gitlab.example.org", Path: "team/service.git", ThreadID: "", Action: "write",
+		Protocol: "https", Host: "forge.example.com", Path: "team/service.git", ThreadID: "", Action: "write",
 	})); err == nil {
-		t.Fatal("GitLab write credential with empty ThreadID must remain refused")
+		t.Fatal("Forge write credential with empty ThreadID must remain refused")
 	}
 	if _, err := f.srv.HandleNodeFrame(glLiveSB, credFrame(node.CredentialRequestPayload{
-		Protocol: "https", Host: "gitlab.example.org", Path: "team/service.git", ThreadID: glThread.ID, Action: "write",
+		Protocol: "https", Host: "forge.example.com", Path: "team/service.git", ThreadID: glThread.ID, Action: "write",
 	})); err != nil {
-		t.Fatalf("GitLab main write after side release failed: %v", err)
+		t.Fatalf("Forge main write after side release failed: %v", err)
 	}
+
+	f.srv.SetGitHosts(nil) // GitHub again
 
 	// 8. Unset TON618_THREAD_ID MUST still bind {Type: "thread", ID: sb.ThreadID} from DB!
 	//    Prove it with real grants.CredentialBroker: workspace has repo:* [read, write], while

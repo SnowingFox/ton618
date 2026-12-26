@@ -151,11 +151,7 @@ func (s *Server) handleCreateChangeRequest(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	s.changeRequestWritten(r, x, "create", cr.Number)
-	via := "user"
-	if x.access.About.Tokens {
-		via = string(x.ref.HostKind)
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"pullRequest": cr, "repo": x.ref.RepoPath, "host": x.ref.Host, "hostKind": x.ref.HostKind, "via": via, "login": x.access.Login})
+	writeJSON(w, http.StatusCreated, map[string]any{"pullRequest": cr, "repo": x.ref.RepoPath, "host": x.ref.Host, "hostKind": x.ref.HostKind, "via": "user", "login": x.access.Login})
 }
 
 func changeRequestNumber(w http.ResponseWriter, r *http.Request) (int, bool) {
@@ -246,12 +242,6 @@ func (s *Server) writeHostError(w http.ResponseWriter, r *http.Request, ref gith
 	writeHostFailure(w, s.gitHostRegistry().About(ref), err)
 }
 
-// writeGitHostError is writeHostError for a host that people save a token for.
-func (s *Server) writeGitHostError(w http.ResponseWriter, err error) {
-	about, _ := githost.AboutAddress("")
-	writeHostFailure(w, about, err)
-}
-
 func writeHostFailure(w http.ResponseWriter, about githost.Integration, err error) {
 	var exists *githost.ErrChangeRequestExists
 	var apiErr *githost.APIError
@@ -265,10 +255,8 @@ func writeHostFailure(w http.ResponseWriter, about githost.Integration, err erro
 		writeError(w, http.StatusBadRequest, "validation_error", "invalid git repository URL")
 	case errors.Is(err, githost.ErrBlockedHost):
 		writeBlockedHost(w, err)
-	case errors.Is(err, githost.ErrSandboxTokenNotAllowed):
-		writeError(w, http.StatusForbidden, "sandbox_token_disallowed", githost.ErrSandboxTokenNotAllowed.Error())
 	case errors.Is(err, githost.ErrAuthRequired):
-		writeError(w, http.StatusConflict, about.Code(gitAccessNotConnected), "no saved git host token for this host; connect your own account in "+about.Page)
+		writeError(w, http.StatusConflict, about.Code(gitAccessNotConnected), "connect your own account in "+about.Page)
 	case errors.Is(err, githost.ErrHostUnsupported):
 		writeError(w, http.StatusUnprocessableEntity, "git_host_unsupported", "this git host does not support that operation")
 	case errors.Is(err, githost.ErrNotConfigured):

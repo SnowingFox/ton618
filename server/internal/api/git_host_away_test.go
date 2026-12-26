@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -20,7 +19,6 @@ func TestWhichProblemsOfAGitHostPass(t *testing.T) {
 	defer func(d time.Duration) { gitAccessTimeout = d }(gitAccessTimeout)
 	gitAccessTimeout = 3 * time.Second
 	f := newGitPeople(t)
-	mustExecAPI(t, f.store, `UPDATE user_git_host_tokens SET allow_sandbox = TRUE WHERE user_id = $1`, f.ada)
 	says := func(status int, text string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
@@ -40,19 +38,18 @@ func TestWhichProblemsOfAGitHostPass(t *testing.T) {
 		"403":               {says(403, ""), false, false},
 		"404":               {says(404, ""), false, false},
 	} {
-		f.atHost(c.host)
-		_, err := f.preflight("https://gitlab.example.com/team/app.git", inTheCloud)
+		f.onForge(c.host)
+		_, err := f.preflight("https://forge.example.com/team/app.git", inTheCloud)
 		var p *turn.GitHostProblem
-		if errors.As(err, &p) != c.away || p != nil && (!p.Away || p.Limited != c.limited || p.Host != "gitlab.example.com") {
+		if errors.As(err, &p) != c.away || p != nil && (!p.Away || p.Limited != c.limited || p.Host != "forge.example.com") {
 			t.Errorf("%s: %+v, %v", name, p, err)
 		}
 	}
 	closed := httptest.NewServer(says(200, ""))
 	closed.Close()
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(string) string { return closed.URL }}))
+	f.onForgeAt(closed.URL)
 	var p *turn.GitHostProblem
-	if _, err := f.preflight("https://gitlab.example.com/team/app.git", inTheCloud); !errors.As(err, &p) || !p.Away || p.Limited {
+	if _, err := f.preflight("https://forge.example.com/team/app.git", inTheCloud); !errors.As(err, &p) || !p.Away || p.Limited {
 		t.Errorf("no connection: %+v, %v", p, err)
 	}
 

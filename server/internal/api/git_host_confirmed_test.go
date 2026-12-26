@@ -67,8 +67,8 @@ func TestAListIsKeptApartFromWhatThePersonAskedThemself(t *testing.T) {
 // Whoever asks a host about an address in their browser is confirmed.
 func TestAnAddressIsCheckedForAConfirmedPerson(t *testing.T) {
 	f, h := withMadeUpHost(t)
-	rec := f.call("POST", "/api/git-hosts/detect", f.session(f.ada), `{"repoUrl":"`+madeUpRepo+`"}`)
-	if rec.Code != http.StatusOK || h.took("access "+f.ada+" confirmed=true") != 1 {
+	rec := f.call("PATCH", "/api/projects/"+f.project(""), f.session(f.ada), `{"repoUrl":"`+madeUpRepo+`"}`)
+	if rec.Code != http.StatusOK || h.took("access "+f.ada+" confirmed=true") == 0 || h.took("access "+f.ada+" confirmed=false") != 0 {
 		t.Errorf("%d %s, asked %v", rec.Code, rec.Body, h.calls)
 	}
 }
@@ -109,9 +109,9 @@ func TestTheNoteForAgentsIsAboutTheirHost(t *testing.T) {
 	if strings.Contains(note, "GitHub") || !strings.Contains(note, "reconnect Example Code in Settings → Account → Integrations → Example Code.") {
 		t.Errorf("an added host: %s", note)
 	}
-	gitLab, _ := githost.AboutAddress("https://git.example.com/team/app.git")
-	if help := gitLab.PushHelp(); strings.Contains(help, "GitHub") || !strings.Contains(help, "replace their token for it in Settings → Account → Integrations.") {
-		t.Errorf("a host with a saved token: %s", help)
+	other, _ := githost.AboutAddress("https://git.example.com/team/app.git")
+	if help := other.PushHelp(); strings.Contains(help, "GitHub") || strings.Contains(help, "Settings") || !strings.Contains(help, "(403)") {
+		t.Errorf("a host that isn't the server's: %s", help)
 	}
 	gitHub, _ := githost.AboutAddress("https://github.com/team/app.git")
 	const before = "GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push. If GitHub refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect GitHub in Settings → Account → Integrations → GitHub. If it says permission denied (403), don't try again: the user needs write access to the repository, and the ton618 GitHub App has to be installed for it (same page)."

@@ -81,23 +81,15 @@ func NormalizeHost(raw string) (string, error) {
 }
 
 // DetectHostKind determines the git host kind purely from the normalized hostname (no network).
-//   - github.com / www.github.com → HostGitHub (first-class via GitHub App)
-//   - gitlab.com / www.gitlab.com / gitlab.* / *.gitlab.* / gitlab-* → HostGitLab
-//   - everything else → HostGeneric (callers may consult saved per-user host configs or ProbeHost)
+//   - github.com / www.github.com → HostGitHub
+//   - everything else → HostGeneric
 func DetectHostKind(host string) HostKind {
 	h := strings.ToLower(strings.TrimSpace(host))
 	if hp, _, err := net.SplitHostPort(h); err == nil {
 		h = hp
 	}
-	switch h {
-	case "github.com", "www.github.com":
+	if h == "github.com" || h == "www.github.com" {
 		return HostGitHub
-	case "gitlab.com", "www.gitlab.com":
-		return HostGitLab
-	}
-	if strings.HasPrefix(h, "gitlab.") || strings.HasPrefix(h, "gitlab-") ||
-		strings.Contains(h, ".gitlab.") || strings.Contains(h, ".gitlab-") {
-		return HostGitLab
 	}
 	return HostGeneric
 }
@@ -114,8 +106,6 @@ func APIBaseURLFor(host string, kind HostKind) string {
 			return "https://api.github.com"
 		}
 		return "https://" + host + "/api/v3"
-	case HostGitLab:
-		return "https://" + host + "/api/v4"
 	default:
 		return ""
 	}

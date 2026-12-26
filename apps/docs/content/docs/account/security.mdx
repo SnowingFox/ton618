@@ -8,7 +8,7 @@ icon: Lock
 
 - **Model provider keys** stay on the server. Agents call the [gateway](/docs/get-started/models#the-gateway) with a turn token. The gateway attaches the key.
 - **GitHub** access is personal. `git` and `gh` in Cloud and on shared computers get a short-lived token of the person the turn works for, limited to the project’s repository. It is never stored there.
-- **GitLab and self-hosted Git** tokens are encrypted on the server per user and host. Only its owner’s work uses it. If they enable it for Cloud and shared computers, it can be passed there with its original permissions. Review [Git host tokens](/docs/workspace/projects#git-host-tokens) before granting access.
+- **Other Git hosts** get no credentials from ton618. On your own computer git signs in by itself.
 
 ## Local owner and the local secret
 

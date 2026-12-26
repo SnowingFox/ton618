@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/envs"
-	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -141,7 +140,7 @@ func TestProjectFromFolderSavesItsOrigin(t *testing.T) {
 		{"credentials", f.ada, "https://ada:s3cret-value@github.com/acme/api.git", gitHubPrivate, "ok", "", ""},
 		{"not-connected", f.dan, gitHubPrivate, "", "no_access", "Connect GitHub to use acme/api", "connect_github"},
 		{"app-missing", f.eve, gitHubPrivate, "", "no_access", "isn't installed on acme", "install_github_app"},
-		{"token-stays-home", f.ada, gitLabPrivate, "", "no_access", "Allow it for the cloud", "connect_gitlab"},
+		{"another-host", f.ada, gitLabPrivate, "", "not_cloneable", "gitlab.example.com isn't GitHub, and this server works with GitHub only", ""},
 		{"no-remote", f.ada, "", "", "no_remote", "no Git remote", ""},
 		{"local-path", f.ada, filepath.Join(f.dir, "private"), "", "not_cloneable", "can't clone", ""},
 		{"file-url", f.ada, "file://" + filepath.Join(f.dir, "private"), "", "not_cloneable", "can't clone", ""},
@@ -169,17 +168,15 @@ func TestProjectFromFolderSavesItsOrigin(t *testing.T) {
 // A host that doesn't answer is not a missing permission, with a saved token and without one.
 func TestSilentGitHostIsNotAMissingPermission(t *testing.T) {
 	f := newGitFolders(t)
-	mustExecAPI(t, f.store, `UPDATE user_git_host_tokens SET allow_sandbox = TRUE WHERE user_id = $1`, f.ada)
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer silent.Close()
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(string) string { return silent.URL }}))
+	f.onForgeAt(silent.URL)
 	old := projectGitCheckTimeout
 	projectGitCheckTimeout = 300 * time.Millisecond
 	defer func() { projectGitCheckTimeout = old }()
 	for name, person := range map[string]string{"with-token": f.ada, "without-token": f.dan} {
-		p := f.create(person, name, gitLabPrivate)
-		if p.RepoURL != "" || p.GitCheck == nil || p.GitCheck.Status != "no_answer" || !strings.Contains(p.GitCheck.Message, "gitlab.example.com didn't answer") {
+		p := f.create(person, name, forgePrivate)
+		if p.RepoURL != "" || p.GitCheck == nil || p.GitCheck.Status != "no_answer" || !strings.Contains(p.GitCheck.Message, "forge.example.com didn't answer") {
 			t.Errorf("%s: address %q, check %+v", name, p.RepoURL, p.GitCheck)
 		}
 	}
@@ -191,14 +188,13 @@ func TestBusyGitHostIsNotAMissingPermission(t *testing.T) {
 	var status atomic.Int32
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(int(status.Load())) }))
 	defer host.Close()
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(string) string { return host.URL }}))
+	f.onForgeAt(host.URL)
 	for code, want := range map[int]struct{ status, says string }{
 		408: {"no_answer", "didn't answer"}, 425: {"no_answer", "didn't answer"}, 429: {"no_answer", "limiting requests"}, 503: {"no_answer", "didn't answer"},
-		401: {"no_access", "Connect gitlab.example.com"}, 403: {"no_access", "Connect gitlab.example.com"}, 404: {"no_access", "Connect gitlab.example.com"}, 410: {"no_access", "Connect gitlab.example.com"},
+		401: {"no_access", "Connect Forge"}, 403: {"no_access", "Connect Forge"}, 404: {"no_access", "Connect Forge"}, 410: {"no_access", "Connect Forge"},
 	} {
 		status.Store(int32(code))
-		p := f.create(f.dan, fmt.Sprintf("answers-%d", code), gitLabPrivate)
+		p := f.create(f.dan, fmt.Sprintf("answers-%d", code), forgePrivate)
 		if p.RepoURL != "" || p.GitCheck == nil || p.GitCheck.Status != want.status || !strings.Contains(p.GitCheck.Message, want.says) {
 			t.Errorf("HTTP %d: address %q, check %+v", code, p.RepoURL, p.GitCheck)
 		}
@@ -216,8 +212,7 @@ func TestSavingAnAddressKeepsWhatOthersSavedMeanwhile(t *testing.T) {
 		gitRefsAnswer(w)
 	}))
 	defer host.Close()
-	f.srv.SetGitHosts(githost.NewRegistry(githost.RegistryOptions{Store: f.store, Policy: githost.DialPolicy{AllowAllForTests: true},
-		GitLabBaseURLOverride: func(string) string { return host.URL }}))
+	f.onForgeAt(host.URL)
 	p := f.createShared(f.ada, "shared", "")
 	path, ada := "/api/projects/"+p.ID, f.session(f.ada)
 	saving := func(body string, meanwhile func()) *httptest.ResponseRecorder {
@@ -230,7 +225,7 @@ func TestSavingAnAddressKeepsWhatOthersSavedMeanwhile(t *testing.T) {
 		return <-done
 	}
 
-	got := f.read(saving(`{"repoUrl":"`+gitLabPublic+`","color":"#2563eb"}`, func() {
+	got := f.read(saving(`{"repoUrl":"`+forgePublic+`","color":"#2563eb"}`, func() {
 		f.read(f.as(f.bob, "PATCH", path, map[string]any{"description": "from another tab", "name": "renamed"}), http.StatusOK)
 	}), http.StatusOK)
 	now, err := f.store.GetProject(f.ctx, p.ID)
@@ -238,16 +233,16 @@ func TestSavingAnAddressKeepsWhatOthersSavedMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for who, v := range map[string]protocol.Project{"answered": got, "saved": now} {
-		if v.RepoURL != gitLabPublic || v.Color != "#2563eb" || v.Description != "from another tab" || v.Name != "renamed" {
+		if v.RepoURL != forgePublic || v.Color != "#2563eb" || v.Description != "from another tab" || v.Name != "renamed" {
 			t.Errorf("%s: %q %q %q %q", who, v.RepoURL, v.Color, v.Description, v.Name)
 		}
 	}
 
 	// The path was checked for the device the project was on.
-	rec := saving(`{"repoUrl":"https://gitlab.example.com/team/open2.git","cwd":"/srv/elsewhere"}`, func() {
+	rec := saving(`{"repoUrl":"https://forge.example.com/team/open2.git","cwd":"/srv/elsewhere"}`, func() {
 		mustExecAPI(t, f.store, `UPDATE projects SET target_id = NULL WHERE id = $1`, p.ID)
 	})
-	if now, _ = f.store.GetProject(f.ctx, p.ID); rec.Code != http.StatusConflict || now.RepoURL != gitLabPublic || now.Cwd == "/srv/elsewhere" {
+	if now, _ = f.store.GetProject(f.ctx, p.ID); rec.Code != http.StatusConflict || now.RepoURL != forgePublic || now.Cwd == "/srv/elsewhere" {
 		t.Errorf("the project moved meanwhile: %d %s, saved %q %q", rec.Code, rec.Body.String(), now.RepoURL, now.Cwd)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -114,12 +115,12 @@ func TestARefusedTokenOnTheirOwnComputerKeepsGitsAnswer(t *testing.T) {
 	if !errors.Is(err, refused) || runs != 2 {
 		t.Errorf("after %d runs: %v", runs, err)
 	}
-	// A saved GitLab token has no replacement: the same one isn't tried again.
-	saved := GitAccess{Usable: true, Token: "token-1", Account: "Bob's account on gitlab.example.com"}
+	// A host whose tokens have no replacement: the same one isn't tried again.
+	saved := GitAccess{Usable: true, Token: "token-1", Account: "Bob's Forge account", About: githost.Integration{Name: "Forge", Page: "Settings → Forge"}}
 	runs = 0
-	err = WithGitToken(context.Background(), "https://gitlab.example.com/team/app.git", saved,
+	err = WithGitToken(context.Background(), "https://forge.example.com/team/app.git", saved,
 		func(context.Context, GitAccess) (GitAccess, error) { return saved, nil }, func(GitAccess) error { runs++; return refused })
-	if want := "gitlab.example.com refused Bob's account on gitlab.example.com for team/app. Reconnect it in Settings → Account → Integrations, then retry"; runs != 1 || err == nil || err.Error() != want {
+	if want := "Forge refused Bob's Forge account for team/app. Reconnect it in Settings → Forge, then retry"; runs != 1 || err == nil || err.Error() != want {
 		t.Errorf("after %d runs: %v", runs, err)
 	}
 	// Nothing to replace: a public repository, or a failure that isn't about the token.

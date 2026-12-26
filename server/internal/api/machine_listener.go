@@ -60,8 +60,6 @@ func machinePathAllowed(p string) bool {
 		p == "/api/invite-links" || strings.HasPrefix(p, "/api/invite-links/") ||
 		p == "/api/dev" || strings.HasPrefix(p, "/api/dev/") ||
 		p == "/api/integrations" || strings.HasPrefix(p, "/api/integrations/") ||
-		p == "/api/git-hosts/tokens" || strings.HasPrefix(p, "/api/git-hosts/tokens/") ||
-		p == "/api/git-hosts/detect" ||
 		p == "/api/webhooks/github" ||
 		p == "/api/webhooks/stripe" {
 		return false // device pairing/enrollment, user sign-in (real and developer mock), workspace admin, invite links, integrations and webhooks are never for machines

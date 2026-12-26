@@ -30,14 +30,8 @@ func (r *Registry) Provider() Host { return r.provider }
 // HasGitHub reports whether GitHub is the provider. Only then this server asks it anything about code, or offers it.
 func (r *Registry) HasGitHub() bool { return r.github != nil }
 
-// Knows reports whether ref is on a host that this server works with. A project whose address isn't is a folder on one computer.
-func (r *Registry) Knows(ref RepoRef) bool {
-	_, not := r.For(ref).(*elsewhere)
-	return !not
-}
-
-// TakesTokens reports whether people save tokens for other hosts here.
-func (r *Registry) TakesTokens() bool { return r.rest == Host(r.tokens) }
+// Knows reports whether ref is on the provider. A project whose address isn't is a folder on one computer.
+func (r *Registry) Knows(ref RepoRef) bool { return r.provider != nil && r.For(ref) == r.provider }
 
 // ProviderAccount is a person's account on the provider, the zero value without one.
 func (r *Registry) ProviderAccount(ctx context.Context, auth AuthContext) (Account, error) {

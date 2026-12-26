@@ -7,14 +7,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// nameFor is how a sentence calls the host: you is for somebody who reads about their own account.
-func (i Integration) nameFor(you bool) string {
-	if you && i.YourName != "" {
-		return i.YourName
-	}
-	return i.Name
-}
-
 // Called names the account a person uses on the host, person being "Ada's" or "your".
 func (i Integration) Called(person, login string) string {
 	out := person + " " + i.Account
@@ -30,9 +22,7 @@ func (i Integration) PushHelp() string {
 	if out != "" {
 		out += " "
 	}
-	if i.Tokens {
-		out += fmt.Sprintf("If %s refuses the sign-in itself, don't try again: tell the user to replace their token for it in %s.", i.Name, i.Page)
-	} else {
+	if i.Page != "" {
 		out += fmt.Sprintf("If %s refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect %s in %s.", i.Name, i.Name, i.Page)
 	}
 	out += " If it says permission denied (403), don't try again: the user needs write access to the repository"
@@ -77,9 +67,6 @@ func (i Integration) CodeRefused(state AccessState) string {
 // CodeFailed is the code for a host that gave no usable answer.
 func (i Integration) CodeFailed() string { return or(i.Codes.Failed, "git_host_error") }
 
-// CodeNoToken is the code for a host that takes no saved token.
-func (i Integration) CodeNoToken() string { return or(i.Codes.NoToken, "git_host_no_token") }
-
 func or(code, general string) string {
 	if code == "" {
 		return general
@@ -107,7 +94,7 @@ func (a Access) Line(person, account string, you bool) (message, fix string) {
 		}
 		return named
 	}
-	host, page, app := about.nameFor(you), about.Page, about.App
+	host, page, app := about.Name, about.Page, about.App
 	whose, cannot := say("Your", person+"'s"), say("You", account)+" can't"
 	either := say(", or "+account+" has no access to it", ", or that account has no access to it")
 	if a.Certain {
@@ -117,9 +104,6 @@ func (a Access) Line(person, account string, you bool) (message, fix string) {
 	case AccessNotConnected:
 		return say("Connect ", person+" has to connect ") + fmt.Sprintf("%s to use %s: %s", host, repo, page), about.Fix
 	case AccessReconnect:
-		if about.Tokens {
-			return fmt.Sprintf("%s %s token expired or isn't accepted any more. Replace it to use %s: %s", whose, host, repo, page), about.Fix
-		}
 		return fmt.Sprintf("%s %s connection expired. Reconnect it to use %s: %s", whose, host, repo, page), about.Fix
 	case AccessAppMissing:
 		return fmt.Sprintf("%s use %s: the %s isn't installed on %s%s", cannot, repo, app, owner, either), protocol.CheckoutFixInstallApp

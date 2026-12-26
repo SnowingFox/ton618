@@ -2,8 +2,6 @@ package githost
 
 import (
 	"context"
-
-	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
 // AuthContext names the person an operation is for. Every provider uses that person's own
@@ -11,15 +9,14 @@ import (
 type AuthContext struct {
 	WorkspaceID  string
 	ActingUserID string
-	// Confirmed: this person is known to have caused what happens now. False also means "not known". GitHub and GitLab
-	// don't ask; a host may insist on it.
+	// Confirmed: this person is known to have caused what happens now. False also means "not known". GitHub
+	// doesn't ask; a host may insist on it.
 	Confirmed bool
 	// TurnID is the turn it is for, "" = none.
 	TurnID string
 	// Write requests write-scoped credentials (push, PR/MR create, merge, update).
 	Write bool
-	// ForSandbox: the credential goes to a computer that isn't the person's own. Account-wide
-	// tokens (allow_sandbox=false) are refused with ErrSandboxTokenNotAllowed.
+	// ForSandbox: the credential goes to a computer that isn't the person's own.
 	ForSandbox bool
 	// AllowAnonymous permits unauthenticated reads of public repositories.
 	AllowAnonymous bool
@@ -46,7 +43,7 @@ type Provider interface {
 	GitCredentials(ctx context.Context, ref RepoRef, auth AuthContext) (GitCredential, error)
 	// RepoInfo fetches repository metadata (default branch, clone URL, visibility).
 	RepoInfo(ctx context.Context, ref RepoRef, auth AuthContext) (RepoInfo, error)
-	// ListChangeRequests lists pull requests (GitHub) or merge requests (GitLab).
+	// ListChangeRequests lists pull or merge requests.
 	ListChangeRequests(ctx context.Context, ref RepoRef, auth AuthContext, opts ListCROptions) ([]ChangeRequest, error)
 	// CreateChangeRequest opens a pull request or merge request.
 	CreateChangeRequest(ctx context.Context, ref RepoRef, auth AuthContext, in CreateCRInput) (ChangeRequest, error)
@@ -54,11 +51,4 @@ type Provider interface {
 	MergeChangeRequest(ctx context.Context, ref RepoRef, auth AuthContext, number int, method string) (string, error)
 	// UpdateChangeRequestBase retargets the base/target branch of an open PR/MR (restack).
 	UpdateChangeRequestBase(ctx context.Context, ref RepoRef, auth AuthContext, number int, baseRef string) (ChangeRequest, error)
-}
-
-// TokenStore abstracts the database operations githost needs for sealed per-user host tokens.
-// *db.DB satisfies this interface.
-type TokenStore interface {
-	GetUserGitHostToken(ctx context.Context, userID, host string) (db.GitHostTokenRow, error)
-	ListUserGitHostTokens(ctx context.Context, userID string) ([]db.GitHostTokenRow, error)
 }

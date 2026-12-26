@@ -1,5 +1,7 @@
 # Git Host Compatibility Research & Prototype (`TON-230`)
 
+> **From the past.** GitLab, self-hosted GitLab and saved Git tokens were removed in December 2026 (TON-534). A server works with one code provider now, `TON618_CODE_PROVIDER`; see [Self-hosting](../apps/docs/content/docs/get-started/self-host.mdx).
+
 **Status:** Research report + working draft prototype (not deployed)  
 **Scope:** Keep **GitHub** first-class via the platform GitHub App; add a pluggable git-host abstraction supporting **GitLab.com** and **self-hosted GitLab-compatible hosts** over native Git HTTPS + a sealed per-user OAuth or Personal Access Token (acting user for all writes; optional explicit creator opt-in `share_creator_git_token` for read-only clones/fetches/MR listing) for clone/fetch/push and Merge Request list/create/merge/retarget.
 

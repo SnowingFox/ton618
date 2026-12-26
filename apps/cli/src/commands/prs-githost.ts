@@ -28,7 +28,7 @@ export const currentBranchOf = async (runtime: TonCommandRuntime): Promise<strin
   return res.exitCode === 0 ? res.stdout.trim() || undefined : undefined;
 };
 
-/** Opens a Merge Request on a non-GitHub git host (GitLab.com / self-hosted GitLab-compatible). */
+/** Opens a pull request on the server's code provider when that isn't GitHub. */
 export const createNonGitHubChangeRequest = async (
   client: Ton618ApiClient,
   input: {
