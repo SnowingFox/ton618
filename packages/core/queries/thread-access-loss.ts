@@ -94,6 +94,11 @@ export function forgetAnswers(client: QueryClient, ids: readonly string[], sourc
       if (!shows && fetchStatus === "idle") continue;
       const kept = shows ? keep(query) : data;
       query.reset();
+      // While this one loads, a page can still show the answer of the range before: that copy is not in the cache.
+      for (const page of query.observers) {
+        const { isPlaceholderData, data: before } = page.getCurrentResult();
+        if (isPlaceholderData && ids.some((id) => names(before, id))) page.setOptions({ ...page.options, placeholderData: undefined });
+      }
       if (kept !== undefined) client.setQueryData(query.queryKey, kept, { updatedAt: dataUpdatedAt });
       void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
     }

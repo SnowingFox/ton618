@@ -1,8 +1,9 @@
 import type { Query, QueryClient, QueryKey } from "@tanstack/react-query";
-import type { CloudSandbox, CloudSandboxDetail, CloudSandboxPage, CloudSandboxUsage } from "../protocol/cloud";
+import type { CloudKept, CloudSandbox, CloudSandboxDetail, CloudSandboxPage, CloudSandboxUsage, CloudThreadUsage } from "../protocol/cloud";
 import type { CloudMemory } from "../protocol/cloud-memory";
 import { SHARED_THREAD_FIELDS, wasSharedSandbox } from "../protocol/cloud-shared-threads";
-import { mainThread, sandboxesInAnswer, sandboxInAnswer, threadsNamed, type ShownSandbox } from "./sandboxes-in-answers";
+import { queryKeys } from "./query-key-factory";
+import { mainThread, sandboxesInAnswer, threadsNamed, type ShownSandbox } from "./sandboxes-in-answers";
 import { CLOUD_NAMES, forgetAnswers, isThreadRefusal, names } from "./thread-access-loss";
 
 // What a reader may see of a sandbox can get less without a notice, for example while the computer slept (TON-530). The next
@@ -34,19 +35,32 @@ export function dropRefusedSandbox(client: QueryClient, error: unknown, query: Q
   forgetAnswers(client, [id], query, about(id));
 }
 
-/** The threads that `query` names for a sandbox. */
-function namedBy({ queryKey, state: { data } }: Query, sb: ShownSandbox): string[] {
-  // The time of a sandbox that was never shared is that of its thread. A shared one can have passed to another thread.
-  if (queryKey[0] === "cloud" && queryKey[1] === "sandbox-usage" && !wasSharedSandbox(sb)) {
-    return ((data as CloudSandboxUsage | undefined)?.threads ?? []).flatMap((t) => (t.lastSandboxId === sb.id && t.threadId ? [t.threadId] : []));
-  }
-  const shown = sandboxInAnswer(queryKey, data, sb.id);
-  return shown ? threadsNamed(shown) : [];
+/** The thread it belongs to is not this reader's to open. */
+const hidesMainThread = (sb: ShownSandbox) => !mainThread(sb) && !sb.noThread && !("kind" in sb && sb.kind === "prebuild");
+/** Some thread of the sandbox is not this reader's to open. */
+const hidesThreads = (sb: ShownSandbox) => Boolean(sb.sharedHidden || sb.leftUnsavedHidden || hidesMainThread(sb));
+
+const isUsage = ({ queryKey: [root, kind] }: Query) => root === "cloud" && kind === "sandbox-usage";
+
+/** The threads that a report names for the time of a sandbox whose own thread is hidden now. */
+function namedInUsage(client: QueryClient, { state: { data, dataUpdatedAt } }: Query, sb: ShownSandbox): string[] {
+  if (!hidesMainThread(sb)) return [];
+  // The time of a sandbox that was never shared is that of its thread. A shared one can have passed on, and then the row is of
+  // a thread before, which this person may still open. Only the server knows, so the report is read again for it, once.
+  const checked = client.getQueryData<number>(queryKeys.cloud.usageChecked(sb.id));
+  if (wasSharedSandbox(sb) && checked !== undefined && dataUpdatedAt > checked) return [];
+  return ((data as CloudSandboxUsage | undefined)?.threads ?? []).flatMap((t) => (t.lastSandboxId === sb.id && t.threadId ? [t.threadId] : []));
 }
 
-/** Some thread of the sandbox is not this reader's to open. */
-const hidesThreads = (sb: ShownSandbox) =>
-  Boolean(sb.sharedHidden || sb.leftUnsavedHidden || (!mainThread(sb) && !sb.noThread && !("kind" in sb && sb.kind === "prebuild")));
+/** The threads that `query` names for a sandbox. */
+function namedBy({ queryKey, state: { data } }: Query, sb: ShownSandbox): string[] {
+  const [root, kind] = queryKey;
+  if (root !== "cloud" || !data) return [];
+  const { cantPause = [], cantSave = [], leftovers = [] } = kind === "kept" ? (data as Partial<CloudKept>) : {};
+  const latest = kind === "thread-usage" ? (data as CloudThreadUsage).latest : undefined;
+  const rows = [...sandboxesInAnswer(queryKey, data), ...cantPause, ...cantSave, ...leftovers, ...(latest ? [latest] : [])];
+  return rows.flatMap((row) => (row.id === sb.id ? threadsNamed(row) : []));
+}
 
 /** What stays of an answer until it is read again: the sandbox as `detail` shows it. Undefined when all of it goes. */
 function asShownBy(detail: CloudSandboxDetail, { queryKey: [, kind, of], state: { data } }: Query, lost: readonly string[]): unknown {
@@ -83,7 +97,8 @@ function asShownBy(detail: CloudSandboxDetail, { queryKey: [, kind, of], state: 
  * that has no events while the browser holds logs or events, says that this reader may see less now.
  *
  * The detail and the read before End say all that a reader may see, so they are compared with everything. The other answers
- * are compared only with what they said themselves before.
+ * are compared only with what they said themselves before. A person's own lists name a thread by the same rule as the detail,
+ * so they are compared with the usage by thread, too: for an ended sandbox that can be the only other place.
  */
 export function takeSandboxAnswer<T>(client: QueryClient, queryKey: QueryKey, answer: T, signal: AbortSignal): T {
   signal.throwIfAborted(); // a newer read has taken its place
@@ -94,12 +109,20 @@ export function takeSandboxAnswer<T>(client: QueryClient, queryKey: QueryKey, an
   for (const sb of detail ? [detail.sandbox] : sandboxesInAnswer(queryKey, answer)) {
     const now = threadsNamed(sb);
     const before = detail ? cache.getAll() : own ? [own] : [];
-    const lost = hidesThreads(sb) ? [...new Set(before.flatMap((query) => namedBy(query, sb)))].filter((id) => !now.includes(id)) : [];
-    if (lost.length === 0 && !(detail && !detail.events?.length && readInFull(client, sb.id))) continue;
+    const inUsage = detail || kind === "sandboxes" || kind === "thread" ? cache.findAll({ predicate: isUsage }).flatMap((query) => namedInUsage(client, query, sb)) : [];
+    const elsewhere = hidesThreads(sb) ? before.flatMap((query) => namedBy(query, sb)).filter((id) => !now.includes(id)) : [];
+    const lost = [...new Set([...elsewhere, ...inUsage])];
+    if (inUsage.length > 0) client.setQueryData(queryKeys.cloud.usageChecked(sb.id), Date.now());
+    else if (mainThread(sb)) client.removeQueries({ queryKey: queryKeys.cloud.usageChecked(sb.id), exact: true });
+    const lostEvents = Boolean(detail && !detail.events?.length && readInFull(client, sb.id));
+    if (lost.length === 0 && !lostEvents) continue;
+    // Only the usage names it: the other answers are right already, so they stay, and no two of them set each other off.
+    const onlyUsage = elsewhere.length === 0 && !lostEvents;
     const shows = about(sb.id);
     forgetAnswers(client, [sb.id, ...lost], own, (query) => {
       const part = query.queryKey[1];
       // An open question looks at each answer itself, and stays when it still says the same. So does the dialog that asked it.
+      if (onlyUsage && !isUsage(query) && query.state.fetchStatus === "idle") return false;
       return shows(query) && part !== "end-question" && !(part === "shared-work" && kind === "end-question");
     }, (query) => detail && asShownBy(detail, query, lost));
   }

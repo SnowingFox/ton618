@@ -140,6 +140,103 @@ describe("an answer that shows less of a sandbox than before", () => {
     assert.ok(take(cloud.adminSandbox("sbx"), { sandbox: SBX, events: [], canManage: true }).unchanged);
   });
 
+  /** An ended sandbox that was shared: only the usage by thread still names one. */
+  function usageAlone() {
+    const client = createDefaultQueryClient(), usage = cloud.sandboxUsage({ tz: "UTC" });
+    let at = Date.now() - 60_000;
+    const report = () => client.setQueryData(usage, { threads: USED }, { updatedAt: at });
+    report();
+    return {
+      named: () => client.getQueryData(usage) !== undefined,
+      take: (key: readonly unknown[], answer: unknown) => void client.setQueryData(key, takeSandboxAnswer(client, key, answer, new AbortController().signal)),
+      /** The server gave the same rows again, after `ms`. */
+      readAgain: (ms: number) => { at = Date.now() + ms; report(); },
+    };
+  }
+  const HIDDEN = { ...SBX, state: "killed", wasShared: true } as CloudSandbox;
+  const ANSWERS = [
+    ["the page", cloud.detail("sbx"), (sandbox: CloudSandbox) => ({ sandbox, events: [] })],
+    ["the read before End", cloud.endQuestion("sbx", "menu"), (sandbox: CloudSandbox) => ({ sandbox, events: [] })],
+    ["the history", cloud.list({ limit: 9 }), (sandbox: CloudSandbox) => ({ sandboxes: [sandbox] })],
+    ["the thread's own sandbox", cloud.thread("u"), (sandbox: CloudSandbox) => sandbox],
+  ] as const;
+  for (const [what, key, answer] of ANSWERS) {
+    it(`${what} hides the thread of a sandbox that was shared: the usage by thread goes`, () => {
+      const t = usageAlone();
+      t.take(key, answer(HIDDEN));
+      assert.equal(t.named(), false);
+    });
+
+    it(`${what} takes no usage for a thread that moved on, a disk without a thread or a hidden guest`, () => {
+      for (const sandbox of [{ ...HIDDEN, threadId: "u", thread: { id: "u", code: "TH-2", title: "Next" } }, { ...HIDDEN, noThread: true }, { ...HIDDEN, ...named, sharedHidden: 1 }]) {
+        const t = usageAlone();
+        t.take(key, answer(sandbox as CloudSandbox));
+        assert.ok(t.named(), JSON.stringify(sandbox));
+      }
+    });
+  }
+
+  it("a thread before that the person may still open comes back, and later answers leave it there until the thread was shown and is hidden again", () => {
+    const t = usageAlone();
+    const [, key, answer] = ANSWERS[0];
+    t.take(key, answer(HIDDEN));
+    t.readAgain(5);
+    for (const [, k, a] of ANSWERS) t.take(k, a(HIDDEN));
+    assert.ok(t.named());
+    t.take(key, answer({ ...HIDDEN, ...named }));
+    t.take(key, answer(HIDDEN));
+    assert.equal(t.named(), false);
+  });
+
+  for (const [what, key, data] of [
+    ["a thread's last sandbox", cloud.threadUsage("t"), { sandboxes: 1, latest: named }],
+    ["the operator's list of what is kept", cloud.kept(), { cantPause: [], cantSave: [], leftovers: [named] }],
+  ] as const) {
+    it(`only ${what} still names it: that goes, too`, () => {
+      const client = createDefaultQueryClient();
+      client.setQueryData(key, data);
+      takeSandboxAnswer(client, cloud.detail("sbx"), { sandbox: SBX, events: [] }, new AbortController().signal);
+      assert.equal(client.getQueryData(key), undefined);
+    });
+  }
+
+  it("the usage of the range before, on screen while the next one loads, goes as well", async () => {
+    const client = createDefaultQueryClient();
+    const range = (from: string) => ({ queryKey: cloud.sandboxUsage({ from }), staleTime: Infinity, placeholderData: (prev: unknown) => prev, queryFn: () => new Promise<unknown>(() => undefined) });
+    client.setQueryData(cloud.sandboxUsage({ from: "a" }), { threads: USED });
+    const page = new QueryObserver<unknown>(client, range("a"));
+    const close = page.subscribe(() => undefined);
+    page.setOptions(range("b"));
+    assert.match(JSON.stringify(page.getCurrentResult().data), /Private/);
+    takeSandboxAnswer(client, cloud.detail("sbx"), { sandbox: HIDDEN, events: [] }, new AbortController().signal);
+    await tick();
+    assert.equal(page.getCurrentResult().data, undefined);
+    page.setOptions(range("b")); // the next render
+    assert.equal(page.getCurrentResult().data, undefined);
+    close();
+  });
+
+  it("pages that show the page, the history and the usage read each a few times at most, also when the usage goes on naming the thread", async () => {
+    for (const sandbox of [HIDDEN, { ...HIDDEN, wasShared: undefined }]) {
+      const client = createDefaultQueryClient();
+      const reads: string[] = [];
+      const usage = cloud.sandboxUsage({ tz: "UTC" });
+      client.setQueryData(usage, { threads: USED }, { updatedAt: Date.now() - 60_000 });
+      const read = (queryKey: readonly unknown[], answer: unknown, ms: number) => new QueryObserver<unknown>(client, {
+        queryKey, staleTime: Infinity, retry: false,
+        queryFn: async ({ signal }) => { reads.push(String(queryKey[1])); await new Promise((resolve) => setTimeout(resolve, ms)); return takeSandboxAnswer(client, queryKey, answer, signal); },
+      }).subscribe(() => undefined);
+      const close = [read(usage, { threads: USED }, 3), read(cloud.detail("sbx"), { sandbox, events: [] }, 8), read(cloud.list({ limit: 9 }), { sandboxes: [sandbox] }, 14)];
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const settled = reads.length;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(reads.length, settled);
+      assert.ok(settled <= 6, reads.join(" "));
+      close.forEach((stop) => stop());
+      client.clear();
+    }
+  });
+
   it("an answer whose read was cancelled is not taken", () => {
     const client = createDefaultQueryClient(), stop = new AbortController();
     client.setQueryData(cloud.logs("sbx"), { lines: ["x"] });

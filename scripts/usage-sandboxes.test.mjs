@@ -50,6 +50,7 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
     asked.push(p + url.search);
     if (p === "/api/auth/me") return route.fulfill({ json: { userId: "u-me", kind: "user", role, name: "Me", workspaces, workspaceId: workspaces?.[0].id } });
     if (p === "/api/workspaces" && workspaces) return route.fulfill({ json: workspaces });
+    if (p in answers && answers[p] !== api[p]) return route.fulfill({ status: 503, json: { code: "internal_error", error: "The database is away" } }); // changed since
     if (api[p]) return route.fulfill({ json: api[p] });
     if (p in api) return route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } }); // a server without this route
     return p.endsWith("s") ? route.fulfill({ json: [] }) : route.fulfill({ status: 404, json: { code: "not_found", error: "not found" } });
@@ -164,6 +165,30 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
     expect(t.posts.filter(([p]) => p.includes("/kill")).map(([p, body]) => [p, body])).toEqual([["/api/cloud/sandboxes/sbx_0/kill", { id: "sbx_0", use: 4, failure: 0, noSave: false }]]);
     await t.close();
   }, 30_000);
+
+  // Nothing else names it: an ended sandbox is not in the memory list.
+  for (const [what, patch, stays] of [
+    ["is hidden", {}, false],
+    ["is hidden and another one, too", { sharedHidden: 1 }, false],
+    ["is another one now", { threadId: "th-9", thread: { id: "th-9", code: "TH-9", title: "Release" } }, true],
+    ["is gone from it", { noThread: true }, true],
+  ]) {
+    test(`an ended sandbox that was shared: when its thread ${what}, the usage by thread ${stays ? "keeps" : "drops"} the name`, async () => {
+      const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1", { threadId: undefined, thread: undefined, wasShared: true, ...patch }), events: [], canManage: true, provider: CONFIG.provider } };
+      const t = await open("/settings/usage#sandboxes", { answers });
+      const name = t.section.locator('a[href="/threads/th-1"]'); // by its address: roles are hidden behind the open drawer
+      await name.waitFor();
+      const reads = () => t.asked.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
+      const before = reads();
+      if (!stays) answers["/api/usage/sandboxes"] = null;
+      await t.section.getByRole("button", { name: "Details of the last sandbox of Checkout" }).click();
+      await t.page.getByRole("dialog").locator('[data-slot="cloud-sandbox-detail"]').waitFor();
+      await t.page.waitForTimeout(400);
+      expect([await name.count(), reads() - before]).toEqual(stays ? [1, 0] : [0, 1]);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
 
   test("the history opens in a drawer, a sandbox in the same one, and the way back is the list", async () => {
     const t = await open("/settings/usage");
