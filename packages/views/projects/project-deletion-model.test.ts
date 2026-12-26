@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { whatGoesWithProject } from "./project-deletion-model";
 
-const allowed = { allowed: true, threads: 0, issues: 0, automations: 0 };
+const allowed = { allowed: true, issues: 0, automations: 0 };
+const ALL = "Its issues, automations and settings are deleted for everyone, and so are copies of its files and cloud work on the server.";
+const STAYS = "Threads, issues of a workstream and files on computers stay.";
 
-test("the question before a deletion says what goes and what stays (TON-526)", () => {
-  expect(whatGoesWithProject(allowed)).toBe("Its settings are deleted for everyone. It has no issues or automations. Files on computers stay.");
-  expect(whatGoesWithProject({ ...allowed, threads: 1, issues: 1 })).toBe(
-    "Its settings and 1 issue are deleted for everyone. Its thread stays, without a project, and a cloud sandbox of it is paused and kept for some days. Files on computers stay.");
-  expect(whatGoesWithProject({ ...allowed, threads: 2, issues: 3, automations: 1 })).toBe(
-    "Its settings, 3 issues and 1 automation are deleted for everyone. Its 2 threads stay, without a project, and their cloud sandboxes are paused and kept for some days. Files on computers stay.");
-  // An older server, or no answer yet: nothing is left out.
-  for (const unknown of [undefined, { ...allowed, allowed: false }]) expect(whatGoesWithProject(unknown)).toContain("issues, automations and settings are deleted for everyone");
+test("the question before a deletion always names everything that goes (TON-526)", () => {
+  // Nothing known, nothing in it, or a refusal: never that there is nothing.
+  for (const now of [undefined, allowed, { ...allowed, allowed: false, issues: 3 }]) expect(whatGoesWithProject(now, undefined)).toBe(`${ALL} ${STAYS}`);
+  expect(whatGoesWithProject({ ...allowed, issues: 1 }, undefined)).toBe(`${ALL} Right now that includes 1 issue. ${STAYS}`);
+  expect(whatGoesWithProject({ ...allowed, issues: 3, automations: 2 }, 7 * 86_400)).toBe(
+    `${ALL} Right now that includes 3 issues and 2 automations. ${STAYS} Cloud sandboxes of its threads are paused and kept at least 7 days after their last use.`);
 });

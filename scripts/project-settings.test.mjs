@@ -132,18 +132,20 @@ async function openAs(me, project, deletion) {
   await page.getByText("Ready").waitFor();
   return { page, asked, state, remove: page.getByRole("button", { name: "Delete project", exact: true }).first() };
 }
-const free = { json: { allowed: true, threads: 2, issues: 1, automations: 0 } };
-const inUse = "Other people may have threads, issues or locations in this project, so only an admin can delete it";
+const free = { json: { allowed: true, issues: 1, automations: 0 } };
+const inUse = "Other people may have work or settings in this project, so only an admin can delete it";
+const ALL_GOES = "Its issues, automations and settings are deleted for everyone, and so are copies";
 
 test.skipIf(skip)("a member deletes the workspace project they made, and is told what goes with it", async () => {
   const { page, asked, state, remove } = await openAs({}, {}, free);
   await page.getByText("Its issues, automations and settings are deleted for everyone. Threads and files on computers stay.").waitFor();
   await remove.click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText("Its settings and 1 issue are deleted for everyone. Its 2 threads stay", { exact: false }).waitFor();
+  await dialog.getByText("Right now that includes 1 issue.", { exact: false }).waitFor();
+  expect(await dialog.getByRole("button", { name: "Cancel" }).count()).toBe(0);
   // Somebody else began to use it while the question was open: the server refuses, and the page says so from then on.
   state.removal = { status: 409, json: { code: "project_in_use", error: inUse, message: inUse } };
-  state.deletion = { json: { allowed: false, reason: inUse, threads: 0, issues: 0, automations: 0 } };
+  state.deletion = { json: { allowed: false, reason: inUse, issues: 0, automations: 0 } };
   await dialog.getByRole("button", { name: "Delete project" }).press("Enter"); // no stylesheet here: the backdrop is on top
   await page.locator('[data-slot="settings-row"]').getByText(inUse).waitFor();
   await dialog.waitFor({ state: "detached" });
@@ -152,7 +154,7 @@ test.skipIf(skip)("a member deletes the workspace project they made, and is told
 }, 20_000);
 
 test.skipIf(skip)("the button is off with the reason while other people use the project, or nobody knows", async () => {
-  const used = await openAs({}, {}, { json: { allowed: false, reason: inUse, threads: 0, issues: 0, automations: 0 } });
+  const used = await openAs({}, {}, { json: { allowed: false, reason: inUse, issues: 0, automations: 0 } });
   await used.page.getByText(inUse).waitFor();
   expect(await used.remove.isDisabled()).toBe(true);
   const unknown = await openAs({}, {}, { status: 503, json: { error: "unavailable" } });
@@ -166,5 +168,22 @@ test.skipIf(skip)("somebody who didn't make the project sees no deletion, an adm
   expect(other.asked).toEqual([]);
   const admin = await openAs({ workspaces: [{ id: "team", name: "Team", kind: "team", role: "admin" }], role: "admin" }, { createdByUserId: "x" }, { status: 404, json: { error: "not found" } }); // an older server
   await admin.remove.click();
-  await admin.page.getByRole("dialog").getByText("Its issues, automations and settings are deleted for everyone. Its threads stay", { exact: false }).waitFor();
+  await admin.page.getByRole("dialog").getByText(ALL_GOES, { exact: false }).waitFor();
+}, 20_000);
+
+test.skipIf(skip)("the question counts only what the server says after it was opened, and a refusal stays", async () => {
+  const { page, asked, state, remove } = await openAs({}, {}, free);
+  await page.getByText("Threads and files on computers stay.").waitFor();
+  state.deletion = { status: 503, json: { error: "unavailable" } };
+  await remove.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(ALL_GOES, { exact: false }).waitFor();
+  await page.waitForTimeout(200);
+  expect(await dialog.innerText()).not.toContain("Right now");
+  state.removal = { status: 409, json: { code: "project_in_use", error: inUse, message: inUse } };
+  await dialog.getByRole("button", { name: "Delete project" }).press("Enter");
+  await page.locator('[data-slot="settings-row"]').getByText(inUse).waitFor();
+  await page.waitForTimeout(200); // the read after it fails too
+  expect(await remove.isDisabled()).toBe(true);
+  expect(asked.filter((a) => a.startsWith("DELETE"))).toHaveLength(1);
 }, 20_000);

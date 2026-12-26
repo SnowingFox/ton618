@@ -3,9 +3,7 @@ export interface ProjectDeletion {
   allowed: boolean;
   /** Why not. Then nothing is counted. */
   reason?: string;
-  /** They stay, without a project. */
-  threads: number;
-  /** Deleted with the project, like its automations. */
+  /** Deleted with the project, like its automations. Threads stay, without a project. */
   issues: number;
   automations: number;
 }

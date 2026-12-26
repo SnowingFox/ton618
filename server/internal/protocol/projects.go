@@ -59,8 +59,7 @@ type ProjectDeletion struct {
 	Allowed bool `json:"allowed"`
 	// Reason says why not. Then nothing is counted.
 	Reason string `json:"reason,omitempty"`
-	// Threads stay, without a project. Issues and Automations are deleted.
-	Threads     int `json:"threads"`
+	// Issues and Automations are deleted with it. Threads stay, without a project.
 	Issues      int `json:"issues"`
 	Automations int `json:"automations"`
 }

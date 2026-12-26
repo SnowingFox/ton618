@@ -64,7 +64,7 @@ func TestAMemberDeletesTheUnusedProjectTheyMade(t *testing.T) {
 	if _, err := f.store.CreateIssue(actor, protocol.Issue{WorkspaceID: f.team.ID, ProjectID: mine, Title: "i"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := ask(f.memberSess, mine); got != (protocol.ProjectDeletion{Allowed: true, Threads: 1, Issues: 1}) {
+	if got := ask(f.memberSess, mine); got != (protocol.ProjectDeletion{Allowed: true, Issues: 1}) {
 		t.Fatalf("their own: %+v", got)
 	}
 	remove(f.memberKey, mine, http.StatusForbidden, "") // a key without full access
@@ -84,10 +84,28 @@ func TestAMemberDeletesTheUnusedProjectTheyMade(t *testing.T) {
 	}
 	remove(f.memberSess, theirs, http.StatusForbidden, "admin_only")
 	thread(theirs, f.member.ID)
-	if got := ask(f.adminSess, theirs); got != (protocol.ProjectDeletion{Allowed: true, Threads: 1}) {
+	if got := ask(f.adminSess, theirs); got != (protocol.ProjectDeletion{Allowed: true}) {
 		t.Fatalf("an admin: %+v", got)
 	}
 	remove(f.adminSess, theirs, http.StatusNoContent, "")
+
+	// What an admin has set up in it stops the member too. Opening the environment page alone changes nothing.
+	set := project(f.member.ID)
+	if rec := f.do(f.memberSess, http.MethodGet, "/api/projects/"+set+"/environment", nil); rec.Code != http.StatusOK {
+		t.Fatalf("environment: %d %s", rec.Code, rec.Body)
+	}
+	if got := ask(f.memberSess, set); !got.Allowed {
+		t.Fatalf("with the default environment: %+v", got)
+	}
+	spec := map[string]any{"format_version": 1, "repositories": []map[string]any{{"url": "https://github.com/acme/app"}}}
+	if rec := f.do(f.adminSess, http.MethodPut, "/api/projects/"+set+"/environment", map[string]any{"spec": spec}); rec.Code != http.StatusOK {
+		t.Fatalf("an admin saves the environment: %d %s", rec.Code, rec.Body)
+	}
+	if got := ask(f.memberSess, set); got.Allowed {
+		t.Fatal("an admin's environment doesn't stop the member")
+	}
+	remove(f.memberSess, set, http.StatusConflict, errCodeProjectInUse)
+	remove(f.adminSess, set, http.StatusNoContent, "")
 
 	// A personal project of somebody else doesn't exist, also for an admin.
 	hidden := project(f.member.ID)

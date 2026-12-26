@@ -14,6 +14,7 @@ import type {
 import {
   useApi,
 } from "../platform/context";
+import type { ProjectDeletion } from "../protocol/project-deletion";
 import type { MemberProject, ProjectFolderCheck } from "../protocol/project-git";
 import type {
   Project,
@@ -317,6 +318,14 @@ export function useDeleteProject() {
   const queryClient = useQueryClient();
   return useMutation<void, Error, { id: string; save?: boolean }>({
     mutationFn: ({ id, save }) => api.deleteProject(id, { save }),
+    onError: async (err, { id }) => {
+      const queryKey = queryKeys.projects.deletion(id);
+      if ((err as { code?: string }).code === "project_in_use") {
+        await queryClient.cancelQueries({ queryKey }); // a read from before the refusal must not undo it
+        queryClient.setQueryData<ProjectDeletion>(queryKey, { allowed: false, reason: err.message, issues: 0, automations: 0 });
+      }
+      void queryClient.invalidateQueries({ queryKey });
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });

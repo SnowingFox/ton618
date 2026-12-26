@@ -83,6 +83,27 @@ func (f *deletionFixture) location(target string) {
 	}
 }
 
+func (f *deletionFixture) environment(authors ...string) (id string) {
+	f.t.Helper()
+	id = uuid.NewString()
+	f.sql(`INSERT INTO environments (id, workspace_id, project_id, name, current_version) VALUES ($1, $2, $3, 'e', $4)`, id, f.ws, f.project.ID, len(authors))
+	for i, author := range authors {
+		f.sql(`INSERT INTO environment_versions (environment_id, version, spec, author) VALUES ($1, $2, '{}', $3)`, id, i+1, author)
+	}
+	return id
+}
+
+func (f *deletionFixture) mcp(scope, owner string) {
+	f.t.Helper()
+	f.sql(`INSERT INTO mcp_servers (id, workspace_id, project_id, name, scope, owner_user_id) VALUES ($1, $2, $3, 'm', $4, $5)`, uuid.NewString(), f.ws, f.project.ID, scope, owner)
+}
+
+func (f *deletionFixture) upload(ends string) {
+	f.t.Helper()
+	f.sql(`INSERT INTO cloud_sync_uploads (id, workspace_id, project_id, user_id, kind, part_size, expires_at) VALUES ($1, $2, $3, $4, 'folder', 1, now() + $5::interval)`,
+		uuid.NewString(), f.ws, f.project.ID, f.bob, ends)
+}
+
 // save is a copy of the disk that a thread of the project worked on.
 func (f *deletionFixture) save(thread string) {
 	f.t.Helper()
@@ -149,7 +170,17 @@ func TestWhoMadeAProjectDeletesItWhileNobodyElseUsesIt(t *testing.T) {
 			f.save(th.ID)
 			f.sql(`UPDATE threads SET project_id = NULL WHERE id = $1`, th.ID)
 		}, want: db.ErrProjectInUse},
-		"a copy of their own cloud work":          {has: func(f *deletionFixture) { f.save(f.thread(f.mia, f.shared).ID) }},
+		"a copy of their own cloud work":               {has: func(f *deletionFixture) { f.save(f.thread(f.mia, f.shared).ID) }},
+		"the default environment, and her own version": {has: func(f *deletionFixture) { f.environment("system", f.mia) }},
+		"an environment that an admin set up":          {has: func(f *deletionFixture) { f.environment("system", f.bob, f.mia) }, want: db.ErrProjectInUse},
+		"an environment from the repository's file":    {has: func(f *deletionFixture) { f.environment("system", "repo@abc") }, want: db.ErrProjectInUse},
+		"instructions":                            {has: func(f *deletionFixture) { f.sql(`UPDATE projects SET instructions = 'x' WHERE id = $1`, f.project.ID) }, want: db.ErrProjectInUse},
+		"a setup script":                          {has: func(f *deletionFixture) { f.sql(`UPDATE projects SET setup_script = 'x' WHERE id = $1`, f.project.ID) }, want: db.ErrProjectInUse},
+		"her own MCP server":                      {has: func(f *deletionFixture) { f.mcp("personal", f.mia) }},
+		"somebody else's own MCP server":          {has: func(f *deletionFixture) { f.mcp("personal", f.bob) }, want: db.ErrProjectInUse},
+		"an MCP server of the project":            {has: func(f *deletionFixture) { f.mcp("project", "") }, want: db.ErrProjectInUse},
+		"somebody else's upload":                  {has: func(f *deletionFixture) { f.upload("1 day") }, want: db.ErrProjectInUse},
+		"an upload that is over":                  {has: func(f *deletionFixture) { f.upload("-1 day") }},
 		"somebody else's automation":              {has: func(f *deletionFixture) { f.automation(f.bob, f.bob) }, want: db.ErrProjectInUse},
 		"an automation that runs as someone else": {has: func(f *deletionFixture) { f.automation(f.mia, f.bob) }, want: db.ErrProjectInUse},
 		"made by somebody else": {has: func(f *deletionFixture) {
@@ -169,7 +200,7 @@ func TestWhoMadeAProjectDeletesItWhileNobodyElseUsesIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, ctx := newDeletionFixture(t), context.Background()
 			tc.has(f)
-			if err := f.store.ProjectDeletableBy(ctx, f.project.ID, f.mia); !errors.Is(err, tc.want) {
+			if _, err := f.store.LookAtProjectDeletion(ctx, f.project.ID, &f.mia); !errors.Is(err, tc.want) {
 				t.Errorf("may she delete it: %v, want %v", err, tc.want)
 			}
 			if err := f.store.DeleteProjectAs(ctx, f.project.ID, ""); !errors.Is(err, db.ErrNotFound) {
@@ -182,6 +213,36 @@ func TestWhoMadeAProjectDeletesItWhileNobodyElseUsesIt(t *testing.T) {
 				t.Fatalf("the project afterwards: %v", err)
 			}
 		})
+	}
+}
+
+// An admin saves the environment at the same moment. A version needs only the environment's row, not the project's.
+func TestNoSavedEnvironmentIsLostBesideADeletion(t *testing.T) {
+	f, ctx := newDeletionFixture(t), context.Background()
+	id := f.environment("system")
+	tx, err := f.store.Pool().Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `UPDATE environments SET current_version = 2 WHERE id = $1`, id); err != nil { // as AddEnvironmentVersion
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- f.store.DeleteProjectAs(ctx, f.project.ID, f.mia) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the deletion didn't wait: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO environment_versions (environment_id, version, spec, author) VALUES ($1, 2, '{}', $2)`, id, f.bob); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, db.ErrProjectInUse) {
+		t.Fatalf("the deletion = %v, want ErrProjectInUse", err)
 	}
 }
 

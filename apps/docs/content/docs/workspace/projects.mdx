@@ -188,9 +188,12 @@ An optional shell command run when a new worktree is initialized, for example `b
 
 ### Deleting a project
 
-**Settings → Delete project** asks first and says what goes with it. The project's issues, automations and settings are deleted for everyone. Threads stay, without a project, and files on computers are never touched.
+**Settings → Delete project** asks first and says what goes with it:
 
-Workspace admins can delete any workspace project. If you made a workspace project, you can delete it yourself as long as nobody else has a thread, an issue, an automation or a location in it. What nobody is known to have made, such as issues imported from GitHub, counts as somebody else's. You can always delete your own [personal project](#personal-projects).
+- **Deleted for everyone:** the project's issues, automations and settings, including its environment and MCP servers. Copies of its files and of cloud work on the server go too.
+- **Stays:** threads, without a project, the issues that belong to a [workstream](/docs/agent/workstreams), and all files on computers. Cloud sandboxes of its threads are paused and kept for a while.
+
+Workspace admins can delete any workspace project. If you made a workspace project, you can delete it yourself as long as nobody else has work or settings in it: a thread, an issue, an automation, a location, saved cloud work, or something an admin has set up, such as instructions, the environment or an MCP server. What nobody is known to have made, such as issues imported from GitHub, counts as somebody else's. You can always delete your own [personal project](#personal-projects).
 
 ## Defaults and captains
 

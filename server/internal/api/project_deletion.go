@@ -14,7 +14,7 @@ import (
 
 const (
 	errCodeProjectInUse = "project_in_use"
-	projectInUseMessage = "Other people may have threads, issues or locations in this project, so only an admin can delete it"
+	projectInUseMessage = "Other people may have work or settings in this project, so only an admin can delete it"
 )
 
 // projectDeleter is the person p deletes a project as when they are no admin (db.DeleteProjectAs). "" = p is no person, for
@@ -32,25 +32,22 @@ func (s *Server) handleGetProjectDeletion(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	ctx, p, out := r.Context(), auth.FromContext(r.Context()), protocol.ProjectDeletion{}
+	p, out := auth.FromContext(r.Context()), protocol.ProjectDeletion{}
+	var person *string
 	if !s.canChangeWorkspaceConfig(p) {
-		switch err := s.db.ProjectDeletableBy(ctx, proj.ID, s.projectDeleter(p)); {
-		case errors.Is(err, db.ErrProjectInUse):
-			out.Reason = projectInUseMessage
-		case errors.Is(err, db.ErrNotFound):
-			out.Reason = adminOnlyMessage
-		case err != nil:
-			handleDBError(w, err, "project not found")
-			return
-		}
+		id := s.projectDeleter(p)
+		person = &id
 	}
-	if out.Allowed = out.Reason == ""; out.Allowed { // only who may delete it learns how much is in it
-		c, err := s.db.GetProjectContents(ctx, proj.ID)
-		if err != nil {
-			handleDBError(w, err, "project not found")
-			return
-		}
-		out.Threads, out.Issues, out.Automations = c.Threads, c.Issues, c.Automations
+	switch c, err := s.db.LookAtProjectDeletion(r.Context(), proj.ID, person); { // only who may delete it learns how much is in it
+	case err == nil:
+		out.Allowed, out.Issues, out.Automations = true, c.Issues, c.Automations
+	case errors.Is(err, db.ErrProjectInUse):
+		out.Reason = projectInUseMessage
+	case person != nil && errors.Is(err, db.ErrNotFound):
+		out.Reason = adminOnlyMessage
+	default:
+		handleDBError(w, err, "project not found")
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }

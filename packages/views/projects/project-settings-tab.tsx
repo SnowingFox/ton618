@@ -6,6 +6,7 @@ import {
   useAskAboutSharedWork,
   useAuthMe,
   useCanChangeWorkspaceConfig,
+  useCloudConfig,
   useDeleteProject,
   useProjectDeletion,
   useUpdateProject,
@@ -35,7 +36,7 @@ import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
 import { ProjectAccessRow } from "./project-access-row";
-import { whatGoesWithProject } from "./project-deletion-model";
+import { DELETE_PROJECT_HINT, whatGoesWithProject } from "./project-deletion-model";
 import { ProjectGitAddressRow } from "./project-git-address-row";
 
 const ACCENT_SWATCHES = [
@@ -77,8 +78,9 @@ export function ProjectSettingsTab({
   const always = isAdmin || Boolean(project.onlyUserId);
   const madeIt = !always && Boolean(person) && project.createdByUserId === person;
   const deletion = useProjectDeletion(project.id, always || madeIt);
-  const canDelete = always || deletion.data?.allowed === true;
+  const canDelete = deletion.data?.allowed ?? always; // an older server has no answer for an admin
   const deletionUnknown = !always && deletion.isPending;
+  const cloud = useCloudConfig({ enabled: always || madeIt }).data;
 
   const [name, setName] = useSavedDraft(project.name);
   const [description, setDescription] = useSavedDraft(project.description ?? "");
@@ -87,7 +89,13 @@ export function ProjectSettingsTab({
   const [setupScript, setSetupScript] = useSavedDraft(project.setupScript ?? "");
   const [instructions, setInstructions] = useSavedDraft(project.instructions ?? "");
   const [color, setColor] = useSavedDraft(project.color ?? "");
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
+  const [askedAt, setAskedAt] = React.useState(0); // when the question before a deletion was opened, 0 = it isn't
+  const setConfirmDeleteOpen = (open: boolean) => setAskedAt(open ? Date.now() : 0);
+  const confirmDeleteOpen = askedAt > 0;
+  React.useEffect(() => {
+    if (!canDelete) setAskedAt(0); // the row says why
+  }, [canDelete]);
+  const question = React.useRef<HTMLDivElement>(null);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,11 +130,7 @@ export function ProjectSettingsTab({
       if (!stillHere()) return;
       const work = sharedWorkUnsaved(err);
       const text = (err as Error).message;
-      if (!work) {
-        if ((err as { code?: string }).code === "project_in_use") setConfirmDeleteOpen(false); // the row says why from now on
-        void deletion.refetch();
-        return void toast.error(text);
-      }
+      if (!work) return void toast.error(text);
       setConfirmDeleteOpen(false);
       const asks = attempt.isLatest() && attempt.isOnPage() &&
         askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again, at) => handleDelete(attempt, stillHere, again, at) }, from);
@@ -316,11 +320,14 @@ export function ProjectSettingsTab({
           <SettingsCard>
             <SettingsRow
               title="Delete project"
-              description={
-                deletionUnknown ? <Skeleton className="my-1 h-3 w-80 max-w-full rounded-[3px]" />
-                  : canDelete ? "Its issues, automations and settings are deleted for everyone. Threads and files on computers stay."
-                  : `${deletion.data?.reason ?? "Couldn't check whether other people use this project"}.`
-              }
+              description={canDelete ? DELETE_PROJECT_HINT : (
+                <div className="grid grid-cols-[minmax(0,1fr)] *:col-start-1 *:row-start-1">
+                  <span aria-hidden className="invisible">{DELETE_PROJECT_HINT}</span>
+                  {deletionUnknown
+                    ? <Skeleton className="my-1 h-3 w-full max-w-80 rounded-[3px]" />
+                    : <span>{deletion.data?.reason ?? "Couldn't check whether other people use this project"}.</span>}
+                </div>
+              )}
               control={
                 <Button
                   type="button"
@@ -328,8 +335,8 @@ export function ProjectSettingsTab({
                   size="sm"
                   disabled={!canDelete || deleteProject.isPending}
                   onClick={() => {
-                    void deletion.refetch();
                     setConfirmDeleteOpen(true);
+                    void deletion.refetch();
                   }}
                 >
                   Delete project
@@ -341,25 +348,22 @@ export function ProjectSettingsTab({
       )}
 
       <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-        <DialogContent>
+        <DialogContent ref={question} initialFocus={question}>
           <DialogHeader>
             <DialogTitle>Delete {project.name}?</DialogTitle>
-            <DialogDescription>{whatGoesWithProject(deletion.data)}</DialogDescription>
+            <DialogDescription>
+              {whatGoesWithProject(
+                deletion.dataUpdatedAt >= askedAt ? deletion.data : undefined,
+                cloud?.enabled ? cloud.limits.pausedRetentionSeconds : undefined,
+              )}
+            </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmDeleteOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
               variant="destructive"
               size="sm"
-              disabled={deleteProject.isPending}
+              disabled={!canDelete || deleteProject.isPending}
               onClick={() => handleDelete()}
             >
               {deleteProject.isPending ? "Deleting…" : "Delete project"}
