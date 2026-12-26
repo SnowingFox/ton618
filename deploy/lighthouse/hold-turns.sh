@@ -43,16 +43,20 @@ whose_hold() {
   echo "$answer"
 }
 
+# END_OUR_HOLD ends the hold only if it is this run's. The row is locked before its owner is read: turn_hold_end ends whatever
+# hold is on, and somebody else could take one between the look and the end (TH-2784's review of TON-438).
+END_OUR_HOLD="SELECT CASE WHEN turn_hold_on(h) AND h.started_by = '$HOLD_BY' THEN (SELECT 'ended, '||e.waiting_messages||' message(s) waited' FROM turn_hold_end('$HOLD_BY') e WHERE NOT e.active) ELSE 'over already' END FROM (SELECT * FROM turn_hold WHERE id FOR UPDATE) h"
+
 # end_hold: gives new turns free again, if the hold is this run's. Fails when it could not. Safe to call twice.
 end_hold() {
   local answer="" _
   [ -n "$HELD" ] || return 0
   for _ in 1 2 3 4 5; do
-    answer="$(db_line "SELECT CASE WHEN turn_hold_on(h) AND h.started_by = '$HOLD_BY' THEN (SELECT 'ended, '||e.waiting_messages||' message(s) waited' FROM turn_hold_end('$HOLD_BY') e WHERE NOT e.active) ELSE 'over already' END FROM turn_hold h WHERE h.id")" || answer=""
+    answer="$(db_line "$END_OUR_HOLD")" || answer=""
     [ -n "$answer" ] && { HELD=""; log "hold on new turns: $answer"; return 0; }
     sleep 2
   done
-  log "ERROR: could not end the hold on new turns; it ends by itself within 25 minutes. If turn_hold_status says started_by '$HOLD_BY': SELECT * FROM turn_hold_end('$HOLD_BY')"
+  log "ERROR: could not end the hold on new turns; it ends by itself within 25 minutes, or with this, which leaves any other hold alone: $END_OUR_HOLD"
   return 1
 }
 

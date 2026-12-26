@@ -109,6 +109,7 @@ describe("a deploy that holds new turns", () => {
     const run = drain([{ question: "whose", times: 99 }, { question: "end", times: 99 }]);
     expect(run.end).toBe("rc=1 held=1 ours=yes");
     expect(run.said).toContain("could not end the hold on new turns; it ends by itself within 25 minutes");
-    expect(run.said).toContain("turn_hold_status");
+    // By hand it is the same statement: the owner is read under a lock, so a hold that somebody takes meanwhile stays.
+    expect(run.said).toMatch(/turn_hold_end\('deploy script .*FROM \(SELECT \* FROM turn_hold WHERE id FOR UPDATE\) h$/m);
   });
 });
