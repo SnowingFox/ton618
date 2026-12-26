@@ -159,8 +159,8 @@ export const AddToProject = React.forwardRef<AddToProjectHandle, AddToProjectPro
   }
   return (
     <div className="flex min-h-0 min-w-0 flex-col max-sm:flex-1">
-      <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0">
-        <div key={stepKey(step)} className={cn("flex min-w-0 flex-col", direction === "forward" ? "ton-step-forward" : "ton-step-back")}>
+      <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0 max-sm:flex max-sm:h-full max-sm:flex-col">
+        <div key={stepKey(step)} className={cn("flex min-w-0 flex-col max-sm:min-h-0 max-sm:flex-1", direction === "forward" ? "ton-step-forward" : "ton-step-back")}>
           {body}
         </div>
       </AutoHeight>

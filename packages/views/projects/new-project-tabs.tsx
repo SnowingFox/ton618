@@ -1,6 +1,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Button, Pressable, Skeleton, cn } from "@ton618/ui";
+import { SkeletonRows } from "./new-project-palette";
 
 export interface NewProjectTab {
   id: string;
@@ -68,10 +69,36 @@ export function NewProjectFooter({ scope, children }: { scope?: React.ReactNode;
   );
 }
 
-/** As high in every state, so nothing moves when the list comes. */
-export const TAB_BODY = "no-scrollbar flex h-[min(300px,45dvh)] flex-col overflow-y-auto px-1.5 pb-1.5 max-sm:h-auto max-sm:flex-1";
+/** More rows than this scroll. */
+const ROWS_SHOWN = 7;
+/** How many rows the dialog showed last. A list that loads is as high, so the dialog changes its height once, not twice. */
+export const LastRows = React.createContext<{ current: number }>({ current: ROWS_SHOWN });
+export function useSkeletonCount(loaded: boolean, rows: number): number {
+  const last = React.useContext(LastRows);
+  React.useEffect(() => {
+    if (loaded) last.current = Math.min(ROWS_SHOWN, Math.max(1, rows));
+  }, [last, loaded, rows]);
+  return last.current;
+}
+/** As high as its rows: seven at most, and never so low that the dialog looks cut off. */
+export const TAB_BODY = "no-scrollbar flex max-h-[min(286px,45dvh)] min-h-16 flex-col overflow-y-auto px-1.5 pb-1.5 max-sm:max-h-none max-sm:flex-1";
+
+/** A tab whose place isn't known yet: the search, a full list and the bottom, as they will be. */
+export function TabSkeleton(): React.JSX.Element {
+  const count = useSkeletonCount(false, 0);
+  return (
+    <>
+      <div aria-hidden="true" className="flex h-10 shrink-0 items-center gap-2.5 px-4 max-sm:h-12">
+        <Skeleton className="size-4 rounded-sm" />
+        <Skeleton className="h-3.5 w-32" />
+      </div>
+      <div className={TAB_BODY} aria-hidden="true"><SkeletonRows count={count} /></div>
+      <NewProjectFooter><Skeleton className="h-7 w-14 rounded-md" /></NewProjectFooter>
+    </>
+  );
+}
 
 /** The one thing to do before there is a list. */
 export function TabAction({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className="flex h-[min(388px,60dvh)] items-center justify-center max-sm:h-auto max-sm:flex-1">{children}</div>;
+  return <div className="flex h-[152px] items-center justify-center max-sm:h-auto max-sm:flex-1">{children}</div>;
 }

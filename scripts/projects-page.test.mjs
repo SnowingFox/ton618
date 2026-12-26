@@ -390,8 +390,8 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         const t = await at("/projects");
         await start(t);
         await rows(t).first().waitFor();
-        expect((await rows(t).allInnerTexts()).map((text) => text.split("\n")[0])).toEqual(["leepark/site", "acme/storefront", "acme/first", "acme/orders-api"]);
-        await rows(t).nth(2).click();
+        expect((await rows(t).allInnerTexts()).map((text) => text.split("\n")[0])).toEqual(["acme/storefront", "acme/first", "leepark/site", "acme/orders-api"]);
+        await rows(t).nth(1).click();
         expect(made(t)).toEqual([]); // the click alone makes nothing
         if (scope === "workspace") await box(t).getByRole("radio", { name: "Workspace" }).click();
         await create(t).click();
@@ -432,8 +432,16 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.page.getByRole("menuitem").first().waitFor();
       expect((await t.page.getByRole("menuitem").allInnerTexts()).map((text) => text.split("\n")[0])).toEqual(["MacBook Pro", "Mac mini"]); // not Noa's shared server
       await t.page.keyboard.press("Escape");
+      // A folder without Git can't be a project: it looks like the others, has an arrow, and a click opens it.
+      const color = (name) => rows(t).filter({ hasText: name }).locator("span").first().evaluate((el) => getComputedStyle(el).color);
+      expect(await color("design")).toBe(await color("notes"));
+      const arrow = (name) => box(t).getByRole("button", { name: `Open ${name}` }).evaluate((el) => getComputedStyle(el).opacity);
+      expect([await arrow("design"), await arrow("notes")]).toEqual(["1", "0"]);
+      const path = box(t).getByRole("textbox", { name: "Folder on MacBook Pro" });
       await rows(t).filter({ hasText: "design" }).click();
-      expect([await create(t).isDisabled(), await create(t).getAttribute("title")]).toEqual([true, "Not a Git repository"]);
+      expect(await path.inputValue()).toBe("~/design/");
+      expect(await create(t).isDisabled()).toBe(true);
+      await box(t).getByRole("button", { name: "Folder above" }).click();
       await rows(t).filter({ hasText: "notes" }).click();
       await create(t).click();
       await box(t).waitFor({ state: "detached" });
@@ -508,19 +516,28 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.close();
     }, 30_000);
 
-    test("the height stays while the tabs and the lists load", async () => {
-      const wait = Promise.withResolvers();
-      const t = await at("/projects", {}, async ({ path }) => (path === "/api/integrations/github/repos" ? (await wait.promise, undefined) : undefined));
+    test("the height follows the rows, from about 200 to seven, and the top edge stays", async () => {
+      const many = Array.from({ length: 12 }, (_, i) => ({ path: `/Users/lee/f${i}`, name: `f${i}`, isGitRepo: true }));
+      const t = await at("/projects");
+      const place = async () => {
+        await t.page.waitForTimeout(350); // the height glides
+        return box(t).evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; });
+      };
       await start(t);
-      await t.page.waitForTimeout(400);
-      const height = () => box(t).evaluate((el) => Math.round(el.getBoundingClientRect().height));
-      const loading = await height();
-      wait.resolve();
       await rows(t).first().waitFor();
-      const listed = await height();
+      const [top, listed] = await place();
+      const count = await rows(t).count();
+      expect(Math.abs(listed - (136 + 6 + 40 * count))).toBeLessThan(6);
+      await box(t).getByRole("textbox", { name: "Search repositories" }).fill("nothing like it");
+      const [, none] = await place();
+      expect(none).toBeGreaterThanOrEqual(196);
+      expect(none).toBeLessThan(230);
+      await t.page.route("**/api/targets/mac/dirs*", (route) => route.fulfill({ json: many }));
       await box(t).getByRole("tab", { name: "Local folder" }).click();
-      await rows(t).filter({ hasText: "notes" }).waitFor();
-      expect([listed, await height()]).toEqual([loading, loading]);
+      await rows(t).filter({ hasText: "f11" }).waitFor({ state: "attached" });
+      const [folderTop, seven] = await place();
+      expect(folderTop).toBe(top);
+      expect(Math.abs(seven - (136 + 6 + 40 * 7))).toBeLessThan(6);
       await t.close();
     }, 30_000);
 

@@ -8,11 +8,11 @@ import { newProjectPath } from "./new-project-model";
 import type { SourceTabProps } from "./project-sources";
 import { RepositoryTab, type Repository } from "./repository-tab";
 
-/** The person's own repositories first, then by last push. */
-function inOrder(repos: readonly Repository[], login: string | undefined): Repository[] {
-  const mine = (r: Repository) => Number(r.owner.toLowerCase() === login?.toLowerCase());
-  return [...repos].sort((a, b) => mine(b) - mine(a) || (Date.parse(b.updatedAt ?? "") || 0) - (Date.parse(a.updatedAt ?? "") || 0));
-}
+/** The one pushed to last stands first. */
+const inOrder = (repos: readonly Repository[]): Repository[] => {
+  const at = (r: Repository) => Date.parse(r.updatedAt ?? "") || 0;
+  return [...repos].sort((a, b) => at(b) - at(a));
+};
 
 const typedRepository = (text: string): Repository | null => {
   const repo = parseRepoInput(text);
@@ -23,10 +23,9 @@ export function GitHubTab({ scope, pending, create, close }: SourceTabProps): Re
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
   const state = gitHubPickerState(integration.data, integration.isLoading);
   const repos = useGitHubIntegrationRepos("", undefined, { enabled: state.kind === "ready" });
-  const login = integration.data?.account?.login;
   const repositories = React.useMemo(
-    () => inOrder((repos.data ?? []).map((r) => ({ fullName: r.fullName, name: r.name, owner: r.owner, cloneUrl: r.cloneUrl || `https://github.com/${r.fullName}.git`, defaultBranch: r.defaultBranch, updatedAt: r.updatedAt })), login),
-    [repos.data, login],
+    () => inOrder((repos.data ?? []).map((r) => ({ fullName: r.fullName, name: r.name, owner: r.owner, cloneUrl: r.cloneUrl || `https://github.com/${r.fullName}.git`, defaultBranch: r.defaultBranch, updatedAt: r.updatedAt }))),
+    [repos.data],
   );
   const github = useOpenGitHub();
   const nav = useNavigation();

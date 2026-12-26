@@ -19,6 +19,7 @@ import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind } from "../devboxes/devbox-utils";
 import { useDebouncedValue } from "./combobox";
 import { FolderPickChips } from "./folder-pick-chips";
+import { TAB_BODY, useSkeletonCount } from "./new-project-tabs";
 import {
   asDir,
   basenameOfPath,
@@ -138,6 +139,7 @@ export function FolderStep({
     target.status !== "online" ||
     (dirsQuery.error as { status?: number } | null)?.status === 503;
   const loading = dirsQuery.isPending || (dirsQuery.isFetching && query !== dir);
+  const skeletons = useSkeletonCount(Boolean(dirsQuery.data) && !loading, rows.length);
   const takenKeys = React.useMemo(
     () => new Set(taken.map((t) => folderKey(t, home))),
     [taken, home],
@@ -293,14 +295,14 @@ export function FolderStep({
         role="listbox"
         aria-label="Folders"
         aria-multiselectable={multi || undefined}
-        className="no-scrollbar flex h-[min(340px,48dvh)] flex-col overflow-y-auto p-1.5 pt-0 max-sm:h-auto max-sm:flex-1"
+        className={TAB_BODY}
       >
         {offline ? (
           <div className="px-3 py-4 text-caption text-muted-foreground-2">
             {target.name} is offline.
           </div>
         ) : loading && !dirsQuery.data ? (
-          <SkeletonRows count={7} />
+          <SkeletonRows count={skeletons} />
         ) : dirsQuery.isError ? (
           <div className="px-3 py-4 text-caption text-muted-foreground-2">
             Couldn’t list folders here.

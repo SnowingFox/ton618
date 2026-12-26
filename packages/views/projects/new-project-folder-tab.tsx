@@ -8,7 +8,7 @@ import { useNavigation } from "../navigation";
 import { useDebouncedValue } from "./combobox";
 import { asDir, filterFolders, homeFromEntries, parentDir, splitBrowseInput } from "./new-project-model";
 import { ROW, SkeletonRows, StatusDot, useCursor, useScrollActive } from "./new-project-palette";
-import { NewProjectFooter, TAB_BODY, TabAction } from "./new-project-tabs";
+import { NewProjectFooter, TAB_BODY, TabAction, TabSkeleton, useSkeletonCount } from "./new-project-tabs";
 import { useOwnComputers } from "./own-computers";
 import { folderKey } from "./project-folders-model";
 
@@ -24,7 +24,7 @@ export function NewProjectFolderTab({ defaultTargetId, pending, onCreate, onLeav
   const { computers, loading, failed, retry } = useOwnComputers();
   const [chosen, setChosen] = React.useState(defaultTargetId ?? undefined);
   const computer = computers.find((c) => c.id === chosen) ?? computers[0];
-  if (loading) return <div className={TAB_BODY} aria-hidden="true"><SkeletonRows count={6} trailing={false} /></div>;
+  if (loading) return <TabSkeleton />;
   if (failed) return <TabAction><Button variant="outline" size="sm" onClick={retry}>Try again</Button></TabAction>;
   if (!computer) {
     return (
@@ -65,6 +65,7 @@ function Folders({ computer, computers, pending, onComputer, onCreate }: {
   useScrollActive(listRef, active);
   const waits = online && (list.isPending || asked !== dir);
   const offline = !online || (list.error as { status?: number } | null)?.status === 503;
+  const skeletons = useSkeletonCount(!waits && !offline && !list.isError, rows.length);
   const row = waits || offline ? undefined : rows[active];
   const picked = offline || waits ? undefined : active < 0 ? opened : row;
   const up = parentDir(dir, home);
@@ -81,7 +82,7 @@ function Folders({ computer, computers, pending, onComputer, onCreate }: {
       else cursor.move(e.key === "ArrowDown" ? 1 : -1);
     } else if (e.key === "ArrowRight" && atEnd && row) open(row);
     else if (e.key === "Backspace" && atEnd && !filter && up) setInput(up);
-    else if (e.key === "Enter" && !e.nativeEvent.isComposing) create();
+    else if (e.key === "Enter" && !e.nativeEvent.isComposing) (picked && !picked.isGitRepo ? open(picked) : create());
     else return;
     e.preventDefault();
   };
@@ -116,19 +117,21 @@ function Folders({ computer, computers, pending, onComputer, onCreate }: {
       </div>
       <div ref={listRef} role="listbox" aria-label="Folders" className={TAB_BODY}>
         {offline ? null : waits ? (
-          <SkeletonRows count={6} trailing={false} />
+          <SkeletonRows count={skeletons} trailing={false} />
         ) : list.isError ? (
           <div className="flex flex-1 items-center justify-center"><Button variant="outline" size="sm" onClick={() => void list.refetch()}>Try again</Button></div>
         ) : rows.length === 0 ? (
           <p className="px-3 py-4 text-caption text-muted-foreground-2">No folders</p>
         ) : (
           rows.map((row, i) => (
-            <div key={row.path} role="option" aria-selected={active === i} data-index={i} onClick={() => !pending && choose(i)} onDoubleClick={() => open(row)}
+            // Only a Git repository can be a project. Every other folder leads further down: a click opens it, its arrow is always there.
+            <div key={row.path} role="option" aria-selected={active === i} data-index={i}
+              onClick={(e) => (row.isGitRepo ? !pending && choose(i) : e.detail < 2 && open(row))} onDoubleClick={() => row.isGitRepo && open(row)}
               className={cn(ROW, "group shrink-0", active === i ? "bg-popover-hover" : "hover:bg-row-hover")}>
               <Folder className="size-4 shrink-0 text-muted-foreground-2" />
-              <span className={cn("min-w-0 flex-1 truncate", row.isGitRepo ? "text-foreground" : "text-muted-foreground-2")}>{row.name}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground">{row.name}</span>
               <Pressable aria-label={`Open ${row.name}`} tabIndex={-1} onClick={(e) => { e.stopPropagation(); open(row); }}
-                className={cn("grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground-3 group-hover:opacity-100 hover:bg-secondary hover:text-foreground max-sm:size-9 pointer-coarse:opacity-100", active !== i && "opacity-0")}>
+                className={cn("grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground-3 hover:bg-secondary hover:text-foreground max-sm:size-9", row.isGitRepo && "opacity-0 group-hover:opacity-100 pointer-coarse:hidden")}>
                 <ChevronRight className="size-3.5" />
               </Pressable>
             </div>

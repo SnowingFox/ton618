@@ -25,6 +25,7 @@ import {
   useCursor,
   useScrollActive,
 } from "./new-project-palette";
+import { LastRows } from "./new-project-tabs";
 import type { Leave } from "./use-leave-question";
 
 /*
@@ -109,6 +110,7 @@ export function NewProjectDialog({
   const leaveRef = React.useRef<Leave | null>(null);
   const addRef = React.useRef<AddToProjectHandle | null>(null);
   const reader = useWorkspaceStore((s) => s.scopeRevision); // it can show something private: another reader starts anew
+  const lastRows = React.useRef(7);
   const adds = Boolean(addLocationFor || addFoldersFor || locateFolder);
   const close = () => onOpenChange(false);
   return (
@@ -142,22 +144,24 @@ export function NewProjectDialog({
                 : "New project"}
         </DialogTitle>
         <DialogDescription className="sr-only">Choose where the project lives.</DialogDescription>
-        {open &&
-          (adds ? (
-            <AddToProject
-              key={reader}
-              ref={addRef}
-              defaultTargetId={defaultTargetId}
-              addLocationFor={addLocationFor ?? null}
-              onAddLocation={onAddLocation}
-              addFoldersFor={addFoldersFor ?? null}
-              folderTargetId={folderTargetId}
-              locateFolder={locateFolder ?? null}
-              onClose={close}
-            />
-          ) : (
-            <CreateProject key={reader} ref={leaveRef} source={source} defaultTargetId={defaultTargetId} onClose={close} onCreated={onCreated} />
-          ))}
+        <LastRows.Provider value={lastRows}>
+          {open &&
+            (adds ? (
+              <AddToProject
+                key={reader}
+                ref={addRef}
+                defaultTargetId={defaultTargetId}
+                addLocationFor={addLocationFor ?? null}
+                onAddLocation={onAddLocation}
+                addFoldersFor={addFoldersFor ?? null}
+                folderTargetId={folderTargetId}
+                locateFolder={locateFolder ?? null}
+                onClose={close}
+              />
+            ) : (
+              <CreateProject key={reader} ref={leaveRef} source={source} defaultTargetId={defaultTargetId} onClose={close} onCreated={onCreated} />
+            ))}
+        </LastRows.Provider>
       </DialogContent>
     </Dialog>
   );

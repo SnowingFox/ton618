@@ -10,12 +10,13 @@ import {
   type Project,
   type ProjectScope,
 } from "@ton618/core";
+import { AutoHeight } from "@ton618/ui";
 import { ScopeChoice } from "../common/scope-choice";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import { NewProjectFolderTab } from "./new-project-folder-tab";
 import { basenameOfPath, type NewProjectSource } from "./new-project-model";
-import { CLOUD_PROJECT_TARGET, SkeletonRows, defaultCloneDir } from "./new-project-palette";
-import { NewProjectTabs, TAB_BODY, TabAction } from "./new-project-tabs";
+import { CLOUD_PROJECT_TARGET, defaultCloneDir } from "./new-project-palette";
+import { NewProjectTabs, TabAction, TabSkeleton } from "./new-project-tabs";
 import { SourceVisit } from "./new-project-source-visit";
 import { projectNotice } from "./project-notices";
 import { LOCAL_FOLDER, projectSources } from "./project-sources";
@@ -97,35 +98,37 @@ export const CreateProject = React.forwardRef<Leave, CreateProjectProps>(functio
   return (
     <div className="flex min-h-0 min-w-0 flex-col max-sm:flex-1">
       <NewProjectTabs tabs={tabs} value={tab} loading={loading || bootstrap.isPending} frozen={frozen} onChange={change} onClose={() => leave(onClose)} />
-      {loading || bootstrap.isPending ? (
-        <div className={TAB_BODY} aria-hidden="true"><SkeletonRows count={6} /></div>
-      ) : tab === LOCAL_FOLDER.id ? (
-        <NewProjectFolderTab defaultTargetId={defaultTargetId} pending={pending} onCreate={fromFolder} onLeave={onClose} />
-      ) : own ? (
-        <SourceVisit
-          key={own.id}
-          Tab={own.Tab}
-          leaveRef={leaveRef}
-          pending={pending}
-          onWorking={setWorking}
-          scope={<ScopeChoice slot="new-project-scope" value={scope} onChange={setScope} off={{ personal: personalOff }} frozen={frozen} />}
-          chosenScope={scope}
-          defaultTargetId={defaultTargetId}
-          create={fromRepository}
-          created={(project) => {
-            addCreated(project);
-            finish(project);
-          }}
-          createdLate={(project) => {
-            addCreated(project);
-            say(project);
-          }}
-          close={onClose}
-        />
-      ) : (
-        <TabAction><p className="px-6 text-center text-caption text-muted-foreground-2">{NO_PRIVATE}, so a folder can't be added.</p></TabAction>
-      )}
-      {error && <div role="status" className="border-t-[0.5px] border-border-1 px-4 py-2 text-caption text-muted-foreground-1">{error}</div>}
+      <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0 max-sm:flex max-sm:h-full max-sm:flex-col">
+        {loading || bootstrap.isPending ? (
+          <TabSkeleton />
+        ) : tab === LOCAL_FOLDER.id ? (
+          <NewProjectFolderTab defaultTargetId={defaultTargetId} pending={pending} onCreate={fromFolder} onLeave={onClose} />
+        ) : own ? (
+          <SourceVisit
+            key={own.id}
+            Tab={own.Tab}
+            leaveRef={leaveRef}
+            pending={pending}
+            onWorking={setWorking}
+            scope={<ScopeChoice slot="new-project-scope" value={scope} onChange={setScope} off={{ personal: personalOff }} frozen={frozen} />}
+            chosenScope={scope}
+            defaultTargetId={defaultTargetId}
+            create={fromRepository}
+            created={(project) => {
+              addCreated(project);
+              finish(project);
+            }}
+            createdLate={(project) => {
+              addCreated(project);
+              say(project);
+            }}
+            close={onClose}
+          />
+        ) : (
+          <TabAction><p className="px-6 text-center text-caption text-muted-foreground-2">{NO_PRIVATE}, so a folder can't be added.</p></TabAction>
+        )}
+        {error && <div role="status" className="border-t-[0.5px] border-border-1 px-4 py-2 text-caption text-muted-foreground-1">{error}</div>}
+      </AutoHeight>
     </div>
   );
 });

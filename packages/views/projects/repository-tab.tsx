@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { Button, DotGridLoader, cn } from "@ton618/ui";
 import { formatRelativeTime } from "../common/format";
 import { PaletteInput, ROW, SkeletonRows, useCursor, useScrollActive } from "./new-project-palette";
-import { NewProjectFooter, TAB_BODY, TabAction } from "./new-project-tabs";
+import { NewProjectFooter, TAB_BODY, TabAction, useSkeletonCount } from "./new-project-tabs";
 
 export interface Repository {
   /** "acme/web" */
@@ -41,6 +41,7 @@ export function RepositoryTab({ icon, repositories, loading, failed, onRetry, ac
   const cursor = useCursor(rows.length, query);
   const listRef = React.useRef<HTMLDivElement>(null);
   useScrollActive(listRef, cursor.active);
+  const skeletons = useSkeletonCount(!loading && !failed && !action, rows.length);
   if (action) {
     return (
       <TabAction>
@@ -71,7 +72,7 @@ export function RepositoryTab({ icon, repositories, loading, failed, onRetry, ac
       />
       <div ref={listRef} role="listbox" aria-label="Repositories" className={TAB_BODY}>
         {loading ? (
-          <SkeletonRows count={6} />
+          <SkeletonRows count={skeletons} />
         ) : failed ? (
           <div className="flex flex-1 items-center justify-center">
             <Button variant="outline" size="sm" onClick={onRetry}>Try again</Button>
