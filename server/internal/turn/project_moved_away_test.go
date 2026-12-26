@@ -84,9 +84,51 @@ func TestAThreadStaysInTheFolderItWorkedIn(t *testing.T) {
 				t.Errorf("a new thread works in %+v, %v", got, err)
 			}
 			side := fresh
-			side.ID, side.ParentThreadID = "side", "thr"
-			if got, err := coord.ThreadFolder(context.Background(), side, store.targets["laptop"], nil); err != nil || (got.Cwd == folder) != c.stays {
+			side.ID, side.ParentThreadID, side.Cwd = "side", "thr", works
+			if got, err := coord.ThreadFolder(context.Background(), side, store.targets["laptop"], nil); err != nil || (got.Cwd == works) != c.stays {
 				t.Errorf("its side thread works in %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+// The project's path on another computer says nothing about this one. A thread that works in its clone stays there, whatever
+// that path is.
+func TestAPathOnAnotherComputerMovesNoThread(t *testing.T) {
+	for name, parentIsRepo := range map[string]bool{"a folder above the clone": false, "a repository above the clone": true} {
+		t.Run(name, func(t *testing.T) {
+			store, gt, run, coord := setupDeviceThread(t, newRemoteRepo(t))
+			close(gt.gate)
+			run.session = "session-1"
+			p := store.projects["p1"]
+			next := func(path string) string {
+				t.Helper()
+				p.TargetID, p.Cwd = "desktop", path
+				store.projects["p1"] = p
+				before := len(run.cwds)
+				if _, err := coord.StartTurn(context.Background(), "thr", StartTurnInput{Message: "go on"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := coord.WaitThreadIdle(context.Background(), "thr"); err != nil {
+					t.Fatal(err)
+				}
+				run.mu.Lock()
+				defer run.mu.Unlock()
+				if len(run.cwds) == before {
+					t.Fatalf("no agent started: %+v", store.statuses[len(store.statuses)-1])
+				}
+				return run.cwds[len(run.cwds)-1]
+			}
+			clone := next("/dev/web")
+			if parentIsRepo {
+				if out, err := exec.Command("git", "-C", filepath.Dir(clone), "init", "-q").CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, out)
+				}
+			}
+			for _, path := range []string{filepath.Dir(clone), "/"} {
+				if got := next(path); got != clone {
+					t.Errorf("the project is at %s elsewhere: the thread works in %s, not in %s", path, got, clone)
+				}
 			}
 		})
 	}

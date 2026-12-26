@@ -62,7 +62,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 	// recorded folder of a folder project, else a clone of its repository.
 	repoCwd := ""
 	if sameTarget {
-		repoCwd = strings.TrimSpace(proj.Cwd)
+		repoCwd = place.own
 	} else if strings.TrimSpace(proj.RepoURL) == "" {
 		repoCwd = place.recorded
 	}

@@ -515,7 +515,7 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 	if err != nil || strings.TrimSpace(proj.RepoURL) == "" {
 		return
 	}
-	if here, err := c.projectFolderCounts(ctx, thread, proj); err != nil || here {
+	if _, here, err := c.projectFolderFor(ctx, thread, proj); err != nil || here {
 		return
 	}
 	tgtCfg, err := c.store.GetTarget(ctx, thread.TargetID)

@@ -708,3 +708,32 @@ func TestAThreadKeepsItsFolderWhenTheProjectMovesToTheCloud(t *testing.T) {
 		}
 	}
 }
+
+// The folder that a project gets on another computer opens nothing on the one it leaves (TON-509).
+func TestAPathOnAnotherComputerOpensNothingHere(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode("node-"+f.teamWS.ID, f.teamWS.ID, "", ""))
+	tgt := "tgt-" + f.teamWS.ID
+	for name, c := range map[string]struct{ names, path string }{
+		"a folder above":                        {"", filepath.Dir(disk.repo)},
+		"the whole disk":                        {"", "/"},
+		"the whole disk, it names its folder":   {disk.repo, "/"},
+		"the whole disk, it names another file": {disk.repo + "/sub", "/"},
+	} {
+		proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", Cwd: c.path, CreatedByUserID: f.viewer.ID, RepoURL: "https://github.com/acme/widgets.git"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, TargetID: tgt, Cwd: c.names, Title: "t", Harness: protocol.HarnessClaudeCode, Visibility: "workspace", CreatedByUserID: f.editor.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.PutThreadSessionOrigin(f.ctx, th.ID, protocol.SessionOrigin{Harness: th.Harness, SessionID: "s", TargetID: tgt, Cwd: disk.repo}); err != nil {
+			t.Fatal(err)
+		}
+		if status, _, body := (folderCall{method: "GET", path: "/file?path=env"}).in(f, f.viewerTok, tgt, th.ID, disk.outside); status != http.StatusNotFound || strings.Contains(body, madeUp) {
+			t.Errorf("%s: a file outside of the project: %d %s", name, status, body)
+		}
+	}
+}
