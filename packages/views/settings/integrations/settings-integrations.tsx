@@ -1,7 +1,7 @@
-import type * as React from "react";
+import * as React from "react";
 import { GitHubLogo, LarkLogo } from "@ton618/ui";
 import { GitBranch } from "lucide-react";
-import { extendableList, type ListEntry } from "../../common/extendable-list";
+import { extendableList, type ListEntry, type ListView } from "../../common/extendable-list";
 import { LarkIntegrationPage } from "../connectors/lark-integration-page";
 import type { SettingsScope } from "../settings-registry";
 import { GitHubIntegrationPage } from "./github-integration-page";
@@ -23,8 +23,13 @@ export interface SettingsIntegration extends ListEntry {
   keywords: readonly string[];
   /** Further things on its page that the search lists on their own. */
   options?: readonly { title: string; keywords: readonly string[] }[];
-  /** Its older addresses, in small letters. They lead to its page, like those of an entry that it replaces. */
+  /** Its older addresses. They lead to its page, like those of an entry that it replaces. */
   oldPaths?: readonly string[];
+  /**
+   * A hook: whether it is shown. While it isn't, it has no row, page or address, the search doesn't find it, and the entry
+   * that it replaces is back. undefined = not known yet: a placeholder stands for its row and its page. Left out, it is shown.
+   */
+  useShown?: () => boolean | undefined;
 }
 
 /**
@@ -72,32 +77,71 @@ export const settingsIntegrations = extendableList<SettingsIntegration>([
   },
 ]);
 
-export function integrationsOf(scope: SettingsScope): readonly SettingsIntegration[] {
-  return settingsIntegrations.all().filter((entry) => entry.scope === scope);
+/** The integrations as this person sees them. */
+export interface ShownIntegrations extends ListView<SettingsIntegration> {
+  /** It isn't known yet whether this one is shown. */
+  unsure(entry: SettingsIntegration): boolean;
+}
+
+export function integrationsWhere(shown: (entry: SettingsIntegration) => boolean | undefined): ShownIntegrations {
+  return {
+    ...settingsIntegrations.without((entry) => shown(entry) === false),
+    unsure: (entry) => shown(entry) === undefined,
+  };
+}
+
+const allShown = () => integrationsWhere(() => true);
+
+export function useShownIntegrations(): ShownIntegrations {
+  const [entries] = React.useState(settingsIntegrations.every); // kept: each brings a hook
+  const answers = new Map<SettingsIntegration, boolean | undefined>();
+  for (const entry of entries) answers.set(entry, entry.useShown ? entry.useShown() : true);
+  return integrationsWhere((entry) => !answers.has(entry) || answers.get(entry));
+}
+
+export function integrationsOf(scope: SettingsScope, integrations = allShown()): readonly SettingsIntegration[] {
+  return integrations.all().filter((entry) => entry.scope === scope);
 }
 
 export function integrationPath({ scope, slug }: Pick<SettingsIntegration, "scope" | "slug">): string {
   return `/settings/${scope === "account" ? "account/" : ""}integrations/${slug}`;
 }
 
-/** Where an older address (small letters, no slash at the end) leads now. */
-export function integrationMovedTo(path: string): string | undefined {
-  const all = settingsIntegrations.all();
-  if (all.some((entry) => integrationPath(entry) === path)) return undefined;
-  const now = all.find((entry) =>
-    [entry, ...settingsIntegrations.replacedBy(entry.id)].some((e) => integrationPath(e) === path || e.oldPaths?.includes(path)),
-  );
-  return now && integrationPath(now);
+/** Every address of an entry: its own, its older ones, and those of what it replaces. */
+export function integrationAddresses(entry: SettingsIntegration, integrations = allShown()): string[] {
+  const all = [entry, ...integrations.replacedBy(entry.id)].flatMap((e) => [integrationPath(e), ...(e.oldPaths ?? [])]);
+  return [...new Set(all.map((address) => address.toLowerCase()))];
 }
 
+/** The entry to which an address (small letters, no slash at the end) belongs. */
+export function integrationAt(path: string, integrations = allShown()): SettingsIntegration | undefined {
+  const all = integrations.all();
+  return (
+    all.find((entry) => integrationPath(entry).toLowerCase() === path) ??
+    all.find((entry) => integrationAddresses(entry, integrations).includes(path))
+  );
+}
+
+/** Where an older address (small letters, no slash at the end) leads now. Nowhere yet, while its entry may still be hidden. */
+export function integrationMovedTo(path: string, integrations = allShown()): string | undefined {
+  const entry = integrationAt(path, integrations);
+  if (!entry || integrations.unsure(entry)) return undefined;
+  const now = integrationPath(entry);
+  return now.toLowerCase() === path ? undefined : now;
+}
+
+/** Without those of which it isn't known yet whether they are shown. */
+export const knownIntegrations = (scope: SettingsScope, integrations: ShownIntegrations) =>
+  integrationsOf(scope, integrations).filter((entry) => !integrations.unsure(entry));
+
 /** "GitHub and GitLab" */
-export function integrationNames(scope: SettingsScope): string {
-  return new Intl.ListFormat("en").format(integrationsOf(scope).map((entry) => entry.title));
+export function integrationNames(scope: SettingsScope, integrations = allShown()): string {
+  return new Intl.ListFormat("en").format(knownIntegrations(scope, integrations).map((entry) => entry.title));
 }
 
 /** What the search over all settings finds. */
-export function integrationSearchRows(scope: SettingsScope): { title: string; path: string; keywords: readonly string[] }[] {
-  return integrationsOf(scope).flatMap((entry) =>
+export function integrationSearchRows(scope: SettingsScope, integrations = allShown()): { title: string; path: string; keywords: readonly string[] }[] {
+  return knownIntegrations(scope, integrations).flatMap((entry) =>
     [entry, ...(entry.options ?? [])].map(({ title, keywords }) => ({ title, path: integrationPath(entry), keywords })),
   );
 }

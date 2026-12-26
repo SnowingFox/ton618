@@ -6,6 +6,10 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../../navigation";
+import { newProjectPath } from "../../projects/new-project-model";
+
+/** In the address of the GitHub page: its person was about to create a project, and GitHub leads back there. */
+export const THEN_NEW_PROJECT = "then=new-project";
 
 /** The GitHub page in a new tab, for a dialog that would be gone. The click itself opens the tab: a
  * browser blocks one that opens after the answer. The person may close the dialog or the tab
@@ -34,11 +38,12 @@ async function openBeside(ask: () => Promise<{ url: string }>): Promise<void> {
 export function useOpenGitHub() {
   const connect = useConnectGitHubIntegration();
   const platform = usePlatform();
-  const pathname = useOptionalNavigation()?.pathname;
+  const nav = useOptionalNavigation();
+  const back = nav?.searchParams.get("then") === "new-project" ? newProjectPath("github") : nav?.pathname;
   const { mutate, mutateAsync } = connect;
   const open = React.useCallback(
     (input: ConnectGitHubIntegrationInput = {}, opts?: { keepPage?: boolean }) => {
-      const request = { returnTo: pathname, ...input };
+      const request = { returnTo: back, ...input };
       if (opts?.keepPage && !platform.isDesktop) {
         void openBeside(() => mutateAsync(request));
         return;
@@ -58,7 +63,7 @@ export function useOpenGitHub() {
         },
       );
     },
-    [mutate, mutateAsync, platform, pathname],
+    [mutate, mutateAsync, platform, back],
   );
   return { open, pending: connect.isPending, intent: connect.variables?.intent };
 }

@@ -75,7 +75,7 @@ export async function openPage(browser, { script, css, path = "/projects", dark 
   await context.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url());
     if (url.hostname !== "fixture.invalid") return route.abort();
-    if (url.pathname === path) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
+    if (url.pathname === path.split("?")[0]) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
     if (url.pathname === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
     if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     const body = request.method() === "GET" ? undefined : request.postDataJSON();

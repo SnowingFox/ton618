@@ -56,6 +56,16 @@ export function draftKind(draft: NewProjectDraft): "repo" | "git-url" | "folder"
   return draft.path ? "folder" : "empty";
 }
 
+/** A new choice of what the project is made from. Nothing of an earlier one stays, only a name that the person typed. */
+export function choose(
+  draft: NewProjectDraft,
+  choice: Pick<NewProjectDraft, "repo" | "gitUrl" | "targetId" | "path" | "folders" | "branch">,
+  name = "",
+): NewProjectDraft {
+  const { source, nameTouched } = draft;
+  return { source, nameTouched, name: nameTouched ? draft.name : name, ...choice };
+}
+
 export const EMPTY_DRAFT: NewProjectDraft = {
   source: "github",
   name: "",

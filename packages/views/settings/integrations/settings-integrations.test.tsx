@@ -6,7 +6,7 @@ import { TooltipProvider } from "@ton618/ui";
 import { WebNavigationProvider } from "../../navigation/web";
 import { SettingsLayout } from "../settings-layout";
 import { activeSettingsPage, legacySettingsRedirect, settingsNavigation, settingsScope } from "../settings-registry";
-import { integrationPath, settingsIntegrations, type SettingsIntegration } from "./settings-integrations";
+import { integrationPath, integrationsWhere, settingsIntegrations, type SettingsIntegration } from "./settings-integrations";
 
 const undo: (() => void)[] = [];
 afterEach(() => undo.splice(0).reverse().forEach((back) => back()));
@@ -77,10 +77,64 @@ describe("the integrations in Settings", () => {
     expect(settings("/settings/account/integrations/gitlab")).toContain("The page of the forge");
   });
 
+  test("one whose address differs only in capitals", () => {
+    add({ ...forge, id: "git_hosts", slug: "GitLab", oldPaths: ["/settings/Smithy"] });
+    for (const old of ["integrations/git-hosts", "smithy"]) expect(moved(`/settings/${old}`)).toBe("/settings/account/integrations/GitLab");
+    for (const path of ["gitlab", "GitLab"]) {
+      expect(moved(`/settings/account/integrations/${path}`)).toBeUndefined();
+      expect(settings(`/settings/account/integrations/${path}`)).toContain("The page of the forge");
+    }
+  });
+
   test("one that the workspace shares", () => {
     add({ ...forge, scope: "workspace", order: 5 });
     expect(rowsOn("/settings/integrations")).toEqual(["/settings/integrations/forge", "/settings/integrations/lark"]);
     expect(settingsScope("/settings/integrations/forge")).toBe("workspace");
     expect(moved("/settings/smithy")).toBe("/settings/integrations/forge");
+  });
+
+  describe("one in the place of GitLab that says itself whether it is shown", () => {
+    const page = "/settings/account/integrations";
+    const inPlace = (shown: boolean | undefined) => {
+      const entry = { ...forge, replaces: "git_hosts", useShown: () => shown };
+      add(entry);
+      return integrationsWhere((e) => (e === entry ? shown : true));
+    };
+    const movedWith = (pathname: string, shown: ReturnType<typeof inPlace>) => legacySettingsRedirect({ pathname, search: "", hash: "" }, shown)?.pathname;
+    const foundWith = (query: string, shown: ReturnType<typeof inPlace>) => settingsNavigation("account", query, false, shown).rows.map((row) => row.path);
+
+    test("yes: as without the question", () => {
+      const shown = inPlace(true);
+      expect(rowsOn(page)).toEqual([`${page}/github`, `${page}/forge`]);
+      expect(movedWith(`${page}/gitlab`, shown)).toBe(`${page}/forge`);
+      expect(foundWith("anvil", shown)).toEqual([`${page}/forge`]);
+    });
+
+    test("no: GitLab is back with its row, page, addresses and search", () => {
+      const shown = inPlace(false);
+      expect(rowsOn(page)).toEqual([`${page}/github`, `${page}/gitlab`]);
+      expect(settings("/settings/integrations")).toContain("GitHub and GitLab are personal:");
+      expect(movedWith(`${page}/gitlab`, shown)).toBeUndefined();
+      expect(movedWith("/settings/integrations/git-hosts", shown)).toBe(`${page}/gitlab`);
+      expect(foundWith("merge request", shown)).toEqual([`${page}/gitlab`]);
+      expect(foundWith("anvil", shown)).toEqual([]);
+      expect(settings(`${page}/gitlab`)).not.toContain("The page of the forge");
+      expect(settings(`${page}/gitlab`)).not.toContain("integration-placeholder");
+      expect(settings(`${page}/forge`)).not.toContain("The page of the forge");
+    });
+
+    test("not known yet: a placeholder in its place, no jump, and the search says nothing", () => {
+      const shown = inPlace(undefined);
+      const list = settings(page);
+      expect(rowsOn(page)).toEqual([`${page}/github`]);
+      expect(list.match(/min-h-16/g)).toHaveLength(2);
+      expect(settings("/settings/integrations")).toContain("GitHub is personal:");
+      for (const path of [`${page}/gitlab`, `${page}/forge`, "/settings/smithy", "/settings/integrations/git-hosts"]) {
+        expect(movedWith(path, shown)).toBeUndefined();
+        expect(activeSettingsPage(path, shown)?.slug).toBe("account-integrations");
+        expect(settings(path)).toContain("integration-placeholder");
+      }
+      expect([...foundWith("anvil", shown), ...foundWith("merge request", shown)]).toEqual([]);
+    });
   });
 });

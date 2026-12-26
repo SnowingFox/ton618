@@ -7,6 +7,7 @@ import {
 import { usePlatform, useUpdaterStore } from "@ton618/core";
 import { Button, Input, Kbd, cn } from "@ton618/ui";
 import { AppLink, useNavigation } from "../navigation";
+import { useShownIntegrations } from "./integrations/settings-integrations";
 import { settingsNavigation, type SettingsScope } from "./settings-registry";
 
 const PAGE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -60,7 +61,12 @@ export function SettingsNavigation({
     return () => window.removeEventListener("keydown", focusSearch);
   }, [compact]);
 
-  const { groups, rows, destination } = settingsNavigation(scope, search, Boolean(answerAds?.live || answerAds?.sample));
+  const { groups, rows, destination } = settingsNavigation(
+    scope,
+    search,
+    Boolean(answerAds?.live || answerAds?.sample),
+    useShownIntegrations(),
+  );
 
   return (
     <nav
