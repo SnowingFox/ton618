@@ -8,7 +8,7 @@ import { AccountSettings } from "./account-settings";
 import { AppearanceSettings } from "./appearance-settings";
 import { ApiKeysSettings } from "./api-keys-settings";
 import { BillingSettings } from "./billing-settings";
-import { GitSettings, MachinesSettings } from "./machines-settings";
+import { MachinesSettings } from "./machines-settings";
 import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
 import { GitHubAppCallback } from "./github-settings";
@@ -85,7 +85,6 @@ export function SettingsLayout(): React.JSX.Element {
           ),
         )}
         <Route path="machines" element={<MachinesSettings />} />
-        <Route path="git" element={<GitSettings />} />
         <Route path="api-keys" element={<ApiKeysSettings />} />
         <Route path="github-app/callback" element={<GitHubAppCallback />} />
         <Route path="usage" element={<UsageSettings />} />

@@ -1,13 +1,15 @@
 import type * as React from "react"
 
 import { cn } from "../../lib/utils"
-import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
+import { Hint } from "./hint"
 
 export interface SettingsSectionProps extends Omit<React.ComponentProps<"section">, "title"> {
   title?: React.ReactNode
   /** Optional muted item count displayed inline beside the section title. */
   count?: number
   description?: React.ReactNode
+  /** What isn't obvious from the title: a tooltip on it. */
+  hint?: React.ReactNode
   action?: React.ReactNode
   /**
    * `muted` (TON-170, Capy study): the title is a small muted label above the card, the way
@@ -23,6 +25,7 @@ function SettingsSection({
   title,
   count,
   description,
+  hint,
   action,
   tone = "default",
   className,
@@ -45,7 +48,7 @@ function SettingsSection({
                   tone === "muted" ? "text-caption font-normal text-muted-foreground-2" : "text-label font-medium text-foreground"
                 )}
               >
-                <span>{title}</span>
+                {hint ? <Hint text={hint}>{title}</Hint> : <span>{title}</span>}
                 {typeof count === "number" && (
                   <span className="text-caption font-normal text-muted-foreground-3 tabular-nums">
                     {count}
@@ -140,23 +143,7 @@ function SettingsRow({
         )}
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="font-medium text-foreground">
-            {hint ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span
-                      tabIndex={0}
-                      className="cursor-help rounded-sm underline decoration-border-3 decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
-                    />
-                  }
-                >
-                  {title}
-                </TooltipTrigger>
-                <TooltipContent>{hint}</TooltipContent>
-              </Tooltip>
-            ) : (
-              title
-            )}
+            {hint ? <Hint text={hint}>{title}</Hint> : title}
           </div>
           {description && (
             <div className={cn("leading-relaxed text-muted-foreground-2", roomy ? "text-label" : "text-caption")}>

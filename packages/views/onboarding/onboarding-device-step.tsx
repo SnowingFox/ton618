@@ -20,8 +20,8 @@ import {
 } from "../machines/device-pairing";
 import { SshHostForm } from "../machines/ssh-host-form";
 
-const WAYS: ReadonlyArray<{ id: DeviceIllustrationKind; label: string; hint: string; icon: React.ReactNode }> = [
-  { id: "desktop", label: "Desktop app", hint: "Sign in once, stays connected", icon: <Monitor className="size-4" /> },
+const WAYS: ReadonlyArray<{ id: DeviceIllustrationKind; label: string; hint?: string; icon: React.ReactNode }> = [
+  { id: "desktop", label: "Desktop app", icon: <Monitor className="size-4" /> },
   { id: "cli", label: "Command line", hint: "One command, pairs itself", icon: <SquareTerminal className="size-4" /> },
   { id: "ssh", label: "SSH host", hint: "Host, user and key", icon: <Server className="size-4" /> },
 ];
@@ -62,16 +62,13 @@ export function OnboardingDeviceStep({
         <>
           <div className="flex flex-col divide-y-[0.5px] divide-border-1 overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-border-2">
             {WAYS.map((w) => (
-              <button key={w.id} type="button" className={ROW} onClick={() => setWay(w.id)} data-slot={`onboarding-device-${w.id}`}>
+              <button key={w.id} type="button" title={w.hint} className={ROW} onClick={() => setWay(w.id)} data-slot={`onboarding-device-${w.id}`}>
                 <span className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground-1">{w.icon}</span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-label font-medium text-foreground">
-                      {w.id === "desktop" && platform.isDesktop ? (platform.os === "macos" ? "This Mac" : "This computer") : w.label}
-                    </span>
-                    {w.id === "desktop" && <Pill size="sm">Recommended</Pill>}
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate text-label font-medium text-foreground">
+                    {w.id === "desktop" && platform.isDesktop ? (platform.os === "macos" ? "This Mac" : "This computer") : w.label}
                   </span>
-                  <span className="truncate text-caption text-muted-foreground-2">{w.hint}</span>
+                  {w.id === "desktop" && <Pill size="sm">Recommended</Pill>}
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground-3" />
               </button>
@@ -242,9 +239,7 @@ function ExistingDevices({ devices, loading }: { devices: PairedDevice[]; loadin
           Already here: <span className="text-foreground">{devices.slice(0, 3).map((d) => d.name).join(", ")}</span>
           {devices.length > 3 ? ` and ${devices.length - 3} more` : ""}.
         </>
-      ) : (
-        "You can skip this: Cloud works without a device, and you can add one later from Devices."
-      )}
+      ) : null}
     </div>
   );
 }

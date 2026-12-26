@@ -344,9 +344,9 @@ export function ConnectionsSection({
 
             {personal.map(providerRow)}
             {!personalCount && (
-              <p className="px-3 py-4 text-caption text-muted-foreground-2">
-                Connect your subscription, Magpie or an API endpoint to use your own models.
-              </p>
+              <div className="px-3 py-3">
+                <Button variant="outline" size="sm" onClick={() => openAddSheet(undefined, "personal")}>Connect a model</Button>
+              </div>
             )}
           </>
         )}
@@ -362,9 +362,7 @@ export function ConnectionsSection({
           <p className="px-3 pt-2 text-caption text-muted-foreground-2">Only admins can change workspace models.</p>
         )}
         {providersQuery.isLoading ? <ConnectionSkeleton /> : shared.length ? shared.map(providerRow) : (
-          <p className="px-3 py-4 text-caption text-muted-foreground-2">
-            {canChange ? "Add an endpoint for everyone in this workspace." : "No workspace models yet. An admin can add an endpoint here."}
-          </p>
+          <p className="px-3 py-3 text-caption text-muted-foreground-2">No workspace models yet</p>
         )}
       </ListGroup>
 

@@ -43,8 +43,7 @@ describe("the step that connects the Git host", () => {
     const none = step(null);
     expect(none).toContain("Essentials");
     expect(none).toContain("Theme");
-    expect(none).not.toContain("Repository access");
     expect(none).not.toContain("GitHub");
-    expect(step(undefined)).toContain("h-[158px]");
+    expect(step(undefined)).toContain("h-14 w-full");
   });
 });

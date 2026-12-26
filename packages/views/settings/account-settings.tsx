@@ -69,45 +69,42 @@ export function AccountSettings(): React.JSX.Element {
         </SettingsSection>
       )}
 
-      <SettingsSection
-        title="Sessions"
-        count={!loading && signedIn && sessions.length > 0 ? sessions.length : undefined}
-        action={
-          signedIn ? (
-            <Button
-              size="sm"
-              variant="plate"
-              disabled={loading || others === 0 || revokeOthers.isPending}
-              onClick={() => setConfirmOthers(true)}
-            >
-              Sign out everywhere else
-            </Button>
-          ) : undefined
-        }
-      >
-        <SettingsCard>
-          {loading ? (
-            Array.from({ length: skeletons }, (_, i) => <SessionRowSkeleton key={i} />)
-          ) : !signedIn ? (
-            <p className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-              This server runs in local mode. There are no sign-in sessions to manage.
-            </p>
-          ) : sessionsQuery.isError ? (
-            <p className="px-4 py-6 text-center text-caption text-muted-foreground-2">
-              {sessionsQuery.error?.message ?? "Couldn't load your sessions."}
-            </p>
-          ) : (
-            sessions.map((s) => <SessionRow key={s.id} session={s} />)
-          )}
-        </SettingsCard>
-      </SettingsSection>
+      {(loading || signedIn) && (
+        <SettingsSection
+          title="Sessions"
+          count={!loading && signedIn && sessions.length > 0 ? sessions.length : undefined}
+          action={
+            signedIn ? (
+              <Button
+                size="sm"
+                variant="plate"
+                disabled={loading || others === 0 || revokeOthers.isPending}
+                onClick={() => setConfirmOthers(true)}
+              >
+                Sign out everywhere else
+              </Button>
+            ) : undefined
+          }
+        >
+          <SettingsCard>
+            {loading ? (
+              Array.from({ length: skeletons }, (_, i) => <SessionRowSkeleton key={i} />)
+            ) : sessionsQuery.isError ? (
+              <p className="px-4 py-6 text-center text-caption text-muted-foreground-2">
+                {sessionsQuery.error?.message ?? "Couldn't load your sessions."}
+              </p>
+            ) : (
+              sessions.map((s) => <SessionRow key={s.id} session={s} />)
+            )}
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {hasPassword && (
         <SettingsSection title="Security">
           <SettingsCard>
             <SettingsRow
               title="Password"
-              description="You sign in with a username and password."
               control={
                 <Button size="sm" variant="plate" onClick={() => setChangingPassword(true)}>
                   Change password

@@ -30,7 +30,7 @@ import type {
   OutcomeThreadLink,
   ThreadStatus,
 } from "@ton618/core";
-import { Pressable,
+import { Hint, Pressable,
   Button,
   CardEmpty,
   DotGridLoader,
@@ -277,12 +277,10 @@ export function OutcomeDetailView({
           )}
           <div className="grid grid-cols-3 gap-3 border-t-[0.5px] border-border-1 pt-3">
             <Figure label="Baseline" value={formatMetricValue(outcome.baseline, outcome.unit)} />
-            <Figure label="Target" value={formatMetricValue(outcome.target, outcome.unit)}>
-              <span data-slot="outcome-target-meta" className="text-micro text-muted-foreground-3">
-                {outcome.direction === "lower" ? "Lower is better" : "Higher is better"}
-                {outcome.cadence ? ` · checks ${outcome.cadence}` : ""}
-              </span>
-            </Figure>
+            <Figure
+              label={<Hint text={`${outcome.direction === "lower" ? "Lower is better" : "Higher is better"}${outcome.cadence ? ` · checks ${outcome.cadence}` : ""}`}>Target</Hint>}
+              value={formatMetricValue(outcome.target, outcome.unit)}
+            />
             <Figure label="Progress" value={progress == null ? "–" : `${Math.round(progress * 100)}%`}>
               <span className="relative mt-1 h-1 w-full overflow-hidden rounded-full bg-secondary">
                 <span
@@ -458,7 +456,7 @@ export function OutcomeDetailView({
   );
 }
 
-function Figure({ label, value, children }: { label: string; value: string; children?: React.ReactNode }): React.JSX.Element {
+function Figure({ label, value, children }: { label: React.ReactNode; value: string; children?: React.ReactNode }): React.JSX.Element {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="truncate text-caption text-muted-foreground-2">{label}</span>

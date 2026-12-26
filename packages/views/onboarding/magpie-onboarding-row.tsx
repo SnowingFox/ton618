@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import { Check } from "lucide-react";
-import { Button, IconTile, MagpieAppIcon, Pill } from "@ton618/ui";
+import { Hint, Button, IconTile, MagpieAppIcon, Pill } from "@ton618/ui";
 
 export function MagpieOnboardingRow({
   found,
@@ -24,17 +24,12 @@ export function MagpieOnboardingRow({
         </IconTile>
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 text-label font-medium text-foreground">Magpie</span>
+            <span className="shrink-0 text-label font-medium text-foreground"><Hint text="Relays the plans you already pay for from your own computer. Nothing is billed by us">Magpie</Hint></span>
             {!found && (
               <Pill size="sm" className="max-sm:hidden">
                 Recommended
               </Pill>
             )}
-          </span>
-          <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:line-clamp-1">
-            {found
-              ? "Connected · your plans are relayed from your device"
-              : "Use your Claude, ChatGPT and other plans through one local relay"}
           </span>
         </div>
       </div>

@@ -457,13 +457,6 @@ export function IssuesPage(): React.JSX.Element {
                       ? "All caught up"
                       : "No issues in this view"}
                 </p>
-                <p className="max-w-xs text-micro text-muted-foreground-2">
-                  {narrowed
-                    ? "Try clearing a filter or searching for another term."
-                    : scope === "for_you" && allIssues.length > 0
-                      ? "Nothing needs you or is actively in progress right now."
-                      : "Create an issue to coordinate tasks across captains and crew threads."}
-                </p>
                 {scope === "for_you" && allIssues.length > 0 && !narrowed && (
                   <Button
                     type="button"

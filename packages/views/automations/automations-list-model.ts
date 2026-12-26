@@ -138,32 +138,18 @@ export function rowScheduleLabel(summary: string | undefined): string {
 /* Templates                                                                  */
 /* -------------------------------------------------------------------------- */
 
-export type TemplateKind = "schedule" | "webhook" | "github" | "lark";
-
 export interface AutomationTemplate {
   id: string;
   name: string;
   description: string;
-  kind: TemplateKind;
-  /** Kinds without a backend yet show "Coming soon" and cannot be picked. */
-  available: boolean;
   draft: Omit<CreateAutomationInput, "captainId" | "projectId" | "targetKind">;
 }
-
-export const TEMPLATE_KIND_LABEL: Record<TemplateKind, string> = {
-  schedule: "Schedule",
-  webhook: "Webhook",
-  github: "GitHub",
-  lark: "Lark",
-};
 
 export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
   {
     id: "daily-pr-sweep",
     name: "Daily PR sweep",
     description: "Review open pull requests, nudge stale ones and ask before merging",
-    kind: "schedule",
-    available: true,
     draft: {
       name: "Daily PR sweep",
       instructions:
@@ -178,8 +164,6 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
     id: "weekly-deps",
     name: "Weekly dependency updates",
     description: "Prepare small, safe dependency updates on a weekly cadence",
-    kind: "schedule",
-    available: true,
     draft: {
       name: "Weekly dependency updates",
       instructions:
@@ -192,8 +176,6 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
     id: "nightly-flaky",
     name: "Nightly flaky-test report",
     description: "Find tests that failed then passed on retry and file the worst ones",
-    kind: "schedule",
-    available: true,
     draft: {
       name: "Nightly flaky-test report",
       instructions:
@@ -207,8 +189,6 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
     id: "release-notes",
     name: "Release notes draft",
     description: "Draft release notes from pull requests merged since the last tag",
-    kind: "schedule",
-    available: true,
     draft: {
       name: "Release notes draft",
       instructions: "Draft release notes from pull requests merged since the last tag, grouped by area, in plain language. Post the draft here for review.",
@@ -216,32 +196,8 @@ export const AUTOMATION_TEMPLATES: readonly AutomationTemplate[] = [
       triggers: [{ kind: "schedule", cron: "0 16 * * 5" }],
     },
   },
-  {
-    id: "github-issue-pr",
-    name: "GitHub issue to PR",
-    description: "Turn implementation-ready issues into scoped pull requests",
-    kind: "github",
-    available: false,
-    draft: { name: "GitHub issue to PR", instructions: "", triggers: [] },
-  },
-  {
-    id: "lark-triage",
-    name: "Lark channel triage",
-    description: "Classify questions in a Lark group and draft answers from the repository",
-    kind: "lark",
-    available: false,
-    draft: { name: "Lark channel triage", instructions: "", triggers: [] },
-  },
-  {
-    id: "webhook-triage",
-    name: "Custom webhook triage",
-    description: "Classify and triage external events sent to a secret webhook",
-    kind: "webhook",
-    available: false,
-    draft: { name: "Custom webhook triage", instructions: "", triggers: [] },
-  },
 ];
 
 export function findTemplate(id: string | null | undefined): AutomationTemplate | undefined {
-  return AUTOMATION_TEMPLATES.find((t) => t.id === id && t.available);
+  return AUTOMATION_TEMPLATES.find((t) => t.id === id);
 }

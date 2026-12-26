@@ -54,6 +54,7 @@ import {
   AUTOMATIONS_VIEWS,
   AUTOMATION_GROUP_LABEL,
   DEFAULT_DISPLAY,
+  AUTOMATION_TEMPLATES,
   activeAutomationFilterKinds,
   automationGroup,
   effectiveCreator,
@@ -67,7 +68,7 @@ import {
   type AutomationsFilters,
   type AutomationsView,
 } from "./automations-list-model";
-import { TemplateRow, useAutomationTemplates } from "./automation-templates";
+import { TemplateRow } from "./automation-templates";
 import { NewAutomationDialog } from "./new-automation-dialog";
 import { PersonAvatar } from "./person-avatar";
 
@@ -345,7 +346,6 @@ export function AutomationsBoard({
   captainId?: string;
   showTemplates?: boolean;
 }): React.JSX.Element {
-  const templates = useAutomationTemplates();
   const [localView, setLocalView] = React.useState<AutomationsView>("all");
   const [localFilters, setLocalFilters] = React.useState<AutomationsFilters>({});
   const view = viewProp ?? localView;
@@ -543,15 +543,9 @@ export function AutomationsBoard({
         <ListSkeleton />
       ) : (
         <div className="flex flex-col gap-1 px-2" data-slot="automations-groups">
-          {groups.length === 0 && (
+          {groups.length === 0 && (query || view === "scheduled") && (
             <div className="px-3 py-6 text-center text-label text-muted-foreground-2" data-slot="automations-empty">
-              {query
-                ? "No automations match"
-                : view === "scheduled"
-                  ? "Nothing scheduled"
-                  : view === "mine"
-                    ? "You have no automations yet. Start from a template below."
-                    : "No automations yet. Start from a template below."}
+              {query ? "No automations match" : "Nothing scheduled"}
             </div>
           )}
           {groups.map((g) => {
@@ -579,9 +573,9 @@ export function AutomationsBoard({
 
           {showTemplates && (
             <section className="mt-1" data-slot="automations-templates">
-              <GroupHeader label="Templates" count={templates.length} />
+              <GroupHeader label="Templates" count={AUTOMATION_TEMPLATES.length} />
               <div className="flex flex-col py-0.5">
-                {templates.map((t) => (
+                {AUTOMATION_TEMPLATES.map((t) => (
                   <TemplateRow key={t.id} t={t} />
                 ))}
               </div>

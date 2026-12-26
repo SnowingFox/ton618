@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, Download, KeyRound, RefreshCw } from "lucide-react";
 import {
+  Hint,
   Button,
   ClaudeCodeLogo,
   CodexLogo,
@@ -58,23 +59,22 @@ export interface OnboardingModelsStepProps {
   onSaveByok: (e: React.FormEvent) => void;
 }
 
-const WEB_SUBSCRIPTION_ROWS = [
+const WEB_SUBSCRIPTION_ROWS: { id: "claude" | "codex" | "grok"; name: string; hint?: string; logo: React.ReactNode }[] = [
   {
-    id: "claude" as const,
+    id: "claude",
     name: "Claude Code",
-    subtitle: "Claude Pro / Max subscription",
     logo: <ClaudeCodeLogo mono className="size-4 text-foreground" />,
   },
   {
-    id: "codex" as const,
+    id: "codex",
     name: "ChatGPT",
-    subtitle: "Codex on your computer",
+    hint: "With Codex on your computer",
     logo: <CodexLogo className="size-4 text-foreground" />,
   },
   {
-    id: "grok" as const,
+    id: "grok",
     name: "Grok",
-    subtitle: "SuperGrok or X Premium with OpenCode",
+    hint: "SuperGrok or X Premium, with OpenCode",
     logo: <ProviderLogo provider="xai" size={16} mono />,
   },
 ];
@@ -107,7 +107,6 @@ export function OnboardingModelsStep({
     <div className="flex flex-col gap-5">
       <StepHeader
         title="Bring a model subscription"
-        description="Use plans you already pay for. Magpie relays them from your device; nothing is billed by us."
         action={
           isDesktop && hasLocalProbe ? (
             <Button
@@ -203,14 +202,7 @@ export function OnboardingModelsStep({
                   <div className="flex items-center justify-between gap-3 px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <IconTile>{row.logo}</IconTile>
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-label font-medium text-foreground">
-                          {row.name}
-                        </span>
-                        <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:line-clamp-1">
-                          {row.subtitle}
-                        </span>
-                      </div>
+                      <span className="min-w-0 text-label font-medium text-foreground">{row.hint ? <Hint text={row.hint}>{row.name}</Hint> : row.name}</span>
                     </div>
                   </div>
                   <div className="px-4 pb-3.5 pl-[60px]">
@@ -268,11 +260,9 @@ export function OnboardingModelsStep({
               <span className="text-label font-medium text-foreground">
                 Add an API key (BYOK)
               </span>
-              <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:truncate">
-                {savedByokLabels.length > 0
-                  ? `Added: ${savedByokLabels.join(", ")}`
-                  : "Anthropic, OpenAI, OpenRouter, Gemini or DeepSeek"}
-              </span>
+              {savedByokLabels.length > 0 && (
+                <span className="line-clamp-2 text-caption text-muted-foreground-2 sm:truncate">Added: {savedByokLabels.join(", ")}</span>
+              )}
             </div>
           </div>
           <ChevronDown

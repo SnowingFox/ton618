@@ -37,6 +37,7 @@ import {
   PanelIconButton,
   type BotIdentity,
 } from "../issue-primitives";
+import { DeleteIssueQuestion } from "./delete-issue-question";
 import { IssueActivity } from "./issue-activity";
 import { IssueAskCard } from "./issue-ask-card";
 import { IssueCommentComposer } from "./issue-comment-composer";
@@ -125,6 +126,7 @@ export function IssueDetailTab({
   const platform = usePlatform();
   const detailQuery = useIssue(issueIdOrCode);
   const deleteIssue = useDeleteIssue();
+  const [askedAbout, setAskedAbout] = React.useState<string | null>(null); // the issue that the open question is about
   const detail = detailQuery.data;
   const issue = detail?.issue;
   const { patch } = useIssuePatch(issue);
@@ -180,9 +182,9 @@ export function IssueDetailTab({
   };
 
   const handleDelete = () => {
-    if (!window.confirm(`Delete ${issue.code}? This can't be undone.`)) return;
     deleteIssue.mutate(issue.id, {
       onSuccess: () => {
+        setAskedAbout(null);
         toast.success(`Deleted ${issue.code}`);
         onClose();
       },
@@ -300,7 +302,7 @@ export function IssueDetailTab({
                   variant="destructive"
                   className="text-caption"
                   disabled={deleteIssue.isPending}
-                  onClick={handleDelete}
+                  onClick={() => setAskedAbout(issue.id)}
                 >
                   <Trash2 className="size-3.5" />
                   Delete issue
@@ -360,6 +362,13 @@ export function IssueDetailTab({
       </PanelScrollArea>
 
       <IssueCommentComposer issue={issue} bots={bots} crew={crew} />
+      <DeleteIssueQuestion
+        issue={issue}
+        open={askedAbout === issue.id}
+        pending={deleteIssue.isPending}
+        onOpenChange={(open) => !open && setAskedAbout(null)}
+        onDelete={handleDelete}
+      />
     </div>
   );
 }

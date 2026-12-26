@@ -156,8 +156,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     const qc = seedClient(account);
 
     const billingHtml = renderWithClient(qc, <BillingSettings />);
-    expect(billingHtml).toContain("Payments aren’t set up yet");
-    expect(billingHtml).toContain("Paid plans open once payments are set up on this server.");
+    expect(billingHtml.split("can’t be bought on this server yet")).toHaveLength(2); // said once
     expect(billingHtml).toContain("Included machine minutes");
     expect(billingHtml).toContain("Included model credits");
     expect(billingHtml).toContain("Model credits");
@@ -167,7 +166,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("$100");
     expect(billingHtml).toContain("$200");
     expect(billingHtml).toContain("Current plan");
-    expect(billingHtml).toContain("Out-of-credits &amp; fallback policy");
+    expect(billingHtml).toContain("When credits run out");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
     expect(creditsLeft(account, makeSummary(account))).toMatchObject({ label: "Credits left", value: "$0" });
@@ -200,7 +199,7 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).not.toContain("Current plan");
     expect(billingHtml).not.toContain("$200");
     expect(billingHtml).not.toContain("$20");
-    expect(billingHtml).not.toContain("Out-of-credits &amp; fallback policy");
+    expect(billingHtml).not.toContain("When credits run out");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
     expect(creditsLeft(account, makeSummary(account, true))).toBeNull();

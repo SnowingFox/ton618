@@ -8,6 +8,7 @@ import {
   useAuthProviders,
   useBillingAccount,
   useBillingPlans,
+  useBootstrap,
   useCheckoutPlan,
   useCompleteOnboarding,
   useCodeProvider,
@@ -38,6 +39,8 @@ import {
   ONBOARDING_STEPS,
   STEP_NAMES,
   TOTAL_STEPS,
+  nextStep,
+  onboardingSteps,
   clearOnboardingDraft,
   groupLocalImportSources,
   isValidEmail,
@@ -59,6 +62,7 @@ export function useOnboardingWizard() {
 
   const authMe = useAuthMe();
   const providers = useAuthProviders({ retry: false });
+  const bootstrap = useBootstrap();
   const billingPlans = useBillingPlans({ retry: false });
   const billing = useBillingAccount({ retry: false });
   const included = hasIncludedPlan(billing.data);
@@ -87,7 +91,7 @@ export function useOnboardingWizard() {
 
   const initialDraft = React.useMemo(() => loadOnboardingDraft(), []);
 
-  const [step, setStep] = React.useState<number>(initialStep);
+  const [chosenStep, setStep] = React.useState<number>(initialStep);
   const [workspaceKind, setWorkspaceKind] = React.useState<"personal" | "team">(
     initialDraft.workspaceKind ?? "personal",
   );
@@ -123,9 +127,17 @@ export function useOnboardingWizard() {
 
   // Step 5 (Skills): local Skills & MCP import state
   const [discovery, setDiscovery] = React.useState<LocalDiscoveryResult | null>(null);
-  const [discoveryAttempted, setDiscoveryAttempted] = React.useState(false);
+  const discoveryAttempted = React.useRef(false);
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
   const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
+  const steps = onboardingSteps({
+    // Only the desktop app and a local server can read somebody's folders. The server's own answer counts as soon as it is there.
+    skills: discovery ? !discovery.desktopRequired : platform.isDesktop || bootstrap.data?.authMode !== "jwt",
+    plan: paidPlansAvailable,
+  });
+  // A step that isn't there (an older address, or an answer that came later) leads to the next one.
+  const step = steps.includes(chosenStep) ? chosenStep : nextStep(steps, chosenStep, 1);
+  const lastStep = step === steps[steps.length - 1];
   // TON-126: sharing into the active workspace needs owner/admin there (an invited member
   // onboards into the team they joined); everyone else imports to their personal library.
   const canShareImport = canChangeWorkspaceConfig(authMe.data);
@@ -214,7 +226,6 @@ export function useOnboardingWizard() {
   discoverMutateRef.current = discoverLocal.mutate;
 
   const runLocalDiscovery = React.useCallback(() => {
-    setDiscoveryAttempted(true);
     setImportDone(null);
     discoverMutateRef.current(undefined, {
       onSuccess: (res) => {
@@ -237,10 +248,10 @@ export function useOnboardingWizard() {
   }, [platform.isDesktop]);
 
   React.useEffect(() => {
-    if (step === S.skills && !discoveryAttempted) {
-      runLocalDiscovery();
-    }
-  }, [step, discoveryAttempted, runLocalDiscovery]);
+    if (discoveryAttempted.current) return;
+    discoveryAttempted.current = true;
+    runLocalDiscovery(); // at once: it decides whether there is a step for it
+  }, [runLocalDiscovery]);
 
   const canAdvance = React.useMemo(() => {
     if (step === 1 && workspaceKind === "team") {
@@ -254,18 +265,18 @@ export function useOnboardingWizard() {
 
   const goNext = React.useCallback(() => {
     if (!canAdvance) return;
-    setStep((s) => Math.min(TOTAL_STEPS, s + 1));
-  }, [canAdvance]);
+    setStep(nextStep(steps, step, 1));
+  }, [canAdvance, steps, step]);
 
   const goBack = React.useCallback(() => {
-    setStep((s) => Math.max(1, s - 1));
-  }, []);
+    setStep(nextStep(steps, step, -1));
+  }, [steps, step]);
 
   // Keyboard Enter navigation (respects inputs that consume Enter, dialogs, or plan cards)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (step >= TOTAL_STEPS) return;
+      if (lastStep) return;
       // The device step has its own forms (SSH host: Enter tests the connection); Continue
       // and Skip are explicit there.
       if (step === S.device) return;
@@ -281,7 +292,7 @@ export function useOnboardingWizard() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [step, canAdvance, goNext]);
+  }, [step, lastStep, canAdvance, goNext]);
 
   const handleEnrollRelay = async () => {
     if (!platform.desktopAuth) return;
@@ -531,6 +542,8 @@ export function useOnboardingWizard() {
 
   return {
     step,
+    steps,
+    lastStep,
     setStep,
     stepName: step === S.github && codeProvider ? `${codeProvider.name} & essentials` : (STEP_NAMES[step - 1] ?? ""),
     canAdvance,
@@ -607,8 +620,6 @@ export function useOnboardingWizard() {
     setInviteEmails,
     // Step 7
     billingLoading: billing.isLoading,
-    included,
-    includedPlanName: billing.data?.plan.name,
     official,
     paidPlansAvailable,
     interval,

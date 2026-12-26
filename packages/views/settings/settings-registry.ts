@@ -175,16 +175,6 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     ],
   },
   {
-    slug: "git",
-    path: "/settings/git",
-    group: "machines",
-    title: "Git & Worktrees",
-    description: "Worktree isolation and a link to diff display preferences.",
-    rows: [
-      { title: "Worktree isolation", keywords: ["branch", "worktree", "git"] },
-    ],
-  },
-  {
     slug: "api-keys",
     path: "/settings/api-keys",
     group: "administration",
@@ -252,6 +242,7 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
 
 const MOVED: Readonly<Record<string, string>> = {
   "/settings/devboxes": "/settings/machines",
+  "/settings/git": "/settings/appearance",
   "/settings/account/integrations/gitlab": "/settings/account/integrations",
   "/settings/integrations/git-hosts": "/settings/account/integrations",
 };

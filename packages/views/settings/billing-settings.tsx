@@ -71,21 +71,10 @@ export function BillingSettings(): React.JSX.Element {
     }
   };
 
-  const billingDescription = [
-    "Plan",
-    "included machine minutes",
-    official ? "model credits" : "",
-    !included ? "balance" : "",
-    "and ledger.",
-  ]
-    .filter(Boolean)
-    .join(", ");
-
   return (
     <div className="@container flex min-w-0 flex-col gap-6">
       <SettingsPageHeader
         title="Billing"
-        description={billingDescription}
         actions={
           canManage && account && !included ? (
             <div className="flex flex-wrap items-center gap-2">

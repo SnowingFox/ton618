@@ -24,6 +24,19 @@ export const ONBOARDING_STEPS = {
 
 export const TOTAL_STEPS = 7;
 
+/** The steps that this person sees. A step where nothing can be done isn't one: no folders to read, or nothing to buy (TON-535). */
+export function onboardingSteps(has: { skills: boolean; plan: boolean }): number[] {
+  return Object.values(ONBOARDING_STEPS).filter((step) =>
+    step === ONBOARDING_STEPS.skills ? has.skills : step === ONBOARDING_STEPS.plan ? has.plan : true,
+  );
+}
+
+/** The step after or before `from`, which can itself be missing. At an end it stays there. */
+export function nextStep(steps: readonly number[], from: number, by: 1 | -1): number {
+  const next = by === 1 ? steps.find((step) => step > from) : steps.findLast((step) => step < from);
+  return next ?? (by === 1 ? steps[steps.length - 1]! : steps[0]!);
+}
+
 export const STEP_NAMES = [
   "Workspace",
   "Profile",

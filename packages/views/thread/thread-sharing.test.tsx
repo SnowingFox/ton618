@@ -210,8 +210,7 @@ describe("Share control (TON-116, TON-318)", () => {
     expect(render(<ThreadSharePanel thread={{ ...captain, captainKind: "workstream" }} />, me("u-ana"))).not.toContain(line);
     expect(render(<ThreadSharePanel thread={THREAD} />, me("u-ana"))).not.toContain(line);
     const html = render(<ThreadSharePanel thread={{ ...THREAD, visibility: "private" }} />, me("u-ana"));
-    expect(html).toContain("Private");
-    expect(html).toContain("Only people below can open it");
+    expect(html).toContain("Private, you and editors"); // the choice says itself who can open it
   });
 });
 

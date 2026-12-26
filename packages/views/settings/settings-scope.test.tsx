@@ -29,7 +29,7 @@ describe("Settings routes", () => {
   test("the two sidebars partition the full registry and agree with each deep link", () => {
     const account = ["account", "account-integrations", "general", "appearance", "shortcuts", "diagnostics", "updates"];
     const workspace = [
-      "workspace", "integrations", "models", "harnesses", "mcp", "machines", "git",
+      "workspace", "integrations", "models", "harnesses", "mcp", "machines",
       "api-keys", "usage", "billing",
     ];
     for (const scope of ["account", "workspace"] as const) {

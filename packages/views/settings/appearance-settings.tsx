@@ -73,7 +73,6 @@ export function AppearanceSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Appearance"
-        description="Customize light/dark mode, code typography, diff presentation, and surface effects."
       />
 
       {/* Theme Mode */}
@@ -81,7 +80,6 @@ export function AppearanceSettings(): React.JSX.Element {
         <SettingsCard>
           <SettingsRow
             title="Mode"
-            description="Choose light, dark, or match your operating system."
             control={
               <SegmentedControl aria-label="Theme mode">
                 {MODE_OPTIONS.map((opt) => {
@@ -108,7 +106,6 @@ export function AppearanceSettings(): React.JSX.Element {
         <SettingsCard>
           <SettingsRow
             title="Code font size"
-            description="Controls monospace font size in code blocks, diffs, and terminal output."
             stacked
             control={
               <div className="flex flex-col gap-2.5">
@@ -142,7 +139,6 @@ export function AppearanceSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Diff layout"
-            description="Choose unified or side-by-side split view in the Git Diff Drawer."
             control={
               <SegmentedControl aria-label="Diff layout">
                 {(["unified", "split"] as const).map((opt) => (
@@ -161,7 +157,7 @@ export function AppearanceSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Diff colors"
-            description="Switch to a colorblind-friendly blue/orange diff palette."
+            hint="Easier to tell apart when red and green look alike"
             control={
               <SegmentedControl aria-label="Diff colors">
                 {(
@@ -184,7 +180,6 @@ export function AppearanceSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Background effect"
-            description="Adds subtle atmospheric film grain inside the main workspace panel."
             control={
               <SegmentedControl aria-label="Background effect">
                 {(

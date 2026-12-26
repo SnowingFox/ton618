@@ -56,14 +56,12 @@ export function GeneralSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="General"
-        description="Default agent harness, composer behavior, and Home preferences."
       />
 
       <SettingsSection title="Composer Defaults">
         <SettingsCard>
           <SettingsRow
             title="Default harness"
-            description="Pre-selected coding agent for new threads."
             control={
               <Select
                 value={harness}
@@ -90,7 +88,7 @@ export function GeneralSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Default reasoning effort"
-            description="Initial depth for models supporting stepped reasoning."
+            hint="For models with reasoning levels"
             control={
               <Select
                 value={effort}
@@ -117,7 +115,7 @@ export function GeneralSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Send message with Enter"
-            description="When enabled, Enter submits and Shift+Enter inserts a newline. Otherwise use Cmd/Ctrl+Enter."
+            hint="Off: ⌘ or Ctrl with Enter sends"
             control={
               <Switch
                 checked={enterToSend}
@@ -132,7 +130,6 @@ export function GeneralSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Model picker grouping"
-            description="Group models by delivery route (Magpie, Codex plan, BYOK) or by model family."
             control={
               <Select
                 value={modelGrouping}
@@ -162,7 +159,6 @@ export function GeneralSettings(): React.JSX.Element {
         <SettingsCard>
           <SettingsRow
             title="Welcome quick-start pills"
-            description="Show quick-start project and onboarding pills on the Home screen."
             control={
               <Button
                 type="button"

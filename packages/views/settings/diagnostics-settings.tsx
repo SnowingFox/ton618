@@ -58,7 +58,6 @@ export function DiagnosticsSettings(): React.JSX.Element {
     <div className="flex flex-col gap-6">
       <SettingsPageHeader
         title="Diagnostics"
-        description="Control-plane connectivity, WebSocket health, storage provider, and desktop daemon status."
         actions={
           <Button
             type="button"
@@ -193,7 +192,6 @@ export function DiagnosticsSettings(): React.JSX.Element {
 
           <SettingsRow
             title="Auth Mode"
-            description="Server authentication mode from /api/bootstrap."
             control={
               <Badge variant="secondary">
                 {bootstrapQuery.data?.authMode || "local"}

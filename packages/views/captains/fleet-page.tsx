@@ -159,12 +159,7 @@ export function FleetPage(): React.JSX.Element {
                 <span className="grid size-9 place-items-center rounded-[var(--radius-card)] border border-dashed border-border-3 text-muted-foreground-2">
                   <Plus className="size-4" />
                 </span>
-                <span className="flex flex-col">
-                  <span className="text-label font-medium text-foreground">Create a Captain</span>
-                  <span className="text-caption text-muted-foreground-2">
-                    A captain keeps its own soul and memory, hands code to crew threads, and tells you when something needs you.
-                  </span>
-                </span>
+                <span className="text-label font-medium text-foreground">Create a Captain</span>
               </Pressable>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -174,23 +169,19 @@ export function FleetPage(): React.JSX.Element {
           </SettingsSection>
 
           {/* Background tasks */}
-          <SettingsSection title="Active background tasks" count={tasks.length}>
-            {tasks.length === 0 ? (
-              <EmptyLine>No subagents, shells or monitors running.</EmptyLine>
-            ) : (
+          {tasks.length > 0 && (
+            <SettingsSection title="Active background tasks" count={tasks.length}>
               <SettingsCard>
                 {tasks.map((task, i) => (
                   <TaskRow
                     key={task.id ?? task.taskId ?? i}
                     task={task}
-                    threadTitle={
-                      summary?.threads.find((t) => t.threadId === task.threadId)?.title
-                    }
+                    threadTitle={summary?.threads.find((t) => t.threadId === task.threadId)?.title}
                   />
                 ))}
               </SettingsCard>
-            )}
-          </SettingsSection>
+            </SettingsSection>
+          )}
 
           {/* All threads */}
           <SettingsSection
@@ -208,7 +199,7 @@ export function FleetPage(): React.JSX.Element {
           >
             {threads.length === 0 ? (
               <EmptyLine>
-                {fleetQuery.isLoading ? "Loading…" : "Nothing here right now."}
+                {fleetQuery.isLoading ? "Loading…" : "No threads"}
               </EmptyLine>
             ) : (
               <SettingsCard>
