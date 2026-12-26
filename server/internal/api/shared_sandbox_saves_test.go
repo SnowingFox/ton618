@@ -239,7 +239,7 @@ func TestAServerSaveAsksWhatHoldsNow(t *testing.T) {
 		says   string
 		later  func(d *savedDisk) // after that it works ("" = never)
 	}{
-		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "forge.example.com", nil},
+		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "has to connect Forge to use team/app", nil},
 		"the project has another repository": {func(d *savedDisk) {
 			d.sql(`UPDATE projects SET repo_url = 'https://forge.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
 		}, "another project, repository or branch", nil},
@@ -492,7 +492,7 @@ func TestAServerSaveAsksAgainRightBeforeItWrites(t *testing.T) {
 		"the project has another repository": {func(d *savedDisk) {
 			d.sql(`UPDATE projects SET repo_url = 'https://forge.example.com/team/other.git' WHERE id = $1`, d.joined.ProjectID)
 		}, "another project, repository or branch"},
-		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "forge.example.com"},
+		"the person lost the right to push": {func(d *savedDisk) { d.forge.forget(d.creator.ID) }, "has to connect Forge to use team/app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newSavedDisk(t)

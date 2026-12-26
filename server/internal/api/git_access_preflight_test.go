@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -37,11 +38,19 @@ func TestWorkOfSomeoneWhoLeftSaysSo(t *testing.T) {
 			t.Errorf("git, %s: token %v, %s", repo, got != "", code)
 		}
 	}
-	for path, tok := range map[string]string{"/api/github/pulls": hub.token, "/api/git-hosts/pulls": lab.token} {
-		rec := f.call("POST", path, tok, `{"head":"feat/x","base":"main","title":"T"}`)
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), left) {
-			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
-		}
+	pull := func(path, token string) *httptest.ResponseRecorder {
+		return f.call("POST", path, token, `{"head":"feat/x","base":"main","title":"T"}`)
+	}
+	if rec := pull("/api/github/pulls", hub.token); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), left) {
+		t.Errorf("a pull request: %d %s", rec.Code, rec.Body)
+	}
+	if rec := pull("/api/git-hosts/pulls", lab.token); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "git_host_unsupported") {
+		t.Errorf("a pull request on a host that isn't the server's: %d %s", rec.Code, rec.Body)
+	}
+	f.onForge(gitLabStub) // a build with a host of its own
+	forge := f.liveTurn(f.project(forgePrivate), f.ada, f.ada, nil)
+	if rec := pull("/api/git-hosts/pulls", forge.token); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), left) {
+		t.Errorf("a pull request on the server's own host: %d %s", rec.Code, rec.Body)
 	}
 }
 
