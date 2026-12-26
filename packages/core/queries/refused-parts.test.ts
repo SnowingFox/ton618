@@ -37,6 +37,21 @@ describe("a refused part of a thread", () => {
       assert.deepEqual(await after(key, error(503, "database_away")), { cached: true, stream: true });
     });
   }
+  test("a crew page whose captain is private keeps its lists: nothing of the captain was there", async () => {
+    client = createDefaultQueryClient();
+    const list = queryKeys.threads.list();
+    client.setQueryData(list, [{ id: "crew", captainId: "private" }]);
+    const refused = { queryKey: queryKeys.bots.prs("private"), queryFn: () => Promise.reject(error(404, "not_found")), retry: false };
+    await client.fetchQuery(refused).catch(() => undefined);
+    assert.equal(client.getQueryState(list)?.isInvalidated, false);
+  });
+  test("a chat that is only kept in memory goes too", async () => {
+    client = createDefaultQueryClient();
+    client.setQueryData(queryKeys.threads.detail("kept"), { thread: { id: "kept", title: "SECRET" } });
+    const refused = { queryKey: queryKeys.bots.prs("kept"), queryFn: () => Promise.reject(error(404, "not_found")), retry: false };
+    await client.fetchQuery(refused).catch(() => undefined);
+    assert.equal(client.getQueryData(queryKeys.threads.detail("kept")), undefined);
+  });
   test("a step that is gone is only that step", async () => {
     assert.deepEqual(await after(OUTPUT, error(404, "step_not_found")), { cached: true, stream: true });
   });

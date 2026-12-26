@@ -112,7 +112,7 @@ export function dropRefusedThread(client: QueryClient, error: unknown, query: Qu
   const id = refusedAsAWhole(error, query.queryKey);
   if (typeof id !== "string") return;
   notifyManager.batch(() => closeSharedRefs(client, error, id));
-  const shown = query.queryKey[1] !== "detail" || query.state.data !== undefined || id in useThreadStreamStore.getState().threads;
+  const shown = query.state.data !== undefined || client.getQueryData(["threads", "detail", id]) !== undefined || id in useThreadStreamStore.getState().threads;
   query.setState({ data: undefined, dataUpdatedAt: 0 });
   if (shown) {
     forgetThread(client, id, query);
