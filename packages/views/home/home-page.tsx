@@ -223,9 +223,9 @@ export function HomePage(): React.JSX.Element {
       "main";
 
   const onOneComputer = staysOnComputer(selectedProject);
-  const offline = isAway(activeTarget);
-  const cloudBranch = selectedProject?.repoUrl?.trim() ? selectedProject.defaultBranch || "main" : undefined;
   const localWork = useLocalWorkOffer(selectedProject, isCloudAuto);
+  const offline = isAway(activeTarget) || localWork.away;
+  const cloudBranch = selectedProject?.repoUrl?.trim() ? selectedProject.defaultBranch || "main" : undefined;
   useCloudModel({ onCloud: isCloudAuto, models, harness, modelKey, routeId, setModel });
   const selectedModelEntry = findModelEntry(models, modelKey, routeId);
   const usesOfficialSelected = isOfficialSelection(
@@ -468,13 +468,13 @@ export function HomePage(): React.JSX.Element {
               value={isCloudAuto ? IN_CLOUD : activeTarget?.id}
               loading={(placeLoading || projectState === "loading") && !deviceChosen}
               cloud={cloudEnabled}
-              computers={targets.map((t) => menuComputer(t))}
+              computers={targets.map((t) => menuComputer(t, selectedProject))}
               fixed={onOneComputer}
               problem={placeProblem}
               branch={cloudBranch}
               localWork={localWork}
               onPick={(value) => setSelectedTargetId(value === IN_CLOUD ? CLOUD_AUTO_TARGET_ID : value)}
-              onAddDevice={() => setAddDeviceOpen(true)}
+              onAddDevice={targetsQuery.data && (() => setAddDeviceOpen(true))}
             />
 
             {/* Right-aligned Visibility toggle + RepoBranchSelect */}

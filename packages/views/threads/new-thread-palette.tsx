@@ -39,6 +39,8 @@ import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
 import { PastedCards, UnsavedDraftNote } from "../composer/pasted-card";
 import { usePastedDraft } from "../composer/use-pasted-draft";
 import { useStableCallback } from "../composer/use-stable-callback";
+import { deviceTargetId } from "../machines/device-pairing";
+import { AddDeviceDialog } from "../machines/devices-section";
 import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
 import { DEVICES_UNKNOWN, PROJECT_GONE, pickedProject, startPlace, staysOnComputer } from "../projects/project-access-model";
 import { isAway, isMachineTarget } from "../devboxes/devbox-utils";
@@ -170,8 +172,9 @@ function NewThreadPaletteBody({
     cloudEnabled: cloudLoading ? undefined : cloudEnabled,
   });
   const onOneComputer = staysOnComputer(project);
-  const cantStart = isAway(target) || Boolean(placeProblem);
   const localWork = useLocalWorkOffer(project, onCloud);
+  const cantStart = isAway(target) || localWork.away || Boolean(placeProblem);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   const branch = selectedBranch || project?.defaultBranch || "";
   // The model a send would use: the chosen one when it fits the harness, else the same pick the
   // composer makes (so a fresh session still shows a real model, not an empty chip).
@@ -309,13 +312,15 @@ function NewThreadPaletteBody({
           value={onCloud ? IN_CLOUD : target?.id}
           loading={(placeLoading || projectState === "loading") && !deviceChosen}
           cloud={cloudEnabled}
-          computers={devices.map((t) => menuComputer(t))}
+          computers={devices.map((t) => menuComputer(t, project))}
           fixed={onOneComputer}
           problem={placeProblem}
           branch={project?.repoUrl?.trim() ? branch || "main" : undefined}
           localWork={localWork}
           onPick={(value) => setSelectedTargetId(value === IN_CLOUD ? CLOUD_AUTO_TARGET_ID : value)}
+          onAddDevice={targetsQuery.data && (() => setAddDeviceOpen(true))}
         />
+        <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} onStartThread={(device) => setSelectedTargetId(deviceTargetId(device))} />
         {branch && !onOneComputer && (
           <span className="inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5 font-mono" data-slot="palette-branch">
             <GitBranch className="size-3.5 shrink-0" />

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Check, ChevronDown, Cloud, Container, FileDiff, GitBranch, Laptop, Lock, MonitorSmartphone, Server } from "lucide-react";
-import type { ExecutionTarget } from "@ton618/core";
+import { useTargetChecks, type ExecutionTarget, type Project } from "@ton618/core";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,7 +16,8 @@ import {
 } from "@ton618/ui";
 import type { LocalWorkOffer } from "../cloud/local-work-offer";
 import { useLongPress } from "../common/use-long-press";
-import { isAway } from "../devboxes/devbox-utils";
+import { getDevboxSubtitle, isAway, needsCheck } from "../devboxes/devbox-utils";
+import { projectFolderLabel } from "./new-project-model";
 
 // Where a new thread or workstream runs: the same chip and the same menu on Home, in New thread and in New workstream
 // (TON-533). States are a dot or a word, never a sentence.
@@ -28,12 +29,16 @@ export interface MenuComputer {
   name: string;
   kind: ExecutionTarget["kind"];
   status?: ExecutionTarget["status"];
-  /** Away right now: nothing can start there. */
+  /** It doesn't answer: nothing can start there. */
   away?: boolean;
+  /** For its tooltip: the project's folder there. */
+  folder?: string;
+  target?: ExecutionTarget;
 }
 
-export function menuComputer(target: ExecutionTarget, value = target.id): MenuComputer {
-  return { value, name: target.name, kind: target.kind, status: target.status, away: isAway(target) };
+export function menuComputer(target: ExecutionTarget, project?: Project | null, value = target.id): MenuComputer {
+  const folder = projectFolderLabel(project, target.id) ?? getDevboxSubtitle(target);
+  return { value, name: target.name, kind: target.kind, status: target.status, away: isAway(target), folder, target };
 }
 
 function ComputerIcon({ kind, className }: { kind: MenuComputer["kind"]; className?: string }): React.JSX.Element {
@@ -65,6 +70,7 @@ export interface MachineMenuProps {
   branch?: string;
   localWork: LocalWorkOffer;
   onPick: (value: string) => void;
+  /** Offered as the last entry to a person without any computer. Undefined: it isn't known yet. */
   onAddDevice?: () => void;
   align?: "start" | "end";
   className?: string;
@@ -75,7 +81,10 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const onCloud = value === IN_CLOUD;
   const computer = onCloud ? undefined : computers.find((c) => c.value === value);
-  const offline = Boolean(computer?.away);
+  const offline = onCloud ? localWork.away : Boolean(computer?.away);
+  // Asked while the menu is open. The chosen one also without it: a chip that says "Offline" has to change by itself.
+  const inView = open ? computers : computer?.away ? [computer] : [];
+  useTargetChecks(inView.flatMap((c) => (c.target && needsCheck(c.target) ? [c.target] : [])));
   const chip = cn(
     "inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90",
     (offline || (!loading && !onCloud && !computer)) && "text-muted-foreground-3",
@@ -90,6 +99,7 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
     <>
       <Cloud aria-hidden="true" className="size-3.5 shrink-0" />
       <span className="truncate">Cloud{localWork.on ? ` + ${localWork.view?.count ?? "local"}` : ""}</span>
+      {offline && <span className="shrink-0">Offline</span>}
     </>
   ) : computer ? (
     <>
@@ -107,7 +117,7 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
 
   if (fixed) {
     return (
-      <span data-slot={slot} data-fixed="" title={problem} className={chip}>
+      <span data-slot={slot} data-fixed="" title={problem ?? computer?.folder} className={chip}>
         {label}
       </span>
     );
@@ -142,7 +152,17 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
           </DropdownMenuItem>
         )}
         {computers.map((c) => (
-          <DropdownMenuItem key={c.value} data-slot="computer-place" disabled={c.away} onClick={() => onPick(c.value)}>
+          <DetailedItem
+            key={c.value}
+            data-slot="computer-place"
+            slot="computer-details"
+            side="right"
+            facts={c.folder ? [[null, c.folder]] : []}
+            disabled={c.away}
+            className="data-[disabled]:pointer-events-auto data-[disabled]:bg-transparent" // its tooltip, and no hover
+            onPick={() => onPick(c.value)}
+            onEscape={() => setOpen(false)}
+          >
             <ComputerIcon kind={c.kind} />
             {row(
               <>
@@ -152,14 +172,8 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
               c.away && <span className="shrink-0">Offline</span>,
               c.value === value,
             )}
-          </DropdownMenuItem>
+          </DetailedItem>
         ))}
-        {computers.length === 0 && onAddDevice && (
-          <DropdownMenuItem data-slot="add-device-entry" onClick={onAddDevice}>
-            <MonitorSmartphone aria-hidden="true" className="size-3.5 shrink-0" />
-            {row("Add a device")}
-          </DropdownMenuItem>
-        )}
         {hasCheckout && (
           <>
             <DropdownMenuSeparator />
@@ -173,25 +187,39 @@ export function MachineMenu(props: MachineMenuProps): React.JSX.Element {
             <LocalChangesItem offer={localWork} onPick={() => localWork.setOn(branch ? true : !localWork.on)} onEscape={() => setOpen(false)} />
           </>
         )}
+        {computers.length === 0 && onAddDevice && (
+          <>
+            {(cloud || hasCheckout) && <DropdownMenuSeparator />}
+            <DropdownMenuItem data-slot="add-device-entry" onClick={onAddDevice}>
+              <MonitorSmartphone aria-hidden="true" className="size-3.5 shrink-0" />
+              {row("Add a device")}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** What comes along and what stays is in its tooltip, on a touch screen after a long press. */
-function LocalChangesItem({ offer, onPick, onEscape }: { offer: LocalWorkOffer; onPick: () => void; onEscape: () => void }): React.JSX.Element | null {
+/** A menu row that says more in a tooltip, on a touch screen after a long press. */
+function DetailedItem({ facts, slot, side, onPick, onEscape, className, children, ...item }: {
+  /** Label and text; a label may be missing. */
+  facts: readonly (readonly [string | null, string])[];
+  slot: string;
+  side: "right" | "bottom";
+  onPick: () => void;
+  onEscape: () => void;
+  disabled?: boolean;
+  "data-slot": string;
+  className?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
   const id = React.useId();
   const [open, setOpen] = React.useState(false);
   const longPress = useLongPress(() => setOpen(true));
-  const { view, on } = offer;
-  if (!view) return null;
-  const facts = [
-    [`From ${view.device}`, view.comes],
-    ["Stays there", view.stays],
-  ] as const;
   return (
     <Tooltip
-      open={open}
+      open={open && facts.length > 0}
       onOpenChange={(next, { reason }) => {
         setOpen(next);
         if (!next && reason === "escape-key") onEscape(); // one Escape closes the menu, not only the tooltip
@@ -200,8 +228,9 @@ function LocalChangesItem({ offer, onPick, onEscape }: { offer: LocalWorkOffer; 
       <TooltipTrigger
         render={
           <DropdownMenuItem
-            data-slot="local-work"
-            aria-describedby={id}
+            {...item}
+            className={className}
+            aria-describedby={facts.length > 0 ? id : undefined}
             {...longPress.props}
             onClick={(event) => {
               if (longPress.endedByClick()) event.preventBaseUIHandler(); // the menu stays open to read it
@@ -210,23 +239,33 @@ function LocalChangesItem({ offer, onPick, onEscape }: { offer: LocalWorkOffer; 
           />
         }
       >
-        <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="flex-1 truncate text-foreground">With local changes</span>
-        {view.count !== undefined && <span className="shrink-0 text-muted-foreground-2 tabular-nums">{view.count}</span>}
-        {on && <Check aria-label="Selected" className="size-3.5 shrink-0 text-foreground" />}
+        {children}
         <span id={id} hidden>
-          {facts.map(([label, text]) => `${label}: ${text}.`).join(" ")}
+          {facts.map(([label, text]) => `${label ? `${label}: ` : ""}${text}.`).join(" ")}
         </span>
       </TooltipTrigger>
-      <TooltipContent side="bottom" align="start" data-slot="local-work-details" className="flex max-w-60 flex-col items-start gap-1.5 text-left">
+      <TooltipContent side={side} align={side === "bottom" ? "start" : "center"} data-slot={slot} className="flex max-w-60 flex-col items-start gap-1.5 text-left">
         {facts.map(([label, text]) => (
-          <span key={label} className="flex min-w-0 flex-col">
-            <span className="opacity-65">{label}</span>
-            <span className="break-words">{text}</span>
+          <span key={text} className="flex min-w-0 flex-col">
+            {label && <span className="opacity-65">{label}</span>}
+            <span className="break-words [overflow-wrap:anywhere]">{text}</span>
           </span>
         ))}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+function LocalChangesItem({ offer, onPick, onEscape }: { offer: LocalWorkOffer; onPick: () => void; onEscape: () => void }): React.JSX.Element | null {
+  const { view, on, away } = offer;
+  if (!view) return null;
+  return (
+    <DetailedItem data-slot="local-work" slot="local-work-details" side="bottom" facts={[[`From ${view.device}`, view.comes], ["Stays there", view.stays]]} onPick={onPick} onEscape={onEscape}>
+      <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+      <span className="flex-1 truncate text-foreground">With local changes</span>
+      {away ? <span className="shrink-0 text-muted-foreground-2">Offline</span> : view.count !== undefined && <span className="shrink-0 text-muted-foreground-2 tabular-nums">{view.count}</span>}
+      {on && <Check aria-label="Selected" className="size-3.5 shrink-0 text-foreground" />}
+    </DetailedItem>
   );
 }
 
