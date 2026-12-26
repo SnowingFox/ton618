@@ -20,9 +20,10 @@ func TestProjectPlaces(t *testing.T) {
 		why     string
 	}{
 		{"shared", Project{TargetID: "mac"}, []string{"cloud", "linux", "mac", "machine", "nowhere"}, ""},
-		{"its device only", Project{TargetID: "mac", OnlyUserID: "ada"}, []string{"mac"}, "runs only on its device"},
+		{"a folder", Project{TargetID: "mac", OnlyUserID: "ada", LocalFolder: true}, []string{"mac"}, "runs only there"},
+		{"a folder that others work in", Project{TargetID: "mac", LocalFolder: true}, []string{"mac"}, "runs only there"},
 		{"with an address", Project{TargetID: "mac", OnlyUserID: "ada", RepoURL: address}, []string{"cloud", "linux", "mac", "nowhere"}, "everybody in the workspace sees"},
-		{"device removed", Project{OnlyUserID: "ada"}, nil, "which was removed"},
+		{"its computer removed", Project{OnlyUserID: "ada", LocalFolder: true}, nil, "has no folder on a computer"},
 	} {
 		c.project.Name = "Notes"
 		var allowed []string

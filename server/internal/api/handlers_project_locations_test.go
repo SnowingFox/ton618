@@ -18,6 +18,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/realtime"
 	"github.com/SnowingFox/ton618/server/internal/target"
+	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
 // dirNode is a connected device whose shell knows a fixed set of folders: "[ -d $p ]" checks
@@ -194,13 +195,13 @@ func TestProjectLocationsAcrossMachines(t *testing.T) {
 	if l := locs(proj); len(l) != 1 || !l[tMac].Primary || l[tMac].Path != "/Users/alice/web" {
 		t.Fatalf("create locations = %+v", proj.Locations)
 	}
-	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '' WHERE id = $1`, proj.ID) // shared: a folder without a remote is one person's
 
-	// A missing folder without a repository is refused calmly.
-	rec = do(aliceTok, "POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tLinux, "path": "/home/alice/nope"})
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "path_missing") {
-		t.Fatalf("missing folder: %d %s", rec.Code, rec.Body.String())
+	// Without an address it stays on this computer.
+	rec = do(aliceTok, "POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tLinux, "path": "/home/alice/web"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "project_device_only") {
+		t.Fatalf("a folder on a second computer: %d %s", rec.Code, rec.Body.String())
 	}
+	mustExecAPI(t, store, `UPDATE projects SET only_user_id = '', repo_url = 'https://github.com/acme/web.git' WHERE id = $1`, proj.ID)
 	// The home target can't be added twice.
 	rec = do(aliceTok, "POST", "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": tMac, "path": "/Users/alice/web"})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "already_primary") {
@@ -248,8 +249,12 @@ func TestProjectLocationsAcrossMachines(t *testing.T) {
 	}
 	var th protocol.Thread
 	_ = json.Unmarshal(rec.Body.Bytes(), &th)
-	if th.Cwd != "/home/alice/web" {
-		t.Fatalf("thread cwd = %q, want the recorded folder", th.Cwd)
+	linuxTgt, err := store.GetTarget(ctx, tLinux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folder, err := turn.NewCoordinator(store, nil, nil, nil, nil).ThreadFolder(ctx, th, linuxTgt, nil); err != nil || folder.Cwd != "/home/alice/web" {
+		t.Fatalf("the thread works in %+v, %v, want the recorded folder", folder, err)
 	}
 
 	// Forgetting the Mac (home) moves the project's home to the Linux box.

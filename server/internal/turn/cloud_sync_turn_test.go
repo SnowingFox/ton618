@@ -94,6 +94,12 @@ type cloudSyncEnv struct {
 	onTurn   func(req harness.TurnRequest)
 }
 
+// foldersInTheCloud is the rule from before TON-534, when a folder could go to the cloud. Threads that were started then go on
+// (Coordinator.PlaceProblem), so what they do there is still tested.
+func (e *cloudSyncEnv) foldersInTheCloud(allowed bool) {
+	e.pg.SetOnProvider(func(repoURL string) bool { return allowed || repoURL != "" })
+}
+
 func newCloudSyncEnv(t *testing.T) *cloudSyncEnv {
 	t.Helper()
 	pg, wsID := cloudFixture(t)
@@ -252,6 +258,7 @@ func runGit(t *testing.T, dir string, args ...string) string {
 func TestCloudSyncFolderUploadBaselineRebuildAndConflictApply(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	e.foldersInTheCloud(true)
 
 	// Non-git local folder with normal files, gitignore, node_modules, and 2 secret files.
 	localDir := filepath.Join(t.TempDir(), "my-notes")
@@ -413,6 +420,7 @@ func TestCloudSyncFolderUploadBaselineRebuildAndConflictApply(t *testing.T) {
 func TestCloudSyncFolderOverCapAndOfflineFallback(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	e.foldersInTheCloud(true)
 
 	// 1. Over-cap test: set tiny byte cap, verify nothing uploads and Setup line explains why.
 	t.Setenv("TON618_CLOUD_FOLDER_MAX_BYTES", "20")
@@ -791,6 +799,7 @@ func TestCloudSyncSideColdStartPreservesCarriedGitOverlay(t *testing.T) {
 func TestCloudSyncSideThreadOnFolderMainSeesFolderAndBrief(t *testing.T) {
 	ctx := context.Background()
 	e := newCloudSyncEnv(t)
+	e.foldersInTheCloud(true)
 
 	localDir := filepath.Join(t.TempDir(), "local-folder")
 	writeFile(t, localDir, "README.md", "folder readme\n")

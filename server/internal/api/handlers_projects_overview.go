@@ -89,7 +89,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 				RemoteURL: proj.RepoURL, Error: s.cloudProjectOverviewError(proj)})
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {
@@ -381,7 +381,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 			s.writeCloudProjectFilesUnavailable(w, proj, "read")
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {
@@ -552,9 +552,13 @@ var (
 
 // writeNoProjectDevice reports why a project's device couldn't be read (after
 // reading it from GitHub failed): someone else's personal device (403) or an offline device (503).
-func writeNoProjectDevice(w http.ResponseWriter, err error) {
+func writeNoProjectDevice(w http.ResponseWriter, proj protocol.Project, err error) {
 	if errors.Is(err, errTeammateDevice) {
 		writeError(w, http.StatusForbidden, "teammate_device", errTeammateDevice.Error())
+		return
+	}
+	if proj.LocalFolder {
+		writeError(w, http.StatusServiceUnavailable, "node_unavailable", "Your computer is offline")
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, "node_unavailable", errDeviceOffline.Error())
@@ -596,7 +600,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 			s.writeCloudProjectFilesUnavailable(w, proj, "browse")
 			return
 		}
-		writeNoProjectDevice(w, err)
+		writeNoProjectDevice(w, proj, err)
 		return
 	}
 	if err != nil {

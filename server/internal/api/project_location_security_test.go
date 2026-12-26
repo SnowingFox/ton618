@@ -130,7 +130,7 @@ func TestProjectHomeTargetHijackBlockedForNonAdmin(t *testing.T) {
 	// 1. Shared project homed on Team Server (tShared), with owner's personal laptop added BEFORE
 	//    Team Server 2 (tShared2) so we also verify admin home-removal prefers another shared target.
 	proj, err := store.CreateProject(ctx, protocol.Project{
-		WorkspaceID: ws.ID, Name: "Team App", TargetID: tShared, Cwd: "/srv/team-app",
+		WorkspaceID: ws.ID, Name: "Team App", TargetID: tShared, Cwd: "/srv/team-app", RepoURL: "https://github.com/acme/app.git",
 	})
 	if err != nil {
 		t.Fatalf("create project: %v", err)
@@ -184,7 +184,7 @@ func TestProjectHomeTargetHijackBlockedForNonAdmin(t *testing.T) {
 	// member owns that shared device, removing/replacing a shared project's home target requires
 	// a workspace admin so member cannot hijack the workspace's shared home onto their personal laptop!
 	sharedByMemberProj, err := store.CreateProject(ctx, protocol.Project{
-		WorkspaceID: ws.ID, Name: "Shared By Member", TargetID: tMemberShared, Cwd: "/msrv/team-app",
+		WorkspaceID: ws.ID, Name: "Shared By Member", TargetID: tMemberShared, Cwd: "/msrv/team-app", RepoURL: "https://github.com/acme/app.git",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +208,7 @@ func TestProjectHomeTargetHijackBlockedForNonAdmin(t *testing.T) {
 
 	// Legitimate 2: Member CAN still move home between two of their OWN personal devices.
 	personalProj, err := store.CreateProject(ctx, protocol.Project{
-		WorkspaceID: ws.ID, Name: "Member Personal", TargetID: tMemberLaptop, Cwd: "/Users/member/my-proj",
+		WorkspaceID: ws.ID, Name: "Member Personal", TargetID: tMemberLaptop, Cwd: "/Users/member/my-proj", RepoURL: "https://github.com/acme/app.git",
 	})
 	if err != nil {
 		t.Fatal(err)

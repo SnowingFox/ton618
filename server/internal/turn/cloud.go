@@ -247,9 +247,11 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 			return nil, false
 		}
 	}
-	if proj != nil && proj.PlaceProblem(tgtCfg) != "" { // before anything is uploaded
-		c.failLaunch(l, protocol.CloudErrUnavailable, errors.New(proj.PlaceProblem(tgtCfg)))
-		return nil, false
+	if proj != nil {
+		if why := c.PlaceProblem(ctx, owner, *proj, tgtCfg); why != "" { // before anything is uploaded
+			c.failLaunch(l, protocol.CloudErrUnavailable, errors.New(why))
+			return nil, false
+		}
 	}
 	var repo sandbox.RepoInfo
 	if proj != nil && repoInfoFn != nil {
@@ -261,12 +263,6 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		repo.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
 	}
 	folder := c.cloudThreadWorksOnFolder(ctx, owner.ID)
-	if !isSide {
-		if err := c.codeOnlyOnDevice(ctx, l, owner, proj); err != nil {
-			c.failMissingCode(l, c.newCheckoutReporter(thread, *proj, tgtCfg), err)
-			return nil, false
-		}
-	}
 	var rep *checkoutReporter
 	if proj != nil {
 		rep = c.newCheckoutReporter(thread, *proj, tgtCfg)

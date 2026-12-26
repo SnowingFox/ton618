@@ -337,7 +337,7 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 		}
 		add = append(add, db.ProjectFolderInput{Name: name, TargetID: tgtCfg.ID, Path: resolved, RepoURL: remote})
 	}
-	if !s.mayAddFolders(w, r, proj, tgtCfg, execTarget, add) {
+	if !s.mayAddFolders(w, r, proj, execTarget, add) {
 		return
 	}
 	if _, err := s.db.AddProjectFolders(ctx, proj.ID, add); err != nil {
@@ -441,7 +441,10 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 	}
 	after := proj
 	if proj.RepoURL != "" {
-		after.RepoURL = folder.RepoURL // the address goes with its folder (SwapPrimaryFolder)
+		after = s.withAddress(proj, folder.RepoURL) // the address goes with its folder (SwapPrimaryFolder)
+	}
+	if after.LocalFolder && !s.mayBecomeFolder(w, r, proj) {
+		return
 	}
 	if s.refuseProjectPlace(ctx, w, after, home) {
 		return
@@ -520,7 +523,7 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 	if tgtCfg.ID == proj.TargetID && (remote == "" || !strings.EqualFold(httpsAddress(remote), httpsAddress(row.RepoURL))) {
 		// On the project's own machine this is another repository: the rule for adding one.
 		moved := []db.ProjectFolderInput{{Name: row.Name, TargetID: tgtCfg.ID, Path: resolved, RepoURL: remote}}
-		if !s.mayAddFolders(w, r, proj, tgtCfg, execTarget, moved) {
+		if !s.mayAddFolders(w, r, proj, execTarget, moved) {
 			return
 		}
 		address = &moved[0].RepoURL

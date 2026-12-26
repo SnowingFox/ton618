@@ -47,7 +47,7 @@ func TestEveryFolderDecidesWhoSeesTheProject(t *testing.T) {
 		{"in the middle", []string{good, hidden, second}, hidden},
 		{"all good", []string{good, second}, ""},
 	} {
-		rec := f.as(f.ada, "POST", "/api/projects/check-folder", map[string]any{"targetId": f.target, "folders": c.folders})
+		rec := f.as(f.ada, "POST", "/api/projects/check-folder", map[string]any{"targetId": f.mac(f.ada), "folders": c.folders})
 		var check protocol.ProjectFolderCheck
 		if err := json.Unmarshal(rec.Body.Bytes(), &check); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", c.name, rec.Code, rec.Body)
@@ -55,14 +55,14 @@ func TestEveryFolderDecidesWhoSeesTheProject(t *testing.T) {
 		if check.OnlyYou != (c.because != "") || check.Folder != c.because || (c.because != "" && !strings.HasPrefix(check.Check.Message, db.FolderNameFromPath(c.because, "")+": ")) {
 			t.Errorf("%s: the dialog reads %+v", c.name, check)
 		}
-		p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": c.name, "targetId": f.target, "folders": c.folders}), http.StatusCreated)
+		p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": c.name, "targetId": f.mac(f.ada), "folders": c.folders}), http.StatusCreated)
 		if (p.OnlyUserID == f.ada) != (c.because != "") || (p.RepoURL == "") != (c.because != "") || len(p.Folders) != len(c.folders) {
 			t.Errorf("%s: only for %q, address %q, %d folders", c.name, p.OnlyUserID, p.RepoURL, len(p.Folders))
 		}
 	}
 	mustExecAPI(t, f.store, `UPDATE workspaces SET allow_private_threads = FALSE WHERE id = $1`, f.ws)
 	for _, folders := range [][]string{{good, local}, {local, good}} {
-		if rec := f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "no", "targetId": f.target, "folders": folders}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "local: ") {
+		if rec := f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "no", "targetId": f.mac(f.ada), "folders": folders}); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "local: ") {
 			t.Errorf("without private threads: %d %s", rec.Code, rec.Body)
 		}
 	}
@@ -73,7 +73,7 @@ func TestEveryFolderDecidesWhoSeesTheProject(t *testing.T) {
 func TestAFolderWithoutAnAddressKeepsTheProjectClosed(t *testing.T) {
 	f := newGitFolders(t)
 	good, local := f.folder("good", gitHubPrivate), f.folder("local", "")
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "both", "targetId": f.target, "folders": []string{good, local}}), http.StatusCreated)
+	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "both", "targetId": f.mac(f.ada), "folders": []string{good, local}}), http.StatusCreated)
 	path := "/api/projects/" + p.ID
 	var look protocol.ProjectGitAddress
 	if err := json.Unmarshal(f.as(f.ada, "GET", path+"/git-address", nil).Body.Bytes(), &look); err != nil || look.Check.OK || !strings.HasPrefix(look.Check.Message, "local: ") {
@@ -90,11 +90,11 @@ func TestAFolderWithoutAnAddressKeepsTheProjectClosed(t *testing.T) {
 
 	shared := f.create(f.ada, "shared", gitHubPublic)
 	for _, open := range []string{p.ID, shared.ID} {
-		rec := f.as(f.ada, "POST", "/api/projects/"+open+"/folders", map[string]any{"targetId": f.target, "path": local})
+		rec := f.as(f.ada, "POST", "/api/projects/"+open+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": local})
 		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Add it as a project of its own") {
 			t.Errorf("an open project took it: %d %s", rec.Code, rec.Body)
 		}
-		if got := f.read(f.as(f.ada, "POST", "/api/projects/"+open+"/folders", map[string]any{"targetId": f.target, "path": f.folder("other-"+open[:4], gitHubPublic)}), http.StatusOK); len(got.Folders) != 2 {
+		if got := f.read(f.as(f.ada, "POST", "/api/projects/"+open+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": f.folder("other-"+open[:4], gitHubPublic)}), http.StatusOK); len(got.Folders) != 2 {
 			t.Errorf("a reachable one: %d folders", len(got.Folders))
 		}
 	}
@@ -110,12 +110,12 @@ func TestOnlyUserProjectStaysOnItsDevice(t *testing.T) {
 	const there = "/home/bob/myrepo"
 	mustExecAPI(t, f.store, `UPDATE workspace_members SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2`, f.ws, f.bob) // folders are for admins
 	second := f.secondDevice(f.bob, there)
-	p := f.read(f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "local", "targetId": f.target, "cwd": f.folder("local", onlyBobsRepo)}), http.StatusCreated)
+	p := f.read(f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "local", "targetId": f.mac(f.bob), "cwd": f.folder("local", onlyBobsRepo)}), http.StatusCreated)
 	path := "/api/projects/" + p.ID
 	var th, captain protocol.Thread
 	_ = json.Unmarshal(f.as(f.bob, "POST", "/api/threads", map[string]any{"projectId": p.ID, "title": "here"}).Body.Bytes(), &th)
 	_ = json.Unmarshal(f.as(f.bob, "POST", "/api/captains", map[string]any{"projectId": p.ID, "title": "c"}).Body.Bytes(), &captain)
-	if th.TargetID != f.target || captain.TargetID != f.target {
+	if th.TargetID != f.mac(f.bob) || captain.TargetID != f.mac(f.bob) {
 		t.Fatalf("on its own device: thread on %q, captain on %q", th.TargetID, captain.TargetID)
 	}
 	elsewhere := []struct {
@@ -132,7 +132,7 @@ func TestOnlyUserProjectStaysOnItsDevice(t *testing.T) {
 		{"POST", "/api/workstreams", map[string]any{"projectId": p.ID, "targetId": second, "name": "w"}},
 	}
 	for _, c := range elsewhere {
-		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "runs only on its device") {
+		if rec := f.as(f.bob, c.method, c.path, c.body); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "is a folder on one computer and runs only there") {
 			t.Errorf("%s %s: %d %s", c.method, c.path, rec.Code, rec.Body)
 		}
 	}
@@ -149,11 +149,11 @@ func TestOnlyUserProjectStaysOnItsDevice(t *testing.T) {
 	where := func() (turn.ThreadFolder, error) {
 		return turn.NewCoordinator(f.store, f.srv.nodeHub, nil, nil, nil).ThreadFolder(f.ctx, moved, tgt, nil)
 	}
-	if got, err := where(); err == nil || !strings.Contains(err.Error(), "runs only on its device") {
+	if got, err := where(); err == nil || !strings.Contains(err.Error(), "runs only there") {
 		t.Errorf("a thread there works in %q, %v", got.Cwd, err)
 	}
 	// Forgetting its own device doesn't move it to the other one.
-	if rec := f.as(f.bob, "DELETE", path+"/locations/"+f.target, nil); rec.Code != http.StatusConflict {
+	if rec := f.as(f.bob, "DELETE", path+"/locations/"+f.mac(f.bob), nil); rec.Code != http.StatusConflict {
 		t.Errorf("forgot its own device: %d %s", rec.Code, rec.Body)
 	}
 
@@ -169,7 +169,7 @@ func TestOnlyUserProjectStaysOnItsDevice(t *testing.T) {
 	}
 }
 
-// Removing its device leaves such a project without one. It isn't handed to another computer.
+// Removing its computer leaves a folder project without one, whoever sees it. It isn't handed to another computer.
 func TestRemovingItsDeviceMovesNoOnlyUserProject(t *testing.T) {
 	f := newGitFolders(t)
 	device := f.secondDevice(f.bob, "/home/bob/x")
@@ -181,14 +181,20 @@ func TestRemovingItsDeviceMovesNoOnlyUserProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reachable, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.ws, TargetID: device, Name: "reachable", Cwd: "/home/bob/x", RepoURL: gitHubPublic})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := f.store.DeleteTarget(f.ctx, device); err != nil {
 		t.Fatal(err)
 	}
-	if now, err := f.store.GetProject(f.ctx, own.ID); err != nil || now.TargetID != "" {
-		t.Errorf("its project is on %q now, %v", now.TargetID, err)
+	for _, id := range []string{own.ID, shared.ID} {
+		if now, err := f.store.GetProject(f.ctx, id); err != nil || now.TargetID != "" || now.RunsOn.Cloud || len(now.RunsOn.Devices) != 0 {
+			t.Errorf("%s is on %q now and runs on %+v, %v", now.Name, now.TargetID, now.RunsOn, err)
+		}
 	}
-	if now, err := f.store.GetProject(f.ctx, shared.ID); err != nil || now.TargetID == "" {
-		t.Errorf("a shared project is on %q now, %v", now.TargetID, err)
+	if now, err := f.store.GetProject(f.ctx, reachable.ID); err != nil || now.TargetID == "" {
+		t.Errorf("one with an address is on %q now, %v", now.TargetID, err)
 	}
 	if rec := f.as(f.bob, "POST", "/api/threads", map[string]any{"projectId": own.ID}); rec.Code != http.StatusConflict {
 		t.Errorf("a thread started somewhere: %d %s", rec.Code, rec.Body)
@@ -206,7 +212,7 @@ func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 		return n
 	}
 	add := func(name, origin string, said map[string]any) (int, protocol.Project, protocol.ProjectFolderCheck) {
-		body := map[string]any{"name": name, "targetId": f.target, "cwd": f.folder(name, origin)}
+		body := map[string]any{"name": name, "targetId": f.mac(f.ada), "cwd": f.folder(name, origin)}
 		for k, v := range said {
 			body[k] = v
 		}
@@ -222,7 +228,7 @@ func TestCreatingAsksAgainWhenTheAnswerChanged(t *testing.T) {
 		}
 		_ = json.Unmarshal(rec.Body.Bytes(), &p)
 		_ = json.Unmarshal(rec.Body.Bytes(), &again)
-		if rec.Code == http.StatusConflict && again.Code != "project_access_changed" {
+		if rec.Code == http.StatusConflict && again.Code != "project_only_you" {
 			t.Errorf("%s: %s", name, rec.Body)
 		}
 		return rec.Code, p, again.FolderCheck

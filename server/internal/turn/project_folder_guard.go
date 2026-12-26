@@ -22,6 +22,8 @@ import (
 type ProjectFolderError struct {
 	Message string
 	Fix     string
+	// NotHere: the project is on another computer.
+	NotHere bool
 }
 
 func (e *ProjectFolderError) Error() string { return e.Message }
@@ -58,8 +60,8 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 	if err != nil {
 		return place, err
 	}
-	if why := proj.PlaceProblem(tgtCfg); why != "" {
-		return place, folderError(protocol.CheckoutFixRetry, "%s", why)
+	if why := c.PlaceProblem(ctx, thread, proj, tgtCfg); why != "" {
+		return place, &ProjectFolderError{Message: why, Fix: protocol.CheckoutFixRetry, NotHere: true}
 	}
 	mapped := own
 	if !place.sameTarget {

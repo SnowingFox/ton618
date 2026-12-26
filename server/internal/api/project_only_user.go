@@ -15,15 +15,15 @@ import (
 )
 
 // A project only one person sees (Project.OnlyUserID): because they chose Personal (TON-408), or
-// because its Git remote is missing or can't be reached with their account (TON-369). canAccessProject
+// because it is a folder on their computer (Project.LocalFolder, TON-534). canAccessProject
 // hides it from everybody else, admins included, and everything about it asks canAccessProject. That it
 // exists is all an admin learns, from one list (mayKnowOfProject). Its threads are private (a trigger
-// on threads, 091). Until its address is saved it runs on its device only.
+// on threads, 091).
 
 const (
 	errCodeOnlyYouProject = "project_only_you"
 	errCodeDeviceOnly     = "project_device_only"
-	errCodeAccessChanged  = "project_access_changed"
+	errCodeOwnComputer    = "project_own_computer"
 )
 
 // maySeeOnly reports whether p is the one person something belongs to ("" = it is everybody's).
@@ -93,20 +93,39 @@ func (s *Server) refusePlace(ctx context.Context, w http.ResponseWriter, project
 	return s.refuseProjectPlace(ctx, w, proj, targetID)
 }
 
-// refuseMove is refusePlace for a thread that exists. One that was started without its project's code stays in the cloud, on a
+// refuseMove is refusePlace for a thread that exists. One that was started without its project's code belongs in the cloud, on a
 // device it would open the project's folder (TON-372).
 func (s *Server) refuseMove(ctx context.Context, w http.ResponseWriter, thread protocol.Thread, targetID string) bool {
-	if s.coordinator != nil && !isCloudTargetID(targetID) {
+	if s.coordinator != nil {
 		switch why, err := s.coordinator.StaysWithoutCode(ctx, thread); {
 		case err != nil:
 			handleDBError(w, err, "couldn't look up how the thread was started")
 			return true
+		case why != "" && isCloudTargetID(targetID):
+			return false // back to where it belongs, also when its project is a folder: it has nothing of it
 		case why != "":
 			writeError(w, http.StatusConflict, "thread_without_code", why)
 			return true
 		}
 	}
 	return s.refusePlace(ctx, w, thread.ProjectID, targetID)
+}
+
+// refuseSandboxOf is refusePlace for the sandbox of a thread that exists: one that is there goes on (Coordinator.PlaceProblem).
+func (s *Server) refuseSandboxOf(ctx context.Context, w http.ResponseWriter, thread protocol.Thread) bool {
+	if thread.ProjectID == "" || s.db == nil {
+		return false
+	}
+	proj, err := s.db.GetProject(ctx, thread.ProjectID)
+	if err != nil {
+		handleDBError(w, err, "project not found")
+		return true
+	}
+	why := s.folderRules().PlaceProblem(ctx, thread, proj, protocol.ExecutionTarget{ID: thread.TargetID, Kind: protocol.TargetKindCloud})
+	if why != "" {
+		writeError(w, http.StatusConflict, errCodeDeviceOnly, why)
+	}
+	return why != ""
 }
 
 // refuseProjectPlace is refusePlace for a project as it is now, or as a request leaves it.
@@ -200,10 +219,8 @@ func (s *Server) checkProjectSharing(w http.ResponseWriter, r *http.Request, pro
 	case !*in.Shared:
 		writeError(w, http.StatusBadRequest, "validation_error", "shared can only be true")
 		return nil, false
-	case s.shareableAsItIs(r.Context(), proj):
-		return nil, true
-	case proj.OnlyUserID != "" && in.addressAfter(proj) == "":
-		writeError(w, http.StatusConflict, errCodeDeviceOnly, "Your account can't reach the project's Git remote yet, so it can't be shared. Check it again first")
+	case proj.OnlyUserID != "" && !s.onProvider(in.addressAfter(proj)):
+		writeError(w, http.StatusConflict, errCodeOnlyYouProject, "A folder on your computer is only for you. It can be shared once it has a Git address that works")
 		return nil, false
 	case proj.OnlyUserID == "":
 		return nil, true
@@ -274,8 +291,12 @@ func (s *Server) scopeGitChange(ctx context.Context, ev *protocol.WorkspaceEvent
 }
 
 // sayRefused sets why a folder can't be added at all. False: the request is answered.
-func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID string, out *protocol.ProjectFolderCheck) bool {
+func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID string, tgt protocol.ExecutionTarget, out *protocol.ProjectFolderCheck) bool {
 	if !out.OnlyYou {
+		return true
+	}
+	if !s.personsOwnComputer(r.Context(), tgt, s.callerUserID(r)) {
+		out.Refused = notYourComputer
 		return true
 	}
 	ws, err := s.db.GetWorkspace(r.Context(), workspaceID)
@@ -284,18 +305,18 @@ func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID 
 		return false
 	}
 	if !ws.AllowPrivateThreads {
-		out.Refused = onlyYouRefused(&out.Check)
+		out.Refused = out.Check.Message + ". " + privateRefused
 	}
 	return true
 }
 
 // mayAddFolders: a project that others see, or that can run in the cloud, takes no Git folder that the
-// person's account can't reach (TON-369). It isn't made private for that: they add the folder as a
-// project of its own. A plain folder in a project everybody sees stays allowed, as before. The address
+// person's account can't reach, or that isn't on the code provider (TON-369). It isn't made private for that: they add the
+// folder as a project of its own. A plain folder in a project everybody sees stays allowed, as before. The address
 // that was checked is the one to save, so it is set on add.
-func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, tgt protocol.ExecutionTarget, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
-	if strings.TrimSpace(proj.RepoURL) == "" && (proj.OnlyUserID != "" || s.sharedWithWorkspace(r.Context(), tgt)) {
-		return true // it stays on its device, or everybody reaches the folder there
+func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
+	if proj.LocalFolder {
+		return true // it stays on its computer
 	}
 	var folders []folderToCheck
 	var at []int
@@ -353,8 +374,8 @@ func (s *Server) handleCheckProjectFolder(w http.ResponseWriter, r *http.Request
 		exec, _ = rt.Target(tgt)
 	}
 	wsID := s.callerWorkspaceID(r)
-	_, out := s.checkFoldersOn(r, wsID, tgt, exec, selectedFolders(append([]string{primary}, extra...)...))
-	if !s.sayRefused(w, r, wsID, &out) {
+	_, out := s.checkFolders(r, wsID, exec, selectedFolders(append([]string{primary}, extra...)...))
+	if !s.sayRefused(w, r, wsID, tgt, &out) {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

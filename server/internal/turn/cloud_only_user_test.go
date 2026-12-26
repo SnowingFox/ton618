@@ -45,7 +45,7 @@ func TestOnlyUserProjectNeverStartsInTheCloud(t *testing.T) {
 	if err := e.coord.WaitThreadIdle(ctx, th.ID); err != nil {
 		t.Fatal(err)
 	}
-	if rec, err = e.pg.GetTurn(ctx, rec.ID); err != nil || rec.Status != protocol.TurnStatusFailed || !strings.Contains(rec.ErrorMessage, "secret runs only on its device") {
+	if rec, err = e.pg.GetTurn(ctx, rec.ID); err != nil || rec.Status != protocol.TurnStatusFailed || !strings.Contains(rec.ErrorMessage, "secret is a folder on one computer and runs only there") {
 		t.Errorf("the turn: %s %q %v", rec.Status, rec.ErrorMessage, err)
 	}
 	var sandboxes, uploads int

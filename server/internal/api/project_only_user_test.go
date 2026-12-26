@@ -39,7 +39,7 @@ func newOnlyBobsFrom(t *testing.T, origin string) *onlyBobs {
 	t.Helper()
 	f := &onlyBobs{gitFolders: newGitFolders(t)}
 	recordAutomations(t, f.srv, f.store)
-	f.project = f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "zebra-secret", "targetId": f.target, "cwd": f.folder("zebra-secret", origin), "scope": "personal"}), http.StatusCreated)
+	f.project = f.read(f.as(f.bob, "POST", "/api/projects/scoped", map[string]any{"name": "zebra-secret", "targetId": f.mac(f.bob), "cwd": f.folder("zebra-secret", origin), "scope": "personal"}), http.StatusCreated)
 	if reachable := origin != onlyBobsRepo; f.project.OnlyUserID != f.bob || (f.project.RepoURL != "") != reachable || f.project.GitCheck == nil || f.project.GitCheck.OK != reachable {
 		t.Fatalf("created %+v, check %+v", f.project, f.project.GitCheck)
 	}
@@ -86,7 +86,7 @@ func TestOnlyUserProjectThreadsStayPrivate(t *testing.T) {
 
 	// A captain others can read would tell them: it doesn't get the project, its threads or its issues.
 	var open protocol.Thread
-	rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "team-captain", "targetId": f.target})
+	rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "team-captain", "targetId": f.mac(f.bob)})
 	if err := json.Unmarshal(rec.Body.Bytes(), &open); err != nil || rec.Code != http.StatusCreated {
 		t.Fatalf("captain: %d %s", rec.Code, rec.Body)
 	}
@@ -266,7 +266,7 @@ func TestCheckProjectFolderSaysWhatItWouldMake(t *testing.T) {
 	f := newGitFolders(t)
 	check := func(person, name, origin string) protocol.ProjectFolderCheck {
 		t.Helper()
-		rec := f.as(person, "POST", "/api/projects/check-folder", map[string]any{"targetId": f.target, "cwd": f.folder(name, origin)})
+		rec := f.as(person, "POST", "/api/projects/check-folder", map[string]any{"targetId": f.mac(person), "cwd": f.folder(name, origin)})
 		var out protocol.ProjectFolderCheck
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
@@ -305,7 +305,7 @@ func TestCheckProjectFolderSaysWhatItWouldMake(t *testing.T) {
 	if got := check(f.bob, "refused", onlyBobsRepo); !got.OnlyYou || !strings.Contains(got.Refused, "acme/hidden") || !strings.Contains(got.Refused, "doesn't allow private threads") {
 		t.Errorf("without private threads: %+v", got)
 	}
-	rec := f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "refused", "targetId": f.target, "cwd": f.folder("refused", "")})
+	rec := f.as(f.bob, "POST", "/api/projects", map[string]any{"name": "refused", "targetId": f.mac(f.bob), "cwd": f.folder("refused", "")})
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "private_threads_disabled") || count() != before {
 		t.Errorf("added without private threads: %d %s", rec.Code, rec.Body)
 	}
@@ -385,7 +385,7 @@ func TestOnlyUserProjectIsRemovedByItsPerson(t *testing.T) {
 func TestExistingProjectsStayShared(t *testing.T) {
 	f := newGitFolders(t)
 	for i, address := range []string{"", gitHubPrivate} {
-		old, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.ws, TargetID: f.target, Name: fmt.Sprint("old-", i), Cwd: f.folder(fmt.Sprint("old-", i), onlyBobsRepo), RepoURL: address, CreatedByUserID: f.bob})
+		old, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.ws, TargetID: f.mac(f.bob), Name: fmt.Sprint("old-", i), Cwd: f.folder(fmt.Sprint("old-", i), onlyBobsRepo), RepoURL: address, CreatedByUserID: f.bob})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,8 +397,8 @@ func TestExistingProjectsStayShared(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &th); err != nil || th.Visibility != "workspace" {
 			t.Errorf("its thread: %q %d %s", th.Visibility, rec.Code, rec.Body)
 		}
-		if why := old.PlaceProblem(protocol.ExecutionTarget{ID: db.CloudTargetID(f.ws), Kind: protocol.TargetKindCloud}); why != "" {
-			t.Errorf("the cloud is closed: %s", why)
+		if why := old.PlaceProblem(protocol.ExecutionTarget{ID: db.CloudTargetID(f.ws), Kind: protocol.TargetKindCloud}); (why == "") != (address != "") {
+			t.Errorf("the cloud, with the address %q: %q", address, why)
 		}
 	}
 }

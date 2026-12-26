@@ -152,7 +152,7 @@ func listUsedIssuePrefixesTx(ctx context.Context, tx pgx.Tx, workspaceID string)
 	return used, rows.Err()
 }
 
-func scanProject(row pgx.Row) (protocol.Project, error) {
+func (d *DB) scanProject(row pgx.Row) (protocol.Project, error) {
 	var p protocol.Project
 	var defaultHarness string
 	var createdAt, updatedAt time.Time
@@ -169,6 +169,7 @@ func scanProject(row pgx.Row) (protocol.Project, error) {
 	p.CreatedAt = formatTS(createdAt)
 	p.UpdatedAt = formatTS(updatedAt)
 	p.MachineCheckoutPath = protocol.MachineCheckoutPathFor(p)
+	p.LocalFolder = d.isLocalFolder(p.RepoURL)
 	places := p.Places()
 	p.RunsOn = &places
 	return p, nil
@@ -216,7 +217,7 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 		}
 
 		now := time.Now().UTC()
-		created, err := scanProject(tx.QueryRow(ctx, `
+		created, err := d.scanProject(tx.QueryRow(ctx, `
 			INSERT INTO projects (
 				id, workspace_id, target_id, name, slug, description, cwd,
 				default_branch, default_harness, default_model_key, default_route_id,
@@ -264,7 +265,7 @@ func (d *DB) CreateProject(ctx context.Context, p protocol.Project) (protocol.Pr
 }
 
 func (d *DB) GetProject(ctx context.Context, id string) (protocol.Project, error) {
-	p, err := scanProject(d.pool.QueryRow(ctx, `
+	p, err := d.scanProject(d.pool.QueryRow(ctx, `
 		SELECT `+projectSelectCols+`
 		FROM projects WHERE id = $1
 	`, id))
@@ -291,7 +292,7 @@ func (d *DB) ListProjects(ctx context.Context, workspaceID string, includeArchiv
 
 	out := make([]protocol.Project, 0)
 	for rows.Next() {
-		p, err := scanProject(rows)
+		p, err := d.scanProject(rows)
 		if err != nil {
 			return nil, fmt.Errorf("scan project: %w", err)
 		}
@@ -317,7 +318,7 @@ func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *Checked
 		return protocol.Project{}, fmt.Errorf("edit project: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	p, err := scanProject(tx.QueryRow(ctx, `SELECT `+projectSelectCols+` FROM projects WHERE id = $1 FOR UPDATE`, id))
+	p, err := d.scanProject(tx.QueryRow(ctx, `SELECT `+projectSelectCols+` FROM projects WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return protocol.Project{}, mapNotFound(err)
 	}
@@ -341,7 +342,7 @@ func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *Checked
 	if _, err := tx.Exec(ctx, `UPDATE projects SET only_user_id = $2 WHERE id = $1 AND only_user_id <> $2`, id, p.OnlyUserID); err != nil {
 		return protocol.Project{}, fmt.Errorf("edit project: who sees it: %w", err)
 	}
-	updated, err := updateProject(ctx, tx, p)
+	updated, err := d.updateProject(ctx, tx, p)
 	if err != nil {
 		return protocol.Project{}, err
 	}
@@ -352,10 +353,10 @@ func (d *DB) EditCheckedProject(ctx context.Context, id string, checked *Checked
 }
 
 func (d *DB) UpdateProject(ctx context.Context, p protocol.Project) (protocol.Project, error) {
-	return updateProject(ctx, d.pool, p)
+	return d.updateProject(ctx, d.pool, p)
 }
 
-func updateProject(ctx context.Context, q interface {
+func (d *DB) updateProject(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, p protocol.Project) (protocol.Project, error) {
 	var issuePrefix string
@@ -368,7 +369,7 @@ func updateProject(ctx context.Context, q interface {
 	}
 
 	now := time.Now().UTC()
-	updated, err := scanProject(q.QueryRow(ctx, `
+	updated, err := d.scanProject(q.QueryRow(ctx, `
 		UPDATE projects
 		SET target_id = $2, name = $3, slug = $4, description = $5, cwd = $6,
 			default_branch = $7, default_harness = $8, default_model_key = $9, default_route_id = $10,

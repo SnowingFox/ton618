@@ -227,7 +227,7 @@ func TestOnlyUserProjectAndTheCloud(t *testing.T) {
 		{"PATCH", path, map[string]any{"targetId": cloud}},
 	} {
 		rec := f.as(f.bob, c.method, c.path, c.body)
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "runs only on its device") {
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "runs only there") {
 			t.Errorf("%s %s %v: %d %s", c.method, c.path, c.body, rec.Code, rec.Body)
 		}
 	}

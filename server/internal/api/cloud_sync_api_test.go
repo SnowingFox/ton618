@@ -273,7 +273,7 @@ func TestCloudSyncExplicitHandoffAndPersonalDeviceGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj, err := f.store.CreateProject(ctx, protocol.Project{
-		WorkspaceID: f.teamWS.ID, Name: "personal-notes", TargetID: personalTgt.ID, Cwd: "/Users/creator/notes",
+		WorkspaceID: f.teamWS.ID, Name: "personal-notes", TargetID: personalTgt.ID, Cwd: "/Users/creator/notes", RepoURL: "https://github.com/acme/notes.git",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestCloudSyncExplicitHandoffAndPersonalDeviceGuard(t *testing.T) {
 		t.Fatalf("creator move to cloud: %d %s", rec.Code, rec.Body)
 	}
 	ts, err := f.store.GetCloudThreadSync(ctx, th3.ID)
-	if err != nil || !ts.HandoffPending || ts.Mode != "folder" || ts.HandoffSourceTargetID != personalTgt.ID || ts.HandoffRequestedBy != f.creator.ID {
+	if err != nil || !ts.HandoffPending || ts.Mode != "git_overlay" || ts.HandoffSourceTargetID != personalTgt.ID || ts.HandoffRequestedBy != f.creator.ID {
 		t.Fatalf("unexpected handoff state: %+v err=%v", ts, err)
 	}
 }

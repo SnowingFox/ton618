@@ -33,7 +33,7 @@ func TestARepairedFolderTakesItsAddressAlong(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newGitFolders(t)
 			first, second := f.folder("first", gitHubPrivate), f.folder("second", old)
-			p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": name, "targetId": f.target, "folders": []string{first, second}}), http.StatusCreated)
+			p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": name, "targetId": f.mac(f.ada), "folders": []string{first, second}}), http.StatusCreated)
 			route := "/api/projects/" + p.ID
 			if old == "" {
 				f.git(second, "remote", "add", "origin", gitHubPublic)
@@ -45,11 +45,11 @@ func TestARepairedFolderTakesItsAddressAlong(t *testing.T) {
 				t.Fatalf("saving the address: %q, second folder %q, only for %q", open.RepoURL, extraOf(t, open).RepoURL, open.OnlyUserID)
 			}
 			shared := f.read(f.as(f.ada, "PATCH", route, map[string]any{"shared": true}), http.StatusOK)
-			swapped := f.read(f.as(f.ada, "POST", route+"/folders/"+extraOf(t, shared).ID+"/primary", map[string]any{"targetId": f.target}), http.StatusOK)
+			swapped := f.read(f.as(f.ada, "POST", route+"/folders/"+extraOf(t, shared).ID+"/primary", map[string]any{"targetId": f.mac(f.ada)}), http.StatusOK)
 			if swapped.RepoURL != gitHubPublic || swapped.Cwd != second || extraOf(t, swapped).RepoURL != gitHubPrivate {
 				t.Errorf("made primary: address %q in %q, the old one keeps %q", swapped.RepoURL, swapped.Cwd, extraOf(t, swapped).RepoURL)
 			}
-			back := f.read(f.as(f.ada, "POST", route+"/folders/"+extraOf(t, swapped).ID+"/primary", map[string]any{"targetId": f.target}), http.StatusOK)
+			back := f.read(f.as(f.ada, "POST", route+"/folders/"+extraOf(t, swapped).ID+"/primary", map[string]any{"targetId": f.mac(f.ada)}), http.StatusOK)
 			if back.RepoURL != gitHubPrivate || back.Cwd != first || extraOf(t, back).RepoURL != gitHubPublic {
 				t.Errorf("and back: address %q in %q, the other %q", back.RepoURL, back.Cwd, extraOf(t, back).RepoURL)
 			}
@@ -67,7 +67,7 @@ func TestPreviewReadsFoldersAsCreationDoes(t *testing.T) {
 		"no cwd":   {"folders": []string{local, public}},
 		"last":     {"cwd": public, "folders": []string{local}},
 	} {
-		body["targetId"] = f.target
+		body["targetId"] = f.mac(f.ada)
 		var preview protocol.ProjectFolderCheck
 		if rec := f.as(f.ada, "POST", "/api/projects/check-folder", body); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &preview) != nil {
 			t.Fatalf("%s: preview %d %s", name, rec.Code, rec.Body)
@@ -83,7 +83,7 @@ func TestPreviewReadsFoldersAsCreationDoes(t *testing.T) {
 		many[i] = f.dir + "/many-" + string(rune('a'+i))
 	}
 	for _, path := range []string{"/api/projects/check-folder", "/api/projects"} {
-		if rec := f.as(f.ada, "POST", path, map[string]any{"name": "many", "targetId": f.target, "cwd": local, "folders": many}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "too_many_folders") {
+		if rec := f.as(f.ada, "POST", path, map[string]any{"name": "many", "targetId": f.mac(f.ada), "cwd": local, "folders": many}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "too_many_folders") {
 			t.Errorf("%s with one folder too many: %d %s", path, rec.Code, rec.Body)
 		}
 	}
@@ -94,15 +94,15 @@ func TestPreviewReadsFoldersAsCreationDoes(t *testing.T) {
 func TestMakingAnotherFolderPrimaryOpensNothing(t *testing.T) {
 	f := newGitFolders(t)
 	good, local, second := f.folder("good", gitHubPrivate), f.folder("local", ""), f.folder("second", gitHubPublic)
-	closed := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "closed", "targetId": f.target, "folders": []string{local, good}}), http.StatusCreated)
+	closed := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "closed", "targetId": f.mac(f.ada), "folders": []string{local, good}}), http.StatusCreated)
 	swapped := f.read(f.as(f.ada, "POST", "/api/projects/"+closed.ID+"/folders/"+extraOf(t, closed).ID+"/primary", nil), http.StatusOK)
-	if swapped.Cwd != good || swapped.RepoURL != "" || swapped.RunsOn == nil || swapped.RunsOn.Cloud || !slices.Equal(swapped.RunsOn.Devices, []string{f.target}) {
+	if swapped.Cwd != good || swapped.RepoURL != "" || swapped.RunsOn == nil || swapped.RunsOn.Cloud || !slices.Equal(swapped.RunsOn.Devices, []string{f.mac(f.ada)}) {
 		t.Errorf("a closed one: %q in %q, runs on %+v", swapped.RepoURL, swapped.Cwd, swapped.RunsOn)
 	}
 
-	open := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "open", "targetId": f.target, "cwd": good}), http.StatusCreated)
+	open := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "open", "targetId": f.mac(f.ada), "cwd": good}), http.StatusCreated)
 	mustExecAPI(t, f.store, `UPDATE projects SET only_user_id = $2 WHERE id = $1`, open.ID, f.ada) // as after "Check again"
-	open = f.read(f.as(f.ada, "POST", "/api/projects/"+open.ID+"/folders", map[string]any{"targetId": f.target, "path": second}), http.StatusOK)
+	open = f.read(f.as(f.ada, "POST", "/api/projects/"+open.ID+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": second}), http.StatusOK)
 	swapped = f.read(f.as(f.ada, "POST", "/api/projects/"+open.ID+"/folders/"+extraOf(t, open).ID+"/primary", nil), http.StatusOK)
 	if swapped.RepoURL != gitHubPublic || swapped.OnlyUserID != f.ada || !swapped.RunsOn.Cloud || !swapped.RunsOn.AnyDevice {
 		t.Errorf("an open one: %q only for %q, runs on %+v", swapped.RepoURL, swapped.OnlyUserID, swapped.RunsOn)
@@ -113,8 +113,8 @@ func TestMakingAnotherFolderPrimaryOpensNothing(t *testing.T) {
 func TestRelocatingAFolderChecksItsRepository(t *testing.T) {
 	f := newGitFolders(t)
 	first, second, moved := f.folder("first", gitHubPrivate), f.folder("second", gitHubPublic), f.folder("moved", gitHubPrivate)
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.target, "folders": []string{first, second}}), http.StatusCreated)
-	at := "/api/projects/" + p.ID + "/folders/" + extraOf(t, p).ID + "/paths/" + f.target
+	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.mac(f.ada), "folders": []string{first, second}}), http.StatusCreated)
+	at := "/api/projects/" + p.ID + "/folders/" + extraOf(t, p).ID + "/paths/" + f.mac(f.ada)
 	if rec := f.as(f.ada, "PUT", at, map[string]any{"path": f.folder("hidden", onlyBobsRepo)}); rec.Code != http.StatusConflict {
 		t.Errorf("a repository the person can't reach: %d %s", rec.Code, rec.Body)
 	}
@@ -149,25 +149,29 @@ func TestAFolderInsideARepositoryHasNoAddress(t *testing.T) {
 		return dir
 	}
 	first, second := f.folder("first", gitHubPrivate), f.folder("second", gitHubPublic)
-	shared := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.target, "folders": []string{first, second}}), http.StatusCreated)
+	shared := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.mac(f.ada), "folders": []string{first, second}}), http.StatusCreated)
 	folder := "/api/projects/" + shared.ID + "/folders/" + extraOf(t, shared).ID
 	for name, docs := range map[string]string{"another repository": inside(f.folder("other", onlyBobsRepo), "docs"), "its own": inside(second, "docs")} {
-		located := f.read(f.as(f.ada, "PUT", folder+"/paths/"+f.target, map[string]any{"path": docs}), http.StatusOK)
+		located := f.read(f.as(f.ada, "PUT", folder+"/paths/"+f.mac(f.ada), map[string]any{"path": docs}), http.StatusOK)
 		if extra := extraOf(t, located); extra.RepoURL != "" || extra.Paths[0].Path != docs {
 			t.Errorf("located in %s: %+v", name, extra)
 		}
 	}
 	docs := inside(second, "docs")
-	if got := f.read(f.as(f.ada, "POST", folder+"/primary", nil), http.StatusOK); got.RepoURL != "" || (got.Cwd != docs && got.Cwd != inside(filepath.Join(f.dir, "other"), "docs")) {
+	if rec := f.as(f.ada, "POST", folder+"/primary", nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "A workspace project needs a Git address") {
+		t.Errorf("made primary in a project that others see: %d %s", rec.Code, rec.Body)
+	}
+	mustExecAPI(t, f.store, `UPDATE projects SET only_user_id = $2 WHERE id = $1`, shared.ID, f.ada)
+	if got := f.read(f.as(f.ada, "POST", folder+"/primary", nil), http.StatusOK); !got.LocalFolder || got.RepoURL != "" || (got.Cwd != docs && got.Cwd != inside(filepath.Join(f.dir, "other"), "docs")) {
 		t.Errorf("made primary: %q in %q", got.RepoURL, got.Cwd)
 	}
-	added := f.read(f.as(f.ada, "POST", "/api/projects/"+f.create(f.ada, "third", gitHubPublic).ID+"/folders", map[string]any{"targetId": f.target, "path": docs}), http.StatusOK)
+	added := f.read(f.as(f.ada, "POST", "/api/projects/"+f.create(f.ada, "third", gitHubPublic).ID+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": docs}), http.StatusOK)
 	if extra := extraOf(t, added); extra.RepoURL != "" {
 		t.Errorf("added: %q", extra.RepoURL)
 	}
 	// In a project that stays on its device it keeps the project there, although the repository around it is public.
-	own := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "own", "targetId": f.target, "cwd": f.folder("own", "")}), http.StatusCreated)
-	f.read(f.as(f.ada, "POST", "/api/projects/"+own.ID+"/folders", map[string]any{"targetId": f.target, "path": docs}), http.StatusOK)
+	own := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "own", "targetId": f.mac(f.ada), "cwd": f.folder("own", "")}), http.StatusCreated)
+	f.read(f.as(f.ada, "POST", "/api/projects/"+own.ID+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": docs}), http.StatusOK)
 	if rec := f.as(f.ada, "PATCH", "/api/projects/"+own.ID, map[string]any{"repoUrl": gitHubPrivate}); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "docs: The folder has no Git remote of its own") {
 		t.Errorf("opened with it: %d %s", rec.Code, rec.Body)
 	}
@@ -177,7 +181,7 @@ func TestAFolderInsideARepositoryHasNoAddress(t *testing.T) {
 func TestACheckOfOtherFoldersIsNotSaved(t *testing.T) {
 	f := newGitFolders(t)
 	first, second := f.folder("first", gitHubPrivate), f.folder("second", "")
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "race", "targetId": f.target, "folders": []string{first, second}}), http.StatusCreated)
+	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "race", "targetId": f.mac(f.ada), "folders": []string{first, second}}), http.StatusCreated)
 	extra := extraOf(t, p)
 	good := db.CheckedFolder{ID: extra.ID, Path: second, RepoURL: gitHubPublic}
 	share := func(checked db.CheckedFolders) error {
@@ -188,9 +192,9 @@ func TestACheckOfOtherFoldersIsNotSaved(t *testing.T) {
 		return err
 	}
 	for name, checked := range map[string]db.CheckedFolders{
-		"added":     {TargetID: f.target},
-		"removed":   {TargetID: f.target, Folders: []db.CheckedFolder{good, {ID: "gone", Path: "/w/gone"}}},
-		"relocated": {TargetID: f.target, Folders: []db.CheckedFolder{{ID: extra.ID, Path: "/w/before", RepoURL: gitHubPublic}}},
+		"added":     {TargetID: f.mac(f.ada)},
+		"removed":   {TargetID: f.mac(f.ada), Folders: []db.CheckedFolder{good, {ID: "gone", Path: "/w/gone"}}},
+		"relocated": {TargetID: f.mac(f.ada), Folders: []db.CheckedFolder{{ID: extra.ID, Path: "/w/before", RepoURL: gitHubPublic}}},
 		"moved":     {TargetID: "another", Folders: []db.CheckedFolder{good}},
 	} {
 		if err := share(checked); !errors.Is(err, db.ErrConflict) {
@@ -200,7 +204,7 @@ func TestACheckOfOtherFoldersIsNotSaved(t *testing.T) {
 	if now, _ := f.store.GetProject(f.ctx, p.ID); now.OnlyUserID != f.ada || now.RepoURL != "" {
 		t.Errorf("it was shared anyway: %+v", now)
 	}
-	if err := share(db.CheckedFolders{TargetID: f.target, Folders: []db.CheckedFolder{good}}); err != nil {
+	if err := share(db.CheckedFolders{TargetID: f.mac(f.ada), Folders: []db.CheckedFolder{good}}); err != nil {
 		t.Errorf("unchanged folders: %v", err)
 	}
 }
@@ -208,7 +212,7 @@ func TestACheckOfOtherFoldersIsNotSaved(t *testing.T) {
 // The repair names the repository of the folder it is for, not the project's.
 func TestTheFixIsForTheFolderItIsAbout(t *testing.T) {
 	f := newGitFolders(t)
-	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.target,
+	p := f.read(f.as(f.ada, "POST", "/api/projects", map[string]any{"name": "two", "targetId": f.mac(f.ada),
 		"folders": []string{f.folder("first", gitHubPrivate), f.folder("second", onlyBobsRepo)}}), http.StatusCreated)
 	route := "/api/projects/" + p.ID
 	var look protocol.ProjectGitAddress
@@ -231,11 +235,11 @@ func TestACrewSettingHasToFitTheProject(t *testing.T) {
 	crew := func(target string) map[string]any {
 		return map[string]any{"crewTargetId": target, "branchPrefix": "bob"}
 	}
-	if rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "c0", "projectId": p.ID, "targetId": f.target, "botConfig": crew(second)}); rec.Code != http.StatusConflict {
+	if rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "c0", "projectId": p.ID, "targetId": f.mac(f.bob), "botConfig": crew(second)}); rec.Code != http.StatusConflict {
 		t.Errorf("created with it: %d %s", rec.Code, rec.Body)
 	}
 	var captain protocol.Thread
-	rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "c", "targetId": f.target, "botConfig": crew(second)})
+	rec := f.as(f.bob, "POST", "/api/captains", map[string]any{"title": "c", "targetId": f.mac(f.bob), "botConfig": crew(second)})
 	if err := json.Unmarshal(rec.Body.Bytes(), &captain); err != nil || rec.Code != http.StatusCreated {
 		t.Fatalf("captain: %d %s", rec.Code, rec.Body)
 	}
@@ -253,7 +257,7 @@ func TestACrewSettingHasToFitTheProject(t *testing.T) {
 	}
 	var th protocol.Thread
 	rec = f.as(f.bob, "POST", "/api/threads", map[string]any{"captainId": captain.ID, "title": "crew"})
-	if err := json.Unmarshal(rec.Body.Bytes(), &th); err != nil || rec.Code != http.StatusCreated || th.TargetID != f.target || th.ProjectID != p.ID {
+	if err := json.Unmarshal(rec.Body.Bytes(), &th); err != nil || rec.Code != http.StatusCreated || th.TargetID != f.mac(f.bob) || th.ProjectID != p.ID {
 		t.Errorf("the next crew: %d on %q in %q", rec.Code, th.TargetID, th.ProjectID)
 	}
 	// A setting from before this rule doesn't get in the way of another change.

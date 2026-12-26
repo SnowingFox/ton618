@@ -23,6 +23,9 @@ type Project struct {
 	OnlyUserID string `json:"onlyUserId,omitempty"`
 	// Shareable: its person can show a personal project to the workspace now (TON-408). Set for them only.
 	Shareable bool `json:"shareable,omitempty"`
+	// LocalFolder: it has no address on the server's code provider (TON-534), so it is a folder on one computer. Set on every
+	// read (db.DB.SetOnProvider).
+	LocalFolder bool `json:"localFolder,omitempty"`
 	// RunsOn is Places(), set on every read: every place that offers a computer or the cloud goes by it.
 	RunsOn *ProjectPlaces `json:"runsOn,omitempty"`
 	// ShareCreatorGitToken is not used any more (TON-371): Git access is always the acting

@@ -34,6 +34,8 @@ type DB struct {
 	flowIdleSet    atomic.Bool
 	// onFlowDirty marks flows for the server's flow reconciler (SetOnFlowDirty, TON-350).
 	onFlowDirty atomic.Pointer[FlowDirtyFunc]
+	// onProvider says whether an address is on the server's code provider (SetOnProvider, TON-534).
+	onProvider atomic.Pointer[func(repoURL string) bool]
 }
 
 // Open creates a pooled PostgreSQL connection and verifies connectivity. Inside a test binary it

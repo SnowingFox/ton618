@@ -18,20 +18,19 @@ type ProjectPlaces struct {
 	Why string `json:"why,omitempty"`
 }
 
-// Places is where the project may run. One of one person whose Git address isn't saved stays on the
-// device it was made on, by its id: not in the cloud, and not on another computer of the same person.
-// With an address it goes everywhere but to a legacy cloud machine, which is listed for the whole
-// workspace with its project.
+// Places is where the project may run. A local folder stays on the computer it is on, by its id: not in the cloud, and not on
+// another computer of the same person. Every other project goes everywhere, a personal one not to a legacy cloud machine, which
+// is listed for the whole workspace with its project.
 func (p Project) Places() ProjectPlaces {
 	switch {
+	case p.LocalFolder && strings.TrimSpace(p.TargetID) == "":
+		return ProjectPlaces{Why: p.Name + " has no folder on a computer any more, so nothing can run in it"}
+	case p.LocalFolder:
+		return ProjectPlaces{Devices: []string{p.TargetID}, Why: p.Name + " is a folder on one computer and runs only there"}
 	case p.OnlyUserID == "":
 		return ProjectPlaces{AnyDevice: true, Cloud: true, Machines: true}
-	case strings.TrimSpace(p.RepoURL) != "":
-		return ProjectPlaces{AnyDevice: true, Cloud: true, Why: p.Name + " is only yours, and everybody in the workspace sees this cloud machine"}
-	case p.TargetID == "":
-		return ProjectPlaces{Why: p.Name + " ran only on its device, which was removed. Give it a Git address that works in the project's settings"}
 	}
-	return ProjectPlaces{Devices: []string{p.TargetID}, Why: p.Name + " runs only on its device until its Git address works. Check it again in the project's settings"}
+	return ProjectPlaces{AnyDevice: true, Cloud: true, Why: p.Name + " is only yours, and everybody in the workspace sees this cloud machine"}
 }
 
 // PlaceProblem is why the project can't run on tgt, "" when it can.

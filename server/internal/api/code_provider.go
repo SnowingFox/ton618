@@ -23,6 +23,26 @@ func (s *Server) CheckCodeProvider() error {
 	return githost.CheckProvider(s.cfg.CodeProvider(), ids...)
 }
 
+// onProvider reports whether a project's address is on a host that this server works with.
+func (s *Server) onProvider(repoURL string) bool {
+	ref, err := githost.ParseURL(repoURL)
+	return err == nil && s.storedGitHosts().Knows(ref)
+}
+
+// notOnProvider is why a repository can't be used in the cloud.
+func (s *Server) notOnProvider(ref githost.RepoRef) string {
+	if name := s.codeProviderName(); name != "" {
+		return ref.Host + " isn't " + name + ", and this server works with " + name + " only"
+	}
+	return "This server works with no Git host"
+}
+
+// withAddress is proj with another address, as it would be read afterwards.
+func (s *Server) withAddress(proj protocol.Project, repoURL string) protocol.Project {
+	proj.RepoURL, proj.LocalFolder = repoURL, !s.onProvider(repoURL)
+	return proj
+}
+
 // hasGitHub reports whether GitHub is the code provider.
 func (s *Server) hasGitHub() bool { return s.storedGitHosts().HasGitHub() }
 

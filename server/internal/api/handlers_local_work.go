@@ -29,7 +29,7 @@ type localWork struct {
 	tgt  protocol.ExecutionTarget
 	live target.ExecutionTarget // nil when the device is offline
 	path string
-	mode string // of cloud_thread_sync: "git_overlay" | "folder"
+	mode string // of cloud_thread_sync
 }
 
 // source names it for the person uid. It changes with everything that decides what would be sent.
@@ -42,8 +42,11 @@ func (l localWork) source(uid string) string {
 }
 
 // localWorkOf finds a thread's local work: on the thread's own device, else the project's. Not ok when there is none, or the
-// caller may not use the device. The offer and the handoff both ask here.
+// caller may not use the device, or the project is a folder that never goes to the cloud. The offer and the handoff both ask here.
 func (s *Server) localWorkOf(ctx context.Context, thread protocol.Thread, proj protocol.Project) (localWork, bool) {
+	if proj.LocalFolder {
+		return localWork{}, false
+	}
 	id := strings.TrimSpace(thread.TargetID)
 	if id == "" || isCloudTargetID(id) {
 		id = strings.TrimSpace(proj.TargetID)
@@ -55,10 +58,7 @@ func (s *Server) localWorkOf(ctx context.Context, thread protocol.Thread, proj p
 	if err != nil || tgt.MachineID != "" || !s.targetUsableBy(ctx, auth.FromContext(ctx), tgt) {
 		return localWork{}, false
 	}
-	l := localWork{proj: proj, tgt: tgt, mode: "folder"}
-	if strings.TrimSpace(proj.RepoURL) != "" {
-		l.mode = "git_overlay"
-	}
+	l := localWork{proj: proj, tgt: tgt, mode: "git_overlay"}
 	// The folder the thread's turns use there, never the device's default folder (TON-367).
 	thread.ProjectID, thread.TargetID = proj.ID, id
 	if _, live, err := s.execTargetFor(ctx, id); err == nil {
@@ -143,14 +143,11 @@ func (s *Server) projectLocalWork(ctx context.Context, proj protocol.Project, ui
 	}
 	tgt, live, path := l.tgt, l.live, l.path
 	out := protocol.ProjectLocalWork{DeviceID: tgt.ID, DeviceName: strings.TrimSpace(tgt.Name), Online: live != nil, Mode: "git", Source: l.source(uid)}
-	if l.mode == "folder" {
-		out.Mode = "folder"
-	}
 	if live == nil {
 		return out
 	}
 	device, why, update := s.handsOver(tgt)
-	if out.Refused, out.NeedsUpdate = why, update; why != "" || out.Mode == "folder" {
+	if out.Refused, out.NeedsUpdate = why, update; why != "" {
 		return out
 	}
 	head, err := target.Git(live).GitHead(ctx, path)
