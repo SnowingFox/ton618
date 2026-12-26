@@ -58,6 +58,8 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 		if !threadBusy(err) && !errors.Is(err, ErrPlanNeedsIdle) {
 			return res, err
 		}
+	case isPlanInput(input) && c.isRetiring(thread):
+		return SendResult{}, ErrThreadRetiring // as without messages before it
 	case !isPlanInput(input) && c.mayPass(threadID, input.UserID, waiting):
 		res, err := c.steerActiveOnly(ctx, threadID, input)
 		if !threadBusy(err) && !errors.Is(err, ErrNoActiveTurn) {

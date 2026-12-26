@@ -179,6 +179,17 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		return nil
 	}
 	head := queue[0]
+	behindPlan := head.Options.AsksForPlan()
+	settings := func(q protocol.QueuedMessage) (opt protocol.QueuedTurnOptions) {
+		if q.Options != nil {
+			opt = *q.Options
+		}
+		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
+		if behindPlan {
+			opt.PlanMode = nil // it runs in the plan, whatever it says
+		}
+		return opt
+	}
 	key := func(q protocol.QueuedMessage) string {
 		// Who sent it: the person (no source), or the agent thread / integration conversation that
 		// used their identity. A run never mixes a person with an agent, nor two agents (TON-332).
@@ -191,17 +202,9 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		if q.ReplyTo != nil {
 			replyKey = strings.TrimSpace(q.ReplyTo.TurnID) + "/" + strings.TrimSpace(q.ReplyTo.MessageKey)
 		}
-		var opt protocol.QueuedTurnOptions
-		if q.Options != nil {
-			opt = *q.Options
-		}
-		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
-		if head.Options.AsksForPlan() {
-			if opt == (protocol.QueuedTurnOptions{}) { // it runs with the thread's settings, and then those are the plan's
-				opt = *head.Options
-				opt.CountsAsWake = false
-			}
-			opt.PlanMode = head.Options.PlanMode
+		opt := settings(q)
+		if behindPlan && opt == (protocol.QueuedTurnOptions{}) { // it runs with the thread's settings, and then those are the plan's
+			opt = settings(head)
 		}
 		options, _ := queuedOptionsJSON(&opt)
 		return strings.TrimSpace(q.SenderUserID) + "|" + q.CausedBy + "|" + string(q.Intent) + "|" + kind + "|" + replyKey + "|" + string(options)

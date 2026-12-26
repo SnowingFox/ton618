@@ -56,6 +56,9 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	}
 	input = input.withoutTokens()
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
+	if input.PlanMode == nil && !thread.PlanMode { // it says nothing, and a plan that waits before it must not make it one
+		input.PlanMode = new(bool)
+	}
 	msg := protocol.QueuedMessage{
 		ThreadID:       thread.ID,
 		SenderUserID:   strings.TrimSpace(input.UserID),

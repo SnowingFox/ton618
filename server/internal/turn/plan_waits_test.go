@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -86,6 +87,7 @@ func TestQueuedRunOfAPlan(t *testing.T) {
 		"a plan behind a message":          {[]protocol.QueuedMessage{msg("u", no()), msg("u", yes())}, 1},
 		"a message behind a plan":          {[]protocol.QueuedMessage{msg("u", yes()), msg("u", no()), msg("u", nil), {SenderUserID: "u", Message: "m"}}, 4},
 		"another person's behind a plan":   {[]protocol.QueuedMessage{msg("u", yes()), msg("v", no())}, 1},
+		"one that names no model":          {[]protocol.QueuedMessage{msg("u", yes()), {SenderUserID: "u", Message: "m", Options: &protocol.QueuedTurnOptions{PlanMode: no()}}}, 2},
 		"another model's behind a plan":    {[]protocol.QueuedMessage{msg("u", yes()), {SenderUserID: "u", Message: "m", Options: &protocol.QueuedTurnOptions{ModelKey: "other"}}}, 1},
 		"a message without a plan setting": {[]protocol.QueuedMessage{msg("u", no()), msg("u", nil)}, 1},
 	} {
@@ -113,7 +115,7 @@ func TestWorkstreamPlanBehindAnotherMembersTurn(t *testing.T) {
 	if res := send("u-bob", "plan it", yes()); res.Queued == nil || !res.Queued.PlanMode {
 		t.Fatalf("bob's plan = %+v, want it to wait as a plan", res)
 	}
-	send("u-cat", "after it", no())
+	send("u-cat", "after it", nil) // it says nothing about a plan
 	for range 2 {
 		e.release <- struct{}{}
 		e.waitStarted(t)
@@ -133,9 +135,36 @@ func TestWorkstreamPlanBehindAnotherMembersTurn(t *testing.T) {
 	}
 }
 
-// A thread that is being deleted or archived takes no plan either: it must not wait there for ever.
-func TestPlanToARetiringThreadIsRefused(t *testing.T) {
+// The same in a thread of one person: what an agent or an automation sends says nothing about a plan.
+func TestAMessageBehindAWaitingPlanIsNoPlan(t *testing.T) {
 	e := newBusyEnv(t, false)
+	e.start("go")
+	e.queued(turn.StartTurnInput{Message: "plan it", UserID: "u-alice", PlanMode: yes()})
+	e.queued(turn.StartTurnInput{Message: "a report", UserID: "u-bob"})
+	for range 2 {
+		e.r.finish <- struct{}{}
+		e.next()
+	}
+	e.want("go", "plan it", "a report")
+	if got := e.plans(); !slices.Equal(got, []bool{false, true, false}) {
+		t.Fatalf("ran as plans: %v", got)
+	}
+}
+
+// A thread that is being deleted or archived takes no plan either, also when messages wait there already.
+func TestPlanToARetiringThreadIsRefused(t *testing.T) {
+	for _, before := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d waiting", before), func(t *testing.T) { planToARetiringThread(t, before) })
+	}
+}
+
+func planToARetiringThread(t *testing.T, before int) {
+	e := newBusyEnv(t, false)
+	for range before {
+		if _, err := e.store.EnqueueThreadMessage(context.Background(), protocol.QueuedMessage{ThreadID: busyThread, SenderUserID: "u-bob", Message: "one"}, "default"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	release, ok := e.coord.AcquireThreadIdle(busyThread)
 	if !ok {
 		t.Fatal("the thread is not idle")
@@ -145,7 +174,7 @@ func TestPlanToARetiringThreadIsRefused(t *testing.T) {
 		t.Fatalf("send = %+v, %v, want ErrThreadRetiring", res, err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if list, _ := e.store.ListThreadQueuedMessages(context.Background(), busyThread); len(list) != 0 {
+	if list, _ := e.store.ListThreadQueuedMessages(context.Background(), busyThread); len(list) != before {
 		t.Fatalf("waiting = %+v", list)
 	}
 }
