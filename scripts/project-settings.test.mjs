@@ -51,6 +51,8 @@ async function open(repoUrl, git, more = {}) {
 /** The server has said that this person may change the address, or not. */
 const editable = (page, may = true) => page.waitForFunction((want) => document.querySelector("#proj-git-address")?.readOnly === !want, may);
 const saved = (page) => page.waitForFunction((address) => document.querySelector("#proj-git-address")?.value === address && !document.querySelector("#proj-git-address").readOnly, SAVED);
+/** The server has said that the project may be deleted. */
+const deletable = (page) => page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Delete project" && !b.disabled));
 const answers = (project) => ({ json: { address: project.repoUrl, canEdit: true, check: { ok: Boolean(project.repoUrl), status: "ok", message: project.repoUrl ? "Ready" : "No remote" } } });
 
 test.skipIf(skip)("saving the Git address keeps what is typed in the other fields", async () => {
@@ -154,6 +156,7 @@ const ALL_GOES = "Its issues, automations and settings are deleted for everyone,
 
 test.skipIf(skip)("a member deletes the workspace project they made, and is told what goes with it", async () => {
   const { page, asked, state, remove } = await openAs({}, {}, free);
+  await deletable(page);
   await remove.click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Right now that includes 1 issue.", { exact: false }).waitFor();
@@ -188,6 +191,7 @@ test.skipIf(skip)("somebody who didn't make the project sees no deletion, an adm
 
 test.skipIf(skip)("the question counts only what the server says after it was opened, and a refusal stays", async () => {
   const { page, asked, state, remove } = await openAs({}, {}, free);
+  await deletable(page);
   state.deletion = { status: 503, json: { error: "unavailable" } };
   await remove.click();
   const dialog = page.getByRole("dialog");
