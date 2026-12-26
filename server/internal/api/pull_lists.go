@@ -82,6 +82,9 @@ func (s *Server) projectPulls(ctx context.Context, proj protocol.Project, auth g
 	if err != nil {
 		list.Pulls = []protocol.PullRequestInfo{}
 		list.Missing = gitHostAway(err) || errors.Is(err, context.DeadlineExceeded)
+		if !list.Missing { // Refused: what they saw of it before isn't shown again (knownPulls).
+			s.dropPullLists(func(k string) bool { return k == key })
+		}
 		return list, !reg.Can(ref).LocalCLI && !errors.Is(err, githost.ErrHostUnsupported)
 	}
 	list.Pulls = pullRequestInfos(ref, found)
