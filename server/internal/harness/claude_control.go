@@ -314,7 +314,7 @@ func AskClaudeSideQuestion(ctx context.Context, execTarget target.ExecutionTarge
 	args = append(args,
 		"--no-session-persistence",
 		"--permission-mode", "plan",
-		"--tools", "",
+		"--tools", "", "--strict-mcp-config", // no MCP server either
 	)
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--resume", sid, "--fork-session")
@@ -389,7 +389,7 @@ func GenerateClaudeTitleOnce(ctx context.Context, execTarget target.ExecutionTar
 		"-p",
 		"--output-format", "json",
 		"--no-session-persistence",
-		"--tools", "",
+		"--tools", "", "--strict-mcp-config",
 		"--permission-mode", "plan",
 	}
 	if model := EffectiveModelID(req); model != "" {
