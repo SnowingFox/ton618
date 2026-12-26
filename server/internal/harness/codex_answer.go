@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -61,12 +62,15 @@ func codexServers(ctx context.Context, conn *jsonRPCConn, cwd string) ([]string,
 		return nil, err
 	}
 	var read struct {
-		Config struct {
+		Config *struct {
 			Servers map[string]json.RawMessage `json:"mcp_servers"`
 		} `json:"config"`
 	}
 	if err := json.Unmarshal(raw, &read); err != nil {
 		return nil, fmt.Errorf("codex config/read: %w", err)
+	}
+	if read.Config == nil { // which servers there are is not known
+		return nil, errors.New("codex config/read: no config in the answer")
 	}
 	names := make([]string, 0, len(read.Config.Servers))
 	for name := range read.Config.Servers {

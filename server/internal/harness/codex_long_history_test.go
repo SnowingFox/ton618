@@ -66,6 +66,8 @@ func (c *longCodex) serve(_ context.Context, req target.ExecRequest, stdin io.Re
 				thread["turns"] = strings.Repeat("x", 20<<20)
 			}
 			result = map[string]any{"thread": thread, "model": "gpt-5"}
+		case "config/read":
+			result = map[string]any{"config": map[string]any{}}
 		case "turn/start":
 			c.mu.Lock()
 			c.complete = func() {
@@ -182,7 +184,7 @@ func TestFallbackLogHoldsNoAgentText(t *testing.T) {
 				if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 {
 					continue
 				}
-				out := map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "s"}, "sessionId": "s"}}
+				out := map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "s"}, "sessionId": "s", "config": map[string]any{}}}
 				if m.Method == failing && dies {
 					_, _ = io.WriteString(stderr, "PRIVATE words of a person")
 					return nil

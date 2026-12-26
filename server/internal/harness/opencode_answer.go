@@ -70,6 +70,9 @@ func withToollessAgent(config, name string) (string, error) {
 		if err := json.Unmarshal([]byte(config), &cfg); err != nil {
 			return "", fmt.Errorf("opencode config: %w", err)
 		}
+		if cfg == nil { // "null"
+			return "", errors.New("opencode config: not an object")
+		}
 	}
 	agents, _ := cfg["agent"].(map[string]any)
 	if agents == nil {

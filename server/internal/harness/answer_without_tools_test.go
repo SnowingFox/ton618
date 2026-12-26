@@ -280,3 +280,33 @@ func TestCodexForkAnswersWithoutTools(t *testing.T) {
 		t.Errorf("sent %v", sent)
 	}
 }
+
+// Settings that aren't an object: an error, and nothing starts.
+func TestAnswersNeedSettingsThatCanBeRead(t *testing.T) {
+	for _, raw := range []string{"null", "[]", "{"} {
+		rec := openCode(false, openCodeSaid)
+		req := harness.TurnRequest{Cwd: "/tmp", ExtraEnv: map[string]string{"OPENCODE_CONFIG_CONTENT": raw}}
+		if _, err := harness.CompleteOnce(context.Background(), protocol.HarnessOpenCode, rec, req, "Summarize.", time.Minute); err == nil || len(rec.reqs) != 0 {
+			t.Errorf("OpenCode with %s: error %v, %d runs", raw, err, len(rec.reqs))
+		}
+	}
+	for raw, ok := range map[string]bool{`{"config":{}}`: true, `{"config":null}`: false, `{}`: false, `null`: false} {
+		rec := newBtwExecRecorder(`{"type":"item.completed","item":{"type":"agent_message","text":"pear"}}`)
+		rec.mockExecTarget.handler = func(_ context.Context, _ target.ExecRequest, stdin io.Reader, stdout, _ io.Writer) error {
+			sc := bufio.NewScanner(stdin)
+			for sc.Scan() {
+				var m struct {
+					ID json.RawMessage `json:"id"`
+				}
+				if json.Unmarshal(sc.Bytes(), &m) == nil && len(m.ID) > 0 {
+					writeJSON(stdout, map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": json.RawMessage(raw)})
+				}
+			}
+			return nil
+		}
+		_, err := harness.CompleteOnce(context.Background(), protocol.HarnessCodex, rec, harness.TurnRequest{Cwd: "/tmp"}, "Summarize.", time.Minute)
+		if (err == nil) != ok || (len(rec.reqs) == 1) != ok {
+			t.Errorf("Codex settings %s: error %v, %d runs", raw, err, len(rec.reqs))
+		}
+	}
+}
