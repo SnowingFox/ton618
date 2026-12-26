@@ -2,8 +2,8 @@ package turn
 
 import (
 	"encoding/json"
-	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 )
@@ -41,58 +41,23 @@ func cloudRouteError(h protocol.HarnessID, routeID string, route RouteInfo, viaG
 		" has none of its own in Cloud. Add an API key in Settings > Models, or connect a computer in Devices and run the thread there."}
 }
 
-// cloudOpenCodeProvider is the opencode provider id the gateway route uses in a sandbox.
-func cloudOpenCodeProvider(route RouteInfo) string {
-	if strings.EqualFold(route.Meta.Provider, "anthropic") {
-		return "anthropic"
-	}
-	return "openai"
-}
-
 // cloudHarnessLock is extra environment that keeps a harness on the turn's route in a sandbox:
 // opencode gets an inline config (OPENCODE_CONFIG_CONTENT, highest precedence after managed
 // config) that enables only the gateway's provider, so its built-in free models ("opencode"
 // provider) and any other provider the template knows can't answer. Claude and Codex read their
 // endpoint from the route env alone.
-func cloudHarnessLock(h protocol.HarnessID, route RouteInfo) map[string]string {
+func cloudHarnessLock(h protocol.HarnessID) map[string]string {
 	if h != protocol.HarnessOpenCode {
 		return nil
 	}
-	prov := cloudOpenCodeProvider(route)
 	cfg := map[string]any{
 		"$schema":           "https://opencode.ai/config.json",
-		"enabled_providers": []string{prov},
+		"enabled_providers": []string{harness.OpenCodeProviderID}, // the harness adds it, with the turn's model
 		"disabled_providers": []string{"opencode", "opencode-go", "github-copilot", "google", "groq", "openrouter", "xai",
-			"amazon-bedrock", "azure", "vercel", "deepseek", "mistral", otherProvider(prov)},
+			"amazon-bedrock", "azure", "vercel", "deepseek", "mistral", "anthropic", "openai"},
 		"autoupdate": false,
 		"share":      "disabled",
 	}
-	if m := cloudOpenCodeModel(route); m != "" {
-		cfg["model"] = m
-		cfg["small_model"] = m
-	}
 	b, _ := json.Marshal(cfg)
 	return map[string]string{"OPENCODE_CONFIG_CONTENT": string(b), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_DEFAULT_PLUGINS": "1"}
-}
-
-// cloudOpenCodeModel is the opencode model id on the gateway provider: "<provider>/<the route's
-// full model id>". A gateway id that already has a maker prefix ("google/gemini-4",
-// "auto/claude-opus-5-5") stays whole after the provider, so it never selects a disabled provider.
-func cloudOpenCodeModel(route RouteInfo) string {
-	m := strings.TrimSpace(route.Meta.ProviderModelID)
-	if m == "" {
-		return ""
-	}
-	prov := cloudOpenCodeProvider(route)
-	if strings.HasPrefix(m, prov+"/") {
-		return m
-	}
-	return prov + "/" + m
-}
-
-func otherProvider(p string) string {
-	if p == "anthropic" {
-		return "openai"
-	}
-	return "anthropic"
 }

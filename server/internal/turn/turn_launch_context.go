@@ -332,14 +332,8 @@ func (c *Coordinator) assembleLaunchPromptAndEnv(
 			c.failLaunch(l, rerr.Code, rerr)
 			return launchPromptAndEnv{}, false
 		}
-		for k, v := range cloudHarnessLock(thread.Harness, rc.routeInfo) {
+		for k, v := range cloudHarnessLock(thread.Harness) {
 			extraEnv[k] = v
-		}
-		if thread.Harness == protocol.HarnessOpenCode {
-			// opencode selects "<provider>/<model>": the gateway provider, the route's full id.
-			if m := cloudOpenCodeModel(rc.routeInfo); m != "" {
-				rc.routeInfo.Meta.ProviderModelID = m
-			}
 		}
 	}
 	actsForOther := rc.ownerUserID != "" && rc.actingUserID != rc.ownerUserID
