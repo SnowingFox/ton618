@@ -46,8 +46,8 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		return true
 	}
 	rep := c.newCheckoutReporter(*thread, proj, tgtCfg)
-	// A cloud project (TON-74: no target, no device path) is always checked out on the
-	// thread's target; a project with a path and no target keeps the old "same" meaning.
+	// A cloud project (TON-74: no target) is always checked out on the thread's target; a folder
+	// project without a target or a repository keeps the old "same" meaning.
 	place, perr := c.placeProject(WithSender(ctx, input.UserID), *thread, tgtCfg, execTarget, proj, ws.effectiveCwd)
 	if perr != nil {
 		c.refuseProjectFolder(ctx, l, rep, perr)

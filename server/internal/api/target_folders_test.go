@@ -175,15 +175,16 @@ func TestAFolderInASandboxBelongsToTheThread(t *testing.T) {
 	// The other thread of the sandbox works elsewhere.
 	d.sql(`UPDATE threads SET cwd = $2 WHERE id = $1`, d.joined.ID, disk.outside)
 	checkFolders(t, d.sharingFixture, "viewer of the other thread", d.viewerTok, tgt, d.owner.ID, disk.repo, []string{disk.outside}, reads(calls))
-	// The folder that is stored for a project is not one of the sandbox.
+	// The folder that is stored for a project is not one of the sandbox. Older projects can have one there.
 	for _, by := range []struct {
 		token string
 		want  int
-	}{{d.viewerTok, 403}, {d.creatorTok, 200}} {
+	}{{d.viewerTok, 403}, {d.creatorTok, 400}} {
 		if rec := d.do(by.token, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, map[string]any{"targetId": tgt, "cwd": disk.outside}); rec.Code != by.want {
 			t.Errorf("the project's folder: %d %s, want %d", rec.Code, rec.Body, by.want)
 		}
 	}
+	d.sql(`UPDATE projects SET target_id = $2, cwd = $3 WHERE id = $1`, d.owner.ProjectID, tgt, disk.outside)
 	checkFolders(t, d.sharingFixture, "viewer after the project moved", d.viewerTok, tgt, d.owner.ID, disk.repo, []string{disk.outside}, reads(calls))
 	// A captain's home is for the captain itself.
 	home := disk.home + "/.ton618/bots/cap"
@@ -423,8 +424,10 @@ func TestAProjectOpensNoFolderInASandbox(t *testing.T) {
 		}
 		return slices.DeleteFunc(out, func(f string) bool { return f == "" })
 	}
-	for _, change := range []map[string]any{{}, {"name": "scratch"}, {"targetId": tgt.ID, "cwd": "/workspace/other"}} {
-		if rec := d.do(d.creatorTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, change); rec.Code != http.StatusOK {
+	for _, change := range []map[string]any{{}, {"name": "scratch"}, {"targetId": tgt.ID}, {"cwd": "/workspace/other"}} {
+		if folder, stored := change["cwd"]; stored { // as an older server stored it
+			d.sql(`UPDATE projects SET cwd = $2 WHERE id = $1`, d.owner.ProjectID, folder)
+		} else if rec := d.do(d.creatorTok, d.teamWS.ID, http.MethodPatch, "/api/projects/"+d.owner.ProjectID, change); rec.Code != http.StatusOK {
 			t.Fatalf("change %v: %d %s", change, rec.Code, rec.Body)
 		}
 		if got := folders(`UPDATE threads SET worktree_path = '/home/node/wt', cwd = '/workspace/widgets' WHERE id = $1`); !slices.Equal(got, []string{"/home/node/wt", "/workspace/widgets"}) {
@@ -622,4 +625,40 @@ func TestTheOwnerOfAComputerUsesEveryFolderButPrivateOnes(t *testing.T) {
 			t.Errorf("folders to pick at %s: %v", q, got)
 		}
 	}
+}
+
+// A project that moved to the cloud can still have the folder of its computer. On another computer the same path is somebody
+// else's folder (TON-509).
+func TestAProjectInTheCloudOpensNoFolderOnAComputer(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	node1, node2 := "node-"+f.teamWS.ID, "node2-"+f.teamWS.ID
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode(node1, f.teamWS.ID, "", ""))
+	if _, err := f.store.UpsertNode(f.ctx, protocol.NodeInfo{ID: node2, WorkspaceID: f.teamWS.ID, Name: "Second", Kind: "daemon", Access: "shared", Status: protocol.NodeStatusOnline}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode(node2, f.teamWS.ID, "", ""))
+	second, err := f.store.CreateTarget(f.ctx, protocol.ExecutionTarget{ID: "tgt2-" + f.teamWS.ID, WorkspaceID: f.teamWS.ID, NodeID: node2, Name: "Second", Kind: protocol.TargetKindLocal, Status: protocol.TargetStatusOnline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", TargetID: "tgt-" + f.teamWS.ID, Cwd: disk.repo, CreatedByUserID: f.editor.ID, RepoURL: "https://github.com/acme/widgets.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	th, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, TargetID: second.ID, Title: "t", Harness: protocol.HarnessClaudeCode, Visibility: "workspace", CreatedByUserID: f.editor.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(when string) {
+		t.Helper()
+		if status, _, body := (folderCall{method: "GET", path: "/file?path=main.txt"}).in(f, f.viewerTok, second.ID, th.ID, disk.repo); status != http.StatusNotFound {
+			t.Errorf("%s: %d %s", when, status, body)
+		}
+	}
+	read("while the project is on the first computer")
+	if rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodPatch, "/api/projects/"+proj.ID, map[string]any{"targetId": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("to the cloud: %d %s", rec.Code, rec.Body)
+	}
+	read("after it moved to the cloud")
 }
