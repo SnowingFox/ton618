@@ -27,7 +27,10 @@ func (e *elsewhere) About(ref RepoRef) Integration {
 
 // elsewhereWords never sends anybody to a page: there is none.
 func elsewhereWords(a Access, _, _ string, _ bool) (message, fix string) {
-	if a.State == AccessPublic {
+	switch a.State {
+	case AccessPersonLeft:
+		return "", "" // the usual sentence: it names no page either
+	case AccessPublic:
 		return fmt.Sprintf("%s is public, so it can be cloned. This server can't push to %s", a.Ref.RepoPath, a.About.Name), protocol.CheckoutFixRetry
 	}
 	return fmt.Sprintf("%s isn't public, and this server has no access to %s. Work on it on your own computer", a.Ref.RepoPath, a.About.Name), protocol.CheckoutFixRetry

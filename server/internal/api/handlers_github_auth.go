@@ -56,6 +56,11 @@ func (s *Server) githubReady(w http.ResponseWriter) bool {
 		writeNoGitHub(w)
 		return false
 	}
+	return s.githubAppReady(w)
+}
+
+// githubAppReady is githubReady for the App itself and what sign-in stored: they are there with every code provider.
+func (s *Server) githubAppReady(w http.ResponseWriter) bool {
 	if s.github == nil || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "github_unavailable", "GitHub integration is not configured on this server")
 		return false
@@ -110,7 +115,7 @@ type manifestState struct {
 
 // POST /api/github-app/manifest (admin) → ManifestForm.
 func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
+	if !s.githubAppReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	if s.github.EnvManaged() {
@@ -142,7 +147,7 @@ func (s *Server) handleGitHubAppManifest(w http.ResponseWriter, r *http.Request)
 
 // POST /api/github-app/conversions (admin) {code, state} → AppInfo.
 func (s *Server) handleGitHubAppConversion(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
+	if !s.githubAppReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	var in struct {
@@ -198,7 +203,7 @@ type GitHubAppStatus struct {
 
 // GET /api/github-app → app (no secrets) + installations (?refresh=1 re-lists from GitHub).
 func (s *Server) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) {
+	if !s.githubAppReady(w) {
 		return
 	}
 	ctx := r.Context()
@@ -213,7 +218,7 @@ func (s *Server) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
 	}
 	out := GitHubAppStatus{Configured: true, App: &info}
 	ws := s.requestWorkspaceID(r)
-	if r.URL.Query().Get("refresh") == "1" {
+	if r.URL.Query().Get("refresh") == "1" && s.hasGitHub() {
 		if _, err := s.github.SyncInstallations(ctx, ws); err != nil {
 			out.InstallationsError = err.Error()
 		}
@@ -227,7 +232,7 @@ func (s *Server) handleGetGitHubApp(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/github-app (admin): forget the app locally; it stays on GitHub.
 func (s *Server) handleDeleteGitHubApp(w http.ResponseWriter, r *http.Request) {
-	if !s.githubReady(w) || !s.requireGitHubAppAdmin(w, r) {
+	if !s.githubAppReady(w) || !s.requireGitHubAppAdmin(w, r) {
 		return
 	}
 	info, err := s.github.Delete(r.Context())
@@ -513,7 +518,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		loginFailed(w, r, "link_failed")
 		return
 	}
-	if s.github != nil && !st.Standalone {
+	if s.github != nil && !st.Standalone && s.hasGitHub() { // without GitHub as code provider nothing uses the token
 		if err := s.github.SaveUserToken(ctx, user.WorkspaceID, user.UserID, gu, tok); err != nil {
 			loginFailed(w, r, "token_store_failed")
 			return

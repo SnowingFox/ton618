@@ -744,7 +744,7 @@ func (s *Server) handleSyncGitHubIntegration(w http.ResponseWriter, r *http.Requ
 // DELETE /api/integrations/github/account: end the caller's connection, here and on GitHub.
 func (s *Server) handleDisconnectGitHubAccount(w http.ResponseWriter, r *http.Request) {
 	_, ws, uid, ok := s.requireIntegrationUser(w, r)
-	if !ok || !s.githubReady(w) {
+	if !ok || !s.githubAppReady(w) {
 		return
 	}
 	if err := s.github.ForgetUser(r.Context(), ws, uid); err != nil {
