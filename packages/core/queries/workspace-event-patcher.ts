@@ -190,6 +190,7 @@ export function applyWorkspaceEventToQueryClient(
       });
       void queryClient.invalidateQueries({ queryKey: queryKeys.nodes.all });
       // Paired devices report online/offline through their node.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.targets.all, exact: true });
       void queryClient.invalidateQueries({ queryKey: queryKeys.modelConnections.computers });
       void queryClient.invalidateQueries({ queryKey: queryKeys.devices.list() });
       void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });

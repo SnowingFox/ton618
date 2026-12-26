@@ -284,6 +284,19 @@ describe("Workspace WS realtime delivery to QueryClient (TON-264)", () => {
   });
 });
 
+describe("a computer that goes offline", () => {
+  it("is asked about again in the list of places to run, and nothing else about computers is", () => {
+    const client = new QueryClient();
+    const branches = queryKeys.targets.branches("tgt-mac", "/w");
+    client.setQueryData(queryKeys.targets.all, []);
+    client.setQueryData(branches, { branches: [] });
+    applyWorkspaceEventToQueryClient(client, { type: "node.status", nodeId: "mac", status: "offline" });
+    assert.equal(client.getQueryState(queryKeys.targets.all)?.isInvalidated, true);
+    assert.equal(client.getQueryState(branches)?.isInvalidated, false);
+    client.clear();
+  });
+});
+
 describe("computer subscription visibility", () => {
   for (const event of [
     { type: "providers.updated", providerId: "chatgpt" },

@@ -37,6 +37,11 @@ export const PROJECT_GONE = "The project you picked isn't available. Pick anothe
 
 export const DEVICES_UNKNOWN = "Your devices couldn't be loaded. Try again";
 
+/** A project of a folder on one computer: it runs there and nowhere else (TON-533). */
+export function staysOnComputer(project: Pick<Project, "runsOn"> | null | undefined): boolean {
+  return Boolean(project?.runsOn && !project.runsOn.anyDevice && !project.runsOn.cloud);
+}
+
 export interface StartPlace {
   /** What the place depends on isn't there yet. It isn't guessed, and nothing starts. */
   loading?: boolean;
@@ -52,7 +57,8 @@ export interface StartPlace {
  * Where a new thread or workstream starts: the person's choice (a device id, or the cloud), else the
  * cloud when the server has it, the project's own device, the default one. A default always fits the
  * project; when nothing does, `problem` says why. `devices` and `cloudEnabled` are undefined until the
- * server said them, and only awaited when the answer depends on them.
+ * server said them, and only awaited when the answer depends on them. A project that stays on its computer
+ * has no choice: what the person last picked for another project doesn't count.
  */
 export function startPlace(input: {
   project: Project | null | undefined;
@@ -62,7 +68,8 @@ export function startPlace(input: {
   devices: readonly ExecutionTarget[] | undefined;
   cloudEnabled: boolean | undefined;
 }): StartPlace {
-  const { project, projectKnown = true, choice, devices, cloudEnabled } = input;
+  const { project, projectKnown = true, devices, cloudEnabled } = input;
+  const choice = staysOnComputer(project) ? null : input.choice;
   const loading: StartPlace = { loading: true, onCloud: false, chosen: false };
   if (choice && choice !== CLOUD_AUTO_TARGET_ID) {
     if (!devices) return loading;

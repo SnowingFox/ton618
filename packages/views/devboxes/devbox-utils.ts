@@ -40,6 +40,14 @@ export function isMachineTarget(target: Pick<ExecutionTarget, "machineId">): boo
   return Boolean(target.machineId);
 }
 
+/**
+ * The computer is away right now. Only a paired device's state is live; an SSH host's or the server's own "offline" is what
+ * the last check found, maybe long ago, so nothing is refused because of it.
+ */
+export function isAway(target: Pick<ExecutionTarget, "id" | "nodeId" | "machineId" | "status"> | null | undefined): boolean {
+  return Boolean(target && isDeviceTarget(target) && target.status === "offline");
+}
+
 /** Jobs newest-first, optionally filtered. Completed jobs older than `maxAgeMs` are dropped. */
 export function selectRecentJobs(
   jobs: readonly BackgroundJob[] | undefined,

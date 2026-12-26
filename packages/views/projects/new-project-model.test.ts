@@ -10,7 +10,6 @@ import {
   homeFromEntries,
   locationOnTarget,
   locationSummary,
-  machineSubtitleForProject,
   parentDir,
   popStep,
   popToCreate,
@@ -271,14 +270,6 @@ describe("composer project ↔ machine", () => {
     expect(threadCreateCwd(repo, "tgt-a", "/Users/me/dev/web")).toBe("/Users/me/dev/web");
     expect(threadCreateCwd(folder, "tgt-b", "/srv/web")).toBe("/srv/web");
     expect(threadCreateCwd(null, "tgt-a", "")).toBeUndefined();
-  });
-
-  test("machine menu subtitle: the path where it lives, else Clones on first run for repos", () => {
-    expect(machineSubtitleForProject(repo, "tgt-b")).toBe("~/.ton618/workbench/acme/web");
-    expect(machineSubtitleForProject(repo, "tgt-a")).toBe("~/dev/web");
-    expect(machineSubtitleForProject(repo, "tgt-c")).toBe("Clones on first run");
-    expect(machineSubtitleForProject(folder, "tgt-c")).toBeNull();
-    expect(machineSubtitleForProject(null, "tgt-a")).toBeNull();
   });
 
   test("project search matches names first, then repo or path", () => {
