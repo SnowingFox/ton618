@@ -41,6 +41,7 @@ export type CloudSandboxEndReason =
   | "max_run"
   | "thread_deleted"
   | "moved"
+  | "replaced"
   | "template_outdated"
   | "lost"
   | "orphan"

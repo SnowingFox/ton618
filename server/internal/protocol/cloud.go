@@ -141,6 +141,7 @@ const (
 	CloudEndMaxRun              = "max_run"
 	CloudEndThreadDeleted       = "thread_deleted"
 	CloudEndMoved               = "moved"
+	CloudEndReplaced            = "replaced" // a new one took its place, after a save that proved everything in it saved
 	CloudEndTemplateOutdated    = "template_outdated"
 	CloudEndLost                = "lost"
 	CloudEndOrphan              = "orphan"

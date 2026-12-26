@@ -110,6 +110,9 @@ type CloudSandboxRow struct {
 	WorkspaceNm       string
 }
 
+// CloudSettingsNow is the version of the settings that a terminal and a shared sandbox need (CloudSandboxRow.SettingsVersion).
+const CloudSettingsNow = 1
+
 // cloudDate is until when a used disk is kept at least.
 const cloudDate = `(s.last_used_at + s.keep_for)`
 

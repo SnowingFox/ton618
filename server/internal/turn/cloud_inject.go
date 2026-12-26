@@ -295,7 +295,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		// Startup entries run when processes don't exist yet: a fresh sandbox, a resume that
 		// lost them with its memory (the agent is gone then too), or a fallback injection that just checked
 		// out the repo. An agent that was only slow to come back leaves them running (TON-488).
-		programsGone := cl.started.RestartedAgent && cl.started.MemoryLost
+		programsGone := cl.started.RestartedAgent && cl.started.MemoryLost || cl.started.CommandsStopped
 		if (cl.reused && !in.freshCheckout) || (cl.started.Resumed && !programsGone && !in.freshCheckout) {
 			return skip(protocol.CheckoutStepStartup, "Startup", "processes are still running")
 		}
