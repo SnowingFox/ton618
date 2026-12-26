@@ -82,6 +82,44 @@ func TestBucketStartsLocalDaysAndHours(t *testing.T) {
 	}
 }
 
+// Some days have no midnight, and Samoa once left out a whole day (TON-557). Every day of the range has one start, its first moment.
+func TestBucketStartsWhereTheClocksChangeAtMidnight(t *testing.T) {
+	// A step that doesn't get to the next day would go on until the memory is full.
+	stuck := time.AfterFunc(5*time.Second, func() { panic("BucketStarts doesn't return") })
+	defer stuck.Stop()
+	for _, tc := range []struct {
+		zone string
+		to   time.Time
+	}{
+		{"America/Santiago", time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)},
+		{"America/Havana", time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)},
+		{"Atlantic/Azores", time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)},
+		{"Asia/Beirut", time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)},
+		{"Australia/Lord_Howe", time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)},
+		{"Pacific/Apia", time.Date(2012, 2, 1, 7, 0, 0, 0, time.UTC)},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		date := func(at time.Time) string { return at.In(loc).Format(time.DateOnly) }
+		from := tc.to.AddDate(0, 0, -400)
+		want := map[string]bool{}
+		for at := from; at.Before(tc.to); at = at.Add(30 * time.Minute) {
+			want[date(at)] = true
+		}
+		starts := billing.BucketStarts(from, tc.to, "day", loc)
+		if len(starts) != len(want) {
+			t.Errorf("%s: %d starts for %d days", tc.zone, len(starts), len(want))
+		}
+		for i, start := range starts {
+			if !want[date(start)] || date(start.Add(-time.Nanosecond)) >= date(start) || i > 0 && !start.After(starts[i-1]) {
+				t.Errorf("%s: %s is not the first moment of a day in the range", tc.zone, start.In(loc))
+			}
+		}
+	}
+}
+
 func TestAllowanceCardsRunsOutFirst(t *testing.T) {
 	end := day0.AddDate(0, 1, 0)
 	acct := db.BillingAccount{PeriodStart: day0, PeriodEnd: end, ModelMicrosUsed: 16_160_000, MachineMinutesUsed: 672}
