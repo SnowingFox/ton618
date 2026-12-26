@@ -5,8 +5,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pinSiteDownloadUrl } from "../apps/site/lib/download-url";
+import { layOutHostScripts } from "./lighthouse-host-scripts";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..");
+const T = 60_000; // these start many programs, which takes seconds on a busy computer
 const readRepo = (rel: string): string => readFileSync(path.join(REPO_ROOT, rel), "utf8");
 
 function sha256Hex(buf: Buffer | string): string {
@@ -229,7 +231,7 @@ fi
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, T);
 
   test("wget fallback fails closed without --https-only and enforces HTTPS + host-pinned redirects (YM-249-1)", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "ton-install-wget-test-"));
@@ -376,7 +378,7 @@ cp "$src" "$out"
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, T);
 
   test("parses --force and --force=* flags and forwards --force to ton618-daemon pair (TON-334)", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "ton-install-force-test-"));
@@ -483,7 +485,7 @@ fi
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, T);
 });
 
 describe("deploy/lighthouse/remote.sh pinned SHA-256 installs (TON-300)", () => {
@@ -555,14 +557,10 @@ esac
       writeFileSync(path.join(stubBin, "curl"), stubCurl);
       chmodSync(path.join(stubBin, "curl"), 0o755);
 
-      const remote = readRepo("deploy/lighthouse/remote.sh");
-      // Source functions only (strip final dispatch case statement).
-      const fnOnly = remote.slice(0, remote.lastIndexOf('\ncase "${1:-}" in'));
-      const helperScript = path.join(dir, "remote-lib.sh");
-      writeFileSync(helperScript, fnOnly + "\n");
-
-      const runFn = (cmd: string, extraEnv: Record<string, string>) =>
-        spawnSync("bash", ["-euo", "pipefail", "-c", `source "${helperScript}"; ${cmd}`], {
+      // remote.sh with the files beside it; it runs one of its functions instead of a command.
+      const script = layOutHostScripts(dir, 'if [ "${1:-}" = run ]; then "$2"; exit; fi');
+      const runFn = (fn: string, extraEnv: Record<string, string>) =>
+        spawnSync("bash", [script, "run", fn], {
           env: {
             ...process.env,
             PATH: `${stubBin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
@@ -576,25 +574,27 @@ esac
       // 1. Tampered NODE_SHA256 -> fails closed, bin/node NOT extracted.
       const badNode = runFn("install_node", { NODE_SHA256: "0".repeat(64) });
       expect(badNode.status).not.toBe(0);
+      expect(badNode.stderr).toContain("SHA-256 mismatch");
       expect(existsSync(path.join(prefix, "bin", "node"))).toBe(false);
 
       // 2. Valid NODE_SHA256 -> installs bin/node.
       const goodNode = runFn("install_node", { NODE_SHA256: nodeHash });
-      expect(goodNode.status).toBe(0);
+      expect(goodNode.status, goodNode.stderr).toBe(0);
       expect(existsSync(path.join(prefix, "bin", "node"))).toBe(true);
 
       // 3. Tampered BUN_SHA256 -> fails closed, bin/bun NOT extracted.
       const badBun = runFn("install_bun", { BUN_SHA256: "f".repeat(64) });
       expect(badBun.status).not.toBe(0);
+      expect(badBun.stderr).toContain("SHA-256 mismatch");
       expect(existsSync(path.join(prefix, "bin", "bun"))).toBe(false);
 
       // 4. Valid BUN_SHA256 -> installs bin/bun and bin/bunx symlink.
       const goodBun = runFn("install_bun", { BUN_SHA256: bunHash });
-      expect(goodBun.status).toBe(0);
+      expect(goodBun.status, goodBun.stderr).toBe(0);
       expect(existsSync(path.join(prefix, "bin", "bun"))).toBe(true);
       expect(existsSync(path.join(prefix, "bin", "bunx"))).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, T);
 });

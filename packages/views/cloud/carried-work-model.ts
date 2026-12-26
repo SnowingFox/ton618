@@ -1,4 +1,4 @@
-import type { ThreadCloudChanges } from "@ton618/core";
+import type { Project, ThreadCloudChanges } from "@ton618/core";
 
 // What a thread says about local work that it brought into the cloud (TON-372).
 
@@ -22,8 +22,21 @@ export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFold
   }
   if (!changes?.carried) return "The next message runs on the device. Uncommitted work is saved before the sandbox ends.";
   const from = changes.sourceDeviceName?.trim() || "your device";
-  return `The next message runs on the device you pick. The work goes into a new worktree there. Your folder on ${from} stays as it is.`;
+  return `The next message runs on the device you pick. If you pick ${from}, the work can go back into its original folder: when nothing changed there, no other thread uses it and everything was saved. Otherwise it goes into a new worktree on that device.`;
 }
 
-/** A thread that was started without its project's code never works in the project's folder. */
-export const staysInCloud = (changes: ThreadCloudChanges | undefined): boolean => changes?.mode === "empty";
+/** How the work goes back: a thread keeps its own way when its project gets or loses a Git address later (TON-368). */
+export function returnsAsFolder(changes: ThreadCloudChanges | undefined, project: Pick<Project, "repoUrl"> | null | undefined): boolean {
+  return changes?.mode ? changes.mode === "folder" : Boolean(project && !project.repoUrl?.trim());
+}
+
+/** Whether a thread can leave the cloud for a device. "stays": a person started it without its project's code. */
+export type LeavingCloud = "allowed" | "pending" | "unknown" | "stays";
+
+/** failed: the newest read failed. An earlier answer that allowed it may be out of date then; "stays" never changes. */
+export function leavingCloud(onCloud: boolean, changes: ThreadCloudChanges | undefined, failed: boolean): LeavingCloud {
+  if (!onCloud) return "allowed";
+  if (changes?.mode === "empty") return "stays";
+  if (failed) return "unknown";
+  return changes ? "allowed" : "pending";
+}

@@ -189,11 +189,11 @@ func (s *Server) mayMoveProject(w http.ResponseWriter, r *http.Request, before, 
 	if s.cfg.AuthMode != "jwt" {
 		return true // one person has it all
 	}
-	if proj.TargetID == "" {
+	if inCloud {
 		writeError(w, http.StatusBadRequest, "validation_error", "a folder is on a device: name the device too")
 		return false
 	}
-	if proj.Cwd == "" || inCloud {
+	if proj.Cwd == "" {
 		return true
 	}
 	tgt, err := s.db.GetTarget(ctx, proj.TargetID)

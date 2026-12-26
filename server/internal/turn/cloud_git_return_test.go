@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,26 @@ type realDevice struct {
 
 func (d realDevice) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return d.live, nil
+}
+
+// withoutReturn is a device whose ton618 can hand work over, and can't put it back into a folder yet.
+type withoutReturn struct{ realDevice }
+
+func (d withoutReturn) Info() protocol.NodeInfo {
+	info := d.realDevice.Info()
+	info.Capabilities = []string{node.CapabilityCloudSync}
+	return info
+}
+
+// lostAnswer is a device that goes away in the middle of a return.
+type lostAnswer struct{ realDevice }
+
+func (d lostAnswer) CloudSync(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+	out, err := d.realDevice.CloudSync(ctx, q)
+	if out.Returned != nil {
+		return cloudsync.Response{}, errors.New("the device is offline")
+	}
+	return out, err
 }
 
 // outOfTime is a sandbox whose time for a save is over when it is asked to pack kind ("" = anything).
@@ -76,6 +97,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		}
 		runGit(t, dev, "switch", "-qc", "feature")
 		writeFile(t, dev, "mine.txt", "mine\n")
+		writeFile(t, dev, "old.txt", "old\n")
 		e = newCodeEnv(t, protocol.Project{Name: "web", Cwd: dev, RepoURL: remote, DefaultBranch: "main"}, &db.CloudThreadSyncRow{Mode: "git_overlay", HandoffSourcePath: dev})
 		if stream {
 			e.asWorkstream()
@@ -124,27 +146,100 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		}
 	}
 
-	// The person's own folder has what it had, whether it changed meanwhile or not.
-	for name, mine := range map[string]string{"nothing changed on the device": "mine\n", "edited on the device meanwhile": "edited\n"} {
+	stored := func(t *testing.T, e *codeEnv) {
+		t.Helper()
+		row, err := e.pg.GetCloudThreadSync(ctx, e.th.ID)
+		if err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult == nil || row.GitImported || row.HandoffBlobKey != "" || row.BaseBlobKey != "" {
+			t.Errorf("stored: %+v, %v", row, err)
+		}
+	}
+	t.Run("into the folder it left", func(t *testing.T) {
+		e, dev, _ := start(t)
+		e.onTurn = func(req harness.TurnRequest) { // it deletes a file of the person's, and says so
+			if err := os.Remove(filepath.Join(req.Cwd, "old.txt")); err != nil {
+				t.Error(err)
+			}
+		}
+		e.send()
+		th := back(t, e)
+		has(t, dev)
+		if th.Branch != "feature" || th.WorktreePath != "" || th.Cwd != dev || runGit(t, dev, "symbolic-ref", "--short", "HEAD") != "feature" {
+			t.Errorf("the thread is on %q in %q, worktree %q", th.Branch, th.Cwd, th.WorktreePath)
+		}
+		if _, err := os.Stat(filepath.Join(dev, "old.txt")); !os.IsNotExist(err) {
+			t.Errorf("a file that the sandbox deleted: %v", err)
+		}
+		if st := th.CheckoutStatus; st == nil || st.Steps[0].Status != protocol.CheckoutStepCompleted || !strings.Contains(st.Steps[0].Detail, "in "+dev+" on Studio Mac, branch feature") {
+			t.Errorf("the person isn't told: %+v", st)
+		}
+		// A program can have one of the old files open. They are kept, and the thread says where.
+		kept, _ := filepath.Glob(filepath.Join(dev, ".git", "ton618-return-*"))
+		if len(kept) != 1 || !strings.Contains(th.CheckoutStatus.Steps[0].Detail, "The files it replaced or deleted there are in "+kept[0]+". They stay until you delete that folder") {
+			t.Fatalf("%v, and the thread says %+v", kept, th.CheckoutStatus.Steps)
+		}
+		var had []string
+		files, _ := filepath.Glob(filepath.Join(kept[0], "old", "*"))
+		for _, f := range files {
+			had = append(had, readFileStr(t, "", f))
+		}
+		if slices.Sort(had); !slices.Equal(had, []string{"mine\n", "old\n"}) {
+			t.Errorf("kept: %q", had)
+		}
+		stored(t, e)
+	})
+	// Whatever isn't certain: their folder has what it had, and the work is in a new worktree.
+	for name, c := range map[string]struct {
+		change func(t *testing.T, e *codeEnv, dev string)
+		why    string
+	}{
+		"edited on the device meanwhile":  {func(t *testing.T, _ *codeEnv, dev string) { writeFile(t, dev, "mine.txt", "edited\n") }, "it has changed since"},
+		"a new file on the device":        {func(t *testing.T, _ *codeEnv, dev string) { writeFile(t, dev, "more.txt", "more\n") }, "it has changed since"},
+		"another branch, the same commit": {func(t *testing.T, _ *codeEnv, dev string) { runGit(t, dev, "switch", "-qc", "same") }, "it has changed since"},
+		"another thread works there": {func(t *testing.T, e *codeEnv, dev string) {
+			if _, err := e.pg.CreateThread(ctx, protocol.Thread{WorkspaceID: e.wsID, ProjectID: e.proj.ID, TargetID: e.devTgt.ID, Cwd: dev, Title: "Other", TitleSource: "user", Harness: protocol.HarnessClaudeCode, Status: protocol.ThreadStatusRunning}); err != nil {
+				t.Fatal(err)
+			}
+		}, "another thread works in it"},
+		"ton618 there can't do it yet": {func(t *testing.T, e *codeEnv, _ string) {
+			device, _ := e.resolver.GetNode(e.devTgt.NodeID)
+			e.resolver.setOnline(e.devTgt.NodeID, withoutReturn{device.(realDevice)})
+		}, "ton618 there needs an update"},
+		"a part of it can't be written": {func(t *testing.T, e *codeEnv, dev string) {
+			if err := os.Chmod(dev, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dev, 0o755) })
+		}, "a folder in it can't be written"},
+		"the branch wasn't noted": {func(t *testing.T, e *codeEnv, _ string) {
+			if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_thread_sync SET base_summary = base_summary - 'branch' WHERE thread_id = $1`, e.th.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, "it isn't known what left it"},
+		"a file stayed there": {func(t *testing.T, e *codeEnv, _ string) {
+			if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_thread_sync SET base_summary = base_summary || '{"skipped":["big.bin"]}' WHERE thread_id = $1`, e.th.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, "some files weren't copied"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			e, dev, _ := start(t)
-			writeFile(t, dev, "mine.txt", mine)
-			head := runGit(t, dev, "rev-parse", "HEAD")
+			c.change(t, e, dev)
+			state := func() string {
+				return strings.Join([]string{runGit(t, dev, "symbolic-ref", "HEAD"), runGit(t, dev, "rev-parse", "HEAD"), runGit(t, dev, "status", "--porcelain"), readFileStr(t, dev, "mine.txt"), readFileStr(t, dev, "old.txt")}, "\n")
+			}
+			before := state()
 			th := back(t, e)
-			if got := readFileStr(t, dev, "mine.txt"); got != mine || runGit(t, dev, "rev-parse", "HEAD") != head || runGit(t, dev, "status", "--porcelain") != "?? mine.txt" {
-				t.Errorf("the person's folder changed: %q, %s", got, runGit(t, dev, "status", "--porcelain"))
+			if now := state(); now != before {
+				t.Errorf("the person's folder changed:\n%s\nbefore:\n%s", now, before)
 			}
 			if th.WorktreePath == "" || th.WorktreePath == dev || th.Branch != "ton618/new" || th.Cwd != dev {
 				t.Fatalf("the thread is on %q in %q, worktree %q", th.Branch, th.Cwd, th.WorktreePath)
 			}
 			has(t, th.WorktreePath)
-			if st := th.CheckoutStatus; st == nil || st.Steps[0].Status != protocol.CheckoutStepCompleted || !strings.Contains(st.Steps[0].Detail, "in a new worktree on Studio Mac, branch ton618/new") {
+			if st := th.CheckoutStatus; st == nil || st.Steps[0].Status != protocol.CheckoutStepCompleted || !strings.Contains(st.Steps[0].Detail, "in a new worktree on Studio Mac, branch ton618/new") || !strings.Contains(st.Steps[0].Detail, "The folder it left stays as it is: "+c.why) {
 				t.Errorf("the person isn't told: %+v", st)
 			}
-			row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
-			if err != nil || row.PendingReturnTargetID != "" || row.ChangesetApplyResult == nil || row.GitImported || row.HandoffBlobKey != "" {
-				t.Errorf("stored: %+v, %v", row, err)
-			}
+			stored(t, e)
 		})
 	}
 	// A copy doesn't take every file. What it leaves out is named, and never counts as deleted (TH-2784's review).
@@ -220,13 +315,16 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		}
 	})
 	t.Run("the save ended before its patch", func(t *testing.T) { // the patch is only for a download
-		e, _, _ := start(t)
+		e, dev, _ := start(t)
 		th, node := saveAgain(t, e, cloudsync.GitPatch)
 		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.WorktreePath); err != nil {
 			t.Fatal(err)
 		}
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.ChangesetBlobKey != "" || row.ChangesetAt != nil {
+			t.Errorf("the patch of the save before is still offered: %q, %v", row.ChangesetBlobKey, err)
+		}
 		th = back(t, e)
-		if th.WorktreePath == "" || readFileStr(t, th.WorktreePath, "mine.txt") != "newer than the last save\n" {
+		if th.WorktreePath != "" || readFileStr(t, dev, "mine.txt") != "newer than the last save\n" {
 			t.Errorf("the newest work isn't there: %+v", th.CheckoutStatus)
 		}
 	})
@@ -272,6 +370,42 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			t.Errorf("the device's file has %q", got)
 		}
 	})
+	// The work may be in the folder or not. Both bundles stay, and the next message brings it beside the folder.
+	t.Run("the device goes away in the middle", func(t *testing.T) {
+		e, dev, device := start(t)
+		e.resolver.setOnline(e.devTgt.NodeID, lostAnswer{device.(realDevice)})
+		before, err := e.pg.GetCloudThreadSync(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := e.pg.GetThread(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th.TargetID, th.RunOn, th.WorktreePath, th.Cwd = e.devTgt.ID, "target", "", dev
+		if th, err = e.pg.UpdateThread(ctx, th); err != nil {
+			t.Fatal(err)
+		}
+		if _, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", th.TargetID, dev); err == nil || applied {
+			t.Fatalf("applied %v, %v", applied, err)
+		}
+		row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
+		if err != nil || row.BaseBlobKey != before.BaseBlobKey || row.HandoffBlobKey != before.HandoffBlobKey || row.PendingReturnTargetID != e.devTgt.ID {
+			t.Fatalf("stored: %+v, %v", row, err)
+		}
+		if th, err = e.pg.GetThread(ctx, th.ID); err != nil || th.CheckoutStatus == nil || !strings.Contains(th.CheckoutStatus.Steps[0].Detail, "isn't certain") {
+			t.Errorf("the thread shows %+v, %v", th.CheckoutStatus, err)
+		}
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		var ran string
+		e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
+		if st := e.send(); ran == "" || ran == dev {
+			t.Errorf("the agent ran in %q; the thread shows %+v", ran, st)
+		}
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.HandoffBlobKey != "" || row.BaseBlobKey != before.BaseBlobKey {
+			t.Errorf("what left the device isn't kept: %+v, %v", row, err)
+		}
+	})
 	t.Run("the device is offline, and the next message brings it", func(t *testing.T) {
 		e, dev, device := start(t)
 		e.resolver.setOnline(e.devTgt.NodeID, nil)
@@ -286,8 +420,8 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		if _, err := e.coord.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: "go on here"}); err != nil {
 			t.Fatal(err)
 		}
-		if st := e.settled(); ran == "" || ran == dev || readFileStr(t, dev, "mine.txt") != "mine\n" {
-			t.Errorf("the agent ran in %q, the person's folder is %q; the thread shows %+v", ran, dev, st)
+		if st := e.settled(); ran != dev {
+			t.Errorf("the agent ran in %q, not in %q; the thread shows %+v", ran, dev, st)
 		}
 	})
 	for name, offline := range map[string]bool{"a workstream, at once": false, "a workstream, with the next message": true} {
@@ -300,8 +434,56 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			e.resolver.setOnline(e.devTgt.NodeID, device)
 			var ran string
 			e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
-			if st := e.send(); ran == "" || ran == dev || readFileStr(t, dev, "mine.txt") != "mine\n" {
-				t.Errorf("the agent ran in %q, the person's folder is %q; the thread shows %+v", ran, dev, st)
+			if st := e.send(); ran != dev {
+				t.Errorf("the agent ran in %q, not in %q; the thread shows %+v", ran, dev, st)
+			}
+		})
+	}
+}
+
+// A copied folder's changes wait for a device that is offline. The next turn there has them, in a workstream as in a thread, and
+// a workstream's own folder gets nothing (TH-2784's review).
+func TestFolderChangesWaitForTheDevice(t *testing.T) {
+	for name, stream := range map[string]bool{"a thread": false, "a workstream": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, dev := context.Background(), filepath.Join(t.TempDir(), "notes")
+			writeFile(t, dev, "note.txt", "before\n")
+			runGit(t, dev, "init", "-q", "-b", "main")
+			runGit(t, dev, "add", ".")
+			runGit(t, dev, "commit", "-qm", "no remote")
+			e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dev}, &db.CloudThreadSyncRow{Mode: "folder", HandoffSourcePath: dev, FolderName: "notes"})
+			if stream {
+				e.asWorkstream()
+			}
+			rt, _ := e.resolver.GetNode(e.devTgt.NodeID)
+			device := realDevice{rt.(*syncNodeRuntime), target.NewLocalTarget(dev, filepath.Join(t.TempDir(), "worktrees"), nil)}
+			note := e.onTurn
+			e.onTurn = func(req harness.TurnRequest) { note(req); writeFile(t, req.Cwd, "note.txt", "after\n") }
+			e.wantRunning(e.send())
+			th, err := e.pg.GetThread(ctx, e.th.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			th.TargetID, th.RunOn, th.Branch, th.WorktreePath, th.Cwd = e.devTgt.ID, "target", "", "", dev
+			if th, err = e.pg.UpdateThread(ctx, th); err != nil {
+				t.Fatal(err)
+			}
+			e.resolver.setOnline(e.devTgt.NodeID, nil)
+			if _, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", th.TargetID, dev); err != nil || applied {
+				t.Fatalf("applied %v, %v", applied, err)
+			}
+			e.resolver.setOnline(e.devTgt.NodeID, device)
+			var ran, seen string
+			e.onTurn = func(req harness.TurnRequest) { ran, seen = req.Cwd, readFileStr(t, dev, "note.txt") }
+			st := e.send()
+			if ran == "" || seen != "after\n" {
+				t.Errorf("the agent ran in %q and found %q; the thread shows %+v", ran, seen, st)
+			}
+			if _, err := os.Stat(filepath.Join(ran, "note.txt")); stream && ran != dev && err == nil {
+				t.Errorf("the workstream's own folder %q got the file", ran)
+			}
+			if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.ChangesetAppliedAt == nil {
+				t.Errorf("stored: %+v, %v", row, err)
 			}
 		})
 	}

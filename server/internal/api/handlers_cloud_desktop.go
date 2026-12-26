@@ -155,7 +155,7 @@ func (s *Server) handleCloudDesktopWS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "origin_rejected", "origin is not allowed")
 		return
 	}
-	if row.State != protocol.CloudSandboxRunning {
+	if row.ShownState() != protocol.CloudSandboxRunning {
 		writeError(w, http.StatusConflict, "sandbox_not_running", "sandbox is not running")
 		return
 	}

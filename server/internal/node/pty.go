@@ -20,7 +20,7 @@ const CapabilityKeepAwake = "keep-awake"
 
 // hostCapabilities are what this computer can do besides the defaults.
 func hostCapabilities() []string {
-	caps := []string{CapabilityCloudSync}
+	caps := []string{CapabilityCloudSync, CapabilityGitReturn}
 	if ptySupportedOnOS() {
 		caps = append(caps, CapabilityPTY)
 	}

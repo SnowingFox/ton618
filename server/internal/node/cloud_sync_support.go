@@ -12,6 +12,9 @@ import (
 // it drops the request and never answers, so it is not asked at all (TON-372).
 const CapabilityCloudSync = "cloud-sync"
 
+// CapabilityGitReturn is advertised by a daemon that can put Git work back into the folder it left (cloudsync.GitReturn).
+const CapabilityGitReturn = "git-return"
+
 // CloudSyncUpdate is how the person gets a ton618 on that computer that can do it, "" when it can already.
 func CloudSyncUpdate(info protocol.NodeInfo) string {
 	if HasCapability(info, CapabilityCloudSync) {

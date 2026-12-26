@@ -136,8 +136,11 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 	}
 
 	// Fallback: one-shot `codex exec --sandbox read-only --json`.
-	args := []string{"exec", "--json", "--sandbox", "read-only"}
-	args = append(args, codexConfigArgs(req)...)
+	answerArgs, err := codexExecAnswerArgs(ctx, execTarget, req)
+	if err != nil {
+		return "", fmt.Errorf("codex btw exec: %w", err)
+	}
+	args := append([]string{"exec", "--json", "--sandbox", "read-only", "--ephemeral"}, answerArgs...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
@@ -195,34 +198,14 @@ func AskCodexSideQuestion(ctx context.Context, execTarget target.ExecutionTarget
 func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, sessionID, prompt string, imgPaths []string) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	env, err := codexAppEnv(callCtx, req)
+	conn, servers, err := startCodexAnswer(callCtx, execTarget, req)
 	if err != nil {
 		return "", err
 	}
-
-	appArgs := append([]string{"app-server", "--listen", "stdio://"}, codexConfigArgs(req)...)
-	proc, err := execTarget.ExecStream(callCtx, target.ExecRequest{
-		Command: codexCommand(req),
-		Args:    appArgs,
-		Cwd:     req.Cwd,
-		Env:     env,
-	})
-	if err != nil {
-		return "", err
-	}
-	conn := newJSONRPCConn(proc)
 	defer func() { _ = conn.Close() }()
 
-	if _, err := conn.Call(callCtx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "ton618", "version": "0.2.1"},
-		"capabilities": map[string]any{},
-	}); err != nil {
-		return "", err
-	}
-	_ = conn.Notify("initialized", map[string]any{})
-
 	method := "thread/start"
-	params := map[string]any{"ephemeral": true, "cwd": req.Cwd, "sandbox": "read-only"}
+	params := map[string]any{"ephemeral": true, "cwd": req.Cwd, "sandbox": "read-only", "approvalPolicy": "never", "config": codexServersOff(servers)}
 	if sessionID != "" {
 		method = "thread/fork"
 		params["threadId"], params["excludeTurns"] = sessionID, true
@@ -287,7 +270,7 @@ func askCodexAppServerSideQuestion(ctx context.Context, execTarget target.Execut
 		"threadId":       forkID,
 		"input":          input,
 		"cwd":            req.Cwd,
-		"approvalPolicy": "on-request",
+		"approvalPolicy": "never",
 		"sandboxPolicy":  map[string]any{"type": "readOnly"},
 	}
 	if model := codexEffectiveModelID(req); model != "" {
@@ -361,7 +344,7 @@ func RewindOpenCodeSession(
 	return err == nil
 }
 
-// AskOpenCodeSideQuestion answers a /btw question using an ephemeral forked OpenCode run (`--fork --archived --agent plan`).
+// AskOpenCodeSideQuestion answers a /btw question in a fork of the thread's session, which is deleted afterwards.
 func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, question string) (string, error) {
 	if err := req.checkComputer(protocol.HarnessOpenCode); err != nil {
 		return "", err
@@ -369,7 +352,7 @@ func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTar
 	if execTarget == nil {
 		return "", errors.New("execution target is required")
 	}
-	args := []string{"run", "--format", "json", "--agent", "plan", "--archived"}
+	var args []string
 	if sid := strings.TrimSpace(req.ProviderSessionID); sid != "" {
 		args = append(args, "--session", sid, "--fork")
 	}
@@ -381,42 +364,13 @@ func AskOpenCodeSideQuestion(ctx context.Context, execTarget target.ExecutionTar
 	for _, fp := range imgPaths {
 		args = append(args, "-f", fp)
 	}
-	if model := EffectiveModelID(req); model != "" {
-		args = append(args, "--model", model)
-	}
 	prompt := "Answer this side question concisely from the conversation context. Do not edit files or run commands.\n\nQuestion: " + question
 	if instr := strings.TrimSpace(req.SystemInstructions); instr != "" && strings.TrimSpace(req.ProviderSessionID) == "" {
 		prompt = "<conversation_context>\n" + instr + "\n</conversation_context>\n\n" + prompt
 	}
-	er := openCodeRunRequest(args, prompt)
-	er.Cwd = req.Cwd
-	er.Env = BuildRouteEnv(protocol.HarnessOpenCode, req)
-	er.Timeout = 110 * time.Second
-	res, err := execTarget.ExecOnce(ctx, er)
+	answer, err := openCodeAnswer(ctx, execTarget, req, args, prompt, 110*time.Second)
 	if err != nil {
 		return "", fmt.Errorf("opencode btw run: %w", err)
 	}
-	var out strings.Builder
-	for _, line := range strings.Split(res.Stdout, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var ev struct {
-			Type string `json:"type"`
-			Part *struct {
-				Text string `json:"text"`
-			} `json:"part"`
-		}
-		if json.Unmarshal([]byte(line), &ev) == nil && ev.Type == "text" && ev.Part != nil {
-			out.WriteString(ev.Part.Text)
-		}
-	}
-	if ans := strings.TrimSpace(out.String()); ans != "" {
-		return ans, nil
-	}
-	if strings.TrimSpace(res.Stderr) != "" {
-		return "", errors.New(strings.TrimSpace(res.Stderr))
-	}
-	return "", errors.New("empty response from opencode")
+	return answer, nil
 }

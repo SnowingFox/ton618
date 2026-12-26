@@ -599,14 +599,14 @@ func (c *Coordinator) cloudServerBase() string {
 	return c.machineServerBase()
 }
 
-// runningSandboxNode is the node of the thread's running sandbox ("" when none is running).
+// runningSandboxNode is the node of the thread's running sandbox ("" when none is running, or only because of a copy).
 func (c *Coordinator) runningSandboxNode(ctx context.Context, threadID string) string {
 	svc, _ := c.cloudService()
 	if svc == nil {
 		return ""
 	}
 	row, err := svc.LiveThreadSandbox(ctx, threadID)
-	if err != nil || row.State != protocol.CloudSandboxRunning {
+	if err != nil || row.ShownState() != protocol.CloudSandboxRunning {
 		return ""
 	}
 	return sandbox.NodeIDFor(row.ID)

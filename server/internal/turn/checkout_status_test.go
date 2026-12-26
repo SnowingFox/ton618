@@ -50,13 +50,29 @@ type checkoutTestStore struct {
 	statuses []protocol.ThreadCheckoutStatus
 	paths    map[string]string
 	folders  []db.ProjectFolderRow // the project's folders (TON-194), when a test sets them
+	origins  map[string]protocol.SessionOrigin
+}
+
+func (s *checkoutTestStore) GetThreadSessionOrigin(_ context.Context, id string) (*protocol.SessionOrigin, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if o, ok := s.origins[id]; ok {
+		return &o, nil
+	}
+	return nil, nil
+}
+func (s *checkoutTestStore) PutThreadSessionOrigin(_ context.Context, id string, o protocol.SessionOrigin) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.origins[id] = o
+	return nil
 }
 
 func newCheckoutTestStore() *checkoutTestStore {
 	return &checkoutTestStore{
 		threads: map[string]protocol.Thread{}, turns: map[string]protocol.TurnRecord{},
 		targets: map[string]protocol.ExecutionTarget{}, projects: map[string]protocol.Project{},
-		paths: map[string]string{},
+		paths: map[string]string{}, origins: map[string]protocol.SessionOrigin{},
 	}
 }
 
@@ -284,6 +300,7 @@ type promptRunner struct {
 	mu      sync.Mutex
 	prompts []string
 	cwds    []string
+	session string // the agent's session, "" = none
 }
 
 func (r *promptRunner) ID() protocol.HarnessID { return protocol.HarnessClaudeCode }
@@ -292,14 +309,16 @@ func (r *promptRunner) StartTurn(_ context.Context, _ target.ExecutionTarget, re
 	r.prompts = append(r.prompts, req.Prompt)
 	r.cwds = append(r.cwds, req.Cwd)
 	r.mu.Unlock()
-	return doneTurn{}, nil
+	return doneTurn{session: r.session}, nil
 }
 
-type doneTurn struct{}
+type doneTurn struct{ session string }
 
 func (doneTurn) Steer(context.Context, string) error { return nil }
 func (doneTurn) Cancel(context.Context) error        { return nil }
-func (doneTurn) Wait() (*harness.TurnOutcome, error) { return &harness.TurnOutcome{}, nil }
+func (d doneTurn) Wait() (*harness.TurnOutcome, error) {
+	return &harness.TurnOutcome{SessionID: d.session}, nil
+}
 
 func setupDeviceThread(t *testing.T, repoURL string) (*checkoutTestStore, *gatedTarget, *promptRunner, *Coordinator) {
 	t.Helper()

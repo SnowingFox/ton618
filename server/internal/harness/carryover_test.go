@@ -106,8 +106,8 @@ func TestClaudeProjectDirName(t *testing.T) {
 func TestLongPromptsAvoidTheArgumentLimit(t *testing.T) {
 	long := strings.Repeat("长", maxPromptArgBytes) // 3 bytes each: over the limit
 	r := openCodeRunRequest([]string{"run", "--format", "json"}, long)
-	if !r.Shell || string(r.Stdin) != long || strings.Contains(r.Command, "长") {
-		t.Fatal("a long opencode message goes through a temp file from stdin, never the argument list")
+	if r.Shell || r.Command != "opencode" || string(r.Stdin) != long || strings.Contains(strings.Join(r.Args, " "), "长") {
+		t.Fatal("a long opencode message goes in on stdin, never in the argument list")
 	}
 	short := openCodeRunRequest([]string{"run"}, "hi")
 	if short.Shell || short.Command != "opencode" || short.Args[len(short.Args)-1] != "hi" {

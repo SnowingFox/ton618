@@ -57,6 +57,9 @@ func (s *Service) saveNow(ctx context.Context, id string, actor Actor) (db.Cloud
 			return r, err
 		}
 	}
+	if r, err = s.takeOver(ctx, r); err != nil {
+		return r, err
+	}
 	if r, err = s.db.UseCloudSandboxAlone(ctx, id); err != nil { // also when a turn began after the look above
 		return r, err
 	}

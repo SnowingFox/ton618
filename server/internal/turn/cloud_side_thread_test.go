@@ -495,6 +495,17 @@ func TestCloudSideThreadSecurityNodeTenancyAndMissingParent(t *testing.T) {
 		t.Fatal("side thread BuildAuxTurnRequest should resolve its parent's running sandbox")
 	}
 
+	// - a sandbox that only a copy left running is nobody's run (TON-497): a side question isn't answered in it.
+	if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET op_seq = op_seq + 1, copy_op = op_seq + 1 WHERE id = $1`, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if tgt, _, _ := e.coord.BuildAuxTurnRequest(ctx, e.threadCopy(t, "th-cloud")); tgt != nil {
+		t.Fatal("a sandbox that a copy left running was used without a place")
+	}
+	if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_sandboxes SET copy_op = 0 WHERE id = $1`, live.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Unrelated thread pointing at a target whose NodeID is main's sandbox node -> rejected by cloudNodeAllowed!
 	sbNodeID := sandbox.NodeIDFor(live.ID)
 	e.f.store.mu.Lock()

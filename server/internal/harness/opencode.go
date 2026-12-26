@@ -42,7 +42,7 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 	if err == nil {
 		return turn, nil
 	}
-	if ctx.Err() != nil || req.computerProvider() != "" {
+	if ctx.Err() != nil || req.computerProvider() != "" || !mayUseFallback(err) {
 		return nil, err
 	}
 
@@ -53,7 +53,7 @@ func (r *OpenCodeRunner) StartTurn(ctx context.Context, execTarget target.Execut
 func (r *OpenCodeRunner) startACPTurn(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, cb Callbacks) (ActiveTurn, error) {
 	env := BuildRouteEnv(protocol.HarnessOpenCode, req)
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
-	proc, err := req.startAgent(context.Background(), execTarget, target.ExecRequest{
+	proc, err := req.startDetachedAgent(ctx, execTarget, target.ExecRequest{
 		Command: "opencode",
 		Args:    []string{"acp"},
 		Cwd:     req.Cwd,

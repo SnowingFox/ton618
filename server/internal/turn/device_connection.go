@@ -76,6 +76,13 @@ func (d *deviceConnection) waiting() bool {
 	return d.away || d.timer != nil
 }
 
+// forgetLoss: the turn goes on, so the loss explains nothing that happens to it later.
+func (d *deviceConnection) forgetLoss() {
+	d.mu.Lock()
+	d.lost = nil
+	d.mu.Unlock()
+}
+
 func (c *Coordinator) turnsOnNode(nodeID string) []*managedTurn {
 	if nodeID == "" {
 		return nil
