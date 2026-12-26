@@ -51,6 +51,8 @@ export interface SendMessageOptions {
   intent?: TurnIntent;
   /** Earlier message this message replies to (TON-316). */
   replyTo?: TurnReplyRef;
+  /** A button wrote it, not the person: when it is not sent, it does not go into their draft (TON-499). */
+  fromButton?: boolean;
   /** Skip optimistic turn bubble (e.g. flushing an already-visible queued row). */
   skipOptimistic?: boolean;
 }
@@ -131,6 +133,10 @@ export function useThreadSend({
       // What comes back if it is not sent: the draft exactly as it was written, `/plan` included.
       const written = options.fromComposer ? draftAt(composer, targetThreadId) : { text, pasted };
 
+      const giveBack: typeof returnMessage = (...message) => {
+        if (!options.fromButton) returnMessage(...message);
+      };
+
       // Pre-send funding check for Cloud / official model turns.
       const currentTarget = targets.find((t) => t.id === detail?.thread.targetId);
       const runsOnCloud = detail?.thread.runOn === "cloud" || Boolean(currentTarget?.machineId);
@@ -139,7 +145,7 @@ export function useThreadSend({
         const missing = fundingGate.checkFunding({ runsOnCloud, usesOfficialModel });
         if (missing.length > 0) {
           if (!options.fromComposer) {
-            returnMessage(targetThreadId, written, options.attachments);
+            giveBack(targetThreadId, written, options.attachments);
           }
           setFundingNeeds(missing);
           setFundingOpen(true);
@@ -271,7 +277,7 @@ export function useThreadSend({
               if (tempTurnId) {
                 useThreadStreamStore.getState().removeOptimisticTurn(targetThreadId, tempTurnId);
               }
-              returnMessage(targetThreadId, written, outgoingAttachments, returnedReply(err));
+              giveBack(targetThreadId, written, outgoingAttachments, returnedReply(err));
               toast.info(planRefusedMessage(err));
               return;
             }
@@ -379,14 +385,14 @@ export function useThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(targetThreadId, queueId);
-                    returnMessage(targetThreadId, written, att, returnedReply(steerErr));
+                    giveBack(targetThreadId, written, att, returnedReply(steerErr));
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            returnMessage(targetThreadId, written, outgoingAttachments, returnedReply(err));
+            giveBack(targetThreadId, written, outgoingAttachments, returnedReply(err));
             toast.error(err.message);
           },
         },

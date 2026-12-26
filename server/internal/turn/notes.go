@@ -105,6 +105,7 @@ func (c *Coordinator) Tell(ctx context.Context, threadID string, input StartTurn
 		return SendResult{}, err
 	}
 	input.Source = sendSource(ctx, input)
+	input = input.withoutTokens()
 	res, stored, err := c.steerOrNote(ctx, ns, thread, input, mode == TellRoutine)
 	if err != nil || stored || res.Steer != nil {
 		return res, err
@@ -209,12 +210,8 @@ func (c *Coordinator) queueDueNotes(ctx context.Context) {
 		if c.IsTurnActive(id) || c.peerOwnsTurn(id) {
 			continue // a turn that still starts takes them along
 		}
-		queued, crewUpdate, err := ns.QueueDueNote(ctx, id)
-		if err != nil {
+		if _, _, err := ns.QueueDueNote(ctx, id); err != nil {
 			log.Printf("thread %s: its waiting messages don't start yet: %s", id, errkind.Of(err))
-		}
-		if queued && crewUpdate {
-			c.dueWakes.Store(id, true)
 		}
 	}
 }

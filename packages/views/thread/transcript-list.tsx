@@ -718,11 +718,14 @@ export function TranscriptList({
       >
         <div ref={contentRef} className="mx-auto flex w-full max-w-[var(--conversation-width,740px)] flex-col pt-3 pb-14">
           {turns.length === 0 && waiting.rows.length === 0 ? (
-            standaloneSetup ?? (
-              <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
-                No messages in this thread yet. Send a prompt below to get started.
-              </div>
-            )
+            <>
+              {standaloneSetup ?? (
+                <div className="flex flex-col items-center justify-center py-20 text-center text-caption text-muted-foreground-2">
+                  No messages in this thread yet. Send a prompt below to get started.
+                </div>
+              )}
+              {!threadBusy && afterLastTurn && <div className="flex justify-center px-[var(--conversation-text-inset)]">{afterLastTurn}</div>}
+            </>
           ) : (
             <>
               {hasEarlier && <LoadEarlierRow loading={loadingEarlier || quiet.searching} remaining={remainingEarlierCount} onLoad={handleLoadEarlierClick} />}

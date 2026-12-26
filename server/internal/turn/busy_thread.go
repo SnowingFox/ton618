@@ -41,6 +41,7 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 	// Recorded before it can be queued: an agent's CLI call carries the person's identity but must keep
 	// its thread, so the queue never runs it as that person (TON-332).
 	input.Source = sendSource(ctx, input)
+	input = input.withoutTokens()
 	unlock, err := lockThreadQueue(ctx, threadID)
 	if err != nil {
 		return SendResult{}, err

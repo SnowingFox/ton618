@@ -41,6 +41,19 @@ type Note struct {
 	Within time.Duration
 }
 
+// WaitedNote is the last line of what another person set off and the owner reads later (TON-499). It is part of a
+// query, so it has no quote, % or _ in it.
+const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
+
+// forOwnerNote: the note waits for a message that its thread's owner writes. A server before migration 126 writes no
+// for_owner, also while a new one already runs. Its notes are known by their last line.
+const forOwnerNote = `(n.for_owner OR n.message LIKE '%` + WaitedNote + `')`
+
+// nextNotes are the notes that a turn of the thread $1 takes, oldest first, at most $4: see TakeNotes for the acting
+// person $2 and the cause $3.
+const nextNotes = `thread_notes n WHERE n.thread_id = $1 AND ` + freeNote + ` AND (n.user_id = '' OR $2 = '' OR n.user_id = $2)
+	AND ($3::text IS NULL OR (n.caused_by = $3 AND NOT ` + forOwnerNote + `)) ORDER BY n.seq LIMIT $4`
+
 // freeNote: nobody has read the note, and no running turn has claimed it.
 const freeNote = `n.read_at IS NULL AND (n.turn_id = '' OR NOT EXISTS (SELECT 1 FROM turns t WHERE t.id = n.turn_id AND t.status IN ('queued', 'running')))`
 
@@ -143,11 +156,9 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 // takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499).
 func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error) {
 	rows, err := d.pool.Query(ctx, `
-		WITH mine AS (UPDATE thread_notes SET turn_id = $2 WHERE id = ANY(ARRAY(
-			SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND `+freeNote+` AND (n.user_id = '' OR $3 = '' OR n.user_id = $3)
-				AND ($5::text IS NULL OR (n.caused_by = $5 AND NOT n.for_owner))
-			ORDER BY n.seq LIMIT $4 FOR UPDATE SKIP LOCKED)) RETURNING *)
-		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, turnID, strings.TrimSpace(actingUser), maxNotesPerTurn, cause)
+		WITH mine AS (UPDATE thread_notes SET turn_id = $5 WHERE id = ANY(ARRAY(
+			SELECT n.id FROM `+nextNotes+` FOR UPDATE SKIP LOCKED)) RETURNING *)
+		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, strings.TrimSpace(actingUser), cause, maxNotesPerTurn, turnID)
 	if err != nil {
 		return nil, fmt.Errorf("take notes: %w", err)
 	}
@@ -223,7 +234,8 @@ func (d *DB) ThreadsWithDueNotes(ctx context.Context) ([]string, error) {
 
 // QueueDueNote moves the oldest due note into the thread's queue, where it becomes a turn that takes the others
 // with the same cause along. It does nothing while a message waits there, which starts the turn, or while a turn runs,
-// on any server: one that still starts takes them. crewUpdate: one of those that go along is a crew update.
+// on any server: one that still starts takes them. crewUpdate: it is a crew update or takes one along, so its turn
+// counts as a wake (QueuedTurnOptions.CountsAsWake).
 func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpdate bool, err error) {
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockThread(ctx, tx, threadID); err != nil {
@@ -234,25 +246,35 @@ func (d *DB) QueueDueNote(ctx context.Context, threadID string) (queued, crewUpd
 		} else if err != nil {
 			return err
 		}
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM thread_notes n WHERE n.thread_id = $1 AND n.source->>'kind' = 'crew_update' AND NOT n.for_owner AND `+freeNote+`
-			AND n.caused_by = (SELECT n.caused_by FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+` ORDER BY n.seq LIMIT 1))`, threadID).Scan(&crewUpdate); err != nil {
-			return fmt.Errorf("look for crew updates: %w", err)
+		var id, actingUser, cause string
+		err := tx.QueryRow(ctx, `
+			UPDATE thread_notes h SET read_at = clock_timestamp(), turn_id = '' FROM threads th WHERE th.id = h.thread_id AND h.id = (
+				SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+`
+					AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = $1 AND q.start_error = '' AND q.after_cut = '')
+				ORDER BY n.seq LIMIT 1 FOR UPDATE SKIP LOCKED)
+			RETURNING h.id, COALESCE(NULLIF(h.user_id, ''), th.created_by_user_id, ''), h.caused_by, COALESCE(h.source->>'kind', '') = 'crew_update'`, threadID).Scan(&id, &actingUser, &cause, &crewUpdate)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
 		}
-		options, err := queuedOptionsJSON(&protocol.QueuedTurnOptions{AutoWake: true})
+		if err != nil {
+			return fmt.Errorf("take a due note: %w", err)
+		}
+		if !crewUpdate {
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM (SELECT n.source FROM `+nextNotes+`) next WHERE next.source->>'kind' = 'crew_update')`,
+				threadID, actingUser, cause, maxNotesPerTurn).Scan(&crewUpdate); err != nil {
+				return fmt.Errorf("look for crew updates: %w", err)
+			}
+		}
+		options, err := queuedOptionsJSON(&protocol.QueuedTurnOptions{AutoWake: true, CountsAsWake: crewUpdate})
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `
-			WITH head AS (UPDATE thread_notes SET read_at = clock_timestamp(), turn_id = '' WHERE id = (
-				SELECT n.id FROM thread_notes n WHERE n.thread_id = $1 AND n.due_at <= clock_timestamp() AND `+freeNote+`
-					AND NOT EXISTS (SELECT 1 FROM thread_queued_messages q WHERE q.thread_id = $1 AND q.start_error = '' AND q.after_cut = '')
-				ORDER BY n.seq LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *)
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, created_at, held, options, caused_by)
-			SELECT id, thread_id, workspace_id, user_id, message, attachments, source, '', clock_timestamp(), FALSE, $2, caused_by FROM head`, threadID, options)
-		if err != nil {
+			SELECT id, thread_id, workspace_id, user_id, message, attachments, source, '', clock_timestamp(), FALSE, $2, caused_by FROM thread_notes WHERE id = $1`, id, options); err != nil {
 			return fmt.Errorf("queue a due note: %w", err)
 		}
-		queued = tag.RowsAffected() == 1
+		queued = true
 		return nil
 	})
 	return queued && err == nil, crewUpdate, err

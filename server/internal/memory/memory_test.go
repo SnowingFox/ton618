@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/bothome"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -221,5 +222,15 @@ func TestFormatPreamblePrioritizesPinnedAndEnforcesBudget(t *testing.T) {
 	outTotal, inc3, om3 := FormatPreambleWithTotal(entries, 750, PreambleBudget{MaxChars: 20000, MaxEntries: 3})
 	if inc3 != 3 || om3 != 747 || !strings.Contains(outTotal, "(747 more memory entries") {
 		t.Fatalf("FormatPreambleWithTotal(750) got inc=%d om=%d:\n%s", inc3, om3, outTotal)
+	}
+}
+
+func TestOurOwnTokensAreSecrets(t *testing.T) {
+	hiddentoken.Add(hiddentoken.Format{Prefix: "ton_xx_", Chars: hiddentoken.AlphaNumeric, Min: 43})
+	if _, _, err := ValidateEntry("use ton_xx_"+strings.Repeat("a", 43), ""); !errors.Is(err, ErrSecretDetected) {
+		t.Errorf("a token: %v", err)
+	}
+	if _, _, err := ValidateEntry("API keys start with ton_xx_, the list shows ton_xx_ab12cd", ""); err != nil {
+		t.Errorf("a prefix: %v", err)
 	}
 }

@@ -84,7 +84,7 @@ func (s *Server) handleSetOutcomeTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.SetOutcomeTasksRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -155,7 +155,7 @@ func (s *Server) handleLinkOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.LinkOutcomeRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -427,7 +428,7 @@ func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (str
 
 // shortCheckoutReason is the last meaningful line of a git error, lowercased and trimmed.
 func shortCheckoutReason(msg string) string {
-	lines := strings.Split(strings.TrimSpace(msg), "\n")
+	lines := strings.Split(strings.TrimSpace(hiddentoken.Hide(msg)), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := strings.TrimSpace(lines[i])
 		l = strings.TrimPrefix(l, "fatal: ")

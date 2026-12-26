@@ -16,6 +16,7 @@ import {
   queryKeys,
   resetLocalSends,
   useLoadEarlierTurns,
+  useComposerStore,
   useThreadStreamStore,
   type ChatBlock,
   type ThreadDetail,
@@ -67,6 +68,7 @@ let setWaits: (items: WaitsForOwner[]) => void = () => undefined;
 let setHookMounted: (on: boolean) => void = () => undefined;
 
 let sendViaHook: (text: string, attachments?: unknown[]) => void = () => undefined;
+let readWaiting: () => void = () => undefined;
 /** The viewer id the chat room knows (unset = the current-user lookup failed). */
 let viewerKnown = true;
 
@@ -83,6 +85,7 @@ function SendHook(): null {
   });
   sendViaHook = (text, attachments) =>
     send.sendMessage(text, { fromComposer: false, attachments: attachments as never });
+  readWaiting = () => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true });
   return null;
 }
 
@@ -116,7 +119,7 @@ function Transcript(): React.JSX.Element | null {
           loadingEarlier={history.loadingEarlier}
           totalTurns={history.totalTurns}
           onLoadEarlier={history.loadEarlier}
-          afterLastTurn={waits.length > 0 ? <WaitsForOwnerLine items={waits} onRead={() => sendViaHook(READ_WAITING_MESSAGE)} /> : undefined}
+          afterLastTurn={waits.length > 0 ? <WaitsForOwnerLine items={waits} onRead={() => readWaiting()} /> : undefined}
         /></ThreadReadOnlyContext.Provider>
         <div data-testid="after-marker" style={{ height: 1 }} />
       </div>
@@ -162,6 +165,8 @@ declare global {
       asReader: () => void;
       /** What another person set off in this captain, as its owner's page has it. */
       waits: (items: WaitsForOwner[]) => void;
+      /** The person's unfinished message in the composer: written when text is given, then read. */
+      draft: (text?: string) => string | undefined;
       /** Leave the chat: unmount the transcript and the send hook. */
       unmountAll: () => void;
       /** Another thread's sends in this tab (fills the send registry). */
@@ -205,6 +210,10 @@ window.fixture = {
   asCrewThread: () => setInChat(false),
   asReader: () => setReadOnly(true),
   waits: (items) => setWaits(items),
+  draft: (text) => {
+    if (text !== undefined) useComposerStore.getState().setDraft(THREAD, text);
+    return useComposerStore.getState().draftsByThread[THREAD];
+  },
   unmountAll: () => setHookMounted(false),
   sendElsewhere: (count) => {
     for (let i = 0; i < count; i++) {

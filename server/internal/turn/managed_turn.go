@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/machines"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
@@ -388,7 +389,7 @@ func (c *Coordinator) failLaunch(l turnLaunch, code string, launchErr error) {
 	if code == "" {
 		l.m.res.release("cancelled", "")
 	} else {
-		l.m.res.release("failed", launchErr.Error())
+		l.m.res.release("failed", hiddentoken.Hide(launchErr.Error()))
 	}
 	completedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	durMS := time.Since(l.m.startedAt).Milliseconds()

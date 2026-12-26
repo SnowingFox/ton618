@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -83,6 +84,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		if peerAtts, cleanupPeer, hErr := c.hydrateForThread(btwCtx, threadID, SenderFrom(btwCtx), nil, attachments); hErr == nil {
 			defer cleanupPeer(context.Background())
 			if ans, err := p.AskBtw(btwCtx, threadID, question, peerAtts); err == nil && strings.TrimSpace(ans.Answer) != "" {
+				ans.Answer = hiddentoken.Hide(ans.Answer)
 				return ans, nil
 			}
 		}
@@ -132,7 +134,7 @@ func (c *Coordinator) AskBtw(ctx context.Context, threadID, question string, att
 		ID:         uuid.NewString(),
 		ThreadID:   threadID,
 		Question:   question,
-		Answer:     strings.TrimSpace(answer),
+		Answer:     hiddentoken.Hide(strings.TrimSpace(answer)),
 		Model:      thread.ModelKey,
 		DurationMS: &dur,
 		CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),

@@ -21,6 +21,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -579,7 +580,7 @@ func (s *Server) handleUploadDriveFile(w http.ResponseWriter, r *http.Request) {
 	var (
 		targetPath   = strings.TrimSpace(r.URL.Query().Get("path"))
 		declaredMIME = strings.TrimSpace(r.URL.Query().Get("mimeType"))
-		note         = strings.TrimSpace(r.URL.Query().Get("note"))
+		note         = hiddentoken.Hide(strings.TrimSpace(r.URL.Query().Get("note")))
 		partFileName string
 		partHeaderCT string
 		spooled      *drive.SpooledUpload
@@ -716,7 +717,7 @@ func (s *Server) handlePutDriveFile(w http.ResponseWriter, r *http.Request) {
 	if declaredMIME == "" {
 		declaredMIME = strings.TrimSpace(r.Header.Get("Content-Type"))
 	}
-	note := strings.TrimSpace(r.URL.Query().Get("note"))
+	note := hiddentoken.Hide(strings.TrimSpace(r.URL.Query().Get("note")))
 
 	entry, unchanged, err := s.drive.PutFile(r.Context(), drive.PutFileInput{
 		WorkspaceID:  bot.WorkspaceID,

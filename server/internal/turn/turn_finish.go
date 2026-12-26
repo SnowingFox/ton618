@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 	"github.com/SnowingFox/ton618/server/internal/turnblocks"
@@ -84,6 +85,7 @@ func (c *Coordinator) finishTurn(
 	}
 
 	ctx := context.Background()
+	m.normalizer.EndTexts(ctx)
 	m.normalizer.WaitStored() // what follows reads what the turn has written, and stores more
 
 	// Self-heal stale native provider sessions (e.g. after a cloud container recreate, snapshot
@@ -118,6 +120,7 @@ func (c *Coordinator) finishTurn(
 				}
 				turnReq = retryReq
 				outcome, waitErr = retryActive.Wait()
+				m.normalizer.EndTexts(ctx)
 				m.normalizer.WaitStored()
 				if outcome == nil {
 					outcome = &harness.TurnOutcome{}
@@ -172,7 +175,7 @@ func (c *Coordinator) finishTurn(
 	case isCancelled:
 		finalStatus = "cancelled"
 	case isFailed:
-		finalStatus, finalErr = "failed", outcome.ErrorMessage
+		finalStatus, finalErr = "failed", hiddentoken.Hide(outcome.ErrorMessage)
 	}
 
 	// Capture post-turn git diff snapshot before teardown releases the sandbox/target.

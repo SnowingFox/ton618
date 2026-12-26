@@ -94,7 +94,7 @@ func (s *Server) handleListFlowEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateFlow(w http.ResponseWriter, r *http.Request) {
 	var in protocol.CreateFlowRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -239,7 +239,7 @@ func (s *Server) handleUpdateFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.UpdateFlowRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -256,7 +256,7 @@ func (s *Server) handleApplyFlowSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.ApplyFlowSpecRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -279,7 +279,7 @@ func (s *Server) handleAddFlowStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.AddFlowStepRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -302,7 +302,7 @@ func (s *Server) handleUpdateFlowStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.UpdateFlowStepRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -480,7 +480,7 @@ func (s *Server) handleCreateFlowProposal(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in protocol.CreateFlowProposalRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

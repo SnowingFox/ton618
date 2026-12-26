@@ -269,7 +269,7 @@ func (s *Server) handleGetOutcomeRequest(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleCreateOutcome(w http.ResponseWriter, r *http.Request) {
 	var in protocol.CreateOutcomeRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -407,7 +407,7 @@ func (s *Server) handleUpdateOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.UpdateOutcomeRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

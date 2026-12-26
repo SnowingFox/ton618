@@ -36,7 +36,7 @@ func (s *Server) handleSendTurn(w http.ResponseWriter, r *http.Request) {
 		Intent  string                 `json:"intent"`
 		ReplyTo *protocol.TurnReplyRef `json:"replyTo"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -214,7 +214,7 @@ func (s *Server) handleSendThreadMessage(w http.ResponseWriter, r *http.Request)
 		Now         bool                      `json:"now"`     // urgent: an idle captain gets it at once
 		messageShares
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -335,7 +335,7 @@ func (s *Server) handleEditTurn(w http.ResponseWriter, r *http.Request) {
 		Intent         string                     `json:"intent"`
 		ReplyTo        *protocol.TurnReplyRef     `json:"replyTo"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -439,7 +439,7 @@ func (s *Server) handleSteerTurn(w http.ResponseWriter, r *http.Request) {
 		Intent      string                    `json:"intent"`
 		ReplyTo     *protocol.TurnReplyRef    `json:"replyTo"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

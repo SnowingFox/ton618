@@ -15,6 +15,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/drive"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/provider"
 	"github.com/SnowingFox/ton618/server/internal/turn"
@@ -332,15 +333,15 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		CrewRules          string                    `json:"crewRules"`
 		Notes              string                    `json:"notes"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
 
 	ctx := r.Context()
-	title := strings.TrimSpace(in.Title)
+	title := hiddentoken.Hide(strings.TrimSpace(in.Title))
 	if title == "" {
-		title = strings.TrimSpace(in.Name)
+		title = hiddentoken.Hide(strings.TrimSpace(in.Name))
 	}
 	if title == "" {
 		title = "New Bot"
@@ -549,7 +550,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		BotConfig          *protocol.BotConfig     `json:"botConfig"`
 		IsCaptain          *bool                   `json:"isCaptain"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -613,13 +614,13 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		s.pruneIncompatibleCrewPlacement(ctx, &existing)
 	}
 	if in.Title != nil {
-		trimmed := strings.TrimSpace(*in.Title)
+		trimmed := hiddentoken.Hide(strings.TrimSpace(*in.Title))
 		if trimmed != "" {
 			existing.Title = trimmed
 			existing.TitleSource = "user"
 		}
 	} else if in.Name != nil {
-		trimmed := strings.TrimSpace(*in.Name)
+		trimmed := hiddentoken.Hide(strings.TrimSpace(*in.Name))
 		if trimmed != "" {
 			existing.Title = trimmed
 			existing.TitleSource = "user"

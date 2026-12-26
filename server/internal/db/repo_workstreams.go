@@ -187,7 +187,12 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 		if q.ReplyTo != nil {
 			replyKey = strings.TrimSpace(q.ReplyTo.TurnID) + "/" + strings.TrimSpace(q.ReplyTo.MessageKey)
 		}
-		options, _ := queuedOptionsJSON(q.Options)
+		var opt protocol.QueuedTurnOptions
+		if q.Options != nil {
+			opt = *q.Options
+		}
+		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
+		options, _ := queuedOptionsJSON(&opt)
 		return strings.TrimSpace(q.SenderUserID) + "|" + q.CausedBy + "|" + string(q.Intent) + "|" + kind + "|" + replyKey + "|" + string(options)
 	}
 	out := []protocol.QueuedMessage{head}

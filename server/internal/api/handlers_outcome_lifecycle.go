@@ -23,7 +23,7 @@ func (s *Server) handleOutcomeAction(action string) http.HandlerFunc {
 			Reason    string `json:"reason"`
 			RequestID string `json:"requestId,omitempty"`
 		}
-		_ = decodeJSON(r, &in)
+		_ = decodeText(r, &in)
 		o := st.Outcome
 		ctx := s.issueActorContext(r)
 		min := outcomeRoleManager
@@ -230,7 +230,7 @@ func (s *Server) handleCompleteOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in protocol.CompleteOutcomeRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

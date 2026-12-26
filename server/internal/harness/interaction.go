@@ -245,27 +245,6 @@ func trimOverviewSummary(s string, maxChars int) string {
 	return truncateRunesWordBoundary(s, maxChars)
 }
 
-func truncateRunesWordBoundary(s string, maxChars int) string {
-	runes := []rune(s)
-	if len(runes) <= maxChars {
-		return s
-	}
-	if maxChars <= 3 {
-		return string(runes[:maxChars])
-	}
-	cut := maxChars - 3
-	// Back up to last whitespace within the trailing 25% window to avoid slicing words in half.
-	minCut := cut - cut/4
-	best := cut
-	for i := cut; i >= minCut && i > 0; i-- {
-		if runes[i] == ' ' || runes[i] == '\t' {
-			best = i
-			break
-		}
-	}
-	return strings.TrimRight(string(runes[:best]), " ,;:-") + "..."
-}
-
 // NormalizeQuestionItems parses interactive question lists from Claude AskUserQuestion,
 // Codex item/tool/requestUserInput, and OpenCode ACP elicitation/create (plus legacy
 // session/request_user_input / question.asked) into canonical protocol.QuestionItem slices.
