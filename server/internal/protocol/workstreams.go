@@ -120,6 +120,8 @@ type QueuedTurnOptions struct {
 	PlanMode     *bool       `json:"planMode,omitempty"`
 	PromptPrefix string      `json:"promptPrefix,omitempty"`
 	AutoWake     bool        `json:"autoWake,omitempty"`
+	// CountsAsWake: the turn it becomes takes one of the captain's automatic wakes, when it starts and not before.
+	CountsAsWake bool `json:"countsAsWake,omitempty"`
 }
 
 // WorkstreamMember is one person in a workstream, for its Members card.

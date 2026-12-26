@@ -75,6 +75,8 @@ func (c *Coordinator) resolveLaunchRoute(
 		LaunchMeta:    &routeInfo.Meta,
 		WorkspaceID:   thread.WorkspaceID,
 		UserID:        actingUserID,
+		ThreadID:      thread.ID,
+		CausedBy:      l.turnRecord.CausedBy,
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,
