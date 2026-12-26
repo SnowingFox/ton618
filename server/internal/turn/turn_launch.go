@@ -242,6 +242,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	execTarget = l.execTarget // a new one when the computer was away meanwhile
 
 	c.notesRead(l)
+	c.codeTold(context.WithoutCancel(ctx), cloud, thread.ID)
 	c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
 	res.addSpan("harness.start", harnessStart, nil, map[string]any{"harness": string(thread.Harness), "targetKind": string(tgtCfg.Kind)})
 	c.mu.Lock()

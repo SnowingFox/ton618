@@ -186,27 +186,31 @@ func (c *Coordinator) tellCodeArrived(ctx context.Context, in *cloudInjector, pa
 	})
 }
 
-// codeTold ends that, once the turn is set up.
-func (c *Coordinator) codeTold(ctx context.Context, in *cloudInjector, threadID string) {
-	if store, ok := c.store.(threadCodeStore); ok && in.codeCame {
+// codeTold ends that, once the agent has started with it.
+func (c *Coordinator) codeTold(ctx context.Context, cl *cloudLaunch, threadID string) {
+	if store, ok := c.store.(threadCodeStore); ok && cl != nil && cl.codeCame {
 		if err := store.ThreadCodeTold(ctx, threadID); err != nil {
 			log.Printf("cloud: thread %s: note that its code came: %s", threadID, errkind.Of(err)) // it is said once more
 		}
 	}
 }
 
-// earlierFiles names what lies in the sandbox's workspace beside the checkout, at most 20 entries. Folders without a file in
-// them don't count, and in a home folder neither do hidden ones.
+// earlierFiles names what lies in the sandbox's workspace beside the checkout and its worktrees, at most 20 entries. Folders
+// without a file in them don't count, and in a home folder neither do hidden ones.
 func earlierFiles(ctx context.Context, tgt target.ExecutionTarget, root, checkout string) ([]string, error) {
 	if root == "" {
 		return nil, errors.New("the sandbox's workspace is unknown")
 	}
 	res, err := tgt.ExecOnce(ctx, target.ExecRequest{Shell: true, Timeout: 30 * time.Second, Command: `cd ` + target.ShellQuote(root) + ` || exit 1
 here=$(pwd -P); home=$(cd "$HOME" 2>/dev/null && pwd -P); n=0
+set --
+while IFS= read -r tree; do if [ -n "$tree" ]; then set -- "$@" -path "$tree" -prune -o; fi; done <<EOF
+$(git -C ` + target.ShellQuote(checkout) + ` worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+EOF
 for e in * .*; do
   case "$e" in .|..|.drive|.ton618*) continue ;; .*) if [ "$here" = "$home" ]; then continue; fi ;; esac
   if [ "$here/$e" = ` + target.ShellQuote(checkout) + ` ]; then continue; fi
-  if [ -z "$(find "./$e" ! -type d -print 2>/dev/null | head -n 1)" ]; then continue; fi
+  if [ -z "$(find "$here/$e" "$@" ! -type d -print 2>/dev/null | head -n 1)" ]; then continue; fi
   n=$((n + 1)); if [ "$n" -gt 20 ]; then break; fi
   printf '%s\n' "$e"
 done`})

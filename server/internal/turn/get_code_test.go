@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
 
@@ -134,19 +136,27 @@ func TestAFailedCloneLeavesTheThreadAsItWas(t *testing.T) {
 	}
 }
 
-// The turn that got the code can still end before its agent starts. The next one says where the files are, once.
-func TestTheAgentHearsAboutItsFilesFromTheTurnThatStarts(t *testing.T) {
+// The turn that got the code can still end before its agent starts, here because its model is refused. The agent of the next one
+// hears where the files are, once.
+func TestTheFirstAgentAfterTheCodeHearsAboutItsFiles(t *testing.T) {
 	e, back := startedWithout(t)
 	back()
 	writeFile(t, e.cwds[0], "notes.md", "mine")
 	e.getCode()
-	if err := e.pg.ThreadCodeArrived(context.Background(), e.th.ID); err != nil {
-		t.Fatal(err)
+	var asked atomic.Int32
+	e.coord.SetRouteAvailability(func(context.Context, turn.RoutePreflightInput) *turn.RouteError {
+		if asked.Add(1) == 2 { // the second question comes after the clone
+			return turn.OfficialUnavailable("")
+		}
+		return nil
+	})
+	if e.send(); len(e.cwds) != 1 || e.choice().Mode != "" || !e.choice().CodeWanted {
+		t.Fatalf("setup: it ran in %v, %+v", e.cwds, e.choice())
 	}
 	if e.send(); len(e.cwds) != 2 || !isCheckout(e.cwds[1]) || !strings.Contains(e.body[1], ": notes.md.") {
 		t.Errorf("the agent reads: %s", e.body[len(e.body)-1])
 	}
-	if e.send(); len(e.body) != 3 || strings.Contains(e.body[2], "notes.md") {
+	if e.send(); len(e.body) != 3 || strings.Contains(e.body[2], "notes.md") || e.choice().CodeWanted {
 		t.Error("the agent hears it at every turn")
 	}
 }
@@ -157,6 +167,7 @@ func TestGettingTheCodeAsksForAccess(t *testing.T) {
 	e := newCodeEnv(t, protocol.Project{Name: "web", RepoURL: "https://github.com/octo/web.git", DefaultBranch: "main"}, nil)
 	access := turn.GitAccess{Message: "Connect GitHub to use octo/web", Fix: protocol.CheckoutFixConnectGitHub}
 	asked := 0
+	e.coord.SetCloud(e.svc, func(context.Context, protocol.Project) sandbox.RepoInfo { return sandbox.RepoInfo{} }) // no snapshot build that asks too
 	e.coord.SetGitAccessSource(func(context.Context, turn.GitAccessInput) (turn.GitAccess, error) { asked++; return access, nil })
 	access.NeedsCode = true
 	e.wantStopped(e.send(), protocol.CheckoutFixConnectGitHub, "", "Connect GitHub")
