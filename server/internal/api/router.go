@@ -191,6 +191,7 @@ func (s *Server) Router() http.Handler {
 		api.Get("/projects/{id}/github-issues", s.handleListProjectGitHubIssues)
 		api.Patch("/projects/{id}", s.handleUpdateProject)
 		api.Delete("/projects/{id}", s.handleDeleteProject)
+		api.Get("/projects/{id}/deletion", s.handleGetProjectDeletion)
 		api.Post("/projects/{id}/locations", s.handleAddProjectLocation)
 		api.Delete("/projects/{id}/locations/{targetId}", s.handleRemoveProjectLocation)
 		api.Get("/projects/{id}/folders", s.handleListProjectFolders)
