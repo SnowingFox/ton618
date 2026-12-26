@@ -221,7 +221,7 @@ func isSandboxDriveImagePath(cwd, imgPath string) bool {
 		return true
 	}
 	for _, seg := range strings.Split(clean, "/") {
-		if seg == drive.SandboxDriveDirName {
+		if seg == drive.SandboxDriveDirName || strings.HasPrefix(seg, drive.SandboxDriveDirName+"-") {
 			return true
 		}
 	}
@@ -351,7 +351,7 @@ func readTargetImage(ctx context.Context, execTarget target.ExecutionTarget, rea
 	}
 	script := target.OpenFileShellFn + fmt.Sprintf(`
 (open_file %s) || { echo "__TON_NOT_FOUND__"; exit 0; }
-open_file %s
+open_file %s && open_again || { echo "__TON_NOT_FOUND__"; exit 0; }
 size=$(wc -c < "$name" | tr -d ' ')
 if [ "$size" -gt %d ]; then
   printf '__TON_TOO_LARGE__=%%s\n' "$size"

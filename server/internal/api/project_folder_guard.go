@@ -172,17 +172,28 @@ func verifyPrimaryGitFolderForCreate(ctx context.Context, w http.ResponseWriter,
 	return "", false
 }
 
-// mayMoveProjectTo: only the person who added a project, or an admin, changes where it is (TON-509). The new folder opens to
-// everybody who sees the project. So on a computer that they may not change, the person needs what a new project needs: a Git
-// repository there.
-func (s *Server) mayMoveProjectTo(w http.ResponseWriter, r *http.Request, proj protocol.Project) bool {
+// mayMoveProject: only the person who added a project, or an admin, points it to a computer or to another folder (TON-509).
+// The new folder opens to everybody who sees the project. So on a computer that they may not change, the person needs what a
+// new project needs: a Git repository there. Every member may move it to the cloud, as it names no folder.
+func (s *Server) mayMoveProject(w http.ResponseWriter, r *http.Request, before, proj protocol.Project) bool {
 	ctx, p := r.Context(), auth.FromContext(r.Context())
+	sameFolder, inCloud := proj.Cwd == before.Cwd, proj.TargetID == "" || isCloudTargetID(proj.TargetID)
+	if sameFolder && proj.TargetID == before.TargetID || inCloud && (sameFolder || proj.Cwd == "") {
+		return true
+	}
 	if own := proj.CreatedByUserID != "" && proj.CreatedByUserID == s.principalUserID(p); !own && !s.canDecideForProject(p, proj) {
 		s.auditDenied(r, p, "move of project "+proj.ID)
 		writeError(w, http.StatusForbidden, "forbidden", "Only the person who added this project or an admin can move it")
 		return false
 	}
-	if s.cfg.AuthMode != "jwt" || proj.TargetID == "" || proj.Cwd == "" || isCloudTargetID(proj.TargetID) {
+	if s.cfg.AuthMode != "jwt" {
+		return true // one person has it all
+	}
+	if proj.TargetID == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "a folder is on a device: name the device too")
+		return false
+	}
+	if proj.Cwd == "" || inCloud {
 		return true
 	}
 	tgt, err := s.db.GetTarget(ctx, proj.TargetID)

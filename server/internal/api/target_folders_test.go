@@ -221,8 +221,16 @@ func (d *folderDisk) checkFilesAndPictures(f *sharingFixture, token, targetID, t
 	}
 	say("text", "Look: ![shot]("+d.outside+"/shot.png) and ![two](file://"+d.outside+"/two%20words.png) and ![key]("+d.temp+"/shot.png)")
 	say("tool_call", d.outside+"/other.png") // what a tool printed names nothing
+	news, err := f.store.CreateTurn(f.ctx, protocol.TurnRecord{ThreadID: threadID, UserMessage: "[pull request] What about " + d.outside + "/github.png?", Status: protocol.TurnStatusCompleted})
+	if err == nil {
+		_, err = f.store.Pool().Exec(f.ctx, `UPDATE turns SET source = '{"kind": "pull_request"}' WHERE id = $1`, news.ID)
+	}
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.write(d.outside+"/github.png", "picture")
 	for p, want := range map[string]int{
-		d.outside + "/shot.png": 200, d.outside + "/two words.png": 200, d.outside + "/other.png": 404, "ours.png": 200, d.repo + "/ours.png": 200,
+		d.outside + "/shot.png": 200, d.outside + "/two words.png": 200, d.outside + "/other.png": 404, d.outside + "/github.png": 404, "ours.png": 200, d.repo + "/ours.png": 200,
 		"temp.png": 404, "home.png": 404, d.repo + "/temp.png": 404, d.temp + "/shot.png": 404, "/nonexistent/a.png": 404,
 	} {
 		rec := f.do(token, f.teamWS.ID, http.MethodGet, "/api/threads/"+threadID+"/image?path="+url.QueryEscape(p), nil)
@@ -306,6 +314,30 @@ func TestProjectFoldersFollowTheSameRule(t *testing.T) {
 		if status, code := move(tc.token, tc.folder); status != tc.status || code != tc.code {
 			t.Errorf("%s moves the project to %s: %d %s, want %d %s", tc.who, tc.folder, status, code, tc.status, tc.code)
 		}
+	}
+	patch := func(token string, change map[string]any) (int, string) {
+		rec := f.do(token, f.teamWS.ID, http.MethodPatch, "/api/projects/"+proj.ID, change)
+		return rec.Code, codeOf(rec)
+	}
+	for _, step := range []struct {
+		name, token string
+		change      map[string]any
+		status      int
+	}{
+		{"a folder with no computer", f.editorTok, map[string]any{"targetId": "", "cwd": plain}, 400},
+		{"a folder in the cloud", f.adminTok, map[string]any{"targetId": "cloud", "cwd": plain}, 400},
+		{"another member, to the cloud", f.viewerTok, map[string]any{"targetId": "cloud"}, 200},
+		{"a folder of a project without a computer", f.editorTok, map[string]any{"cwd": plain}, 400},
+		{"another member, back to the computer", f.viewerTok, map[string]any{"targetId": tgt}, 403},
+		{"owner, back to the computer with another folder", f.editorTok, map[string]any{"targetId": tgt, "cwd": plain}, 400},
+		{"owner, back to the computer", f.editorTok, map[string]any{"targetId": tgt}, 200},
+	} {
+		if status, code := patch(step.token, step.change); status != step.status {
+			t.Errorf("%s: %d %s, want %d", step.name, status, code, step.status)
+		}
+	}
+	if now, err := f.store.GetProject(f.ctx, proj.ID); err != nil || now.TargetID != tgt || now.Cwd != disk.repo {
+		t.Errorf("the project is on %q in %q, %v", now.TargetID, now.Cwd, err)
 	}
 	for folder, want := range map[string]int{disk.temp: 422, disk.home + "/.ton618/claude": 422, plain: 200} {
 		rec := f.do(f.adminTok, f.teamWS.ID, http.MethodPost, "/api/projects/"+proj.ID+"/locations", map[string]any{"targetId": "tgt2-" + f.teamWS.ID, "path": folder})

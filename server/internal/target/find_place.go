@@ -18,7 +18,7 @@ type AllowedFolders struct {
 	Folders []string
 	// Anywhere: every folder of the computer.
 	Anywhere bool
-	// Without: folders of this name are left out, wherever they are.
+	// Without: folders of this name are left out, wherever they are, and what was moved out of them ("<name>-...").
 	Without string
 }
 
@@ -33,7 +33,9 @@ func (f Place) Shows(p string) bool {
 	if !strings.HasPrefix(p, "/") {
 		p = f.Path + "/" + p
 	}
-	return !privatePlace(p, f.home) && (f.without == "" || !slices.Contains(strings.Split(p, "/"), f.without))
+	return !privatePlace(p, f.home) && (f.without == "" || !slices.ContainsFunc(strings.Split(p, "/"), func(dir string) bool {
+		return dir == f.without || strings.HasPrefix(dir, f.without+"-")
+	}))
 }
 
 // FindFolder looks up a folder on the computer. It has to be in one of the allowed folders after all links are resolved.
@@ -94,22 +96,30 @@ func FindAnyFile(ctx context.Context, exec ExecFunc, word string) (Place, error)
 	return Place{Path: real[0], home: home}, nil
 }
 
-// OpenFileShellFn is open_file: it opens the real path $1 as 3 and once more as 4, and fails when the path leads somewhere
-// else by now (TON-509). It enters the folder first, so nothing above the file can change any more, and what it opened has to
-// be the file that lies there. Call it in a subshell: it changes the folder, and an error can end the shell.
-const OpenFileShellFn = `file_id() { stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1" 2>/dev/null; }
-opened_id() {
-  if [ -d /proc/self/fd ]; then stat -L -c %d:%i "/proc/self/fd/$1" 2>/dev/null
-  elif [ "$1" = 3 ]; then { stat -L -c %d:%i - || stat -f %d:%i; } <&3 2>/dev/null
-  else { stat -L -c %d:%i - || stat -f %d:%i; } <&4 2>/dev/null; fi
+// OpenFileShellFn is open_file: it opens the real path $1 as 3, and fails when the path leads somewhere else by now
+// (TON-509). It enters the folder first, so nothing above the file can change any more, and what it opened has to be the
+// file that lies there. open_here does the same with ./name in the folder where the shell is, and open_again opens that file
+// once more, as 4. Check them every time. An error can also end the shell.
+const OpenFileShellFn = `lf='
+'
+if stat -c %d:%i - < / >/dev/null 2>&1; then file_ids() { stat -c %d:%i "$1" - <&$2; }
+elif stat -c %d:%i / >/dev/null 2>&1; then file_ids() { stat -c %d:%i "$1"; stat -L -c %d:%i "/proc/self/fd/$2"; }
+else file_ids() { stat -f %d:%i "$1"; stat -f %d:%i <&$2; }; fi
+is_open() {
+  ids=$(file_ids "$name" "$1" 2>/dev/null)
+  case "$ids" in *:*"$lf"*:*) ;; *) return 1 ;; esac
+  [ ! -L "$name" ] && [ "${ids%%"$lf"*}" = "${ids#*"$lf"}" ]
 }
 open_file() {
   dir=${1%/*}; dir=${dir:-/}; name=./${1##*/}
-  cd -P -- "$dir" 2>/dev/null && [ "$(pwd -P)" = "$dir" ] && [ -f "$name" ] || return 1
-  exec 3< "$name" 4< "$name" || return 1
-  id=$(file_id "$name")
-  [ ! -L "$name" ] && [ -n "$id" ] && [ "$id" = "$(opened_id 3)" ] && [ "$id" = "$(opened_id 4)" ]
+  cd -P -- "$dir" 2>/dev/null && [ "$PWD" = "$dir" ] && open_here
 }
+open_here() {
+  [ -f "$name" ] || return 1
+  exec 3< "$name" || return 1
+  is_open 3
+}
+open_again() { exec 4< "$name" || return 1; is_open 4; }
 `
 
 // findPlaces returns the folder and then the files, given as shell words.
@@ -147,14 +157,15 @@ func findPlaces(ctx context.Context, exec ExecFunc, folder string, files []strin
 const (
 	placesBegin = "__TON_PLACES__"
 	placesEnd   = "__TON_PLACES_END__"
-	// realPathShellFn prints the path of a folder or file without any link, or an empty line. "cd -P" goes the way the
-	// system does: "link/.." is the folder above the one that the link names. The shell drops line breaks at the end of an
-	// answer, so each one ends with a dot, and a path with a line break in it is left out.
+	// realPathShellFn is real_path: it prints the path of a folder or file without any link, or an empty line. enter_real puts
+	// that path into r and stays in the folder. "cd -P" goes the way the system does: "link/.." is the folder above the one
+	// that the link names. The shell drops line breaks at the end of an answer, so that of readlink ends with a dot, and a
+	// path with a line break in it is left out.
 	realPathShellFn = `nl='
 '
 cr=$(printf '\r')
-real_path() {
-  p=$1; n=0; d=; f=
+enter_real() {
+  p=$1; n=0; d=; f=; r=
   while [ -L "$p" ] && [ ! -d "$p" ]; do
     n=$((n + 1)); [ "$n" -gt 40 ] && break
     l=$(readlink -n "$p" && echo .) || break
@@ -164,12 +175,11 @@ real_path() {
   if [ -d "$p" ]; then d=$p
   elif [ -f "$p" ] && [ ! -L "$p" ]; then d=${p%/*}/; f=/${p##*/}
   fi
-  [ -n "$d" ] && r=$(cd -P -- "$d" 2>/dev/null && pwd -P && echo .) || r=
-  r=${r%"$nl."}
+  [ -n "$d" ] && cd -P -- "$d" 2>/dev/null && r=$PWD
   [ -n "$r" ] && [ -n "$f" ] && r=${r%/}$f
   case "$r" in *"$nl"*|*"$cr"*) r= ;; esac
-  printf '%s\n' "$r"
 }
+real_path() { (enter_real "$1"; printf '%s\n' "$r"); }
 `
 )
 

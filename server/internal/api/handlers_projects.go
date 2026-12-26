@@ -522,7 +522,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "target not found")
 		return
 	}
-	if (wanted.TargetID != before.TargetID || wanted.Cwd != before.Cwd) && !s.mayMoveProjectTo(w, r, wanted) {
+	if !s.mayMoveProject(w, r, before, wanted) {
 		return
 	}
 	address, ok := s.checkGitAddressChange(w, r, wanted, in.RepoURL)
@@ -587,7 +587,7 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 // every member's agents in that project (TON-126): instructions, setup script and the default
 // harness, model and route. Name, description, color, default branch, issue prefix, archive and
 // sidebar order stay open to members. The target and path follow the device rule and
-// mayMoveProjectTo instead. Unchanged
+// mayMoveProject instead. Unchanged
 // values pass, so a settings form that sends every field still saves for members.
 func projectSharedConfigChanged(before, after protocol.Project) bool {
 	return before.Instructions != after.Instructions ||
