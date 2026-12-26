@@ -10,8 +10,8 @@ import {
   DialogTitle,
   DotGridLoader,
   SettingsRow,
-  toast,
 } from "@ton618/ui";
+import { projectNotices } from "./project-notices";
 
 /** Who sees a personal project, and the way to show it to the workspace (TON-369). That is its person's
  * own choice, and one-way for now, which the question says. */
@@ -20,17 +20,19 @@ export function ProjectAccessRow({ project, title = "Access" }: { project: Proje
   const [confirm, setConfirm] = React.useState(false);
   if (!project.onlyUserId) return null;
   const deviceOnly = Boolean(projectPlaceProblem(project, "cloud"));
-  const share = () =>
+  const share = () => {
+    const notice = projectNotices();
     update.mutate(
       { id: project.id, patch: { shared: true } },
       {
         onSuccess: () => {
           setConfirm(false);
-          toast.success(`Everyone in the workspace sees ${project.name} now`);
+          notice.success(`Everyone in the workspace sees ${project.name} now`);
         },
-        onError: (err) => toast.error(err.message),
+        onError: notice.failed,
       },
     );
+  };
   return (
     <>
       <SettingsRow

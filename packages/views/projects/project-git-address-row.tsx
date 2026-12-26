@@ -1,10 +1,11 @@
 import * as React from "react";
 import { ADMIN_ONLY_HINT, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
-import { Button, DotGridLoader, Input, SettingsRow, Skeleton, cn, toast } from "@ton618/ui";
+import { Button, DotGridLoader, Input, SettingsRow, Skeleton, cn } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { GitFixButton } from "./git-fix-button";
 import { gitAddressView } from "./project-git-address-model";
+import { projectNotice, projectNotices } from "./project-notices";
 
 /** "Git address" in the project settings (TON-368): what the cloud clones, whether it can, and why
  * not. It saves on its own, because saving waits for the Git host. */
@@ -22,8 +23,8 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     const back = parseGitHubReturn(search);
     if (!nav || !back) return;
     nav.replace(`${nav.pathname}${stripGitHubReturn(`?${search}`)}`);
-    if (back.kind === "error") toast.error(back.message);
-    else if (back.kind === "requested") toast.success("Installation requested. An owner of the organization has to approve it on GitHub.");
+    if (back.kind === "error") projectNotice("error", back.message);
+    else if (back.kind === "requested") projectNotice("success", "Installation requested. An owner of the organization has to approve it on GitHub.");
   }, [search, nav]);
 
   const dirtyRef = React.useRef(false);
@@ -35,13 +36,14 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
   const save = (address: string) => {
     if (busy) return;
     setDraft(address);
+    const notice = projectNotices();
     update.mutate(
       { id: project.id, patch: { repoUrl: address.trim() } },
       {
         onSuccess: (p) => {
           setDraft(p.repoUrl ?? ""); // the saved form, also when that is what the project had
           const note = p.gitCheck?.note ?? (project.onlyUserId && p.repoUrl && !saved ? `${p.name} can run in the cloud now. Still only you can open it` : undefined);
-          toast.success(p.repoUrl ? "Git address saved" : "Git address removed", note ? { description: note, duration: 10_000 } : undefined);
+          notice.success(p.repoUrl ? "Git address saved" : "Git address removed", note, note ? 10_000 : undefined);
         },
       },
     );

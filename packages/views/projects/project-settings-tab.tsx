@@ -26,13 +26,13 @@ import {
   SettingsSection,
   Textarea,
   cn,
-  toast,
 } from "@ton618/ui";
 import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
 import { ProjectAccessRow } from "./project-access-row";
 import { ProjectGitAddressRow } from "./project-git-address-row";
+import { projectNotice, projectNotices } from "./project-notices";
 
 const ACCENT_SWATCHES = [
   "",
@@ -81,9 +81,10 @@ export function ProjectSettingsTab({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
-      toast.error("Project name is required");
+      projectNotice("error", "Project name is required");
       return;
     }
+    const notice = projectNotices();
     updateProject.mutate(
       {
         id: project.id,
@@ -96,8 +97,8 @@ export function ProjectSettingsTab({
         },
       },
       {
-        onSuccess: () => toast.success("Project settings saved"),
-        onError: (err) => toast.error(err.message),
+        onSuccess: () => notice.success("Project settings saved"),
+        onError: notice.failed,
       },
     );
   };
@@ -111,17 +112,17 @@ export function ProjectSettingsTab({
       if (!stillHere()) return;
       const work = sharedWorkUnsaved(err);
       const text = (err as Error).message;
-      if (!work) return void toast.error(text);
+      if (!work) return projectNotice("error", text);
       setConfirmDeleteOpen(false);
       const asks = attempt.isLatest() && attempt.isOnPage() &&
         askAboutSharedWork({ work, what: "project", problem: save ? text : undefined, retry: (again, at) => handleDelete(attempt, stillHere, again, at) }, from);
       // A late answer asks nothing where the person is by now, and its text can name what they no longer see.
-      if (!asks) toast.error(`Project "${project.name}" wasn't deleted: work in a shared sandbox isn't saved.`);
+      if (!asks) projectNotice("error", `Project "${project.name}" wasn't deleted: work in a shared sandbox isn't saved.`);
       return;
     }
     if (!stillHere()) return;
     setConfirmDeleteOpen(false);
-    toast.success(`Deleted project "${project.name}"`);
+    projectNotice("success", `Deleted project "${project.name}"`);
     if (attempt.isOnPage()) onDeleted();
   };
 

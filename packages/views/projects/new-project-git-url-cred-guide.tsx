@@ -20,6 +20,7 @@ import {
   toast,
 } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
+import { projectNotices } from "./project-notices";
 
 const INLINE_HOST_KIND_LABELS: Record<"gitlab" | "git", string> = {
   git: "Plain HTTPS Git",
@@ -212,6 +213,7 @@ function TokenHostInlineGuide({
     if (!tok || saveToken.isPending) return;
     const boundOrigin = origin;
     setSaveErr(null);
+    const notice = projectNotices();
     saveToken.mutate(
       {
         host,
@@ -230,7 +232,7 @@ function TokenHostInlineGuide({
           if (activeOriginRef.current !== boundOrigin) return;
           setToken("");
           setSaveErr(null);
-          toast.success(`Verified and saved token for ${host}`);
+          notice.success(`Verified and saved token for ${host}`);
           onTokenSaved(boundOrigin);
         },
         onError: (err) => {

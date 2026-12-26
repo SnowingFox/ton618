@@ -36,7 +36,6 @@ import {
   Switch,
   Textarea,
   cn,
-  toast,
 } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { AdminOnlyNote } from "../common/admin-only-note";
@@ -60,6 +59,7 @@ import {
   type RepoDraft,
   type TaskDraft,
 } from "./environment-model";
+import { projectNotice, projectNotices } from "./project-notices";
 
 const PROJECT_SIZE_DEFAULT = "__default__";
 
@@ -122,9 +122,10 @@ function EnvironmentEditor({
     e.preventDefault();
     if (!validation.valid) {
       setShowErrors(true);
-      toast.error("Fix the highlighted fields first");
+      projectNotice("error", "Fix the highlighted fields first");
       return;
     }
+    const notice = projectNotices();
     update.mutate(
       {
         projectId: project.id,
@@ -134,9 +135,9 @@ function EnvironmentEditor({
         onSuccess: (next) => {
           setShowErrors(false);
           setNote("");
-          toast.success(`Saved version ${next.currentVersion}`);
+          notice.success(`Saved version ${next.currentVersion}`);
         },
-        onError: (err) => toast.error(err.message),
+        onError: notice.failed,
       },
     );
   };
@@ -168,12 +169,10 @@ function EnvironmentEditor({
             variant="outline"
             hidden={!isAdmin}
             disabled={!isAdmin || sync.isPending}
-            onClick={() =>
-              sync.mutate(env.id, {
-                onSuccess: (next) => toast.success(`Synced version ${next.currentVersion}`),
-                onError: (err) => toast.error(err.message),
-              })
-            }
+            onClick={() => {
+              const notice = projectNotices();
+              sync.mutate(env.id, { onSuccess: (next) => notice.success(`Synced version ${next.currentVersion}`), onError: notice.failed });
+            }}
           >
             <RefreshCw className={cn("size-3.5", sync.isPending && "animate-spin")} />
             <span>Sync from repo</span>
@@ -873,18 +872,17 @@ function VersionHistory({
                           ? ADMIN_ONLY_HINT
                           : undefined
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      const notice = projectNotices();
                       rollback.mutate(
                         { environmentId: env.id, version: v.version },
                         {
                           onSuccess: (next) =>
-                            toast.success(
-                              `Rolled back to v${v.version} (now v${next.currentVersion})`,
-                            ),
-                          onError: (err) => toast.error(err.message),
+                            notice.success(`Rolled back to v${v.version} (now v${next.currentVersion})`),
+                          onError: notice.failed,
                         },
-                      )
-                    }
+                      );
+                    }}
                   >
                     <RotateCcw className="size-3" />
                     <span>Roll back</span>

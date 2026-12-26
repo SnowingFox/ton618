@@ -767,7 +767,7 @@ func TestCloudShellAbandonedPTYTerminatedAndSIGKILLEscalation(t *testing.T) {
 	var tracker shellSessionTracker
 	var term1Called, term2Called atomic.Bool
 	gen1 := tracker.open("sbx_gen", 77, "/workspace", "u1", "r1", func(context.Context) { term1Called.Store(true) })
-	tracker.detach("sbx_gen", 77, gen1, 80*time.Millisecond, nil)
+	tracker.detach("sbx_gen", 77, gen1, 80*time.Millisecond, nil, nil)
 	tracker.finish("sbx_gen", 77, gen1)
 	gen2 := tracker.open("sbx_gen", 77, "/workspace", "u1", "r2", func(context.Context) { term2Called.Store(true) })
 	if gen2 == gen1 {

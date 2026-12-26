@@ -330,11 +330,11 @@ function actorPhrase(e: CloudSandboxEvent): string | undefined {
   return undefined;
 }
 
-/** A turn index ("turn 2") from the turn ids in order of first appearance. */
-function turnIndexer(): (turnId: string | undefined) => number | undefined {
+/** Which turn ("turn 2") an event is from: the server says it, an older one leaves it to the order of first appearance. */
+function turnIndexer(): (e: Pick<CloudSandboxEvent, "turnId" | "turnNo">) => number | undefined {
   const seen = new Map<string, number>();
-  return (turnId) => {
-    if (!turnId) return undefined;
+  return ({ turnId, turnNo }) => {
+    if (!turnId || turnNo) return turnNo;
     if (!seen.has(turnId)) seen.set(turnId, seen.size + 1);
     return seen.get(turnId);
   };
@@ -376,7 +376,7 @@ export function cloudTimeline(
       if (settled) continue;
     }
     const d = e.data;
-    const n = turnNo(e.turnId);
+    const n = turnNo(e);
     const turnLabel = n ? `turn ${n}` : undefined;
     let label = "";
     let detail: string | undefined;
@@ -670,7 +670,7 @@ export function cloudTurns(events: readonly CloudSandboxEvent[]): CloudTurnRow[]
     if (!e.turnId) continue;
     if (e.type === "turn_started" && !byId.has(e.turnId)) {
       index += 1;
-      byId.set(e.turnId, { turnId: e.turnId, thread: e.thread, index, startedAt: e.at, running: true });
+      byId.set(e.turnId, { turnId: e.turnId, thread: e.thread, index: e.turnNo ?? index, startedAt: e.at, running: true });
     } else if (e.type === "turn_ended") {
       const row = byId.get(e.turnId);
       if (row) {
