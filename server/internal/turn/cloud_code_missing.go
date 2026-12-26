@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -190,4 +191,16 @@ func (c *Coordinator) failMissingCode(l turnLaunch, rep *checkoutReporter, err e
 func localWorkMissing(rep *checkoutReporter, line string) error {
 	rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepError, line, "", "")
 	return &codeMissingError{line: line, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutLocalWork}
+}
+
+// deviceNeedsUpdate says, before a device is asked for local work, that its ton618 can't hand any over ("" = it can).
+func deviceNeedsUpdate(device node.CloudSyncRuntime) string {
+	rt, ok := device.(node.NodeRuntime)
+	if !ok {
+		return ""
+	}
+	if how := node.CloudSyncUpdate(rt.Info()); how != "" {
+		return "ton618 there needs an update. " + how
+	}
+	return ""
 }

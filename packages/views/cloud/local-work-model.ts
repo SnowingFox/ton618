@@ -9,6 +9,8 @@ export interface LocalWorkView {
   /** What stays on the device, on a line of its own. */
   stays?: string;
   canBring: boolean;
+  /** There is a switch, and it can't be turned on: an update on that computer makes it work. */
+  locked?: true;
 }
 
 /** A project that has a folder on a device. Only for those is the device asked. */
@@ -24,6 +26,7 @@ export function localWorkView(work: ProjectLocalWork | undefined, failed = false
   if (!work.deviceId) return null;
   const device = work.deviceName?.trim() || "your device";
   if (!work.online) return { title: `${device} is offline`, detail: "Its local work stays there", canBring: false };
+  if (work.needsUpdate) return { title: `ton618 on ${device} needs an update`, ...(work.refused ? { detail: work.refused } : {}), canBring: false, locked: true };
   if (work.refused) return { title: `Local work on ${device} can't come along`, detail: work.refused, canBring: false };
   if (work.mode === "folder") {
     // Secret files are known by their names, so nothing is promised about what is written in the others.

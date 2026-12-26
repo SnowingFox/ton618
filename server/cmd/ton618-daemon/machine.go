@@ -111,7 +111,7 @@ func runMachineMode(args []string) int {
 		MachineID:     env.MachineID,
 		Generation:    env.Generation,
 		Version:       version,
-		Capabilities:  []string{"local", "worktrees", "machine"},
+		Capabilities:  []string{"local", "worktrees", "machine", node.CapabilityCloudSync},
 		Metrics:         node.NewCgroupMetrics("", "", machineWorkspace),
 		MetricsInterval: 5 * time.Second,
 		ReadRoots:       []string{machineWorkspace},

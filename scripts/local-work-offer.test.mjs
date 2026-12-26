@@ -172,6 +172,19 @@ describe.skipIf(!hasChromium())("bringing local work into the cloud", () => {
       await t.close();
     }, 30_000);
 
+    test(`${place}: an old ton618 on the device is said, and the switch can't be turned on`, async () => {
+      const t = await open(place, { work: { source: "s-mac", deviceId: "mac", deviceName: "Studio Mac", online: true, mode: "git", needsUpdate: true, refused: "Run the install command from Add a device on it once" } });
+      await t.pick("Notes");
+      const choice = t.row.getByRole("switch", { name: "ton618 on Studio Mac needs an update" });
+      await choice.waitFor();
+      expect(await t.row.getByText("Run the install command from Add a device").count()).toBe(1);
+      await choice.click({ force: true });
+      expect(await choice.isChecked()).toBe(false);
+      expect(await choice.isDisabled()).toBe(true);
+      expect((await t.start())[0].carryLocal).toBeUndefined();
+      await t.close();
+    }, 30_000);
+
     test(`${place}: the row keeps its height while the device is asked`, async () => {
       const wait = Promise.withResolvers();
       const t = await open(place, { work: () => wait.promise });

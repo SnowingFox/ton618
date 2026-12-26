@@ -2,36 +2,60 @@ package node
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
-	"github.com/SnowingFox/ton618/server/internal/selfupdate"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
-// lastWithoutCloudSync is the last published daemon from before node.cloud_sync (#164). It drops the request without a word,
-// so a caller would wait for its whole time.
-var lastWithoutCloudSync = selfupdate.Version{Major: 0, Minor: 2, Patch: 1}
+// CapabilityCloudSync is advertised by a daemon that can hand local work over and take it back (node.cloud_sync). One without
+// it drops the request and never answers, so it is not asked at all (TON-372).
+const CapabilityCloudSync = "cloud-sync"
 
-// cloudSyncAnswerTime is how long a daemon has to answer the harmless question of CloudSyncProblem.
-var cloudSyncAnswerTime = 5 * time.Second
-
-// CloudSyncProblem says at once why a device can't hand work over, "" when it can (TON-372). Ask it before a request that may
-// take minutes. A published version is known; a build of somebody's own is asked to close a transfer that doesn't exist, which
-// every daemon that knows the request answers.
-func CloudSyncProblem(ctx context.Context, rt CloudSyncRuntime) string {
-	if n, ok := rt.(NodeRuntime); ok {
-		if version := n.Info().Version; selfupdate.IsRelease(version) {
-			if v, _ := selfupdate.Parse(version); selfupdate.Compare(v, lastWithoutCloudSync) <= 0 {
-				return "ton618 there is too old for this (" + version + "). Update it on that computer first"
-			}
-		}
+// CloudSyncUpdate is how the person gets a ton618 on that computer that can do it, "" when it can already.
+func CloudSyncUpdate(info protocol.NodeInfo) string {
+	if HasCapability(info, CapabilityCloudSync) {
+		return ""
 	}
-	asked, cancel := context.WithTimeout(ctx, cloudSyncAnswerTime)
+	switch mode := info.UpdateMode; {
+	case mode == "auto":
+		return "Update it from Devices"
+	case mode == "desktop", mode == "" && info.RunsAs == "desktop":
+		return "Update the ton618 app on it"
+	case mode == "off", mode == "terminal":
+		return "Run ton618-daemon update on it"
+	case mode == "managed":
+		return "Update it with the package manager there"
+	case mode == "dev":
+		return "It runs a development build, so build it again"
+	}
+	return "Run the install command from Add a device on it once"
+}
+
+// Each request to a person's device ends in time, whatever time its caller has. Packing and unpacking read a whole folder.
+var (
+	deviceWorkTime   = 2 * time.Minute
+	deviceAnswerTime = 30 * time.Second
+)
+
+// DeviceCloudSync is a device whose cloud sync requests have these limits.
+type DeviceCloudSync struct {
+	NodeRuntime
+	sync CloudSyncRuntime
+}
+
+// OnDevice returns rt with the limits. ok is false for a kind of device that can't do it, such as an SSH host.
+func OnDevice(rt NodeRuntime) (d DeviceCloudSync, ok bool) {
+	sync, ok := rt.(CloudSyncRuntime)
+	return DeviceCloudSync{rt, sync}, ok
+}
+
+func (d DeviceCloudSync) CloudSync(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+	limit := deviceAnswerTime
+	if q.Action == "pack" || q.Action == "finish" {
+		limit = deviceWorkTime
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	_, err := rt.CloudSync(asked, cloudsync.Request{Action: "close"})
-	if err != nil && ctx.Err() == nil && errors.Is(asked.Err(), context.DeadlineExceeded) {
-		return "ton618 there doesn't answer. It may need an update on that computer"
-	}
-	return "" // it answered, or the connection is gone and the request itself will say so
+	return d.sync.CloudSync(ctx, q)
 }

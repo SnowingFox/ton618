@@ -30,7 +30,7 @@ type codeEnv struct {
 type publishedDaemon struct{ *syncNodeRuntime }
 
 func (publishedDaemon) Info() protocol.NodeInfo {
-	return protocol.NodeInfo{Version: "v0.2.1", Status: protocol.NodeStatusOnline}
+	return protocol.NodeInfo{Version: "v0.2.1", RunsAs: "service", Status: protocol.NodeStatusOnline, Capabilities: []string{"local", "worktrees"}}
 }
 func (publishedDaemon) CloudSync(ctx context.Context, _ cloudsync.Request) (cloudsync.Response, error) {
 	<-ctx.Done()
@@ -171,7 +171,7 @@ func TestACloudThreadWithoutItsCodeWaitsForAPerson(t *testing.T) {
 		e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dir}, &db.CloudThreadSyncRow{Mode: "folder", HandoffSourcePath: dir, FolderName: "notes"})
 		device, _ := e.resolver.GetNode(e.devTgt.NodeID)
 		e.resolver.setOnline(e.devTgt.NodeID, publishedDaemon{device.(*syncNodeRuntime)})
-		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutCode, "Update it on that computer")
+		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutCode, "ton618 there needs an update. Run the install command")
 	})
 	t.Run("the folder's device is offline", func(t *testing.T) {
 		dir := t.TempDir()
@@ -206,7 +206,7 @@ func TestACloudThreadWaitsForTheLocalWorkItWasPromised(t *testing.T) {
 		e, _ := setup(t)
 		device, _ := e.resolver.GetNode(e.devTgt.NodeID)
 		e.resolver.setOnline(e.devTgt.NodeID, publishedDaemon{device.(*syncNodeRuntime)})
-		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "too old for this (v0.2.1)")
+		e.wantStopped(e.send(), protocol.CheckoutFixRetry, protocol.CheckoutWithoutLocalWork, "ton618 there needs an update. Run the install command")
 		e.resolver.setOnline(e.devTgt.NodeID, device)
 		e.wantRunning(e.again(""))
 	})

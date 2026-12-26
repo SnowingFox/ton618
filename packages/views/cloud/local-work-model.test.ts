@@ -20,9 +20,13 @@ describe("localWorkView (TON-372)", () => {
   });
 
   test("says why there is nothing to bring", () => {
-    const old = "ton618 there is too old for this (v0.2.1). Update it on that computer first";
     for (const mode of ["git", "folder"] as const) {
-      expect(localWorkView({ ...mac, mode, refused: old })).toEqual({ title: "Local work on Studio Mac can't come along", detail: old, canBring: false });
+      expect(localWorkView({ ...mac, mode, needsUpdate: true, refused: "Update the ton618 app on it" })).toEqual({
+        title: "ton618 on Studio Mac needs an update",
+        detail: "Update the ton618 app on it",
+        canBring: false,
+        locked: true,
+      });
     }
     expect(localWorkView({ ...mac, online: false })).toMatchObject({ title: "Studio Mac is offline", canBring: false });
     expect(localWorkView({ ...mac, refused: "a merge, rebase or similar isn't finished there" })).toEqual({

@@ -15,9 +15,9 @@ export function useProjectLocalWork(project: Pick<Project, "id" | "targetId" | "
   });
 }
 
-/** After a create that was refused because the local work is another one now: the form reads the project and asks again. */
+/** After a create that was refused because of the local work: the form reads the project and asks the device again. */
 export function refreshLocalWork(queryClient: QueryClient, err: unknown): void {
-  if ((err as { code?: string } | null)?.code !== "local_work_changed") return;
+  if (!["local_work_changed", "local_work_unavailable"].includes((err as { code?: string } | null)?.code ?? "")) return;
   void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
   void queryClient.invalidateQueries({ queryKey: ["projectLocalWork"] });
 }

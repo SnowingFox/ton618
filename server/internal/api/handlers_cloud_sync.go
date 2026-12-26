@@ -109,7 +109,7 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 	}
 	if s.coordinator != nil && !notSaved {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, updated.Cwd); err != nil {
+		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, s.returnFolder(ctx, updated)); err != nil {
 			log.Printf("cloud sync: apply back to device for thread %s: %s", updated.ID, errkind.Of(err))
 		}
 		cancel()
@@ -118,6 +118,16 @@ func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request,
 		return latest
 	}
 	return updated
+}
+
+// returnFolder is where the project is on the device that a thread's cloud work goes back to, "" when it isn't there yet. A
+// workstream may name the device's default folder instead, and nothing may be written there.
+func (s *Server) returnFolder(ctx context.Context, th protocol.Thread) string {
+	if th.IsCaptain {
+		th.Cwd, th.WorktreePath, th.BotHome = "", "", ""
+		return s.storedProjectFolder(ctx, th)
+	}
+	return th.Cwd
 }
 
 // GET /api/threads/{id}/cloud-changes
@@ -362,7 +372,7 @@ func (s *Server) handleApplyThreadCloudChanges(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "coordinator unavailable")
 		return
 	}
-	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, s.callerUserID(r), th.TargetID, th.Cwd)
+	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, s.callerUserID(r), th.TargetID, s.returnFolder(r.Context(), th))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "apply_failed", err.Error())
 		return

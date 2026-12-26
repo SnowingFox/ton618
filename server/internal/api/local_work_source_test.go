@@ -146,3 +146,23 @@ func TestWithoutCodeHoldsForTheThreadsWholeLife(t *testing.T) {
 		})
 	}
 }
+
+// A workstream runs in a folder of its own, by default the device's. Its cloud work goes to the project or waits, never there.
+func TestAWorkstreamsCloudWorkNeverGoesToTheDefaultFolder(t *testing.T) {
+	f := newSharingFixture(t)
+	mac, other := creatorsDevice(f, "Creator Mac"), creatorsDevice(f, "Other Mac")
+	other.DefaultCwd = "/Users/creator"
+	if _, err := f.store.UpdateTarget(f.ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "notes", TargetID: mac.ID, Cwd: "/Users/creator/notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ target, cwd, want string }{{other.ID, "/Users/creator", ""}, {mac.ID, "/Users/creator/notes", "/Users/creator/notes"}} {
+		th := protocol.Thread{WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, TargetID: c.target, Cwd: c.cwd, IsCaptain: true, BotHome: "/Users/creator/.ton618/bots/x"}
+		if got := f.srv.returnFolder(f.ctx, th); got != c.want {
+			t.Errorf("on %s: %q, want %q", c.target, got, c.want)
+		}
+	}
+}

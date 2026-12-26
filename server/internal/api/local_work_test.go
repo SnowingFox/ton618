@@ -33,7 +33,7 @@ type publishedDaemon struct{ node.NodeRuntime }
 
 func (d publishedDaemon) Info() protocol.NodeInfo {
 	info := d.NodeRuntime.Info()
-	info.Version = "v0.2.1"
+	info.Version, info.RunsAs, info.Capabilities = "v0.2.1", "service", []string{"local", "worktrees"}
 	return info
 }
 func (publishedDaemon) CloudSync(ctx context.Context, _ cloudsync.Request) (cloudsync.Response, error) {
@@ -99,8 +99,16 @@ func TestLocalWorkIsOfferedToThePersonWhoseDeviceItIs(t *testing.T) {
 	// The daemon that people have today never answers such a request: the offer says so instead of showing a switch.
 	current, _ := f.srv.nodeHub.GetNode(device)
 	f.srv.nodeHub.RegisterRuntime(publishedDaemon{current})
-	if got := ask(f.creatorTok); !got.Online || !strings.Contains(got.Refused, "too old for this (v0.2.1)") || got.Changes != nil {
-		t.Errorf("with the published daemon: %+v", got)
+	old := ask(f.creatorTok)
+	if !old.Online || !old.NeedsUpdate || !strings.Contains(old.Refused, "install command") || old.Changes != nil {
+		t.Errorf("with the published daemon: %+v", old)
+	}
+	// Whoever asks for it all the same is refused before a thread exists.
+	for path, name := range map[string]string{"/api/threads": "title", "/api/workstreams": "name"} {
+		rec := f.do(f.creatorTok, f.teamWS.ID, "POST", path, map[string]any{"projectId": proj.ID, "runOn": "cloud", name: "Go on", "carryLocal": true, "localWorkSource": old.Source})
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), errCodeLocalWorkUnavailable) || !strings.Contains(rec.Body.String(), "ton618 on Creator Mac needs an update") {
+			t.Errorf("%s with the published daemon: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 	f.srv.nodeHub.RegisterRuntime(current)
 	if got := ask(f.editorTok); got != (protocol.ProjectLocalWork{}) {

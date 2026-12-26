@@ -845,6 +845,8 @@ export interface ProjectLocalWork {
   empty?: boolean;
   /** Why the device can't hand it over now, in words. */
   refused?: string;
+  /** ton618 there can't hand work over before an update, and `refused` says how to get it. */
+  needsUpdate?: boolean;
   /** Names this person, project, device, folder and Git address. A create that asks for the work sends it back. */
   source?: string;
 }

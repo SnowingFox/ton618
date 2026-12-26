@@ -69,6 +69,23 @@ func (s *Server) localWorkOf(ctx context.Context, thread protocol.Thread, proj p
 	return l, err == nil && l.path != ""
 }
 
+// handsOver returns the device to ask for local work, or why it can't hand any over. update: it can after an update of ton618
+// there, and why says how.
+func (s *Server) handsOver(tgt protocol.ExecutionTarget) (device node.DeviceCloudSync, why string, update bool) {
+	rt, ok := s.resolveTargetNode(tgt)
+	if !ok {
+		return device, "the device is offline", false
+	}
+	if device, ok = node.OnDevice(rt); !ok {
+		return device, "this kind of device can't hand it over", false
+	}
+	why = node.CloudSyncUpdate(rt.Info())
+	return device, why, why != ""
+}
+
+// errCodeLocalWorkUnavailable: the device can't hand its local work over.
+const errCodeLocalWorkUnavailable = "local_work_unavailable"
+
 // errCodeLocalWorkChanged: the local work that a person agreed to bring is not the one the project has now.
 const errCodeLocalWorkChanged = "local_work_changed"
 
@@ -88,6 +105,17 @@ func (s *Server) askedLocalWork(w http.ResponseWriter, r *http.Request, carry bo
 	if !ok || source == "" || source != l.source(s.callerUserID(r)) {
 		writeError(w, http.StatusConflict, errCodeLocalWorkChanged, "The project's folder, device or Git address has changed. Look at the local work again and switch it on if you still want it")
 		return nil, false
+	}
+	if l.live != nil { // an offline device can be back by the start, which waits for a person when it isn't
+		if _, why, update := s.handsOver(l.tgt); why != "" {
+			device := firstNonEmpty(strings.TrimSpace(l.tgt.Name), "the device")
+			msg := "The local work on " + device + " can't come along: " + why
+			if update {
+				msg = "ton618 on " + device + " needs an update before local work can come along. " + why
+			}
+			writeError(w, http.StatusConflict, errCodeLocalWorkUnavailable, msg)
+			return nil, false
+		}
 	}
 	return &l, true
 }
@@ -121,13 +149,8 @@ func (s *Server) projectLocalWork(ctx context.Context, proj protocol.Project, ui
 	if live == nil {
 		return out
 	}
-	rt, _ := s.resolveTargetNode(tgt)
-	device, can := rt.(node.CloudSyncRuntime)
-	if !can {
-		out.Refused = "this kind of device can't hand it over"
-		return out
-	}
-	if out.Refused = node.CloudSyncProblem(ctx, device); out.Refused != "" || out.Mode == "folder" {
+	device, why, update := s.handsOver(tgt)
+	if out.Refused, out.NeedsUpdate = why, update; why != "" || out.Mode == "folder" {
 		return out
 	}
 	head, err := target.Git(live).GitHead(ctx, path)

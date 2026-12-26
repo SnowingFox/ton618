@@ -72,8 +72,8 @@ func (c *Coordinator) resolveDeviceSyncNode(ctx context.Context, thread protocol
 	if err != nil {
 		return nil, tgt, false
 	}
-	cs, ok := rt.(node.CloudSyncRuntime)
-	return cs, tgt, ok
+	device, ok := node.OnDevice(rt)
+	return device, tgt, ok
 }
 
 // resolveSandboxSyncNode returns the CloudSyncRuntime of a connected sandbox node.
@@ -220,7 +220,7 @@ func (c *Coordinator) cloudSyncFolderStep(ctx context.Context, in *cloudInjector
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
 		if online && strings.TrimSpace(sourcePath) != "" {
-			if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+			if why := deviceNeedsUpdate(devSync); why != "" {
 				why = "The folder on " + deviceName + " can't be copied: " + why
 				rep.cloudStep(protocol.CheckoutStepFolderSync, "Upload folder", protocol.CheckoutStepError, why, "", "")
 				return true, &codeMissingError{line: why, fix: protocol.CheckoutFixRetry, without: protocol.CheckoutWithoutCode}
@@ -513,7 +513,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			deviceName = strings.TrimSpace(tgt.Name)
 		}
 		if online && strings.TrimSpace(row.HandoffSourcePath) != "" {
-			if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+			if why := deviceNeedsUpdate(devSync); why != "" {
 				return localWorkMissing(rep, "The local work on "+deviceName+" can't come along: "+why)
 			}
 			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Packing local changes from "+deviceName)
@@ -775,7 +775,7 @@ func (c *Coordinator) ApplyCloudChangesToDevice(ctx context.Context, thread prot
 		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes pending", fmt.Sprintf("waiting for %s · download changes anytime", deviceName))
 		return nil, false, nil
 	}
-	if why := node.CloudSyncProblem(ctx, devSync); why != "" {
+	if why := deviceNeedsUpdate(devSync); why != "" {
 		row.PendingReturnTargetID = targetID
 		c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepSkipped, "Cloud changes pending", why+" · download changes anytime")
 		return nil, false, storeSync(ctx, ss, row)

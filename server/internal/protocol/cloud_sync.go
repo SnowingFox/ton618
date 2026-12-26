@@ -74,6 +74,8 @@ type ProjectLocalWork struct {
 	Changes *CloudSyncSummary `json:"changes,omitempty"`
 	Empty   bool              `json:"empty,omitempty"`   // everything there is on the remote already
 	Refused string            `json:"refused,omitempty"` // why the device can't hand it over now, in words
+	// NeedsUpdate: ton618 there is too old to hand work over, and Refused says how to update it.
+	NeedsUpdate bool `json:"needsUpdate,omitempty"`
 	// Source names what this is about: this person, project, device, folder and Git address. A create that asks for the work sends
 	// it back, and is refused when any of them has changed.
 	Source string `json:"source,omitempty"`

@@ -51,10 +51,11 @@ export function LocalWorkRow({ offer, className }: { offer: LocalWorkOffer; clas
             )}
             {view.stays && <span id={`${id}-stays`} title={view.stays} className="truncate text-micro leading-4 text-muted-foreground-2">{view.stays}</span>}
           </div>
-          {view.canBring && (
+          {(view.canBring || view.locked) && (
             <Switch
               size="sm"
               checked={offer.on}
+              disabled={view.locked}
               onCheckedChange={offer.setOn}
               aria-labelledby={id}
               aria-describedby={[view.detail && `${id}-detail`, view.stays && `${id}-stays`].filter(Boolean).join(" ") || undefined}
