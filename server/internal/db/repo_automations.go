@@ -52,6 +52,8 @@ type AutomationRow struct {
 	OutcomeID         string
 	OutcomeMetric     string
 	RequestID         string
+	// CausedVia is how the person it runs as was signed in when they made, approved or last changed it, the weakest of these.
+	CausedVia protocol.SignIn
 }
 
 // AutomationTriggerRow is a stored trigger.
@@ -88,7 +90,7 @@ const automationSelect = `SELECT a.id, a.workspace_id, a.name, a.description, a.
 	a.preflight, a.notify_on_failure, COALESCE(a.outcome_id, ''), a.outcome_metric, COALESCE(a.request_id, ''),
 	COALESCE(c.title, ''), COALESCE(p.name, ''), COALESCE(st.code, ''),
 	COALESCE(ru.name, ''), COALESCE(ru.email, ''), COALESCE(cu.name, ''),
-	a.created_at, a.updated_at
+	a.created_at, a.updated_at, a.caused_via
 	FROM automations a
 	LEFT JOIN threads c ON c.id = a.captain_id
 	LEFT JOIN projects p ON p.id = a.project_id
@@ -105,7 +107,7 @@ func scanAutomation(row pgx.Row) (AutomationRecord, error) {
 		&a.Preflight, &a.NotifyOnFailure, &a.OutcomeID, &a.OutcomeMetric, &a.RequestID,
 		&a.CaptainTitle, &a.ProjectName, &a.StandingThreadCode,
 		&a.RunAsName, &a.RunAsEmail, &a.CreatedByName,
-		&a.CreatedAt, &a.UpdatedAt)
+		&a.CreatedAt, &a.UpdatedAt, &a.CausedVia)
 	return a, err
 }
 
@@ -176,13 +178,13 @@ func (d *DB) CreateAutomation(ctx context.Context, a AutomationRow, triggers []A
 		INSERT INTO automations (id, workspace_id, name, description, instructions, target_kind, captain_id,
 			project_id, thread_mode, standing_thread_id, run_as_user_id, created_by_user_id, created_by_thread_id,
 			enabled, disabled_reason, approval, harness, model_key, route_id, max_runs_per_day, preflight,
-			notify_on_failure, outcome_id, outcome_metric, request_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+			notify_on_failure, outcome_id, outcome_metric, request_id, caused_via)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 	`, a.ID, a.WorkspaceID, a.Name, a.Description, a.Instructions, a.TargetKind, nullableString(a.CaptainID),
 		nullableString(a.ProjectID), a.ThreadMode, nullableString(a.StandingThreadID), nullableString(a.RunAsUserID),
 		nullableString(a.CreatedByUserID), nullableString(a.CreatedByThreadID), a.Enabled, a.DisabledReason,
 		a.Approval, a.Harness, a.ModelKey, a.RouteID, a.MaxRunsPerDay, a.Preflight, a.NotifyOnFailure,
-		nullableString(a.OutcomeID), a.OutcomeMetric, nullableString(scopedRID))
+		nullableString(a.OutcomeID), a.OutcomeMetric, nullableString(scopedRID), string(a.CausedVia))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
@@ -383,10 +385,12 @@ func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, triggers []A
 	defer func() { _ = tx.Rollback(ctx) }()
 	var oldEnabled bool
 	var oldApproval string
-	if err := tx.QueryRow(ctx, `SELECT enabled, approval FROM automations WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
-		a.WorkspaceID, a.ID).Scan(&oldEnabled, &oldApproval); err != nil {
+	var oldVia protocol.SignIn
+	if err := tx.QueryRow(ctx, `SELECT enabled, approval, caused_via FROM automations WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
+		a.WorkspaceID, a.ID).Scan(&oldEnabled, &oldApproval, &oldVia); err != nil {
 		return AutomationRecord{}, mapNotFound(err)
 	}
+	a.CausedVia = oldVia.Weaker(a.CausedVia) // it only gets weaker, also beside another change
 	stateChanged := !a.Enabled || oldEnabled != a.Enabled || oldApproval != a.Approval ||
 		(a.Approval != "" && a.Approval != string(protocol.AutomationApprovalApproved))
 	updatedAtExpr := `NOW()`
@@ -399,12 +403,12 @@ func (d *DB) UpdateAutomation(ctx context.Context, a AutomationRow, triggers []A
 		UPDATE automations SET name=$3, description=$4, instructions=$5, target_kind=$6, captain_id=$7,
 			project_id=$8, thread_mode=$9, standing_thread_id=$10, run_as_user_id=$11, enabled=$12,
 			disabled_reason=$13, approval=$14, harness=$15, model_key=$16, route_id=$17, max_runs_per_day=$18,
-			preflight=$19, notify_on_failure=$20, outcome_metric=$21, updated_at=`+updatedAtExpr+`
+			preflight=$19, notify_on_failure=$20, outcome_metric=$21, caused_via=$22, updated_at=`+updatedAtExpr+`
 		WHERE workspace_id=$1 AND id=$2
 	`, a.WorkspaceID, a.ID, a.Name, a.Description, a.Instructions, a.TargetKind, nullableString(a.CaptainID),
 		nullableString(a.ProjectID), a.ThreadMode, nullableString(a.StandingThreadID), nullableString(a.RunAsUserID),
 		a.Enabled, a.DisabledReason, a.Approval, a.Harness, a.ModelKey, a.RouteID, a.MaxRunsPerDay, a.Preflight,
-		a.NotifyOnFailure, a.OutcomeMetric)
+		a.NotifyOnFailure, a.OutcomeMetric, string(a.CausedVia))
 	if err != nil {
 		return AutomationRecord{}, fmt.Errorf("update automation: %w", err)
 	}

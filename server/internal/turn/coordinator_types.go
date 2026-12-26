@@ -195,8 +195,11 @@ type StartTurnInput struct {
 	UserID              string
 	// CausedBy is the person who is confirmed to have caused this, "" = not known. Whoever knows it says so: it is
 	// never taken from UserID (TurnRecord.CausedBy, TON-499).
-	CausedBy     string
-	PromptPrefix string
+	CausedBy string
+	// CausedVia and CausedDirectly say how: protocol.Cause (TON-528). Set all three with CausedAs.
+	CausedVia      protocol.SignIn
+	CausedDirectly bool
+	PromptPrefix   string
 	// AutoWake marks turns triggered automatically by crew completion/gate notifications so
 	// they do not reset the per-bot consecutive auto-wake cap.
 	AutoWake bool

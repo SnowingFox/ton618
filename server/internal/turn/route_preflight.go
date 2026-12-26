@@ -97,6 +97,8 @@ type RoutePreflightInput struct {
 	// (TurnRecord.CausedBy). It can be somebody else than UserID, whom the turn acts for.
 	ThreadID string
 	CausedBy string
+	// Cause is CausedBy with how they were signed in, as of now.
+	Cause    protocol.Cause
 	Harness  protocol.HarnessID
 	ModelKey string
 	RouteID  string
@@ -201,6 +203,7 @@ func (c *Coordinator) routeUsable(ctx context.Context, l turnLaunch, thread prot
 		UserID:        actor,
 		ThreadID:      thread.ID,
 		CausedBy:      l.turnRecord.CausedBy,
+		Cause:         l.m.causeNow(),
 		Harness:       thread.Harness,
 		ModelKey:      thread.ModelKey,
 		RouteID:       thread.RouteID,

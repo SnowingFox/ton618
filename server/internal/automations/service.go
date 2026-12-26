@@ -322,8 +322,8 @@ type LaunchInput struct {
 	Folded int
 	// StartedByUserID is the person who pressed Run now / Test ("" for schedules).
 	StartedByUserID string
-	// CausedBy is who is confirmed to have asked for a manual or test run, "" = not known.
-	CausedBy string
+	// Cause is who is confirmed to have asked for a manual or test run, and how.
+	Cause protocol.Cause
 	// RetryCount is how many quota/429 retries preceded this launch (0 for initial runs).
 	RetryCount int
 }
@@ -442,10 +442,9 @@ func (s *Service) deliverRun(ctx context.Context, a db.AutomationRecord, run db.
 	input := turn.StartTurnInput{
 		Message:  FormatRunMessage(a, in),
 		UserID:   a.RunAsUserID,
-		CausedBy: runCause(a, run, in),
 		AutoWake: true,
 		Source:   source,
-	}
+	}.CausedAs(runCause(a, run, in))
 	if a.ModelKey != "" {
 		input.Harness = protocol.HarnessID(a.Harness)
 		input.ModelKey = a.ModelKey
@@ -756,7 +755,7 @@ type WakeupInput struct {
 	// CreatedBy is the person the wake runs as; CreatedByThreadID the agent thread that set it.
 	CreatedBy         string
 	CreatedByThreadID string
-	CausedBy          string // turn.StartTurnInput.CausedBy
+	Cause             protocol.Cause // of what sets it: the turn that it starts follows from that
 }
 
 // ValidateWakeTime checks a timer's fire time: at least a minute and at most 7 days out.
@@ -805,7 +804,8 @@ func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.
 			CreatedByThreadID: in.CreatedByThreadID,
 		},
 		WorkspaceID: in.WorkspaceID,
-		CausedBy:    in.CausedBy,
+		CausedBy:    in.Cause.By,
+		CausedVia:   in.Cause.Via,
 	}, in.FireAt, MaxPendingWakeupsPerThread)
 	if err != nil {
 		return protocol.ThreadWakeup{}, err
@@ -918,10 +918,9 @@ func (s *Service) deliverWakeup(ctx context.Context, w db.WakeupRow) {
 	res, err := s.hooks.Send(ctx, th.ID, turn.StartTurnInput{
 		Message:  message,
 		UserID:   w.CreatedByUserID,
-		CausedBy: w.CausedBy,
 		AutoWake: true,
 		Source:   src,
-	})
+	}.CausedAs(protocol.Cause{By: w.CausedBy, Via: w.CausedVia}))
 	if err != nil {
 		_ = s.db.SetWakeupResult(ctx, w.ID, "", SendFailureReason(err))
 		return

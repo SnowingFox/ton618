@@ -85,7 +85,10 @@ func (c *Coordinator) resolveLaunchRoute(
 	// The turn token acts as the turn's user: the gateway serves only that user's personal
 	// routes, and the `ton` CLI reads only what that user may read.
 	issueTurnTok := func(routeID, routeKind string) (string, error) {
-		ctx := auth.WithCause(ctx, l.turnRecord.CausedBy)
+		// Held until the token is there: what joins the turn meanwhile weakens it too (letCauseJoin).
+		l.m.causeMu.Lock()
+		defer l.m.causeMu.Unlock()
+		ctx := auth.WithCauseOf(ctx, l.m.cause)
 		if ui, ok := tokens.(UserTurnTokenIssuer); ok {
 			return ui.IssueTurnTokenForUser(ctx, thread.WorkspaceID, actingUserID, thread.ID, l.turnRecord.ID, routeID, routeKind, 8*time.Hour)
 		}

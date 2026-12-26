@@ -137,27 +137,27 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
 			harness_user_message_id, harness_assistant_message_id, source, intent, reply_to,
-			created_at, updated_at, queued_ids, caused_by
+			created_at, updated_at, queued_ids, caused_by, caused_via, caused_directly
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10, $11, $12,
 			$13, $14, $15, $16, NULL, NULL,
 			$17, $18, $19, $20, $21,
-			$16, $16, $22, $23
+			$16, $16, $22, $23, $24, $25
 		)
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly
 	`, turn.ID, turn.ThreadID, nullableString(turn.UserID), turnIdx, turn.UserMessage, attJSON,
 		string(turn.Harness), turn.ModelKey, turn.RouteID, string(turn.Effort), turn.FastMode, turn.PlanMode,
 		string(turn.Status), turn.ErrorCode, turn.ErrorMessage, now,
-		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON, queuedIDs, strings.TrimSpace(turn.CausedBy)).Scan(
+		turn.HarnessUserMessageID, turn.HarnessAssistantMessageID, sourceJSON, string(turn.Intent), replyToJSON, queuedIDs, strings.TrimSpace(turn.CausedBy), string(turn.CausedVia), turn.CausedDirectly).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy, &turn.CausedVia, &turn.CausedDirectly,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("create turn: %w", err)
@@ -193,13 +193,13 @@ func (d *DB) GetTurn(ctx context.Context, id string) (protocol.TurnRecord, error
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly
 		FROM turns WHERE id = $1
 	`, id).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy, &turn.CausedVia, &turn.CausedDirectly,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, mapNotFound(err)
@@ -216,7 +216,7 @@ func listTurns(ctx context.Context, q rowQuerier, threadID string) ([]protocol.T
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, blocks_through_seq
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly, blocks_through_seq
 		FROM turns WHERE thread_id = $1 ORDER BY turn_index ASC, created_at ASC
 	`, threadID)
 	if err != nil {
@@ -259,12 +259,12 @@ func updateTurnStatus(ctx context.Context, q rowQuerier, turnID string, status p
 		RETURNING id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly
 	`, turnID, string(status), errCode, errMsg, completedAt, durationMS, now).Scan(
 		&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 		&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 		&st, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &dbCompletedAt, &turn.DurationMS,
-		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy,
+		&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy, &turn.CausedVia, &turn.CausedDirectly,
 	)
 	if err != nil {
 		return protocol.TurnRecord{}, mapNotFound(err)
@@ -519,7 +519,7 @@ func scanTurnRows(rows pgx.Rows) ([]protocol.TurnRecord, error) {
 			&turn.ID, &turn.ThreadID, &userID, &turn.TurnIndex, &turn.UserMessage, &rawAtt,
 			&harness, &turn.ModelKey, &turn.RouteID, &effort, &turn.FastMode, &turn.PlanMode,
 			&status, &turn.ErrorCode, &turn.ErrorMessage, &startedAt, &completedAt, &turn.DurationMS,
-			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy, &turn.BlocksThroughSeq,
+			&turn.HarnessUserMessageID, &turn.HarnessAssistantMessageID, &rawSource, &turn.Intent, &turn.SandboxRequestID, &rawSetup, &rawReplyTo, &turn.CausedBy, &turn.CausedVia, &turn.CausedDirectly, &turn.BlocksThroughSeq,
 		); err != nil {
 			return nil, fmt.Errorf("scan turn: %w", err)
 		}
@@ -533,7 +533,7 @@ func listTurnsTail(ctx context.Context, q rowQuerier, threadID string, limit int
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, blocks_through_seq
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly, blocks_through_seq
 		FROM turns
 		WHERE thread_id = $1
 		ORDER BY turn_index DESC, created_at DESC
@@ -556,7 +556,7 @@ func listTurnsBefore(ctx context.Context, q rowQuerier, threadID string, beforeT
 		SELECT id, thread_id, user_id, turn_index, user_message, attachments,
 			harness, model_key, route_id, effort, fast_mode, plan_mode,
 			status, error_code, error_message, started_at, completed_at, duration_ms,
-			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, blocks_through_seq
+			harness_user_message_id, harness_assistant_message_id, source, intent, sandbox_request_id, setup_status, reply_to, caused_by, caused_via, caused_directly, blocks_through_seq
 		FROM turns
 		WHERE thread_id = $1 AND turn_index < $2
 		ORDER BY turn_index DESC, created_at DESC

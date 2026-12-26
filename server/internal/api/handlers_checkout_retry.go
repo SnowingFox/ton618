@@ -24,7 +24,7 @@ func (s *Server) handleRetryCheckout(w http.ResponseWriter, r *http.Request) {
 	if !s.startWithout(w, r, threadID) {
 		return
 	}
-	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r), CausedBy: s.causedBy(r)})
+	rec, err := s.coordinator.RetryCheckout(r.Context(), threadID, turn.StartTurnInput{UserID: s.callerUserID(r)}.CausedAs(s.cause(r)))
 	if err != nil {
 		if errors.Is(err, turn.ErrRetryNotYours) || errors.Is(err, turn.ErrWorkstreamHistoryShared) || errors.Is(err, turn.ErrWorkstreamNotMember) {
 			writeError(w, http.StatusConflict, "workstream_retry_refused", err.Error())

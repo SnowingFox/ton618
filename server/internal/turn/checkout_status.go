@@ -482,6 +482,7 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	if retryNotYours(thread, last, input.UserID) {
 		return protocol.TurnRecord{}, ErrRetryNotYours
 	}
+	input = input.CausedAs(input.Cause().With(last.Cause())) // it is the old message, whoever sends it again
 	input.Attachments = last.Attachments
 	input.AttachmentsProvided = true
 	return c.EditTurn(ctx, threadID, last.ID, last.UserMessage, input)

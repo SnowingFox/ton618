@@ -22,7 +22,7 @@ func TestAllThreadsGoOnAfterARebootAFewAtATime(t *testing.T) {
 	for range 7 {
 		th := f.thread("workspace", false)
 		f.exec(`UPDATE threads SET harness_session_id = 'session', target_id = $2 WHERE id = $1`, th.ID, "own-"+f.teamWS.ID)
-		tr, err := f.store.StartThreadTurn(f.ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: f.creator.ID, CausedBy: f.creator.ID, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning}, nil, nil)
+		tr, err := f.store.StartThreadTurn(f.ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: f.creator.ID, CausedBy: f.creator.ID, CausedVia: protocol.SignInWeb, CausedDirectly: true, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func TestAllThreadsGoOnAfterARebootAFewAtATime(t *testing.T) {
 	went := func() (n int) {
 		for _, tr := range cut {
 			if next := f.next(tr); next != nil {
-				if next.UserID != f.creator.ID || next.CausedBy != f.creator.ID || next.UserMessage != continueMessage || next.Source.CutTurnID != tr.ID {
+				if next.UserID != f.creator.ID || next.Cause() != tr.Cause().Follows() || next.CausedVia != protocol.SignInWeb || next.UserMessage != continueMessage || next.Source.CutTurnID != tr.ID {
 					t.Fatalf("it goes on as %+v", next)
 				}
 				n++

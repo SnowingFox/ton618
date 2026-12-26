@@ -164,6 +164,9 @@ func (c *Coordinator) DecideApproval(ctx context.Context, threadID, approvalID s
 		return err
 	}
 
+	if err := c.letInteractionJoin(ctx, threadID); err != nil {
+		return err
+	}
 	_, _, err := c.interactions.ResolveApproval(threadID, approvalID, decision)
 	if err != nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
@@ -183,6 +186,9 @@ func (c *Coordinator) AnswerQuestion(
 ) error {
 	// Answers are input to the live turn, which runs with its user's credentials.
 	if err := c.checkTurnJoin(threadID, SenderFrom(ctx), auth.CauseFrom(ctx)); err != nil {
+		return err
+	}
+	if err := c.letInteractionJoin(ctx, threadID); err != nil {
 		return err
 	}
 	_, err := c.interactions.ResolveQuestion(threadID, questionID, answers, skipped)

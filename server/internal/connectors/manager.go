@@ -718,7 +718,6 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 		Message:     msg,
 		Attachments: in.attachments,
 		UserID:      userID,
-		CausedBy:    in.userID, // the linked person; the owner only stands in
 		Source: &protocol.MessageSource{
 			Kind:              protocol.MessageSourceConnector,
 			Via:               string(c.Kind),
@@ -727,7 +726,7 @@ func (m *Manager) deliver(ctx context.Context, c protocol.Connector, in inbound)
 			Author:            oneLine(firstNonEmpty(in.senderName, in.sender), ""),
 			Title:             sourceTitle,
 		},
-	}
+	}.CausedAs(protocol.Cause{By: in.userID, Via: protocol.SignInChat, Directly: true}.Checked()) // the linked person; the owner only stands in
 	waiter, canWait := m.deps.Sender.(IdleWaiter)
 	// Workstream threads queue messages server-side when another member's turn is running
 	// (TON-228 SendOrQueue), retrying briefly on turn-boundary ErrTurnAlreadyActive races.
