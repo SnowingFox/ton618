@@ -65,6 +65,7 @@ type lossyRunner struct {
 	mu     sync.Mutex
 	fails  []error
 	starts int
+	before func() // runs when the agent is about to start
 }
 
 func (r *lossyRunner) StartTurn(ctx context.Context, on target.ExecutionTarget, req harness.TurnRequest, cb harness.Callbacks) (harness.ActiveTurn, error) {
@@ -75,6 +76,9 @@ func (r *lossyRunner) StartTurn(ctx context.Context, on target.ExecutionTarget, 
 		err, r.fails = r.fails[0], r.fails[1:]
 	}
 	r.mu.Unlock()
+	if r.before != nil {
+		r.before()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +161,8 @@ func TestATurnWaitsForItsComputer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newDeviceWait(t, time.Minute)
+			var told []bool
+			w.run.before = func() { told = w.reconnecting() }
 			away(w.nodes)
 			if err := w.start(); err != nil {
 				t.Fatal(err)
@@ -169,11 +175,9 @@ func TestATurnWaitsForItsComputer(t *testing.T) {
 			if tr := w.ends(); tr.Status != protocol.TurnStatusCompleted || w.run.started() != 1 {
 				t.Fatalf("turn %s %q, %d starts", tr.Status, tr.ErrorMessage, w.run.started())
 			}
-			for deadline := time.Now().Add(5 * time.Second); len(w.reconnecting()) < 2 && time.Now().Before(deadline); {
-				time.Sleep(5 * time.Millisecond)
-			}
-			if got := w.reconnecting(); len(got) != 2 || !got[0] || got[1] {
-				t.Fatalf("reconnecting events = %v", got)
+			// Said before the agent starts: a short turn could be over before anything said beside it.
+			if want := []bool{true, false}; !slices.Equal(told, want) || !slices.Equal(w.reconnecting(), want) {
+				t.Fatalf("reconnecting events = %v when the agent started, %v at the end", told, w.reconnecting())
 			}
 		})
 	}

@@ -99,7 +99,10 @@ func (c *Coordinator) waitForDevice(ctx context.Context, l *turnLaunch, conns de
 	delay := c.reconnectNotice
 	c.cfgMu.RUnlock()
 	m.device.set(true, delay, m.showDeviceState)
-	defer m.device.set(false, 0, m.showDeviceState)
+	defer func() {
+		m.device.set(false, 0, func() {})
+		m.showDeviceState() // now, not beside the turn: a short one could end before the chat says that the computer is back
+	}()
 	look := time.NewTicker(deviceWaitLook)
 	defer look.Stop()
 	for {
