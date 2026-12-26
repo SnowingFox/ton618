@@ -21,7 +21,8 @@ import {
   repoNameFromUrl,
   repoOwnerFromUrl,
   shortRemote,
-  sourceRows,
+  gitHubSourceHint,
+  machinesHint,
   splitBrowseInput,
   targetForPickedProject,
   threadCreateCwd,
@@ -29,6 +30,7 @@ import {
   validateGitUrl,
   type NewProjectStep,
 } from "./new-project-model";
+import { projectSources } from "./project-sources";
 
 const CLOUD = "__cloud_auto__";
 
@@ -45,45 +47,37 @@ describe("step stack", () => {
   });
 
   test("re-opening a step already on the stack returns to it", () => {
-    let stack: NewProjectStep[] = [{ kind: "source" }, { kind: "github" }, { kind: "create" }];
+    let stack: NewProjectStep[] = [{ kind: "source" }, { kind: "from", source: "github" }, { kind: "create" }];
     stack = pushStep(stack, { kind: "machine", purpose: "location" });
     stack = pushStep(stack, { kind: "create" });
-    expect(stack.map((s) => s.kind)).toEqual(["source", "github", "create"]);
+    expect(stack.map((s) => s.kind)).toEqual(["source", "from", "create"]);
   });
 
   test("popToCreate drops the steps opened from the Create sheet", () => {
     const stack: NewProjectStep[] = [
       { kind: "source" },
-      { kind: "github" },
+      { kind: "from", source: "github" },
       { kind: "create" },
       { kind: "machine", purpose: "location" },
     ];
-    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["source", "github", "create"]);
+    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["source", "from", "create"]);
   });
 });
 
 describe("source rows", () => {
   test("hints are short: login · N repos, machine name or count", () => {
-    const rows = sourceRows({
-      github: { kind: "ready", login: "acme", repoCount: 283 },
-      machines: [{ name: "MacBook", status: "online" }],
-    });
-    expect(rows.map((r) => r.label)).toEqual(["GitHub repository", "Folder on a machine", "Git URL", "Empty project"]);
-    expect(rows[0]!.hint).toBe("acme · 283 repos");
-    expect(rows[1]!.hint).toBe("MacBook");
-    expect(
-      sourceRows({
-        github: { kind: "connect" },
-        machines: [
-          { name: "a", status: "online" },
-          { name: "b", status: "offline" },
-        ],
-      }).map((r) => r.hint),
-    ).toEqual(["Connect", "2 machines", "Any Git repository", "No repository yet"]);
+    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 283 })).toBe("acme · 283 repos");
+    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 1 })).toBe("acme · 1 repo");
+    expect(gitHubSourceHint({ kind: "ready", login: "acme" })).toBe("acme");
+    expect((["loading", "connect", "install", "unavailable"] as const).map((kind) => gitHubSourceHint({ kind }))).toEqual([
+      "", "Connect", "Add repositories", "Not set up",
+    ]);
+    expect([[], [{ name: "MacBook" }], [{ name: "a" }, { name: "b" }]].map(machinesHint)).toEqual(["No machine yet", "MacBook", "2 machines"]);
   });
 
   test("search filters by label", () => {
-    const rows = sourceRows({ github: { kind: "loading" }, machines: [] });
+    const rows = projectSources.all();
+    expect(rows.map((r) => r.label)).toEqual(["GitHub repository", "Folder on a machine", "Git URL", "Empty project"]);
     expect(filterByLabel(rows, "git").map((r) => r.id)).toEqual(["github", "git-url"]);
     expect(filterByLabel(rows, "").length).toBe(4);
   });

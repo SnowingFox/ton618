@@ -10,7 +10,8 @@ import { compactPath } from "../common/format";
 /* Steps                                                                       */
 /* -------------------------------------------------------------------------- */
 
-export type NewProjectSource = "github" | "folder" | "git-url" | "empty";
+/** The id of a source (project-sources.tsx). */
+export type NewProjectSource = "github" | "folder" | "git-url" | "empty" | (string & {});
 
 /** Why the machine chooser is open: what picking a machine leads to. */
 export type MachinePurpose =
@@ -26,8 +27,8 @@ export type MachinePurpose =
 
 export type NewProjectStep =
   | { kind: "source" }
-  | { kind: "github" }
-  | { kind: "git-url" }
+  /** The own step of a source. */
+  | { kind: "from"; source: NewProjectSource }
   | { kind: "machine"; purpose: MachinePurpose }
   | { kind: "folder"; targetId: string; addLocation?: boolean }
   | { kind: "clone-to"; targetId: string }
@@ -36,6 +37,8 @@ export type NewProjectStep =
 
 export function stepKey(step: NewProjectStep): string {
   switch (step.kind) {
+    case "from":
+      return `from:${step.source}`;
     case "machine":
       return `machine:${step.purpose}`;
     case "folder":
@@ -68,52 +71,36 @@ export function popToCreate(stack: readonly NewProjectStep[]): NewProjectStep[] 
 }
 
 /* -------------------------------------------------------------------------- */
-/* Source rows                                                                 */
+/* Hints of the source rows                                                    */
 /* -------------------------------------------------------------------------- */
 
-export interface SourceHintInput {
-  github:
-    | { kind: "loading" }
-    | { kind: "unavailable" }
-    | { kind: "connect" }
-    | { kind: "install"; login?: string }
-    | { kind: "ready"; login?: string; repoCount?: number };
-  machines: readonly Pick<ExecutionTarget, "name" | "status">[];
+export type GitHubSourceState =
+  | { kind: "loading" }
+  | { kind: "unavailable" }
+  | { kind: "connect" }
+  | { kind: "install"; login?: string }
+  | { kind: "ready"; login?: string; repoCount?: number };
+
+export function gitHubSourceHint(g: GitHubSourceState): string {
+  switch (g.kind) {
+    case "ready":
+      return [g.login, g.repoCount !== undefined ? `${g.repoCount} ${g.repoCount === 1 ? "repo" : "repos"}` : ""]
+        .filter(Boolean)
+        .join(" · ");
+    case "connect":
+      return "Connect";
+    case "install":
+      return "Add repositories";
+    case "unavailable":
+      return "Not set up";
+    case "loading":
+      return "";
+  }
 }
 
-export interface SourceRow {
-  id: NewProjectSource;
-  label: string;
-  hint: string;
-}
-
-export function sourceRows(input: SourceHintInput): SourceRow[] {
-  const g = input.github;
-  const githubHint =
-    g.kind === "ready"
-      ? [g.login, g.repoCount !== undefined ? `${g.repoCount} ${g.repoCount === 1 ? "repo" : "repos"}` : ""]
-          .filter(Boolean)
-          .join(" · ")
-      : g.kind === "connect"
-        ? "Connect"
-        : g.kind === "install"
-          ? "Add repositories"
-          : g.kind === "unavailable"
-            ? "Not set up"
-            : "";
-  const machines = input.machines;
-  const machineHint =
-    machines.length === 0
-      ? "No machine yet"
-      : machines.length === 1
-        ? machines[0]!.name
-        : `${machines.length} machines`;
-  return [
-    { id: "github", label: "GitHub repository", hint: githubHint },
-    { id: "folder", label: "Folder on a machine", hint: machineHint },
-    { id: "git-url", label: "Git URL", hint: "Any Git repository" },
-    { id: "empty", label: "Empty project", hint: "No repository yet" },
-  ];
+export function machinesHint(machines: readonly Pick<ExecutionTarget, "name">[]): string {
+  if (machines.length === 0) return "No machine yet";
+  return machines.length === 1 ? machines[0]!.name : `${machines.length} machines`;
 }
 
 export function filterByLabel<T extends { label: string }>(rows: readonly T[], query: string): T[] {

@@ -23,7 +23,6 @@ import {
   repoNameFromUrl,
   repoOwnerFromUrl,
   type MachinePurpose,
-  type NewProjectSource,
   type NewProjectStep,
 } from "./new-project-model";
 import { folderAccessView } from "./project-access-model";
@@ -35,8 +34,10 @@ import {
   CLOUD_PROJECT_TARGET,
   EMPTY_DRAFT,
   defaultCloneDir,
+  draftKind,
   type NewProjectDraft,
 } from "./new-project-palette";
+import type { ProjectSource } from "./project-sources";
 
 export interface LocateFolderTarget {
   project: Project;
@@ -126,7 +127,7 @@ export function useNewProjectFlow({
   const step = stack[stack.length - 1]!;
 
   // Said before a folder is added: who will see it, where it runs, and why (TON-369).
-  const checksFolder = step.kind === "create" && draft.source === "folder" && Boolean(draft.targetId && draft.path);
+  const checksFolder = step.kind === "create" && draftKind(draft) === "folder" && Boolean(draft.targetId);
   const pickedFolders = pathsOf(draft);
   const folderCheck = useProjectFolderCheck(checksFolder ? { targetId: draft.targetId!, folders: pickedFolders } : undefined);
   const workspace = useBootstrap().data?.workspace;
@@ -201,8 +202,9 @@ export function useNewProjectFlow({
     setError(null);
     try {
       const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
+      const kind = draftKind(d);
       let created: Project;
-      if (d.source === "folder") {
+      if (kind === "folder") {
         const folders = pathsOf(d);
         created = await createProject.mutateAsync({
           name,
@@ -213,7 +215,7 @@ export function useNewProjectFlow({
           ...(folders.length > 1 ? { folders } : {}),
           ...(access?.notChecked ? { notChecked: true } : {}),
         });
-      } else if (d.source === "empty") {
+      } else if (kind === "empty") {
         created = await createProject.mutateAsync({
           name,
           scope,
@@ -221,7 +223,7 @@ export function useNewProjectFlow({
           targetId: d.targetId!,
           empty: true,
         });
-      } else if (d.source === "git-url") {
+      } else if (kind === "git-url") {
         created = await createProject.mutateAsync({
           name,
           scope,
@@ -361,12 +363,9 @@ export function useNewProjectFlow({
     }
   };
 
-  const pickSource = (source: NewProjectSource) => {
-    setDraft({ ...EMPTY_DRAFT, source });
-    if (source === "github") go({ kind: "github" });
-    else if (source === "git-url") go({ kind: "git-url" });
-    else if (source === "folder") go({ kind: "machine", purpose: "folder" });
-    else go({ kind: "machine", purpose: "empty" });
+  const pickSource = ({ id, opens }: ProjectSource) => {
+    setDraft({ ...EMPTY_DRAFT, source: id });
+    go(opens ?? { kind: "from", source: id });
   };
 
   const pickMachine = (
@@ -497,7 +496,7 @@ export function useNewProjectFlow({
   };
 
   const changeLocation = () => {
-    if (draft.source === "folder") {
+    if (draftKind(draft) === "folder") {
       setStack((s) => {
         setDirection("back");
         const idx = s.findIndex((x) => x.kind === "folder");
@@ -506,10 +505,7 @@ export function useNewProjectFlow({
     } else {
       go({
         kind: "machine",
-        purpose:
-          draft.source === "github" || draft.source === "git-url"
-            ? "location"
-            : "empty",
+        purpose: draft.repo || draft.gitUrl ? "location" : "empty",
       });
     }
   };

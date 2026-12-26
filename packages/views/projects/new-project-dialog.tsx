@@ -10,12 +10,10 @@ import {
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
-import { GitUrlStep } from "./new-project-git-url-step";
 import { stepKey } from "./new-project-model";
 import {
   CLOUD_PROJECT_TARGET,
   Hint,
-  MobileBack,
   PaletteFooter,
   PaletteInput,
   ROW,
@@ -27,7 +25,7 @@ import {
   useCursor,
   useScrollActive,
 } from "./new-project-palette";
-import { GitHubStep, MachineStep, SourceStep } from "./new-project-source-steps";
+import { MachineStep, SourceStep } from "./new-project-source-steps";
 import { FolderStep } from "./new-project-folder-step";
 import {
   BranchStep,
@@ -36,6 +34,7 @@ import {
 } from "./new-project-create-steps";
 import { NewProjectAccessRows } from "./new-project-access-rows";
 import { NewProjectScope } from "./new-project-scope";
+import { projectSources } from "./project-sources";
 import {
   useNewProjectFlow,
   type LocateFolderTarget,
@@ -198,6 +197,8 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
     ref,
   ) {
     const nav = useNavigation();
+    // Kept while the dialog is open: each source brings a hook.
+    const [sources] = React.useState(projectSources.all);
     const f = useNewProjectFlow({
       defaultTargetId,
       addLocationFor,
@@ -221,47 +222,35 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       case "source":
         body = (
           <SourceStep
+            sources={sources}
             scope={scope}
             machines={f.machines}
             onPick={f.pickSource}
             onClose={onClose}
-            onManageGitHub={() => {
+            onSetUp={(path) => {
               onClose();
-              nav.push("/settings/account/integrations/github");
+              nav.push(path);
             }}
           />
         );
         break;
-      case "github":
-        body = <GitHubStep onPick={f.pickRepo} onBack={f.back} />;
-        break;
-      case "git-url":
-        body = (
-          <GitUrlStep
-            value={f.draft.gitUrl ?? ""}
-            name={f.draft.name}
-            nameTouched={f.draft.nameTouched}
+      case "from": {
+        const from = f.step.source;
+        const Step = sources.find((source) => source.id === from)?.Step;
+        body = Step && (
+          <Step
+            draft={f.draft}
             pending={f.pending}
-            onChange={(gitUrl) => f.patch({ gitUrl })}
-            onNameChange={(name) => f.patch({ name, nameTouched: true })}
-            onCreate={(payload) => void f.createFromGitUrl(payload)}
-            onBack={f.back}
-            inputSlot={PaletteInput}
-            footerSlot={({ hints, action, onBack: onStepBack }) => (
-              <PaletteFooter
-                start={scope}
-                hints={hints}
-                action={
-                  <>
-                    <MobileBack onBack={onStepBack} />
-                    {action}
-                  </>
-                }
-              />
-            )}
+            scope={scope}
+            patch={f.patch}
+            go={f.go}
+            pickRepo={f.pickRepo}
+            createFromGitUrl={f.createFromGitUrl}
+            back={f.back}
           />
         );
         break;
+      }
       case "machine":
         body = (
           <MachineStep
@@ -368,6 +357,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       case "branch":
         body = (
           <BranchStep
+            key={f.draft.source}
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
             onPick={f.pickBranch}
@@ -378,6 +368,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       case "create":
         body = (
           <CreateStep
+            key={f.draft.source}
             draft={f.draft}
             target={machineFor(f.draft.targetId)}
             pending={f.pending}
