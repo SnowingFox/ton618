@@ -94,6 +94,8 @@ func (c *Coordinator) pushProblem(ctx context.Context, thread protocol.Thread, r
 		return fmt.Errorf("%w: the access to the repository can't be checked now", sandbox.ErrNotPushed)
 	case !a.Usable && a.Message != "":
 		return noAccess(a.Message)
+	case a.About.Name != "" && a.About.App == "" && noWriteRe.MatchString(err.Error()): // no App to install there
+		return noAccess("the account this thread works with can't push to this repository. It needs write access on " + a.About.Name)
 	}
 	return refusal
 }

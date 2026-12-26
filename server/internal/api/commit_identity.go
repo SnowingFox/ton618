@@ -15,16 +15,16 @@ type commitAuthor struct {
 	ID                 int64
 }
 
-// commitIdentity is personID's GitHub identity. Empty when they aren't connected.
+// commitIdentity is personID's identity on the server's code provider. Empty when they aren't connected.
 func (s *Server) commitIdentity(ctx context.Context, workspaceID, personID string) commitAuthor {
-	who, err := s.gitHostRegistry().GitHub().Account(ctx, githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: personID}, githost.RepoRef{})
+	who, err := s.gitHostRegistry().ProviderAccount(ctx, githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: personID})
 	if err != nil {
 		return commitAuthor{}
 	}
 	return commitAuthor{Name: who.Name, Email: who.Email, Login: who.Login, ID: who.ID}
 }
 
-// repoCommitIdentity is who commits to one repository: the person's account on its host, else on GitHub. Someone
+// repoCommitIdentity is who commits to one repository: the person's account on its host, else on the code provider. Someone
 // without either is named by their ton618 name, never with their sign-in email, so that a shared computer's own
 // identity isn't used for them.
 func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) commitAuthor {
@@ -44,7 +44,7 @@ func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID s
 }
 
 // gitAccountFor is the account git signs in with as personID on ref's host away from their own
-// computer: GitHub without a host. login is "" for a GitLab token whose account isn't known.
+// computer: the code provider without a host. login is "" for a GitLab token whose account isn't known.
 func (s *Server) gitAccountFor(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) (login string, connected bool) {
 	if personID == "" {
 		return "", false

@@ -52,6 +52,10 @@ func (s *Server) mountGitHubAppRoutes(api chi.Router) {
 }
 
 func (s *Server) githubReady(w http.ResponseWriter) bool {
+	if !s.hasGitHub() {
+		writeNoGitHub(w)
+		return false
+	}
 	if s.github == nil || s.db == nil {
 		writeError(w, http.StatusServiceUnavailable, "github_unavailable", "GitHub integration is not configured on this server")
 		return false

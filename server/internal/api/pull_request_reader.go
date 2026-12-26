@@ -128,7 +128,7 @@ func (s *Server) followsPullRequest(ctx context.Context, th protocol.Thread, pr 
 		return false
 	}
 	proj, err := s.db.GetProject(ctx, th.ProjectID)
-	return err == nil && strings.EqualFold(projectRepoSlug(proj), pr.Repo)
+	return err == nil && strings.EqualFold(s.projectRepoSlug(proj), pr.Repo)
 }
 
 // askPullRequests asks GitHub as the person: with the account they connected, else with the gh login of the
@@ -147,7 +147,7 @@ func (s *Server) askPullRequests(ctx context.Context, b *pullBatch) (map[int]git
 	if err != nil && !errors.Is(err, errNoRepoAccess) {
 		return nil, err
 	}
-	if !s.mayUseGitLogin(ctx, b.targetID, b.personID) {
+	if !s.hasGitHub() || !s.mayUseGitLogin(ctx, b.targetID, b.personID) {
 		return nil, errNoRepoAccess
 	}
 	_, tgt, err := s.execTargetFor(ctx, b.targetID)

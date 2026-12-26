@@ -73,7 +73,7 @@ func (s *Server) handleListIntegrations(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx := r.Context()
 	ws, uid := s.callerWorkspaceID(r), s.callerUserID(r)
-	out := []IntegrationSummary{s.githubIntegrationSummary(ctx, ws, uid), s.gitHostsIntegrationSummary(ctx, uid)}
+	out := s.codeIntegrations(ctx, ws, uid)
 
 	lark := IntegrationSummary{ID: "lark", Status: integrationNotConnected}
 	if s.db != nil {
@@ -192,7 +192,7 @@ func (s *Server) handleGetGitHubIntegration(w http.ResponseWriter, r *http.Reque
 	if out.CanManage {
 		out.ConfigProblem = s.cfg.GitHubApp.Problem
 	}
-	if s.github == nil || s.db == nil {
+	if s.github == nil || s.db == nil || !s.hasGitHub() {
 		writeJSON(w, http.StatusOK, out)
 		return
 	}
@@ -759,7 +759,7 @@ func (s *Server) handleDisconnectGitHubAccount(w http.ResponseWriter, r *http.Re
 // POST /api/webhooks/github (public; X-Hub-Signature-256 with the app's webhook secret):
 // installation deleted/suspended/unsuspended and repository selection changes.
 func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
-	if s.github == nil || s.db == nil {
+	if s.github == nil || s.db == nil || !s.hasGitHub() {
 		writeError(w, http.StatusServiceUnavailable, "github_unavailable", "GitHub webhooks are not configured")
 		return
 	}

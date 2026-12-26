@@ -4,6 +4,7 @@ import {
   useCaptains,
   useConnectors,
   useDeleteConnector,
+  useHasGitHub,
   useMyLinkedAccounts,
   useTestConnector,
   useUnlinkMyLinkedAccount,
@@ -53,6 +54,7 @@ export function LarkIntegrationPage(): React.JSX.Element {
   const larkConnectors = all.filter((c) => c.kind === "lark");
   const githubConnectors = all.filter((c) => c.kind === "github");
   const loading = connectorsQuery.isLoading;
+  const hasGitHub = useHasGitHub() !== false;
   const [connectOpen, setConnectOpen] = React.useState(false);
   const [dialog, setDialog] = React.useState<ConnectorDialogState>(null);
   const status = larkIntegrationStatus(all);
@@ -106,28 +108,30 @@ export function LarkIntegrationPage(): React.JSX.Element {
 
       <YourLinkedAccounts />
 
-      <SettingsSection
-        title="GitHub issue & PR triggers"
-        description="Issues, PRs and comments with the trigger word reach a captain."
-        action={
-          <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
-            <Github className="size-3.5" />
-            Add trigger
-          </Button>
-        }
-      >
-        <SettingsCard>
-          {loading ? (
-            <BotRowsSkeleton trailing="controls" />
-          ) : githubConnectors.length === 0 ? (
-            <div className="px-4 py-5 text-center text-caption text-muted-foreground-2">No GitHub triggers.</div>
-          ) : (
-            githubConnectors.map((c) => (
-              <GitHubTriggerRow key={c.id} connector={c} onEdit={() => setDialog({ mode: "edit", connector: c })} />
-            ))
-          )}
-        </SettingsCard>
-      </SettingsSection>
+      {hasGitHub && (
+        <SettingsSection
+          title="GitHub issue & PR triggers"
+          description="Issues, PRs and comments with the trigger word reach a captain."
+          action={
+            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "create", kind: "github" })}>
+              <Github className="size-3.5" />
+              Add trigger
+            </Button>
+          }
+        >
+          <SettingsCard>
+            {loading ? (
+              <BotRowsSkeleton trailing="controls" />
+            ) : githubConnectors.length === 0 ? (
+              <div className="px-4 py-5 text-center text-caption text-muted-foreground-2">No GitHub triggers.</div>
+            ) : (
+              githubConnectors.map((c) => (
+                <GitHubTriggerRow key={c.id} connector={c} onEdit={() => setDialog({ mode: "edit", connector: c })} />
+              ))
+            )}
+          </SettingsCard>
+        </SettingsSection>
+      )}
 
       {connectOpen && <LarkConnectDialog onClose={() => setConnectOpen(false)} />}
       {dialog && (

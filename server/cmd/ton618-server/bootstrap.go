@@ -12,7 +12,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/billing"
 	"github.com/SnowingFox/ton618/server/internal/config"
+	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/grants"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -221,7 +223,12 @@ func setupSecretsAndGrants(
 	} else if nc > 0 {
 		logger.Printf("lark: dropped %d legacy allowed-without-linking entr(ies) on %d connector(s); they link their account on their next message", ne, nc)
 	}
-	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: sink})
+	withGitHub := cfg.CodeProvider() == githost.ProviderGitHub
+	var without []grants.ConnectorID
+	if !withGitHub {
+		without = []grants.ConnectorID{grants.ConnectorGitHub}
+	}
+	grantStore := grants.NewStore(store, grants.StoreOptions{Secrets: secretBox, Telemetry: sink, Without: without})
 	credentialBroker := grants.NewBroker(grantStore, grants.BrokerOptions{Telemetry: sink})
 	// W14: the platform GitHub App (installation + signed-in user tokens) ahead of the host's
 	// gh login. Base URLs are overridable for tests (TON618_GITHUB_API_URL/_WEB_URL). The
@@ -242,9 +249,22 @@ func setupSecretsAndGrants(
 	if cfg.AuthMode == "jwt" {
 		hostGH = grants.NoHostGitHubResolver // TON-119: never another tenant's gh login/token
 	}
-	githubConnector := grants.NewGitHubConnector(hostGH)
-	credentialBroker.RegisterConnector(githubConnector)
+	if withGitHub {
+		credentialBroker.RegisterConnector(grants.NewGitHubConnector(hostGH))
+	}
 	return secretBox, csrfSecret, grantStore, credentialBroker, githubPlatform
+}
+
+// gitHostIDs are the ids of the hosts besides GitHub that this build gives the API server (api.Dependencies.GitHosts). They
+// are known before the database is opened, so that a mistake in TON618_CODE_PROVIDER changes nothing there.
+var gitHostIDs []string
+
+// connectorGH is what GitHub connectors run gh with.
+func connectorGH(cfg config.Config, nodes node.NodeLookup) connectors.GHRunner {
+	if cfg.CodeProvider() != githost.ProviderGitHub {
+		return connectors.NoGH{}
+	}
+	return connectors.HostGH(nodes, cfg.AuthMode == "jwt")
 }
 
 func resolveServerBaseURL(addr string) string {

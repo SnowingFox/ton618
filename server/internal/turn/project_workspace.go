@@ -81,7 +81,7 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 				c.failLaunch(l, "", nil)
 				return false
 			}
-			line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
+			line, fix := c.describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
 			rep.buttonOf(coErr)
 			rep.fail(line, fix)
 			c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(line))
