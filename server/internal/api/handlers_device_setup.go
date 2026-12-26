@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
@@ -32,7 +31,6 @@ import (
 
 const (
 	setupKeyPrefix      = "ton_dk_"
-	setupKeyBytes       = 24
 	setupKeyTTL         = 15 * time.Minute
 	setupKeyKV          = "device-setup-key:"
 	setupKeyStatusKV    = "device-setup-key-status:"
@@ -106,12 +104,12 @@ func grantFromSetupKeyRow(r db.DeviceSetupKeyRow) setupKeyGrant {
 }
 
 func init() {
-	hiddentoken.Add(hiddentoken.Format{Prefix: setupKeyPrefix, Chars: hiddentoken.URLSafe, Min: base64.RawURLEncoding.EncodedLen(setupKeyBytes)})
+	hiddentoken.Add(hiddentoken.Format{Prefix: setupKeyPrefix, Chars: hiddentoken.URLSafe, Min: hiddentoken.CutOff})
 }
 
 // mintSetupKey stores a fresh single-use key for grant and returns its plaintext.
 func (s *Server) mintSetupKey(ctx context.Context, grant setupKeyGrant) (string, error) {
-	secret, err := randomToken(setupKeyBytes)
+	secret, err := randomToken(24)
 	if err != nil {
 		return "", err
 	}

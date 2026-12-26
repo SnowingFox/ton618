@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"math/rand"
-	"slices"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -94,6 +93,20 @@ func blockOf(t *testing.T, store *memStore, threadID string, kind protocol.Block
 	return protocol.ChatBlock{}
 }
 
+// startOfToken is what can stand before a hidden token: the beginning of it that was sent before the rest came. Six
+// characters after the prefix tell nothing.
+var startOfToken = regexp.MustCompile(`(t|to|ton|ton_|ton_t|ton_tt|ton_tt_[A-Za-z0-9]{0,6}|g|gh|ghs|ghs_[A-Za-z0-9]{0,6})(\[hidden token\]|\[redacted GitHub token\])`)
+
+func withoutStart(s string) string {
+	for {
+		out := startOfToken.ReplaceAllString(s, "$2")
+		if out == s {
+			return s
+		}
+		s = out // the "t" of "agent" before it looks like one more
+	}
+}
+
 // A token that arrives in pieces is hidden like one that arrives whole, wherever it is cut.
 func TestATokenInPiecesIsHidden(t *testing.T) {
 	for _, s := range streams() {
@@ -112,7 +125,7 @@ func TestATokenInPiecesIsHidden(t *testing.T) {
 					emitAll(t, n, s.end...)
 					emitAll(t, n, protocol.StreamEvent{Type: "turn_completed"})
 					n.FlushDirty(context.Background())
-					if got := s.read(blockOf(t, store, "th", s.kind)); got != "before="+shown+" after" {
+					if got := s.read(blockOf(t, store, "th", s.kind)); withoutStart(got) != "before="+shown+" after" {
 						t.Errorf("cut at %v: %q", cuts, got)
 					}
 					if all := seen(t, store, "th"); strings.Contains(all, token[12:30]) {
@@ -147,32 +160,55 @@ func (r *recorder) all() (out []string) {
 	return out
 }
 
-// Ordinary text goes out piece by piece. Only an end like the "t" of "agent" waits, for a moment nobody sees.
+// Ordinary text goes out at once and whole, also an end like the "t" of "agent" that a token could begin with.
 func TestOrdinaryTextIsNotHeldBack(t *testing.T) {
+	for _, s := range streams() {
+		r := &recorder{}
+		store := newMemStore()
+		n := turn.NewNormalizer(store, r, protocol.Thread{ID: "th"}, "tu", "", "")
+		emitAll(t, n, s.before...)
+		before, whole := len(r.all()), ""
+		for _, piece := range []string{"The agent", " is still g", "oing on, keys start with ton_sk_", " like ton_sk_ab12cd", "."} {
+			emitAll(t, n, s.piece(piece))
+			whole += piece
+			got := r.all()
+			if len(got) == before || !strings.HasSuffix(got[len(got)-1], ":"+piece) {
+				t.Fatalf("%s: %q did not go out at once: %q", s.name, piece, got)
+			}
+		}
+		n.FlushDirty(context.Background())
+		if got := s.read(blockOf(t, store, "th", s.kind)); got != whole {
+			t.Errorf("%s: %q, want %q", s.name, got, whole)
+		}
+	}
+}
+
+// What was sent already can still become a token: the rest of it is hidden.
+func TestTheRestOfATokenIsHidden(t *testing.T) {
 	r := &recorder{}
 	n := turn.NewNormalizer(newMemStore(), r, protocol.Thread{ID: "th"}, "tu", "", "")
-	text := func(s string) protocol.StreamEvent {
-		return protocol.StreamEvent{Type: "text_delta", BlockID: "t1", Delta: s}
+	for i := range len(ownToken) {
+		emitAll(t, n, protocol.StreamEvent{Type: "text_delta", BlockID: "t1", Delta: ownToken[i : i+1]})
 	}
-	emitAll(t, n, text("Looking at the "), text("code. "), text("日本語。"))
-	if got := r.all(); !slices.Equal(got, []string{"text_delta:Looking at the ", "text_delta:code. ", "text_delta:日本語。"}) {
-		t.Fatalf("sent: %q", got)
+	emitAll(t, n, protocol.StreamEvent{Type: "text_delta", BlockID: "t1", Delta: " ok"})
+	if got := n.AccumulatedText(); got != ownToken[:13]+"[hidden token] ok" {
+		t.Fatalf("%q", got)
 	}
-	start := time.Now()
-	emitAll(t, n, text("The agent"))
-	if got := r.all(); got[len(got)-1] != "text_delta:The agen" {
-		t.Fatalf("sent at once: %q", got)
-	}
-	for r.all()[len(r.all())-1] != "text_delta:t" {
-		if time.Since(start) > 2*time.Second {
-			t.Fatalf("the last letter still waits: %q", r.all())
+}
+
+// A turn can be stopped inside a token, and a result can be cut there.
+func TestATokenThatIsCutOffIsHidden(t *testing.T) {
+	for _, s := range streams() {
+		for _, k := range []int{7 + 16, 7 + 30, len(ownToken) - 1} {
+			store := newMemStore()
+			n := turn.NewNormalizer(store, nil, protocol.Thread{ID: "th"}, "tu", "", "")
+			emitAll(t, n, s.before...)
+			emitAll(t, n, s.piece("it is "+ownToken[:20]), s.piece(ownToken[20:k]), protocol.StreamEvent{Type: "turn_cancelled"})
+			n.FlushDirty(context.Background())
+			if got := s.read(blockOf(t, store, "th", s.kind)); got != "it is [hidden token]" || strings.Contains(seen(t, store, "th"), ownToken[:14]) {
+				t.Errorf("%s, %d characters: %q", s.name, k, got)
+			}
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	// What was sent already can still become a token: the rest of it is hidden.
-	emitAll(t, n, text(ownToken[1:20]), text(ownToken[20:]+" ok"))
-	if got := r.all(); got[len(got)-1] != "text_delta:[hidden token] ok" || strings.Contains(strings.Join(got, ""), ownToken[8:16]) {
-		t.Fatalf("after a pause inside a token: %q", got)
 	}
 }
 
@@ -210,18 +246,16 @@ func TestNothingIsLostOrReordered(t *testing.T) {
 		if strings.Contains(whole, ownToken+"t") || strings.Contains(whole, ownToken+"g") || strings.Contains(whole, gitHubToken+"t") || strings.Contains(whole, gitHubToken+"g") || strings.Contains(whole, ownToken+"w") || strings.Contains(whole, gitHubToken+"w") {
 			continue
 		}
-		if got := blockOf(t, store, "th", protocol.BlockKindText).Content; got != want {
+		got := blockOf(t, store, "th", protocol.BlockKindText).Content
+		if withoutStart(got) != withoutStart(want) {
 			t.Fatalf("%q came out as %q", whole, got)
 		}
 		var sent string
 		for _, ev := range r.evs {
 			sent += ev.Delta
 		}
-		if sent != want {
-			t.Fatalf("%q was sent as %q", whole, sent)
-		}
-		if n.AccumulatedText() != want {
-			t.Fatalf("%q is kept as %q", whole, n.AccumulatedText())
+		if sent != got || n.AccumulatedText() != got {
+			t.Fatalf("%q is stored, %q was sent, %q is kept", got, sent, n.AccumulatedText())
 		}
 	}
 }
@@ -243,9 +277,9 @@ func TestAnOpenEndComesBeforeWhatFollows(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &recorder{}
 			n := turn.NewNormalizer(newMemStore(), r, protocol.Thread{ID: "th"}, "tu", "", "")
-			emitAll(t, n, protocol.StreamEvent{Type: "text_delta", BlockID: "t1", Delta: "The agent"}, tc.next)
+			emitAll(t, n, protocol.StreamEvent{Type: "text_delta", BlockID: "t1", Delta: "see " + ownToken[:17]}, tc.next)
 			got := r.all()
-			if len(got) != 3 || got[0] != "text_delta:The agen" || got[1] != "text_delta:t" || !strings.HasPrefix(got[2], tc.next.Type) {
+			if len(got) != 3 || got[0] != "text_delta:see " || got[1] != "text_delta:"+ownToken[:17] || !strings.HasPrefix(got[2], tc.next.Type) {
 				t.Errorf("sent: %q", got)
 			}
 		})

@@ -26,7 +26,6 @@ import (
 const (
 	LocalSecretPrefix = "ton_ls_"
 	LocalSecretCookie = "ton618_ls"
-	localSecretMin    = 32 // characters after the prefix
 	// LocalLoginParam is the query parameter of the login URL.
 	LocalLoginParam = "ls"
 	// localCookieMaxAge: the secret survives restarts, so the cookie can too (browsers cap at
@@ -78,7 +77,7 @@ func ReadLocalSecret(path string) (string, error) {
 		return "", err
 	}
 	s := strings.TrimSpace(string(raw))
-	if !strings.HasPrefix(s, LocalSecretPrefix) || len(s) < len(LocalSecretPrefix)+localSecretMin {
+	if !strings.HasPrefix(s, LocalSecretPrefix) || len(s) < len(LocalSecretPrefix)+32 {
 		return "", fmt.Errorf("local secret %s: malformed (delete it to regenerate)", path)
 	}
 	return s, nil

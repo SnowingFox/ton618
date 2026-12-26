@@ -21,6 +21,8 @@ const (
 	longest = 255
 	// ShortForm is how many characters after its prefix the lists show of a key ("ton_sk_ab12cd"). They tell nothing.
 	ShortForm = 6
+	// CutOff is the Min of our own formats: a token can lose its end when a text is shortened or its turn is stopped.
+	CutOff = 16
 )
 
 // Format is one kind of token: a prefix, and at least Min characters of Chars.

@@ -20,6 +20,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
@@ -274,7 +275,7 @@ func (s *Server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "token_error", "failed to generate preview token")
 		return
 	}
-	title := SanitizePreviewTitle(titleRaw, fallback)
+	title := SanitizePreviewTitle(hiddentoken.Hide(titleRaw), hiddentoken.Hide(fallback))
 
 	// M-2 + M-3: Atomic quota check + blob ensure + DB insert under workspace & blob advisory locks.
 	created, err := s.db.CreateSandboxPreviewAtomic(r.Context(), db.SandboxPreviewRow{

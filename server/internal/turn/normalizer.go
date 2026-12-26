@@ -38,7 +38,6 @@ type Normalizer struct {
 	turnEnded bool // the turn's last event is in the blocks
 	held      heldEvents
 	open      []*openText // ends of streaming text that can become a token
-	watching  bool        // a timer looks at open
 
 	mu             sync.Mutex
 	blocks         *turnblocks.State
@@ -133,7 +132,7 @@ const maxUnstoredEvents = 256
 
 // Emit persists ev in thread_events (assigning monotonic seq), updates the turn's blocks, stores
 // them when one begins or ends, and broadcasts the event to thread WS subscribers. While the database
-// is away ev waits in memory (hold), and so does a piece of text that can be the start of a token (openText): then there is no
+// is away ev waits in memory (hold), and so does a piece of text that shows a part of a token (openText): then there is no
 // record yet, and no error.
 func (n *Normalizer) Emit(ctx context.Context, ev protocol.StreamEvent) (protocol.ThreadEventRecord, error) {
 	if ev.TurnID == "" {

@@ -13,11 +13,8 @@ import (
 
 // Tokens never get into the transcript, the event log or another client (TON-348, TON-508): the Normalizer replaces them in
 // every event before it is stored or sent. Text also arrives in pieces, and a token can be cut by them. So the end of a
-// piece that can be the start of a token waits for the next piece, or for the end of its block.
-
-// openTextGap is how long an end waits that tells nothing yet, like the "t" of "agent". More of a token waits as long as
-// its block is open.
-var openTextGap = 250 * time.Millisecond
+// piece that shows a part of a token waits for the next piece, or for the end of its block. An end that tells nothing yet,
+// like the "t" of "agent", is sent at once and only kept in mind: a page read right after it has the whole text.
 
 type textKind int
 
@@ -31,16 +28,12 @@ const (
 
 // openText is the end of one streaming text that can still become a token.
 type openText struct {
-	kind  textKind
-	id    string // the block of a text, "" when the harness doesn't name it; the call or task of an output
-	raw   string // from the start of the possible token
-	sent  int    // that much of raw was sent because it told nothing
-	after int    // characters of raw after the prefix
-	since time.Time
-	like  protocol.StreamEvent // the piece it came with, without its text
+	kind textKind
+	id   string               // the block of a text, "" when the harness doesn't name it; the call or task of an output
+	raw  string               // from the start of the possible token
+	sent int                  // that much of raw was sent because it told nothing
+	like protocol.StreamEvent // the piece it came with, without its text
 }
-
-func (o *openText) harmless() bool { return o.after <= hiddentoken.ShortForm }
 
 func (o *openText) event(text string) protocol.StreamEvent {
 	ev := o.like
@@ -177,14 +170,16 @@ func (n *Normalizer) pass(kind textKind, id, piece string, ev protocol.StreamEve
 	} else {
 		sent -= from
 	}
-	o := &openText{kind: kind, id: id, raw: s[from:], sent: sent, after: after, since: time.Now(),
+	if after <= hiddentoken.ShortForm {
+		text, sent = text+s[from+sent:], len(s)-from
+	}
+	o := &openText{kind: kind, id: id, raw: s[from:], sent: sent,
 		like: protocol.StreamEvent{Type: ev.Type, TurnID: ev.TurnID, BlockID: ev.BlockID, CallID: ev.CallID, TaskID: ev.TaskID, ToolName: ev.ToolName}}
 	if text == "" {
 		o.like.Title = ev.Title // it waits too
 	}
 	if o.raw != "" {
 		n.open = append(n.open, o)
-		n.watchOpen()
 	}
 	switch kind {
 	case textPiece, thinkingPiece:
@@ -195,34 +190,6 @@ func (n *Normalizer) pass(kind textKind, id, piece string, ev protocol.StreamEve
 		ev.OutputDelta = text
 	}
 	return ev
-}
-
-// watchOpen sends ends that tell nothing after openTextGap. Callers hold emitMu.
-func (n *Normalizer) watchOpen() {
-	if n.watching || !slices.ContainsFunc(n.open, func(o *openText) bool { return o.harmless() && o.sent < len(o.raw) }) {
-		return
-	}
-	n.watching = true
-	time.AfterFunc(openTextGap, func() {
-		n.emitMu.Lock()
-		defer n.emitMu.Unlock()
-		n.watching = false
-		for _, o := range n.open {
-			if time.Since(o.since) >= openTextGap {
-				n.sendHarmless(context.Background(), o)
-			}
-		}
-		n.watchOpen()
-	})
-}
-
-// sendHarmless sends an end that tells nothing, and keeps in mind that it can still become a token.
-func (n *Normalizer) sendHarmless(ctx context.Context, o *openText) {
-	if o.harmless() && o.sent < len(o.raw) {
-		text := o.raw[o.sent:]
-		o.sent = len(o.raw)
-		_, _ = n.put(ctx, &emitted{ev: o.event(text), at: time.Now()})
-	}
 }
 
 // endOpen sends the open ends of the texts that are over with ev. Callers hold emitMu.
@@ -255,10 +222,7 @@ func (n *Normalizer) endOpen(ctx context.Context, ev protocol.StreamEvent) {
 				fallthrough // a note of ton618's own, beside what the agent writes
 			case "task_started", "approval_requested", "turn_steered", "diff_snapshot":
 				// These can come from beside the agent while it writes, and its text goes on in the same block.
-				if o.id == "" {
-					return true
-				}
-				n.sendHarmless(ctx, o)
+				return o.id == ""
 			}
 			return false
 		case inputPiece, outputPiece:

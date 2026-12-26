@@ -14,8 +14,10 @@ func TestTokensOfEveryKindHaveAFormat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := hiddentoken.Hide("TOKEN=" + token + "\n"); got != "TOKEN="+hiddentoken.Shown+"\n" {
-				t.Fatalf("%s: %q", prefix, got)
+			for _, s := range []string{token, token[:len(token)-1], token[:len(prefix)+hiddentoken.CutOff]} { // whole or cut off
+				if got := hiddentoken.Hide("TOKEN=" + s + "\n"); got != "TOKEN="+hiddentoken.Shown+"\n" {
+					t.Fatalf("%s: %q", prefix, got)
+				}
 			}
 		}
 		for _, s := range []string{prefix, prefix + "ab12cd", "`" + prefix + "...`", "keys start with " + prefix + " and go on"} {
@@ -24,7 +26,7 @@ func TestTokensOfEveryKindHaveAFormat(t *testing.T) {
 			}
 		}
 	}
-	byHand := LocalSecretPrefix + strings.Repeat("a-b_", localSecretMin/4)
+	byHand := LocalSecretPrefix + strings.Repeat("a-b_", 8)
 	if got := hiddentoken.Hide(byHand); got != hiddentoken.Shown {
 		t.Errorf("a local secret written by hand: %q", got)
 	}

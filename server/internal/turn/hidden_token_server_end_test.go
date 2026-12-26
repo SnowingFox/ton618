@@ -54,7 +54,7 @@ func TestWaitingTextIsStoredHoweverTheTurnEnds(t *testing.T) {
 				t.Fatal(name, err)
 			}
 			cancel()
-			if got := blockOf(t, store, "th", protocol.BlockKindText).Content; got != want {
+			if got := blockOf(t, store, "th", protocol.BlockKindText).Content; withoutStart(got) != want {
 				t.Errorf("%s: the chat shows %q, want %q", name, got, want)
 			}
 			events, _ := store.ListEventsAfterSeq(context.Background(), "th", 0, 100)
@@ -68,7 +68,7 @@ func TestWaitingTextIsStoredHoweverTheTurnEnds(t *testing.T) {
 					}
 				}
 			}
-			if log != want || !ended {
+			if withoutStart(log) != want || !ended {
 				t.Errorf("%s: the log has %q, want %q; ended: %v", name, log, want, ended)
 			}
 		}
