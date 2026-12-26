@@ -634,37 +634,3 @@ func (s *Server) broadcastProjectsUpdated(proj protocol.Project) {
 		Type:        "projects.updated",
 	})
 }
-
-func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	existing, ok := s.loadAccessibleProject(w, r, chi.URLParam(r, "id"))
-	if !ok {
-		return
-	}
-	// Deleting a project removes its issues, environment and project MCP servers for everyone.
-	if !s.canDecideForProject(auth.FromContext(r.Context()), existing) && !s.requireWorkspaceConfigAdmin(w, r) {
-		return
-	}
-	id := existing.ID
-	// The repository's cloud snapshots go with its last project (TON-212); the delete at the
-	// service is tried now and retried by the reconciler.
-	problem, err := s.deleteAfterSaving(r, func(ctx context.Context, p auth.Principal) (bool, error) {
-		now, err := s.db.GetProject(ctx, id)
-		if errors.Is(err, db.ErrNotFound) {
-			return false, nil
-		}
-		return err == nil && s.canDecideForProject(p, now), err
-	}, func(proofs []db.CloudSaveProof) error { return s.db.DeleteProject(r.Context(), id, proofs...) })
-	if s.refusedForSharedWork(w, r, problem, err) {
-		return
-	} else if err != nil {
-		handleDBError(w, err, "project not found")
-		return
-	}
-	if s.cloud != nil {
-		s.cloud.DeleteReleasedSnapshots()
-		go s.cloud.KeepProjectSandboxes(context.WithoutCancel(r.Context()), id)
-		go s.cloud.CopiesDeleted(context.WithoutCancel(r.Context()))
-	}
-	s.broadcastProjectsUpdated(existing)
-	w.WriteHeader(http.StatusNoContent)
-}

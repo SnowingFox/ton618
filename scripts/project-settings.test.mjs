@@ -109,3 +109,62 @@ test.skipIf(skip)("a project everybody sees has no access row", async () => {
   await page.getByText("Ready").waitFor();
   expect(await page.getByRole("button", { name: "Share with the workspace" }).count()).toBe(0);
 }, 20_000);
+
+// Whoever made a workspace project may delete it while nobody else uses it (TON-526).
+async function openAs(me, project, deletion) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  const asked = [];
+  const state = { deletion, removal: { status: 204 } };
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === "/") return route.fulfill({ contentType: "text/html", body: '<div id="root"></div><script type="module" src="/fixture.js"></script>' });
+    if (path === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (path === "/api/auth/me") return route.fulfill({ json: { userId: "u", kind: "user", role: "member", activeWorkspaceId: "team", workspaces: [{ id: "team", name: "Team", kind: "team", role: "member" }], ...me } });
+    if (path.startsWith("/api/projects/p") && (path.endsWith("/deletion") || request.method() === "DELETE")) asked.push(`${request.method()} ${path}`);
+    if (path === "/api/projects/p/deletion") return route.fulfill(state.deletion);
+    if (path === "/api/projects/p" && request.method() === "DELETE") return route.fulfill(state.removal);
+    if (path === "/api/projects/p/git-address") return route.fulfill({ json: { address: SAVED, canEdit: false, check: { ok: true, status: "ok", message: "Ready" } } });
+    return route.fulfill({ json: path === "/api/projects/p" ? { id: "p", name: "web", targetId: "mac", cwd: "/w/web", repoUrl: SAVED, createdByUserId: "u", ...project } : [] });
+  });
+  await page.goto("https://fixture.invalid/");
+  await page.getByText("Ready").waitFor();
+  return { page, asked, state, remove: page.getByRole("button", { name: "Delete project", exact: true }).first() };
+}
+const free = { json: { allowed: true, threads: 2, issues: 1, automations: 0 } };
+const inUse = "Other people may have threads, issues or locations in this project, so only an admin can delete it";
+
+test.skipIf(skip)("a member deletes the workspace project they made, and is told what goes with it", async () => {
+  const { page, asked, state, remove } = await openAs({}, {}, free);
+  await page.getByText("Its issues, automations and settings are deleted for everyone. Threads and files on computers stay.").waitFor();
+  await remove.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Its settings and 1 issue are deleted for everyone. Its 2 threads stay", { exact: false }).waitFor();
+  // Somebody else began to use it while the question was open: the server refuses, and the page says so from then on.
+  state.removal = { status: 409, json: { code: "project_in_use", error: inUse, message: inUse } };
+  state.deletion = { json: { allowed: false, reason: inUse, threads: 0, issues: 0, automations: 0 } };
+  await dialog.getByRole("button", { name: "Delete project" }).press("Enter"); // no stylesheet here: the backdrop is on top
+  await page.locator('[data-slot="settings-row"]').getByText(inUse).waitFor();
+  await dialog.waitFor({ state: "detached" });
+  expect(await remove.isDisabled()).toBe(true);
+  expect(asked.filter((a) => a.startsWith("DELETE"))).toEqual(["DELETE /api/projects/p"]);
+}, 20_000);
+
+test.skipIf(skip)("the button is off with the reason while other people use the project, or nobody knows", async () => {
+  const used = await openAs({}, {}, { json: { allowed: false, reason: inUse, threads: 0, issues: 0, automations: 0 } });
+  await used.page.getByText(inUse).waitFor();
+  expect(await used.remove.isDisabled()).toBe(true);
+  const unknown = await openAs({}, {}, { status: 503, json: { error: "unavailable" } });
+  await unknown.page.getByText("Couldn't check whether other people use this project.").waitFor();
+  expect(await unknown.remove.isDisabled()).toBe(true);
+}, 20_000);
+
+test.skipIf(skip)("somebody who didn't make the project sees no deletion, an admin always does", async () => {
+  const other = await openAs({}, { createdByUserId: "x" }, free);
+  expect(await other.remove.count()).toBe(0);
+  expect(other.asked).toEqual([]);
+  const admin = await openAs({ workspaces: [{ id: "team", name: "Team", kind: "team", role: "admin" }], role: "admin" }, { createdByUserId: "x" }, { status: 404, json: { error: "not found" } }); // an older server
+  await admin.remove.click();
+  await admin.page.getByRole("dialog").getByText("Its issues, automations and settings are deleted for everyone. Its threads stay", { exact: false }).waitFor();
+}, 20_000);

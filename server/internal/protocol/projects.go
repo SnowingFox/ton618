@@ -54,6 +54,17 @@ type Project struct {
 	Folders []ProjectFolder `json:"folders,omitempty"`
 }
 
+// ProjectDeletion is whether the caller may delete a project now, and how much is in it (TON-526).
+type ProjectDeletion struct {
+	Allowed bool `json:"allowed"`
+	// Reason says why not. Then nothing is counted.
+	Reason string `json:"reason,omitempty"`
+	// Threads stay, without a project. Issues and Automations are deleted.
+	Threads     int `json:"threads"`
+	Issues      int `json:"issues"`
+	Automations int `json:"automations"`
+}
+
 // MaxProjectFolders is the most folders one project may have (owner 2026-12-18: 最多选10个).
 const MaxProjectFolders = 10
 

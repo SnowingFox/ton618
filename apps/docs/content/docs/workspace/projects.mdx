@@ -186,6 +186,12 @@ A project that others see, or that can run in Cloud, doesn't take a Git folder y
 
 An optional shell command run when a new worktree is initialized, for example `bun install`. For cloud machines, use the richer [environment](/docs/workspace/environments) instead.
 
+### Deleting a project
+
+**Settings → Delete project** asks first and says what goes with it. The project's issues, automations and settings are deleted for everyone. Threads stay, without a project, and files on computers are never touched.
+
+Workspace admins can delete any workspace project. If you made a workspace project, you can delete it yourself as long as nobody else has a thread, an issue, an automation or a location in it. What nobody is known to have made, such as issues imported from GitHub, counts as somebody else's. You can always delete your own [personal project](#personal-projects).
+
 ## Defaults and captains
 
 Threads created in a project start with its harness, model and route unless you choose otherwise. A [Captain](/docs/agent/bots) or [Workstream](/docs/agent/workstreams) uses those defaults for crew unless it has its own overrides.

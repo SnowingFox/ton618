@@ -300,6 +300,18 @@ export function useProjectFolderActions() {
   return { add, remove, setPrimary, locate };
 }
 
+/** Whether this person may delete the project now, and what goes with it (TON-526). The server decides again when it deletes. */
+export function useProjectDeletion(id: string, enabled: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: queryKeys.projects.deletion(id),
+    queryFn: ({ signal }) => api.getProjectDeletion(id, signal),
+    enabled,
+    staleTime: 0,
+    retry: false,
+  });
+}
+
 export function useDeleteProject() {
   const api = useApi();
   const queryClient = useQueryClient();
