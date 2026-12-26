@@ -295,7 +295,7 @@ for(const width of [390,1440])for(const [name,models,none] of [["none for this p
 });
 for(const width of [390,1440])for(const [name,models,status,yes,no] of [
  ["models for this person",[flash,own],{},["Connected"],["No models yet"]],
- ["none for this person",[own],{},["No models yet","It has no models for you yet.","Add an API key under Your models."],["Connected","billed to"]],
+ ["none for this person",[own],{},["No models yet","It has no models for you yet"],["Connected","list price"]],
  ["the gateway is away",[{...flash,unavailable:true},own],{officialAvailable:false},["Unavailable"],["Connected","No models yet"]],
 ])test("Settings > Models, "+name+" "+width,async()=>{
  const t=await open("/settings/models",{answers:{...scenario({models}),...gateway(status)},width});
