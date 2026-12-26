@@ -127,7 +127,7 @@ func TestRelocatingAFolderChecksItsRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids, err := f.store.AddProjectFolders(f.ctx, shared.ID, []db.ProjectFolderInput{{Name: "api", TargetID: device, Path: "/home/bob/web", RepoURL: gitHubPublic}})
+	ids, err := f.store.AddProjectFolders(f.ctx, shared, []db.ProjectFolderInput{{Name: "api", TargetID: device, Path: "/home/bob/web", RepoURL: gitHubPublic}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -346,11 +346,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		Name:            name,
 		Slug:            strings.TrimSpace(in.Slug),
 		Description:     strings.TrimSpace(in.Description),
-		Cwd:                  cwd,
-		RepoURL:              repoURL,
-		CreatedByUserID:      s.callerUserID(r),
-		OnlyUserID:           onlyUserID,
-		DefaultBranch:        defaultBranch,
+		Cwd:             cwd,
+		RepoURL:         repoURL,
+		CreatedByUserID: s.callerUserID(r),
+		OnlyUserID:      onlyUserID,
+		DefaultBranch:   defaultBranch,
 		DefaultHarness:  in.DefaultHarness,
 		DefaultModelKey: strings.TrimSpace(in.DefaultModelKey),
 		DefaultRouteID:  strings.TrimSpace(in.DefaultRouteID),
@@ -364,7 +364,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 		return
 	}
 	if len(extraAdd) > 0 {
-		if _, err := s.db.AddProjectFolders(ctx, created.ID, extraAdd); err != nil {
+		if _, err := s.db.AddProjectFolders(ctx, created, extraAdd); err != nil {
 			_ = s.db.DeleteProject(ctx, created.ID)
 			if errors.Is(err, db.ErrTooManyFolders) {
 				writeTooManyFolders(w)

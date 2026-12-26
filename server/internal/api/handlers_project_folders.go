@@ -340,7 +340,7 @@ func (s *Server) handleAddProjectFolders(w http.ResponseWriter, r *http.Request)
 	if !s.mayAddFolders(w, r, proj, execTarget, add) {
 		return
 	}
-	if _, err := s.db.AddProjectFolders(ctx, proj.ID, add); err != nil {
+	if _, err := s.db.AddProjectFolders(ctx, proj, add); err != nil {
 		if errors.Is(err, db.ErrTooManyFolders) {
 			writeTooManyFolders(w)
 			return
@@ -449,7 +449,7 @@ func (s *Server) handleSetPrimaryProjectFolder(w http.ResponseWriter, r *http.Re
 	if s.refuseProjectPlace(ctx, w, after, home) {
 		return
 	}
-	if err := s.db.SwapPrimaryFolder(ctx, proj.ID, folderID, home); err != nil {
+	if err := s.db.SwapPrimaryFolder(ctx, proj, folderID, home); err != nil {
 		handleDBError(w, err, "folder not found")
 		return
 	}
@@ -533,7 +533,7 @@ func (s *Server) handlePutProjectFolderPath(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	if err := s.db.PutProjectFolderPath(ctx, folderID, tgtCfg.ID, resolved, address); err != nil {
+	if err := s.db.PutProjectFolderPath(ctx, proj, folderID, tgtCfg.ID, resolved, address); err != nil {
 		handleDBError(w, err, "folder not found")
 		return
 	}

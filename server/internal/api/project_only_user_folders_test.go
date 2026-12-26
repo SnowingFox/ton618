@@ -1,11 +1,14 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -101,6 +104,48 @@ func TestAFolderWithoutAnAddressKeepsTheProjectClosed(t *testing.T) {
 	if now, _ := f.store.GetProject(f.ctx, shared.ID); now.OnlyUserID != "" {
 		t.Error("adding a folder made a shared project private")
 	}
+}
+
+// A folder that only its person may see never lands in a project that others see: not in one from before that stayed the
+// workspace's, and not in one that is shared while the folder is being added.
+func TestAFolderOfOnePersonStaysOutOfASharedProject(t *testing.T) {
+	f := newGitFolders(t)
+	drafts := map[string]any{"targetId": f.mac(f.ada), "path": f.folder("local-drafts", "")}
+	refused := func(id string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusConflict {
+			t.Errorf("added: %d %s", rec.Code, rec.Body)
+		}
+		if seen := f.as(f.bob, "GET", "/api/projects/"+id, nil); seen.Code != http.StatusOK || strings.Contains(seen.Body.String(), "local-drafts") {
+			t.Errorf("another member sees %d %s", seen.Code, seen.Body)
+		}
+	}
+	legacy := f.createShared(f.ada, "legacy", "")
+	refused(legacy.ID, f.as(f.ada, "POST", "/api/projects/"+legacy.ID+"/folders", drafts))
+	with := f.read(f.as(f.ada, "POST", "/api/projects/"+legacy.ID+"/folders", map[string]any{"targetId": f.mac(f.ada), "path": f.folder("reachable", gitHubPublic)}), http.StatusOK)
+	refused(legacy.ID, f.as(f.ada, "PUT", "/api/projects/"+legacy.ID+"/folders/"+extraOf(t, with).ID+"/paths/"+f.mac(f.ada), map[string]any{"path": drafts["path"]}))
+
+	own := f.create(f.ada, "own", "")
+	sharing, err := f.store.Pool().Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sharing.Rollback(context.Background()) }()
+	if _, err := sharing.Exec(f.ctx, `UPDATE projects SET only_user_id = '', repo_url = $2 WHERE id = $1`, own.ID, gitHubPrivate); err != nil {
+		t.Fatal(err)
+	}
+	added := make(chan *httptest.ResponseRecorder, 1)
+	go func() { added <- f.as(f.ada, "POST", "/api/projects/"+own.ID+"/folders", drafts) }()
+	for waits, until := false, time.Now().Add(20*time.Second); !waits; time.Sleep(5 * time.Millisecond) {
+		if err := f.store.Pool().QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
+			int(sharing.Conn().PgConn().PID())).Scan(&waits); err != nil || time.Now().After(until) {
+			t.Fatalf("the folder didn't wait for the project: %v", err)
+		}
+	}
+	if err := sharing.Commit(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	refused(own.ID, <-added)
 }
 
 // Without a saved address the project stays on the device it was made on: no thread, folder or move to

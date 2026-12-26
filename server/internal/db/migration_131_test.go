@@ -4,10 +4,12 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -113,5 +115,72 @@ func TestLocalFolderProjectsMigration(t *testing.T) {
 	var editors int
 	if err := d.Pool().QueryRow(ctx, `SELECT cardinality(editor_user_ids) FROM threads WHERE project_id = $1`, ids["bob is an editor"]).Scan(&editors); err != nil || editors != 1 {
 		t.Errorf("a shared thread lost its editor: %d, %v", editors, err)
+	}
+}
+
+// The server from before goes on working while migration 131 runs: what it is just saving counts.
+func TestLocalFolderProjectsMigrationWaitsForChanges(t *testing.T) {
+	d := openTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sql, err := os.ReadFile("migrations/131_local_folder_projects.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sfx := uuid.NewString()[:8]
+	team, ada, bob := "team-"+sfx, "ada-"+sfx, "bob-"+sfx
+	for _, sql := range []string{
+		`INSERT INTO workspaces (id, slug, name, allow_private_threads) VALUES ($1, $1, $1, $2 <> $3)`,
+		`INSERT INTO users (id, workspace_id, email, name, role) SELECT u, $1, u || '@example.com', u, 'member' FROM unnest(ARRAY[$2, $3]) u`,
+		`INSERT INTO workspace_members (workspace_id, user_id, role, joined_at) SELECT $1, u, 'member', NOW() FROM unnest(ARRAY[$2, $3]) u ON CONFLICT DO NOTHING`,
+	} {
+		if _, err := d.Pool().Exec(ctx, sql, team, ada, bob); err != nil {
+			t.Fatalf("%v: %s", err, sql)
+		}
+	}
+	for name, c := range map[string]struct{ change, only, seen string }{
+		"an editor":  {`UPDATE threads SET editor_user_ids = ARRAY[$3] WHERE project_id = $1 AND $2 <> ''`, "", "workspace {" + bob + "}"},
+		"an address": {`UPDATE projects SET repo_url = 'https://github.com/acme/web.git' WHERE id = $1 AND $2 <> $3`, "", "workspace {}"},
+		"a thread of somebody else": {`INSERT INTO threads (id, workspace_id, project_id, target_id, title, harness, created_by_user_id) SELECT 'new-' || $1, workspace_id, id, '` + db.DefaultLocalTargetID + `', 'new', 'claude-code', $3
+			FROM projects WHERE id = $1 AND $2 <> ''`, "", "workspace {}"},
+		"a thread of hers": {`INSERT INTO threads (id, workspace_id, project_id, target_id, title, harness, created_by_user_id) SELECT 'new-' || $1, workspace_id, id, '` + db.DefaultLocalTargetID + `', 'new', 'claude-code', $2
+			FROM projects WHERE id = $1 AND $2 <> $3`, ada, "private {}"},
+	} {
+		p, err := d.CreateProject(ctx, protocol.Project{WorkspaceID: team, Name: name, Cwd: "/x", CreatedByUserID: ada})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.CreateThread(ctx, protocol.Thread{WorkspaceID: team, ProjectID: p.ID, Title: "t", Harness: protocol.HarnessClaudeCode, CreatedByUserID: ada, Visibility: "workspace"}); err != nil {
+			t.Fatal(err)
+		}
+		change, err := d.Pool().Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = change.Rollback(context.Background()) }()
+		if _, err := change.Exec(ctx, c.change, p.ID, ada, bob); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- pgx.BeginFunc(ctx, d.Pool(), func(tx pgx.Tx) error { _, err := tx.Exec(ctx, string(sql)); return err })
+		}()
+		for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
+			if err := d.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
+				int(change.Conn().PgConn().PID())).Scan(&waits); err != nil {
+				t.Fatalf("%s: the migration didn't wait: %v", name, err)
+			}
+		}
+		if err := change.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		var only, seen string
+		if err := d.Pool().QueryRow(ctx, `SELECT p.only_user_id, string_agg(DISTINCT t.visibility || ' ' || t.editor_user_ids::text, ', ')
+			FROM projects p JOIN threads t ON t.project_id = p.id WHERE p.id = $1 GROUP BY p.id`, p.ID).Scan(&only, &seen); err != nil || only != c.only || seen != c.seen {
+			t.Errorf("%s: only %q, threads %s, want %q, %s (%v)", name, only, seen, c.only, c.seen, err)
+		}
 	}
 }

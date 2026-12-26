@@ -315,8 +315,10 @@ func (s *Server) sayRefused(w http.ResponseWriter, r *http.Request, workspaceID 
 // folder as a project of its own. A plain folder in a project everybody sees stays allowed, as before. The address
 // that was checked is the one to save, so it is set on add.
 func (s *Server) mayAddFolders(w http.ResponseWriter, r *http.Request, proj protocol.Project, exec target.ExecutionTarget, add []db.ProjectFolderInput) bool {
-	if proj.LocalFolder {
-		return true // it stays on its computer
+	if proj.LocalFolder && proj.OnlyUserID != "" {
+		if tgt, err := s.db.GetTarget(r.Context(), proj.TargetID); err == nil && s.personsOwnComputer(r.Context(), tgt, proj.OnlyUserID) {
+			return true // it stays with its person, on their computer
+		}
 	}
 	var folders []folderToCheck
 	var at []int

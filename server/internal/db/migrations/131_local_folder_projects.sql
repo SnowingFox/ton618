@@ -3,6 +3,11 @@
 --
 -- A project stays as it is when somebody else has a thread, an issue or an automation in it, or when nobody can say whose it
 -- is, or when its workspace forbids private threads. What nobody is known to have made counts as somebody else's.
+--
+-- The server from before still works while this runs. So these tables take no changes for that moment (they can be read), and
+-- what is read here stays true until the end: a thread that is just being added would otherwise stay visible to everybody.
+LOCK TABLE projects, threads, issues, issue_events, automations IN SHARE ROW EXCLUSIVE MODE;
+
 CREATE TEMP TABLE local_folder_people ON COMMIT DROP AS
 SELECT p.id, COALESCE(
         NULLIF(p.created_by_user_id, ''),

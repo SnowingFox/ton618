@@ -159,8 +159,8 @@ func (d *DB) EnsureProjectPrimaryFolder(ctx context.Context, projectID string) e
 
 // AddProjectFolders appends extra folders to a project in order, each with its path on one
 // machine, in one transaction. ErrTooManyFolders when the project would pass the limit (nothing
-// is added then).
-func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []ProjectFolderInput) ([]string, error) {
+// is added then), ErrConflict when the project isn't what it was checked as any more.
+func (d *DB) AddProjectFolders(ctx context.Context, was protocol.Project, folders []ProjectFolderInput) ([]string, error) {
 	if len(folders) == 0 {
 		return nil, nil
 	}
@@ -179,9 +179,9 @@ func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Serialize concurrent adds to one project so the limit holds.
-	if _, err := tx.Exec(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, projectID); err != nil {
-		return nil, mapNotFound(err)
+	projectID := was.ID
+	if err := lockCheckedProjectTx(ctx, tx, was); err != nil { // also one add after the other, so that the limit holds
+		return nil, err
 	}
 	if _, err := ensurePrimaryFolderTx(ctx, tx, projectID); err != nil {
 		return nil, err
@@ -223,8 +223,9 @@ func (d *DB) AddProjectFolders(ctx context.Context, projectID string, folders []
 }
 
 // PutProjectFolderPath records (or replaces) where an extra folder is on one machine. address, when
-// given, is the Git address of the folder there, for the project's own machine: it goes with the path.
-func (d *DB) PutProjectFolderPath(ctx context.Context, folderID, targetID, path string, address *string) error {
+// given, is the Git address of the folder there, for the project's own machine: it goes with the path. ErrConflict when the
+// project isn't what it was checked as any more.
+func (d *DB) PutProjectFolderPath(ctx context.Context, was protocol.Project, folderID, targetID, path string, address *string) error {
 	if strings.TrimSpace(folderID) == "" || strings.TrimSpace(targetID) == "" || strings.TrimSpace(path) == "" {
 		return errors.New("a folder path needs a folder, a target and a path")
 	}
@@ -236,9 +237,8 @@ func (d *DB) PutProjectFolderPath(ctx context.Context, folderID, targetID, path 
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// The project row lock: saveCheckedFoldersTx compares the path that was checked.
-	if _, err := tx.Exec(ctx, `SELECT p.id FROM projects p JOIN project_folders f ON f.project_id = p.id WHERE f.id = $1 FOR UPDATE OF p`, folderID); err != nil {
-		return fmt.Errorf("put project folder path: %w", err)
+	if err := lockCheckedProjectTx(ctx, tx, was); err != nil { // saveCheckedFoldersTx compares the path that was checked
+		return err
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO project_folder_paths (folder_id, target_id, path)
@@ -294,15 +294,20 @@ func (d *DB) RemoveProjectFolder(ctx context.Context, projectID, folderID string
 // to (one where the new primary has a path). A Git address belongs to its folder: the new primary's
 // becomes the project's, and the old one keeps the project's. The old primary takes the new one's
 // position. The default branch is cleared here; the caller sets the new primary's current branch.
-func (d *DB) SwapPrimaryFolder(ctx context.Context, projectID, folderID, homeTarget string) error {
+// ErrConflict when the project isn't what it was checked as any more.
+func (d *DB) SwapPrimaryFolder(ctx context.Context, was protocol.Project, folderID, homeTarget string) error {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	projectID := was.ID
+	if err := lockCheckedProjectTx(ctx, tx, was); err != nil {
+		return err
+	}
 
 	var oldTarget, oldCwd, oldRepo, workspaceID, onlyUserID string
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url, workspace_id, only_user_id FROM projects WHERE id = $1 FOR UPDATE`, projectID).
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(target_id, ''), cwd, repo_url, workspace_id, only_user_id FROM projects WHERE id = $1`, projectID).
 		Scan(&oldTarget, &oldCwd, &oldRepo, &workspaceID, &onlyUserID); err != nil {
 		return mapNotFound(err)
 	}
