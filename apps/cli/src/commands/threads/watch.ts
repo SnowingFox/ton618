@@ -3,7 +3,7 @@ import { writeJson, writeLine } from '../../cli/ai-output';
 import { SilentError } from '../../errors';
 import { resolveThreadId, type TonCommandRuntime } from '../../runtime';
 import { formatStatus, shortId, truncate } from '../../ui/format';
-import { blockCount, getThreadWindow, turnCount } from './thread-window';
+import { blockCount, getThreadWindow, lastText, turnCount } from './thread-window';
 import type { ThreadsWatchOptions } from './types';
 
 /**
@@ -53,13 +53,8 @@ export const runThreadsWatchCommand = async (
 
     const stopped = status !== 'running' || detail.liveActive === false;
     if (stopped) {
-      const lastText = [...detail.blocks]
-        .reverse()
-        .find((b) => b.kind === 'text');
-      const preview =
-        lastText && lastText.kind === 'text'
-          ? truncate(lastText.content, 240)
-          : undefined;
+      const last = await lastText(client, detail);
+      const preview = last ? truncate(last.content, 240) : undefined;
 
       if (isJsonMode(options)) {
         writeJson(runtime, {

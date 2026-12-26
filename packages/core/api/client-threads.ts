@@ -264,8 +264,8 @@ export const threadClientMethods = {
     if (opts?.limitTurns !== undefined && opts.limitTurns > 0) {
       query.limitTurns = opts.limitTurns;
     }
-    if (opts?.compactAttachments) {
-      query.compactAttachments = "1";
+    if (opts?.compactAttachments !== undefined) {
+      query.compactAttachments = opts.compactAttachments ? "1" : "0";
     }
     if (opts?.includeTasks) {
       query.includeTasks = "1";
@@ -291,8 +291,8 @@ export const threadClientMethods = {
       beforeTurnIndex: params.beforeTurnIndex,
       limit: params.limit,
     };
-    if (params.compactAttachments) {
-      query.compactAttachments = "1";
+    if (params.compactAttachments !== undefined) {
+      query.compactAttachments = params.compactAttachments ? "1" : "0";
     }
     const page = await this.request<ThreadHistoryPage>(
       `/api/threads/${enc(id)}/history`,

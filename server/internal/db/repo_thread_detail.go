@@ -121,11 +121,15 @@ func threadDetailWindow(ctx context.Context, q rowQuerier, threadID string, opts
 	if out.LatestSeq, err = getThreadLatestSeq(ctx, q, threadID, thread.LastSeq); err != nil {
 		return out, err
 	}
+	stored := len(out.Blocks)
 	if out.Blocks, err = withUnstoredEvents(ctx, q, out.Turns, out.Blocks); err != nil {
 		return out, err
 	}
 	attachTurnUsageAndSteers(out.Turns, usages, steerEvents)
 	out.Blocks = synthesizeSteerBlocks(threadID, out.Blocks, steerEvents)
+	if opts.IncludeOpen {
+		out.TotalBlocks += len(out.Blocks) - stored // Some of these turns' blocks are only in the event log yet.
+	}
 	return out, nil
 }
 
