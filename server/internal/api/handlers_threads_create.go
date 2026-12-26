@@ -530,6 +530,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// survives); it upserts the assignee's thread link and records one assignee_changed event
 	// (no separate linked event); the explicit link is only a fallback. A crew's issue without a
 	// captain becomes the bot's, so the bot sees it in its panel and `ton issues list`.
+	var afterLink *protocol.Issue
 	if linkedIssue != nil {
 		issueCtx := s.issueActorContext(r)
 		crewID, botID := created.ID, ""
@@ -548,6 +549,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 			return p
 		})
 		if issErr == nil {
+			afterLink = &updatedIss
 			s.broadcastIssueEvent("issue.updated", updatedIss.ID, &updatedIss)
 		} else {
 			_, _ = s.db.AddIssueLink(issueCtx, protocol.IssueLink{
@@ -588,7 +590,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments)+len(shared) > 0) && s.coordinator != nil {
 		var ok bool
-		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssue, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
+		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssueState{linkedIssue, afterLink}, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage, len(shared) > 0)
 			return turn.StartTurnInput{

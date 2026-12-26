@@ -329,7 +329,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 	var first *protocol.FirstMessage
 	if goal != "" && s.coordinator != nil {
 		ctx = context.WithoutCancel(ctx) // the workstream is there: its goal goes in too, whoever leaves
-		res, offline, err := s.coordinator.StartOrKeep(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}.CausedAs(s.cause(r)))
+		res, why, err := s.coordinator.StartOrKeep(ctx, created.ID, turn.StartTurnInput{Message: goal, UserID: uid}.CausedAs(s.cause(r)))
 		if err != nil { // the goal itself is kept with the workstream
 			log.Printf("workstream %s: first turn not started: %s", created.ID, errkind.Of(err))
 			writeJSON(w, http.StatusCreated, struct {
@@ -339,7 +339,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 			}{s.workstreamDetail(r, created), err.Error(), &protocol.FirstMessage{}})
 			return
 		}
-		first = firstMessageOf(res, offline)
+		first = firstMessageOf(res, why)
 		if fresh, err := s.db.GetThread(ctx, created.ID); err == nil {
 			created = fresh
 		}

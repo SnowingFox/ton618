@@ -505,7 +505,7 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
 		var ok bool
-		created, first, ok = s.sendFirstMessage(w, r, created, nil, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
+		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssueState{}, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			return turn.StartTurnInput{Message: in.InitialMessage, Attachments: s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), UserID: uid}.CausedAs(s.cause(r))
 		})
 		if !ok {

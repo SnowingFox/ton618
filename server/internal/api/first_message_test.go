@@ -133,3 +133,66 @@ func TestRefusedFirstMessageTakesTheThreadBack(t *testing.T) {
 		t.Fatalf("upload = %+v, %v", up, err)
 	}
 }
+
+// Others see a new thread before its first message is in. What they did in that moment is never undone with it.
+func TestTakingAThreadBackLeavesTheWorkOfOthers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		meanwhile string // SQL while the upload is bound, NEW is its row
+		stays     bool
+	}{
+		"a message": {`INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message) VALUES ('other-' || NEW.id, NEW.thread_id, NEW.workspace_id, NEW.user_id, 'from another tab')`, true},
+		"a note":    {`INSERT INTO thread_notes (id, thread_id, message) VALUES ('other-' || NEW.id, NEW.thread_id, 'from an agent')`, true},
+		"the issue": {`UPDATE issues SET status = 'done', updated_at = clock_timestamp() + interval '1 second' WHERE assigned_thread_id = NEW.thread_id`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSharingFixture(t)
+			blobs, err := blobstore.NewLocalFS(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.srv.blobs = blobs
+			issue, err := f.store.CreateIssue(f.ctx, protocol.Issue{WorkspaceID: f.teamWS.ID, Title: "Refunds", Status: protocol.IssueStatusTodo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			upload, err := f.store.CreateUploadedAttachment(f.ctx, protocol.UploadedAttachment{ID: "up-" + randomHex(4), WorkspaceID: f.teamWS.ID, UserID: f.creator.ID, BlobKey: "k-" + randomHex(4), Filename: "totals.csv", MimeType: "text/csv", SizeBytes: 3})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := "other_" + randomHex(4)
+			t.Cleanup(func() {
+				_, _ = f.store.Pool().Exec(f.ctx, `DROP FUNCTION IF EXISTS `+fn+`() CASCADE; DROP FUNCTION IF EXISTS `+fn+`_refuse() CASCADE`)
+			})
+			for _, q := range []string{
+				`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.thread_id IS NOT NULL THEN ` + tc.meanwhile + `; END IF; RETURN NEW; END $$`,
+				`CREATE TRIGGER ` + fn + ` AFTER UPDATE ON uploaded_attachments FOR EACH ROW WHEN (NEW.id = '` + upload.ID + `') EXECUTE FUNCTION ` + fn + `()`,
+				`CREATE FUNCTION ` + fn + `_refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no room'; END $$`,
+				`CREATE TRIGGER ` + fn + `_refuse BEFORE INSERT ON thread_queued_messages FOR EACH ROW WHEN (NEW.workspace_id = '` + f.teamWS.ID + `' AND NEW.message = 'Check it') EXECUTE FUNCTION ` + fn + `_refuse()`,
+			} {
+				if _, err := f.store.Pool().Exec(f.ctx, q); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, _, raw := f.create("/api/threads", map[string]any{"targetId": f.offlineComputer(), "cwd": "/w/p", "harness": "claude-code", "initialMessage": "Check it", "issueId": issue.ID,
+				"attachments": []map[string]any{{"id": upload.ID, "blobId": upload.ID, "kind": "file", "name": "totals.csv"}}})
+			if code != http.StatusInternalServerError || !strings.Contains(raw, "no room") {
+				t.Fatalf("create = %d %s, want it refused by the queue", code, raw)
+			}
+			var threads, others int
+			if err := f.store.Pool().QueryRow(f.ctx, `SELECT (SELECT COUNT(*) FROM threads WHERE workspace_id = $1),
+				(SELECT COUNT(*) FROM thread_queued_messages q JOIN threads t ON t.id = q.thread_id WHERE t.workspace_id = $1) + (SELECT COUNT(*) FROM thread_notes n JOIN threads t ON t.id = n.thread_id WHERE t.workspace_id = $1)`, f.teamWS.ID).Scan(&threads, &others); err != nil {
+				t.Fatal(err)
+			}
+			is, err := f.store.GetIssue(f.ctx, f.teamWS.ID, issue.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.stays && (threads != 1 || others != 1 || is.AssignedThreadID == "") {
+				t.Fatalf("%d threads, %d messages of others, issue %+v: want them all to stay", threads, others, is)
+			}
+			if !tc.stays && (threads != 0 || is.Status != protocol.IssueStatusDone) {
+				t.Fatalf("%d threads, issue %+v: want no thread, and the newer change of the issue", threads, is)
+			}
+		})
+	}
+}

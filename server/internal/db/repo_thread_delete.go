@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -70,6 +71,37 @@ func lockThreadTree(ctx context.Context, tx pgx.Tx, id string) ([]string, error)
 // disk that other threads share with it, and with *CloudDisksInUse unless confirmed names exactly
 // the used disks that go with it, as they are at this moment. proofs: the saves of shared disks made for this deletion.
 func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
+	return d.deleteThreadTree(ctx, id, nil, confirmed, proofs...)
+}
+
+// ErrThreadInUse: somebody has used the thread that was to be taken back.
+var ErrThreadInUse = errors.New("the thread is in use")
+
+// TakeBackThread deletes a thread whose creation failed after it was stored, and gives its uploads back to those who made
+// them. It is refused with ErrThreadInUse once anything was written or started there: the thread is locked for the
+// question and until it is gone, as it is for every message and every turn.
+func (d *DB) TakeBackThread(ctx context.Context, id string) (ThreadDeletion, error) {
+	return d.deleteThreadTree(ctx, id, func(tx pgx.Tx, tree []string) error {
+		var used bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM turns WHERE thread_id = $1)
+			OR EXISTS (SELECT 1 FROM thread_queued_messages WHERE thread_id = $1)
+			OR EXISTS (SELECT 1 FROM thread_notes WHERE thread_id = $1)
+			OR EXISTS (SELECT 1 FROM threads WHERE captain_id = $1)`, id).Scan(&used)
+		if err != nil {
+			return fmt.Errorf("look for use of a new thread: %w", err)
+		}
+		if used || len(tree) > 1 {
+			return ErrThreadInUse
+		}
+		if _, err := tx.Exec(ctx, `UPDATE uploaded_attachments SET thread_id = NULL, attached_at = NULL WHERE thread_id = $1`, id); err != nil {
+			return fmt.Errorf("give uploads of a thread back: %w", err)
+		}
+		return nil
+	}, nil)
+}
+
+// deleteThreadTree is DeleteThreadTree; first runs once the threads are locked, and can refuse.
+func (d *DB) deleteThreadTree(ctx context.Context, id string, first func(tx pgx.Tx, tree []string) error, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return out, fmt.Errorf("begin delete thread tx: %w", err)
@@ -82,6 +114,11 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	}
 	if len(tree) == 0 {
 		return out, ErrNotFound
+	}
+	if first != nil {
+		if err := first(tx, tree); err != nil {
+			return out, err
+		}
 	}
 	out.Threads = tree
 	// The Drive of a captain goes with it, and with it the place for files of its crew.
