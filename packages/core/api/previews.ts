@@ -4,6 +4,7 @@ import type {
   SandboxPreview,
   SandboxPreviewListResponse,
   SandboxPreviewStatus,
+  SandboxPreviewVisibility,
 } from "../protocol/previews";
 import { getActiveWorkspaceId, getCsrfToken } from "../stores/workspace-store";
 
@@ -41,6 +42,8 @@ export interface SandboxPreviewsApi {
   get(id: string, signal?: AbortSignal): Promise<SandboxPreview>;
   status(id: string, signal?: AbortSignal): Promise<SandboxPreviewStatus>;
   wake(id: string): Promise<SandboxPreview>;
+  /** Who can open a port preview. Only for a person, never for an agent. */
+  setVisibility(id: string, visibility: Exclude<SandboxPreviewVisibility, "private">): Promise<SandboxPreview>;
   revoke(id: string): Promise<SandboxPreview>;
 }
 
@@ -142,6 +145,12 @@ export function createSandboxPreviewsApi(
       return req<SandboxPreview>(`/api/previews/${enc(id)}/wake`, {
         method: "POST",
         body: {},
+      });
+    },
+    setVisibility(id, visibility) {
+      return req<SandboxPreview>(`/api/previews/${enc(id)}`, {
+        method: "PATCH",
+        body: { visibility },
       });
     },
     revoke(id) {

@@ -77,7 +77,7 @@ func (d *DB) CreateSandboxPreviewAtomic(
 	cleanupBlob func(ctx context.Context),
 ) (SandboxPreviewRow, error) {
 	if r.Visibility == "" {
-		r.Visibility = protocol.SandboxPreviewVisibilityLink
+		r.Visibility = protocol.DefaultSandboxPreviewVisibility(r.Kind)
 	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -171,7 +171,7 @@ func (d *DB) CreateSandboxPreviewAtomic(
 // CreateSandboxPreview inserts a new agent-exposed preview row.
 func (d *DB) CreateSandboxPreview(ctx context.Context, r SandboxPreviewRow) (SandboxPreviewRow, error) {
 	if r.Visibility == "" {
-		r.Visibility = protocol.SandboxPreviewVisibilityLink
+		r.Visibility = protocol.DefaultSandboxPreviewVisibility(r.Kind)
 	}
 	q := `INSERT INTO sandbox_previews (
 			id, workspace_id, thread_id, sandbox_id, owner_user_id,
@@ -234,6 +234,14 @@ func (d *DB) RevokeSandboxPreview(ctx context.Context, id string) (SandboxPrevie
 		return SandboxPreviewRow{}, err
 	}
 	return out, nil
+}
+
+// SetSandboxPreviewVisibility changes who can open an active preview. ErrNotFound: it is gone or revoked.
+func (d *DB) SetSandboxPreviewVisibility(ctx context.Context, id string, vis protocol.SandboxPreviewVisibility) (SandboxPreviewRow, error) {
+	return scanSandboxPreview(d.pool.QueryRow(ctx, `UPDATE sandbox_previews
+		SET visibility = $2, updated_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL
+		RETURNING `+sandboxPreviewColumns, id, string(vis)))
 }
 
 // UpdateSandboxPreviewSandboxID updates active port previews of threadID to point at sandboxID

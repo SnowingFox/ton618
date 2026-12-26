@@ -263,6 +263,7 @@ func TestSandboxPreviewQuotasRateConcurrencyAndCleanup(t *testing.T) {
 		}
 		var portPrev protocol.SandboxPreview
 		_ = json.Unmarshal(pRec.Body.Bytes(), &portPrev)
+		f.openToEverybody(portPrev.ID)
 
 		httpSrv := httptest.NewServer(f.router)
 		defer httpSrv.Close()

@@ -26,6 +26,8 @@ export interface SandboxPreview {
   revokedAt?: string;
   createdAt: string;
   updatedAt: string;
+  /** For the agent that made it, when it is not what it asked for. */
+  note?: string;
 }
 
 export interface SandboxPreviewStatus {

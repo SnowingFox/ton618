@@ -366,7 +366,7 @@ const BotOutcomesTool = "- Outcomes: research & fix the method first; `ton outco
 const BotDriveTool = "- Drive (shared context across owner/captain/crew; survives reclaim): `ton drive ls|get|put|rm|mv|link` (read `owner/`, `briefs/`; write renders/reports with `ton drive put <local> [<path>]` and embed `/api/drive/...`)."
 
 // BotPreviewTool is the Tools entry for agent-exposed Sandbox Previews (TON-253).
-const BotPreviewTool = "- Preview: `ton preview expose --port <n>|--file <path> [--title '...']`, `ton preview ls|rm <id>` (`/sandbox-preview/<id>`, owner-only Wake)."
+const BotPreviewTool = "- Preview: `ton preview expose --port <n>|--file <path> [--title '...']`, `ton preview ls|rm <id>` (owner-only Wake; ports: people of the thread, files: anyone)."
 
 // BotConnectorTool is injected into Tools only when the bot has an enabled connector or was
 // woken by one.

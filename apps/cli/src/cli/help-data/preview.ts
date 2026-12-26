@@ -18,7 +18,7 @@ export const PREVIEW_GROUP_COMMAND: HelpCommand = {
         ['--port <n>', 'HTTP port inside the Cloud sandbox (80 or 1024-65535; reserved system ports blocked)'],
         ['--file <path>', 'Path to a local .html or .htm file inside the workspace or Drive (max 20 MiB)'],
         ['--title <text>', 'Short human-readable title shown in the transcript card and right-pane tab'],
-        ['--visibility <level>', 'link (default), workspace, or private'],
+        ['--visibility <level>', 'Who can open it: workspace (people who can open the thread, the default for --port), link (anyone with the link, the default for --file), or private (only its owner). For a port, only a person can choose link'],
       ],
     },
     {
@@ -44,6 +44,7 @@ export const PREVIEW_GROUP_COMMAND: HelpCommand = {
   notes: [
     '`ton preview expose` is agent-only: the server only accepts active turn tokens (`$TON618_TOKEN`) and pins the preview to the turn thread.',
     'Served at `<domain>/sandbox-preview/<id>` with `Content-Security-Policy: sandbox ...` (no `allow-same-origin`) so untrusted HTML/JS can never access app cookies, localStorage, or `/api/*`.',
+    'A port preview is for the people who can open its thread. Its owner, or somebody who can edit the thread, can open it to anyone with the link in the preview\'s ⋯ menu. An agent can\'t.',
     'When a Cloud sandbox sleeps, only the preview owner can click "Wake machine" (consuming Machine minutes); other viewers can view only while awake.',
   ],
 };

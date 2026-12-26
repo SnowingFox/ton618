@@ -28,6 +28,15 @@ const (
 	SandboxPreviewVisibilityPrivate   SandboxPreviewVisibility = "private"
 )
 
+// DefaultSandboxPreviewVisibility is who can open a preview when nobody says it: a port is for the people who can open its
+// thread, a file for everybody with the link.
+func DefaultSandboxPreviewVisibility(kind SandboxPreviewKind) SandboxPreviewVisibility {
+	if kind == SandboxPreviewKindPort {
+		return SandboxPreviewVisibilityWorkspace
+	}
+	return SandboxPreviewVisibilityLink
+}
+
 // SandboxPreviewState is the viewer-facing liveness state of a preview.
 type SandboxPreviewState string
 
@@ -62,6 +71,8 @@ type SandboxPreview struct {
 	RevokedAt    string                   `json:"revokedAt,omitempty"`
 	CreatedAt    string                   `json:"createdAt"`
 	UpdatedAt    string                   `json:"updatedAt"`
+	// Note is a sentence for the agent that made the preview, when it is not what it asked for.
+	Note string `json:"note,omitempty"`
 }
 
 // SandboxPreviewStatus is the lightweight status payload returned by GET /api/previews/{id}/status

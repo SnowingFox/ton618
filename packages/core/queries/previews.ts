@@ -10,6 +10,7 @@ import type {
   SandboxPreview,
   SandboxPreviewListResponse,
   SandboxPreviewStatus,
+  SandboxPreviewVisibility,
 } from "../protocol/previews";
 import { queryKeys } from "./keys";
 import { previewQueryKeys } from "./preview-keys";
@@ -79,6 +80,19 @@ export function useWakePreview() {
         void queryClient.invalidateQueries({ queryKey: previewQueryKeys.byThread(tid) });
         void queryClient.invalidateQueries({ queryKey: queryKeys.cloud.thread(tid) });
       }
+      void queryClient.invalidateQueries({ queryKey: previewQueryKeys.all });
+    },
+  });
+}
+
+/** Changes who can open a port preview. */
+export function useSetPreviewVisibility() {
+  const api = useApi();
+  const queryClient = useQueryClient();
+  return useMutation<SandboxPreview, Error, { id: string; visibility: Exclude<SandboxPreviewVisibility, "private"> }>({
+    mutationFn: ({ id, visibility }) => api.previews.setVisibility(id, visibility),
+    onSuccess: (preview) => {
+      queryClient.setQueryData(previewQueryKeys.detail(preview.id), preview);
       void queryClient.invalidateQueries({ queryKey: previewQueryKeys.all });
     },
   });

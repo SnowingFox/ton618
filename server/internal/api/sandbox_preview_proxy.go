@@ -76,13 +76,24 @@ func (s *Server) handleSandboxPreview(w http.ResponseWriter, r *http.Request) {
 		p = auth.Principal{Kind: auth.PrincipalAnonymous}
 	}
 
+	if pass := previewPassIn(r.URL.Path, token); pass != "" {
+		r = withPreviewPass(r, pass)
+		if preview.Visibility != protocol.SandboxPreviewVisibilityLink {
+			var ok bool
+			if r, p, ok = s.openedWithPass(w, r, preview, p); !ok {
+				return
+			}
+		}
+	}
+
 	// Visibility gate (runs BEFORE HTTP serving and BEFORE WebSocket upgrade — M-4).
 	if preview.Visibility != protocol.SandboxPreviewVisibilityLink {
 		if p.Kind == auth.PrincipalAnonymous {
 			if requestAcceptsHTML(r) && !isWebSocketUpgrade(r) {
-				signInURL := "/signin?return=" + url.QueryEscape("/sandbox-preview/"+token)
+				// Back over the app's own page, which goes on to the preview: the sign-in page can't open this address itself.
+				signInURL := "/signin?return=" + url.QueryEscape("/previews/"+token)
 				writePreviewNoticePage(w, http.StatusUnauthorized, "Sign in to view this preview",
-					"This preview is restricted to workspace members.", signInURL, "Sign in")
+					"Only people who can open its thread can view this preview.", signInURL, "Sign in")
 				return
 			}
 			enforcePreviewSecurityHeaders(w.Header(), false)
@@ -163,14 +174,15 @@ func (s *Server) serveStaticHTMLPreview(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow) {
-	allowCORS := preview.Visibility == protocol.SandboxPreviewVisibilityLink
+	allowCORS := previewAllowsCORS(r, preview)
+	base := previewBase(r, preview.ID)
 	if err := ValidatePreviewPort(preview.Port); err != nil {
 		enforcePreviewSecurityHeaders(w.Header(), false)
 		writeError(w, http.StatusForbidden, "forbidden_port", "preview port is not allowed")
 		return
 	}
 
-	upstreamPath, hasTrailing, err := cleanPreviewUpstreamPath(r.URL.Path, preview.ID)
+	upstreamPath, hasTrailing, err := cleanPreviewUpstreamPath(r.URL.Path, base)
 	if err != nil {
 		s.writePreviewNotFound(w, r)
 		return
@@ -185,16 +197,15 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, previe
 		return
 	}
 
+	if path := s.passedPreviewPath(r, preview, upstreamPath); path != "" {
+		redirectPreview(w, r, path, false)
+		return
+	}
+
 	// Ensure root port previews always have a trailing slash (`/sandbox-preview/<id>/`) so
 	// relative assets (`./app.js`, `style.css`) resolve inside the preview prefix.
 	if !hasTrailing && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !isWebSocketUpgrade(r) {
-		dest := "/sandbox-preview/" + preview.ID + "/"
-		if r.URL.RawQuery != "" {
-			dest += "?" + r.URL.RawQuery
-		}
-		enforcePreviewSecurityHeaders(w.Header(), allowCORS)
-		w.Header().Set("Location", dest)
-		w.WriteHeader(http.StatusTemporaryRedirect)
+		redirectPreview(w, r, "/sandbox-preview/"+base+"/", allowCORS)
 		return
 	}
 
@@ -244,7 +255,7 @@ func (s *Server) serveAsleepPreview(w http.ResponseWriter, r *http.Request, prev
 			"The machine behind this preview is asleep. Only the owner can wake it.", "", "")
 		return
 	}
-	enforcePreviewSecurityHeaders(w.Header(), preview.Visibility == protocol.SandboxPreviewVisibilityLink)
+	enforcePreviewSecurityHeaders(w.Header(), previewAllowsCORS(r, preview))
 	writeError(w, http.StatusServiceUnavailable, "preview_asleep", "the machine behind this preview is asleep")
 }
 
@@ -343,7 +354,7 @@ func (s *Server) proxySandboxPreviewHTTP(w http.ResponseWriter, r *http.Request,
 	// Validate upstream Location BEFORE writing headers: block open redirects & non-HTTP schemes (M-2).
 	var rewrittenLoc string
 	if rawLoc := resp.Header.Get("Location"); rawLoc != "" {
-		safeLoc, ok := validateAndRewritePreviewRedirect(rawLoc, preview.ID, upstreamHost, preview.Port)
+		safeLoc, ok := validateAndRewritePreviewRedirect(rawLoc, previewBase(r, preview.ID), upstreamHost, preview.Port)
 		if !ok {
 			if requestAcceptsHTML(r) {
 				writePreviewNoticePage(w, http.StatusBadGateway, "Redirect blocked",
@@ -433,7 +444,7 @@ func isWebSocketUpgrade(r *http.Request) bool {
 //     and app origins, while still rejecting foreign web origins (e.g. `https://evil.example`).
 //   - Never forwards browser credentials (`Cookie`, `Authorization`, CSRF, API keys) upstream.
 func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, preview db.SandboxPreviewRow, row db.CloudSandboxRow, upstreamPath string) {
-	allowCORS := preview.Visibility == protocol.SandboxPreviewVisibilityLink
+	allowCORS := previewAllowsCORS(r, preview)
 	checkOrigin := func(req *http.Request) bool {
 		origin := strings.TrimSpace(req.Header.Get("Origin"))
 		if origin == "" || origin == "null" {
@@ -574,6 +585,10 @@ func (s *Server) proxySandboxPreviewWS(w http.ResponseWriter, r *http.Request, p
 				stop()
 				return
 			case <-pingTicker.C:
+				if !s.previewStaysOpen(r, preview.ID) {
+					stop()
+					return
+				}
 				if err := clientConn.WriteControl(websocket.PingMessage, nil, time.Now().Add(previewWSWriteDeadline)); err != nil {
 					stop()
 					return

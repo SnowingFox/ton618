@@ -134,10 +134,10 @@ func ValidatePreviewFilePath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-// ValidatePreviewVisibility parses visibility, defaulting empty to "link".
+// ValidatePreviewVisibility parses a visibility that somebody named.
 func ValidatePreviewVisibility(raw string) (protocol.SandboxPreviewVisibility, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", string(protocol.SandboxPreviewVisibilityLink):
+	case string(protocol.SandboxPreviewVisibilityLink):
 		return protocol.SandboxPreviewVisibilityLink, nil
 	case string(protocol.SandboxPreviewVisibilityWorkspace):
 		return protocol.SandboxPreviewVisibilityWorkspace, nil
@@ -302,7 +302,7 @@ var mandatoryForbiddenOutboundHeaders = []string{
 }
 
 // enforcePreviewSecurityHeaders stamps mandatory opaque-origin CSP sandbox isolation and
-// no-cache/no-index headers on h. allowCORS should be true ONLY for visibility == "link" previews.
+// no-cache/no-index headers on h. allowCORS should be true ONLY where previewAllowsCORS is.
 func enforcePreviewSecurityHeaders(h http.Header, allowCORS bool) {
 	for _, k := range mandatoryForbiddenOutboundHeaders {
 		h.Del(k)

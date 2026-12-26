@@ -52,13 +52,18 @@ Ask an agent to expose a running app or an HTML report. Only an agent in an acti
 
 ```bash
 # Live HTTP service running inside a Cloud sandbox
-ton preview expose --port 8787 --title "Checkout" --visibility workspace
+ton preview expose --port 8787 --title "Checkout"
 
 # A single HTML file from a device or Cloud
 ton preview expose --file ./report.html --title "CI report" --visibility private
 ```
 
-A live preview needs the sandbox running. Only its owner can wake it from the preview. A static snapshot stays available while the sandbox sleeps. Visibility defaults to `link`, so anyone with the link can open it. Choose `workspace` or `private` to restrict access. Use [`ton preview ls`](/docs/cli/preview) to find a preview and `ton preview rm <id>` to revoke it.
+A live preview needs the sandbox running. Only its owner can wake it from the preview. A static snapshot stays available while the sandbox sleeps. Use [`ton preview ls`](/docs/cli/preview) to find a preview and `ton preview rm <id>` to revoke it.
+
+**Who can open it**
+
+- **A live preview** opens for signed-in people who can open its thread. To share it further, open the preview in the thread panel and choose **⋯ → Anyone with the link**. Its owner and people who can edit the thread can do that and take it back there. An agent can't. If several threads share the sandbox, it stays with the people who can open all of them.
+- **An HTML file** opens for anyone with the link, unless the agent sets `--visibility workspace` or `private`.
 
 ## Cloud machines
 
