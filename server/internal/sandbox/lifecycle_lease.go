@@ -78,6 +78,9 @@ func (s *Service) holdChecked(ctx context.Context, st *Started, holder, turnID s
 	if gerr == nil && cur.State != protocol.CloudSandboxRunning {
 		gerr = fmt.Errorf("%w: sandbox is %s", db.ErrConflict, cur.State)
 	}
+	if gerr == nil {
+		cur, gerr = s.takeOver(ctx, cur)
+	}
 	hold := s.holdRow(st.Row.ID, tok, label)
 	hold.Side = sideThread
 	if gerr == nil {

@@ -135,6 +135,10 @@ func (s *Service) countUse(ctx context.Context, r db.CloudSandboxRow) (db.CloudS
 	if r.Kind != string(protocol.CloudSandboxKindThread) {
 		return r, nil
 	}
+	r, err := s.takeOver(ctx, r)
+	if err != nil {
+		return r, err
+	}
 	out, err := s.db.UseCloudSandbox(ctx, r.ID)
 	if err == nil {
 		s.emit(out)

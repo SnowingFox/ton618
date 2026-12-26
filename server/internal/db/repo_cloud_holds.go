@@ -33,8 +33,8 @@ var ErrCloudPublishing = errors.New("the work in this sandbox is being saved")
 func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSandboxRow, error) {
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		var state string
-		var open, publishes bool
-		err := tx.QueryRow(ctx, `SELECT state, COALESCE(op_until > clock_timestamp(), FALSE), `+cloudPublishes+` FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, h.SandboxID).Scan(&state, &open, &publishes)
+		var open, publishes, awake bool
+		err := tx.QueryRow(ctx, `SELECT state, COALESCE(op_until > clock_timestamp(), FALSE), `+cloudPublishes+`, copy_op <> 0 FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, h.SandboxID).Scan(&state, &open, &publishes, &awake)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -44,10 +44,13 @@ func (d *DB) TakeCloudHold(ctx context.Context, h CloudHold, use bool) (CloudSan
 		if state != "running" || open {
 			return fmt.Errorf("%w: sandbox is %s", ErrConflict, state)
 		}
+		if awake {
+			return ErrCloudAwakeAfterCopy
+		}
 		if h.Side && publishes {
 			return fmt.Errorf("%w: %w", ErrConflict, ErrCloudPublishing)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes s SET `+cloudTakenOver+`, use_count = use_count + $2::int, last_used_at = CASE WHEN $2::int = 1 THEN clock_timestamp() ELSE last_used_at END,
+		if _, err := tx.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + $2::int, last_used_at = CASE WHEN $2::int = 1 THEN clock_timestamp() ELSE last_used_at END,
 			last_active_at = CASE WHEN EXISTS (SELECT 1 FROM cloud_sandbox_holds h WHERE h.sandbox_id = s.id AND `+cloudHoldLive+`) THEN last_active_at ELSE clock_timestamp() END,
 			state_version = state_version + 1, updated_at = NOW() WHERE id = $1`, h.SandboxID, map[bool]int{true: 1}[use]); err != nil {
 			return cloudGuardError(err)

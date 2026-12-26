@@ -22,8 +22,9 @@ const CloudCopyTries = 4
 const CloudCopyClaim = 3 * time.Minute
 
 // ShownState is the state for everybody who doesn't copy the disk: such a sandbox sleeps, and it wakes when somebody needs it.
+// So does one that a copy left running: it takes none of its person's places, and they ask for one like for a wake.
 func (r CloudSandboxRow) ShownState() protocol.CloudSandboxState {
-	if r.Copying() {
+	if r.Copying() || r.AwakeAfterCopy() {
 		return protocol.CloudSandboxPaused
 	}
 	return r.State
@@ -82,8 +83,56 @@ func admitCopyTx(ctx context.Context, tx pgx.Tx, id string) error {
 // cloudCopyBegins notes the claim that a wake takes (op_seq + 1) as the one of a copy, and counts the try.
 const cloudCopyBegins = `copy_op = op_seq + 1, copy_fails = CASE WHEN copy_use = use_count THEN copy_fails + 1 ELSE 1 END, copy_use = use_count, copy_next = NULL`
 
-// cloudTakenOver: a person uses a running sandbox. When a copy had started it, their time begins now.
-const cloudTakenOver = `metered_at = CASE WHEN copy_op <> 0 THEN clock_timestamp() ELSE metered_at END, copy_op = 0`
+// AwakeAfterCopy: a copy started this sandbox, and it runs on because the provider refused the pause after it. The next pass
+// pauses it. Until then it is nobody's run: whoever needs it takes it over first (TakeOverCloudCopy).
+func (r CloudSandboxRow) AwakeAfterCopy() bool {
+	return r.State == protocol.CloudSandboxRunning && r.CopyOp != 0
+}
+
+// ErrCloudAwakeAfterCopy refuses a use of such a sandbox that nobody has taken over.
+var ErrCloudAwakeAfterCopy = fmt.Errorf("%w: a copy left the sandbox running, and nobody has asked for a place for it", ErrConflict)
+
+// TakeOverCloudCopy makes a sandbox that is AwakeAfterCopy the run of its person: it takes one of their places, and their time
+// begins now. full: they have none left, and nothing has changed. Its place in the workspace and at the service is taken already.
+// Any other sandbox stays as it is.
+func (d *DB) TakeOverCloudCopy(ctx context.Context, id string, limits CloudLimits) (r CloudSandboxRow, full *CloudPlace, err error) {
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		var person string // it never changes
+		if err := tx.QueryRow(ctx, `SELECT CASE WHEN kind = 'thread' THEN owner_user_id ELSE '' END FROM cloud_sandboxes WHERE id = $1`, id).Scan(&person); err != nil {
+			return mapNotFound(err)
+		}
+		limited := person != "" && (limits.PersonRunning > 0 || limits.PersonMemoryMB > 0)
+		if limited { // before the row, like every admission
+			if err := lockCloudPersonTx(ctx, tx, person); err != nil {
+				return err
+			}
+		}
+		var awake bool
+		var memory int
+		if err := tx.QueryRow(ctx, `SELECT state = 'running' AND copy_op <> 0, memory_mb FROM cloud_sandboxes WHERE id = $1 FOR UPDATE`, id).Scan(&awake, &memory); err != nil {
+			return mapNotFound(err)
+		}
+		if !awake {
+			return nil
+		}
+		if limited {
+			var n, mb int
+			if err := tx.QueryRow(ctx, `SELECT COUNT(*), COALESCE(SUM(memory_mb), 0) FROM cloud_sandboxes WHERE owner_user_id = $1 AND id <> $2 AND `+cloudOwnRuns, person, id).Scan(&n, &mb); err != nil {
+				return err
+			}
+			if full = fullPlace(protocol.CloudPlacePerson, n, limits.PersonRunning, mb, limits.PersonMemoryMB, memory); full != nil {
+				return nil
+			}
+		}
+		_, err := tx.Exec(ctx, `UPDATE cloud_sandboxes SET metered_at = clock_timestamp(), copy_op = 0, state_version = state_version + 1, updated_at = NOW() WHERE id = $1`, id)
+		return cloudGuardError(err)
+	})
+	if err != nil {
+		return CloudSandboxRow{}, nil, fmt.Errorf("take over a cloud sandbox after a copy: %w", err)
+	}
+	r, err = d.GetCloudSandbox(ctx, id)
+	return r, full, err
+}
 
 // StopCloudCopies asks for the end of the copy of one sandbox, or of all with "": somebody needs the sandbox, or its place. The
 // server that makes it sees that (KeepCloudCopy). It returns the sandboxes that had one.

@@ -22,7 +22,7 @@ func (s *Service) Restart(ctx context.Context, id string, actor Actor) (db.Cloud
 	if err == nil {
 		err = s.refuse(actor.person(), r.OwnerUserID) // before it pauses: whoever may not wake it would leave it asleep
 	}
-	if err == nil && r.ShownState() != protocol.CloudSandboxPaused {
+	if err == nil && (r.ShownState() != protocol.CloudSandboxPaused || r.AwakeAfterCopy()) {
 		r, err = s.Pause(ctx, id, actor, "restart")
 	}
 	if err != nil {
@@ -49,6 +49,12 @@ func (s *Service) wake(ctx context.Context, id string, actor Actor, fresh bool) 
 		if err != nil {
 			return r, err
 		}
+	}
+	if r.AwakeAfterCopy() {
+		if r, err = s.takeOver(ctx, r); err != nil {
+			return r, err
+		}
+		return s.setIdleClock(ctx, r.ID, false)
 	}
 	if r.State == protocol.CloudSandboxRunning {
 		return r, nil
@@ -81,6 +87,9 @@ func (s *Service) Extend(ctx context.Context, id string, minutes int, actor Acto
 		}
 		if r.State != protocol.CloudSandboxRunning {
 			return r, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+		}
+		if r, err = s.takeOver(ctx, r); err != nil {
+			return r, err
 		}
 		now := s.now()
 		d := time.Duration(minutes) * time.Minute
@@ -306,7 +315,7 @@ func (s *Service) WakeForThread(ctx context.Context, req StartRequest, actor Act
 				if werr != nil {
 					return db.CloudSandboxRow{}, werr
 				}
-				if ok {
+				if ok && !waited.AwakeAfterCopy() {
 					return s.setIdleClock(ctx, waited.ID, true)
 				}
 			}

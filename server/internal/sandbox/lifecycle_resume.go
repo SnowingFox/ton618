@@ -56,6 +56,17 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		// A create left half-way (server restart): give up on it and start fresh.
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("a previous start did not finish"))
 	}
+	if r.AwakeAfterCopy() {
+		if err := s.notItsTurn(req, r); err != nil {
+			return nil, err
+		}
+		if r, err = s.takeOver(ctx, r); err != nil {
+			if !req.Waits {
+				req.progress(protocol.SandboxStageFailed, err.Error(), &r)
+			}
+			return nil, err
+		}
+	}
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {
 		if !s.hasDisk(e, wakeDiskFloor) {
