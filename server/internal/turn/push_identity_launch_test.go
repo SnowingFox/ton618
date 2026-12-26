@@ -3,6 +3,7 @@ package turn_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
@@ -113,5 +114,68 @@ func TestSharedComputerWithoutATurnTokenKeepsTheHelper(t *testing.T) {
 	req := f.run("th", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada"})
 	if !strings.Contains(req.ExtraEnv["GIT_CONFIG_PARAMETERS"], "'credential.helper='") || req.ExtraEnv[turn.GitCredentialTokenEnv] != "" {
 		t.Errorf("env = %+v", req.ExtraEnv)
+	}
+}
+
+// A Git host is asked for the turn it is for, what it hands out goes to that turn only, and it hears once that the turn
+// ended, also when the turn never started (TON-505).
+func TestHostSettingsEndWithTheirTurn(t *testing.T) {
+	answer := &turn.PushIdentity{Computer: turn.GitCloudComputer, Git: turn.GitSettings{Env: map[string]string{"HOST_TICKET": "one"}, Config: [][2]string{{"a.b", "c"}}}}
+	f := newIdentityLaunch(t, answer, true)
+	var mu sync.Mutex
+	ended := map[string]int{}
+	f.coord.SetOnGitTurnEnded(func(_ context.Context, turnID string) {
+		mu.Lock()
+		defer mu.Unlock()
+		ended[turnID]++
+	})
+	times := func(id string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		return ended[id]
+	}
+	first := f.run("th", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada", CausedBy: "ada"})
+	if first.ExtraEnv["HOST_TICKET"] != "one" || !strings.Contains(first.ExtraEnv["GIT_CONFIG_PARAMETERS"], "a.b=c") {
+		t.Errorf("env = %v", first.ExtraEnv)
+	}
+	if got := f.seen[0].Turn; got.ID != first.TurnID || got.CausedBy != "ada" || got.ReadOnly {
+		t.Errorf("asked for turn %+v, want %s", got, first.TurnID)
+	}
+	if n := times(first.TurnID); n != 1 {
+		t.Errorf("the end was announced %d times", n)
+	}
+
+	answer.Git = turn.GitSettings{}
+	next := f.run("th", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "bob"})
+	if v, ok := next.ExtraEnv["HOST_TICKET"]; ok {
+		t.Errorf("the next turn has the last one's ticket %q", v)
+	}
+	if got := f.seen[1].Turn; got.CausedBy != "" || got.ID == first.TurnID {
+		t.Errorf("asked for turn %+v, nobody is confirmed to have caused it", got)
+	}
+
+	answer.Git = turn.GitSettings{Env: map[string]string{"HOST_TICKET": "two"}}
+	f.put("parent", protocol.Thread{ID: "parent", WorkspaceID: "default", ProjectID: "proj-1", TargetID: "box", CreatedByUserID: "ada"})
+	side := f.run("side", protocol.Thread{CreatedByUserID: "ada", ParentThreadID: "parent"}, turn.StartTurnInput{Message: "go", UserID: "ada"})
+	if v, ok := side.ExtraEnv["HOST_TICKET"]; ok || !f.seen[2].Turn.ReadOnly {
+		t.Errorf("a side thread has the ticket %q, asked for %+v", v, f.seen[2].Turn)
+	}
+
+	// Refused before anything starts.
+	f.store.mu.Lock()
+	p := f.store.projects["proj-1"]
+	p.RepoURL = "https://git.example.com/acme/api.git"
+	f.store.projects["proj-1"] = p
+	f.store.mu.Unlock()
+	asked := ""
+	f.coord.SetGitAccessSource(func(_ context.Context, in turn.GitAccessInput) (turn.GitAccess, error) {
+		asked = in.Turn.ID
+		return turn.GitAccess{Message: "No access"}, nil
+	})
+	if req := f.run("refused", protocol.Thread{CreatedByUserID: "ada"}, turn.StartTurnInput{Message: "go", UserID: "ada"}); req.TurnID != "" {
+		t.Error("the turn ran without access")
+	}
+	if asked == "" || times(asked) != 1 {
+		t.Errorf("turn %q never started; its end was announced %d times", asked, times(asked))
 	}
 }

@@ -151,6 +151,7 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 		in.res.addSpan("cloud.git_fetch", t0, err, map[string]any{"projectId": proj.ID, "path": path, "retried": co.retried})
 		if err != nil {
 			line, fix := describeCheckoutError(repoName, proj.RepoURL, err, true)
+			rep.buttonOf(err)
 			rep.cloudStep(protocol.CheckoutStepGitFetch, "", protocol.CheckoutStepError, withRetryNote(line, co.retried), "", "")
 			missing := &codeMissingError{line: line, fix: fix}
 			if !in.isSide && !cl.reused && !cl.started.Resumed { // else there may be work in its checkout
@@ -196,6 +197,9 @@ func (in *cloudInjector) Inject(ctx context.Context, step sandbox.InjectStep, ic
 			}
 		}
 		wt, err := cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
+		if err != nil && c.fetchBranchFiles(ctx, cl.exec, cl.tgtCfg, *proj, owner.WorkspaceID, in.repoPath, branch) {
+			wt, err = cl.exec.EnsureWorktree(ctx, in.repoPath, branch)
+		}
 		if err != nil {
 			safeErr := sanitizeSetupDetail(err.Error())
 			rep.cloudStep(protocol.CheckoutStepGitCheckout, "", protocol.CheckoutStepError, safeErr, "", "")

@@ -89,6 +89,7 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 			return info, true
 		}
 		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, coErr, tgtCfg.MachineID != "")
+		rep.buttonOf(coErr)
 		rep.failContinued(line, fix)
 		info.err = line
 		return info, false

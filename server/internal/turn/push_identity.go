@@ -23,11 +23,13 @@ type PushIdentity struct {
 	Account string
 	// Connected: the person has an account for the repository's host, so git signs in with it.
 	Connected bool
-	// NoSignIn says why git can't sign in on this computer ("" = it can). Set by checkGitHelper.
+	// NoSignIn says why git can't sign in on this computer ("" = it can).
 	NoSignIn string
 	// HelperToken is the turn's own token that `ton git-credential` authenticates with. Set at
 	// launch by withHelperToken.
 	HelperToken string
+	// Git is what the repository's host hands to git for this turn, on any computer but the person's own.
+	Git GitSettings
 }
 
 // GitComputer is whose computer a turn runs on, as far as git is concerned.
@@ -49,6 +51,7 @@ type PushIdentityInput struct {
 	Thread   protocol.Thread
 	Target   protocol.ExecutionTarget
 	PersonID string // GitPerson
+	Turn     GitTurn
 }
 
 // PushIdentitySource decides a turn's push identity (nil = the computer's own git).
@@ -135,6 +138,7 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 	out[GitIdentityEnv] = GitIdentityApp
 	out["GIT_TERMINAL_PROMPT"] = "0" // nobody is there to type a password: fail instead of waiting
 	if id.Computer == GitCloudComputer {
+		addGitSettings(out, id.Git, existing)
 		return out
 	}
 	params := []string{gitConfigParam("credential.helper="), gitConfigParam("commit.gpgsign=false"), gitConfigParam("tag.gpgsign=false")}
@@ -160,6 +164,7 @@ func gitEnv(id PushIdentity, existing string) map[string]string {
 	if id.HelperToken != "" {
 		out[GitCredentialTokenEnv] = id.HelperToken
 	}
+	addGitSettings(out, id.Git, joined)
 	return out
 }
 

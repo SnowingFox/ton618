@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { CoreProvider, createDefaultQueryClient, type CloudSandbox, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, createDefaultQueryClient, queryKeys, type CloudSandbox, type PlatformAdapter } from "@ton618/core";
 import { EndSandboxWarning, endSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import { idleSandboxOf, unsavedWork } from "./sandbox-not-pushed-line";
@@ -50,6 +50,36 @@ describe("a sandbox with the only copy of the work (TON-377, TON-362)", () => {
     expect(text({ ...KEPT, error: undefined })).toBe(
       "Work in the sandbox isn't pushed. The sandbox is paused and keeps the work at least until Dec 29, 14:02. The next message in Cloud goes on in it and keeps it longer.",
     );
+  });
+});
+
+describe("work that only its person can push (TON-505)", () => {
+  const WAITS: Partial<CloudSandbox> = { ...KEPT, stateReason: "waits_for_person", error: "Work in it isn't pushed. Only you can push to code.example.test", ownerUserId: "ada", threadId: "th" };
+  const as = (me: string, sandbox: Partial<CloudSandbox> = WAITS) => {
+    const queryClient = createDefaultQueryClient();
+    queryClient.setQueryData(queryKeys.auth.whoami(), { userId: me });
+    return renderToStaticMarkup(
+      <CoreProvider platform={PLATFORM} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
+        <SandboxIdleLine sandbox={sandbox as CloudSandbox} />
+      </CoreProvider>,
+    );
+  };
+  const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+  test("says what isn't pushed, what is lost from when, and how to keep it, with Save beside it", () => {
+    const html = as("ada");
+    expect(words(html)).toBe(
+      "Work in this sandbox isn't pushed. Only you can push to code.example.test. From Dec 29, 14:02 the sandbox can be deleted, with everything in it that isn't pushed. Send a message or save it to keep the work. Save",
+    );
+    expect(html).toContain('data-tone="neutral"');
+  });
+  test("somebody else reads who can keep it, and gets no button", () => {
+    const line = words(as("bob", { ...WAITS, error: undefined }));
+    expect(line).toStartWith("Work in this sandbox waits for its owner. From Dec 29, 14:02 ");
+    expect(line).toEndWith("A message from its owner keeps the work.");
+  });
+  test("when little room is left it asks not to wait", () => {
+    expect(words(as("ada", { ...WAITS, roomRunsOut: true }))).toContain("There is little room left for sandboxes here, so please don't wait long.");
+    expect(words(as("ada", { ...WAITS, keepUntil: "2020-01-01T00:00:00Z" }))).toContain("The sandbox can be deleted soon, with everything in it that isn't pushed.");
   });
 });
 

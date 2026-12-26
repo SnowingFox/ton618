@@ -282,6 +282,10 @@ export interface CloudKept {
   cantSave: CloudSandbox[];
   /** How many are past their date and wait for their person: no warning yet, or nothing proves that all is saved. */
   waiting?: number;
+  /** How many wait until their person pushes the work or lets it go, before their date too. */
+  forPerson?: number;
+  /** Services that keep almost as many sandboxes as they may. */
+  nearLimit?: { serviceName: string; kept: number; limit: number }[];
   /** Disks that no thread uses any more and that may have work. Only an operator ends them. */
   leftovers: CloudSandbox[];
   /** Why disks that wait for a copy of their files get none now. */
@@ -448,6 +452,8 @@ export interface CloudSandbox extends CloudSharedThreads {
   spare?: boolean;
   /** Its person was warned that work in it is not saved, since the last use. */
   warned?: boolean;
+  /** Its work waits for its person, and its service keeps almost as many sandboxes as it may. */
+  roomRunsOut?: boolean;
   keepUntil?: string;
   /** The provider lost it, with all work that was not pushed. */
   workLost?: boolean;

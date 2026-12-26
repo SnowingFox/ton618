@@ -6,7 +6,6 @@ import (
 	"regexp"
 
 	"github.com/SnowingFox/ton618/server/internal/githost"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // A Git host may end a token before it expires, also one of somebody who is still connected: GitHub
@@ -54,13 +53,13 @@ func WithGitToken(ctx context.Context, repoURL string, access GitAccess, renew r
 	if fresh.OwnComputer || ctx.Err() != nil || !gitTokenRefused(err) {
 		return err
 	}
-	repo, host, page, fix := "this repository", "The Git host", "GitLab", protocol.CheckoutFixConnectGitLab
-	if ref, perr := githost.ParseURL(repoURL); perr == nil {
-		repo, host = ref.RepoPath, ref.Host
-		if ref.HostKind == githost.HostGitHub {
-			host, page, fix = "GitHub", "GitHub", protocol.CheckoutFixConnectGitHub
-		}
+	about, ref := fresh.About, githost.RepoRef{}
+	if known, parsed := githost.AboutAddress(repoURL); about.Name == "" {
+		about, ref = known, parsed
+	} else {
+		ref = parsed
 	}
-	return &gitAccessError{fix: fix, message: host + " refused " + firstNonEmptyStr(fresh.Account, "the connected account") + " for " + repo +
-		again + ". Reconnect it in Settings → Account → Integrations → " + page + ", then retry"}
+	return &gitAccessError{fix: about.Fix, button: githost.Access{About: about}.ButtonFor(about.Fix),
+		message: about.Name + " refused " + firstNonEmptyStr(fresh.Account, "the connected account") + " for " + firstNonEmptyStr(ref.RepoPath, "this repository") +
+			again + ". Reconnect it in " + about.Page + ", then retry"}
 }

@@ -1,4 +1,4 @@
-import type { CheckoutFix, ProjectGitAddress, ProjectGitCheck } from "@ton618/core";
+import type { CheckoutFix, FixButton, ProjectGitAddress, ProjectGitCheck } from "@ton618/core";
 
 /** The reason without the settings page it ends with, when a button next to it goes there. */
 export const gitCheckReason = ({ message, fix }: ProjectGitCheck): string => (fix ? message.replace(/: Settings → .*$/, "") : message);
@@ -8,6 +8,7 @@ export interface GitAddressView {
   line?: string;
   problem: boolean;
   fix?: CheckoutFix;
+  fixButton?: FixButton;
   /** The repository the fix is for: the folder's that the line is about, not always the project's. */
   fixAddress?: string;
   /** The folder's remote, when the person can save it with one click. */
@@ -39,7 +40,7 @@ export function gitAddressView(input: {
   if (dirty && saveError) {
     const refused = (saveError as { details?: { gitCheck?: ProjectGitCheck } }).details?.gitCheck;
     const message = refused ? gitCheckReason(refused) : (saveError instanceof Error ? saveError.message : "The address couldn't be saved");
-    return { ...view, problem: true, line: message, fix: refused?.fix, fixAddress: refused?.address };
+    return { ...view, problem: true, line: message, fix: refused?.fix, fixButton: refused?.fixButton, fixAddress: refused?.address };
   }
   if (view.clears) return { ...view, line: "New cloud threads will have no code to clone" };
   if (dirty) return { ...view, line: "Saved only if the cloud can clone it with your account" };
@@ -51,5 +52,5 @@ export function gitAddressView(input: {
   if (detected && check.ok) {
     return { ...view, offer, line: `${saved ? "The folder's remote is now" : "Not saved yet. The folder's remote is"} ${detected}` };
   }
-  return { ...view, offer, line: gitCheckReason(check), problem: !check.ok, fix: check.fix, fixAddress: check.address, canRecheck: !check.ok };
+  return { ...view, offer, line: gitCheckReason(check), problem: !check.ok, fix: check.fix, fixButton: check.fixButton, fixAddress: check.address, canRecheck: !check.ok };
 }

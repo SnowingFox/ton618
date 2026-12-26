@@ -11,6 +11,11 @@ import (
 type AuthContext struct {
 	WorkspaceID  string
 	ActingUserID string
+	// Confirmed: this person is known to have caused what happens now. False also means "not known". GitHub and GitLab
+	// don't ask; a host may insist on it.
+	Confirmed bool
+	// TurnID is the turn it is for, "" = none.
+	TurnID string
 	// Write requests write-scoped credentials (push, PR/MR create, merge, update).
 	Write bool
 	// ForSandbox: the credential goes to a computer that isn't the person's own. Account-wide
@@ -18,6 +23,14 @@ type AuthContext struct {
 	ForSandbox bool
 	// AllowAnonymous permits unauthenticated reads of public repositories.
 	AllowAnonymous bool
+	// as is the access that was found already (As).
+	as *Access
+}
+
+// As goes on with the access that a was found to have, so that the host isn't asked twice, and never as another account.
+func (c AuthContext) As(a Access) AuthContext {
+	c.as = &a
+	return c
 }
 
 // ListCROptions filters ListChangeRequests.

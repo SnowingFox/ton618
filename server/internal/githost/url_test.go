@@ -205,3 +205,16 @@ func TestParseChangeRequestURL(t *testing.T) {
 		}
 	}
 }
+
+func TestAddress(t *testing.T) {
+	for raw, want := range map[string]string{
+		"acme/web": "https://github.com/acme/web.git", "git@gitlab.example.com:team/app.git": "git@gitlab.example.com:team/app.git", " https://gitlab.com/a/b/c ": "https://gitlab.com/a/b/c", "": "",
+	} {
+		if got := Address(raw); got != want {
+			t.Errorf("%q: %q, want %q", raw, got, want)
+		}
+	}
+	if !SameRepository("git@gitlab.example.com:team/app.git", "https://gitlab.example.com/team/app") || SameRepository("acme/web", "https://github.com/acme/web") || SameRepository("", "") {
+		t.Error("the same repository is told apart by its spelling")
+	}
+}

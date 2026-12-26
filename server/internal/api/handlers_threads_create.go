@@ -581,7 +581,7 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	// TON-77: a thread on a device whose project isn't checked out there yet starts cloning now
 	// (with its cloning / preparing status), so the first message rarely waits on it.
 	if s.coordinator != nil && foreignCheckout && strings.TrimSpace(in.InitialMessage) == "" && len(in.Attachments)+len(shared) == 0 {
-		go s.coordinator.PrepareThreadCheckout(context.WithoutCancel(ctx), created.ID)
+		go s.coordinator.PrepareThreadCheckout(auth.WithCause(context.WithoutCancel(ctx), s.causedBy(r)), created.ID)
 	}
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.

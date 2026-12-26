@@ -78,16 +78,16 @@ func (s *Server) askAboutGitAddress(ctx context.Context, r *http.Request, worksp
 	if err != nil || target.ValidateRepoURL(repoURL) != nil {
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNotCloneable, Message: "The folder's Git remote is not an https or SSH address, so the cloud can't clone it"}
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.requestGitOwner(r), RepoURL: repoURL, Shared: true, API: true})
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.requestGitOwner(r), CausedBy: s.causedBy(r), RepoURL: repoURL, Shared: true, API: true})
 	switch {
 	case err != nil:
 		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAnswer, Message: gitHostProblem(ref.Host, err)}
-	case !a.usable():
+	case !a.Usable():
 		message, fix := s.gitAccessAnswer(r, a)
 		if fix == protocol.CheckoutFixRetry {
 			fix = ""
 		}
-		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAccess, Message: message, Fix: fix, Address: ref.HTTPSURL}
+		return "", protocol.ProjectGitCheck{Status: protocol.GitCheckNoAccess, Message: message, Fix: fix, FixButton: a.ButtonFor(fix), Address: ref.HTTPSURL}
 	}
 	check = protocol.ProjectGitCheck{OK: true, Status: protocol.GitCheckOK, Message: "The cloud can clone it with your account"}
 	if a.State == gitAccessPublic {

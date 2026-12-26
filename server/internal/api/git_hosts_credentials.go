@@ -72,15 +72,16 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		// A path on that computer, or an address no person's account applies to.
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, CausedBy: in.Turn.CausedBy, TurnID: in.Turn.ID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
 		Refused: in.After.Token, AccountID: in.After.AccountID})
 	if err != nil {
 		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err,
 			Host: a.Ref.Host, Away: gitHostAway(err), Limited: gitHostLimits(err)}
 	}
-	usable := a.State == gitAccessOK || !in.Write && a.usable()
+	usable := a.State == gitAccessOK || !in.Write && a.Usable()
 	out := turn.GitAccess{OwnComputer: own, Usable: own || usable, Username: a.Username, Token: a.Token, AccountID: a.AccountID,
-		Account: gitAccountName(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for"), a)}
+		Account: a.About.Called(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for")+"'s", a.Login), About: a.About,
+		Through: a.Through, OnDemand: a.OnDemand, NoLFS: a.NoLFS}
 	if left := strings.TrimSpace(in.PersonID); left != "" && person == "" {
 		gone := a
 		gone.State, gone.PersonID = gitAccessPersonLeft, left
@@ -94,6 +95,7 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		out.CloneURL = a.Ref.HTTPSURL
 	default:
 		out.Message, out.Fix = s.gitAccessHelp(ctx, a)
+		out.Button = a.ButtonFor(out.Fix)
 	}
 	return out, nil
 }
@@ -120,7 +122,7 @@ func (s *Server) cloneAsPerson(ctx context.Context, exec target.ExecutionTarget,
 	path := ""
 	err = turn.WithGitToken(ctx, repoURL, first, access, func(a turn.GitAccess) (err error) {
 		path, err = target.CloneRepoWithProgress(ctx, exec, target.CloneRequest{RepoURL: firstNonEmpty(a.CloneURL, repoURL), Dest: dest, Branch: branch,
-			Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
+			Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), NoLFS: a.NoLFS && !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
 		return err
 	})
 	return path, err
@@ -136,6 +138,12 @@ func (s *Server) threadGitPerson(ctx context.Context, th protocol.Thread) string
 // to gitAccessFor, which decides about them and says so when they left. Anything else that uses a
 // person's account needs threadGitPerson.
 func (s *Server) threadGitOwner(ctx context.Context, th protocol.Thread) string {
+	owner, _ := s.turnGitOwner(ctx, th, s.gitTurnOf(th))
+	return owner
+}
+
+// gitTurnOf is the turn whose person counts: the live one, else the last one.
+func (s *Server) gitTurnOf(th protocol.Thread) string {
 	turnID := ""
 	if s.coordinator != nil {
 		turnID = s.coordinator.ActiveTurnID(th.ID)
@@ -143,19 +151,25 @@ func (s *Server) threadGitOwner(ctx context.Context, th protocol.Thread) string 
 	if turnID == "" || turnID == "launching" {
 		turnID = th.LastTurnID
 	}
-	return s.turnGitOwner(ctx, th, turnID)
+	return turnID
 }
 
-func (s *Server) turnGitOwner(ctx context.Context, th protocol.Thread, turnID string) string {
+// turnGitOwner also returns who is confirmed to have caused the turn ("" = not known).
+func (s *Server) turnGitOwner(ctx context.Context, th protocol.Thread, turnID string) (owner, cause string) {
 	rec := protocol.TurnRecord{}
 	if turnID != "" {
 		got, err := s.db.GetTurn(ctx, turnID)
 		if err != nil || got.ThreadID != th.ID {
-			return ""
+			return "", ""
 		}
 		rec = got
 	}
-	return turn.GitPerson(ctx, s.db, th, rec.UserID, rec.Source)
+	return turn.GitPerson(ctx, s.db, th, rec.UserID, rec.Source), rec.CausedBy
+}
+
+// credentialStays says why a computer that isn't the person's own gets no credential for a host.
+func credentialStays(host string) string {
+	return "the credential for " + host + " stays on the ton618 server. Git reaches it from a turn that the person started"
 }
 
 // safeGitHostAuditError reduces a credential error to a fixed, non-secret audit code.
@@ -210,13 +224,18 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 		audit("denied", map[string]any{"reason": "repo_mismatch"})
 		return none, fmt.Errorf("credential request for %s/%s does not match this thread's project repository", host, path)
 	}
-	if ref.HostKind != githost.HostGitHub && action == string(grants.ActionWrite) && strings.TrimSpace(req.ThreadID) == "" {
+	can := s.gitHostRegistry().Can(ref)
+	if !can.TokenTravels {
+		audit("denied", map[string]any{"reason": "stays_on_server"})
+		return none, errors.New(credentialStays(ref.Host))
+	}
+	if !can.RepoToken && action == string(grants.ActionWrite) && strings.TrimSpace(req.ThreadID) == "" {
 		// This host's token isn't limited to the repository: a push has to say which thread it is for.
 		audit("denied", map[string]any{"reason": "missing_thread_id"})
 		return none, errors.New("no active thread is authorized to push here")
 	}
 	// Grants can still forbid the workspace, this project or this thread the repository.
-	if s.grants != nil && ref.HostKind == githost.HostGitHub {
+	if s.grants != nil && can.AppGrants {
 		if err := s.grants.Check(ctx, grants.Request{WorkspaceID: workspaceID, Connector: grants.ConnectorGitHub, Resource: "repo:" + ref.RepoPath,
 			Action: grants.Action(action), Purpose: grants.PurposeGitCredential,
 			Principals: []grants.PrincipalRef{{Type: grants.PrincipalThread, ID: th.ID}, {Type: grants.PrincipalWorkspace, ID: workspaceID}}}); errors.Is(err, grants.ErrDenied) {
@@ -224,7 +243,9 @@ func (s *Server) brokerCredential(id node.NodeIdentity, req node.CredentialReque
 			return none, err
 		}
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: s.threadGitOwner(ctx, th), RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
+	turnID := s.gitTurnOf(th)
+	owner, cause := s.turnGitOwner(ctx, th, turnID)
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: workspaceID, PersonID: owner, CausedBy: cause, TurnID: turnID, RepoURL: proj.RepoURL, Write: action == string(grants.ActionWrite), Shared: true})
 	if err != nil {
 		audit("error", map[string]any{"error": safeGitHostAuditError(err)})
 		return none, errors.New(gitHostProblem(host, err))

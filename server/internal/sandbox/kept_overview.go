@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -11,6 +13,8 @@ import (
 type Kept struct {
 	CantPause, CantSave, Leftovers []db.CloudSandboxRow
 	Waiting                        int
+	ForPerson                      int
+	NearLimit                      []protocol.CloudKeptLimit
 }
 
 // KeptOverview lists what an operator should look at: sandboxes that can't be paused, those whose last save can't run,
@@ -21,13 +25,17 @@ func (s *Service) KeptOverview(ctx context.Context) (out Kept, err error) {
 		return out, err
 	}
 	now := s.now()
+	kept := map[string]int{}
 	for _, r := range rows {
+		kept[r.ServiceID]++
 		switch {
 		case r.Spare && (r.ProviderRef == "" || r.UseCount == 0 || r.State == protocol.CloudSandboxKilling): // it ends or is settled by itself
 		case r.Spare:
 			out.Leftovers = append(out.Leftovers, r)
 		case r.State == protocol.CloudSandboxRunning && r.PauseError != "":
 			out.CantPause = append(out.CantPause, r)
+		case r.SaveOutcome == db.CloudSaveWaits:
+			out.ForPerson++
 		case r.UseCount == 0 || r.KeepUntil == nil || now.Before(*r.KeepUntil):
 		case r.SaveOutcome == db.CloudSaveNoResult || r.RefusalOld && lastSaves(r) >= maxLastSaves:
 			out.CantSave = append(out.CantSave, r)
@@ -35,7 +43,33 @@ func (s *Service) KeptOverview(ctx context.Context) (out Kept, err error) {
 			out.Waiting++
 		}
 	}
+	for id, n := range kept {
+		if nearLimit(n, s.cfg.MaxKeptService) {
+			out.NearLimit = append(out.NearLimit, protocol.CloudKeptLimit{ServiceName: s.serviceName(id), Kept: n, Limit: s.cfg.MaxKeptService})
+		}
+	}
+	slices.SortFunc(out.NearLimit, func(a, b protocol.CloudKeptLimit) int { return strings.Compare(a.ServiceName, b.ServiceName) })
 	return out, nil
+}
+
+// nearLimit: four fifths of the kept sandboxes that a service may have (0 = no limit).
+func nearLimit(kept, limit int) bool { return limit > 0 && kept*5 >= limit*4 }
+
+// RoomRunsOut reports whether the service of r keeps almost as many sandboxes as it may. It tells the person of one that
+// waits for them. Unknown is a no.
+func (s *Service) RoomRunsOut(ctx context.Context, r db.CloudSandboxRow) bool {
+	if s.cfg.MaxKeptService <= 0 || r.SaveOutcome != db.CloudSaveWaits {
+		return false
+	}
+	n, err := s.db.CloudKeptAt(ctx, r.ServiceID)
+	return err == nil && nearLimit(n, s.cfg.MaxKeptService)
+}
+
+func (s *Service) serviceName(id string) string {
+	if e := s.entry(id); e != nil && e.row.Name != "" {
+		return e.row.Name
+	}
+	return id
 }
 
 // NeedsOperator is how many sandboxes an operator should look at. Those that wait for their person are not among them. It is in the server's health answer, so a monitor

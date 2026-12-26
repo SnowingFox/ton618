@@ -47,6 +47,7 @@ type Coordinator struct {
 	magpieLocator         MagpieLocator // SetMagpieLocator (TON-378)
 	onTurnStarted         func(threadID, turnID string)
 	onTurnFinished        func(threadID string)
+	gitTurnEnded          func(ctx context.Context, turnID string)
 	onChatAnswers         func()
 	onMessagesDropped     func(thread protocol.Thread, sources []*protocol.MessageSource, notifyFailure bool, reason string)
 	onThreadSnapshot      func(thread protocol.Thread)
@@ -59,6 +60,7 @@ type Coordinator struct {
 	checkouts             projectCheckouts   // per foreign target: where a project's repo is checked out
 	gitAccessSource       GitAccessSource    // the turn's person's own access to its repository (TON-371)
 	pushIdentity          PushIdentitySource // whose identity git uses (TON-371)
+	pushLeave             PushLeaveSource    // whether ton618 may push now (TON-505)
 	sharedSaves           SharedSaves        // the server's own save of a shared sandbox (TON-430)
 	botFiles              botFileTracker
 	crewWaker             *crewWakeCoalescer

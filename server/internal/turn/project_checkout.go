@@ -438,7 +438,7 @@ func ensureProjectCheckout(ctx context.Context, tgt target.ExecutionTarget, proj
 	err = WithGitToken(ctx, repoURL, opts.access, opts.renew, func(a GitAccess) error {
 		again := false
 		var err error
-		path, again, err = cloneCheckout(ctx, tgt, project.ID, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), dest, strings.TrimSpace(project.DefaultBranch), a.gitCredential(), opts.progress, opts.retry)
+		path, again, err = cloneCheckout(ctx, tgt, project.ID, firstNonEmptyStr(strings.TrimSpace(a.CloneURL), repoURL), dest, strings.TrimSpace(project.DefaultBranch), a.gitCredential(), a.OnDemand && !opts.device, opts.progress, opts.retry)
 		retried = retried || again
 		return err
 	})
@@ -564,7 +564,7 @@ func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, p
 	for {
 		err := WithGitToken(ctx, repoURL, access, opts.renew, func(a GitAccess) error {
 			access = a
-			return fetchOnce(ctx, tgt, path, a)
+			return fetchOnce(ctx, tgt, path, repoURL, a)
 		})
 		if err == nil {
 			return retried, nil
@@ -585,10 +585,14 @@ func fetchCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, p
 	}
 }
 
-func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string, access GitAccess) error {
+func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path, repoURL string, access GitAccess) error {
 	fctx, cancel := context.WithTimeout(ctx, checkoutFetchTimeout)
 	defer cancel()
-	res, err := target.FetchWithCredential(fctx, tgt, path, strings.TrimSpace(access.CloneURL), access.gitCredential(), checkoutFetchTimeout)
+	cred, from := access.gitCredential(), strings.TrimSpace(access.CloneURL)
+	if from == "" && cred.Through != "" { // another address stands for a named one
+		from = strings.TrimSpace(repoURL)
+	}
+	res, err := target.FetchWithCredential(fctx, tgt, path, from, cred, checkoutFetchTimeout)
 	switch {
 	case err == nil && res != nil && res.ExitCode == 0:
 		return nil
@@ -611,7 +615,7 @@ func fetchOnce(ctx context.Context, tgt target.ExecutionTarget, path string, acc
 
 // cloneCheckout clones repoURL into dest. With retry, a transient network failure is tried once
 // more after checkoutRetryBackoff (TON-212); retried says it was, on failure too.
-func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, repoURL, dest, branch string, cred target.GitCredential, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
+func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, repoURL, dest, branch string, cred target.GitCredential, onDemand bool, progress checkoutProgress, retry bool) (path string, retried bool, err error) {
 	var last time.Time
 	onProgress := func(p target.CloneProgress) {
 		// git redraws many times a second: forward at most ~4 updates/s, always the 100%.
@@ -633,7 +637,8 @@ func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, r
 		}
 		return path, err
 	}
-	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Username: cred.Username, Token: cred.Token, Isolated: cred.Isolated, Timeout: checkoutCloneTimeout}
+	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Username: cred.Username, Token: cred.Token, Isolated: cred.Isolated,
+		Through: cred.Through, NoLFS: cred.NoLFS, OnDemand: onDemand, Timeout: checkoutCloneTimeout}
 	path, err = clone(req)
 	if err != nil && branch != "" && ctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
 		// The project's default branch is gone upstream: take the remote's default instead.

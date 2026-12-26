@@ -95,7 +95,7 @@ func (w cloudWorkSaver) pushShared(ctx context.Context, thread protocol.Thread, 
 		return saved, c.sharedPushProblem(ctx, thread, cloudsync.PushResult{}, err)
 	}
 	defer remote.Close()
-	push := branchPush(tgt, cwd, thread.ID, save.Branch, save.Default)
+	push := branchPush(tgt, cwd, thread.ID, save.Branch, save.Default, GitSettings{})
 	push.Remote = remote
 	push.AuthorName, push.AuthorEmail = c.savedWorkAuthor(ctx, thread)
 	res, err := push.SaveAndPush(ctx, "WIP: saved before the cloud sandbox ended\n\n"+CommitCoAuthorTrailer)

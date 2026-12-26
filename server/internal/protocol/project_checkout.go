@@ -208,6 +208,8 @@ const (
 	CheckoutFixUseCloud      = "use_cloud"
 	// CheckoutFixAddMachine: the project isn't on the thread's device; connect its folder there.
 	CheckoutFixAddMachine = "add_machine"
+	// CheckoutFixConnectHost: connect the account of another Git host. FixButton says where.
+	CheckoutFixConnectHost = "connect_host"
 	// CheckoutFixGitAddress: the project has no Git address, so a cloud thread has nothing to clone (TON-372).
 	CheckoutFixGitAddress = "set_git_address"
 )
@@ -217,6 +219,12 @@ const (
 	CheckoutWithoutCode      = "code"
 	CheckoutWithoutLocalWork = "local_work"
 )
+
+// FixButton is what the button of a fix shows, and the page of the app that it opens. Empty: what the fix always shows.
+type FixButton struct {
+	Label string `json:"label,omitempty"`
+	Page  string `json:"page,omitempty"`
+}
 
 // CheckoutStepStatus is the lifecycle state of one initialization step inside ThreadCheckoutStatus.
 const (
@@ -262,7 +270,8 @@ type ThreadCheckoutStatus struct {
 	Fix     string `json:"fix,omitempty"`
 	// FixUserID: whose Git account Fix is about (TON-371). Only that person can connect it;
 	// everybody else reads who has to, and gets Retry.
-	FixUserID string `json:"fixUserId,omitempty"`
+	FixUserID string     `json:"fixUserId,omitempty"`
+	FixButton *FixButton `json:"fixButton,omitempty"` // nil = what Fix always shows
 	// Without: the thread can start anyway when a person leaves this out (CheckoutWithout…). "" = it can't.
 	Without   string         `json:"without,omitempty"`
 	StartedAt string         `json:"startedAt,omitempty"`

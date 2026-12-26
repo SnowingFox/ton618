@@ -186,6 +186,12 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			return
 		}
 	}
+	if !busy && r.PauseError != "" && r.SaveOutcome == db.CloudSaveWaits { // it can't be paused, so its date counts here
+		s.endWaiting(ctx, r)
+		if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err != nil || cur.StateVersion != r.StateVersion {
+			return
+		}
+	}
 	switch {
 	case s.lastSaveDue(r):
 		s.lastSave(ctx, r)
@@ -215,6 +221,13 @@ func (s *Service) restPaused(ctx context.Context, r db.CloudSandboxRow, info Inf
 	if r.UseCount == 0 {
 		if r.ExpiresAt == nil || s.now().After(*r.ExpiresAt) || r.Spare {
 			_, _ = s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitUnused, db.CloudDiskUse{}, policy, protocol.CloudEndRetention)
+		}
+		return
+	}
+	if r.SaveOutcome == db.CloudSaveWaits {
+		if unlock, err := s.tryLockThreads(ctx, r); err == nil {
+			defer unlock()
+			s.endWaiting(ctx, r)
 		}
 		return
 	}

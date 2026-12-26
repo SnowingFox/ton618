@@ -35,6 +35,8 @@ export interface ProjectPullRequestsResponse {
   projectId: string;
   repo?: string;
   pullRequests: PullRequestInfo[];
+  /** Repositories whose Git host gave no answer in time: nobody knows what is there. */
+  missing?: string[];
 }
 
 export interface ThreadPullRequestsResponse {
@@ -43,4 +45,6 @@ export interface ThreadPullRequestsResponse {
   repo?: string;
   branchPr?: PullRequestInfo;
   pullRequests: PullRequestInfo[];
+  /** Repositories whose Git host gave no answer in time: nobody knows what is there. */
+  missing?: string[];
 }

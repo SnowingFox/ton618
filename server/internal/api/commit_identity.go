@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/githost"
-	"github.com/SnowingFox/ton618/server/internal/githubapp"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -16,30 +15,24 @@ type commitAuthor struct {
 	ID                 int64
 }
 
-// commitIdentity is personID's GitHub identity: their login and noreply address, which links
-// commits to their profile without showing a private address. Empty when they aren't connected.
+// commitIdentity is personID's GitHub identity. Empty when they aren't connected.
 func (s *Server) commitIdentity(ctx context.Context, workspaceID, personID string) commitAuthor {
-	if s.github == nil || personID == "" {
+	who, err := s.gitHostRegistry().GitHub().Account(ctx, githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: personID}, githost.RepoRef{})
+	if err != nil {
 		return commitAuthor{}
 	}
-	conn, err := s.github.UserConnectionStatus(ctx, workspaceID, personID)
-	if err != nil || conn == nil || conn.GitHubID <= 0 || conn.Login == "" {
-		return commitAuthor{}
-	}
-	return commitAuthor{Name: conn.Login, Email: githubapp.NoReplyEmail(conn.GitHubID, conn.Login), Login: conn.Login, ID: conn.GitHubID}
+	return commitAuthor{Name: who.Name, Email: who.Email, Login: who.Login, ID: who.ID}
 }
 
-// repoCommitIdentity is commitIdentity for one repository: on GitLab the account of the saved
-// token. Someone without either is named by their ton618 name, never with their sign-in email,
-// so that a shared computer's own identity isn't used for them.
+// repoCommitIdentity is who commits to one repository: the person's account on its host, else on GitHub. Someone
+// without either is named by their ton618 name, never with their sign-in email, so that a shared computer's own
+// identity isn't used for them.
 func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) commitAuthor {
 	if personID == "" {
 		return commitAuthor{}
 	}
-	if ref.Host != "" && ref.HostKind != githost.HostGitHub && s.db != nil {
-		if row, err := s.db.GetUserGitHostToken(ctx, personID, ref.Host); err == nil && row.AccountLogin != "" && row.AccountEmail != "" {
-			return commitAuthor{Name: row.AccountLogin, Email: row.AccountEmail, Login: row.AccountLogin}
-		}
+	if who, err := s.gitHostRegistry().Account(ctx, githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: personID}, ref); err == nil && who.Name != "" && who.Email != "" {
+		return commitAuthor{Name: who.Name, Email: who.Email, Login: who.Login, ID: who.ID}
 	}
 	if who := s.commitIdentity(ctx, workspaceID, personID); who.Email != "" {
 		return who
@@ -53,18 +46,14 @@ func (s *Server) repoCommitIdentity(ctx context.Context, workspaceID, personID s
 // gitAccountFor is the account git signs in with as personID on ref's host away from their own
 // computer: GitHub without a host. login is "" for a GitLab token whose account isn't known.
 func (s *Server) gitAccountFor(ctx context.Context, workspaceID, personID string, ref githost.RepoRef) (login string, connected bool) {
-	if ref.Host == "" || ref.HostKind == githost.HostGitHub {
-		login = s.commitIdentity(ctx, workspaceID, personID).Login
-		return login, login != ""
-	}
-	if personID == "" || s.db == nil {
+	if personID == "" {
 		return "", false
 	}
-	row, err := s.db.GetUserGitHostToken(ctx, personID, ref.Host)
-	if err != nil || !row.AllowSandbox {
+	who, err := s.gitHostRegistry().Account(ctx, githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: personID}, ref)
+	if err != nil || !who.Connected {
 		return "", false
 	}
-	return row.AccountLogin, true
+	return who.Login, true
 }
 
 // sshSpellings are the ssh forms of a repository's address, so that a checkout whose origin is
@@ -98,6 +87,14 @@ func (s *Server) pushIdentityFor(ctx context.Context, in turn.PushIdentityInput)
 		var login string
 		if login, out.Connected = s.gitAccountFor(ctx, in.Thread.WorkspaceID, person, ref); login != "" {
 			out.Account = "@" + login + " on " + ref.Host
+		}
+		if in.Turn.ReadOnly || in.Turn.ID == "" {
+			return out // nothing that could push, or that no turn would end
+		}
+		git, err := s.gitHostRegistry().TurnGit(ctx, githost.TurnRequest{Ref: ref, ThreadID: in.Thread.ID, Cloud: out.Computer == turn.GitCloudComputer,
+			AuthContext: githost.AuthContext{WorkspaceID: in.Thread.WorkspaceID, ActingUserID: person, Confirmed: person != "" && person == in.Turn.CausedBy, TurnID: in.Turn.ID, Write: true, ForSandbox: true}})
+		if out.Git = git; err != nil {
+			out.NoSignIn = "Git can't sign in: " + gitHostProblem(ref.Host, err)
 		}
 	}
 	return out

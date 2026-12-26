@@ -3,7 +3,6 @@ package githost
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
@@ -13,6 +12,7 @@ import (
 // interface: every call uses the acting person's own token, limited to the one repository.
 type GitHubProvider struct {
 	platform *githubapp.Platform
+	ask      asker // without the platform it can still tell that a repository is public
 }
 
 var _ Provider = (*GitHubProvider)(nil)
@@ -33,40 +33,32 @@ func (g *GitHubProvider) ready(ctx context.Context) error {
 
 // person is the acting person limited to ref (nobody, for a public repository read without an account).
 func (g *GitHubProvider) person(ctx context.Context, ref RepoRef, auth AuthContext) (*githubapp.Person, error) {
-	if err := g.ready(ctx); err != nil {
-		return nil, err
+	if auth.as != nil && auth.as.GitHub != nil {
+		return auth.as.GitHub, nil
 	}
-	who, err := g.platform.Person(ctx, auth.WorkspaceID, auth.ActingUserID)
-	if err == nil {
-		who = who.Only(ref.RepoPath, auth.Write)
-		err = who.Ready(ctx)
-	}
+	a, err := g.Access(ctx, AccessRequest{AuthContext: auth, Ref: ref, API: true})
 	switch {
-	case err == nil:
-		return who, nil
-	case errors.Is(err, githubapp.ErrNoUserToken), errors.Is(err, githubapp.ErrReauthorize), errors.Is(err, githubapp.ErrRepoUnreachable):
-		if auth.AllowAnonymous && !auth.Write {
-			if a, aerr := g.platform.CheckRepoAccess(ctx, auth.WorkspaceID, auth.ActingUserID, ref.RepoPath); aerr == nil && a.State == githubapp.AccessPublicOnly {
-				return g.platform.Public(ref.RepoPath), nil
-			}
-		}
-		return nil, fmt.Errorf("%w: %v", ErrAuthRequired, err)
+	case err != nil:
+		return nil, err
+	case a.State == AccessOK, a.State == AccessPublic && a.GitHub != nil && auth.AllowAnonymous && !auth.Write:
+		return a.GitHub, nil
+	case a.State == AccessNotConfigured:
+		return nil, ErrNotConfigured
 	}
-	return nil, err
+	return nil, &AccessError{Access: a}
 }
 
 func (g *GitHubProvider) GitCredentials(ctx context.Context, ref RepoRef, auth AuthContext) (GitCredential, error) {
-	auth.AllowAnonymous = false
-	who, err := g.person(ctx, ref, auth)
-	if err != nil {
+	a, err := g.Access(ctx, AccessRequest{AuthContext: auth, Ref: ref})
+	switch {
+	case err != nil:
 		return GitCredential{}, err
+	case a.State == AccessNotConfigured:
+		return GitCredential{}, ErrNotConfigured
+	case a.State != AccessOK:
+		return GitCredential{}, &AccessError{Access: a}
 	}
-	tok, err := who.Credential(ctx, "")
-	if err != nil {
-		return GitCredential{}, err
-	}
-	exp := tok.ExpiresAt
-	return GitCredential{Username: "x-access-token", Secret: tok.Value, ExpiresAt: &exp, Source: "user:" + who.Account().Login, HostKind: HostGitHub, UserID: auth.ActingUserID}, nil
+	return GitCredential{Username: a.Username, Secret: a.Token, ExpiresAt: &a.ExpiresAt, Source: "user:" + a.Login, HostKind: HostGitHub, UserID: auth.ActingUserID}, nil
 }
 
 func (g *GitHubProvider) RepoInfo(ctx context.Context, ref RepoRef, auth AuthContext) (RepoInfo, error) {
@@ -138,7 +130,7 @@ func (g *GitHubProvider) CreateChangeRequest(ctx context.Context, ref RepoRef, a
 		if errors.As(err, &exists) {
 			return ChangeRequest{}, &ErrChangeRequestExists{Existing: ghPullToChangeRequest(ref, exists.Existing)}
 		}
-		return ChangeRequest{}, err
+		return ChangeRequest{}, refusedWrite(ref, auth, err)
 	}
 	return ghPullToChangeRequest(ref, pr), nil
 }
@@ -149,7 +141,11 @@ func (g *GitHubProvider) MergeChangeRequest(ctx context.Context, ref RepoRef, au
 	if err != nil {
 		return "", err
 	}
-	return who.MergePull(ctx, number, method)
+	sha, err := who.MergePull(ctx, number, method)
+	if err != nil {
+		return "", refusedWrite(ref, auth, err)
+	}
+	return sha, nil
 }
 
 func (g *GitHubProvider) UpdateChangeRequestBase(ctx context.Context, ref RepoRef, auth AuthContext, number int, baseRef string) (ChangeRequest, error) {
@@ -160,7 +156,7 @@ func (g *GitHubProvider) UpdateChangeRequestBase(ctx context.Context, ref RepoRe
 	}
 	pr, err := who.UpdatePullBase(ctx, number, baseRef)
 	if err != nil {
-		return ChangeRequest{}, err
+		return ChangeRequest{}, refusedWrite(ref, auth, err)
 	}
 	return ghPullToChangeRequest(ref, pr), nil
 }

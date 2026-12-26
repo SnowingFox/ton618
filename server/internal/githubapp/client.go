@@ -53,6 +53,13 @@ func IsLimited(err error) bool {
 	return errors.As(err, &ae) && ae.Limited
 }
 
+// IsGitHubError reports whether err comes from GitHub or from a person's connection to it.
+func IsGitHubError(err error) bool {
+	var answered *APIError
+	return errors.As(err, &answered) || errors.Is(err, ErrNoUserToken) || errors.Is(err, ErrReauthorize) || errors.Is(err, ErrRepoUnreachable) ||
+		errors.Is(err, ErrAccountChanged) || errors.Is(err, ErrOutcomeUnknown)
+}
+
 func (e *APIError) Error() string {
 	msg := e.Message
 	if msg == "" {

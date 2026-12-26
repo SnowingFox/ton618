@@ -31,6 +31,34 @@ func (p BranchPush) Complete(ctx context.Context, root string) (Proof, error) {
 	return p.complete(ctx, root, nil, false)
 }
 
+// KnownPushed is Complete as far as the checkout knows: with what the remote had when git last pushed or fetched here. The
+// remote isn't asked, so this proves nothing about now. It is for a host that only the person may talk to (TON-505).
+func (p BranchPush) KnownPushed(ctx context.Context, root string) (Proof, error) {
+	p.Remote = lastKnown{p}
+	return p.complete(ctx, root, nil, false)
+}
+
+// lastKnown is the remote as the checkout remembers it.
+type lastKnown struct{ p BranchPush }
+
+func (k lastKnown) Heads(ctx context.Context, _ string, _ []string) ([]byte, error) {
+	out, err := k.p.run(ctx, lastKnownScript, nil)
+	return []byte(out), err
+}
+func (lastKnown) Refresh(context.Context) error { return nil }
+func (lastKnown) Publish(context.Context, string) error {
+	return errors.New("nothing is pushed to a remote that isn't asked")
+}
+
+const lastKnownScript = `at() { git rev-parse -q --verify "refs/remotes/origin/$1^{commit}" || :; }
+there=$(at "$cur"); main=$(at "$default")
+if [ -n "$there" ]; then printf '%s\trefs/heads/%s\n' "$there" "$cur"; fi
+for id in $there $main; do
+  if [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$id"; then printf '%s\tcontained\n' "$sha"; break; fi
+done
+git for-each-ref --format='%(objectname) known' refs/remotes/origin
+`
+
 // Checkout is the worktree of another thread in the same clone, and the branch that is its own.
 type Checkout struct{ Dir, Branch string }
 
