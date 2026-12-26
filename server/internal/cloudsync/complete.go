@@ -24,9 +24,10 @@ type Proof struct {
 func (p Proof) Complete() bool { return p.Doubt == "" && len(p.Left) == 0 }
 
 // Complete is the proof that a push saved everything that a person or an agent made: the remote has the checkout's commit in
-// this branch or the default one, or GitHub has it as the last one of a pull request, no worktree has a change or an unfinished git operation, there is no stash and no other
-// local commit that the remote lacks, and root has no file outside the repository except ton618's own. Files that the
-// project ignores don't count, except secret ones. An error: the check itself did not work, so another try can.
+// this branch or the default one, or GitHub has it as the last one of a pull request, no worktree has a change or an unfinished
+// git operation, there is no stash and no other local commit that the remote lacks, no submodule was ever checked out, and root
+// has no file outside the repository except ton618's own. Files that the project ignores don't count, except secret ones. An
+// error: the check itself did not work, so another try can.
 func (p BranchPush) Complete(ctx context.Context, root string) (Proof, error) {
 	return p.complete(ctx, root, nil, false)
 }
@@ -218,14 +219,29 @@ while IFS= read -r tree; do
   if [ ! -d "$tree" ]; then no "a worktree is missing"; fi
   tree=$(cd "$tree" && pwd -P)
   if ! git -C "$tree" symbolic-ref -q HEAD > /dev/null; then git -C "$tree" rev-parse -q --verify HEAD >> "$tmp/headshas" || :; fi
+  reads git -C "$tree" -c core.quotePath=false ls-files --stage -v > "$tmp/index"
+  # A submodule that was never checked out is an entry like any other, and git status shows when it changed. But git says
+  # nothing about what lies in its empty folder, and nothing about the repository that a checkout leaves in .git, also after
+  # the folder was emptied or the entry removed. Its name there can be any, so every one counts (TON-548).
+  inner=$(git -C "$tree" rev-parse --absolute-git-dir)/modules
+  if [ -e "$inner" ] || [ -L "$inner" ]; then
+    reads find "$inner" ! -type d -print > "$tmp/inner"
+    if [ -s "$tmp/inner" ]; then no "a submodule was checked out, and what was made in it may be only here"; fi
+  fi
+  { grep '^. 160000 ' "$tmp/index" || :; } | cut -f 2- > "$tmp/submodules"
+  while IFS= read -r name; do
+    case "$name" in \"*) no "there is a submodule with a name that can't be read" ;; esac # git has quoted it
+    if [ -L "$tree/$name" ]; then no "there is a link in the place of the submodule $name"; fi
+    if [ ! -d "$tree/$name" ]; then continue; fi # git status shows it
+    reads ls -A "$tree/$name" > "$tmp/inner"
+    if [ -s "$tmp/inner" ]; then no "there are files in the folder of the submodule $name"; fi
+  done < "$tmp/submodules"
   reads git -C "$tree" -c core.fsmonitor=false status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=none >> "$tmp/status"
   for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply; do
     if [ -e "$(cd "$tree" && git rev-parse --path-format=absolute --git-path "$f")" ]; then no "a git operation is not finished"; fi
   done
   reads git -C "$tree" ls-files -z --others --ignored --exclude-standard >> "$tmp/ignored"
   reads git -C "$tree" ls-files -z --others --exclude-per-directory=.gitignore >> "$tmp/hidden"
-  reads git -C "$tree" -c core.quotePath=false ls-files --stage -v > "$tmp/index"
-  if grep -q '^. 160000 ' "$tmp/index"; then no "there are submodules"; fi
   { grep '^[a-zS] ' "$tmp/index" || :; } | cut -f 2- | tr '\n' '\000' >> "$tmp/hidden"
   reads find "$tree" -name .git -prune -print >> "$tmp/repositories"
 done < "$tmp/scan"
