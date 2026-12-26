@@ -198,6 +198,7 @@ func TestTurnTokenMayCall(t *testing.T) {
 		{"POST", "/api/threads/th-other/cancel", sc, false},
 		{"POST", "/api/threads/th-other/worktree", sc, false},
 		{"POST", "/api/threads/th-own/turns/tu1/edit", sc, false},
+		{"POST", "/api/threads/th-own/turns/tu1/retry", sc, false},
 		{"POST", "/api/threads/th-own/turns/tu1/rewind", sc, false},
 		{"POST", "/api/threads/th-own/compact", sc, false},
 		// Captain emoji reactions (TON-317): captain's own thread only; never crew or other threads.

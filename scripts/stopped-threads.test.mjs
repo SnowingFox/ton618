@@ -20,9 +20,9 @@ const LONGEST = ["run_limit_reached", "On free Cloud time a sandbox runs for at 
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
-  const sent = [], errors = [];
+  const sent = [], errors = [], lost = [];
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
   const thread = { id: "th-a", code: "TH-1", title: "Uploads", workspaceId: "ws", targetId: cloud ? "" : "local", runOn: cloud ? "cloud" : undefined, cwd: "/repo", harness: "claude-code", modelKey: "m", routeId: "r", effort: "high", status: "idle", permissionMode: "default", createdByUserId: "u-me", createdAt: at, updatedAt: at, lastActivityAt: at };
   await context.routeWebSocket(/.*/, () => undefined);
@@ -36,7 +36,13 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       if (!p.endsWith("/sandbox/wake")) sent.push([p.replace("/api/", ""), request.postDataJSON()]); // opening the thread does that
       if (p.endsWith("/enable-bypass-permissions")) return json(await enable());
       if (p.endsWith("/sandbox/wake")) return json((sandbox = { ...(sandbox ?? DISK), state: "running", display: "running" }));
-      turn = { ...turn, id: "turn-2", userMessage: request.postDataJSON().message, status: "running", errorCode: undefined, errorMessage: undefined, completedAt: undefined };
+      if (p.endsWith("/retry")) {
+        if (retry) return json({ code: retry.code, error: retry.code, message: retry.code }, retry.status);
+        if (turn.id !== "turn-1") return json({ code: "not_last_turn", error: "something newer", message: "something newer" }, 409);
+      }
+      if (p.endsWith("/edit") && turn.id !== "turn-1") lost.push(turn.userMessage); // what the real server would remove
+      const message = p.endsWith("/retry") ? turn.userMessage : request.postDataJSON().message;
+      turn = { ...turn, id: "turn-2", userMessage: message, status: "running", errorCode: undefined, errorMessage: undefined, completedAt: undefined };
       return json(turn, 201);
     }
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
@@ -56,7 +62,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
   await chat.locator('[data-transcript-turn="turn-1"]').waitFor();
   await page.waitForTimeout(300);
   return {
-    page, chat, sent, errors, line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
+    page, chat, sent, errors, lost, line: chat.locator("[data-form]"), box: chat.locator("textarea").first(),
     shot: (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}-${width}-${dark ? "dark" : "light"}.png` }),
     close: () => context.close(),
   };
@@ -70,12 +76,39 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     await t.box.fill("half a sentence");
     await t.page.getByRole("button", { name: "Turn on" }).click();
     await t.page.waitForTimeout(400);
-    expect(t.sent.map(([path, body]) => [path, body.message])).toEqual([
-      ["targets/local/enable-bypass-permissions", undefined],
-      ["threads/th-a/turns/turn-1/edit", "Fix the upload"],
-    ]);
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", "threads/th-a/turns/turn-1/retry"]);
     expect(await t.box.inputValue()).toBe("half a sentence");
     expect(t.errors).toEqual([]);
+    await t.close();
+  }, 20_000);
+
+  test("Turn on answered after another tab has sent something: that stays, also when Retry is clicked before the page knows", async () => {
+    const answer = Promise.withResolvers();
+    const t = await open(BLOCKED, { enable: () => answer.promise });
+    const other = await t.page.context().newPage();
+    await other.goto(t.page.url());
+    const box = other.locator('[data-slot="conversation-column"] textarea').first();
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await box.fill("New work");
+    const saved = other.waitForResponse((r) => r.url().endsWith("/threads/th-a/turns") && r.status() === 201);
+    await box.press("Enter");
+    await saved;
+    answer.resolve({ enabled: true });
+    await t.chat.getByText("New work").waitFor(); // the refused retry makes the page read the thread
+    expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", "threads/th-a/turns", "threads/th-a/turns/turn-1/retry"]);
+    expect([t.lost, t.errors]).toEqual([[], []]);
+    await t.close();
+  }, 20_000);
+
+  test("on a server without the careful retry nothing is sent by itself, and Retry is there for the person", async () => {
+    const t = await open(BLOCKED, { enable: () => ({ enabled: true }), retry: { status: 404, code: "not_found" } });
+    await t.page.getByRole("button", { name: "Turn on" }).click();
+    await t.page.getByText("Skip permissions is on").waitFor();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.some(([path]) => path.endsWith("/edit"))).toBe(false);
+    await t.page.getByRole("button", { name: "Retry" }).click();
+    await t.page.waitForTimeout(300);
+    expect(t.sent.at(-1)[0]).toBe("threads/th-a/turns/turn-1/edit");
     await t.close();
   }, 20_000);
 

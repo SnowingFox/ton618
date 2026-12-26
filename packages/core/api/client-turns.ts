@@ -222,6 +222,14 @@ export const turnClientMethods = {
     return res;
   },
 
+  /**
+   * Runs a failed turn again in its place, only while it is the thread's last: 409 `not_last_turn` otherwise, and nothing is
+   * changed. An edit takes away whatever came after the turn, so nothing may send one by itself (TON-535).
+   */
+  retryLastTurn(this: Ton618ApiTransport, threadId: string, turnId: string): Promise<TurnRecord> {
+    return this.request<TurnRecord>(`/api/threads/${enc(threadId)}/turns/${enc(turnId)}/retry`, { method: "POST" });
+  },
+
   cancelTurn(this: Ton618ApiTransport, threadId: string): Promise<void> {
     return this.request<void>(`/api/threads/${enc(threadId)}/cancel`, {
       method: "POST",

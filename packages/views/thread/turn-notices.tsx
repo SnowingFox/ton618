@@ -42,7 +42,7 @@ export function turnNotices({ turn, setupView, setupFailedLive, segments, onRetr
       return <CloudTurnNotice turn={turn} code={code} harnessLocked={setupView?.isSideThread} message={message ?? turn.errorMessage} onRetry={retry} canContinue={final && canContinue} retrying={retrying} />;
     }
     if (isBypassPermissionError(code, message)) {
-      return <BypassPermissionNotice targetId={targetId} cwd={cwd} message={message} onRetry={retry} retrying={retrying} />;
+      return <BypassPermissionNotice threadId={turn.threadId} turnId={turn.id} targetId={targetId} cwd={cwd} message={message} onRetry={retry} retrying={retrying} />;
     }
     return code === "device_offline" ? <RouteErrorNotice code={code} message={message} model={turn.modelKey} onRetry={retry} retrying={retrying} /> : undefined;
   };

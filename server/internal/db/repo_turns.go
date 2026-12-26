@@ -87,6 +87,11 @@ func (d *DB) createTurn(ctx context.Context, turn protocol.TurnRecord, queuedIDs
 	if err := refuseWhileHeld(ctx, tx); err != nil {
 		return protocol.TurnRecord{}, err
 	}
+	if turn.Replaces != "" {
+		if err := takeBackLastTurn(ctx, tx, turn.ThreadID, turn.Replaces); err != nil {
+			return protocol.TurnRecord{}, err
+		}
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR NO KEY UPDATE`, turn.ThreadID); err != nil {
 		return protocol.TurnRecord{}, fmt.Errorf("lock thread: %w", err)
 	}
@@ -359,7 +364,17 @@ func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex
 		return nil, fmt.Errorf("begin rewind turns tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	removedIDs, err := rewindTurns(ctx, tx, threadID, fromTurnIndex, nextSessionID, nextResumeAt)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit rewind turns tx: %w", err)
+	}
+	return removedIDs, nil
+}
 
+func rewindTurns(ctx context.Context, tx pgx.Tx, threadID string, fromTurnIndex int, nextSessionID, nextResumeAt *string) ([]string, error) {
 	var lockedID, curSessionID, curResumeAt string
 	if err := tx.QueryRow(ctx, `SELECT id, harness_session_id, resume_session_at FROM threads WHERE id = $1 FOR UPDATE`, threadID).Scan(&lockedID, &curSessionID, &curResumeAt); err != nil {
 		return nil, mapNotFound(err)
@@ -481,10 +496,6 @@ func (d *DB) RewindTurnsFrom(ctx context.Context, threadID string, fromTurnIndex
 		WHERE id = $1
 	`, threadID, msgCount, lastTurnID, totalCost, lastUsageArg, effSessionID, effResumeAt, now); err != nil {
 		return nil, fmt.Errorf("reconcile thread after turn rewind: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit rewind turns tx: %w", err)
 	}
 	return removedIDs, nil
 }
