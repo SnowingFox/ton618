@@ -50,6 +50,11 @@ func markCut(ctx context.Context, tx pgx.Tx, turnIDs []string, agentStopped bool
 			AND COALESCE(q.source->>'kind', '') NOT IN ('crew_update', 'timer', 'automation', 'outcome', 'flow')`, turnIDs, agentStopped); err != nil {
 		return fmt.Errorf("mark cut turns: %w", err)
 	}
+	// Whatever happens to them, their captain hears of those that don't go on (CutCrewLeft).
+	if _, err := tx.Exec(ctx, `INSERT INTO cut_crew_turns (turn_id) SELECT u.id FROM turns u JOIN threads t ON t.id = u.thread_id
+		WHERE u.id = ANY($1) AND NOT u.stop_asked AND NOT t.is_captain AND COALESCE(t.captain_id, '') <> '' ON CONFLICT (turn_id) DO NOTHING`, turnIDs); err != nil {
+		return fmt.Errorf("note cut crew turns: %w", err)
+	}
 	return nil
 }
 

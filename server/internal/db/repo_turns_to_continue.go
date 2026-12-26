@@ -32,7 +32,7 @@ func letGoOn(ctx context.Context, tx pgx.Tx, turnID string, as GoOn) error {
 		INSERT INTO turns_to_continue (turn_id, thread_id, user_id, target_id, until)
 		SELECT u.id, t.id, p.id, g.id, clock_timestamp() + INTERVAL '3 hours'
 		FROM turns u JOIN threads t ON t.id = u.thread_id JOIN users p ON p.id = $2 JOIN execution_targets g ON g.id = $3 AND g.kind = 'local'
-		WHERE u.id = $1 AND u.status IN ('queued', 'running') AND t.parent_thread_id IS NULL
+		WHERE u.id = $1 AND u.status IN ('queued', 'running') AND NOT u.stop_asked AND t.parent_thread_id IS NULL
 			AND COALESCE(u.source->>'kind', '') <> 'connector' AND COALESCE(u.source->>'conversationId', '') = '' AND t.harness = u.harness AND t.harness_session_id <> ''
 			AND NOT EXISTS (SELECT 1 FROM machines m WHERE m.target_id = g.id AND m.deleted_at IS NULL)
 			AND 3 > (SELECT COUNT(*) FROM (
@@ -48,13 +48,14 @@ func letGoOn(ctx context.Context, tx pgx.Tx, turnID string, as GoOn) error {
 // TurnToContinue is a cut turn whose thread goes on by itself.
 type TurnToContinue struct{ ThreadID, TurnID, UserID, TargetID string }
 
-// TurnsToContinue returns the threads people work in first, then crew threads and captains.
+// TurnsToContinue returns the threads people work in first, then crew threads and captains. Of one thread the earlier cut
+// comes first: it is refused, and then the latest one starts.
 func (d *DB) TurnsToContinue(ctx context.Context) ([]TurnToContinue, error) {
 	rows, err := d.pool.Query(ctx, `
 		WITH over AS (DELETE FROM turns_to_continue WHERE until <= clock_timestamp())
 		SELECT c.thread_id, c.turn_id, c.user_id, c.target_id FROM turns_to_continue c JOIN threads t ON t.id = c.thread_id
 		WHERE c.until > clock_timestamp()
-		ORDER BY (t.is_captain OR COALESCE(t.captain_id, '') <> ''), t.last_activity_at DESC`)
+		ORDER BY (t.is_captain OR COALESCE(t.captain_id, '') <> ''), t.last_activity_at DESC, c.until`)
 	if err != nil {
 		return nil, fmt.Errorf("list turns to continue: %w", err)
 	}
@@ -70,7 +71,7 @@ func takeContinue(ctx context.Context, tx pgx.Tx, next protocol.TurnRecord) erro
 	tag, err := tx.Exec(ctx, `
 		DELETE FROM turns_to_continue c USING threads t, turns u
 		WHERE c.turn_id = $3 AND c.thread_id = $1 AND c.user_id = $2 AND c.until > clock_timestamp() AND t.id = c.thread_id AND u.id = c.turn_id
-			AND t.last_turn_id = u.id AND u.status = 'cancelled' AND u.agent_stopped AND NOT t.archived
+			AND t.last_turn_id = u.id AND u.status = 'cancelled' AND u.agent_stopped AND NOT u.stop_asked AND NOT t.archived
 			AND t.target_id = c.target_id AND t.harness = u.harness AND t.harness_session_id <> ''
 			AND (t.created_by_user_id = $2 OR $2 = ANY(t.editor_user_ids))
 			AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = t.workspace_id AND m.user_id = $2)
@@ -81,13 +82,20 @@ func takeContinue(ctx context.Context, tx pgx.Tx, next protocol.TurnRecord) erro
 	if tag.RowsAffected() == 0 {
 		return ErrContinueOver
 	}
+	// Its first message says all that the note about a cut run would say.
+	if _, err := tx.Exec(ctx, `UPDATE threads SET warn_after_cut = FALSE WHERE id = $1 AND warn_after_cut`, next.ThreadID); err != nil {
+		return fmt.Errorf("let the thread go on: %w", err)
+	}
 	return nil
 }
 
-// DontContinue: the thread waits for a person.
+// DontContinue: the thread waits for a person, also when the turn that runs there now is cut later.
 func (d *DB) DontContinue(ctx context.Context, threadID string) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR NO KEY UPDATE`, threadID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE turns SET stop_asked = TRUE WHERE thread_id = $1 AND status IN ('queued', 'running') AND NOT stop_asked`, threadID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM turns_to_continue WHERE thread_id = $1`, threadID)

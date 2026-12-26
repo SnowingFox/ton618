@@ -258,7 +258,8 @@ func (c *Coordinator) crewItemCause(ctx context.Context, item *protocol.MessageS
 }
 
 // dropCrewUpdates gives up on what the cap on wakes holds back. What starts no turn anyway is no wake: it waits for
-// the owner. When that can't be decided now, all of it stays in crew_updates and is tried again.
+// the owner. News of cut crew waits too, for the next turn: nobody says it again. When that can't be decided now, all of
+// it stays in crew_updates and is tried again.
 func (c *Coordinator) dropCrewUpdates(botID string, source *protocol.MessageSource) {
 	ctx, cancel := context.WithTimeout(context.Background(), crewDeliveryTimeout)
 	defer cancel()
@@ -269,7 +270,11 @@ func (c *Coordinator) dropCrewUpdates(botID string, source *protocol.MessageSour
 	}
 	for _, p := range parts {
 		if p.starts {
-			c.settleCrewUpdates(storedUpdateIDs(p.source))
+			rest, noteErr := c.keepCutCrew(ctx, bot, p)
+			if noteErr != nil {
+				err = noteErr
+			}
+			c.settleCrewUpdates(storedUpdateIDs(rest))
 		} else if noteErr := c.noteCrewUpdates(ctx, bot, p.source); noteErr != nil {
 			err = noteErr
 		}

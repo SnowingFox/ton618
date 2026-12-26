@@ -134,6 +134,9 @@ func TestThreadWaitsForAPersonWhenSomethingChanged(t *testing.T) {
 	f.online()
 	for name, change := range map[string]func(th protocol.Thread, cut protocol.TurnRecord){
 		"Stop": func(th protocol.Thread, _ protocol.TurnRecord) { _ = f.srv.coordinator.CancelTurn(f.ctx, th.ID) },
+		"a Stop that only the turn knows of": func(_ protocol.Thread, cut protocol.TurnRecord) {
+			f.exec(`UPDATE turns SET stop_asked = TRUE WHERE id = $1`, cut.ID)
+		},
 		"archived": func(th protocol.Thread, _ protocol.TurnRecord) {
 			f.exec(`UPDATE threads SET archived = TRUE WHERE id = $1`, th.ID)
 		},
