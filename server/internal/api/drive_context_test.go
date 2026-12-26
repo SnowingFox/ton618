@@ -42,6 +42,10 @@ func countBlobFiles(t *testing.T, dir string) []string {
 	return files
 }
 
+// turnTime is the most a captain's turn here may take. It runs several real shells for the captain's folder, which took
+// up to 22 seconds on a busy computer.
+const turnTime = 30 * time.Second
+
 func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 	store := openAPITestDB(t)
 	ctx := context.Background()
@@ -164,15 +168,15 @@ func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil {
 			t.Fatal(err)
 		}
-		// Wait briefly for instant fake runner to settle so the next turn starts cleanly.
 		select {
 		case <-runner.done:
-		case <-time.After(30 * time.Second): // it ends as soon as the turn has run
+		case <-time.After(turnTime):
 			t.Fatalf("timed out waiting for runner on thread %s", threadID)
 		}
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) && coord.IsTurnActive(threadID) {
-			time.Sleep(10 * time.Millisecond)
+		ended, cancel := context.WithTimeout(ctx, turnTime)
+		defer cancel()
+		if err := coord.WaitThreadIdle(ended, threadID); err != nil { // the next message would wait in the queue
+			t.Fatalf("the turn on thread %s does not end: %v", threadID, err)
 		}
 		return tr
 	}
@@ -389,7 +393,7 @@ func TestDriveOwnerAutoSaveReuseBlobDedupeAndToggle(t *testing.T) {
 	var kickoffReq harness.TurnRequest
 	select {
 	case kickoffReq = <-runner.done:
-	case <-time.After(30 * time.Second): // it ends as soon as the turn has run
+	case <-time.After(turnTime):
 		t.Fatal("timed out waiting for kickoff captain turn")
 	}
 	if len(kickoffReq.Attachments) != 1 {

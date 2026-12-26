@@ -17,7 +17,8 @@ import (
 
 func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 	threadID := strings.TrimSpace(chi.URLParam(r, "id"))
-	if _, ok := s.loadWritableRunnableThread(w, r, threadID); !ok {
+	th, ok := s.loadWritableRunnableThread(w, r, threadID)
+	if !ok {
 		return
 	}
 	var in struct {
@@ -42,6 +43,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
+	s.auditSideQuestion(r, th)
 	ans, err := s.coordinator.AskBtw(auth.WithCause(r.Context(), s.causedBy(r)), threadID, in.Question, in.Attachments)
 	if err != nil {
 		var routeErr *turn.RouteError

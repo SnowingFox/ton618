@@ -83,7 +83,7 @@ func (s *Server) cloudExecTarget(ctx context.Context, tgtCfg protocol.ExecutionT
 		return tgtCfg, nil, errSandboxNotRunning
 	}
 	row, err := s.db.GetLiveThreadSandbox(ctx, threadID)
-	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+	if err != nil || row.ShownState() != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
 		return tgtCfg, nil, errSandboxNotRunning
 	}
 	if ctx.Value(serverWorkKey{}) == nil {
@@ -374,7 +374,7 @@ func (s *Server) targetRuntimeFor(r *http.Request, tgtCfg protocol.ExecutionTarg
 		return nil, tgtCfg, false
 	}
 	row, err := s.db.GetLiveThreadSandbox(r.Context(), threadID)
-	if err != nil || row.State != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
+	if err != nil || row.ShownState() != protocol.CloudSandboxRunning || row.WorkspaceID != tgtCfg.WorkspaceID {
 		return nil, tgtCfg, false
 	}
 	if ok, err := s.readsSandboxDisk(ctx, auth.FromContext(r.Context()), row); err != nil || !ok {

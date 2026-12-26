@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -36,9 +37,13 @@ type nodeTiming struct {
 	heartbeatWait  time.Duration
 	// commandLimit is for a one-shot command whose caller sets no limit.
 	commandLimit time.Duration
+	// A start without an answer: after startAsk the device is asked whether it is still there, and has answerWait
+	// to say so (silent_connection.go). A device that is there has startLimit in all.
+	startAsk, answerWait, startLimit time.Duration
 }
 
-var defaultNodeTiming = nodeTiming{heartbeatEvery: 20 * time.Second, heartbeatWait: 8 * time.Second, commandLimit: defaultRPCTimeout}
+var defaultNodeTiming = nodeTiming{heartbeatEvery: 20 * time.Second, heartbeatWait: 8 * time.Second, commandLimit: defaultRPCTimeout,
+	startAsk: 3 * time.Second, answerWait: 8 * time.Second, startLimit: 15 * time.Second}
 
 // heartbeatMisses is how many heartbeats in a row may go unanswered. One late answer (a busy
 // computer, a changing network) must not cost the connection.
@@ -75,9 +80,10 @@ type RemoteDaemonNode struct {
 	// successor returns the device's current connection, once it has a newer one.
 	successor func() *RemoteDaemonNode
 
-	doneCh    chan struct{}
-	lastFrame atomic.Int64 // when the last frame arrived (unix ns)
-	closeOne  sync.Once
+	doneCh       chan struct{}
+	lastHeard    atomic.Int64 // when something last arrived (unix ns)
+	sendingUntil atomic.Int64 // see noteSending (unix ns)
+	closeOne     sync.Once
 
 	onDisconnect func(*RemoteDaemonNode)
 
@@ -280,13 +286,13 @@ func (n *RemoteDaemonNode) live(ctx context.Context) (*RemoteDaemonNode, error) 
 			return n, nil
 		}
 		if n.successor == nil || !n.resumes || ended {
-			return nil, errRemoteDisconnected
+			return nil, target.ErrNeverSent
 		}
 		if next := n.successor(); next != nil && next != n && next.identity == n.identity {
 			return next, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, errRemoteDisconnected
+			return nil, target.ErrNeverSent
 		}
 		select {
 		case <-ctx.Done():
@@ -303,8 +309,9 @@ func (n *RemoteDaemonNode) writeFrame(f Frame) error {
 	closed := n.closed
 	n.mu.Unlock()
 	if closed {
-		return errors.New("remote daemon disconnected")
+		return errRemoteDisconnected
 	}
+	n.noteSending(len(f.Payload))
 	return writeFrameTo(n.conn, f)
 }
 
@@ -326,7 +333,7 @@ func (n *RemoteDaemonNode) callRPC(ctx context.Context, frameType string, payloa
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
-		return Frame{}, errors.New("remote daemon disconnected")
+		return Frame{}, errRemoteDisconnected
 	}
 	n.pending[reqID] = ch
 	n.mu.Unlock()
@@ -348,7 +355,7 @@ func (n *RemoteDaemonNode) callRPC(ctx context.Context, frameType string, payloa
 	select {
 	case resp, ok := <-ch:
 		if !ok {
-			return Frame{}, errors.New("remote daemon disconnected")
+			return Frame{}, errRemoteDisconnected
 		}
 		if resp.Error != "" {
 			return Frame{}, errors.New(resp.Error)
@@ -357,18 +364,17 @@ func (n *RemoteDaemonNode) callRPC(ctx context.Context, frameType string, payloa
 	case <-ctx.Done():
 		return Frame{}, ctx.Err()
 	case <-n.doneCh:
-		return Frame{}, errors.New("remote daemon disconnected")
+		return Frame{}, errRemoteDisconnected
 	}
 }
 
 func (n *RemoteDaemonNode) readLoop() {
 	for {
-		var f Frame
-		if err := n.conn.ReadJSON(&f); err != nil {
+		f, err := n.readFrame()
+		if err != nil {
 			n.lost(err)
 			return
 		}
-		n.lastFrame.Store(time.Now().UnixNano())
 		n.infoMu.Lock()
 		n.info.LastSeenAt = time.Now().UTC().Format(time.RFC3339Nano)
 		n.infoMu.Unlock()
@@ -399,6 +405,18 @@ func (n *RemoteDaemonNode) readLoop() {
 	}
 }
 
+func (n *RemoteDaemonNode) readFrame() (f Frame, err error) {
+	_, r, err := n.conn.NextReader()
+	if err != nil {
+		return f, err
+	}
+	err = json.NewDecoder(heardReader{r, n}).Decode(&f)
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF // an empty message
+	}
+	return f, err
+}
+
 func (n *RemoteDaemonNode) deliverPending(f Frame) bool {
 	n.mu.Lock()
 	ch, ok := n.pending[f.ID]
@@ -423,12 +441,7 @@ func (n *RemoteDaemonNode) heartbeatLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			asked := time.Now()
-			pingCtx, cancel := context.WithTimeout(context.Background(), n.timing.heartbeatWait)
-			_, err := n.callRPC(pingCtx, FramePing, nil)
-			cancel()
-			// Anything the device sent meanwhile proves it is there.
-			if err == nil || n.lastFrame.Load() > asked.UnixNano() {
+			if n.hears(context.Background(), n.timing.heartbeatWait) {
 				missed = 0
 				continue
 			}

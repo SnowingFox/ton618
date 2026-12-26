@@ -1,0 +1,36 @@
+name: script-tests
+
+# The tests outside packages/ and apps/cli that need no browser (TON-527): the guards of the deploy and install scripts,
+# the desktop app's own logic, the site's downloads and the Cloudflare worker. scripts/test-groups.mjs sorts them.
+# The browser tests run before a release: bun scripts/run-test-group.mjs browser
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [scripts, desktop, site, worker]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2 # the version the deploy uses
+      - if: matrix.group != 'worker'
+        run: bun install --frozen-lockfile
+      - if: matrix.group == 'site'
+        run: cd apps/site && bun run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+      - if: matrix.group == 'worker'
+        run: cd deploy/cloudflare/machines-worker && npm ci --no-audit --no-fund --ignore-scripts
+      - run: bun scripts/run-test-group.mjs ${{ matrix.group }}

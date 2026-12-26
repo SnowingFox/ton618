@@ -33,12 +33,14 @@ func isProjectFolderError(err error) bool {
 
 // projectPlace is where a thread's project is on the thread's target.
 type projectPlace struct {
-	// sameTarget: the project's own folder (proj.Cwd) is a path on this target.
+	// sameTarget: the project has a folder for the thread on this target, own.
 	sameTarget bool
 	// recorded is the folder recorded for the project on this target when it isn't its own.
 	recorded string
 	// cwd is where the thread runs, "" until its repository is cloned here.
 	cwd string
+	// own is the project's folder for this thread (projectFolderFor), "" unless sameTarget.
+	own string
 	// moved: the thread named the device's default or home folder, so cwd is the project's instead.
 	moved bool
 }
@@ -51,11 +53,14 @@ type projectPlace struct {
 // starts. A project that is not on the target and has no repository to clone is a
 // *ProjectFolderError.
 func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget, proj protocol.Project, cwd string) (projectPlace, error) {
-	place := projectPlace{sameTarget: projectOnTarget(proj, thread.TargetID), cwd: strings.TrimSpace(cwd)}
+	own, here, err := c.projectFolderFor(ctx, thread, proj)
+	place := projectPlace{sameTarget: here, own: own, cwd: strings.TrimSpace(cwd)}
+	if err != nil {
+		return place, err
+	}
 	if why := proj.PlaceProblem(tgtCfg); why != "" {
 		return place, folderError(protocol.CheckoutFixRetry, "%s", why)
 	}
-	own := strings.TrimSpace(proj.Cwd)
 	mapped := own
 	if !place.sameTarget {
 		place.recorded = c.recordedProjectCheckout(ctx, tgtCfg, proj)
@@ -77,7 +82,7 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		}
 		return place, nil
 	}
-	if own != "" && !sameCleanPath(place.cwd, place.recorded) && (sameCleanPath(place.cwd, own) || strings.HasPrefix(path.Clean(place.cwd), strings.TrimRight(path.Clean(own), "/")+"/")) {
+	if !sameCleanPath(place.cwd, place.recorded) && inFolder(place.cwd, proj.Cwd) {
 		// A project path from another target doesn't exist here.
 		place.cwd = ""
 	}
@@ -93,6 +98,44 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		place.cwd = place.recorded
 	}
 	return place, nil
+}
+
+// projectFolderFor is the project's folder for thread on its computer: proj.Cwd while the project is there. After it moved
+// away, a thread that already worked in it goes on where its last session ran, and so do its side threads: the uncommitted
+// work is there (TON-509). here is false for every other thread, which gets a clone.
+func (c *Coordinator) projectFolderFor(ctx context.Context, thread protocol.Thread, proj protocol.Project) (folder string, here bool, err error) {
+	own := strings.TrimSpace(proj.Cwd)
+	if projectOnTarget(proj, thread.TargetID) {
+		return own, true, nil
+	}
+	store, ok := c.store.(SessionOriginStore)
+	if !ok || own == "" || strings.TrimSpace(proj.RepoURL) == "" || isCloudThreadTarget(thread) {
+		return "", false, nil
+	}
+	for _, id := range []string{thread.ID, strings.TrimSpace(thread.ParentThreadID)} {
+		if id == "" {
+			continue
+		}
+		last, err := store.GetThreadSessionOrigin(ctx, id)
+		if err != nil {
+			return "", false, projectUnreadable() // a clone would hide that work
+		}
+		if last == nil || last.TargetID != thread.TargetID {
+			continue
+		}
+		// proj.Cwd is a path on another computer by now, so it never says where to work here. A folder below it is the
+		// thread's only when the thread names it too.
+		if sameCleanPath(last.Cwd, own) || inFolder(last.Cwd, own) && sameCleanPath(last.Cwd, namedFolder(thread)) {
+			return strings.TrimSpace(last.Cwd), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// inFolder reports whether p is dir or a path in it.
+func inFolder(p, dir string) bool {
+	p, dir = strings.TrimSpace(p), strings.TrimSpace(dir)
+	return sameCleanPath(p, dir) || p != "" && dir != "" && strings.HasPrefix(path.Clean(p), strings.TrimRight(path.Clean(dir), "/")+"/")
 }
 
 // ThreadFolder is the folder a thread works in on its device.

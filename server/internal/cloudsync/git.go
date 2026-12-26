@@ -34,14 +34,8 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
-		f, err := src.cmd("rev-parse", "--path-format=absolute", "--git-path", p)
-		if err != nil {
-			return err
-		}
-		if _, err = os.Lstat(f); !os.IsNotExist(err) {
-			return errors.New("finish the Git operation before moving this thread")
-		}
+	if err := src.unfinished(); err != nil {
+		return err
 	}
 	// Resolve prerequisite commit strictly from origin's remote-tracking refs (never contact the network).
 	base := q.Base
@@ -241,6 +235,9 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	if err != nil {
 		return err
 	}
+	if q.Kind == Git {
+		g.sayGone(src, r, work, s)
+	}
 	hash := sha256.Sum256([]byte(base + ":" + head + ":" + index + ":" + work))
 	s.ManifestHash = hex.EncodeToString(hash[:])
 
@@ -271,6 +268,20 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	}
 	if st, err := os.Stat(file); err == nil {
 		s.Bytes = st.Size()
+	}
+	return nil
+}
+
+// unfinished is an error in the middle of a merge, a rebase or similar.
+func (g git) unfinished() error {
+	for _, p := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
+		f, err := g.cmd("rev-parse", "--path-format=absolute", "--git-path", p)
+		if err != nil {
+			return err
+		}
+		if _, err = os.Lstat(f); !os.IsNotExist(err) {
+			return errors.New("finish the Git operation before moving this thread")
+		}
 	}
 	return nil
 }
@@ -343,15 +354,23 @@ type overlayNote struct {
 
 const overlayNoteFile = "cloud-overlay.json"
 
-// arrived lists the untracked files that came with an overlay. Best effort: it only names files, it decides nothing.
-func (g git) arrived() []string {
+// note reads it, empty in a checkout that nothing came into.
+func (g git) note() (note overlayNote) {
 	dir, err := g.cmd("rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return nil
+		return note
 	}
 	b, err := os.ReadFile(filepath.Join(dir, overlayNoteFile))
-	var note overlayNote
-	if err != nil || json.Unmarshal(b, &note) != nil || note.Work == "" {
+	if err != nil || json.Unmarshal(b, &note) != nil {
+		return overlayNote{}
+	}
+	return note
+}
+
+// arrived lists the untracked files that came with an overlay. Best effort: it only names files, it decides nothing.
+func (g git) arrived() []string {
+	note := g.note()
+	if note.Work == "" {
 		return nil
 	}
 	names, err := g.names("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=A", "-z", note.Work+"^", note.Work, "--")
@@ -359,4 +378,37 @@ func (g git) arrived() []string {
 		return nil
 	}
 	return slices.DeleteFunc(names, func(p string) bool { return p == "" || !safe(p) })
+}
+
+// maxDeletedBytes is how much the names of the deletions take. With more the sandbox names none, and the work goes into a new
+// worktree.
+const maxDeletedBytes = 256 << 10
+
+// sayGone looks at each file that came into this checkout and that work doesn't have: one that isn't on the disk was deleted,
+// any other is only left out.
+func (g git) sayGone(src git, r *os.Root, work string, s *Summary) {
+	note := src.note()
+	if note.Work == "" {
+		return
+	}
+	names, err := g.names("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=D", "-z", note.Work, work, "--")
+	if err != nil {
+		return
+	}
+	size := 0
+	for _, p := range names {
+		if !safe(p) {
+			continue
+		}
+		if st, err := r.Lstat(p); missing(err) || err == nil && st.IsDir() { // or a folder is in its place
+			s.Deleted, size = append(s.Deleted, p), size+len(p)
+		} else {
+			s.Skipped = append(s.Skipped, p)
+		}
+	}
+	if size > maxDeletedBytes {
+		s.Deleted = nil
+	}
+	slices.Sort(s.Skipped)
+	s.Skipped = slices.Compact(s.Skipped)
 }

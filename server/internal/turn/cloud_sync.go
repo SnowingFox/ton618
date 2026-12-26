@@ -517,6 +517,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 				return localWorkMissing(rep, "The local work on "+deviceName+" can't come along: "+why)
 			}
 			rep.cloudStep(protocol.CheckoutStepLocalChanges, "Apply local changes", protocol.CheckoutStepRunning, "Packing from "+deviceName, "", "Packing local changes from "+deviceName)
+			branch := c.branchOnDevice(ctx, devSync, tgt, row)
 			pull, perr := cloudsync.PullFromNode(ctx, devSync.CloudSync, uploader, cloudsync.PullRequest{
 				WorkspaceID: owner.WorkspaceID,
 				ProjectID:   owner.ProjectID,
@@ -526,7 +527,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 				NodeReq: cloudsync.Request{
 					Kind:    cloudsync.Git,
 					Dir:     row.HandoffSourcePath,
-					Branch:  row.HandoffSourceBranch,
+					Branch:  firstNonEmptyStr(row.HandoffSourceBranch, branch), // it refuses when another one is checked out
 					Default: in.cl.repo.DefaultBranch,
 					Limits:  cloudsync.Policy(),
 				},
@@ -559,6 +560,7 @@ func (c *Coordinator) cloudApplyLocalChangesStep(ctx context.Context, in *cloudI
 			row.HandoffSHA256 = pull.ArchiveSHA256
 			row.HandoffSummary = pull.Summary
 			row.HandoffAt = &now
+			keepLeft(&row, pull, branch)
 			row.ExpiresAt = &exp
 			rowCopy := row
 			pendingPersist = &rowCopy
@@ -696,7 +698,9 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256
 	row.HandoffSummary = pullBundle.Summary
 	row.HandoffAt, row.ExpiresAt = &now, &exp
-	if err := storeSync(ctx, ss, row); err != nil { // the patch below may take the rest of the time
+	// Stored now: the patch below may take the rest of the time. The one of the save before is gone.
+	row.ChangesetBlobKey, row.ChangesetSHA256, row.ChangesetBytes, row.ChangesetSummary, row.ChangesetAt = "", "", 0, cloudsync.Summary{}, nil
+	if err := storeSync(ctx, ss, row); err != nil {
 		return true, "", err
 	}
 

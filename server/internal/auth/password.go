@@ -238,12 +238,14 @@ type PasswordService struct {
 	allowlist  map[string]bool // lowercased usernames; empty = every enabled account
 	mu         sync.Mutex
 	localLocks map[string]time.Time // fallback only when counters != nil and values == nil
+	now        func() time.Time
 }
 
 // NewPasswordService builds the service. allowlist (TON618_PASSWORD_ALLOWLIST) limits sign-in
 // to those usernames when non-empty. values holds lockouts; counters the atomic failure and
-// per-address limits (either may be nil in tests: no limiting when both are nil).
-func NewPasswordService(store PasswordStore, values kv.ValueStore, counters kv.Store, allowlist []string) *PasswordService {
+// per-address limits (either may be nil in tests: no limiting when both are nil). now is the clock
+// the limits go by.
+func NewPasswordService(store PasswordStore, values kv.ValueStore, counters kv.Store, allowlist []string, now func() time.Time) *PasswordService {
 	al := map[string]bool{}
 	for _, u := range allowlist {
 		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {
@@ -256,6 +258,7 @@ func NewPasswordService(store PasswordStore, values kv.ValueStore, counters kv.S
 		counters:   counters,
 		allowlist:  al,
 		localLocks: map[string]time.Time{},
+		now:        now,
 	}
 }
 
@@ -380,7 +383,7 @@ func (p *PasswordService) overIPLimit(ctx context.Context, addr string) bool {
 	if p.counters == nil || addr == "" {
 		return false
 	}
-	window := time.Now().Unix() / int64(PasswordLockoutWindow/time.Second)
+	window := p.now().Unix() / int64(PasswordLockoutWindow/time.Second)
 	n, err := p.counters.Incr(ctx, pwIPKVPrefix+addr+":"+strconv.FormatInt(window, 10), PasswordLockoutWindow)
 	return err == nil && n > PasswordIPLimit
 }
@@ -396,7 +399,7 @@ func (p *PasswordService) locked(ctx context.Context, key string) bool {
 	if p.counters != nil {
 		p.mu.Lock()
 		exp, ok := p.localLocks[key]
-		if ok && !time.Now().Before(exp) {
+		if ok && !p.now().Before(exp) {
 			delete(p.localLocks, key)
 			ok = false
 		}
@@ -427,7 +430,7 @@ func (p *PasswordService) recordFailure(ctx context.Context, key string) {
 				_ = p.values.SetValue(ctx, pwLockKVPrefix+key, []byte("1"), PasswordLockoutWindow)
 			} else {
 				p.mu.Lock()
-				p.localLocks[key] = time.Now().Add(PasswordLockoutWindow)
+				p.localLocks[key] = p.now().Add(PasswordLockoutWindow)
 				p.mu.Unlock()
 			}
 		}

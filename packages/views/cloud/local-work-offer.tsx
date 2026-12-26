@@ -20,6 +20,8 @@ export function useLocalWorkOffer(project: Project | null | undefined, onCloud: 
   const [chosen, setChosen] = React.useState<string>();
   const view = asked ? localWorkView(query.data, query.isError) : null;
   const source = asked && view?.canBring ? query.data?.source : undefined;
+  // Any change ends it, also when the person comes back to the same work later: they choose again.
+  if (chosen !== undefined && chosen !== source) setChosen(undefined);
   const on = Boolean(source && chosen === source);
   const input = React.useMemo(() => (on ? { carryLocal: true as const, localWorkSource: source } : {}), [on, source]);
   return { input, loading: Boolean(asked) && query.isPending, view, on, setOn: (next) => setChosen(next ? source : undefined) };

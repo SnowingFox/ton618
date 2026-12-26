@@ -18,7 +18,7 @@ func SetIdleCloseGraceForTest(d time.Duration) func() {
 	return func() { idleCloseGrace = prev }
 }
 
-// SetCodexLimitsForTest shortens how long a Codex runner waits for a resume and for its other first steps.
+// SetCodexLimitsForTest shortens how long a Codex runner waits for a resume and for its other steps before a turn.
 func SetCodexLimitsForTest(r *CodexRunner, resume, other time.Duration) {
-	r.resumeTimeout, r.handshakeTimeout = resume, other
+	r.resumeTimeout, r.handshakeTimeout, r.promptTimeout = resume, other, other
 }

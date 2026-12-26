@@ -18,6 +18,7 @@ import {
   type Ton618ApiClient,
 } from "../api/client";
 import { noteOwnTurn } from "../ads/own-turns";
+import type { ThreadCloudChanges } from "../protocol/cloud";
 import { signedInUserId } from "./signed-in-user";
 import {
   confirmLocalSteer,
@@ -172,8 +173,22 @@ export function useRetryCheckout() {
 /** Start a stopped cloud thread without what is missing (TON-372). */
 export function useStartWithout() {
   const api = useApi();
+  const queryClient = useQueryClient();
   return useMutation<TurnRecord | undefined, Error, { threadId: string; without: CheckoutWithout }>({
     mutationFn: ({ threadId, without }) => api.retryCheckout(threadId, without),
+    onSuccess: async (_turn, { threadId, without }) => {
+      const queryKey = queryKeys.cloud.threadChanges(threadId);
+      if (without === "code") {
+        // From now on it can't move to a device, so an answer from before must not say that it can.
+        await queryClient.cancelQueries({ queryKey });
+        queryClient.setQueryData<ThreadCloudChanges>(queryKey, (prev) => ({ threadId, hasChanges: false, downloadable: false, ...prev, mode: "empty" }));
+      }
+      void queryClient.invalidateQueries({ queryKey });
+    },
+    // The server may have stored the choice before the start failed. Only a new answer says whether it can still move.
+    onError: (_error, { threadId }) => {
+      void queryClient.resetQueries({ queryKey: queryKeys.cloud.threadChanges(threadId) });
+    },
   });
 }
 

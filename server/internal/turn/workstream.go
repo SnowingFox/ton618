@@ -66,27 +66,21 @@ func (c *Coordinator) steerActiveOnly(ctx context.Context, threadID string, inpu
 		return SendResult{}, ErrPlanNeedsIdle // a plan never joins a running turn (H2)
 	}
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
-	atts := c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, atts, input.Source, input.Intent, input.ReplyTo); err != nil {
+	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
+	wait, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
+	receipt, state, err := c.offerToTurn(wait, steerCtx, threadID, input)
+	switch {
+	case receipt != nil:
+		return SendResult{Steer: receipt}, nil
+	case err != nil && !errors.Is(err, ErrNoActiveTurn):
 		return SendResult{}, err
-	} else if ok {
-		return SendResult{Steer: &receipt}, nil
+	case state == turnStarts && ctx.Err() != nil:
+		return SendResult{}, ctx.Err()
+	case state == turnStarts || c.IsTurnActive(threadID):
+		return SendResult{}, ErrTurnAlreadyActive // it takes no messages, or no more, or not in time
 	}
-	err := ErrNoActiveTurn
-	var receipt protocol.SteerReceipt
-	if c.canSteer(ctx, threadID) {
-		receipt, err = c.SteerTurnFrom(steerCtx, threadID, input.Message, atts, input.Source)
-	}
-	if errors.Is(err, ErrNoActiveTurn) && c.IsTurnActive(threadID) {
-		return SendResult{}, ErrTurnAlreadyActive // it takes no messages, or no more
-	}
-	if err != nil {
-		return SendResult{}, err
-	}
-	if !input.AutoWake && c.crewWaker != nil {
-		c.crewWaker.ResetBot(threadID)
-	}
-	return SendResult{Steer: &receipt}, nil
+	return SendResult{}, ErrNoActiveTurn
 }
 
 // turnActsAs reports whether threadID's live turn acts as userID.

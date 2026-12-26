@@ -45,8 +45,10 @@ type Request struct {
 	Full     bool   `json:"full,omitempty"`
 	Limits   Limits `json:"limits,omitempty"`
 	Offset   int64  `json:"offset,omitempty"`
-	Original bool   `json:"original,omitempty"` // secondary stream: base archive for apply(), or changes archive for restoreWithChanges()
+	Original bool   `json:"original,omitempty"` // secondary stream: base archive for apply(), changes archive for restoreWithChanges(), what left for returnInto()
 	Data     []byte `json:"data,omitempty"`
+	// Deleted, of a GitReturn: the files that the sandbox says it deleted.
+	Deleted []string `json:"deleted,omitempty"`
 }
 
 // UnknownKind is the answer of an agent that is older than the kind it is asked for.
@@ -62,6 +64,8 @@ type Response struct {
 	Summary       Summary `json:"summary,omitempty"`
 	Applied       Applied `json:"applied,omitempty"`
 	Data          []byte  `json:"data,omitempty"`
+	// Returned is the end of a GitReturn.
+	Returned *Returned `json:"returned,omitempty"`
 }
 
 // Call invokes one node-side cloud sync RPC.
@@ -115,19 +119,19 @@ func rootDir(path string) (string, error) {
 func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Response, error) {
 	var out Response
 	if q.Action == "pack" || q.Action == "receive" {
-		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch && (q.Kind != Work || ep.ListWork == nil) && (q.Kind != Save || ep.SaveWork == nil) {
+		if q.Kind != Folder && q.Kind != Changes && q.Kind != Git && q.Kind != GitPatch && q.Kind != GitReturn && (q.Kind != Work || ep.ListWork == nil) && (q.Kind != Save || ep.SaveWork == nil) {
 			return out, errors.New(UnknownKind)
 		}
 		if (q.Kind == Work || q.Kind == Save) && (!sandbox || q.Action != "pack") { // what is on a person's device stays there
 			return out, errors.New("handoff direction not allowed")
 		}
 		// Enforce direction invariants:
-		// - A device may pack(Folder), pack(Git), or receive(Changes). It NEVER runs receive(Git) or receive(Folder).
-		// - A sandbox may pack(Changes), pack(Git), pack(GitPatch), receive(Folder), or receive(Git). It NEVER runs pack(Folder) or receive(Changes).
-		if q.Action == "pack" && ((sandbox && q.Kind == Folder) || (!sandbox && (q.Kind == Changes || q.Kind == GitPatch))) {
+		// - A device may pack(Folder), pack(Git), receive(Changes) or receive(GitReturn). It NEVER runs receive(Git) or receive(Folder).
+		// - A sandbox may pack(Changes), pack(Git), pack(GitPatch), receive(Folder), or receive(Git). It NEVER runs pack(Folder), receive(Changes) or receive(GitReturn).
+		if q.Action == "pack" && ((sandbox && q.Kind == Folder) || (!sandbox && (q.Kind == Changes || q.Kind == GitPatch)) || q.Kind == GitReturn) {
 			return out, errors.New("handoff direction not allowed")
 		}
-		if q.Action == "receive" && (q.Kind == GitPatch || (!sandbox && q.Kind != Changes) || (sandbox && q.Kind == Changes)) {
+		if q.Action == "receive" && (q.Kind == GitPatch || (!sandbox && q.Kind != Changes && q.Kind != GitReturn) || (sandbox && (q.Kind == Changes || q.Kind == GitReturn))) {
 			return out, errors.New("handoff direction not allowed")
 		}
 		dir, err := rootDir(q.Dir)
@@ -229,6 +233,11 @@ func (ep *Endpoint) Handle(ctx context.Context, q Request, sandbox bool) (Respon
 		t.request = req
 		if req.Kind == Git {
 			return out, overlay(ctx, req.Dir, t.file(false), req)
+		}
+		if req.Kind == GitReturn {
+			end := returnInto(ctx, req.Dir, t.file(false), t.file(true), req)
+			out.Returned = &end
+			return out, nil
 		}
 		in, err := os.Open(t.file(false))
 		if err != nil {

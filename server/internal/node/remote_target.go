@@ -105,7 +105,7 @@ func (r *remoteExecutionTarget) execOnceResumable(ctx context.Context, n *Remote
 	const tick = time.Second
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
-	var connected time.Duration
+	var connected, unconfirmed time.Duration
 	for {
 		select {
 		case <-st.done:
@@ -117,6 +117,13 @@ func (r *remoteExecutionTarget) execOnceResumable(ctx context.Context, n *Remote
 		case <-ticker.C:
 			if away, _ := st.link.detached(); away {
 				continue
+			}
+			// The device confirms a command before it runs it. Without that, the connection may be silent.
+			if st.link.unconfirmedStart() {
+				if unconfirmed += tick; unconfirmed >= n.timing.startAsk {
+					unconfirmed = 0
+					go st.connectionAnswers(ctx)
+				}
 			}
 			if connected += tick; connected > req.Timeout+commandAnswerSlack {
 				st.cancel()
@@ -155,7 +162,7 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 	if err != nil {
 		return nil, err
 	}
-	if err := st.waitStarted(ctx); err != nil {
+	if err := st.waitStarted(ctx, n.timing); err != nil {
 		return nil, err
 	}
 
@@ -170,6 +177,14 @@ func (r *remoteExecutionTarget) ExecStream(ctx context.Context, req target.ExecR
 	// Never through stdin: a write there may wait for the very process this stops.
 	cancelFn := func() error { st.cancel(); return nil }
 	proc := target.NewStreamProcess(st.stdout, st.stderr, stdin, st.wait, cancelFn)
+	proc.Lost = func() bool {
+		select {
+		case <-st.done:
+			return lostWithDevice(st.err)
+		default:
+			return false
+		}
+	}
 	if r.cfg.Kind == protocol.TargetKindLocal || r.cfg.Kind == "" { // else it is the end of a docker client
 		proc.Exited = func() bool { <-st.done; return st.exit }
 	}

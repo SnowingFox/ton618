@@ -121,3 +121,10 @@ func SetPlaceWaitForTest(try, most time.Duration) func() {
 	placeWaitTry, placeWaitMax, placeWaitNoRoom = try, most, try
 	return func() { placeWaitTry, placeWaitMax, placeWaitNoRoom = t, m, n }
 }
+
+// SetDeviceWaitForTest shortens the wait for a computer, and returns the restore func.
+func SetDeviceWaitForTest(look, most time.Duration) func() {
+	l, m := deviceWaitLook, deviceWaitMax
+	deviceWaitLook, deviceWaitMax = look, most
+	return func() { deviceWaitLook, deviceWaitMax = l, m }
+}

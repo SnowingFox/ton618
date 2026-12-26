@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ThreadCloudChanges } from "@ton618/core";
-import { carriedWorkLine, moveToDeviceText, staysInCloud } from "./carried-work-model";
+import { carriedWorkLine, leavingCloud, moveToDeviceText, returnsAsFolder } from "./carried-work-model";
 
 const work: ThreadCloudChanges = { threadId: "t", mode: "git_overlay", hasChanges: true, downloadable: true, carried: true, savedAt: "2026-12-26T00:00:00Z", sourceDeviceName: "Studio Mac" };
 const ago = () => "2m ago";
@@ -14,7 +14,7 @@ describe("carried work (TON-372)", () => {
   });
 
   test("the way back is said before a device is picked", () => {
-    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. The work goes into a new worktree there. Your folder on Studio Mac stays as it is.");
+    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. If you pick Studio Mac, the work can go back into its original folder: when nothing changed there, no other thread uses it and everything was saved. Otherwise it goes into a new worktree on that device.");
     expect(moveToDeviceText({ ...work, carried: false }, false)).toContain("Uncommitted work is saved");
     expect(moveToDeviceText(undefined, true)).toContain(".cloud files");
   });
@@ -29,8 +29,22 @@ describe("carried work (TON-372)", () => {
 
   test("a thread without its project's code stays in the cloud", () => {
     const empty: ThreadCloudChanges = { threadId: "t", mode: "empty", hasChanges: false, downloadable: false };
-    expect(staysInCloud(empty)).toBe(true);
-    expect(staysInCloud(work)).toBe(false);
+    expect(leavingCloud(true, empty, false)).toBe("stays");
+    expect(leavingCloud(true, work, false)).toBe("allowed");
+    // Not known is not a yes: the server would refuse, so nothing can be picked before it said something.
+    expect(leavingCloud(true, undefined, false)).toBe("pending");
+    expect(leavingCloud(true, undefined, true)).toBe("unknown");
+    expect(leavingCloud(false, undefined, false)).toBe("allowed");
+    // An earlier yes is out of date when the newest read failed. "Without code" never changes.
+    expect(leavingCloud(true, work, true)).toBe("unknown");
+    expect(leavingCloud(true, empty, true)).toBe("stays");
     expect(moveToDeviceText(empty, true)).toContain("stays in the cloud");
+  });
+
+  test("a thread keeps its own way back when its project changes", () => {
+    expect(returnsAsFolder(work, { repoUrl: "" })).toBe(false);
+    expect(returnsAsFolder({ ...work, mode: "folder" }, { repoUrl: "https://github.com/acme/web.git" })).toBe(true);
+    expect(returnsAsFolder(undefined, { repoUrl: "" })).toBe(true);
+    expect(returnsAsFolder({ ...work, mode: "" }, { repoUrl: "https://github.com/acme/web.git" })).toBe(false);
   });
 });

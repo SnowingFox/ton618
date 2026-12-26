@@ -107,10 +107,11 @@ func ProjectCheckoutPath(project protocol.Project, onMachine bool) string {
 }
 
 // projectOnTarget reports whether project.Cwd is a path on targetID: the project's own target,
-// or a legacy project without a target. A cloud project (no target, no path) never is.
+// or a legacy folder project without a target. A project in the cloud never is: it is cloned wherever it is needed, and the
+// path it can still have from an earlier computer says nothing about another one (TON-509).
 func projectOnTarget(project protocol.Project, targetID string) bool {
 	if strings.TrimSpace(project.TargetID) == "" {
-		return strings.TrimSpace(project.Cwd) != ""
+		return strings.TrimSpace(project.Cwd) != "" && strings.TrimSpace(project.RepoURL) == ""
 	}
 	return project.TargetID == targetID
 }

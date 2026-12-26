@@ -15,11 +15,12 @@ const SHOTS = process.env.STOPPED_START_SHOTS; // a folder for pictures
 const ONLY_THERE = { phase: "error", repo: "notes", error: "notes has no Git address, and its code is only on Studio Mac", fix: "set_git_address", without: "code" };
 const MERGE = { phase: "error", repo: "acme/web", error: "The local work on Studio Mac can't come along: a merge, rebase or similar isn't finished there", fix: "retry", without: "local_work" };
 
-async function open(status, { width = 1280, dark = false, refuse, repoUrl } = {}) {
+async function open(status, { width = 1280, dark = false, refuse, repoUrl, stored } = {}) {
   const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height: 240 }, colorScheme: dark ? "dark" : "light" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   const sent = [];
+  let mode = "git_overlay";
   await context.routeWebSocket("**/*", (socket) => socket.close());
   await context.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -29,8 +30,10 @@ async function open(status, { width = 1280, dark = false, refuse, repoUrl } = {}
     if (path === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (request.method() === "POST") {
       sent.push({ path, body: request.postDataJSON() });
+      mode = stored ?? mode;
       return refuse ? route.fulfill({ status: 409, json: { code: "nothing_to_retry", message: refuse } }) : route.fulfill({ status: 202, json: { id: "turn" } });
     }
+    if (path === "/api/threads/t/cloud-changes") return route.fulfill({ json: { threadId: "t", hasChanges: false, downloadable: false, mode } });
     if (path === "/api/projects") return route.fulfill({ json: [{ id: "p", name: "notes", targetId: "mac", cwd: "/w/notes", repoUrl, runsOn: { anyDevice: true, cloud: true, machines: false } }] });
     return route.fulfill({ json: path === "/api/auth/me" ? { userId: "u", kind: "user", role: "owner" } : [] });
   });
@@ -79,6 +82,16 @@ describe.skipIf(!hasChromium())("a cloud start that waits for its code", () => {
     const t = await open(ONLY_THERE, { refuse: "the thread doesn't wait for this any more" });
     await t.page.getByRole("button", { name: "Start without code" }).click();
     await t.page.getByText("the thread doesn't wait for this any more").waitFor();
+    await t.close();
+  }, 30_000);
+
+  // The server stores the choice, and then the turn doesn't start: the answer from before must not offer a move that is refused.
+  test("a start that fails asks again whether the thread can move to a device", async () => {
+    const t = await open(ONLY_THERE, { refuse: "the turn could not start", stored: "empty" });
+    await t.page.locator('[data-leaving="allowed"]').waitFor({ state: "attached" });
+    await t.page.getByRole("button", { name: "Start without code" }).click();
+    await t.page.locator('[data-leaving="stays"]').waitFor({ state: "attached" });
+    await t.page.getByText("the turn could not start").waitFor();
     await t.close();
   }, 30_000);
 });

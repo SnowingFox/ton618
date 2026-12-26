@@ -25,6 +25,16 @@ func (s *Service) admitBilling(ctx context.Context, workspaceID, userID string) 
 	return "", nil
 }
 
+// admitUse asks billing before r runs for its person. The refusal is an event of the sandbox and says nothing against it.
+func (s *Service) admitUse(ctx context.Context, r db.CloudSandboxRow) error {
+	code, err := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID)
+	if err == nil {
+		return nil
+	}
+	_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": err.Error()}})
+	return &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: err, transient: true}
+}
+
 // keepsWork reports whether a service may get somebody's work (TON-362): it can pause, and it says that no timer of
 // its own deletes a paused sandbox. One that has not said so yet is asked now.
 func (s *Service) keepsWork(ctx context.Context, e *svcEntry) bool {

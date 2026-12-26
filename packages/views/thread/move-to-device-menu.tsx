@@ -12,6 +12,8 @@ import {
   toast,
 } from "@ton618/ui";
 import { openCaptainSettings } from "../captains/captain-settings-store";
+import { moveToDeviceText } from "../cloud/carried-work-model";
+import { useLeavingCloud } from "../cloud/use-leaving-cloud";
 import { useProjectPlaces } from "../projects/use-project-places";
 
 /** Devices a thread can move to: my devices and SSH hosts (cloud machines are not targets here). */
@@ -30,11 +32,12 @@ export function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStr
   const updateCaptain = useUpdateCaptain();
   const devices = movableDevices(targetsQuery.data ?? []);
   const { problemAt } = useProjectPlaces(thread.projectId);
-  const stays = devices.map(problemAt).find(Boolean);
+  const { leaving, changes, again } = useLeavingCloud(thread);
+  const stays = leaving === "stays" ? moveToDeviceText(changes, false).replace(/\.$/, "") : devices.map(problemAt).find(Boolean);
   const pending = updateThread.isPending || updateCaptain.isPending;
 
   const move = (t: ExecutionTarget) => {
-    if (t.id === thread.targetId || pending) return;
+    if (t.id === thread.targetId || pending || leaving !== "allowed") return;
     const done = {
       onSuccess: () => toast.success(`Moved to ${t.name}`),
       onError: (err: Error) => toast.error(err.message),
@@ -61,7 +64,7 @@ export function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStr
             const current = t.id === thread.targetId;
             const Icon = t.kind === "ssh" ? Server : Laptop;
             return (
-              <DropdownMenuItem key={t.id} onClick={() => move(t)} disabled={!current && (t.status !== "online" || Boolean(problemAt(t)))}>
+              <DropdownMenuItem key={t.id} onClick={() => move(t)} disabled={!current && (leaving !== "allowed" || t.status !== "online" || Boolean(problemAt(t)))}>
                 <Icon />
                 <span className="min-w-0 flex-1 truncate">{t.name}</span>
                 {current ? (
@@ -73,6 +76,7 @@ export function MoveToDeviceSub({ thread, isStreaming }: { thread: Thread; isStr
             );
           })
         )}
+        {leaving === "unknown" && !isStreaming && <DropdownMenuItem closeOnClick={false} onClick={again}>Couldn't check this thread. Try again</DropdownMenuItem>}
         {stays && !isStreaming && <DropdownMenuLabel data-slot="move-stays" className="whitespace-normal">{stays}.</DropdownMenuLabel>}
         {thread.isCaptain && (
           <>

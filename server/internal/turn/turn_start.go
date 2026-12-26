@@ -105,6 +105,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		needsPerson:    needsPerson,
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
+		opened:         make(chan struct{}),
 	}
 	c.mu.Lock()
 	if c.isRetiringLocked(threadID, placeholder.parentThreadID) {
@@ -240,12 +241,13 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		if errors.Is(nerr, ErrNodeNotAllowed) {
 			return protocol.TurnRecord{}, nerr
 		}
-		if nerr != nil {
+		if nerr != nil && !c.expectsDevice(ctx, thread, tgtCfg.NodeID) {
 			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
 		}
-		execTarget, err = rt.Target(tgtCfg)
-		if err != nil {
-			return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+		if nerr == nil { // else launchTurn waits for it
+			if execTarget, err = rt.Target(tgtCfg); err != nil {
+				return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+			}
 		}
 	}
 	runner := c.registry.GetOrDefault(thread.Harness)
@@ -296,7 +298,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	placeholder.runNode = tgtCfg.NodeID
-	placeholder.storesMessages.Store(isCloudTarget(tgtCfg))
+	placeholder.storesMessages.Store(isCloudTarget(tgtCfg) || c.asksDevice(tgtCfg))
 	c.mu.Unlock()
 	c.cfgMu.RLock()
 	onStart := c.onTurnStarted
