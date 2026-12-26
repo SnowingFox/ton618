@@ -16,7 +16,9 @@ ingress:
     path: ^/(api|ws|gateway|sandbox-preview)(/|$)
     service: http://127.0.0.1:8000
 
-  # Next.js site + mounted SPA (includes /previews/:id authenticated owner-only Wake route)
+  # Next.js site + mounted SPA (includes /previews/:id authenticated owner-only Wake route).
+  # /install.sh and /downloads/* come here too: the site passes them on to ton618-server where
+  # TON618_FILES_SERVER_URL is set in /etc/ton618/site.env (README, Downloads).
   - hostname: ton618.ai-skills.sh
     service: http://127.0.0.1:3000
 

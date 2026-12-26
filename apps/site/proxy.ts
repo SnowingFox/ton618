@@ -2,15 +2,22 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 import { NextResponse, type NextRequest } from "next/server"
+import { isServerFile, SERVER_FILE_MARK, serverFileError, serverFilePath } from "@ton618/core/downloads/server-files"
 import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
 
 /**
- * Two jobs:
+ * Three jobs:
  *
  * 1. Every environment, every path: a path with a malformed percent-escape answers 400 (review
  *    INF-7). Next's router would otherwise throw on it and answer 500 (Cloudflare shows 520).
  *
- * 2. `next dev` only, /api and /ws: the bridge to a local ton618-server below.
+ * 2. Where TON618_FILES_SERVER_URL names the ton618-server: /install.sh and /downloads/* come from
+ *    it (TON-515). This marks the request, because only here the setting of the running site counts;
+ *    a rule in next.config.ts is fixed at build time. The rule there sends marked requests to
+ *    pages/api/server-files. A rewrite from here would not do: with `--hostname 127.0.0.1` Next takes its
+ *    own address for a foreign one and asks itself.
+ *
+ * 3. `next dev` only, /api and /ws: the bridge to a local ton618-server below.
  *
  * Dev-only bridge to a local ton618-server, mirroring the Vite proxy in apps/web/vite.config.ts.
  *
@@ -20,7 +27,7 @@ import { badPathResponse, isDecodablePath } from "@ton618/ui/lib/bad-path"
  * so the site, the app and the CLI share one local session. It also rewrites a same-host
  * Origin to the server's origin, which the server's WebSocket/CSRF origin check accepts.
  *
- * Never runs in production: there the tunnel routes /api, /ws and /gateway straight to the
+ * The bridge never runs in production: there the tunnel routes /api, /ws and /gateway straight to the
  * Go server, and the browser authenticates with its own session cookie.
  */
 const DEV = process.env.NODE_ENV === "development"
@@ -55,8 +62,25 @@ function isServerPath(pathname: string): boolean {
   return /^\/(api|ws)(\/|$)/.test(pathname)
 }
 
+/** The answer for a path of job 2, undefined for every other path. Only this function sets the mark. */
+function serverFile(request: NextRequest): Response | undefined {
+  const { pathname } = request.nextUrl
+  const wanted = Boolean(process.env.TON618_FILES_SERVER_URL?.trim()) && isServerFile(pathname)
+  if (!wanted && !request.headers.has(SERVER_FILE_MARK)) return undefined
+  const headers = new Headers(request.headers)
+  headers.delete(SERVER_FILE_MARK)
+  if (wanted) {
+    const file = serverFilePath(pathname)
+    if (!file) return serverFileError(404, "no such file")
+    headers.set(SERVER_FILE_MARK, file)
+  }
+  return NextResponse.next({ request: { headers } })
+}
+
 export function proxy(request: NextRequest) {
   if (!isDecodablePath(request.nextUrl.pathname)) return badPathResponse()
+  const file = serverFile(request)
+  if (file) return file
   if (!DEV || !isServerPath(request.nextUrl.pathname)) return NextResponse.next()
 
   const headers = new Headers(request.headers)

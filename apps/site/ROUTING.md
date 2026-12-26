@@ -21,6 +21,7 @@ client-side. It isn't rewritten as Next pages.
 | `/ws/*` | server | WebSockets: `/ws/events`, `/ws/threads/{id}`, `/ws/nodes`, `/ws/browser-host` |
 | `/gateway`, `/gateway/*` | server | model gateway and relay |
 | `/sandbox-preview`, `/sandbox-preview/*` | server | isolated sandbox previews (`Content-Security-Policy: sandbox ...`, opaque origin) |
+| `/install.sh`, `/downloads`, `/downloads/*` | server, through the site | daemon installer, daemon and desktop builds. The tunnel sends them to the site, which streams them from ton618-server where `TON618_FILES_SERVER_URL` is set (below). Unset: `/install.sh` is `public/install.sh`, `/downloads` is the app's |
 | `/previews/:id` | app | authenticated app-origin Wake page for sleeping previews (owner-only Wake) |
 | `/?ls=<secret>` | server | local-mode login link only (sets `ton618_ls`, 303s back to `/`) |
 | `/privacy` | site | `app/(landing)/privacy/page.tsx`: what is sent for an ad and for Cloud (English and Chinese). It asks the server (`cloudCopies` in `/api/health`) and names the copies of sandbox files only where there are some |
@@ -68,8 +69,31 @@ ingress:
   - service: http_status:404
 ```
 
+`/install.sh` and `/downloads/*` need no rule of their own: they go to the site, and the site passes
+them on.
+
+### `/install.sh` and `/downloads/*`
+
+Set `TON618_FILES_SERVER_URL` to ton618-server on the same host (`http://127.0.0.1:8000` on Lighthouse) and
+restart the site. It is read when the site starts, so no new build is needed.
+
+- `proxy.ts` checks the path, puts it into an internal header and drops that header from everybody else's
+  requests. A rule in `next.config.ts` (before the files in `public/`) leads to `pages/api/server-files.ts`,
+  which asks the server (`packages/core/downloads/server-files.ts`).
+- Only plain file names under `/downloads/` get through. The server gets the path, the range and the
+  "changed since" headers. No cookie, no sign-in, no address of the caller and no query.
+- Files are streamed with the server's length and type. HEAD and ranges work. Everything is
+  `no-store, no-transform`: a daemon keeps its file name across releases, so a kept copy would not fit the
+  new checksums.
+- A missing file is a 404 and a server that is away a 503, both as plain text. Never a page:
+  `install.sh` would save it as the program.
+- Not a plain rewrite: Next would turn `/downloads/%2e%2e/api/…` into `/api/…` on the server.
+
+Test it with a build: `cd apps/site && bun run build`, then `bun test ./scripts/site-downloads.test.mjs`.
+
 On the server, set `TON618_PUBLIC_URL=https://ton618.ai-skills.sh`. That makes it:
 
+- name this host in `/install.sh` and in the download addresses it gives to daemons,
 - build OAuth callback URLs on this host,
 - accept this origin for CORS, CSRF and WebSocket checks.
 
@@ -113,6 +137,7 @@ so all calls are same-origin.
 |---|---|---|
 | `DOCS_URL` | `http://localhost:5191` in `next dev`, else `https://docs-ton618.ai-skills.sh` | `/docs` redirect, every docs link |
 | `TON618_SERVER_URL` | `http://127.0.0.1:8618` in `next dev`, unset in production | Next proxies `/api`, `/ws`, `/gateway` to it when set |
+| `TON618_FILES_SERVER_URL` | unset | run time: ton618-server for `/install.sh` and `/downloads/*` |
 | `NEXT_PUBLIC_ADS_LIVE` | unset (off) | build time: `1` lets the app ask `/ads/answer` for a real ad |
 | `GRAVITY_ADS_LIVE`, `GRAVITY_API_KEY` | unset (off) | run time, server only, read on every request: real ads need both |
 | `TON618_INTERNAL_SERVER_URL` | unset | run time: where `/ads/answer` and `/privacy` reach ton618-server |
@@ -127,7 +152,7 @@ so all calls are same-origin.
 - **Rewrites:** `/api`, `/ws` and `/gateway` are proxied to `TON618_SERVER_URL`. Next proxies
   WebSocket upgrades on external rewrites.
 - **Local secret:** `proxy.ts` adds the local-owner secret for a local-mode server, so
-  `make dev-web` and the site share one local session. In production this proxy does nothing.
+  `make dev-web` and the site share one local session. In production this bridge does nothing.
 
 ```sh
 make server                                   # :8618 (or make dev-mock for sign-in)

@@ -1,5 +1,6 @@
 import type { NextConfig } from "next"
 import { PHASE_DEVELOPMENT_SERVER } from "next/constants"
+import { SERVER_FILE_MARK } from "@ton618/core/downloads/server-files"
 import { securityHeaders } from "@ton618/ui/lib/security-headers"
 
 /**
@@ -8,6 +9,7 @@ import { securityHeaders } from "@ton618/ui/lib/security-headers"
  *   /, /features            landing pages, app/(landing), server-rendered
  *   /new, /threads/:id, ... the product, app/(app)/[...slug], client-only Ton618WebApp
  *   /api/*, /ws/*, /gateway ton618-server (tunnel ingress in production; rewrites below in dev)
+ *   /install.sh, /downloads/*  ton618-server, through pages/api/server-files where TON618_FILES_SERVER_URL is set
  *   /docs, /docs/*          308 to the docs site on its own domain (DOCS_URL)
  *
  * Env:
@@ -16,6 +18,8 @@ import { securityHeaders } from "@ton618/ui/lib/security-headers"
  *   TON618_SERVER_URL  ton618-server origin to proxy /api, /ws and /gateway to. Default
  *                      http://127.0.0.1:8618 in `next dev`; unset in production, where the
  *                      tunnel routes those paths to the Go server before they reach Next.
+ *   TON618_FILES_SERVER_URL  ton618-server origin for /install.sh and /downloads/* (proxy.ts). Read
+ *                      when the site starts. Unset: /install.sh is the file in public/.
  */
 export const SERVER_PATHS = ["/api", "/ws", "/gateway", "/sandbox-preview"] as const
 
@@ -79,7 +83,14 @@ export default function config(phase: string): NextConfig {
       ]
     },
     async rewrites() {
-      if (!serverUrl) return { beforeFiles: [] }
+      // Before the files in public/, where another install.sh lies. Built into every site, and only
+      // for requests that proxy.ts marked: it knows the setting of the running site (TON-515).
+      const serverFiles = ["/install.sh", "/downloads", "/downloads/:path*"].map((source) => ({
+        source,
+        has: [{ type: "header" as const, key: SERVER_FILE_MARK }],
+        destination: "/api/server-files",
+      }))
+      if (!serverUrl) return { beforeFiles: serverFiles }
       return {
         // beforeFiles: these must win over the app's catch-all route and the landing page.
         beforeFiles: [
@@ -94,6 +105,7 @@ export default function config(phase: string): NextConfig {
             has: [{ type: "query", key: "ls" }],
             destination: `${serverUrl}/`,
           },
+          ...serverFiles, // last: the /api rule above would take their destination
         ],
       }
     },

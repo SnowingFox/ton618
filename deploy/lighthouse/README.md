@@ -123,6 +123,22 @@ Check a drain: `curl -s 127.0.0.1:8000/api/health` (`drainingPeers`, `drainingTu
 `systemctl status ton618-server` (the draining process is listed in the cgroup) and
 `journalctl -u ton618-server | grep drain`.
 
+## Downloads
+
+`/install.sh` and `/downloads/*` reach the site, and the site passes them on to ton618-server. The tunnel
+needs no rule for them. In `/etc/ton618/site.env`:
+
+```sh
+TON618_FILES_SERVER_URL=http://127.0.0.1:8000
+```
+
+Then `sudo systemctl restart ton618-site`. The files themselves are in the server's `TON618_DOWNLOADS_DIR`
+(`/etc/ton618/env`). Way back: delete the line and restart the site; `/install.sh` is then the site's own copy,
+which installs from GitHub.
+
+Check: `curl -fsSI https://ton618.ai-skills.sh/downloads/daemon/ton618-daemon-checksums.txt` answers 200 with
+`text/plain` and `no-store`. How it works: `apps/site/ROUTING.md`.
+
 ## Ads
 
 An ad can stand under an answer in the web app (`packages/views/ads`, `packages/core/ads`). Off unless
