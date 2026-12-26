@@ -233,8 +233,8 @@ func TestReadNowBeginsWithWhatItOffers(t *testing.T) {
 	}
 }
 
-// The server writes names into what Alice's own crew reports: the title and the branch of the crew. The report is harmless
-// only while nobody else can have chosen them.
+// The server writes the title of the crew into what Alice's own crew reports. The report is harmless only while nobody else can
+// have chosen it. The branch is in no report that waits: whoever works in the same folder can choose it.
 func TestNamesOfOthersInAReport(t *testing.T) {
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
@@ -252,6 +252,9 @@ func TestNamesOfOthersInAReport(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := newPayEnv(t)
 			if _, err := e.store.Pool().Exec(ctx, tc.set, e.crew.ID, e.bot.ID, e.bob); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.store.Pool().Exec(ctx, `UPDATE threads SET branch = 'bobs-words' WHERE id = $1`, e.crew.ID); err != nil {
 				t.Fatal(err)
 			}
 			text := "[message from " + e.crew.Code + " \"the title\"]\nmsg-tell"
@@ -281,6 +284,12 @@ func TestNamesOfOthersInAReport(t *testing.T) {
 			}
 			id := e.says("from alice", "")
 			e.reads(id, "from alice", "msg-tell")
+			if told := e.told(id); strings.Contains(told, "bobs-words") || strings.Contains(told, "[completed]") == tc.mentions {
+				t.Fatalf("the agent was told %q", told)
+			}
+			if n := e.count(`source->'items'->0->>'branch' = 'bobs-words'`); n != waits-1 {
+				t.Fatalf("%d reports have the branch for the page", n)
+			}
 			want := protocol.Cause{By: e.alice}
 			if tc.want {
 				want = inTheApp(e.alice)

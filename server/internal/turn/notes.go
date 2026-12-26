@@ -138,7 +138,7 @@ func (c *Coordinator) steerOrNote(ctx context.Context, ns NoteStore, thread prot
 func (c *Coordinator) putNote(ctx context.Context, ns NoteStore, thread protocol.Thread, input StartTurnInput, wakes bool) (SendResult, error) {
 	atts := c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, CausedBy: input.CausedBy, CausedVia: input.CausedVia, CausedDirectly: input.CausedDirectly, Message: input.Message,
-		Attachments: atts, Source: c.markNames(ctx, input.Source, input.CausedBy, atts), Wakes: wakes, Within: c.window()})
+		Attachments: atts, Source: c.markNames(ctx, input.Message, input.Source, input.CausedBy, atts), Wakes: wakes, Within: c.window()})
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -168,7 +168,7 @@ func (c *Coordinator) idleAndEmpty(ctx context.Context, threadID string) (bool, 
 
 // holdCrewUpdate lets a routine crew update wait for others. held is false when it has to go out now: news for
 // the owner, a failure, a question or an approval, and a captain that is at work.
-func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string, source *protocol.MessageSource, part crewWakePart) (held bool, err error) {
+func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID string, source *protocol.MessageSource, part crewWakePart) (held bool, err error) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || c.window() == 0 || source == nil || source.Report != protocol.CrewReportRoutine ||
 		slices.ContainsFunc(source.Items, func(it protocol.MessageSourceItem) bool { return it.Status == "failed" }) {
@@ -193,7 +193,7 @@ func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string,
 			return false, err
 		}
 	}
-	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: part.userID, Source: source}.CausedAs(part.cause), !told)
+	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: crewNoteText(source), UserID: part.userID, Source: source}.CausedAs(part.cause), !told)
 	return err == nil, err
 }
 

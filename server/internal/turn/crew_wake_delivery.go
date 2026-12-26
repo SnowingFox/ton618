@@ -216,7 +216,7 @@ func (c *Coordinator) deliverCrewPart(ctx context.Context, botID, message string
 			source = left
 		}
 		var held bool
-		if held, err = c.holdCrewUpdate(ctx, botID, message, source, part); held {
+		if held, err = c.holdCrewUpdate(ctx, botID, source, part); held {
 			return false // stored, and settled with it
 		}
 		if err == nil {

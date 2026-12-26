@@ -15,7 +15,7 @@ import (
 // The cause is a fact about one turn. Known limit: text that an earlier turn has read is still in the conversation, and a
 // later turn of the same person counts as theirs again. An editor's message and a pull request's comments are no different.
 // Whoever needs more than that has to look at the thread itself. Nor is it known who chose the name of a thread that had
-// an editor once and has none any more.
+// an editor or another owner once and has none any more.
 
 // harmlessTexts are the reminders without a word of anybody else in them. A new one isn't harmless until it is listed here.
 // The reminder about idle steps of a flow is not: whoever edits the flow writes the notes and the keys of its steps.
@@ -28,22 +28,35 @@ func harmless(n db.NoteFacts, cause protocol.Cause) bool {
 	return harmlessTexts[n.ServerText] || !n.ForOwner && n.NoOthers && n.Cause.Backs(cause)
 }
 
-// markNames is source as it is stored with a note that person caused. The server puts names into the text of a message
-// between threads and of a crew update, and whoever can write in a thread can choose its name and its branch.
-func (c *Coordinator) markNames(ctx context.Context, source *protocol.MessageSource, person string, atts []protocol.TurnAttachment) *protocol.MessageSource {
+// crewNoteText is a crew update as a note has it: without branches. Whoever works in the same folder can choose their names,
+// without any right in the thread (gitwatch writes what is checked out there). The page has them from the source.
+func crewNoteText(source *protocol.MessageSource) string {
+	evs := crewWakeEvents(source)
+	for i := range evs {
+		evs[i].Branch = ""
+	}
+	return formatCrewWakeMessage(evs)
+}
+
+// markNames is source as it is stored with a note of this text that person caused. The server puts names into the text of a
+// message between threads and of a crew update, and whoever can write in a thread can choose its name.
+func (c *Coordinator) markNames(ctx context.Context, text string, source *protocol.MessageSource, person string, atts []protocol.TurnAttachment) *protocol.MessageSource {
 	if source == nil {
 		return nil
 	}
 	marked := *source
-	marked.NoOthers = len(atts) == 0 && c.noOthersNames(ctx, source, strings.TrimSpace(person)) // a mention has the name of what it is about
+	marked.NoOthers = len(atts) == 0 && c.noOthersNames(ctx, text, source, strings.TrimSpace(person)) // a mention has the name of what it is about
 	return &marked
 }
 
-func (c *Coordinator) noOthersNames(ctx context.Context, source *protocol.MessageSource, person string) bool {
+func (c *Coordinator) noOthersNames(ctx context.Context, text string, source *protocol.MessageSource, person string) bool {
 	switch source.Kind {
 	case protocol.MessageSourceThread:
 		return c.onlyWritableBy(ctx, source.ThreadID, person)
 	case protocol.MessageSourceCrewUpdate:
+		if text != crewNoteText(source) {
+			return false
+		}
 		for _, ev := range crewWakeEvents(source) {
 			if crewStackNote(ev) != "" || !c.onlyWritableBy(ctx, ev.ThreadID, person) { // the note names branches of other threads
 				return false
