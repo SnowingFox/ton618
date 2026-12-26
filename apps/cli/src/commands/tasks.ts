@@ -4,6 +4,7 @@ import pc from 'picocolors';
 import { isJsonMode, shouldColorize } from '../cli/ai-mode';
 import { writeJson, writeLine } from '../cli/ai-output';
 import { SilentError } from '../errors';
+import { blocksWithOpen, getThreadWindow } from './threads/thread-window';
 import {
   resolveThreadId,
   type GlobalCliOptions,
@@ -76,14 +77,12 @@ export const runTasksCommand = async (
           runtime,
           options
         );
-        const detail = await client.getThread(threadId, undefined, { includeTasks: true });
-        const allTasks: FleetBackgroundTask[] = (
-          detail.tasks && detail.tasks.length > 0
-            ? detail.tasks
-            : detail.blocks
-                .filter((b) => b.kind === 'task')
-                .map((b) => b.task)
-        ).map((t) => ({ ...t, threadId }));
+        const detail = options.all
+          ? await client.getThread(threadId)
+          : await getThreadWindow(client, threadId, 1);
+        const allTasks: FleetBackgroundTask[] = blocksWithOpen(detail)
+          .filter((b) => b.kind === 'task')
+          .map((b) => ({ ...b.task, threadId }));
 
         const tasks = options.all
           ? allTasks

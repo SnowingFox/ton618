@@ -72,7 +72,7 @@ export const runThreadsWhoamiCommand = async (
   }
 
   const [detail, git] = await Promise.all([
-    client.getThread(threadId),
+    client.getThread(threadId, undefined, { limitTurns: 1 }),
     client.getThreadGit(threadId).catch(() => undefined),
   ]);
   const thread = detail.thread;

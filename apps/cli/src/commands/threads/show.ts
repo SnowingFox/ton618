@@ -21,20 +21,26 @@ import {
   shortId,
   truncate,
 } from '../../ui/format';
+import { blockCount, blocksWithOpen, getThreadWindow, turnCount } from './thread-window';
 import type { ThreadsShowOptions } from './types';
 
 const collectThreadTasks = (detail: ThreadDetail): BackgroundTask[] => {
-  if (Array.isArray(detail.tasks) && detail.tasks.length > 0) {
-    return detail.tasks;
-  }
   const tasks: BackgroundTask[] = [];
-  for (const blk of detail.blocks ?? []) {
+  for (const blk of blocksWithOpen(detail)) {
     if (blk.kind === 'task' && blk.task) {
       tasks.push(blk.task);
     }
   }
   return tasks;
 };
+
+const KEY_KINDS: ReadonlySet<ChatBlock['kind']> = new Set(['text', 'steer', 'error', 'plan', 'question', 'approval']);
+
+const keyBlocks = (detail: ThreadDetail, options: ThreadsShowOptions): ChatBlock[] =>
+  options.blocks ? detail.blocks : detail.blocks.filter((b) => KEY_KINDS.has(b.kind));
+
+/** Turns read and listed without `--full`: a long chat has thousands, with tens of MB of blocks. */
+const SHOWN_TURNS = 20;
 
 export const formatThreadDetailText = (
   detail: ThreadDetail,
@@ -79,17 +85,18 @@ export const formatThreadDetailText = (
       ? `crew of bot ${shortId(t.captainId)}`
       : 'standalone';
   lines.push(
-    `${bold('Meta:')}     role=${roleInfo}  cost=${formatCost(t.totalCostUsd)}  turns=${detail.turns.length}  blocks=${detail.blocks.length}  active=${formatRelativeTime(t.lastActivityAt, now)}`
+    `${bold('Meta:')}     role=${roleInfo}  cost=${formatCost(t.totalCostUsd)}  turns=${turnCount(detail)}  blocks=${blockCount(detail)}  active=${formatRelativeTime(t.lastActivityAt, now)}`
   );
 
   // Pending interactive gates (approvals, questions, plans)
-  const pendingApprovals = detail.blocks.filter(
+  const blocks = blocksWithOpen(detail);
+  const pendingApprovals = blocks.filter(
     (b): b is ApprovalBlock => b.kind === 'approval' && b.status === 'pending'
   );
-  const pendingQuestions = detail.blocks.filter(
+  const pendingQuestions = blocks.filter(
     (b): b is QuestionBlock => b.kind === 'question' && b.status === 'pending'
   );
-  const proposedPlans = detail.blocks.filter(
+  const proposedPlans = blocks.filter(
     (b): b is PlanBlock => b.kind === 'plan' && b.status === 'proposed'
   );
 
@@ -149,14 +156,15 @@ export const formatThreadDetailText = (
 
   // Background tasks
   const tasks = collectThreadTasks(detail);
-  if (tasks.length > 0) {
+  const taskTotal = detail.totalTasks ?? tasks.length;
+  if (taskTotal > 0) {
     const activeTasks = tasks.filter(
       (tk) => tk.status === 'running' || tk.status === 'waiting'
     );
     const shownTasks = options.full ? tasks : activeTasks.length > 0 ? activeTasks : tasks.slice(-5);
     lines.push('');
     lines.push(
-      bold(`Tasks (${activeTasks.length} active / ${tasks.length} total):`)
+      bold(`Tasks (${activeTasks.length} active / ${taskTotal} total${taskTotal > tasks.length ? `; all with ton tasks list --thread ${shortId(t.id)} --all` : ''}):`)
     );
     const taskRows = shownTasks.map((tk) => [
       tk.taskId,
@@ -166,18 +174,26 @@ export const formatThreadDetailText = (
       truncate(tk.title, 40),
       truncate(tk.liveActivity || tk.error, 34),
     ]);
-    lines.push(
-      renderTable(
-        ['TASK_ID', 'KIND', 'STATUS', 'STARTED', 'TITLE', 'ACTIVITY'],
-        taskRows,
-        colorize
-      )
-    );
+    if (taskRows.length > 0) {
+      lines.push(
+        renderTable(
+          ['TASK_ID', 'KIND', 'STATUS', 'STARTED', 'TITLE', 'ACTIVITY'],
+          taskRows,
+          colorize
+        )
+      );
+    }
   }
 
   // Turns
   lines.push('');
-  lines.push(bold(`Turns (${detail.turns.length}):`));
+  lines.push(
+    bold(
+      detail.hasMoreTurns
+        ? `Turns (the last ${detail.turns.length} of ${turnCount(detail)}; all with --full):`
+        : `Turns (${detail.turns.length}):`
+    )
+  );
   if (detail.turns.length === 0) {
     lines.push('  (no turns yet)');
   } else {
@@ -211,17 +227,7 @@ export const formatThreadDetailText = (
   }
 
   // Recent blocks
-  const filteredBlocks = options.blocks
-    ? detail.blocks
-    : detail.blocks.filter(
-        (b) =>
-          b.kind === 'text' ||
-          b.kind === 'steer' ||
-          b.kind === 'error' ||
-          b.kind === 'plan' ||
-          b.kind === 'question' ||
-          b.kind === 'approval'
-      );
+  const filteredBlocks = keyBlocks(detail, options);
 
   const tailCount = options.tail ?? 12;
   const recentBlocks =
@@ -233,7 +239,7 @@ export const formatThreadDetailText = (
     lines.push('');
     lines.push(
       bold(
-        `Recent transcript (${recentBlocks.length}/${filteredBlocks.length} ${options.blocks ? 'blocks' : 'key blocks'}):`
+        `Recent transcript (${recentBlocks.length}/${filteredBlocks.length} ${options.blocks ? 'blocks' : 'key blocks'}${detail.hasMoreTurns ? ' of these turns' : ''}):`
       )
     );
     for (const blk of recentBlocks) {
@@ -293,11 +299,16 @@ export const runThreadsShowCommand = async (
 
   const client = runtime.createClient(options);
   const threadId = await resolveThreadId(client, rawId, runtime, options);
-  const detail = await client.getThread(threadId, undefined, { includeTasks: true });
-
   if (isJsonMode(options)) {
-    writeJson(runtime, detail);
+    writeJson(runtime, await client.getThread(threadId, undefined, { includeTasks: true }));
     return 0;
+  }
+
+  const wanted = options.tail ?? 12;
+  const everything = options.full === true || wanted <= 0;
+  let detail = everything ? await client.getThread(threadId) : await getThreadWindow(client, threadId, SHOWN_TURNS);
+  if (detail.hasMoreTurns && keyBlocks(detail, options).length < wanted) {
+    detail = await client.getThread(threadId);
   }
 
   writeLine(

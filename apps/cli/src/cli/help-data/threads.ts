@@ -47,7 +47,7 @@ export const THREADS_GROUP_COMMAND: HelpCommand = {
         ['--toggle', 'Toggle the reaction on/off instead of replacing (react)'],
         ['--clear', 'Remove your reaction on the target message (react)'],
         ['--tail <n>', 'Show last N blocks in `show` (default 12)'],
-        ['--full', 'Show full block contents without truncation (show)'],
+        ['--full', 'Show all turns and full block contents (show; default: the last 20 turns)'],
         ['--blocks', 'Include tool/thinking blocks in `show`'],
         ['--from <who>', 'Only messages of person | thread | system | self (chat)'],
         ['--ref <ref>', 'One message in full (chat); the list prints the ref of each message'],

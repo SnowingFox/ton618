@@ -349,6 +349,10 @@ type ThreadDetail struct {
 	HasMoreTurns    bool                `json:"hasMoreTurns,omitempty"`
 	OldestTurnIndex int                 `json:"oldestTurnIndex,omitempty"`
 	UsageTotals     *ThreadUsageSummary `json:"usageTotals,omitempty"`
+	// OpenBlocks: what still waits or runs in turns older than those above. It and the totals only with includeOpen.
+	OpenBlocks  []ChatBlock `json:"openBlocks,omitempty"`
+	TotalBlocks int         `json:"totalBlocks,omitempty"`
+	TotalTasks  int         `json:"totalTasks,omitempty"`
 	// QueuedMessages: what members sent while another member's turn ran (workstreams, TON-228),
 	// oldest first. They are sent when the turn ends.
 	QueuedMessages []QueuedMessage `json:"queuedMessages,omitempty"`
