@@ -18,6 +18,7 @@ type CodexRunner struct {
 	pool             *WarmSessionPool
 	handshakeTimeout time.Duration
 	resumeTimeout    time.Duration // a long session is read from disk first
+	promptTimeout    time.Duration // see startAppServerTurn
 }
 
 // NewCodexRunner constructs a CodexRunner backed by an optional WarmSessionPool.
@@ -26,6 +27,7 @@ func NewCodexRunner(pool *WarmSessionPool) *CodexRunner {
 		pool:             pool,
 		handshakeTimeout: 8 * time.Second,
 		resumeTimeout:    30 * time.Second,
+		promptTimeout:    5 * time.Minute,
 	}
 }
 
@@ -46,7 +48,7 @@ func (r *CodexRunner) StartTurn(ctx context.Context, execTarget target.Execution
 		return turn, nil
 	}
 	// If the caller's context was already cancelled, don't fall back.
-	if ctx.Err() != nil || req.computerProvider() != "" {
+	if ctx.Err() != nil || req.computerProvider() != "" || !mayUseFallback(err) {
 		return nil, err
 	}
 
@@ -109,7 +111,7 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 	}
 	// Detached from ctx: finish stops the process, after a cancel has been told to the agent.
 	appArgs := append([]string{"app-server", "--listen", "stdio://", "--enable", "default_mode_request_user_input"}, codexConfigArgs(req)...)
-	proc, err := req.startAgent(context.Background(), execTarget, target.ExecRequest{
+	proc, err := req.startDetachedAgent(ctx, execTarget, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    appArgs,
 		Cwd:     req.Cwd,
@@ -302,12 +304,14 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		}
 	}
 
-	startTurnCtx, cancelStart := context.WithTimeout(turnCtx, r.handshakeTimeout)
+	// This is the prompt. Without an answer nobody knows whether Codex works on it, so nothing else may run it. It has
+	// more time than the other steps: a computer whose connection was cut answers when it is back.
+	startTurnCtx, cancelStart := context.WithTimeout(turnCtx, r.promptTimeout)
 	startRaw, err := conn.Call(startTurnCtx, "turn/start", turnParams)
 	cancelStart()
 	if err != nil && turnParams["collaborationMode"] != nil && isCodexCollabModeError(err) {
 		delete(turnParams, "collaborationMode")
-		retryCtx, cancelRetry := context.WithTimeout(turnCtx, r.handshakeTimeout)
+		retryCtx, cancelRetry := context.WithTimeout(turnCtx, r.promptTimeout)
 		startRaw, err = conn.Call(retryCtx, "turn/start", turnParams)
 		cancelRetry()
 	}
@@ -316,6 +320,9 @@ func (r *CodexRunner) startAppServerTurn(ctx context.Context, execTarget target.
 		cancelTurn()
 		active.cleanupTemps()
 		_ = conn.Close()
+		if errors.Is(err, ErrInputUnknown) || errors.Is(err, target.ErrConnectionLost) {
+			err = fmt.Errorf("%w: %w", ErrMayHaveBegun, err)
+		}
 		return nil, fmt.Errorf("codex turn/start: %w", err)
 	}
 

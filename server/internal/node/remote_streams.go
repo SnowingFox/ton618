@@ -9,6 +9,7 @@ import (
 	"log"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,7 +36,7 @@ var (
 	// ErrDeviceRevoked: the device lost its access, or its machine was stopped.
 	ErrDeviceRevoked = errors.New("the device was disconnected by the server")
 
-	errRemoteDisconnected = errors.New("remote daemon disconnected")
+	errRemoteDisconnected = target.ErrConnectionLost
 	errStreamCancelled    = errors.New("cancelled while the device was away")
 	errInputNotTaken      = fmt.Errorf("the process closed its input: %w", io.ErrClosedPipe)
 )
@@ -53,6 +54,7 @@ type remoteStream struct {
 	stderr   *asyncPipe
 	recvMu   sync.Mutex         // one message at a time, also while connections change
 	started  chan error         // the start reply, once
+	begun    atomic.Bool        // the device said that it runs
 	result   *target.ExecResult // of a one-shot command, set before done closes
 
 	once sync.Once
@@ -77,9 +79,9 @@ func (s *remoteStream) end(exit bool, err error) {
 		s.mu.Unlock()
 		s.exit, s.err = exit, err
 		s.link.finish()
+		close(s.done) // before the output ends: whoever reads its end can ask why (StreamProcess.Lost)
 		s.stdout.closeWithError(nil)
 		s.stderr.closeWithError(nil)
-		close(s.done)
 	})
 }
 
@@ -275,7 +277,7 @@ func (k *streamKeeper) offer(id NodeIdentity, daemon string, resumes bool, grace
 		case s.identity != id:
 			s.fail(ErrDeviceRevoked)
 		case !resumes || !s.link.numbered:
-			s.fail(ErrStreamLost)
+			s.fail(s.lostWithConnection())
 		case !s.continuesOn(daemon):
 			s.fail(s.lostOnDevice())
 		default:
@@ -302,6 +304,15 @@ func (s *remoteStream) continuesOn(daemon string) bool {
 		return true
 	}
 	return daemon != "" && s.daemon == daemon
+}
+
+// lostWithConnection is why a stream ends that can't be continued on a new connection. A process that nobody has seen
+// running was lost in its start, as when the connection just ends: whoever started it decides about another start.
+func (s *remoteStream) lostWithConnection() error {
+	if !s.oneShot && !s.begun.Load() {
+		return errRemoteDisconnected
+	}
+	return ErrStreamLost
 }
 
 // lostOnDevice is why a stream the device does not run (any more) ends.
@@ -354,7 +365,7 @@ func (n *RemoteDaemonNode) openStream(oneShot bool) (*remoteStream, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed || n.superseded {
-		return nil, errRemoteDisconnected
+		return nil, target.ErrNeverSent
 	}
 	n.keeper.add(st)
 	go st.link.run()
@@ -431,6 +442,7 @@ func (n *RemoteDaemonNode) handleStreamFrame(f Frame) bool {
 	}
 	switch f.Type {
 	case FrameExecStreamStarted:
+		st.begun.Store(true)
 		st.reply(nil)
 	case FrameError:
 		err := errors.New(f.Error)
@@ -495,13 +507,14 @@ func (s *remoteStream) reply(err error) {
 	}
 }
 
-const streamStartTimeout = 15 * time.Second
-
-// waitStarted waits for the device to start the process. The time the device is away does not
-// count: the start is sent again when it is back.
-func (s *remoteStream) waitStarted(ctx context.Context) error {
-	timer := time.NewTimer(streamStartTimeout)
-	defer timer.Stop()
+// waitStarted waits for the device to start the process. The time the device is away or silent does not count.
+// While it is away the start waits with the stream, and it is sent again only if it never arrived. On an older
+// device the stream ends with its connection (target.ErrConnectionLost), and nobody knows whether it arrived.
+func (s *remoteStream) waitStarted(ctx context.Context, timing nodeTiming) error {
+	ask := time.NewTimer(timing.startAsk)
+	defer ask.Stop()
+	answered := make(chan bool, 1)
+	var there time.Duration
 	for {
 		select {
 		case err := <-s.started:
@@ -519,13 +532,17 @@ func (s *remoteStream) waitStarted(ctx context.Context) error {
 		case <-ctx.Done():
 			s.cancel()
 			return ctx.Err()
-		case <-timer.C:
-			if away, _ := s.link.detached(); away {
-				timer.Reset(streamStartTimeout)
-				continue
+		case <-ask.C:
+			go func() { answered <- s.connectionAnswers(ctx) }()
+		case yes := <-answered:
+			if yes {
+				there += timing.startAsk
 			}
-			s.cancel()
-			return context.DeadlineExceeded
+			if there >= timing.startLimit {
+				s.cancel()
+				return context.DeadlineExceeded
+			}
+			ask.Reset(timing.startAsk)
 		}
 	}
 }

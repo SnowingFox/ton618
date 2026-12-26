@@ -71,7 +71,11 @@ func (r *CodexRunner) startExecFallbackTurn(ctx context.Context, execTarget targ
 	}
 
 	turnCtx, cancelCtx := context.WithCancel(ctx)
-	proc, err := req.startAgent(turnCtx, execTarget, target.ExecRequest{
+	start := req.startAgentWithPrompt
+	if viaStdin {
+		start = req.startAgent
+	}
+	proc, err := start(turnCtx, execTarget, target.ExecRequest{
 		Command: codexCommand(req),
 		Args:    args,
 		Cwd:     req.Cwd,

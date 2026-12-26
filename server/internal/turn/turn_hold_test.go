@@ -52,6 +52,12 @@ func (e *holdEnv) serverOn(store turn.Store) *turn.Coordinator {
 }
 
 func (e *holdEnv) serverWith(store turn.Store, computer target.ExecutionTarget) *turn.Coordinator {
+	return e.serverWithNodes(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: computer}})
+}
+
+func (e *holdEnv) serverOnNodes(nodes turn.NodeResolver) *turn.Coordinator { return e.serverWithNodes(e.store, nodes) }
+
+func (e *holdEnv) serverWithNodes(store turn.Store, nodes turn.NodeResolver) *turn.Coordinator {
 	e.t.Helper()
 	reg := harness.NewRegistry(nil)
 	var runner harness.Runner = &steerableFakeRunner{id: protocol.HarnessClaudeCode, onTurn: func(ctx context.Context, req harness.TurnRequest, cb harness.Callbacks) *steerableFakeTurn {
@@ -71,7 +77,7 @@ func (e *holdEnv) serverWith(store turn.Store, computer target.ExecutionTarget) 
 		runner = e.wrap(runner)
 	}
 	reg.Register(runner)
-	c := turn.NewCoordinator(store, stubNodeResolver{rt: &stubNodeRuntime{tgt: computer}}, reg, &captureBroadcaster{}, nil)
+	c := turn.NewCoordinator(store, nodes, reg, &captureBroadcaster{}, nil)
 	e.t.Cleanup(func() { e.stop(c) })
 	return c
 }
