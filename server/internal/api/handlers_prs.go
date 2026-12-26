@@ -753,8 +753,8 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 				effCwd = strings.TrimSpace(th.Cwd)
 			}
 			if effCwd == "" && th.ProjectID != "" {
-				if proj, ok := getProject(th.ProjectID); ok && (proj.TargetID == "" || proj.TargetID == th.TargetID) {
-					effCwd = strings.TrimSpace(proj.Cwd)
+				if proj, ok := getProject(th.ProjectID); ok {
+					effCwd = s.projectFolderFor(ctx, th, proj)
 				}
 			}
 			cb.rootKey = addRoot(th.TargetID, effCwd)

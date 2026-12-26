@@ -24,6 +24,7 @@ type memStore struct {
 	threads map[string]protocol.Thread
 	target  protocol.ExecutionTarget
 	updates int
+	project protocol.Project // "" = there is none
 }
 
 func (m *memStore) ListThreads(_ context.Context, _ db.ThreadFilter) ([]protocol.Thread, error) {
@@ -58,7 +59,10 @@ func (m *memStore) GetTarget(_ context.Context, id string) (protocol.ExecutionTa
 	return m.target, nil
 }
 func (m *memStore) GetProject(context.Context, string) (protocol.Project, error) {
-	return protocol.Project{}, errors.New("none")
+	if m.project.ID == "" {
+		return m.project, errors.New("none")
+	}
+	return m.project, nil
 }
 
 type nodes struct{ rt node.NodeRuntime }
@@ -258,5 +262,36 @@ func TestLocalFingerprintChangesOnHeadMove(t *testing.T) {
 	git(t, repo, "switch", "-q", "-c", "x")
 	if b := gitwatch.LocalFingerprint(common, common); b == a {
 		t.Fatal("fingerprint must change after a branch switch")
+	}
+}
+
+// stays is a coordinator that knows which threads work in their project's folder.
+type stays map[string]bool
+
+func (stays) IsTurnActive(string) bool { return false }
+func (s stays) ProjectFolderFor(_ context.Context, t protocol.Thread, p protocol.Project) (string, bool, error) {
+	return p.Cwd, s[t.ID], nil
+}
+
+// A project in the cloud can still have the path of its last computer. On another computer that is somebody else's folder, so
+// a thread there never shows its branch (TON-509).
+func TestWatcherAsksWhoseFolderItIs(t *testing.T) {
+	for name, turns := range map[string]gitwatch.TurnActivity{"with the coordinator": stays{"t1": true}, "without it": nil} {
+		repo, store, _, _ := setup(t, false)
+		store.project = protocol.Project{ID: "p", Cwd: repo, RepoURL: "https://github.com/acme/web.git"}
+		for _, id := range []string{"t1", "t2"} {
+			th := store.threads[id]
+			th.Cwd, th.ProjectID = "", "p"
+			store.threads[id] = th
+		}
+		w := gitwatch.New(gitwatch.Config{Logger: log.New(io.Discard, "", 0)}, store, nodes{rt: node.NewEmbeddedLocalNode("local-node", "default", "", t.TempDir())}, &events{}, turns)
+		w.Poll(context.Background(), true)
+		git(t, repo, "switch", "-q", "-c", "somebody-elses")
+		w.Poll(context.Background(), true)
+		for id, want := range map[string]string{"t1": map[bool]string{true: "somebody-elses", false: "main"}[turns != nil], "t2": "main"} {
+			if th, _ := store.GetThread(context.Background(), id); th.Branch != want {
+				t.Errorf("%s: %s shows %q, want %q", name, id, th.Branch, want)
+			}
+		}
 	}
 }
