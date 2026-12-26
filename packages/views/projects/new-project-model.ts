@@ -577,6 +577,17 @@ export function threadCreateCwd(
   return effectiveCwd || undefined;
 }
 
+/** The folder of a project on a computer, for the computer's tooltip. */
+export function projectFolderLabel(
+  project: (ProjectWithLocations & Pick<Project, "repoUrl">) | null | undefined,
+  targetId: string,
+): string | null {
+  if (!project) return null;
+  const loc = locationOnTarget(project, targetId);
+  if (loc) return compactPath(loc.path);
+  return project.repoUrl?.trim() ? "Clones on first run" : null;
+}
+
 /** Composer project search: name, then path/repo matches. */
 export function filterProjects<T extends Pick<Project, "name" | "cwd" | "repoUrl">>(
   projects: readonly T[],

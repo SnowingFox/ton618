@@ -253,9 +253,12 @@ export function AddDeviceDialog({
   open,
   onOpenChange,
   initialMode,
+  onStartThread,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** "Start a thread on <device>": opens Home on it, unless given. Null leaves the button out. */
+  onStartThread?: ((device: PairedDevice) => void) | null;
   /** Open straight on a step (`ton devices add-ssh` docs link, empty state). */
   initialMode?: "computer" | "ssh" | "cli";
 }): React.JSX.Element {
@@ -266,7 +269,8 @@ export function AddDeviceDialog({
   const fresh = useNewDevice(open, "personal");
   const info = useDesktopDownloadInfo();
   const nav = useNavigation();
-  const startThread = useStartThreadOnDevice(nav.push);
+  const openHome = useStartThreadOnDevice(nav.push);
+  const startThread = onStartThread === null ? undefined : (onStartThread ?? openHome);
 
   return (
     <AddDevicePicker
@@ -290,10 +294,10 @@ export function AddDeviceDialog({
         if (way === "desktop" && !desktop && fresh?.access === "personal" && access !== "personal") {
           return <ConfirmDesktopShare device={fresh} access={access} onClose={close} />;
         }
-        const onStart = (device: PairedDevice) => {
+        const onStart = startThread && ((device: PairedDevice) => {
           close();
           startThread(device);
-        };
+        });
         if (way === "cli") {
           return (
             <CliPairingWatcher

@@ -53,6 +53,8 @@ export const queryKeys = {
     branches: (owner: string, repo: string) =>
       ["github", "repos", owner, repo, "branches"] as const,
   },
+  /** Apart from `targets`: reading it asks the computer, so news about computers must not repeat it. */
+  targetCheck: (id: string) => ["targetCheck", id] as const,
   /** Apart from `projects`: reading it asks the Git host, so project events must not repeat it. */
   projectFolderCheck: (targetId: string, folders: readonly string[]) => ["projectFolderCheck", targetId, ...folders] as const,
   projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,

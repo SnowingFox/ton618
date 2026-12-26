@@ -16,6 +16,8 @@ export type { WorkstreamPreviewPerson } from "./workstream-preview-model";
 
 export const WORKSTREAM_VISIBILITY = {
   private: { label: "Private to editors", Icon: Lock },
+  /** The project is only yours: the lock says it, without words (TON-533). */
+  onlyYou: { label: "", Icon: Lock },
   workspace: { label: "Workspace can view", Icon: Users },
   unknown: { label: "Visibility unconfirmed", Icon: CircleHelp },
 };

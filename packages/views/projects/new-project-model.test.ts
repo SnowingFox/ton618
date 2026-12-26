@@ -14,6 +14,7 @@ import {
   popStep,
   popToCreate,
   projectCwdOnTarget,
+  projectFolderLabel,
   projectLocations,
   projectSourceLabel,
   pushStep,
@@ -270,6 +271,14 @@ describe("composer project ↔ machine", () => {
     expect(threadCreateCwd(repo, "tgt-a", "/Users/me/dev/web")).toBe("/Users/me/dev/web");
     expect(threadCreateCwd(folder, "tgt-b", "/srv/web")).toBe("/srv/web");
     expect(threadCreateCwd(null, "tgt-a", "")).toBeUndefined();
+  });
+
+  test("the folder on a computer: its path where the project lives, else that a repository is cloned", () => {
+    expect(projectFolderLabel(repo, "tgt-b")).toBe("~/.ton618/workbench/acme/web");
+    expect(projectFolderLabel(repo, "tgt-a")).toBe("~/dev/web");
+    expect(projectFolderLabel(repo, "tgt-c")).toBe("Clones on first run");
+    expect(projectFolderLabel(folder, "tgt-c")).toBeNull();
+    expect(projectFolderLabel(null, "tgt-a")).toBeNull();
   });
 
   test("project search matches names first, then repo or path", () => {

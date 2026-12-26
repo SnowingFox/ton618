@@ -41,6 +41,7 @@ import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
+import { AddDeviceDialog } from "../machines/devices-section";
 import { AddProjectDialog, CLOUD_PROJECT_TARGET } from "../projects/add-project-dialog";
 import { isAway } from "../devboxes/devbox-utils";
 import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
@@ -90,7 +91,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const workspaceId = activeWorkspaceId || me.data?.activeWorkspaceId || me.data?.workspaceId;
   const bootstrap = useBootstrap({ refetchOnMount: "always", refetchOnWindowFocus: "always" });
   // Creation uses the active workspace's policy, independently of the invited editors.
-  const workspace = bootstrap.isSuccess && bootstrap.fetchStatus === "idle" ? bootstrap.data.workspace : undefined;
+  // Read once since the form opened, it stays known while it is read again.
+  const workspace = bootstrap.isSuccess && (bootstrap.fetchStatus === "idle" || bootstrap.isFetchedAfterMount) ? bootstrap.data.workspace : undefined;
   const allowPrivate = workspace && workspace.id === workspaceId
     ? workspace.allowPrivateThreads
     : undefined;
@@ -111,6 +113,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const [peopleFocused, setPeopleFocused] = React.useState(false);
   const [projectId, setProjectId] = React.useState<string>(NO_PROJECT);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
+  const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
   const [createdProject, setCreatedProject] = React.useState<Project | null>(null);
   const projectTriggerRef = React.useRef<HTMLButtonElement>(null);
   const [harness, setHarness] = React.useState<HarnessId>(composer.harness);
@@ -161,14 +164,14 @@ export function NewWorkstreamForm(): React.JSX.Element {
   const placeProblem = waiting
     ? targetsQuery.isError ? DEVICES_UNKNOWN : undefined
     : projectPlaceProblem(selectedProject, runtime === "cloud" ? "cloud" : (runtimePlace(runtime, targets) ?? {}));
-  const offline = runtime !== IN_CLOUD && isAway(selectedTarget);
   const computers = [
     ...activeMachines
       .filter((m) => !projectPlaceProblem(selectedProject, { machineId: m.id }))
       .map((m) => ({ value: `machine:${m.id}`, name: m.name, kind: "local" as const })),
-    ...deviceTargets.map((t) => menuComputer(t, `target:${t.id}`)),
+    ...deviceTargets.map((t) => menuComputer(t, selectedProject, `target:${t.id}`)),
   ];
   const localWork = useLocalWorkOffer(selectedProject, !waiting && !placeProblem && cloudOn && runtime === "cloud");
+  const offline = localWork.away || (runtime !== IN_CLOUD && isAway(selectedTarget));
   const canCreate = Boolean(trimmedName && !waiting && !placeProblem && !offline && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
 
   const others = React.useMemo(
@@ -260,7 +263,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
           avatar={previewAvatar}
           seed={trimmedName || "workstream"}
           people={previewPeople}
-          visibility={visibility}
+          visibility={onlyYou ? "onlyYou" : visibility}
           runtimeLabel={waiting ? undefined : runtimeLabel}
           runtimeKind={runtimeKind}
           projectName={selectedProject?.name}
@@ -364,6 +367,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 branch={selectedProject?.repoUrl?.trim() ? selectedProject.defaultBranch || "main" : undefined}
                 localWork={localWork}
                 onPick={setPickedRuntime}
+                onAddDevice={targetsQuery.data && (() => setAddDeviceOpen(true))}
               />
             </DialogRow>
 
@@ -525,6 +529,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
         </div>
       </form>
 
+      <AddDeviceDialog open={addDeviceOpen} onOpenChange={setAddDeviceOpen} onStartThread={null} />
       <AddProjectDialog
         open={addProjectOpen}
         onOpenChange={setAddProjectOpen}
