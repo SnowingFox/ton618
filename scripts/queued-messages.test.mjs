@@ -210,6 +210,11 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
         expect(inner).toBe(0);
         const last = app.rows.last();
         expect((await last.boundingBox()).height).toBeLessThan(170);
+        const folded = last.locator('[data-slot="message-collapsible"][data-collapsed]');
+        const lines = await folded.evaluate((el) =>
+          el.clientHeight / parseFloat(getComputedStyle(el.querySelector(".markdown-content")).lineHeight),
+        );
+        expect(lines).toBeCloseTo(3, 1);
         await last.getByRole("button", { name: "Show more" }).click();
         await app.page.waitForTimeout(400);
         expect((await last.boundingBox()).height).toBeGreaterThan(400);

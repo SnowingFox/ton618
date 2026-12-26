@@ -5,16 +5,12 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import type { Components } from "react-markdown"
 import { Button } from "../components/ui/button"
 import { cn } from "../lib/utils"
+import { fitsTextColumns } from "./text-columns"
 
 /** Short values size to their contents. Longer prose can yield space to adjacent
  * columns without shrinking to a single word or CJK character per line. */
 export function isProseCell(text: string): boolean {
-  let units = 0
-  for (const char of text.trim()) {
-    units += /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(char) ? 2 : 1
-    if (units > 22) return true
-  }
-  return false
+  return !fitsTextColumns(text.trim(), 22)
 }
 
 function cellText(node: { value?: unknown; children?: readonly object[] }): string {

@@ -406,7 +406,7 @@ export function ChatHumanMessage({
 /** The bubble style of a human chat message. */
 export function chatBubbleClass(mine: boolean): string {
   return cn(
-    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-[12.5px] leading-[1.55]",
+    "w-fit min-w-0 max-w-full rounded-2xl px-2.5 py-1.5 text-message",
     mine
       ? "rounded-br-md bg-chat-bubble-mine text-chat-bubble-mine-foreground"
       : "rounded-bl-md bg-secondary/80 text-foreground",

@@ -76,7 +76,7 @@ export function CaptainMessageBubble({
         content={body}
         isStreaming={false}
         mode="full"
-        className="text-[12.5px] leading-[1.55] text-foreground [&_li]:leading-[1.55] [&_p]:leading-[1.55]"
+        className="text-foreground"
       />
     </MessageAttachmentsProvider>
   );
