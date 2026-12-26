@@ -37,11 +37,32 @@ describe("a list that can be extended", () => {
     expect(ids(l)).toBe("y b c");
   });
 
-  test("the way back", () => {
+  test("one that moves to the place of another stands behind it", () => {
     const l = list();
-    const undo = l.add({ id: "x", replaces: "a" });
-    undo();
-    expect(ids(l)).toBe("a b c");
+    l.add({ id: "x", replaces: "a", order: 20 });
+    expect(ids(l)).toBe("b x c");
+  });
+
+  test("the way back takes out only that entry, and brings back what it replaced", () => {
+    const l = list();
+    const undoX = l.add({ id: "x", replaces: "a" });
+    const undoY = l.add({ id: "y" });
+    undoX();
+    expect(ids(l)).toBe("a b c y");
     expect(l.replacedBy("a")).toEqual([]);
+    undoX();
+    undoY();
+    expect(ids(l)).toBe("a b c");
+  });
+
+  test("the way back of one of two that follow each other", () => {
+    const l = list();
+    const undoX = l.add({ id: "x", replaces: "b" });
+    const undoY = l.add({ id: "y", replaces: "x" });
+    expect(l.replacedBy("y").map((entry) => entry.id)).toEqual(["x", "b"]);
+    undoY();
+    expect(ids(l)).toBe("a x c");
+    undoX();
+    expect(ids(l)).toBe("a b c");
   });
 });

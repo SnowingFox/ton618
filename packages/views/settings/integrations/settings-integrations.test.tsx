@@ -77,6 +77,15 @@ describe("the integrations in Settings", () => {
     expect(settings("/settings/account/integrations/gitlab")).toContain("The page of the forge");
   });
 
+  test("one whose address differs only in capitals", () => {
+    add({ ...forge, id: "git_hosts", slug: "GitLab", oldPaths: ["/settings/Smithy"] });
+    for (const old of ["integrations/git-hosts", "smithy"]) expect(moved(`/settings/${old}`)).toBe("/settings/account/integrations/GitLab");
+    for (const path of ["gitlab", "GitLab"]) {
+      expect(moved(`/settings/account/integrations/${path}`)).toBeUndefined();
+      expect(settings(`/settings/account/integrations/${path}`)).toContain("The page of the forge");
+    }
+  });
+
   test("one that the workspace shares", () => {
     add({ ...forge, scope: "workspace", order: 5 });
     expect(rowsOn("/settings/integrations")).toEqual(["/settings/integrations/forge", "/settings/integrations/lark"]);

@@ -23,7 +23,7 @@ export interface SettingsIntegration extends ListEntry {
   keywords: readonly string[];
   /** Further things on its page that the search lists on their own. */
   options?: readonly { title: string; keywords: readonly string[] }[];
-  /** Its older addresses, in small letters. They lead to its page, like those of an entry that it replaces. */
+  /** Its older addresses. They lead to its page, like those of an entry that it replaces. */
   oldPaths?: readonly string[];
 }
 
@@ -82,10 +82,11 @@ export function integrationPath({ scope, slug }: Pick<SettingsIntegration, "scop
 
 /** Where an older address (small letters, no slash at the end) leads now. */
 export function integrationMovedTo(path: string): string | undefined {
+  const is = (address: string) => address.toLowerCase() === path;
   const all = settingsIntegrations.all();
-  if (all.some((entry) => integrationPath(entry) === path)) return undefined;
+  if (all.some((entry) => is(integrationPath(entry)))) return undefined;
   const now = all.find((entry) =>
-    [entry, ...settingsIntegrations.replacedBy(entry.id)].some((e) => integrationPath(e) === path || e.oldPaths?.includes(path)),
+    [entry, ...settingsIntegrations.replacedBy(entry.id)].some((e) => is(integrationPath(e)) || e.oldPaths?.some(is)),
   );
   return now && integrationPath(now);
 }

@@ -33,6 +33,7 @@ import {
 import {
   CLOUD_PROJECT_TARGET,
   EMPTY_DRAFT,
+  choose,
   defaultCloneDir,
   draftKind,
   type NewProjectDraft,
@@ -173,7 +174,10 @@ export function useNewProjectFlow({
   }, [onClose]);
 
   const patch = (p: Partial<NewProjectDraft>) =>
-    setDraft((d) => ({ ...d, ...p }));
+    setDraft((d) => {
+      const newAddress = p.gitUrl !== undefined && p.gitUrl !== d.gitUrl;
+      return { ...(newAddress ? choose(d, {}) : d), ...p };
+    });
   const withName = (d: NewProjectDraft, name: string): NewProjectDraft =>
     d.nameTouched ? d : { ...d, name };
 
@@ -376,27 +380,32 @@ export function useNewProjectFlow({
     const t = target === "cloud" ? undefined : target;
     switch (purpose) {
       case "folder":
-        // Clear any picks from a previously selected machine so paths never cross targets (M6).
+        // Picks of this machine stay. Those of another one never cross over (M6).
         setDraft((d) =>
-          d.targetId === targetId
-            ? { ...d, targetId }
-            : { ...d, targetId, path: undefined, folders: undefined },
+          d.targetId === targetId && draftKind(d) === "folder" ? d : choose(d, { targetId }),
         );
         go({ kind: "folder", targetId });
         return;
       case "git-url": {
         const name = repoNameFromUrl(draft.gitUrl ?? "");
         const owner = repoOwnerFromUrl(draft.gitUrl ?? "");
-        setDraft((d) => ({
-          ...withName(d, name),
-          targetId,
-          path: t ? defaultCloneDir(t, { owner, name }) : undefined,
-        }));
+        setDraft((d) =>
+          choose(
+            d,
+            {
+              gitUrl: d.gitUrl,
+              branch: d.gitUrl ? d.branch : undefined,
+              targetId,
+              path: t && defaultCloneDir(t, { owner, name }),
+            },
+            name,
+          ),
+        );
         go({ kind: "create" });
         return;
       }
       case "empty":
-        setDraft((d) => ({ ...d, targetId, path: undefined }));
+        setDraft((d) => choose(d, { targetId }));
         go({ kind: "create" });
         return;
       case "location": {
@@ -434,19 +443,19 @@ export function useNewProjectFlow({
   };
 
   const pickRepo = (repo: NonNullable<NewProjectDraft["repo"]>) => {
-    setDraft((d) => ({
-      ...withName(d, repo.name),
-      repo,
-      targetId:
-        cloudEnabled || !defaultMachine
-          ? CLOUD_PROJECT_TARGET
-          : defaultMachine.id,
-      path:
-        !cloudEnabled && defaultMachine
-          ? defaultCloneDir(defaultMachine, repo)
-          : undefined,
-      branch: repo.defaultBranch,
-    }));
+    const onMachine = cloudEnabled ? undefined : defaultMachine;
+    setDraft((d) =>
+      choose(
+        d,
+        {
+          repo,
+          targetId: onMachine?.id ?? CLOUD_PROJECT_TARGET,
+          path: onMachine && defaultCloneDir(onMachine, repo),
+          branch: repo.defaultBranch,
+        },
+        repo.name,
+      ),
+    );
     go({ kind: "create" });
   };
 
@@ -466,13 +475,9 @@ export function useNewProjectFlow({
       void addLocation(targetId, first);
       return;
     }
-    setDraft((d) => ({
-      ...withName(d, projectNameForPicks(paths)),
-      targetId,
-      path: first,
-      folders: paths.length > 1 ? paths : undefined,
-      branch: undefined,
-    }));
+    setDraft((d) =>
+      choose(d, { targetId, path: first, folders: paths.length > 1 ? paths : undefined }, projectNameForPicks(paths)),
+    );
     go({ kind: "create" });
   };
 
