@@ -4,20 +4,20 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { layOutHostScripts } from "./lighthouse-host-scripts";
+
 // TON-347: a Lighthouse release swaps ton618-server and the `ton` CLI bundle it syncs into cloud
 // sandboxes as one pair. If the release fails after the swap (gateway, ingress check, a rejected
 // restart, a handoff that never takes over), both go back together, including a server or bundle
 // that was absent before. A failed retry of the live revision never breaks the live CLI.
-// The real release() runs; systemd, bun, the gateway and the health endpoint are stand-ins.
+// The real `remote.sh release` runs with the files beside it, as deploy.sh calls it; systemd, bun, the gateway, the
+// database and the health endpoint are stand-ins.
 
-const REPO_ROOT = path.resolve(import.meta.dir, "..");
-const REMOTE = readFileSync(path.join(REPO_ROOT, "deploy/lighthouse/remote.sh"), "utf8");
-const REMOTE_FUNCTIONS = REMOTE.slice(0, REMOTE.lastIndexOf('\ncase "${1:-}" in'));
 const T = 60_000; // generous: the failed-handoff case runs the real 90-step wait (sleep stubbed)
 
 type Prior = { server: boolean; bundle: "link" | "file" | "absent"; cfg?: string };
-type Fail = "none" | "bun-install" | "gateway" | "ingress" | "restart" | "handoff";
-type Run = { rev: string; server: string; cli: string; fail?: Fail; active?: boolean; cfg?: string };
+type Fail = "none" | "bun-install" | "gateway" | "ingress" | "restart" | "handoff" | "hold";
+type Run = { rev: string; server: string; cli: string; fail?: Fail; active?: boolean; cfg?: string; cloud?: boolean };
 
 function makeHost(prior: Prior) {
   const dir = mkdtempSync(path.join(tmpdir(), "ton-release-pair-"));
@@ -25,6 +25,8 @@ function makeHost(prior: Prior) {
   const share = path.join(root, "share", "ton618");
   mkdirSync(path.join(root, "bin"), { recursive: true });
   mkdirSync(path.join(root, "state"), { recursive: true });
+  mkdirSync(path.join(root, "etc"), { recursive: true });
+  writeFileSync(path.join(root, "etc", "env"), "");
   mkdirSync(share, { recursive: true });
   if (prior.server) writeFileSync(path.join(root, "bin", "ton618-server"), "server A\n");
   if (prior.bundle === "link") {
@@ -41,18 +43,24 @@ function release(h: ReturnType<typeof makeHost>, r: Run) {
   const fail = r.fail ?? "none";
   const src = mkdtempSync(path.join(h.dir, "upload-"));
   const tree = mkdtempSync(path.join(h.dir, "tree-"));
-  for (const d of ["apps/docs/.next", "apps/site/.next", "apps/cli", "deploy/lighthouse/gateway"]) {
+  for (const d of ["apps/docs/.next", "apps/site/.next", "apps/cli", "deploy/lighthouse/gateway", "deploy/lighthouse/magpie"]) {
     mkdirSync(path.join(tree, d), { recursive: true });
   }
+  writeFileSync(path.join(tree, "deploy/lighthouse/magpie/magpie-supply"), "#!/bin/sh\n");
   expect(spawnSync("tar", ["-czf", path.join(src, "source.tar.gz"), "-C", tree, "."]).status).toBe(0);
   writeFileSync(path.join(src, "ton618-server"), r.server + "\n");
   const pid = path.join(h.dir, "pid");
   writeFileSync(pid, "100");
+  // What the script reached, in order: a release that fails must have come as far as the step that fails.
+  const steps = path.join(h.dir, "steps");
+  writeFileSync(steps, "");
   const q = JSON.stringify;
   const stubs = `
 ROOT=${q(h.root)}
 STATE=${q(path.join(h.root, "state"))}
 ETC=${q(path.join(h.root, "etc"))}
+step() { echo "$1" >> ${q(steps)}; }
+fails() { [ ${q(fail)} = "$1" ] && step "$1 fails"; }
 log() { :; }
 sleep() { :; }
 chown() { :; }
@@ -61,16 +69,29 @@ config_sum() { echo ${q(r.cfg ?? "cfg-1")}; }
 systemctl() {
   case "$1 \${2:-}" in
   "is-active --quiet") [ ${q(r.active === false ? "no" : "yes")} = yes ] ;;
-  "restart ton618-server") [ ${q(fail)} != restart ] && echo 200 > ${q(pid)} ;;
+  "restart ton618-server") if fails restart; then return 1; fi; step restarted; echo 200 > ${q(pid)} ;;
+  "reload ton618-server") step reloaded ;;
   *) : ;;
   esac
 }
-upgrade_gateway() { [ ${q(fail)} != gateway ]; }
+# The database, asked through docker. Without Cloud nothing is counted; with it a hold can be refused.
+docker() {
+  case "\${!#}" in
+  *"FROM cloud_services"*) echo ${r.cloud ? 1 : 0} ;;
+  *turn_hold_start*) if fails hold; then return 1; fi; step held; echo t ;;
+  *"FROM turn_hold_status"*) echo "t 0 0" ;;
+  *turn_hold_end*) step freed; echo "ended, 0 message(s) waited" ;;
+  *"FROM cloud_sandboxes"*) echo 0 ;;
+  *string_agg*) echo "" ;;
+  *) echo t ;;
+  esac
+}
+upgrade_gateway() { ! fails gateway; }
 /usr/local/sbin/magpie-supply() { :; }
-verify_cloudflared_preview_ingress() { [ ${q(fail)} != ingress ]; }
+verify_cloudflared_preview_ingress() { ! fails ingress; }
 bun() {
   case "$1 \${2:-}" in
-  "install --frozen-lockfile") [ ${q(fail)} != bun-install ] ;;
+  "install --frozen-lockfile") ! fails bun-install ;;
   "run build:cli") mkdir -p apps/cli/dist; [ -z ${q(r.cli)} ] || echo ${q(r.cli)} > apps/cli/dist/cli.js ;;
   *) : ;;
   esac
@@ -78,19 +99,33 @@ bun() {
 /usr/local/bin/bun() { bun "$@"; }
 main_pid() { cat ${q(pid)}; }
 server_health() {
-  [ ${q(fail)} != handoff ] || return 1
+  if fails handoff; then return 1; fi
   echo 200 > ${q(pid)}
   printf '{"pid":"200","revision":"%s","drainingTurns":0,"activeTurns":0}' ${q(r.rev)}
 }
+# The release puts magpie-supply into /usr/local/sbin. Nothing outside the test's own folder is written.
+install() {
+  case "\${!#}" in
+  ${h.dir}/*) command install "$@" ;;
+  /usr/local/sbin/magpie-supply) [ -f "\${*: -2:1}" ] ;;
+  *) echo "the test must not write \${!#}" >&2; return 1 ;;
+  esac
+}
+date() { if [ "$1" = -d ]; then echo 1000; else command date "$@"; fi; } # GNU only as well
 # GNU mv -T is not on every test machine; the swap itself is what is tested.
 mv() { if [ "$1" = -Tf ]; then rm -f "$3"; command mv -f "$2" "$3"; else command mv "$@"; fi; }
 `;
-  const lib = path.join(h.dir, "remote-lib.sh");
-  writeFileSync(lib, REMOTE_FUNCTIONS + "\n" + stubs);
-  return spawnSync("bash", ["-euo", "pipefail", "-c", `source ${q(lib)}; release ${q(src)} ${q(r.rev)}`], {
+  const res = spawnSync("bash", [layOutHostScripts(src, stubs), "release", src, r.rev], {
     encoding: "utf8",
     env: { ...process.env, PATH: process.env.PATH ?? "/usr/bin:/bin" },
   });
+  return { status: res.status, stderr: res.stderr, steps: [...new Set(readFileSync(steps, "utf8").split("\n").filter(Boolean))] };
+}
+
+/** The release failed, and at this step: not before it. */
+function expectFailedAt(res: ReturnType<typeof release>, fail: Fail) {
+  expect(res.status, res.stderr).not.toBe(0);
+  expect(res.steps, res.stderr).toContain(`${fail} fails`);
 }
 
 function inspect(h: ReturnType<typeof makeHost>) {
@@ -144,7 +179,7 @@ describe("Lighthouse release swaps the server and its ton CLI as one pair (TON-3
     for (const fail of ["gateway", "ingress", "handoff"] as const) {
       test(`a ${fail} failure restores binary A and its CLI (prior bundle: ${bundle})`, () => {
         withHost({ server: true, bundle, cfg: "cfg-1" }, (h) => {
-          expect(release(h, { ...B, fail }).status).not.toBe(0);
+          expectFailedAt(release(h, { ...B, fail }), fail);
           const s = inspect(h);
           expect([s.server, s.bundle]).toEqual(["server A", bundle === "absent" ? "absent" : "cli A"]);
         });
@@ -160,7 +195,7 @@ describe("Lighthouse release swaps the server and its ton CLI as one pair (TON-3
   ] as const) {
     test(`a rejected hard restart (${label}) fails the release and restores A+A`, () => {
       withHost({ server: true, bundle: "link", cfg: "cfg-1" }, (h) => {
-        expect(release(h, run as Run).status).not.toBe(0);
+        expectFailedAt(release(h, run as Run), "restart");
         const s = inspect(h);
         expect([s.server, s.bundle, s.state]).toEqual(["server A", "cli A", "cfg-1"]);
       });
@@ -176,11 +211,32 @@ describe("Lighthouse release swaps the server and its ton CLI as one pair (TON-3
     });
   }, T);
 
+  // Where Cloud is on, hold-turns.sh decides (TON-429): no hot reload, new turns are held around the restart.
+  test("with Cloud on the server is restarted under a hold, which ends after it", () => {
+    withHost({ server: true, bundle: "link", cfg: "cfg-1" }, (h) => {
+      const res = release(h, { ...B, cloud: true });
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.steps).toEqual(["held", "restarted", "freed"]);
+      const s = inspect(h);
+      expect([s.server, s.bundle]).toEqual(["server B", "cli B"]);
+    });
+  }, T);
+
+  test("with Cloud on and no hold nothing is restarted, and A+A come back", () => {
+    withHost({ server: true, bundle: "link", cfg: "cfg-1" }, (h) => {
+      const res = release(h, { ...B, cloud: true, fail: "hold" });
+      expectFailedAt(res, "hold");
+      expect(res.steps).not.toContain("restarted");
+      const s = inspect(h);
+      expect([s.server, s.bundle]).toEqual(["server A", "cli A"]);
+    });
+  }, T);
+
   // Review v2 L2: a failed first install leaves neither half behind.
   for (const fail of ["restart", "ingress"] as const) {
     test(`a failed first install (${fail}) leaves no server and no CLI`, () => {
       withHost({ server: false, bundle: "absent" }, (h) => {
-        expect(release(h, { ...B, fail, active: false }).status).not.toBe(0);
+        expectFailedAt(release(h, { ...B, fail, active: false }), fail);
         const s = inspect(h);
         expect([s.server, s.bundle]).toEqual(["absent", "absent"]);
       });
@@ -189,7 +245,9 @@ describe("Lighthouse release swaps the server and its ton CLI as one pair (TON-3
 
   test("a build that produced no CLI bundle fails before anything is swapped", () => {
     withHost({ server: true, bundle: "link", cfg: "cfg-1" }, (h) => {
-      expect(release(h, { ...B, cli: "" }).status).not.toBe(0);
+      const res = release(h, { ...B, cli: "" });
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toContain("the ton CLI bundle was not built");
       const s = inspect(h);
       expect([s.server, s.bundle]).toEqual(["server A", "cli A"]);
     });
@@ -203,7 +261,7 @@ describe("Lighthouse release swaps the server and its ton CLI as one pair (TON-3
       const first = release(h, A);
       expect(first.status, first.stderr).toBe(0);
       const live = realpathSync(path.join(h.root, "current"));
-      expect(release(h, { ...A, active: true, fail: "bun-install" }).status).not.toBe(0);
+      expectFailedAt(release(h, { ...A, active: true, fail: "bun-install" }), "bun-install");
       const s = inspect(h);
       expect([s.server, s.bundle]).toEqual(["server A", "cli A"]);
       // The live release dir (site, docs, routes.json) was not rebuilt in place either.
