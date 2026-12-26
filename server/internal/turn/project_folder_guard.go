@@ -51,7 +51,11 @@ type projectPlace struct {
 // starts. A project that is not on the target and has no repository to clone is a
 // *ProjectFolderError.
 func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, tgtCfg protocol.ExecutionTarget, execTarget target.ExecutionTarget, proj protocol.Project, cwd string) (projectPlace, error) {
-	place := projectPlace{sameTarget: projectOnTarget(proj, thread.TargetID), cwd: strings.TrimSpace(cwd)}
+	here, err := c.projectFolderCounts(ctx, thread, proj)
+	place := projectPlace{sameTarget: here, cwd: strings.TrimSpace(cwd)}
+	if err != nil {
+		return place, err
+	}
 	if why := proj.PlaceProblem(tgtCfg); why != "" {
 		return place, folderError(protocol.CheckoutFixRetry, "%s", why)
 	}
@@ -77,7 +81,7 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		}
 		return place, nil
 	}
-	if own != "" && !sameCleanPath(place.cwd, place.recorded) && (sameCleanPath(place.cwd, own) || strings.HasPrefix(path.Clean(place.cwd), strings.TrimRight(path.Clean(own), "/")+"/")) {
+	if !sameCleanPath(place.cwd, place.recorded) && inFolder(place.cwd, own) {
 		// A project path from another target doesn't exist here.
 		place.cwd = ""
 	}
@@ -93,6 +97,38 @@ func (c *Coordinator) placeProject(ctx context.Context, thread protocol.Thread, 
 		place.cwd = place.recorded
 	}
 	return place, nil
+}
+
+// projectFolderCounts reports whether proj.Cwd is a folder for thread on its computer: when the project is there, and also
+// after it moved away, for a thread that already worked in it, and for its side threads. Its uncommitted work is there
+// (TON-509). Other threads get a clone.
+func (c *Coordinator) projectFolderCounts(ctx context.Context, thread protocol.Thread, proj protocol.Project) (bool, error) {
+	if projectOnTarget(proj, thread.TargetID) {
+		return true, nil
+	}
+	store, ok := c.store.(SessionOriginStore)
+	if own := strings.TrimSpace(proj.Cwd); !ok || own == "" || strings.TrimSpace(proj.RepoURL) == "" || isCloudThreadTarget(thread) {
+		return false, nil
+	}
+	for _, id := range []string{thread.ID, strings.TrimSpace(thread.ParentThreadID)} {
+		if id == "" {
+			continue
+		}
+		last, err := store.GetThreadSessionOrigin(ctx, id)
+		if err != nil {
+			return false, projectUnreadable() // a clone would hide that work
+		}
+		if last != nil && last.TargetID == thread.TargetID && inFolder(last.Cwd, proj.Cwd) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// inFolder reports whether p is dir or a path in it.
+func inFolder(p, dir string) bool {
+	p, dir = strings.TrimSpace(p), strings.TrimSpace(dir)
+	return sameCleanPath(p, dir) || p != "" && dir != "" && strings.HasPrefix(path.Clean(p), strings.TrimRight(path.Clean(dir), "/")+"/")
 }
 
 // ThreadFolder is the folder a thread works in on its device.

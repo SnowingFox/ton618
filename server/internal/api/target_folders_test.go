@@ -662,3 +662,49 @@ func TestAProjectInTheCloudOpensNoFolderOnAComputer(t *testing.T) {
 	}
 	read("after it moved to the cloud")
 }
+
+// A thread that worked in the project's folder keeps it when the project moves to the cloud. That opens the folder to nobody
+// who only sees the project (TON-509).
+func TestAThreadKeepsItsFolderWhenTheProjectMovesToTheCloud(t *testing.T) {
+	f := newSharingFixture(t)
+	disk := newFolderDisk(t)
+	f.srv.nodeHub.RegisterEmbedded(node.NewEmbeddedLocalNode("node-"+f.teamWS.ID, f.teamWS.ID, "", ""))
+	tgt, err := f.store.GetTarget(f.ctx, "tgt-"+f.teamWS.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proj, err := f.store.CreateProject(f.ctx, protocol.Project{WorkspaceID: f.teamWS.ID, Name: "Repo", TargetID: tgt.ID, Cwd: disk.repo, CreatedByUserID: f.editor.ID, RepoURL: "https://github.com/acme/widgets.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := func(worked bool) protocol.Thread {
+		t.Helper()
+		th, err := f.store.CreateThread(f.ctx, protocol.Thread{WorkspaceID: f.teamWS.ID, ProjectID: proj.ID, TargetID: tgt.ID, Title: "t", Harness: protocol.HarnessClaudeCode, Visibility: "private", CreatedByUserID: f.editor.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if worked {
+			if err := f.store.PutThreadSessionOrigin(f.ctx, th.ID, protocol.SessionOrigin{Harness: th.Harness, SessionID: "s", TargetID: tgt.ID, Cwd: disk.repo}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return th
+	}
+	old, fresh := thread(true), thread(false)
+	if rec := f.do(f.viewerTok, f.teamWS.ID, http.MethodPatch, "/api/projects/"+proj.ID, map[string]any{"targetId": "cloud"}); rec.Code != http.StatusOK {
+		t.Fatalf("to the cloud: %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range []struct {
+		name, token, thread string
+		want                int
+	}{
+		{"its person, in the thread that worked there", f.editorTok, old.ID, http.StatusOK},
+		{"its person, in a thread that never did", f.editorTok, fresh.ID, http.StatusNotFound},
+		{"somebody who only sees the project", f.viewerTok, "", http.StatusNotFound},
+		{"the same, with the thread's id", f.viewerTok, old.ID, http.StatusNotFound},
+	} {
+		if status, _, body := (folderCall{method: "GET", path: "/file?path=main.txt"}).in(f, c.token, tgt.ID, c.thread, disk.repo); status != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, status, body, c.want)
+		}
+	}
+}
