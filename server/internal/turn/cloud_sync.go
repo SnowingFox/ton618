@@ -696,7 +696,8 @@ func (c *Coordinator) CaptureCloudChanges(ctx context.Context, sandboxNodeID str
 	row.HandoffSHA256 = pullBundle.ArchiveSHA256
 	row.HandoffSummary = pullBundle.Summary
 	row.HandoffAt, row.ExpiresAt = &now, &exp
-	if err := storeSync(ctx, ss, row); err != nil { // the patch below may take the rest of the time
+	row.ChangesetBlobKey, row.ChangesetSHA256, row.ChangesetBytes, row.ChangesetSummary, row.ChangesetAt = "", "", 0, cloudsync.Summary{}, nil // of the save before
+	if err := storeSync(ctx, ss, row); err != nil {                                                                                            // the patch below may take the rest of the time
 		return true, "", err
 	}
 

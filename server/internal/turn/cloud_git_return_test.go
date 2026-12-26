@@ -225,6 +225,9 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		if _, _, err := e.coord.CaptureCloudChanges(node.short, node.id, th, th.WorktreePath); err != nil {
 			t.Fatal(err)
 		}
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.ChangesetBlobKey != "" || row.ChangesetAt != nil {
+			t.Errorf("the patch of the save before is still offered: %q, %v", row.ChangesetBlobKey, err)
+		}
 		th = back(t, e)
 		if th.WorktreePath == "" || readFileStr(t, th.WorktreePath, "mine.txt") != "newer than the last save\n" {
 			t.Errorf("the newest work isn't there: %+v", th.CheckoutStatus)
@@ -302,6 +305,54 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 			e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
 			if st := e.send(); ran == "" || ran == dev || readFileStr(t, dev, "mine.txt") != "mine\n" {
 				t.Errorf("the agent ran in %q, the person's folder is %q; the thread shows %+v", ran, dev, st)
+			}
+		})
+	}
+}
+
+// A copied folder's changes wait for a device that is offline. The next turn there has them, in a workstream as in a thread, and
+// a workstream's own folder gets nothing (TH-2784's review).
+func TestFolderChangesWaitForTheDevice(t *testing.T) {
+	for name, stream := range map[string]bool{"a thread": false, "a workstream": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, dev := context.Background(), filepath.Join(t.TempDir(), "notes")
+			writeFile(t, dev, "note.txt", "before\n")
+			runGit(t, dev, "init", "-q", "-b", "main")
+			runGit(t, dev, "add", ".")
+			runGit(t, dev, "commit", "-qm", "no remote")
+			e := newCodeEnv(t, protocol.Project{Name: "notes", Cwd: dev}, &db.CloudThreadSyncRow{Mode: "folder", HandoffSourcePath: dev, FolderName: "notes"})
+			if stream {
+				e.asWorkstream()
+			}
+			rt, _ := e.resolver.GetNode(e.devTgt.NodeID)
+			device := realDevice{rt.(*syncNodeRuntime), target.NewLocalTarget(dev, filepath.Join(t.TempDir(), "worktrees"), nil)}
+			note := e.onTurn
+			e.onTurn = func(req harness.TurnRequest) { note(req); writeFile(t, req.Cwd, "note.txt", "after\n") }
+			e.wantRunning(e.send())
+			th, err := e.pg.GetThread(ctx, e.th.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			th.TargetID, th.RunOn, th.Branch, th.WorktreePath, th.Cwd = e.devTgt.ID, "target", "", "", dev
+			if th, err = e.pg.UpdateThread(ctx, th); err != nil {
+				t.Fatal(err)
+			}
+			e.resolver.setOnline(e.devTgt.NodeID, nil)
+			if _, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", th.TargetID, dev); err != nil || applied {
+				t.Fatalf("applied %v, %v", applied, err)
+			}
+			e.resolver.setOnline(e.devTgt.NodeID, device)
+			var ran, seen string
+			e.onTurn = func(req harness.TurnRequest) { ran, seen = req.Cwd, readFileStr(t, dev, "note.txt") }
+			st := e.send()
+			if ran == "" || seen != "after\n" {
+				t.Errorf("the agent ran in %q and found %q; the thread shows %+v", ran, seen, st)
+			}
+			if _, err := os.Stat(filepath.Join(ran, "note.txt")); stream && ran != dev && err == nil {
+				t.Errorf("the workstream's own folder %q got the file", ran)
+			}
+			if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.ChangesetAppliedAt == nil {
+				t.Errorf("stored: %+v, %v", row, err)
 			}
 		})
 	}

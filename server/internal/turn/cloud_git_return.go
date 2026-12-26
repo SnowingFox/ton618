@@ -237,6 +237,8 @@ func (c *Coordinator) returnBotWork(ctx context.Context, l turnLaunch, thread *p
 		c.failMissingCode(l, c.newCheckoutReporter(*thread, protocol.Project{ID: thread.ProjectID}, l.tgtCfg), err)
 		return false
 	}
+	// Changes of a copied folder wait for the device too. They go to the project, never to the workstream's own folder.
+	c.maybeApplyPendingCloudChanges(ctx, *thread, TurnActingUser(*thread, l.input.UserID), l.tgtCfg, ws.botCheckout.path)
 	ws.effectiveCwd = firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), ws.effectiveCwd)
 	return true
 }
