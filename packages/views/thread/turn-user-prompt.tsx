@@ -423,7 +423,7 @@ export function TurnUserPrompt({
                 submitEditedUser();
               }
             }}
-            className="block field-sizing-fixed min-h-0 max-h-[260px] w-full resize-none rounded-none border-0 bg-transparent px-0 py-0 text-[13.5px] leading-relaxed text-foreground shadow-none outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0"
+            className="block field-sizing-fixed min-h-0 max-h-[260px] w-full resize-none rounded-none border-0 bg-transparent px-0 py-0 text-message text-foreground shadow-none outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0"
           />
           <div className="flex items-center justify-between gap-1.5">
             <Pressable
@@ -507,7 +507,7 @@ export function TurnUserPrompt({
           <div
             data-slot="user-message"
             onDoubleClick={readOnly || waiting ? undefined : startEditingUser}
-            className="max-w-full rounded-2xl bg-secondary/75 px-3 py-2 text-[12.5px] leading-[1.55] text-foreground"
+            className="max-w-full rounded-2xl bg-secondary/75 px-3 py-2 text-message text-foreground"
           >
             {turn.attachments && turn.attachments.length > 0 && (
               <AttachmentThumbnails
