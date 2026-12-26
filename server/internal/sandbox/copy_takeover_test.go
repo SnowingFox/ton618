@@ -5,10 +5,12 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
+	"github.com/SnowingFox/ton618/server/internal/sandbox/providers/fake"
 )
 
 // awakeAfterCopy has a sandbox of usr-a that a copy left running, because the provider refused both pauses. Beside it others
@@ -44,7 +46,8 @@ func awakeAfterCopy(t *testing.T, most, others int) (*env, *sandbox.Service, db.
 	return e, svc, left
 }
 
-// Every way to use a sandbox that a copy left running takes one of the person's places first, as if it slept (TON-497).
+// Every way to use a sandbox that a copy left running asks for credits and takes one of the person's places first, as if it slept
+// (TON-497).
 func TestWhoeverTakesASandboxOverNeedsAPlace(t *testing.T) {
 	ctx := context.Background()
 	who := sandbox.Actor{Kind: protocol.CloudActorUser, ID: "usr-a"}
@@ -116,7 +119,55 @@ func TestWhoeverTakesASandboxOverNeedsAPlace(t *testing.T) {
 					t.Errorf("%d of theirs run", n)
 				}
 			})
+			t.Run("there is one, but no credits", func(t *testing.T) {
+				e, svc, r := awakeAfterCopy(t, 2, 1)
+				e.bill.deny = true
+				if err := take(svc, e, r); !errors.Is(err, sandbox.ErrOutOfCredits) {
+					t.Fatalf("%v", err)
+				}
+				if got := e.get(r.ID); !got.AwakeAfterCopy() || got.BusyHolder != "" || got.UseCount != r.UseCount || got.MeteredAt == nil != (r.MeteredAt == nil) || got.MeteredAt != nil && !got.MeteredAt.Equal(*r.MeteredAt) {
+					t.Errorf("a refusal changed it: %s, copy %d, held by %q, used %d, metered at %v", got.State, got.CopyOp, got.BusyHolder, got.UseCount, got.MeteredAt)
+				}
+				if n := e.runningOf("usr-a"); n != 1 {
+					t.Errorf("%d of theirs run", n)
+				}
+			})
 		})
+	}
+}
+
+// screen has a desktop, and counts what the server asks of it.
+type screen struct {
+	*fake.Driver
+	asked int
+}
+
+func (d *screen) Capabilities() sandbox.Capabilities {
+	c := d.Driver.Capabilities()
+	c.Desktop, c.Ports = true, true
+	return c
+}
+
+func (d *screen) Connect(ctx context.Context, m sandbox.CallMeta, ref string, timeout time.Duration) (sandbox.Conn, sandbox.Info, sandbox.CallResult, error) {
+	d.asked++
+	return d.Driver.Connect(ctx, m, ref, timeout)
+}
+
+func (d *screen) ResizeDesktop(context.Context, sandbox.CallMeta, sandbox.Conn, int, int) (sandbox.DesktopStatus, error) {
+	d.asked++
+	return sandbox.DesktopStatus{}, nil
+}
+
+// A page that was open before the pause still sends the size of its window, and loads from a port. To them it sleeps.
+func TestADesktopFromBeforeTheCopyGetsNothing(t *testing.T) {
+	ctx := context.Background()
+	e, _, r := awakeAfterCopy(t, 2, 1)
+	var d *screen
+	svc := e.serves(func(f *fake.Driver) sandbox.Driver { d = &screen{Driver: f}; return d })
+	_, resize := svc.ResizeDesktop(ctx, r.ID, 1280, 720)
+	_, port := svc.PortTarget(ctx, r.ID, 3000, "/", false)
+	if !errors.Is(resize, db.ErrConflict) || !errors.Is(port, db.ErrConflict) || d.asked != 0 || !e.get(r.ID).AwakeAfterCopy() {
+		t.Errorf("resize: %v, port: %v, the provider was asked %d times", resize, port, d.asked)
 	}
 }
 
