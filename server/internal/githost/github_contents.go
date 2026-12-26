@@ -58,6 +58,8 @@ func (g *GitHubProvider) File(ctx context.Context, ref RepoRef, auth AuthContext
 		return File{}, err
 	case !found:
 		return File{}, ErrNoSuchFile
+	case size > 0 && len(content) == 0: // from 1 MB on GitHub gives the size alone
+		return File{}, ErrFileTooLarge
 	}
 	return File{Content: content, Size: size, Truncated: truncated}, nil
 }

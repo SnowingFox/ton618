@@ -85,7 +85,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 			writeJSON(w, http.StatusOK, ov)
 		case errors.Is(err, errCloudProject):
 			_, message := s.repositoryProblem(r, proj, rerr)
-			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, Commits: []protocol.ProjectCommit{}, RemoteURL: proj.RepoURL, Error: message})
+			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, IsGitRepo: !proj.LocalFolder, Commits: []protocol.ProjectCommit{}, RemoteURL: proj.RepoURL, Error: message})
 		default:
 			writeNoProjectDevice(w, proj, err)
 		}

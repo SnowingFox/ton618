@@ -25,7 +25,7 @@ func (s *Server) CheckCodeProvider() error {
 
 // onProvider reports whether a project's address is on a host that this server works with.
 func (s *Server) onProvider(repoURL string) bool {
-	ref, err := githost.ParseURL(repoURL)
+	ref, err := githost.ParseURL(githost.Address(repoURL)) // old projects have GitHub's short addresses too
 	return err == nil && s.storedGitHosts().Knows(ref)
 }
 

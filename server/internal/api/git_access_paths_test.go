@@ -37,12 +37,12 @@ func TestRepositoryReadsFollowThePerson(t *testing.T) {
 		"/api/integrations/github/repos":                  "acme/api",
 	} {
 		for person, sees := range map[string]bool{f.ada: true, f.bob: true} {
-			if rec := f.call("GET", path, f.session(person), ""); strings.Contains(rec.Body.String(), secret) != sees {
+			if rec := f.call("GET", path, f.inApp(person), ""); strings.Contains(rec.Body.String(), secret) != sees {
 				t.Errorf("%s as %s: %d %s", path, person, rec.Code, rec.Body)
 			}
 		}
 		for _, person := range []string{f.eve, f.dan} {
-			if rec := f.call("GET", path, f.session(person), ""); strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), "rivate ") {
+			if rec := f.call("GET", path, f.inApp(person), ""); strings.Contains(rec.Body.String(), secret) || strings.Contains(rec.Body.String(), "rivate ") {
 				t.Errorf("%s shows %s a private repository: %s", path, person, rec.Body)
 			}
 		}

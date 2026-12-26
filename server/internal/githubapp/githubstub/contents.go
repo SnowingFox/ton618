@@ -32,6 +32,9 @@ func (g *GitHub) contentRoutes(mux *http.ServeMux) {
 		if !ok {
 			return nil
 		}
+		if len(text) > 1<<20 { // as GitHub does it
+			return map[string]any{"type": "file", "path": path, "size": len(text), "encoding": "none", "content": ""}
+		}
 		return map[string]any{"type": "file", "path": path, "size": len(text), "encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(text))}
 	}
 	mux.HandleFunc("GET /repos/{owner}/{name}/readme", read("contents", func(repo Repo, _ *http.Request) any { return file(repo, "README.md") }))

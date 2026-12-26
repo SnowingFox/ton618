@@ -107,7 +107,8 @@ func (s *Server) openChangeRequestWrite(w http.ResponseWriter, r *http.Request, 
 
 // hostAuth names the person of a request to a Git host.
 func (s *Server) hostAuth(r *http.Request, workspaceID, person string, write bool) githost.AuthContext {
-	return githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: person, Confirmed: person != "" && person == s.causedBy(r), Write: write, AllowAnonymous: !write}
+	cause := s.cause(r)
+	return githost.AuthContext{WorkspaceID: workspaceID, ActingUserID: person, Confirmed: person != "" && person == cause.By, SignIn: signInOf(person, cause), Write: write, AllowAnonymous: !write}
 }
 
 // changeRequestWritten records a write that worked.

@@ -9,13 +9,15 @@ import (
 // that can do it also is a ContentProvider. The others are read from a thread or a checkout only.
 
 // ContentProvider reads a branch of a repository ("" = its default branch) as the person of auth. It is only asked for a person
-// who looks at a project themself (auth.Confirmed) and whom the host's Access has let read the repository, never for an agent or
-// an API key.
+// who looks at a project themself, in the web or the desktop app (auth.Confirmed and auth.SignIn; on a server without sign-in its
+// owner, with SignIn ""), and whom the host's Access has let read the repository. Never for an agent, an API key or the sign-in of
+// the command line, which an agent on that computer can use.
 type ContentProvider interface {
 	// Overview is the README and the latest commits. What the host didn't tell is missing in it; an error means that it told
 	// nothing.
 	Overview(ctx context.Context, ref RepoRef, auth AuthContext, q OverviewQuery) (Overview, error)
-	// File is one file, cut at max bytes. ErrNoSuchFile when there is none, also for a folder.
+	// File is one file, cut at max bytes. ErrNoSuchFile when there is none, also for a folder, and ErrFileTooLarge when the
+	// host doesn't hand out one of that size.
 	File(ctx context.Context, ref RepoRef, auth AuthContext, branch, path string, max int) (File, error)
 }
 
@@ -26,8 +28,12 @@ type FileListProvider interface {
 	Files(ctx context.Context, ref RepoRef, auth AuthContext, branch, query string, limit int) ([]FileEntry, error)
 }
 
-// ErrNoSuchFile: the branch has no such file.
-var ErrNoSuchFile = errors.New("no such file in the repository")
+var (
+	// ErrNoSuchFile: the branch has no such file.
+	ErrNoSuchFile = errors.New("no such file in the repository")
+	// ErrFileTooLarge: the file is there, and asking again doesn't help.
+	ErrFileTooLarge = errors.New("the Git host doesn't hand out a file of this size")
+)
 
 // OverviewQuery says how much of an overview is needed.
 type OverviewQuery struct {

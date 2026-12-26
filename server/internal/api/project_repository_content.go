@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/auth"
@@ -15,7 +14,7 @@ import (
 )
 
 // A project without a computer, or whose computer is away, is read from its Git host: the default branch, as the person who
-// asks (TON-505). Which host it is doesn't matter here. An agent and an API key get nothing: an agent reads its checkout.
+// asks (TON-505). Which host it is doesn't matter here. Only the web and the desktop app show it: an agent reads its checkout.
 
 // repositoryReadTime bounds one page of a project.
 const repositoryReadTime = 12 * time.Second
@@ -23,8 +22,15 @@ const repositoryReadTime = 12 * time.Second
 // errNoContents: the host's files are only read from a checkout.
 var errNoContents = errors.New("this Git host doesn't show files without a checkout")
 
-// errPeopleOnly: an agent or an API key asked.
-var errPeopleOnly = errors.New("only a signed-in person can read a repository here")
+// errAppOnly: an agent, an API key or the command line asked.
+var errAppOnly = errors.New("a repository is only shown in the web and the desktop app")
+
+// asksInApp reports whether a person asks in the web or the desktop app, or as the owner of a server without sign-in. The command
+// line isn't enough: an agent on that computer can use its sign-in, and doesn't have to say that it is one.
+func asksInApp(r *http.Request) bool {
+	p := auth.FromContext(r.Context())
+	return !namesItsThread(r) && (p.Kind == auth.PrincipalLocalOwner || p.SignIn().InApp())
+}
 
 // projectRepository is a project's repository, as one person reads it.
 type projectRepository struct {
@@ -36,12 +42,12 @@ type projectRepository struct {
 // openProjectRepository finds the repository and the person's access to it. Without access the error is a
 // *githost.AccessError.
 func (s *Server) openProjectRepository(ctx context.Context, r *http.Request, proj protocol.Project) (out projectRepository, err error) {
-	if s.isAgentRequest(r) || auth.FromContext(r.Context()).APIKeyID != "" {
-		return out, errPeopleOnly
+	if !asksInApp(r) {
+		return out, errAppOnly
 	}
 	reg, person := s.gitHostRegistry(), s.callerUserID(r)
 	out.auth = s.hostAuth(r, proj.WorkspaceID, person, false)
-	ref, provider, err := reg.Resolve(ctx, strings.TrimSpace(proj.RepoURL), out.auth)
+	ref, provider, err := reg.Resolve(ctx, githost.Address(proj.RepoURL), out.auth)
 	out.ref = ref
 	if errors.Is(err, githost.ErrHostUnsupported) {
 		return out, errNoContents
@@ -54,7 +60,7 @@ func (s *Server) openProjectRepository(ctx context.Context, r *http.Request, pro
 		return out, errNoContents
 	}
 	out.host = host
-	access, err := s.gitAccessFor(s.causeOf(r), gitAccessRequest{WorkspaceID: proj.WorkspaceID, PersonID: person, RepoURL: proj.RepoURL, API: true})
+	access, err := s.gitAccessFor(s.causeOf(r), gitAccessRequest{WorkspaceID: proj.WorkspaceID, PersonID: person, RepoURL: githost.Address(proj.RepoURL), API: true})
 	if err != nil {
 		return out, err
 	}
@@ -150,21 +156,27 @@ func readsRepository(why error) bool {
 
 // repositoryProblem says why a repository couldn't be read: what is missing, or that its host is silent.
 func (s *Server) repositoryProblem(r *http.Request, proj protocol.Project, err error) (about githost.Integration, message string) {
-	ref, _ := githost.ParseURL(proj.RepoURL)
+	ref, _ := githost.ParseURL(githost.Address(proj.RepoURL))
 	about = s.gitHostRegistry().About(ref)
 	var denied *githost.AccessError
 	switch {
-	case errors.Is(err, errPeopleOnly):
-		message = "Only a signed-in person can read a repository here"
+	case errors.Is(err, errAppOnly):
+		message = "This is only shown in the web and the desktop app"
+	case errors.Is(err, githost.ErrFileTooLarge):
+		message = "This file is too large to show here"
 	case proj.LocalFolder:
 		message = folderGone
-	case errors.As(err, &denied):
-		message, _ = s.gitAccessAnswer(r, denied.Access)
-	case errors.Is(err, errNoContents), errors.Is(err, githost.ErrInvalidURL):
+	case errors.As(err, &denied) && !denied.Access.Usable():
+		access := denied.Access
+		if access.About.Name == "" { // the host refused it itself
+			access.About = about
+		}
+		message, _ = s.gitAccessAnswer(r, access)
+	case denied != nil, errors.Is(err, errNoContents), errors.Is(err, githost.ErrInvalidURL): // denied: it is public, and only git may read it
 		message = "Files of this Git host are only read from a checkout. Open a thread, or connect a device that has one"
 	case errors.Is(err, githost.ErrNotConfigured):
 		message = about.Name + " isn't set up on this server"
-	case githubapp.IsGitHubError(err):
+	case githubapp.IsGitHubError(err) && !gitHostAway(err):
 		message = githubErrorMessage(err)
 	default:
 		message = gitHostProblem(about.Name, err)
@@ -173,23 +185,22 @@ func (s *Server) repositoryProblem(r *http.Request, proj protocol.Project, err e
 }
 
 // writeRepositoryProblem answers a request for files of a repository that couldn't be read. why is the reason that its
-// computer isn't asked: one that is away, or somebody else's, matters more than the access to its Git host.
+// computer isn't asked. One that is away, or somebody else's, stays the reason unless the Git host has told about the file.
 func (s *Server) writeRepositoryProblem(w http.ResponseWriter, r *http.Request, proj protocol.Project, why, err error) {
 	var denied *githost.AccessError
-	noAccess := errors.As(err, &denied) || errors.Is(err, errNoContents) || errors.Is(err, githost.ErrInvalidURL) || errors.Is(err, githost.ErrNotConfigured)
 	about, message := s.repositoryProblem(r, proj, err)
 	switch {
-	case errors.Is(err, errPeopleOnly) && errors.Is(why, errCloudProject):
-		writeError(w, http.StatusForbidden, "forbidden", message)
-	case errors.Is(err, errPeopleOnly):
-		writeNoProjectDevice(w, proj, why)
 	case errors.Is(err, githost.ErrNoSuchFile):
 		writeError(w, http.StatusNotFound, "not_found", "file not found")
-	case noAccess && !errors.Is(why, errCloudProject):
+	case errors.Is(err, githost.ErrFileTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "file_too_large", message)
+	case !errors.Is(why, errCloudProject):
 		writeNoProjectDevice(w, proj, why)
+	case errors.Is(err, errAppOnly):
+		writeError(w, http.StatusForbidden, "forbidden", message)
 	case proj.LocalFolder:
 		writeError(w, http.StatusConflict, errCodeDeviceOnly, message)
-	case noAccess:
+	case errors.As(err, &denied), errors.Is(err, errNoContents), errors.Is(err, githost.ErrInvalidURL), errors.Is(err, githost.ErrNotConfigured):
 		writeError(w, http.StatusConflict, firstNonEmpty(about.Codes.NoAccess, "checkout_required"), message)
 	default:
 		writeError(w, http.StatusBadGateway, about.CodeFailed(), message)
