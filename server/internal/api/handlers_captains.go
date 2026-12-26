@@ -502,23 +502,21 @@ func (s *Server) handleCreateCaptain(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments) > 0) && s.coordinator != nil {
-		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
-		if status == 0 {
-			boundAtts = s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts)
-			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
-				Message:     in.InitialMessage,
-				Attachments: boundAtts,
-				UserID:      uid,
-			}.CausedAs(s.cause(r))); err == nil {
-				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
-					created = refreshed
-				}
-			}
+		var ok bool
+		created, first, ok = s.sendFirstMessage(w, r, created, nil, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
+			return turn.StartTurnInput{Message: in.InitialMessage, Attachments: s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), UserID: uid}.CausedAs(s.cause(r))
+		})
+		if !ok {
+			return
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, s.buildCaptainCard(ctx, created, s.callerUserID(r)))
+	writeJSON(w, http.StatusCreated, struct {
+		protocol.CaptainCard
+		FirstMessage *protocol.FirstMessage `json:"firstMessage,omitempty"`
+	}{s.buildCaptainCard(ctx, created, s.callerUserID(r)), first})
 }
 
 func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {

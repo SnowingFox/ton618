@@ -585,26 +585,25 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// If initialMessage (or attachments) was supplied, immediately launch the first turn and return the updated thread.
+	var first *protocol.FirstMessage
 	if (strings.TrimSpace(in.InitialMessage) != "" || len(in.Attachments)+len(shared) > 0) && s.coordinator != nil {
-		boundAtts, status, _, _ := s.resolveUploadedAttachments(ctx, r, created.ID, in.Attachments)
-		if status == 0 {
-			boundAtts = append(s.saveOwnerAttachmentsToDrive(ctx, r, created, boundAtts), shared...)
+		var ok bool
+		created, first, ok = s.sendFirstMessage(w, r, created, linkedIssue, in.Attachments, func(bound []protocol.TurnAttachment) turn.StartTurnInput {
 			// A captain's brief to its new crew is the captain's message (TON-349).
 			msg, src := s.captainBrief(r, created, in.InitialMessage, len(shared) > 0)
-			if _, err := s.coordinator.StartOrHold(ctx, created.ID, turn.StartTurnInput{
+			return turn.StartTurnInput{
 				Message:     msg,
-				Attachments: boundAtts,
+				Attachments: append(s.saveOwnerAttachmentsToDrive(ctx, r, created, bound), shared...),
 				UserID:      callerUserID,
 				Source:      src,
-			}.CausedAs(s.cause(r))); err == nil {
-				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
-					created = refreshed
-				}
-			}
+			}.CausedAs(s.cause(r))
+		})
+		if !ok {
+			return
 		}
 	}
 
-	writeCreatedCrew(w, created, crewSandbox, running)
+	writeCreatedCrew(w, created, first, crewSandbox, running)
 }
 
 func slugifyBranchSegment(raw string, maxLen int) string {

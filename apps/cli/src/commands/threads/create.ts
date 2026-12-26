@@ -1,4 +1,5 @@
 import type { CreateThreadInput } from '@ton618/core/api';
+import { firstMessageStored } from '@ton618/core/protocol';
 import { isJsonMode, shouldColorize } from '../../cli/ai-mode';
 import { writeJson, writeLine } from '../../cli/ai-output';
 import { optString } from '../../cli/args';
@@ -140,5 +141,9 @@ export const runThreadsCreateCommand = async (
       `Before this one: ${runningText(running)}.${full ? ' It starts when one of them is idle or done. Share a sandbox (--sandbox share) or wait instead of starting more.' : ''}`
     );
   }
+  if (initialMessage && !firstMessageStored(created)) {
+    writeLine(runtime, `This server didn't confirm that it has the first message. Look before you send it again: ton threads show ${created.code || created.id}`);
+  }
+  if (created.firstMessage?.waits) writeLine(runtime, `Its first message waits: ${created.firstMessage.waits}.`);
   return 0;
 };

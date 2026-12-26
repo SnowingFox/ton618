@@ -13,10 +13,8 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  useProjectPRs,
   type ExecutionTarget,
   type Project,
-  type PullRequestInfo,
   type Thread,
 } from "@ton618/core";
 import {
@@ -33,8 +31,6 @@ import {
   TooltipTrigger,
   cn,
 } from "@ton618/ui";
-import { PullRequestBadge } from "../git/pr-badge";
-import { findPRForBranch } from "../git/pr-refs";
 import { ProjectHoverCard } from "../projects/project-hover-card";
 import {
   isLinkedWorktree,
@@ -115,8 +111,6 @@ interface SidebarBranchSectionProps {
   projectCwd?: string | null;
   /** The project's default branch (never offered for deletion). */
   defaultBranch?: string | null;
-  /** Pull Request matching this branch, if any. */
-  branchPr?: PullRequestInfo;
 }
 
 /** Compact, collapsible branch sub-header (monospace) with its threads indented below. */
@@ -133,7 +127,6 @@ function SidebarBranchSection({
   onRemoveWorktree,
   projectCwd,
   defaultBranch,
-  branchPr,
 }: SidebarBranchSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const name = branch.branch ?? "";
@@ -185,9 +178,6 @@ function SidebarBranchSection({
         </Pressable>
 
         <div className="flex h-4 shrink-0 items-center justify-end gap-1 group-has-[:focus-visible]/branch-header:hidden group-hover/branch-header:hidden">
-          {branchPr && (
-            <PullRequestBadge pr={branchPr} compact className="text-[10.5px]" />
-          )}
           {collapsed && (
             <span className="text-micro text-muted-foreground-3 tabular-nums">
               {branch.threads.length}
@@ -330,24 +320,6 @@ export function SidebarProjectGroupSection({
 }: SidebarProjectGroupSectionProps): React.JSX.Element {
   const panelId = React.useId();
   const [menuOpen, setMenuOpen] = React.useState(false);
-  const hasFeatureBranch = React.useMemo(
-    () =>
-      group.branches.some((b) => {
-        const name = (b.branch ?? "").trim().toLowerCase();
-        return (
-          Boolean(name) &&
-          name !== "main" &&
-          name !== "master" &&
-          name !== "head"
-        );
-      }),
-    [group.branches],
-  );
-  const projectPRsQuery = useProjectPRs(group.project?.id, {
-    enabled: Boolean(group.project?.id && !collapsed && hasFeatureBranch),
-  });
-  const projectPRs = projectPRsQuery.data?.pullRequests;
-
   let collapsedStatusGlyph: React.ReactNode = null;
   if (group.needsYouCount > 0) {
     collapsedStatusGlyph = (
@@ -565,7 +537,6 @@ export function SidebarProjectGroupSection({
                 }
                 projectCwd={group.project?.cwd}
                 defaultBranch={group.project?.defaultBranch}
-                branchPr={findPRForBranch(projectPRs, branch.branch ?? undefined)}
               />
             ),
           )}

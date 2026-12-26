@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ExecutionTarget, Project } from "@ton618/core";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
-import { newThreadVisibility, pickedProject, startPlace } from "./project-access-model";
+import { newThreadVisibility, pickedProject, startPlace, staysOnComputer } from "./project-access-model";
 
 test("threads in one person's project are private whatever is chosen", () => {
   const team = { allowPrivateThreads: true, defaultThreadVisibility: "workspace" };
@@ -28,11 +28,12 @@ describe("startPlace", () => {
     expect(start({ projectKnown: false }).onCloud).toBe(false); // it may be one that stays on its device
   });
 
-  test("a choice that doesn't fit is kept and says why", () => {
-    expect(start({ project: onMac, choice: "linux" })).toEqual({ onCloud: false, target: linux, chosen: true, problem: why });
-    expect(start({ project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual({ onCloud: true, chosen: false, problem: why });
-    expect(start({ project: onMac, choice: "mac" }).problem).toBeUndefined();
-    expect(start({ choice: "linux" }).problem).toBeUndefined();
+  test("a project that stays on its computer has no choice, whatever was picked before (TON-533)", () => {
+    expect(staysOnComputer(onMac)).toBe(true);
+    for (const choice of ["linux", "mac", CLOUD_AUTO_TARGET_ID, null]) expect(start({ project: onMac, choice })).toMatchObject({ onCloud: false, target: mac, chosen: false, problem: undefined });
+    expect(staysOnComputer(project({ anyDevice: true, cloud: true, machines: false }))).toBe(false);
+    expect(staysOnComputer({} as Project)).toBe(false); // a server from before runsOn
+    expect(start({ choice: "linux" })).toMatchObject({ target: linux, chosen: true });
   });
 
   test("what isn't known yet is waited for, and only when it matters", () => {
@@ -41,8 +42,6 @@ describe("startPlace", () => {
     expect(start({ devices: undefined, project: onMac })).toEqual(loading);
     expect(start({ devices: undefined }).onCloud).toBe(true);
     expect(start({ cloudEnabled: undefined })).toEqual(loading);
-    expect(start({ cloudEnabled: undefined, project: onMac, choice: CLOUD_AUTO_TARGET_ID })).toEqual(loading);
-    expect(start({ cloudEnabled: undefined, project: onMac, choice: "linux" })).toMatchObject({ target: linux, problem: why });
     expect(start({ cloudEnabled: undefined, project: onMac })).toMatchObject({ target: mac, problem: undefined });
   });
 

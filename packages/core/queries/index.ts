@@ -3,6 +3,7 @@ export * from "./providers";
 export * from "./projects";
 export * from "./project-local-work";
 export * from "./targets";
+export * from "./target-checks";
 export * from "./threads";
 export * from "./thread-stream";
 export * from "./turns";
