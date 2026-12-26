@@ -13,6 +13,7 @@ import { invalidateSharedContextWorkspaceEvent } from "./memory-keys";
 import { detailWithThread, forgetOpenThreads } from "./only-viewer-cache";
 import { queryKeys } from "./query-key-factory";
 import { isPanelIssueQuery, schedulePanelIssueRefresh } from "./issue-panel";
+import { codeArrived } from "./thread-code";
 import { refreshThreadFolders } from "./thread-folder-refresh";
 import { resetThreadIssueAccess } from "./workstream-access";
 import { resetSharedRefs } from "./shared-refs";
@@ -135,6 +136,7 @@ export function applyWorkspaceEventToQueryClient(
       );
       // A finished clone is the folder the thread had none of before.
       if (checkoutStatus?.phase === "ready") refreshThreadFolders(queryClient, { threadId: event.threadId });
+      codeArrived(queryClient, event.threadId, checkoutStatus);
       break;
     }
 

@@ -22,6 +22,11 @@ export interface CheckoutSandboxInfo {
   /** The sandbox has no project code; `noCodeReason` says why (TON-209). */
   noCode?: boolean;
   noCodeReason?: string;
+  /** A person started it without the code, and it can still be had (TON-545). codeWanted: it comes with the next turn. */
+  getCode?: boolean;
+  codeWanted?: boolean;
+  /** The folder with files from before the code came. */
+  earlierFiles?: string;
   /** Side thread sharing its parent's sandbox (TON-217): parent thread code ("TH-7"). */
   sharedWithCode?: string;
   /** True when the side turn attached directly to an already-running parent sandbox. */

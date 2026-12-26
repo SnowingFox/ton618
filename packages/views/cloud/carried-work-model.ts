@@ -12,7 +12,7 @@ export function carriedWorkLine(changes: ThreadCloudChanges | undefined, ago: (i
 /** What "Continue on a device" does with the work, said before the person picks one. */
 export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFolderProject: boolean): string {
   if (changes?.mode === "empty") {
-    return "This thread was started without the code of its project, so it stays in the cloud. Start a new thread to work in the project's folder.";
+    return "This thread was started without the code of its project, so it stays in the cloud until it has the code. Start a new thread to work in the project's folder.";
   }
   if (changes?.notSaved) {
     return `The last save failed: ${changes.notSaved}. It is tried again now. If it still can't be saved, nothing goes to the device you pick, and the sandbox is kept.`;
@@ -33,7 +33,7 @@ export function returnsAsFolder(changes: ThreadCloudChanges | undefined, project
 /** Whether a thread can leave the cloud for a device. "stays": a person started it without its project's code. */
 export type LeavingCloud = "allowed" | "pending" | "unknown" | "stays";
 
-/** failed: the newest read failed. An earlier answer that allowed it may be out of date then; "stays" never changes. */
+/** failed: the newest read failed. An earlier answer that allowed it may be out of date then; "stays" only changes when the code comes, and that asks again. */
 export function leavingCloud(onCloud: boolean, changes: ThreadCloudChanges | undefined, failed: boolean): LeavingCloud {
   if (!onCloud) return "allowed";
   if (changes?.mode === "empty") return "stays";

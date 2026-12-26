@@ -686,6 +686,8 @@ export interface ThreadCheckoutStatus {
   fixButton?: FixButton;
   /** The thread can start anyway when a person leaves this out. Absent: it can't. */
   without?: CheckoutWithout;
+  /** The only person who may decide that. Absent: whoever may write in the thread. */
+  withoutUserId?: string;
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;

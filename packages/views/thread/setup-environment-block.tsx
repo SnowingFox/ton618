@@ -286,7 +286,7 @@ function SetupErrorLineForView({
     ) : thread ? (
       <>
         <CheckoutFixButton thread={thread} view={{ ...view, fix: view.fix }} />
-        {view.without && <StartWithoutAction threadId={thread.id} without={view.without} />}
+        {view.without && <StartWithoutAction threadId={thread.id} without={view.without} onlyUserId={view.withoutUserId} />}
       </>
     ) : null
   ) : null;
