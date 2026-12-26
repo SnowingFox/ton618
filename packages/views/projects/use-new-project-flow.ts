@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  useAddCreatedProject,
   useBootstrap,
   useCloudConfig,
   useCreateProject,
@@ -98,6 +99,7 @@ export function useNewProjectFlow({
   const machinesConfig = useMachinesConfig({ retry: false });
   const cloudEnabled = machinesConfig.data?.enabled ?? true;
   const createProject = useCreateProject();
+  const addCreated = useAddCreatedProject();
   const updateProject = useUpdateProject();
   const folderActions = useProjectFolderActions();
 
@@ -192,6 +194,12 @@ export function useNewProjectFlow({
     );
     onClose();
     onCreated?.(project, meta);
+  };
+
+  /** A source created it itself. */
+  const created = (project: Project) => {
+    addCreated(project);
+    finish(project);
   };
 
   const fail = (err: unknown) => {
@@ -526,6 +534,7 @@ export function useNewProjectFlow({
     setScope,
     scopeOff,
     machines,
+    defaultMachine,
     targetsLoading: targetsQuery.isPending,
     cloudEnabled,
     targetById,
@@ -542,6 +551,7 @@ export function useNewProjectFlow({
     back,
     patch,
     create,
+    created,
     createFromGitUrl,
     addLocation,
     pickSource,

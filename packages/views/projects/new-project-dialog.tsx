@@ -35,6 +35,7 @@ import {
 import { NewProjectAccessRows } from "./new-project-access-rows";
 import { NewProjectScope } from "./new-project-scope";
 import { projectSources } from "./project-sources";
+import { useLeaveQuestion } from "./use-leave-question";
 import {
   useNewProjectFlow,
   type LocateFolderTarget,
@@ -120,7 +121,7 @@ export function NewProjectDialog({
   folderTargetId,
   locateFolder,
 }: NewProjectDialogProps): React.JSX.Element {
-  const flowRef = React.useRef<{ back: () => void } | null>(null);
+  const flowRef = React.useRef<FlowHandle | null>(null);
   return (
     <Dialog
       open={open}
@@ -130,7 +131,8 @@ export function NewProjectDialog({
           flowRef.current.back();
           return;
         }
-        onOpenChange(next);
+        if (!next && flowRef.current) flowRef.current.leave(() => onOpenChange(false));
+        else onOpenChange(next);
       }}
     >
       <DialogContent
@@ -175,6 +177,11 @@ export function NewProjectDialog({
   );
 }
 
+interface FlowHandle {
+  back: () => void;
+  leave: (go: () => void) => void;
+}
+
 interface FlowProps {
   source?: NewProjectSource;
   defaultTargetId?: string | null;
@@ -187,7 +194,7 @@ interface FlowProps {
   onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
-const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
+const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
   function NewProjectFlow(
     {
       source,
@@ -216,9 +223,17 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       onClose,
       onCreated,
     });
-    React.useImperativeHandle(ref, () => ({ back: f.back }), [f.back]);
+    const openStep = stepKey(f.step);
+    const { askBeforeLeaving, leave } = useLeaveQuestion(openStep);
+    const flowBack = f.back;
+    const back = React.useCallback(() => leave(flowBack), [leave, flowBack]);
+    React.useImperativeHandle(ref, () => ({ back, leave }), [back, leave]);
+    // The step of a source is working on the project itself.
+    const [working, setWorking] = React.useState(false);
+    React.useEffect(() => () => setWorking(false), [openStep]);
+    const pending = f.pending || working;
 
-    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={f.pending} />;
+    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={pending} />;
     const stepClass =
       f.direction === "forward" ? "ton-step-forward" : "ton-step-back";
     const machineFor = (id?: string) =>
@@ -249,13 +264,19 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
         body = Step && (
           <Step
             draft={f.draft}
-            pending={f.pending}
+            pending={pending}
             scope={scope}
+            machines={f.machines}
+            defaultMachine={f.defaultMachine}
+            chosenScope={f.scope}
+            setPending={setWorking}
+            created={f.created}
+            askBeforeLeaving={askBeforeLeaving}
             patch={f.patch}
             go={f.go}
             pickRepo={f.pickRepo}
             createFromGitUrl={f.createFromGitUrl}
-            back={f.back}
+            back={back}
           />
         );
         break;
@@ -409,7 +430,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       <div className="flex min-h-0 min-w-0 flex-col max-sm:flex-1">
         <AutoHeight className="max-sm:flex-1" innerClassName="min-w-0">
           <div
-            key={stepKey(f.step)}
+            key={openStep}
             className={cn("flex min-w-0 flex-col", stepClass)}
           >
             {body}

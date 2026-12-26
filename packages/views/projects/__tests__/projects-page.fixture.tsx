@@ -6,6 +6,7 @@ import { Toaster, TooltipProvider } from "@ton618/ui";
 import { MachinesPage } from "../../machines/machines-page";
 import { WebNavigationProvider } from "../../navigation/web";
 import { ProjectDetailPage } from "../project-detail-page";
+import { projectSources, type SourceStepProps } from "../project-sources";
 import { ProjectsPage } from "../projects-page";
 import { SettingsLayout } from "../../settings/settings-layout";
 
@@ -18,6 +19,33 @@ const platform: PlatformAdapter = {
   wsBaseUrl: "wss://fixture.invalid",
   openExternal: () => undefined,
 };
+
+// A source that creates the project itself, as another package can add it. It asks with a question of its own.
+function ForgeStep({ scope, chosenScope, machines, defaultMachine, pending, setPending, created, askBeforeLeaving, back }: SourceStepProps) {
+  const [answer, setAnswer] = React.useState<((yes: boolean) => void) | null>(null);
+  React.useEffect(() => askBeforeLeaving(() => new Promise<boolean>((resolve) => setAnswer(() => resolve))), [askBeforeLeaving]);
+  const reply = (yes: boolean) => {
+    answer?.(yes);
+    setAnswer(null);
+  };
+  return (
+    <div className="flex flex-col gap-2 p-4">
+      <p>{`Forge on ${defaultMachine?.name} of ${machines.map((m) => m.name).join(", ")} as ${chosenScope}${pending ? ", working" : ""}`}</p>
+      {answer && (
+        <p>
+          Leave the forge? <button onClick={() => reply(true)}>Leave</button> <button onClick={() => reply(false)}>Stay</button>
+        </p>
+      )}
+      <button onClick={() => setPending(true)}>Start</button>
+      <button onClick={() => created({ id: "docs", name: "Handbook", targetId: "", cwd: "", createdAt: "", updatedAt: "" } as never)}>Done</button>
+      <button onClick={back}>Back</button>
+      {scope}
+    </div>
+  );
+}
+if (new URLSearchParams(window.location.search).get("new") === "forge") {
+  projectSources.add({ id: "forge", label: "Forge", icon: null, Step: ForgeStep });
+}
 
 const queryClient = createDefaultQueryClient();
 // The event that the server sends when a project changes.
