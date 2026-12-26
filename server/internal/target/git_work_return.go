@@ -51,13 +51,15 @@ const notInPlace = 10
 // inPlaceScript moves the folder on branch $branch from the work that left ($b) to the work that came back ($a). git looks at
 // every file it would change before it changes one, and refuses when one isn't what $b has. A file that $a doesn't have has to
 // be in the list $gone. git would write over an ignored file, and over a file where a folder comes, so new paths and the
-// folders above them are looked at first.
+// folders above them are looked at first. The index is written anew, which would lose the marks of a sparse checkout and of files
+// that git was told not to look at (skip-worktree, assume-unchanged), so such a folder stays.
 const inPlaceScript = returnGit + `
 stay() { echo "$1" >&2; exit 10; }
 [ "$(g symbolic-ref -q HEAD)" = "refs/heads/$branch" ] || stay "another branch is checked out"
 head=$(g rev-parse HEAD) && [ "$head" = "$(g rev-parse "$b^^")" ] || stay "another commit is checked out"
 g merge-base --is-ancestor "$head" "$a^^" || stay "its commits were rewritten in the cloud"
 [ "$(g write-tree 2>/dev/null)" = "$(g rev-parse "$b^^{tree}")" ] || stay "something else is staged"
+hidden=$(g ls-files -v | LC_ALL=C grep -c '^[a-zS] '); [ "$hidden" = 0 ] || stay "git is told there not to look at some files"
 missing=$(g diff-tree -r --no-renames --diff-filter=D --name-only "$b" "$a") || exit 1
 if [ -n "$missing" ]; then
   printf '%s\n' "$missing" | LC_ALL=C grep -qvxF -f "$gone"
@@ -74,12 +76,13 @@ trap 'rm -f "$index" "$index.lock"' EXIT
 tmp() { GIT_INDEX_FILE="$index" g "$@"; }
 tmp read-tree "$b" && { tmp update-index -q --refresh >/dev/null 2>&1 || :; }
 tmp read-tree -m -u "$b" "$a" >&2 || stay "a file changed meanwhile"
-back() { tmp read-tree -m -u "$a" "$b" >&2; exit 1; }
+back() { tmp read-tree -m -u "$a" "$b" >&2 && stay "it couldn't be changed"; exit 1; }
 g read-tree "$a^" >&2 || back
-g update-ref -m "ton618: work came back from the cloud" HEAD "$a^^" "$head" >&2 || { g read-tree "$b^" >&2; back; }
+g update-ref -m "ton618: work came back from the cloud" HEAD "$a^^" "$head" >&2 || { g read-tree "$b^" >&2 || exit 1; g update-index -q --refresh >/dev/null 2>&1; back; }
 g update-index -q --refresh >/dev/null 2>&1 || :`
 
-// ReturnGitWork brings the commits, the staged state and the files of the work back. On an error the device is as before.
+// ReturnGitWork brings the commits, the staged state and the files of the work back. On an error the device is as before, unless
+// it went away in the middle of the script above: then the caller still has both bundles.
 func ReturnGitWork(ctx context.Context, t ExecutionTarget, w GitWorkReturn) (GitWorkReturned, error) {
 	id := stageNonce()
 	run := func(cwd, script string) (*ExecResult, error) {
@@ -122,24 +125,36 @@ func ReturnGitWork(ctx context.Context, t ExecutionTarget, w GitWorkReturn) (Git
 	}
 	stayed := ""
 	if o := w.Original; o != nil {
-		if err := fetch("left", o.Left); err != nil {
-			return GitWorkReturned{}, err
-		}
-		// "/" is no path in a repository: grep reads an empty list in different ways.
-		gone, err := send("gone", strings.NewReader("/\n"+strings.Join(o.Deleted, "\n")+"\n"))
+		why, err := func() (string, error) {
+			if err := fetch("left", o.Left); err != nil {
+				return "it isn't known what left it", nil // nothing was changed yet
+			}
+			// "/" is no path in a repository: grep reads an empty list in different ways.
+			gone, err := send("gone", strings.NewReader("/\n"+strings.Join(o.Deleted, "\n")+"\n"))
+			if err != nil {
+				return "it isn't known what was deleted", nil
+			}
+			res, err := run(w.Repo, "a="+ref+"/work; b="+ref+"/left; branch="+ShellQuote(o.Branch)+"; gone="+ShellQuote(gone)+"\n"+inPlaceScript)
+			switch {
+			case err != nil:
+				return "", err
+			case res.ExitCode == notInPlace:
+				if why := strings.TrimSpace(lastLine(res.Stderr)); why != "" {
+					return why, nil
+				}
+				return "it can't be changed", nil // never "", that means it is there
+			case res.ExitCode != 0:
+				return "", &GitError{Op: "bring the work back", ExitCode: res.ExitCode, Stderr: res.Stderr}
+			}
+			return "", nil
+		}()
 		if err != nil {
 			return GitWorkReturned{}, err
 		}
-		res, err := run(w.Repo, "a="+ref+"/work; b="+ref+"/left; branch="+ShellQuote(o.Branch)+"; gone="+ShellQuote(gone)+"\n"+inPlaceScript)
-		switch {
-		case err != nil:
-			return GitWorkReturned{}, err
-		case res.ExitCode == 0:
+		if why == "" {
 			return GitWorkReturned{Branch: o.Branch}, nil
-		case res.ExitCode != notInPlace:
-			return GitWorkReturned{}, &GitError{Op: "bring the work back", ExitCode: res.ExitCode, Stderr: res.Stderr}
 		}
-		stayed = strings.TrimSpace(lastLine(res.Stderr))
+		stayed = why
 	}
 	wt, err := returnWorktree(ctx, Git(t), w, ref+"/work^^")
 	if err != nil {

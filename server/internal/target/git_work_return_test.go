@@ -73,7 +73,7 @@ func (w *workTrip) state(dir string) string {
 	}); err != nil {
 		w.t.Fatal(err)
 	}
-	return w.git(dir, "rev-parse", "HEAD") + " " + w.git(dir, "rev-parse", "--abbrev-ref", "HEAD") + "\n" + w.git(dir, "ls-files", "--stage") + "\n" + w.git(dir, "status", "--porcelain") + "\n" + files
+	return w.git(dir, "rev-parse", "HEAD") + " " + w.git(dir, "rev-parse", "--abbrev-ref", "HEAD") + "\n" + w.git(dir, "ls-files", "--stage") + "\n" + w.git(dir, "ls-files", "-v") + "\n" + w.git(dir, "status", "--porcelain") + "\n" + files
 }
 
 func (w *workTrip) pack(dir string, sandbox bool, q cloudsync.Request) ([]byte, cloudsync.Summary) {
@@ -203,6 +203,7 @@ func TestCloudWorkComesBack(t *testing.T) {
 	})
 	t.Run("into the folder it left", func(t *testing.T) { t.Parallel(); intoTheFolder(t, trip.again(t)) })
 	t.Run("a missing file is no deletion", func(t *testing.T) { t.Parallel(); missingIsNoDeletion(t, trip.again(t)) })
+	t.Run("what left can't be read", func(t *testing.T) { t.Parallel(); leftIsUnreadable(t, trip.again(t)) })
 	t.Run("a failure in the middle is undone", func(t *testing.T) { t.Parallel(); undoneInTheFolder(t, trip.again(t)) })
 	t.Run("nothing stays after a failure", func(t *testing.T) { t.Parallel(); failsCleanly(t, trip.again(t)) })
 	for name, change := range changedSince {
@@ -254,12 +255,26 @@ func missingIsNoDeletion(t *testing.T, w *workTrip) {
 	w.wantClean()
 }
 
-// The last step fails, when the files are already there. Everything is as before then.
+// What left can't be read any more: that is no reason to keep the work back.
+func leftIsUnreadable(t *testing.T, w *workTrip) {
+	before := w.state(w.repo)
+	w.left = w.left[:100]
+	if got, err := w.bring(true); err != nil || got.Worktree == "" || !strings.Contains(got.Stayed, "isn't known") {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if now := w.state(w.repo); now != before {
+		t.Errorf("the person's folder changed:\n%s", now)
+	}
+	w.wantClean()
+}
+
+// The last step fails, when the files are already there. Everything is as before then, and the work is beside it.
 func undoneInTheFolder(t *testing.T, w *workTrip) {
 	before := w.state(w.repo)
 	w.write(w.repo, ".git/refs/heads/feature.lock", "")
-	if got, err := w.bring(true); err == nil {
-		t.Errorf("it came back: %+v", got)
+	got, err := w.bring(true)
+	if err != nil || got.Worktree == "" || !strings.Contains(got.Stayed, "couldn't be changed") {
+		t.Errorf("%+v, %v", got, err)
 	}
 	if err := os.Remove(filepath.Join(w.repo, ".git/refs/heads/feature.lock")); err != nil {
 		t.Fatal(err)
@@ -275,11 +290,16 @@ var changedSince = map[string]func(w *workTrip){
 	"the same commit is on main": func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-qC", "main") },
 	"a file was edited":          func(w *workTrip) { w.write(w.repo, "a.txt", "mine\n") },
 	"something else is staged":   func(w *workTrip) { w.git(w.repo, "add", "a.txt") },
-	"nothing is staged any more": func(w *workTrip) { w.git(w.repo, "reset", "-q") },
-	"another commit":             func(w *workTrip) { w.git(w.repo, "commit", "-qm", "mine") },
-	"another branch":             func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-q", "main") },
-	"no branch":                  func(w *workTrip) { w.git(w.repo, "checkout", "-q", "--detach") },
-	"an untracked file is new":   func(w *workTrip) { w.write(w.repo, "mine.txt", "mine\n") },
+	"a local edit is hidden from git": func(w *workTrip) {
+		w.git(w.repo, "update-index", "--skip-worktree", "dir/keep.txt")
+		w.write(w.repo, "dir/keep.txt", "only here\n")
+	},
+	"a file is assumed unchanged": func(w *workTrip) { w.git(w.repo, "update-index", "--assume-unchanged", "b.txt") },
+	"nothing is staged any more":  func(w *workTrip) { w.git(w.repo, "reset", "-q") },
+	"another commit":              func(w *workTrip) { w.git(w.repo, "commit", "-qm", "mine") },
+	"another branch":              func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-q", "main") },
+	"no branch":                   func(w *workTrip) { w.git(w.repo, "checkout", "-q", "--detach") },
+	"an untracked file is new":    func(w *workTrip) { w.write(w.repo, "mine.txt", "mine\n") },
 	"an ignored file is in the way": func(w *workTrip) {
 		w.write(w.repo, ".git/info/exclude", "cloud/\n")
 		w.write(w.repo, "cloud/made.txt", "mine\n")
