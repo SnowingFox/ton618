@@ -23,6 +23,8 @@ type ThreadDetailOptions struct {
 	IncludeTasks bool
 	// IncludeOpen fills OpenBlocks, TotalBlocks and TotalTasks, for a caller that shows only the last turns.
 	IncludeOpen bool
+	// ShortOutput leaves out what a page shows only when somebody opens a step (ShortenToolCalls).
+	ShortOutput bool
 }
 
 const (
@@ -56,6 +58,9 @@ func (d *DB) GetThreadDetailWindow(ctx context.Context, threadID string, opts Th
 	}
 	if opts.CompactAttachments {
 		compactInlineAttachments(threadID, out.Turns, out.Blocks)
+	}
+	if opts.ShortOutput {
+		ShortenToolCalls(out.Blocks)
 	}
 	if opts.IncludeTasks {
 		for _, b := range out.Blocks {

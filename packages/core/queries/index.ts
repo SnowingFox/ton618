@@ -4,6 +4,7 @@ export * from "./projects";
 export * from "./project-local-work";
 export * from "./targets";
 export * from "./threads";
+export * from "./tool-output";
 export * from "./thread-stream";
 export * from "./turns";
 export * from "./captains";

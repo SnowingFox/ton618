@@ -127,6 +127,7 @@ export function useThread(
         api.getThread(id!, signal, {
           limitTurns: effectiveLimit,
           compactAttachments: effectiveCompact,
+          shortOutput: true,
         }),
       );
       seedThreadDetailReactions(queryClient, id!, detail, fetchedAt);
@@ -152,6 +153,7 @@ export function usePrefetchThread() {
               api.getThread(threadId, signal, {
                 limitTurns: DEFAULT_THREAD_WINDOW_TURNS,
                 compactAttachments: true,
+                shortOutput: true,
               }),
             );
             seedThreadDetailReactions(queryClient, threadId, detail, fetchedAt);
@@ -285,6 +287,7 @@ export function useLoadEarlierTurns(
         beforeTurnIndex,
         limit: historyPageLimit(beforeTurnIndex, pageSize, options?.untilTurnIndex),
         compactAttachments: true,
+        shortOutput: true,
       });
       if (!stillTheirs()) return false;
       seedThreadHistoryReactions(queryClient, threadId, page, fetchedAt);

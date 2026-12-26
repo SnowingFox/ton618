@@ -319,6 +319,7 @@ type ChatBlock struct {
 	Status      string          `json:"status,omitempty"`
 	Input       map[string]any  `json:"input,omitzero"` // {} is sent, only nil is left out
 	Output      any             `json:"output,omitempty"`
+	OutputBytes int             `json:"outputBytes,omitempty"` // Output is only the beginning of this many bytes
 	Error       string          `json:"error,omitempty"`
 	StartedAt   string          `json:"startedAt,omitempty"`
 	CompletedAt string          `json:"completedAt,omitempty"`
