@@ -9,7 +9,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 // What a page says about the threads of a shared sandbox (TON-430). It depends on who reads: a thread they can't open is
@@ -111,29 +110,6 @@ func (s *Server) operatorOpens(r *http.Request) opensThread {
 		}
 		return ok
 	}
-}
-
-// eventViews is a sandbox's events for a reader, with the thread of each turn that they can open.
-func (s *Server) eventViews(ctx context.Context, c cloudCaller, events []db.CloudEventRow) []protocol.CloudSandboxEvent {
-	out := make([]protocol.CloudSandboxEvent, 0, len(events))
-	refs := map[string]*protocol.CloudThreadRef{}
-	for _, e := range events {
-		v := sandbox.EventView(e)
-		if e.TurnID != "" && e.Type == protocol.CloudEventTurnStarted {
-			if tr, err := s.db.GetTurn(ctx, e.TurnID); err == nil {
-				ref, known := refs[tr.ThreadID]
-				if !known {
-					if th, err := s.db.GetThread(ctx, tr.ThreadID); err == nil && s.canAccessThread(c.p, th) {
-						ref = &protocol.CloudThreadRef{ID: th.ID, Code: th.Code, Title: th.Title}
-					}
-					refs[tr.ThreadID] = ref
-				}
-				v.Thread = ref
-			}
-		}
-		out = append(out, v)
-	}
-	return out
 }
 
 // tellOtherThreads sends the change of a shared sandbox to the readers of its other threads, and of one that has just left:

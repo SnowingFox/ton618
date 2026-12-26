@@ -34,6 +34,7 @@ import {
   projectFolders,
   projectMachineIds,
 } from "./project-folders-model";
+import { projectNotices } from "./project-notices";
 
 /*
  * The project page's Folders card (TON-194): one row per folder, primary first, with its path on
@@ -64,20 +65,22 @@ export function ProjectFoldersCard({
   const multiMachine = machines.length > 1;
 
   const makePrimary = (folder: ProjectFolder) => {
+    const notice = projectNotices();
     actions.setPrimary.mutate(
       { projectId: project.id, folderId: folder.id },
       {
-        onSuccess: () => toast.success(`${folder.name} is the primary folder`),
-        onError: (err) => toast.error(err.message),
+        onSuccess: () => notice.success(`${folder.name} is the primary folder`),
+        onError: notice.failed,
       },
     );
   };
   const remove = (folder: ProjectFolder) => {
+    const notice = projectNotices();
     actions.remove.mutate(
       { projectId: project.id, folderId: folder.id },
       {
-        onSuccess: () => toast.success(`Removed ${folder.name} from ${project.name} (files stay)`),
-        onError: (err) => toast.error(err.message),
+        onSuccess: () => notice.success(`Removed ${folder.name} from ${project.name} (files stay)`),
+        onError: notice.failed,
       },
     );
   };

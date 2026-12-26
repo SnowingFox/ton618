@@ -315,7 +315,7 @@ export const formatSandboxDetailText = (
   if (events.length > 0) {
     const shown = events.slice(-eventLimit);
     lines.push('');
-    lines.push(bold(`Timeline (${shown.length}${shown.length < events.length ? ` of ${events.length}` : ''}):`));
+    lines.push(bold(`Timeline (${shown.length}${shown.length < events.length ? ` of ${events.length}${detail.older ? '+' : ''}` : ''}):`));
     lines.push(
       renderTable(
         ['WHEN', 'EVENT', 'STATE', 'BY', 'REQUEST ID', 'DETAIL'],

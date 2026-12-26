@@ -34,6 +34,7 @@ type shellSessionRecord struct {
 	editorSubs int
 	closed     bool
 	closeTimer *time.Timer
+	idleWait   int // counts the closeTimers, so that one that has fired late knows it
 	terminate  func(context.Context)
 	visits     map[string]*shellVisit // by user: who joined it
 }
@@ -127,79 +128,11 @@ func (t *shellSessionTracker) finish(sandboxID string, pid uint32, gen uint64) *
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	rec, idx := t.findLocked(sandboxID, pid)
+	rec, _ := t.findLocked(sandboxID, pid)
 	if rec == nil || rec.closed || (gen != 0 && rec.gen != gen) {
 		return nil
 	}
-	if rec.closeTimer != nil {
-		rec.closeTimer.Stop()
-		rec.closeTimer = nil
-	}
-	rec.closed = true
-	cp := *rec
-	cur := t.byBox[sandboxID]
-	cur = append(cur[:idx], cur[idx+1:]...)
-	if len(cur) == 0 {
-		delete(t.byBox, sandboxID)
-	} else {
-		t.byBox[sandboxID] = cur
-	}
-	return &cp
-}
-
-// detach decrements active editor connections for a running PTY after a transient WebSocket drop.
-// If no editor reconnects to that exact (sandboxID, pid, gen) before grace expires, it terminates
-// the abandoned PTY process and invokes onExpire once with the closed session snapshot.
-func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, grace time.Duration, onExpire func(*shellSessionRecord)) {
-	if sandboxID == "" || pid == 0 {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	rec, _ := t.findLocked(sandboxID, pid)
-	if rec == nil || rec.closed || (gen != 0 && rec.gen != gen) {
-		return
-	}
-	if rec.editorSubs > 0 {
-		rec.editorSubs--
-	}
-	if rec.editorSubs > 0 {
-		return
-	}
-	if rec.closeTimer != nil {
-		rec.closeTimer.Stop()
-	}
-	if grace <= 0 {
-		grace = defaultShellDetachGrace
-	}
-	targetGen := rec.gen
-	rec.closeTimer = time.AfterFunc(grace, func() {
-		t.mu.Lock()
-		curRec, idx := t.findLocked(sandboxID, pid)
-		if curRec == nil || curRec.gen != targetGen || curRec.closed || curRec.editorSubs > 0 {
-			t.mu.Unlock()
-			return
-		}
-		curRec.closed = true
-		curRec.closeTimer = nil
-		cp := *curRec
-		cur := t.byBox[sandboxID]
-		cur = append(cur[:idx], cur[idx+1:]...)
-		if len(cur) == 0 {
-			delete(t.byBox, sandboxID)
-		} else {
-			t.byBox[sandboxID] = cur
-		}
-		t.mu.Unlock()
-		if cp.terminate != nil {
-			termCtx, termCancel := context.WithTimeout(context.Background(), 15*time.Second)
-			cp.terminate(termCtx)
-			termCancel()
-		}
-		if onExpire != nil {
-			onExpire(&cp)
-		}
-	})
+	return t.removeLocked(rec)
 }
 
 // terminatePTYProcess terminates a PTY process with SIGTERM and escalates to SIGKILL if it
@@ -578,6 +511,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	if openedBy != caller.userID {
 		s.shellSessions.arrive(row.ID, pid, sessionGen, caller.userID)
 	}
+	leave := func() {}
+	if pid != 0 {
+		leave = s.enterShell(row.ID, pid)
+	}
 
 	var (
 		exitCodeMu  sync.Mutex
@@ -589,6 +526,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		if pid == 0 {
 			return
 		}
+		leave()
 		if openedBy != caller.userID {
 			s.shellSessions.leave(row.ID, pid, sessionGen, caller.userID, time.Duration(shellDetachGraceNS.Load()))
 		}
@@ -606,9 +544,10 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		// Transient WS disconnect (docked/fullscreen switch, reload, network blip): wait for
 		// grace window so an immediate reconnect doesn't split the session into multiple rows,
 		// and terminate the abandoned PTY if nobody reattaches before grace expires.
-		s.shellSessions.detach(row.ID, pid, sessionGen, time.Duration(shellDetachGraceNS.Load()), func(rec *shellSessionRecord) {
-			s.recordShellClosed(rec, nil, "disconnected")
-		})
+		grace := time.Duration(shellDetachGraceNS.Load())
+		s.shellSessions.detach(row.ID, pid, sessionGen, grace,
+			func() shellIdle { return s.shellIdleNow(row.ID, pid, grace) },
+			func(rec *shellSessionRecord) { s.recordShellClosed(rec, nil, "disconnected") })
 	}()
 
 	// Keep the sandbox awake while a shell is open.
@@ -727,6 +666,11 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				_ = ptySess.Signal(sctx, msg.Signal)
 				scancel()
 			case "terminate":
+				if openedBy != caller.userID { // a visitor only leaves: the shell is its opener's to close
+					cancel()
+					_ = wsConn.Close()
+					goto done
+				}
 				exitCodeMu.Lock()
 				terminated = true
 				closeReason = "terminated"

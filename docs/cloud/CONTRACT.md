@@ -165,7 +165,7 @@ Members see their own sandboxes. Workspace owners and admins see every sandbox i
 | `GET /cloud/sandboxes?state=&threadId=&projectId=&ownerId=&kind=&from=&to=&cursor=&limit=` | member (own) / admin | read (own thread only) | `CloudSandboxPage` |
 | `GET /cloud/sandboxes/{id}` | owner / admin / thread readers | own thread only | `CloudSandboxDetail` |
 | `GET /cloud/sandboxes/{id}/copies/{copyId}/download` | who can open every thread in it | **no** | the copy as a ZIP file. 404 for everybody else, 503 `copy_unavailable` while its file is away |
-| `GET /cloud/sandboxes/{id}/events?cursor=&limit=` | owner / admin | own thread only | `{events, next?}` |
+| `GET /cloud/sandboxes/{id}/events?cursor=&limit=` | owner / admin | own thread only | `{events, next?}`, the oldest first. With `before=<event id>` (0 = the newest): `{events, older?}`, the ones before it, read again with `before=<older>` |
 | `GET /cloud/sandboxes/{id}/metrics?range=15m\|1h\|6h\|24h` | owner / admin | no | `CloudSandboxMetric[]` |
 | `GET /cloud/sandboxes/{id}/logs?cursor=&level=&limit=` | owner / admin | no | `CloudSandboxLogPage` |
 | `POST /cloud/sandboxes/{id}/pause` | owner / admin | **no** | `CloudSandbox` |

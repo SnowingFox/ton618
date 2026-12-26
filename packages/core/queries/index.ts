@@ -12,6 +12,7 @@ export * from "./browser";
 export * from "./machines";
 export * from "./cloud";
 export * from "./cloud-end-question";
+export { useCloudSandboxEvents, type CloudSandboxEvents } from "./cloud-sandbox-events";
 export * from "./shared-work";
 export { sameScope } from "./reader-scope";
 export * from "./admin";

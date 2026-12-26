@@ -545,6 +545,7 @@ type CloudSandboxEvent struct {
 	ActorID   string `json:"actorId,omitempty"`
 	ActorName string `json:"actorName,omitempty"`
 	TurnID    string `json:"turnId,omitempty"`
+	TurnNo    int    `json:"turnNo,omitempty"` // which turn of the sandbox it is, from 1
 	// Thread is that of a turn that started, when the reader can open it: a shared sandbox has several.
 	Thread *CloudThreadRef `json:"thread,omitempty"`
 	Run    int             `json:"run,omitempty"`
@@ -559,11 +560,12 @@ type CloudSandboxEvent struct {
 	At                string         `json:"at"`
 }
 
-// CloudSandboxDetail is GET /api/cloud/sandboxes/{id}: the record, its newest events (oldest
-// first, up to 200) and whether the caller may act on it.
+// CloudSandboxDetail is GET /api/cloud/sandboxes/{id}: the record, its newest 50 events (oldest
+// first; 200 for an operator) and whether the caller may act on it.
 type CloudSandboxDetail struct {
 	Sandbox   CloudSandbox        `json:"sandbox"`
 	Events    []CloudSandboxEvent `json:"events"`
+	Older     string              `json:"older,omitempty"` // events?before= for those before them, "" = none
 	CanManage bool                `json:"canManage"`
 	// Capabilities of its provider (logs/metrics panels, Pause action).
 	Provider *CloudProviderInfo `json:"provider,omitempty"`

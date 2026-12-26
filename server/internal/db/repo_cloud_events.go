@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -95,18 +96,15 @@ func (d *DB) AppendCloudSandboxEvent(ctx context.Context, e CloudEventRow) error
 	return insertCloudEvent(ctx, d.pool, e)
 }
 
-// ListCloudSandboxEvents returns a sandbox's events oldest first, after cursor (event id).
-func (d *DB) ListCloudSandboxEvents(ctx context.Context, sandboxID string, afterID int64, limit int) ([]CloudEventRow, error) {
-	if limit <= 0 || limit > 500 {
-		limit = 200
-	}
-	rows, err := d.pool.Query(ctx, `SELECT e.id, e.sandbox_id, e.workspace_id, e.type, e.from_state, e.to_state, e.reason,
+const cloudEventSelect = `SELECT e.id, e.sandbox_id, e.workspace_id, e.type, e.from_state, e.to_state, e.reason,
 		e.actor_kind, e.actor_id, e.turn_id, e.execution_seq, e.request_id, e.provider_request_id, e.service_id, e.data, e.at,
 		COALESCE(u.name, ''), COALESCE(cs.name, '')
 		FROM cloud_sandbox_events e
 		LEFT JOIN users u ON e.actor_kind = 'user' AND u.id = e.actor_id
-		LEFT JOIN cloud_services cs ON cs.id = e.service_id AND e.service_id <> ''
-		WHERE e.sandbox_id = $1 AND e.id > $2 ORDER BY e.at, e.id LIMIT $3`, sandboxID, afterID, limit)
+		LEFT JOIN cloud_services cs ON cs.id = e.service_id AND e.service_id <> ''`
+
+func (d *DB) cloudEvents(ctx context.Context, sql string, args ...any) ([]CloudEventRow, error) {
+	rows, err := d.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -128,18 +126,48 @@ func (d *DB) ListCloudSandboxEvents(ctx context.Context, sandboxID string, after
 	return out, rows.Err()
 }
 
-// LatestCloudSandboxEvents returns the newest n events, oldest first (detail pane).
-func (d *DB) LatestCloudSandboxEvents(ctx context.Context, sandboxID string, n int) ([]CloudEventRow, error) {
-	var minID int64
-	err := d.pool.QueryRow(ctx, `SELECT COALESCE(MIN(id), 0) FROM (SELECT id FROM cloud_sandbox_events WHERE sandbox_id = $1
-		ORDER BY at DESC, id DESC LIMIT $2) x`, sandboxID, n).Scan(&minID)
+// ListCloudSandboxEvents returns a sandbox's events oldest first, after cursor (event id).
+func (d *DB) ListCloudSandboxEvents(ctx context.Context, sandboxID string, afterID int64, limit int) ([]CloudEventRow, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	return d.cloudEvents(ctx, cloudEventSelect+` WHERE e.sandbox_id = $1 AND e.id > $2 ORDER BY e.at, e.id LIMIT $3`, sandboxID, afterID, limit)
+}
+
+// NewestCloudSandboxEvents returns the newest events of a sandbox, oldest first: of all, or of those before the event with the
+// id before (0 = of all). older: there are more before them.
+func (d *DB) NewestCloudSandboxEvents(ctx context.Context, sandboxID string, before int64, limit int) (events []CloudEventRow, older bool, err error) {
+	where, args := ` WHERE e.sandbox_id = $1`, []any{sandboxID, limit + 1}
+	if before > 0 {
+		where += ` AND (e.at, e.id) < (SELECT b.at, b.id FROM cloud_sandbox_events b WHERE b.id = $3 AND b.sandbox_id = $1)`
+		args = append(args, before)
+	}
+	events, err = d.cloudEvents(ctx, cloudEventSelect+where+` ORDER BY e.at DESC, e.id DESC LIMIT $2`, args...)
+	if older = len(events) > limit; older {
+		events = events[:limit]
+	}
+	slices.Reverse(events)
+	return events, older, err
+}
+
+// CloudSandboxTurnNumbers counts the turns of a sandbox from 1, in the order in which they first show up in its events.
+func (d *DB) CloudSandboxTurnNumbers(ctx context.Context, sandboxID string) (map[string]int, error) {
+	rows, err := d.pool.Query(ctx, `SELECT turn_id, row_number() OVER (ORDER BY min(at), min(id))
+		FROM cloud_sandbox_events WHERE sandbox_id = $1 AND turn_id <> '' GROUP BY turn_id`, sandboxID)
 	if err != nil {
 		return nil, err
 	}
-	if minID > 0 {
-		minID--
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
 	}
-	return d.ListCloudSandboxEvents(ctx, sandboxID, minID, n)
+	return out, rows.Err()
 }
 
 // DefaultCloudEventPruneBatch bounds rows updated per PruneCloudSandboxEventDataBatch statement

@@ -5,6 +5,7 @@ import {
   wasSharedSandbox,
   useAuthMe,
   useCloudConfig,
+  useCloudSandboxEvents,
   useCloudSandboxLogs,
   useCloudSandboxMetrics,
   useExtendCloudSandbox,
@@ -71,6 +72,7 @@ import {
   shortSandboxId,
   type TimelineRow,
 } from "./cloud-model";
+import { OlderEvents, newestFirst } from "./cloud-event-list";
 import { CloudProblemLine } from "./cloud-problem-line";
 import { DiskCopies } from "./disk-copies";
 import { EndSandboxWarning, endSeen } from "./end-sandbox-warning";
@@ -108,11 +110,10 @@ export function CloudSandboxDetailView({
   const sizes = configQuery.data?.sizes ?? [];
   const provider = detail.provider ?? configQuery.data?.provider;
   const [logsOpen, setLogsOpen] = React.useState(false);
-  const timeline = React.useMemo(
-    () => cloudTimeline(detail.events, sb, { me: me?.userId }),
-    [detail.events, sb, me?.userId],
-  );
-  const turns = React.useMemo(() => cloudTurns(detail.events), [detail.events]);
+  const read = useCloudSandboxEvents(detail);
+  const { events } = read;
+  const timeline = React.useMemo(() => newestFirst(cloudTimeline(events, sb, { me: me?.userId })), [events, sb, me?.userId]);
+  const turns = React.useMemo(() => cloudTurns(events), [events]);
   const title =
     sb.kind === "prebuild"
       ? `Project snapshot build${sb.projectName ? ` · ${sb.projectName}` : ""}`
@@ -197,11 +198,12 @@ export function CloudSandboxDetailView({
           {/* Lifecycle */}
           <section data-slot="cloud-lifecycle" className="flex flex-col gap-2">
             <SectionLabel>Lifecycle</SectionLabel>
-            <CloudTimeline rows={timeline} />
             {/* Only when the thread stays in the cloud (not moved to a device or deleted). */}
             {sb.display === "ended" && sb.threadId && sb.endReason !== "moved" && sb.endReason !== "thread_deleted" && (
               <NextSandboxRow sandbox={sb} />
             )}
+            <CloudTimeline rows={timeline} />
+            <OlderEvents events={read} />
           </section>
 
           <DiskCopies detail={detail} />
@@ -217,10 +219,10 @@ export function CloudSandboxDetailView({
           {/* Turns */}
           {sb.kind !== "prebuild" && (
             <section data-slot="cloud-turns" className="flex flex-col gap-2">
-              <SectionLabel action={turns.length > 0 ? <span className="tabular-nums">{turns.length}</span> : undefined}>
+              <SectionLabel action={turns.length > 0 && !read.older ? <span className="tabular-nums">{turns.length}</span> : undefined}>
                 Turns
               </SectionLabel>
-              <CloudTurnList sandbox={sb} turns={turns} now={now} />
+              <CloudTurnList sandbox={sb} turns={turns} older={Boolean(read.older)} now={now} />
             </section>
           )}
 
@@ -605,7 +607,7 @@ function NextSandboxRow({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.E
   const live = next.data && next.data.id !== sb.id ? next.data : null;
   return (
     <div data-slot="cloud-next-sandbox" className="flex min-h-8 items-center gap-2 px-0.5 text-caption text-muted-foreground-2">
-      <span aria-hidden className="text-muted-foreground-3">↳</span>
+      <span aria-hidden className="text-muted-foreground-3">↑</span>
       {live ? (
         <>
           <span>Next sandbox</span>
@@ -633,16 +635,19 @@ function NextSandboxRow({ sandbox: sb }: { sandbox: CloudSandbox }): React.JSX.E
 function CloudTurnList({
   sandbox: sb,
   turns,
+  older,
   now,
 }: {
   sandbox: CloudSandbox;
   turns: ReturnType<typeof cloudTurns>;
+  /** There are older events, which can have more turns. */
+  older: boolean;
   now: number;
 }): React.JSX.Element {
   if (turns.length === 0) {
     return (
       <div className="rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card px-4 py-4 text-center text-caption text-muted-foreground-2 shadow-card">
-        {sb.startedAt ? "Turn details aren't available for this run." : "It never started, so no turns ran."}
+        {older ? "Its turns are among the older events." : sb.startedAt ? "Turn details aren't available for this run." : "It never started, so no turns ran."}
       </div>
     );
   }
