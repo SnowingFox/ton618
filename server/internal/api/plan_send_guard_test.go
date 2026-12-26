@@ -20,7 +20,7 @@ import (
 )
 
 // TestPlanSendNeverSteersARunningTurn (TON-349 review v2 H2): a POST /turns with planMode=true
-// while the thread runs a normal turn is refused with 409 plan_needs_idle, never accepted as a
+// while the thread runs a normal turn waits for a turn of its own (TON-535), never accepted as a
 // 202 steer into the running (non-plan) turn. A normal message in the same state still steers.
 func TestPlanSendNeverSteersARunningTurn(t *testing.T) {
 	store := openAPITestDB(t)
@@ -67,13 +67,16 @@ func TestPlanSendNeverSteersARunningTurn(t *testing.T) {
 		t.Fatal("turn never started")
 	}
 
-	// A plan request now must not be folded into it.
-	rec := post(`{"message":"Assess the change","planMode":true}`)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "plan_needs_idle") {
-		t.Fatalf("plan send into a running normal turn: %d %s (want 409 plan_needs_idle)", rec.Code, rec.Body)
-	}
-	// A normal message still steers.
+	// A normal message steers it.
 	if rec := post(`{"message":"also check CI"}`); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"steered":true`) {
 		t.Fatalf("normal steer: %d %s", rec.Code, rec.Body)
+	}
+	// A plan request must not be folded into it.
+	rec := post(`{"message":"Assess the change","planMode":true}`)
+	if body := rec.Body.String(); rec.Code != http.StatusAccepted || strings.Contains(body, `"steered":true`) || !strings.Contains(body, `"planMode":true`) {
+		t.Fatalf("plan send into a running normal turn: %d %s (want it queued as a plan)", rec.Code, rec.Body)
+	}
+	if q := coord.QueuedMessages(ctx, th.ID); len(q) != 1 || q[0].Message != "Assess the change" || !q[0].PlanMode {
+		t.Fatalf("waiting = %+v, want the plan", q)
 	}
 }

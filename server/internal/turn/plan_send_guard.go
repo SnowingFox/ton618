@@ -9,7 +9,7 @@ import (
 // ErrPlanNeedsIdle: a message asking for a plan (planMode=true) reached a thread whose turn is
 // still running (TON-349 review H2). A plan is a new read-only turn: it is never folded into a
 // running turn as an ordinary steer, which would run the request as normal execution input.
-// The caller sends it again once the thread is idle.
+// SendOrSteer lets it wait in the queue instead (TON-535); only a store without a queue refuses it.
 var ErrPlanNeedsIdle = errors.New("plan mode starts a new turn; send it again once the current turn ends")
 
 func isPlanInput(input StartTurnInput) bool {
@@ -29,7 +29,7 @@ func (c *Coordinator) startPlanTurn(ctx context.Context, threadID string, input 
 	if err == nil {
 		return res, nil
 	}
-	if errors.Is(err, ErrTurnAlreadyActive) {
+	if errors.Is(err, ErrTurnAlreadyActive) && !errors.Is(err, ErrThreadRetiring) {
 		return SendResult{}, ErrPlanNeedsIdle
 	}
 	return SendResult{}, err

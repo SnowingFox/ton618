@@ -15,8 +15,9 @@ import (
 // SendOrSteer delivers a message, whatever the thread is doing: the running turn takes it (Steer), an
 // idle thread starts a turn with it (Turn), or it waits in the thread's queue and becomes a turn later
 // (Queued). Messages arrive in the order they were sent in. It is still an error when the queue is full
-// (db.ErrQueueFull), when the agent never confirmed the message, which may have arrived
-// (harness.ErrInputUnknown), and when a plan is asked for while a turn runs (ErrPlanNeedsIdle).
+// (db.ErrQueueFull) and when the agent never confirmed the message, which may have arrived
+// (harness.ErrInputUnknown). A plan is always a turn of its own: it never goes into the running one, it waits
+// behind it and stays a plan (TON-535).
 func (c *Coordinator) SendOrSteer(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	return c.sendInOrder(ctx, threadID, input, c.steerOrStart)
 }
@@ -54,18 +55,10 @@ func (c *Coordinator) sendInOrder(ctx context.Context, threadID string, input St
 	switch {
 	case len(waiting) == 0:
 		res, err := deliver(ctx, threadID, input)
-		if !threadBusy(err) || isPlanInput(input) {
+		if !threadBusy(err) && !errors.Is(err, ErrPlanNeedsIdle) {
 			return res, err
 		}
-	case isPlanInput(input):
-		// It is never stored for later, except by a hold.
-		if held, err := c.mustWait(ctx, threadID); err != nil {
-			return SendResult{}, err
-		} else if !held {
-			return SendResult{}, ErrPlanNeedsIdle
-		}
-		return c.startPlanTurn(ctx, threadID, input)
-	case c.mayPass(threadID, input.UserID, waiting):
+	case !isPlanInput(input) && c.mayPass(threadID, input.UserID, waiting):
 		res, err := c.steerActiveOnly(ctx, threadID, input)
 		if !threadBusy(err) && !errors.Is(err, ErrNoActiveTurn) {
 			return res, err

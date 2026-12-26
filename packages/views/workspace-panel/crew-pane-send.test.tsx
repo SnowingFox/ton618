@@ -22,7 +22,8 @@ import { useSideThreadSend } from "./use-side-thread-send";
 useHeadlessReactRoot();
 
 // TON-349 review H2: the crew pane must not drop /plan. A fresh `/plan …` send posts
-// planMode=true; a `/plan …` while the crew's turn runs never becomes a plain steer.
+// planMode=true; a `/plan …` while the crew's turn runs never becomes a plain steer: it is sent as a plan,
+// which waits for its turn on the server (TON-535).
 
 const PLATFORM: PlatformAdapter = {
   isDesktop: false,
@@ -119,7 +120,7 @@ describe("crew pane send (TON-349 H2)", () => {
     }
   });
 
-  test("a `/plan …` steer into a running crew turn is refused, never sent as a plain message", async () => {
+  test("a `/plan …` while the crew's turn runs is sent as a plan that waits, never as a plain steer", async () => {
     const thread = crewThread({ status: "running" });
     const live: TurnRecord = { id: "turn-live", threadId: thread.id, userMessage: "go", harness: "claude-code", modelKey: "m", routeId: "r", status: "running", startedAt: "" };
     const { get, root } = mount(thread, { thread, turns: [live], blocks: [], latestSeq: 1, liveActive: true, activeTurnId: "turn-live" }, true);
@@ -130,7 +131,7 @@ describe("crew pane send (TON-349 H2)", () => {
       flushSync(() => get().steer.handleSteer(action.text, { planMode: action.planMode, skills: action.skills }));
       await wait(40);
       expect(steerBodies).toHaveLength(0);
-      expect(turnBodies).toHaveLength(0);
+      expect(turnBodies.map((b) => [b.message, b.planMode])).toEqual([["Assess the change", true]]);
       // A normal steer still goes through.
       flushSync(() => get().steer.handleSteer("also check CI", { planMode: false, skills: [] }));
       await wait(40);

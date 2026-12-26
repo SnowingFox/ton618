@@ -92,6 +92,7 @@ export function waitingTurn(queued: QueuedMessage): TurnRecord {
       source: queued.source,
       intent: queued.intent,
       replyTo: queued.replyTo,
+      planMode: queued.planMode,
       senderUserId: queued.senderUserId || undefined,
       harness: "claude-code",
       modelKey: "",
@@ -121,12 +122,14 @@ const isCommand = (q: QueuedMessage) => q.message.trimStart().startsWith("/");
 
 /**
  * Whether the server may put `next` into the turn of `head` (db.QueuedRun). A command and a reply to another
- * message keep a turn of their own. Different settings do too, but only the server knows those.
+ * message keep a turn of their own, and a plan never joins what was sent before it. Different settings do too,
+ * but only the server knows those.
  */
 function mayJoin(head: QueuedMessage, next: QueuedMessage): boolean {
   return (
     sameSender(head, next) &&
     !head.intent && !next.intent && !isCommand(head) && !isCommand(next) &&
+    (!next.planMode || Boolean(head.planMode)) &&
     (head.replyTo?.turnId ?? "") === (next.replyTo?.turnId ?? "") &&
     (head.replyTo?.messageKey ?? "") === (next.replyTo?.messageKey ?? "")
   );

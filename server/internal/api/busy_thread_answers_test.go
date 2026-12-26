@@ -109,7 +109,7 @@ func TestBusyThreadAnswersQueued(t *testing.T) {
 	if src := waiting[1].Source; src == nil || src.ThreadID != other.ID {
 		t.Fatalf("the agent's message has source %+v", src)
 	}
-	if rec := post(false, "/turns", `{"message":"plan it","planMode":true}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "plan_needs_idle") {
-		t.Fatalf("plan: %d %s, want it refused", rec.Code, rec.Body)
+	if rec := post(false, "/turns", `{"message":"plan it","planMode":true}`); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"planMode":true`) {
+		t.Fatalf("plan: %d %s, want it queued as a plan", rec.Code, rec.Body)
 	}
 }

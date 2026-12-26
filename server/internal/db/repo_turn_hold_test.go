@@ -160,6 +160,9 @@ func TestStartThreadTurnIsOneStep(t *testing.T) {
 	if err != nil || len(list) != 1 || !list[0].Held || list[0].Options == nil || list[0].Options.ModelKey != "m" || !*list[0].Options.PlanMode {
 		t.Fatalf("queue = %+v, %v", list, err)
 	}
+	if !list[0].PlanMode {
+		t.Fatal("the page can't tell that the message asks for a plan")
+	}
 	n, err := store.TurnHoldStatus(ctx)
 	if err != nil || n.WaitingMessages < 1 || n.WaitingThreads < 1 {
 		t.Fatalf("counts = %+v, %v", n, err)

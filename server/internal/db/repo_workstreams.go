@@ -59,7 +59,7 @@ func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 		if err := json.Unmarshal(rawOptions, &opt); err != nil {
 			return protocol.QueuedMessage{}, fmt.Errorf("queued message options: %w", err)
 		}
-		q.Options = &opt
+		q.Options, q.PlanMode = &opt, opt.AsksForPlan()
 	}
 	q.Intent = protocol.TurnIntent(intent)
 	q.CreatedAt = formatTS(createdAt)
@@ -170,6 +170,10 @@ func (d *DB) DeleteThreadQueuedMessage(ctx context.Context, threadID, id, sender
 // QueuedRun is the head of an ordered queue that becomes one turn: the first message and the
 // messages right after it from the same sender with the same intent, source kind, and reply target.
 // A command (an intent) or a reply to a different message is never merged with unrelated chat.
+//
+// A plan is never merged into ordinary messages before it. What its sender wrote right after it belongs to
+// the plan, as it would if the plan already ran: as a turn of its own it would start working while the plan
+// still waits for the person's decision (TON-535).
 func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 	if len(queue) == 0 {
 		return nil
@@ -192,6 +196,13 @@ func QueuedRun(queue []protocol.QueuedMessage) []protocol.QueuedMessage {
 			opt = *q.Options
 		}
 		opt.CountsAsWake = false // it says how the turn is counted, not how it runs
+		if head.Options.AsksForPlan() {
+			if opt == (protocol.QueuedTurnOptions{}) { // it runs with the thread's settings, and then those are the plan's
+				opt = *head.Options
+				opt.CountsAsWake = false
+			}
+			opt.PlanMode = head.Options.PlanMode
+		}
 		options, _ := queuedOptionsJSON(&opt)
 		return strings.TrimSpace(q.SenderUserID) + "|" + q.CausedBy + "|" + string(q.Intent) + "|" + kind + "|" + replyKey + "|" + string(options)
 	}

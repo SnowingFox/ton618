@@ -408,6 +408,33 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
     }, 20_000);
   }
 
+  test("a plan sent while the agent works waits as a plan, and nothing is steered", async () => {
+    let sent;
+    const app = await open({ onSend: (route) => {
+      sent = route.request().postDataJSON();
+      const queued = waiting("q9", sent.message, { planMode: sent.planMode, createdAt: new Date().toISOString() });
+      app.setQueue([queued]);
+      return route.fulfill({ status: 202, json: { queued } });
+    } });
+    try {
+      await app.chat.locator("textarea").fill("/plan Split the release in two");
+      await app.watch(["/planSplit the release in two"]);
+      await app.page.keyboard.press("Enter");
+      await app.rows.waitFor();
+      await app.page.waitForTimeout(400);
+      expect([sent.message, sent.planMode]).toEqual(["Split the release in two", true]);
+      expect(app.calls.filter((c) => c.endsWith("/steer"))).toEqual([]);
+      expect(await app.rows.innerText()).toMatch(/\/plan\s*Split the release in two\s+waiting/);
+      expect(await app.chat.locator("textarea").inputValue()).toBe("");
+      const frames = await app.frames();
+      const from = frames.findIndex((f) => f[0].n > 0);
+      expect(from).toBeGreaterThan(-1);
+      expect(new Set(frames.slice(from).map((f) => f[0].n))).toEqual(new Set([1]));
+    } finally {
+      await app.close();
+    }
+  }, 20_000);
+
   test("a send that turns out to wait keeps its row", async () => {
     const app = await open({ live: false, onSend: (route) => route.fulfill({ status: 202, json: { queued: waiting("q9", route.request().postDataJSON().message, { held: true, createdAt: new Date().toISOString() }) } }) });
     try {

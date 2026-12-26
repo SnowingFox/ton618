@@ -228,21 +228,6 @@ func TestUnconfirmedMessageIsNotQueued(t *testing.T) {
 	}
 }
 
-// A plan needs an idle thread: it is refused while a turn runs and while messages wait.
-func TestPlanIsNeverQueued(t *testing.T) {
-	e := newBusyEnv(t, true)
-	e.start("go")
-	plan := true
-	for _, waiting := range []bool{false, true} {
-		if waiting {
-			e.queued(turn.StartTurnInput{Message: "one", UserID: "u-alice"})
-		}
-		if res, err := e.send(turn.StartTurnInput{Message: "plan it", UserID: "u-alice", PlanMode: &plan}); !errors.Is(err, turn.ErrPlanNeedsIdle) || res.Queued != nil {
-			t.Fatalf("plan, waiting %v = %+v, %v", waiting, res, err)
-		}
-	}
-}
-
 // A queued message runs with the model and settings it was sent with.
 func TestQueuedMessageKeepsItsSettings(t *testing.T) {
 	e := newBusyEnv(t, true)

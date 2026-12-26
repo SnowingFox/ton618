@@ -369,15 +369,11 @@ export function useSideThreadSend({
     getSendSettings: () => ({ modelKey, routeId, effort, fastMode }),
   });
 
-  // A running turn can't switch into plan mode: a `/plan` steer would run as a normal message.
+  // A read-only side thread never plans.
   const steer = React.useMemo(() => ({
     ...queue,
     handleSteer: (text: string, meta?: ComposerSubmitMeta, opts?: Parameters<typeof queue.handleSteer>[2]) => {
-      if (allowPlanMode && meta?.planMode) {
-        toast.info("Plan mode starts with a new turn. Send /plan once the thread is idle.");
-        return;
-      }
-      queue.handleSteer(text, meta, opts);
+      queue.handleSteer(text, allowPlanMode || !meta ? meta : { ...meta, planMode: false }, opts);
     },
   }), [queue, allowPlanMode]);
 

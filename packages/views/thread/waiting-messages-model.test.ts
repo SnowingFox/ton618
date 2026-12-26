@@ -133,6 +133,24 @@ describe("a message whose turn starts", () => {
   });
 });
 
+describe("a plan", () => {
+  test("waits as a plan, and its turn takes over its row", () => {
+    const plan = q("a", { planMode: true });
+    expect(waitingTurn(plan).planMode).toBe(true);
+    const s = run([{ queue: [plan] }, { queue: [], turns: [OLD, turn("t1", "text a", { planMode: true })] }]);
+    expect(waiting(s)).toEqual([]);
+    expect(s.taken.get("t1")?.messages.map((m) => m.id)).toEqual(["a"]);
+  });
+  test("never joins what was sent before it; what was sent behind it joins the plan", () => {
+    const [before, plan, behind] = [q("a"), q("b", { planMode: true }), q("c")];
+    const one = run([{ queue: [before, plan, behind] }, { queue: [plan, behind], turns: [OLD, turn("t1", "text a")] }]);
+    expect(waiting(one)).toEqual(["b", "c"]);
+    const two = run([{ queue: [], turns: [OLD, turn("t1", "text a"), turn("t2", "text b\n\ntext c", { planMode: true })] }], { from: one });
+    expect(waiting(two)).toEqual([]);
+    expect(two.taken.get("t2")?.messages.map((m) => m.id)).toEqual(["b", "c"]);
+  });
+});
+
 describe("what waits longer", () => {
   test("a message that could not start, or stands behind a cut run, is never taken for a new one with its words", () => {
     for (const over of [{ startError: "offline" }, { afterCut: "old" }]) {

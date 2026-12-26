@@ -99,7 +99,9 @@ type QueuedMessage struct {
 	AfterCut string `json:"afterCut,omitempty"`
 	// Waits says what a message in thread_notes waits for (TON-471). Only in the answer to its sender.
 	Waits QueuedWaits `json:"waits,omitempty"`
-	// Options are the settings a held message was sent with. Server only.
+	// PlanMode: it asks for a plan, and is one when its turn starts (TON-535).
+	PlanMode bool `json:"planMode,omitempty"`
+	// Options are the settings a waiting message was sent with. Server only.
 	Options *QueuedTurnOptions `json:"-"`
 }
 
@@ -113,7 +115,7 @@ const (
 	QueuedWaitsNextTurn QueuedWaits = "next_turn"
 )
 
-// QueuedTurnOptions are the per-send settings of a message that waits for a hold to end.
+// QueuedTurnOptions are the per-send settings of a message that waits.
 type QueuedTurnOptions struct {
 	Harness      HarnessID   `json:"harness,omitempty"`
 	ModelKey     string      `json:"modelKey,omitempty"`
@@ -126,6 +128,9 @@ type QueuedTurnOptions struct {
 	// CountsAsWake: the turn it becomes takes one of the captain's automatic wakes, when it starts and not before.
 	CountsAsWake bool `json:"countsAsWake,omitempty"`
 }
+
+// AsksForPlan reports whether the message was sent as a plan request.
+func (o *QueuedTurnOptions) AsksForPlan() bool { return o != nil && o.PlanMode != nil && *o.PlanMode }
 
 // WorkstreamMember is one person in a workstream, for its Members card.
 type WorkstreamMember struct {

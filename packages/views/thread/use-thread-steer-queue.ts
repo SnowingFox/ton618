@@ -328,19 +328,21 @@ export function useThreadSteerQueue({
       clearReplyTo(targetThreadId);
       return;
     }
+    // A plan is always a turn of its own: it waits behind the running one (TON-535).
+    const plan = Boolean(meta?.planMode);
     // A workstream (TON-228): another member's turn takes no steer from you, so the message goes
     // through the send route, which steers your own live turn or queues it on the server where
     // every member sees it. Delegate before clearing composer state so a blocked funding gate
     // keeps the user's draft and attachments intact (TON-295).
-    if (hasChatRoom && activeTurnOwner && chatRoomViewerId && activeTurnOwner !== chatRoomViewerId) {
+    if (plan || (hasChatRoom && activeTurnOwner && chatRoomViewerId && activeTurnOwner !== chatRoomViewerId)) {
       sendMessage(text, {
         fromComposer,
         pasted,
         attachments: fromComposer ? skillAttachments : steerAttachments,
-        planMode: meta?.planMode ?? false,
+        planMode: plan,
         intent: meta?.intent,
         replyTo: fromComposer ? undefined : replyTo,
-        skipOptimistic: true,
+        skipOptimistic: !plan,
       });
       return;
     }
