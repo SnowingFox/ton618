@@ -49,7 +49,9 @@ func (s *Server) handleAuthProviders(w http.ResponseWriter, r *http.Request) {
 	// slug and install link stay (onboarding and Integrations still install it; TON-351).
 	if s.github != nil {
 		if info, err := s.github.App(r.Context()); err == nil {
-			out.GitHub, out.AppSlug, out.InstallURL = true, info.Slug, info.InstallURL
+			if out.GitHub = true; s.hasGitHub() {
+				out.AppSlug, out.InstallURL = info.Slug, info.InstallURL
+			}
 		}
 	}
 	if !out.GitHub && s.standaloneGitHubEnabled() {

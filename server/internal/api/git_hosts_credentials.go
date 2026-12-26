@@ -327,7 +327,7 @@ func (s *Server) brokerGitIdentity(id node.NodeIdentity, req node.GitIdentityReq
 	}
 	who := s.commitIdentity(ctx, workspaceID, s.threadGitPerson(ctx, th))
 	if who.Email == "" {
-		return node.GitIdentityPayload{Reason: "the person this thread works for hasn't connected GitHub"}
+		return node.GitIdentityPayload{Reason: "the person this thread works for hasn't connected " + firstNonEmpty(s.codeProviderName(), "a Git account")}
 	}
 	return node.GitIdentityPayload{Name: who.Name, Email: who.Email, Login: who.Login, ID: who.ID, Source: grants.SourceGitHubUser}
 }

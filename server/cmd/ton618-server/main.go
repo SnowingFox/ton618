@@ -16,6 +16,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/connectors"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/envs"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitwatch"
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hotreload"
@@ -70,6 +71,9 @@ func main() {
 	}
 	logger.Printf("github sign-in: %s (TON618_GITHUB_SIGNIN; off keeps the GitHub App for repositories and PRs)", cfg.GitHubSignIn)
 	if err := prepareSSOAuth(cfg, logger); err != nil {
+		logger.Fatalf("%v", err)
+	}
+	if err := githost.CheckProvider(cfg.CodeProvider(), gitHostIDs...); err != nil {
 		logger.Fatalf("%v", err)
 	}
 	store, err := openAndMigrateDB(cfg.DatabaseURL, !inherited, logger)
@@ -332,7 +336,7 @@ func main() {
 		Sender:      coordinator,
 		Broadcaster: realtimeHub,
 		// TON-114 / TON-119: no host gh in jwt mode (it would be some tenant's device).
-		GH:          connectors.HostGH(nodeHub, cfg.AuthMode == "jwt"),
+		GH:          connectorGH(cfg, nodeHub),
 		Logger:      log.New(os.Stderr, "[connectors] ", log.LstdFlags),
 		WorkspaceID: db.DefaultWorkspaceID,
 		// Lark account binding, /issue from chat and the links they send.
@@ -397,6 +401,9 @@ func main() {
 			return meta
 		},
 	})
+	if err := apiServer.CheckCodeProvider(); err != nil {
+		logger.Fatalf("%v", err)
+	}
 	apiServerRef.Store(apiServer)
 	coordinator.SetCaptainConfig(serverBaseURL, apiServer.BuildFleetSummary)
 	// What a turn has to say in a chat is stored with its end; this only makes sending it faster (TON-395).
