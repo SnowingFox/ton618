@@ -191,6 +191,23 @@ func TestAnAnswerAndAnApprovalMakeTheCauseWeaker(t *testing.T) {
 	}
 }
 
+// An answer or an approval that no turn waits for is refused, and the turn that runs stays as it is.
+func TestAnAnswerToNoQuestionLeavesTheTurnAlone(t *testing.T) {
+	e := newSignInEnv(t)
+	web := e.alices(protocol.SignInWeb, true)
+	id, token := e.starts(e.crew, web)
+	ctx := auth.WithCauseOf(turn.WithSender(context.Background(), e.alice), e.alices(protocol.SignInCLI, true))
+	if err := e.c.AnswerQuestion(ctx, e.crew.ID, "of an earlier turn", protocol.QuestionAnswers{"a": []string{"this"}}, false); !errors.Is(err, turn.ErrPendingNotFound) {
+		t.Errorf("the answer: %v", err)
+	}
+	if err := e.c.DecideApproval(ctx, e.crew.ID, "of an earlier turn", protocol.ApprovalDecisionApprove); !errors.Is(err, turn.ErrPendingNotFound) {
+		t.Errorf("the approval: %v", err)
+	}
+	if row, tok := e.cause(id), e.tokenCause(token); row != web || tok != web {
+		t.Errorf("the turn has %+v, its token %+v, want %+v", row, tok, web)
+	}
+}
+
 // Messages that waited run together in one turn, which has the weakest of them. Notes that a turn reads count too.
 func TestWhatWaitedGivesTheTurnTheWeakestCause(t *testing.T) {
 	e := newSignInEnv(t)

@@ -45,10 +45,10 @@ func WithSender(ctx context.Context, userID string) context.Context {
 	return context.WithValue(ctx, senderKey{}, strings.TrimSpace(userID))
 }
 
-// onBehalfOf is ctx for a model call beside the turn rec, a summary for example: it acts for the turn's person and
-// carries who caused the turn.
-func onBehalfOf(ctx context.Context, rec protocol.TurnRecord) context.Context {
-	return auth.WithCauseOf(WithSender(ctx, rec.UserID), rec.Cause().Follows())
+// onBehalfOf is ctx for model calls beside m, whose record is rec, a summary for example: they act for the turn's person
+// and carry who caused the turn. Each call has the cause of its own moment, because input can join m between two of them.
+func (m *managedTurn) onBehalfOf(ctx context.Context, rec protocol.TurnRecord) context.Context {
+	return auth.WithCauseNow(WithSender(ctx, rec.UserID), func() protocol.Cause { return m.causeNow().Follows() })
 }
 
 // SenderFrom is the user sending input in ctx: WithSender, else the authenticated principal's

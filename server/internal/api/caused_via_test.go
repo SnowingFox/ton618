@@ -90,11 +90,11 @@ func TestATurnStoresHowItsPersonWasSignedIn(t *testing.T) {
 		return th
 	}
 	// says are headers with which a caller claims to be something else.
-	send := func(token, threadID string, says map[string]string) protocol.TurnRecord {
+	post := func(token, threadID, path, text string, says map[string]string) protocol.TurnRecord {
 		t.Helper()
 		var body bytes.Buffer
-		_ = json.NewEncoder(&body).Encode(map[string]any{"message": "hello", "clientKind": "web", "causedVia": "web"})
-		req := httptest.NewRequest(http.MethodPost, "/api/threads/"+threadID+"/turns", &body)
+		_ = json.NewEncoder(&body).Encode(map[string]any{"message": text, "clientKind": "web", "causedVia": "web"})
+		req := httptest.NewRequest(http.MethodPost, "/api/threads/"+threadID+"/turns"+path, &body)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		for k, v := range says {
@@ -123,6 +123,10 @@ func TestATurnStoresHowItsPersonWasSignedIn(t *testing.T) {
 		_ = coord.WaitThreadIdle(ctx, threadID)
 		return last
 	}
+	send := func(token, threadID string, says map[string]string) protocol.TurnRecord {
+		t.Helper()
+		return post(token, threadID, "", "hello", says)
+	}
 	claims := map[string]string{"User-Agent": "ton618-desktop", "Origin": "https://app.example.com", "X-Ton618-Client": "web"}
 	for name, tc := range map[string]struct {
 		token  string
@@ -139,6 +143,25 @@ func TestATurnStoresHowItsPersonWasSignedIn(t *testing.T) {
 	} {
 		if tr := send(tc.token, newThread("").ID, tc.says); tr.CausedBy != ada.ID || tr.CausedVia != tc.via || tr.CausedDirectly != tc.direct {
 			t.Errorf("%s: by %q via %q directly %v, want ada via %q directly %v", name, tr.CausedBy, tr.CausedVia, tr.CausedDirectly, tc.via, tc.direct)
+		}
+	}
+	// The app's Retry of a turn that failed sends its message again as an edit (turn-view.tsx): in the browser it is no stronger
+	// than it was, and neither is a new text, because files of the old one come along.
+	for name, tc := range map[string]struct {
+		was, again string // the tokens
+		want       protocol.SignIn
+	}{
+		"an API key's, in the browser":  {key.Secret, session("web"), "api_key"},
+		"the CLI's, in the browser":     {session("cli"), session("web"), "cli"},
+		"the browser's, in the browser": {session("web"), session("web"), "web"},
+		"the browser's, from the CLI":   {session("web"), session("cli"), "cli"},
+	} {
+		for _, text := range []string{"hello", "something else"} {
+			th := newThread("")
+			old := send(tc.was, th.ID, nil)
+			if tr := post(tc.again, th.ID, "/"+old.ID+"/edit", text, nil); tr.ID == old.ID || tr.UserMessage != text || tr.CausedVia != tc.want || !tr.CausedDirectly {
+				t.Errorf("%s, %q: %q via %q directly %v, want %q", name, text, tr.UserMessage, tr.CausedVia, tr.CausedDirectly, tc.want)
+			}
 		}
 	}
 	// What an agent starts from such a turn is no message of the person any more, and never better than its turn was.

@@ -1033,7 +1033,7 @@ type carryState struct {
 //  3. otherwise carry the transcript into the new session.
 //
 // It may set thread.HarnessSessionID / req.ProviderSessionID (case 2).
-func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thread, execTarget target.ExecutionTarget, req *harness.TurnRequest, turnRecord protocol.TurnRecord, norm *Normalizer) carryState {
+func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thread, execTarget target.ExecutionTarget, req *harness.TurnRequest, turnRecord protocol.TurnRecord, m *managedTurn, norm *Normalizer) carryState {
 	if thread == nil || thread.MessageCount <= 1 && !c.hasEarlierTurns(ctx, thread.ID, turnRecord.ID) {
 		return carryState{}
 	}
@@ -1042,7 +1042,7 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 		th := *thread
 		turnID := turnRecord.ID
 		return carryState{fallback: func() string {
-			return c.carryoverPrefix(onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
+			return c.carryoverPrefix(m.onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
 		}}
 	}
 	if sid := c.moveSessionHere(ctx, *thread, execTarget, *req, turnRecord.ID, turnRecord.UserID, norm); sid != "" {
@@ -1051,11 +1051,11 @@ func (c *Coordinator) prepareCarryover(ctx context.Context, thread *protocol.Thr
 		th := *thread
 		turnID := turnRecord.ID
 		return carryState{fallback: func() string {
-			return c.carryoverPrefix(onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
+			return c.carryoverPrefix(m.onBehalfOf(context.Background(), turnRecord), th, turnID, window, carryoverReasonLost, norm)
 		}}
 	}
 	prev := c.lastFinishedTurn(ctx, thread.ID, turnRecord.ID)
-	prefix := c.carryoverPrefix(onBehalfOf(ctx, turnRecord), *thread, turnRecord.ID, window, carryoverReasonFor(*thread, prev), norm)
+	prefix := c.carryoverPrefix(m.onBehalfOf(ctx, turnRecord), *thread, turnRecord.ID, window, carryoverReasonFor(*thread, prev), norm)
 	return carryState{prefix: prefix, carried: prefix != ""}
 }
 

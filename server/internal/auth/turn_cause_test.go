@@ -135,3 +135,20 @@ func TestAWeakerCauseThatCantBeSharedLeavesNoStrongerOne(t *testing.T) {
 		t.Errorf("this server: %+v", got)
 	}
 }
+
+// What asks for the cause of a call later gets the one of that moment.
+func TestACauseIsAskedForWhenItIsNeeded(t *testing.T) {
+	now := webCause
+	ctx := WithCauseNow(context.Background(), func() protocol.Cause { return now })
+	if got := CauseOf(ctx); got != webCause || CauseFrom(ctx) != "alice" {
+		t.Errorf("at first: %+v", got)
+	}
+	now = protocol.Cause{By: "alice", Via: protocol.SignInCLI}
+	if got := CauseOf(ctx); got != now {
+		t.Errorf("later: %+v, want %+v", got, now)
+	}
+	now = protocol.Cause{Via: protocol.SignInWeb, Directly: true}
+	if got := CauseOf(ctx); got != (protocol.Cause{}) {
+		t.Errorf("of nobody: %+v", got)
+	}
+}

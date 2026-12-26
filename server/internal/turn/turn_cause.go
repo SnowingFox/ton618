@@ -80,11 +80,16 @@ func (m *managedTurn) causeNow() protocol.Cause {
 	return m.cause
 }
 
-// letInteractionJoin is letCauseJoin for an answer or a decision that the running turn waits for.
-func (c *Coordinator) letInteractionJoin(ctx context.Context, threadID string) error {
+// letInteractionJoin is letCauseJoin for an answer or a decision that turnID waits for. When that isn't the thread's running
+// turn, nobody waits for it any more, and the one that runs stays as it is.
+func (c *Coordinator) letInteractionJoin(ctx context.Context, threadID, turnID string) error {
 	c.mu.RLock()
 	m := c.active[threadID]
+	runs := m != nil && m.turnID == turnID
 	c.mu.RUnlock()
+	if !runs {
+		return fmt.Errorf("%w: turn %s has ended", ErrPendingNotFound, turnID)
+	}
 	return c.letCauseJoin(ctx, m, auth.CauseOf(ctx))
 }
 

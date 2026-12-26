@@ -172,7 +172,7 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	// resume (another agent or model, a lost file), carry the transcript into the new session.
 	// Keep pending queueing open while carry-over runs (summarization / session move can take
 	// 90-150s) so follow-up steers queue immediately instead of hitting liveTurn's 30s launchWait.
-	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, norm)
+	carry := c.prepareCarryover(ctx, &thread, execTarget, &turnReq, turnRecord, l.m, norm)
 	// A side thread's first turn starts with its parent's conversation (TON-163).
 	if assembled.readOnly && carry.prefix == "" && strings.TrimSpace(thread.HarnessSessionID) == "" {
 		carry.prefix = c.parentCarryoverPrefix(ctx, thread, turnRecord.ID, turnReq.RouteMeta.ContextWindow, norm)

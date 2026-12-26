@@ -21,13 +21,23 @@ func WithCauseOf(ctx context.Context, c protocol.Cause) context.Context {
 	return context.WithValue(ctx, causeKey{}, c.Checked())
 }
 
+// WithCauseNow is WithCauseOf for what can still get weaker: now is asked each time that ctx is.
+func WithCauseNow(ctx context.Context, now func() protocol.Cause) context.Context {
+	return context.WithValue(ctx, causeKey{}, now)
+}
+
 // CauseFrom is the person recorded by WithCause, "" when nobody is.
 func CauseFrom(ctx context.Context) string { return CauseOf(ctx).By }
 
-// CauseOf is what WithCauseOf recorded.
+// CauseOf is what WithCauseOf or WithCauseNow recorded.
 func CauseOf(ctx context.Context) protocol.Cause {
-	c, _ := ctx.Value(causeKey{}).(protocol.Cause)
-	return c
+	switch c := ctx.Value(causeKey{}).(type) {
+	case protocol.Cause:
+		return c
+	case func() protocol.Cause:
+		return c().Checked()
+	}
+	return protocol.Cause{}
 }
 
 // CausedByItsUser reports whether the person a turn token acts for is confirmed to have caused the turn. False also
