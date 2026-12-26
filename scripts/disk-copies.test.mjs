@@ -10,7 +10,7 @@ let section;
 let css;
 beforeAll(async () => {
   if (!hasChromium()) return;
-  [script, section, css] = await Promise.all([buildFixture("packages/views/cloud/__tests__/sandbox-drawer.fixture.tsx"), buildFixture("packages/views/settings/__tests__/sandboxes-section.fixture.tsx"), buildAppCss()]);
+  [script, section, css] = await Promise.all([buildFixture("packages/views/cloud/__tests__/sandbox-drawer.fixture.tsx"), buildFixture("packages/views/settings/__tests__/sandbox-history-page.fixture.tsx"), buildAppCss()]);
   browser = await chromium.launch();
 }, 60_000);
 afterAll(async () => {
@@ -56,7 +56,7 @@ async function open(copies, { width = 900, dark = false } = {}) {
   return page;
 }
 
-/** The Sandboxes part of the settings, with this answer of the server about Cloud. */
+/** The history of the sandboxes, with this answer of the server about Cloud. */
 async function openSection(config, { width = 900, dark = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 700 } });
   page.setDefaultTimeout(5000);

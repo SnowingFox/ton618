@@ -77,29 +77,38 @@ function scenario({balance=0,left=620000,cap=false,allowance=true,official=true,
  const minutes={key:"machine_minutes",unit:"minutes",label:"Machine minutes",remaining:0,total:0,fractionLeft:0,resetsAt,runsOutFirst:false};
  return {"/api/models":models,"/api/cloud":{...CONFIG,enabled:cloud},"/api/billing/account":account,"/api/billing/plans":[plan],"/api/usage/summary":{...SUMMARY,allowances:[credit,minutes]}};
 }
-for(const [name,options,yes,no] of [
- ["free",{width:390},["Free Official models","$0.62 left","starts again Jan 1"],["Official models need credits"]],
- ["with balance",{balance:17000000},["$17 left","$0.62 of $1 left"],["need credits"]],
- ["personal limit",{left:0},["$0 left","Used up for this month"],["$0.62 left"]],
- ["service cap",{cap:true},["$0 left","Used up for this month"],["$0.62 left"]],
- ["cap with balance",{balance:17000000,cap:true},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["$0.62 of $1 left","Official models need credits"]],
- ["cap with balance and nothing free",{balance:17000000,cap:true,allowance:false},["$17 left","Free models are used up for this month. Official models start again Jan 1"],["Official models need credits"]],
- ["off",{official:false,allowance:false},["Cloud time"],["Official models","Workspace credits"]],
- ["legacy",{allowance:false},["Workspace credits"],["Free Official models"]],
- ["free model but cloud needs credits",{cloud:true},["Cloud pauses until","$0.62 left"],["Official models and Cloud pause"]],
- ["subcent",{left:4000},["<$0.01 left"],["$0.00 left"]],
- ["subcent with balance",{left:4000,balance:17000000},["<$0.01 of $1 left"],["$0.00 of $1 left"]],
+const numbers=(t)=>t.page.locator('[data-slot="usage-numbers"]');
+for(const [name,options,number,lines,no] of [
+ ["free",{width:390},"Free models left $0.62",["Free models $0.62 of $1, again Jan 1"],["Official models need credits"]],
+ ["with balance",{balance:17000000},"Credits left $17",["Balance $17","Free models $0.62 of $1, again Jan 1"],["need credits"]],
+ ["personal limit",{left:0},"Free models left $0",["Free models $0 of $1, again Jan 1"],["$0.62"]],
+ ["service cap",{cap:true},"Free models left $0",["Free models $0 of $1, again Jan 1","Official models start again Jan 1"],["$0.62"]],
+ ["cap with balance",{balance:17000000,cap:true},"Credits left $17",["Free models $0 of $1, again Jan 1","Official models start again Jan 1"],["$0.62","Official models need credits"]],
+ ["cap with balance and nothing free",{balance:17000000,cap:true,allowance:false},"Credits left $17",["Official models start again Jan 1"],["Official models need credits","Free models"]],
+ ["off",{official:false,allowance:false},null,[],["Official models","left"]],
+ ["legacy",{allowance:false},"Credits left $0",["Your plan No credits"],["Free models"]],
+ ["free model but cloud needs credits",{cloud:true},"Free models left $0.62",["Free models $0.62 of $1, again Jan 1"],["Official models and Cloud pause"]],
+ ["subcent",{left:4000},"Free models left <$0.01",["Free models <$0.01 of $1, again Jan 1"],["$0.00"]],
+ ["subcent with balance",{left:4000,balance:17000000},"Credits left $17",["Free models <$0.01 of $1, again Jan 1"],["$0.00"]],
 ]){
  test("Usage "+name,async()=>{
   const t=await open("/settings/usage",{answers:scenario(options),width:options.width||1440,timezoneId:"America/Los_Angeles"});
   try{
-   await t.page.getByText("Cloud time",{exact:true}).first().waitFor();
-   await t.page.waitForTimeout(120);
+   const said=async(l)=>(await l.innerText()).replace(/\s+/g," ");
+   await numbers(t).getByText("Turns",{exact:true}).waitFor();await t.page.waitForTimeout(300);
+   const left=numbers(t).getByRole("button",{name:/ left/});
+   expect(await left.count()).toBe(number?1:0);
+   if(number){
+    expect(await said(left)).toBe(number);
+    await left.click();
+    const details=t.page.getByRole("dialog",{name:/ left/});await details.waitFor();
+    for(const x of lines)expect(await said(details)).toContain(x);
+   }
+   if(options.cloud)await t.page.getByText("Cloud pauses until").first().waitFor();
    const body=await t.page.locator("body").innerText();
-
-   expect(t.errors).toEqual([]);for(const x of yes)expect(body).toContain(x);for(const x of no)expect(body).not.toContain(x);
+   expect(t.errors).toEqual([]);for(const x of no)expect(body).not.toContain(x);
   }finally{await t.close()}
- });
+ },15_000);
 }
 for(const [op,zone] of [[true,"Asia/Singapore"],[true,"America/Los_Angeles"],[false,"America/Los_Angeles"]])test("operator "+op+" "+zone,async()=>{
  const t=await open("/admin/billing",{role:"owner",answers:scenario({op}),timezoneId:zone});
@@ -264,7 +273,7 @@ for(const width of [390,1440])for(const [name,opts,yes,no] of [
 ])test("Usage, "+name+" "+width,async()=>{
  const t=await open("/settings/usage",{answers:scenario(opts),width});
  try{
-  await t.page.getByText("Cloud time",{exact:true}).first().waitFor();await t.page.waitForTimeout(400);
+  await numbers(t).getByText("Turns",{exact:true}).waitFor();await t.page.waitForTimeout(400);
   const line=(await t.page.locator('[data-slot="usage-credits-notice"]').allInnerTexts()).join(" ");
   expect(Boolean(line)).toBe(yes.length>0);for(const x of yes)expect(line).toContain(x);for(const x of no)expect(line).not.toContain(x);expect(t.errors).toEqual([]);
  }finally{await t.close()}

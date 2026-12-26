@@ -1,73 +1,37 @@
 import * as React from "react";
 import { PanelRight } from "lucide-react";
-import { useCloudConfig, type CloudConfig, type CloudSandboxUsage, type UsageSummary } from "@ton618/core";
+import type { CloudPeriodUsage, CloudSandboxUsage } from "@ton618/core";
 import { Pressable, buildSeriesPoints } from "@ton618/ui";
 import { formatCloudCost, gbText } from "../../cloud/cloud-model";
 import { ThreadGlyph } from "../../entities/thread-glyph";
 import { AppLink } from "../../navigation";
-import { countingHint, freeCloudTime, freeHoursHint } from "./free-cloud-time";
 import { formatDay, formatRunningTime } from "./usage-model";
-import { DailyCard, MixCard, ShareCard, StatTiles, UsageCard } from "./usage-parts";
-import { formatAllowance } from "./usage-summary-model";
+import { DailyCard, MixCard, ShareCard, UsageCard } from "./usage-parts";
 
 const sandboxes = (n: number) => `${n} ${n === 1 ? "sandbox" : "sandboxes"}`;
 const minutes = (unitSeconds: number) => Math.round(unitSeconds / 60).toLocaleString("en-US");
 const GB = (mb: number) => `${gbText(mb)} GB`;
 
-/** What the person's own sandboxes used in the range. */
+/** What the numbers of the Sandboxes tab are made of: where the time came from, the memory, the threads and the sizes. */
 export function SandboxUsageCards({ usage, period, rangeLabel, onOpenSandbox }: {
   usage: CloudSandboxUsage | undefined;
-  /** The billing period: what is left of it. */
-  period: UsageSummary | undefined;
+  /** The whole workspace, in the billing period. */
+  period: CloudPeriodUsage | undefined;
   rangeLabel: string;
   onOpenSandbox: (id: string) => void;
 }): React.JSX.Element {
-  const loading = !usage;
-  const config = useCloudConfig().data;
-  if (usage && usage.seconds === 0 && usage.started === 0) {
-    return (
-      <UsageCard title="Running time">
-        <p className="py-6 text-center text-caption text-muted-foreground-2">No sandbox ran in this range.</p>
-      </UsageCard>
-    );
-  }
   return (
-    <>
-      <StatTiles
-        stats={[
-          { label: "Running time", value: formatRunningTime(usage?.seconds ?? 0), sub: usage && `${minutes(usage.unitSeconds)} minutes counted`, hint: countingHint(config), loading },
-          { label: "Sandboxes started", value: String(usage?.started ?? 0), sub: "new or woken up", loading },
-          { label: "Peak memory", value: GB(usage?.peakMemoryMb ?? 0), sub: "at once", loading },
-          { ...leftThisPeriod(period, config), loading: !period },
-          { label: "Est. cost", value: formatCloudCost(usage?.micros ?? 0), sub: "at the provider's prices", loading },
-        ]}
-      />
-      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-        <SourceCard usage={usage} />
-        <MemoryOverTimeCard points={usage?.memory ?? []} to={usage?.to} peakMb={usage?.peakMemoryMb ?? 0} />
-      </div>
-      <SandboxDaysCard usage={usage} rangeLabel={rangeLabel} />
-      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-        <ByThreadCard usage={usage} onOpenSandbox={onOpenSandbox} />
+    <div className="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
+      <SourceCard usage={usage} />
+      <MemoryOverTimeCard points={usage?.memory ?? []} to={usage?.to} peakMb={usage?.peakMemoryMb ?? 0} />
+      <div className="min-w-0 @2xl:col-span-2"><SandboxDaysCard usage={usage} rangeLabel={rangeLabel} /></div>
+      <ByThreadCard usage={usage} onOpenSandbox={onOpenSandbox} />
+      <div className="flex min-w-0 flex-col gap-3">
         <BySizeCard usage={usage} />
+        {period && period.threads.length > 0 && <WorkspacePeriodCard period={period} />}
       </div>
-    </>
+    </div>
   );
-}
-
-function leftThisPeriod(period: UsageSummary | undefined, config: CloudConfig | undefined): { label: string; value: string; sub?: string; hint?: string } {
-  const label = "Left this period";
-  const plan = period?.allowances.find((a) => a.key === "machine_minutes");
-  if (plan && plan.remaining > 0) {
-    return { label, value: formatAllowance(plan.remaining, "minutes"), sub: `of ${formatAllowance(plan.total, "minutes")} minutes` };
-  }
-  const free = period?.cloudPeriod?.free;
-  if (free) {
-    const time = freeCloudTime(free, config);
-    if (time.unit === "minutes") return { label, value: time.left, sub: `of ${time.total} free minutes` };
-    return { label, value: `${time.left}h`, sub: `of ${time.total}h free, ${time.sizeLabel}`, hint: freeHoursHint(config) };
-  }
-  return { label, value: "0", sub: plan?.total ? `of ${formatAllowance(plan.total, "minutes")} minutes` : "no Cloud time in your plan" };
 }
 
 function SourceCard({ usage }: { usage: CloudSandboxUsage | undefined }): React.JSX.Element {
@@ -163,6 +127,28 @@ function BySizeCard({ usage }: { usage: CloudSandboxUsage | undefined }): React.
         values: <span className="ml-auto shrink-0 text-foreground tabular-nums">{formatRunningTime(s.seconds)}</span>,
         share: usage?.seconds ? s.seconds / usage.seconds : 0,
         sub: sandboxes(s.sandboxes),
+      }))}
+    />
+  );
+}
+
+function WorkspacePeriodCard({ period }: { period: CloudPeriodUsage }): React.JSX.Element {
+  return (
+    <ShareCard
+      title="Whole workspace, this period"
+      empty="No sandbox ran in this period."
+      first={5}
+      step={5}
+      rows={period.threads.map((t) => ({
+        key: t.threadId ?? "others",
+        label: t.threadId ? (
+          <AppLink to={`/threads/${encodeURIComponent(t.threadId)}`} title={t.threadCode} className="min-w-0 truncate text-foreground underline-offset-[3px] hover:underline">{t.threadTitle || t.threadCode}</AppLink>
+        ) : (
+          <span className="min-w-0 truncate text-muted-foreground-1">Other threads</span>
+        ),
+        values: <span className="ml-auto shrink-0 text-foreground tabular-nums">{formatRunningTime(t.seconds)}</span>,
+        share: period.seconds > 0 ? t.seconds / period.seconds : 0,
+        sub: `${minutes(t.unitSeconds)} minutes`,
       }))}
     />
   );

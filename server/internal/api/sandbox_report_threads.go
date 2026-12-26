@@ -54,7 +54,7 @@ func (s *Server) threadsForReader(r *http.Request) billing.ThreadsForReader {
 				in.WorkspaceID = th.WorkspaceID
 			}
 			if s.canAccessThread(in, th) {
-				out[th.ID] = billing.ReportThread{Code: th.Code, Title: th.Title, ShowsCost: shown[th.ID]}
+				out[th.ID] = billing.ReportThread{Code: th.Code, Title: th.Title, ProjectID: th.ProjectID, ShowsCost: shown[th.ID]}
 			}
 		}
 		return out, nil

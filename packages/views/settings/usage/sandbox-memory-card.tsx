@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeftRight, Ellipsis, Info, Pause, Square, SquareArrowOutUpRight } from "lucide-react";
-import { isSharedSandbox, useCloudConfig, useCloudEndQuestion, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
+import { isSharedSandbox, useCloudEndQuestion, useCloudMemory, useKillCloudSandbox, usePauseCloudSandbox, useSwitchWorkspace, type CloudMemorySandbox, type Workspace } from "@ton618/core";
 import {
   Button,
   DropdownMenu,
@@ -17,8 +17,6 @@ import {
   toast,
 } from "@ton618/ui";
 import { CLOUD_STATES, gbText } from "../../cloud/cloud-model";
-import { CloudSizePicker } from "../../cloud/cloud-size-picker";
-import { CrewPerSandboxPicker } from "../../cloud/crew-per-sandbox-picker";
 import { CloudStateMark } from "../../cloud/cloud-state";
 import { EndSandboxWarning, endSeen } from "../../cloud/end-sandbox-warning";
 import { SharedSandboxThreads } from "../../cloud/shared-sandbox-threads";
@@ -31,11 +29,10 @@ const isPaused = (sb: CloudMemorySandbox) => sb.state === "paused";
 /** The caller's Cloud memory now: how much is in use, by which threads, and what they can stop (TON-424). */
 export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: string) => void }): React.JSX.Element {
   const query = useCloudMemory();
-  const config = useCloudConfig().data;
   const memory = query.data;
   if (!memory && query.isError) {
     return (
-      <UsageCard title="Memory">
+      <UsageCard title="Now">
         <Notice details={[{ label: "Message", value: query.error.message }]} action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
           Your Cloud memory couldn't load.
         </Notice>
@@ -47,7 +44,7 @@ export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: strin
   const paused = sandboxes.filter(isPaused);
   const near = allowedMb > 0 && usedMb >= allowedMb * 0.9;
   return (
-    <UsageCard title="Memory" aside="your sandboxes, now">
+    <UsageCard title="Now">
       <div data-slot="cloud-memory" className="flex flex-col gap-2.5">
         <div className="flex flex-wrap items-baseline gap-x-1.5 whitespace-nowrap tabular-nums">
           {memory ? (
@@ -93,20 +90,6 @@ export function SandboxMemoryCard({ onOpenSandbox }: { onOpenSandbox: (id: strin
           <SandboxRows title="Paused" rows={paused} onOpenSandbox={onOpenSandbox} />
         </div>
       )}
-      {config?.canSetDefaultSize && config.sizes.length > 0 && (
-        <div className="-mb-1 flex flex-col border-t-[0.5px] border-border-1 pt-2 text-caption text-muted-foreground-2">
-          <div className="flex min-h-7 items-center justify-between gap-3">
-            <span>Default size</span>
-            <CloudSizePicker config={config} />
-          </div>
-          {(config.maxCrewPerSandbox ?? 0) > 1 && (
-            <div className="flex min-h-7 items-center justify-between gap-3">
-              <span>Crew per sandbox</span>
-              <CrewPerSandboxPicker config={config} />
-            </div>
-          )}
-        </div>
-      )}
     </UsageCard>
   );
 }
@@ -137,9 +120,9 @@ function SandboxRows({ title, rows, onOpenSandbox }: {
 }
 
 /** The other workspace a sandbox is in: the server shows and ends it only from there. */
-function useElsewhere(sb: CloudMemorySandbox): Pick<Workspace, "id" | "name"> | null {
+export function useElsewhere(sb: CloudMemorySandbox | undefined): Pick<Workspace, "id" | "name"> | null {
   const { id, workspaces } = useSettingsWorkspace();
-  if (!sb.workspaceId || !id || sb.workspaceId === id) return null;
+  if (!sb?.workspaceId || !id || sb.workspaceId === id) return null;
   return { id: sb.workspaceId, name: workspaces.find((w) => w.id === sb.workspaceId)?.name ?? "another workspace" };
 }
 
@@ -167,7 +150,7 @@ function SandboxRow({ sandbox: sb, onOpenSandbox }: { sandbox: CloudMemorySandbo
           <span className="min-w-0 truncate text-muted-foreground-1">{sb.noThread ? "No thread uses it any more" : "A thread you can't open"}</span>
         )}
         <span className={cn("ml-auto shrink-0 tabular-nums", paused ? "text-muted-foreground-3" : "text-foreground")}>{gbText(sb.memoryMb)} GB</span>
-        {elsewhere ? <SwitchMenu sandbox={sb} to={elsewhere} /> : <RowMenu sandbox={sb} onOpenSandbox={onOpenSandbox} />}
+        <SandboxActions sandbox={sb} onOpenSandbox={onOpenSandbox} />
       </div>
       <span className="pl-5 text-micro text-muted-foreground-3 tabular-nums">
         {[state + (sb.since ? ` since ${when(sb.since)}` : ""), paused && sb.keepUntil && `kept until ${day(sb.keepUntil)}`, elsewhere && `in ${elsewhere.name}`, sharingText(sb)].filter(Boolean).join(" · ")}
@@ -182,6 +165,12 @@ function sharingText(sb: CloudMemorySandbox): string | false {
   const others = (sb.sharedWith?.length ?? 0) + (sb.sharedHidden ?? 0);
   if (sb.sharedClosed && others > 0) return "its threads get their own at their next turn";
   return isSharedSandbox(sb) && others > 0 && `shared by ${others + 1} threads, its time counts for the first`;
+}
+
+/** What the person can do with a sandbox. One in another workspace offers only the way there. */
+export function SandboxActions({ sandbox, onOpenSandbox }: { sandbox: CloudMemorySandbox; onOpenSandbox: (id: string) => void }): React.JSX.Element {
+  const elsewhere = useElsewhere(sandbox);
+  return elsewhere ? <SwitchMenu sandbox={sandbox} to={elsewhere} /> : <RowMenu sandbox={sandbox} onOpenSandbox={onOpenSandbox} />;
 }
 
 function MenuTrigger({ sandbox: sb }: { sandbox: CloudMemorySandbox }): React.JSX.Element {

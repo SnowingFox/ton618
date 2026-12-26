@@ -148,11 +148,11 @@ describe.skipIf(!hasChromium())("Model connections across sessions", () => {
   }, "/api/providers/Ada/refresh", { ok: true, modelCount: 2 }), 20_000);
 });
 
-test.skipIf(!hasChromium())("Usage clears the previous model breakdown while the new account loads", async () => {
+for (const usagePage of ["/settings/usage", "/settings/usage/turns"]) test.skipIf(!hasChromium())(`${usagePage} clears the previous models while the new account loads`, async () => {
   const data = account("Ada", "admin", "ws");
   const nextRead = Promise.withResolvers();
   const t = await openPage(browser, {
-    script, css, path: "/settings/usage", data,
+    script, css, path: usagePage, data,
     onRequest: async ({ path }) => {
       if (path === "/api/usage/summary") return { body: "null", contentType: "application/json" };
       if (path !== "/api/usage") return;
@@ -170,7 +170,8 @@ test.skipIf(!hasChromium())("Usage clears the previous model breakdown while the
     await t.page.getByText("Ada model", { exact: true }).waitFor();
     Object.assign(data, account("Bo", "member", "ws"));
     await t.page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "ton618.activeWorkspaceId" })));
-    await t.page.getByText(/Bo@example.test/).first().waitFor();
+    if (usagePage.endsWith("turns")) await t.page.getByText(/Bo@example.test/).first().waitFor();
+    else await t.page.getByText("Ada model", { exact: true }).waitFor({ state: "detached" });
     expect(await t.page.locator("body").innerText()).not.toContain("Ada model");
     nextRead.resolve();
     await t.page.getByText("Bo model", { exact: true }).waitFor();

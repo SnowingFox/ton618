@@ -17,23 +17,26 @@ export function rangeBounds(state: UsageRangeState, at = new Date()): { from: st
   return { from: Date.parse(from) < first ? new Date(first).toISOString() : from, to };
 }
 
-export function UsageRangeControl({ label, range, onRange }: {
-  label: string;
+const SHOWN = RANGE_PRESETS.filter(({ id }) => id === "7d" || id === "30d" || id === "90d");
+const IN_CALENDAR = [{ id: "24h", label: "24 hours" }, { id: "all", label: "All time" }] as const;
+
+export function UsageRangeControl({ range, onRange }: {
   range: UsageRangeState;
   onRange: (range: UsageRangeState) => void;
 }): React.JSX.Element {
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1.5">
       <ViewTabs
-        label={label}
-        items={RANGE_PRESETS}
-        value={range.range === "custom" ? ("custom" as const) : range.range}
-        onValueChange={(id) => {
-          if (id !== "custom") onRange({ range: id });
-        }}
+        label="Range"
+        items={SHOWN}
+        value={range.range as (typeof SHOWN)[number]["id"]}
+        onValueChange={(id) => onRange({ range: id })}
       />
       <DateRangePicker
         active={range.range === "custom"}
+        presets={IN_CALENDAR}
+        preset={range.range}
+        onPreset={(id) => onRange({ range: id })}
         from={range.from}
         to={range.to}
         onApply={({ from, to }) => onRange({ range: "custom", from, to })}

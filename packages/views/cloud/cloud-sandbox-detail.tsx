@@ -83,24 +83,13 @@ import { normalizeServerSteps } from "../thread/setup-environment-model";
 import { CloudStateMark, CopyableId } from "./cloud-state";
 import { CloudLogsSheet } from "./cloud-logs-sheet";
 
-/** The way back to the list this sandbox was opened from. */
-function BackToList({ onBack }: { onBack?: () => void }): React.JSX.Element {
-  return onBack ? (
-    <SideSheetBack always aria-label="Back to history" onClick={(e) => { e.preventDefault(); onBack(); }} />
-  ) : (
-    <SideSheetBack />
-  );
-}
-
 export function CloudSandboxDetailView({
   detail,
   now,
-  onBack,
   onOpenLogs,
 }: {
   detail: CloudSandboxDetail;
   now: number;
-  onBack?: () => void;
   /** Screenshots / tests: open the logs sheet from outside. */
   onOpenLogs?: () => void;
 }): React.JSX.Element {
@@ -122,7 +111,7 @@ export function CloudSandboxDetailView({
   return (
     <>
       <SideSheetHeader className="items-center">
-        <BackToList onBack={onBack} />
+        <SideSheetBack />
         <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground-2">
           <span>Cloud</span>
           <span className="px-1 text-muted-foreground-3">/</span>
@@ -701,11 +690,11 @@ function CloudTurnList({
 // Skeleton (same footprint: header, chips, three timeline rows)
 // ---------------------------------------------------------------------------
 
-export function CloudSandboxDetailSkeleton({ onBack }: { onBack?: () => void }): React.JSX.Element {
+export function CloudSandboxDetailSkeleton(): React.JSX.Element {
   return (
     <>
       <SideSheetHeader className="items-center">
-        <BackToList onBack={onBack} />
+        <SideSheetBack />
         <Skeleton className="h-3.5 w-32 rounded-[3px]" />
         <span className="flex-1" />
         <SideSheetClose />

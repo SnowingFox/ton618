@@ -7,9 +7,6 @@ import {
   formatAllowance,
   formatMicrosAxis,
   formatMicrosCompact,
-  periodLabel,
-  rangeLabel,
-  spendQueryRange,
 } from "./usage-summary-model";
 
 function series(key: string, billed: number[], tokens: number[], estApi = billed.map(() => 0)): UsageSummarySeries {
@@ -57,40 +54,6 @@ function summary(over: Partial<UsageSummary> = {}): UsageSummary {
     ...over,
   };
 }
-
-describe("spendQueryRange", () => {
-  test("current period defers to the server", () => {
-    expect(spendQueryRange("current")).toEqual({});
-  });
-  test("rolling ranges end on the next whole hour", () => {
-    const now = new Date(2026, 11, 13, 14, 27, 5);
-    const r = spendQueryRange("7d", now);
-    expect(new Date(r.to!).getTime()).toBe(new Date(2026, 11, 13, 15).getTime());
-    expect(new Date(r.to!).getTime() - new Date(r.from!).getTime()).toBe(7 * 86_400_000);
-  });
-});
-
-describe("labels", () => {
-  test("range label treats the end as exclusive", () => {
-    const now = new Date(2026, 11, 13);
-    expect(rangeLabel(new Date(2026, 11, 11).toISOString(), new Date(2026, 11, 14).toISOString(), now)).toBe(
-      "Dec 11 – Dec 13",
-    );
-    expect(rangeLabel(new Date(2026, 11, 11).toISOString(), new Date(2026, 11, 11, 5).toISOString(), now)).toBe(
-      "Dec 11",
-    );
-  });
-  test("period label", () => {
-    expect(periodLabel(summary(), new Date(2026, 11, 13))).toBe("Dec 11 – Dec 18, 5 days left");
-    expect(periodLabel(summary({ period: { start: "2026-12-11T00:00:00Z", end: "2026-12-12T00:00:00Z", daysLeft: 1 } }))).toContain(
-      "1 day left",
-    );
-  });
-  test("chart caption", () => {
-    expect(chartCaption("billed", "model", "hour")).toBe("Billed by ton618 per hour, by model");
-    expect(chartCaption("tokens", "total", "day")).toBe("Tokens per day");
-  });
-});
 
 describe("buildSpendChart", () => {
   test("total uses the bucket metric", () => {

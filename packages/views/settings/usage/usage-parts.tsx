@@ -1,8 +1,8 @@
 import * as React from "react";
-import { Pressable, Skeleton, Tooltip, TooltipContent, TooltipTrigger, cn } from "@ton618/ui";
+import { Pressable, cn } from "@ton618/ui";
 import { buildHeatmapWeeks, formatDay } from "./usage-model";
 
-/** The cards of the Usage page, without what they count: turns and sandboxes both use them. */
+/** The cards of the pages behind the Usage page, without what they count: turns and sandboxes both use them. */
 
 export function UsageCard({
   title,
@@ -32,52 +32,6 @@ export function UsageCard({
       </div>
       {children}
     </section>
-  );
-}
-
-export interface UsageStat {
-  label: string;
-  value: string;
-  sub?: string;
-  /** What the small text means, as its tooltip. */
-  hint?: string;
-  loading: boolean;
-}
-
-/** One row of number tiles. */
-export function StatTiles({ stats }: { stats: readonly UsageStat[] }): React.JSX.Element {
-  return (
-    <div
-      className={cn(
-        "grid grid-cols-1 gap-px overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-border-1 shadow-card @2xs:grid-cols-2",
-        stats.length === 5
-          ? "@2xs:[&>:last-child]:col-span-2 @2xl:grid-cols-5 @2xl:[&>:last-child]:col-span-1"
-          : "@2xl:grid-cols-3 @4xl:grid-cols-6",
-      )}
-    >
-      {stats.map((stat) => (
-        <div key={stat.label} className="flex min-w-0 flex-col gap-1 bg-card px-4 py-3">
-          <span className="text-micro text-muted-foreground-2">{stat.label}</span>
-          {stat.loading ? (
-            <Skeleton className="h-6 w-20" />
-          ) : (
-            <span className="truncate text-title font-semibold tracking-[-0.02em] text-foreground tabular-nums">
-              {stat.value}
-            </span>
-          )}
-          <span className="h-4 truncate text-micro text-muted-foreground-3 tabular-nums">
-            {stat.loading ? "" : stat.sub && stat.hint ? (
-              <Tooltip>
-                <TooltipTrigger render={<Pressable className="cursor-help rounded-sm underline decoration-dotted decoration-border-3 underline-offset-[3px]" />}>
-                  {stat.sub}
-                </TooltipTrigger>
-                <TooltipContent>{stat.hint}</TooltipContent>
-              </Tooltip>
-            ) : stat.sub}
-          </span>
-        </div>
-      ))}
-    </div>
   );
 }
 

@@ -22,6 +22,7 @@ type CloudMemoryUse struct {
 	ThreadID    string            `json:"threadId,omitempty"`
 	ThreadCode  string            `json:"threadCode,omitempty"`
 	ThreadTitle string            `json:"threadTitle,omitempty"`
+	ProjectID   string            `json:"projectId,omitempty"` // the thread's
 	WorkspaceID string            `json:"workspaceId,omitempty"`
 	Size        string            `json:"size,omitempty"`
 	MemoryMB    int               `json:"memoryMb"`

@@ -1,0 +1,215 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chromium } from "playwright";
+import { buildAppCss, buildFixture, hasChromium } from "./chat-motion-browser.mjs";
+import { ANSWERS, MEMORY, SANDBOX_USAGE, SUMMARY, USAGE, openUsage } from "./usage-page-data.mjs";
+
+// Settings › Usage: two tabs with one range, and the pages behind them (TON-536).
+let browser, built;
+beforeAll(async () => {
+  if (!hasChromium()) return;
+  const [script, css] = await Promise.all([buildFixture("packages/views/workspace-panel/__tests__/thread-tabs.fixture.tsx"), buildAppCss()]);
+  built = { script, css };
+  browser = await chromium.launch();
+}, 60_000);
+afterAll(() => browser?.close());
+
+const open = (address, options) => openUsage(browser, built, address, options);
+const flat = async (l) => (await l.innerText()).replace(/\s+/g, " ");
+const numbers = (t) => t.page.locator('[data-slot="usage-numbers"]');
+const number = (t, name) => numbers(t).getByRole("button", { name: new RegExp(`^${name}`) });
+const down = (route) => route.fulfill({ status: 503, json: { code: "internal_error", error: "The database is away" } });
+
+describe.skipIf(!hasChromium())("Settings › Usage", () => {
+  test("each tab is one row of numbers, one chart and one list, without a sentence", async () => {
+    const t = await open("/settings/usage");
+    await t.page.getByText("Claude Opus 5.6").waitFor();
+    await number(t, "Credits left").getByText("$87.40").waitFor();
+    expect(await flat(numbers(t))).toBe("Cost $412.60 Tokens 1.24B Turns 1,318 Credits left $87.40");
+    expect((await t.page.locator('[data-slot="usage-models"]').innerText()).split("\n").filter(Boolean)).toEqual(["Claude Opus 5.6", "612M", "$231.10", "GPT-6.3 Astra", "318M", "$96.40", "DeepSeek V4.1 Flash", "240M", "$51.70", "GLM 5.2", "70M", "$33.40", "All turns"]);
+    await t.page.getByRole("tab", { name: "Sandboxes" }).click();
+    await t.page.locator('[data-slot="usage-sandbox-row"]').first().waitFor();
+    expect(await flat(numbers(t))).toBe("Running 2 of 16 Time used 31h 30m Time left 68h 30m");
+    expect(await flat(t.page.locator('[data-slot="usage-sandbox-row"]').first())).toBe("Fix the checkout test orders-api 42m");
+    expect(await t.page.getByRole("img", { name: "Running" }).count()).toBe(2);
+    expect(await t.page.locator('[data-slot="usage-chart"]').count()).toBe(1);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
+
+  test("one range for both tabs and the pages behind them, and it stands in the address", async () => {
+    const t = await open("/settings/usage");
+    await t.page.getByRole("tab", { name: "7d" }).click();
+    await t.page.getByRole("tab", { name: "Sandboxes" }).click();
+    expect(t.where()).toBe("/settings/usage?range=7d#sandboxes");
+    await t.page.getByRole("link", { name: "History" }).click();
+    expect(t.where()).toBe("/settings/usage/history?range=7d");
+    expect(await t.page.getByRole("tab", { name: "7d" }).getAttribute("aria-selected")).toBe("true");
+    await t.page.goBack();
+    await t.page.getByRole("tab", { name: "Models" }).click();
+    await t.page.getByRole("link", { name: "All turns" }).click();
+    await t.page.locator('[data-slot="usage-turns"]').waitFor();
+    expect(t.where()).toBe("/settings/usage/turns?range=7d");
+    expect(t.asked.filter((p) => p.startsWith("/api/usage?") && p.includes("limit=200")).every((p) => p.includes("range=7d"))).toBe(true);
+    // The ranges without a button of their own.
+    await t.page.getByRole("button", { name: "Choose a range" }).click();
+    await t.page.getByRole("button", { name: "All time" }).click();
+    expect(t.where()).toBe("/settings/usage/turns?range=all");
+    await t.page.getByRole("button", { name: "Range: All time" }).waitFor();
+    expect(await t.page.getByRole("tab", { name: /^(7|30|90)d$/, selected: true }).count()).toBe(0);
+    await t.close();
+    const own = await open("/settings/usage?from=2026-11-02&to=2026-12-01#sandboxes");
+    await own.page.getByRole("button", { name: "Range: Nov 2 – Dec 1" }).waitFor();
+    await own.close();
+  }, 30_000);
+
+  test("what a number is made of stands behind it", async () => {
+    const t = await open("/settings/usage");
+    const behind = async (name) => {
+      await number(t, name).click();
+      const text = await flat(t.page.getByRole("dialog", { name }));
+      await t.page.keyboard.press("Escape");
+      await t.page.getByRole("dialog", { name }).waitFor({ state: "detached" });
+      return text;
+    };
+    await number(t, "Credits left").getByText("$87.40").waitFor();
+    expect(await behind("Cost")).toContain("Billed by ton618 $33.40 Your own plans, estimated $379.20 Per turn $0.31");
+    expect(await behind("Tokens")).toBe("Cache read 1.06B Input 71M Output 34M Cache write 66M Reasoning 9M From cache 89%");
+    expect(await behind("Turns")).toBe("Sessions 118 Claude Code 916 Codex 351 OpenCode 51");
+    expect(await behind("Credits left")).toBe("Plan $67.40 of $100, again Jan 11 Balance $20 Billing");
+    await t.close();
+  }, 30_000);
+
+  test("a budget is set, kept and cleared behind the cost, and Escape closes only its field", async () => {
+    const t = await open("/settings/usage");
+    await number(t, "Cost").click();
+    const budget = t.page.getByRole("region", { name: "Budget" });
+    await budget.getByRole("button", { name: "Set budget" }).click();
+    await budget.getByRole("textbox").press("Escape");
+    await budget.getByRole("button", { name: "Set budget" }).click();
+    await budget.getByRole("textbox").fill("400");
+    await budget.getByRole("textbox").press("Enter");
+    await budget.getByText("$412.60 of $400").waitFor();
+    await t.page.reload();
+    await number(t, "Cost").click();
+    await budget.getByText("$412.60 of $400").waitFor();
+    await budget.getByRole("button", { name: "Edit budget" }).click();
+    await budget.getByRole("button", { name: "Clear" }).click();
+    await budget.getByRole("button", { name: "Set budget" }).waitFor();
+    await t.close();
+  }, 30_000);
+
+  test("the chart says the day under the pointer, and a long range has several days in a column", async () => {
+    const days = Array.from({ length: 300 }, (_, i) => ({ ...USAGE.daily[0], day: new Date(Date.now() - (299 - i) * 86_400_000).toISOString().slice(0, 10), costUsd: 1, totalTokens: 1000, turns: 1 }));
+    const t = await open("/settings/usage", { answers: { "/api/usage": (route, url) => route.fulfill({ json: url.searchParams.get("range") === "all" ? { ...USAGE, daily: days } : USAGE }) } });
+    const chart = t.page.getByRole("region", { name: "Cost per day" }), columns = chart.locator(".flex-1");
+    await columns.first().waitFor();
+    expect(await columns.count()).toBe(30);
+    await columns.last().hover();
+    expect(await chart.locator("p").innerText()).toMatch(/^\w+ \d+ · \$24\.38 · 73\.3M tokens · 78 turns$/);
+    await t.page.getByRole("button", { name: "Choose a range" }).click();
+    await t.page.getByRole("button", { name: "All time" }).click();
+    await t.page.waitForFunction(() => document.querySelectorAll('[data-slot="usage-chart"] .flex-1').length === 75);
+    await columns.last().hover();
+    expect(await chart.locator("p").innerText()).toMatch(/ – .* · \$4\.00 · 4K tokens · 4 turns$/);
+    await t.close();
+  }, 30_000);
+
+  test("yellow only when a tenth or less is left", async () => {
+    const [credits, minutes] = SUMMARY.allowances;
+    for (const [share, low] of [[0.11, false], [0.1, true]]) {
+      const allowances = [{ ...credits, remaining: credits.total * share, fractionLeft: share, runsOutFirst: true }, { ...minutes, remaining: minutes.total * share, fractionLeft: share }];
+      const t = await open("/settings/usage", { answers: { "/api/usage/summary": { ...SUMMARY, allowances } } });
+      const yellow = () => numbers(t).locator(".text-warning-fg").count();
+      await number(t, "Credits left").getByText("$").waitFor();
+      expect([share, await yellow()]).toEqual([share, low ? 1 : 0]);
+      await t.page.getByRole("tab", { name: "Sandboxes" }).click();
+      await number(t, "Time left").getByText("h").waitFor();
+      expect([share, await yellow()]).toEqual([share, low ? 1 : 0]);
+      await t.close();
+    }
+  }, 30_000);
+
+  test("everything the old page counted is still there", async () => {
+    const t = await open("/settings/usage/turns");
+    await t.page.locator('[data-slot="usage-turns"]').getByText("1–20 of 46").waitFor();
+    for (const name of ["Token mix", "By harness", "By model", "Daily activity", "Spend", "Subscription limits"]) await t.page.getByRole("heading", { name, exact: true }).waitFor();
+    for (const name of ["Total", "Models", "Members", "Private work"]) await t.page.getByRole("radio", { name, exact: true }).waitFor();
+    await t.page.getByRole("radio", { name: /Est\. API value/ }).click();
+    await t.page.getByRole("radio", { name: "Members", exact: true }).click();
+    await t.page.getByText("Noa Weiss").waitFor();
+    await t.page.getByRole("tab", { name: "Codex" }).click();
+    await t.page.waitForTimeout(200);
+    expect(t.asked.filter((p) => p.includes("harness=codex")).length).toBe(1);
+    expect(t.errors).toEqual([]);
+    await t.close();
+    const h = await open("/settings/usage/history");
+    const page = h.page.locator('[data-slot="sandbox-history-page"]');
+    for (const name of ["Now", "Where the time came from", "Memory over time", "Daily activity", "By thread", "By size", "Whole workspace, this period", "Sandboxes"]) await page.getByRole("heading", { name, exact: true }).waitFor();
+    await page.getByText("Other threads", { exact: true }).waitFor();
+    expect(h.errors).toEqual([]);
+    await h.close();
+    // Time that is counted without a list of threads is no "nothing ran".
+    const bare = await open("/settings/usage/history", { answers: { "/api/usage/summary": { ...SUMMARY, cloudPeriod: { ...SUMMARY.cloudPeriod, threads: [] } } } });
+    await bare.page.getByRole("heading", { name: "By size", exact: true }).waitFor();
+    await bare.page.waitForTimeout(300);
+    expect(await bare.page.getByText("Whole workspace, this period").count()).toBe(0);
+    await bare.close();
+  }, 30_000);
+
+  test("a read that fails takes only its own part with it", async () => {
+    const models = await open("/settings/usage", { answers: { "/api/usage": down } });
+    await models.page.getByText("What the models used couldn't load.").waitFor({ timeout: 15_000 });
+    await number(models, "Credits left").getByText("$87.40").waitFor();
+    expect(await flat(number(models, "Cost"))).toBe("Cost —");
+    models.data["/api/usage"] = USAGE;
+    await models.page.getByRole("button", { name: "Try again" }).click();
+    await number(models, "Cost").getByText("$412.60").waitFor();
+    await models.close();
+    const boxes = await open("/settings/usage#sandboxes", { answers: { "/api/usage/sandboxes": down, "/api/usage/summary": down } });
+    await boxes.page.getByText("Your sandboxes couldn't load.").waitFor({ timeout: 15_000 });
+    expect(await flat(numbers(boxes))).toBe("Running 2 of 16 Time used — Time left —");
+    expect(await boxes.page.locator('[data-slot="usage-sandbox-row"]').count()).toBe(3);
+    await boxes.close();
+  }, 50_000);
+
+  test("many models share the last row, and nothing used is said in the chart's place", async () => {
+    const byModel = Array.from({ length: 12 }, (_, i) => ({ ...USAGE.byModel[0], key: `m${i}`, label: `Model ${i}`, costUsd: 12 - i, tokens: 1000 }));
+    const t = await open("/settings/usage", { answers: { "/api/usage": { ...USAGE, byModel } } });
+    await t.page.getByText("6 more models").waitFor();
+    const list = t.page.locator('[data-slot="usage-models"]');
+    expect((await list.innerText()).split("\n").filter(Boolean).slice(-4)).toEqual(["6 more models", "6K", "$21.00", "All turns"]);
+    await t.close();
+    const zero = Object.fromEntries(Object.keys(USAGE.totals).map((k) => [k, 0]));
+    const none = await open("/settings/usage", { answers: { "/api/usage": { ...USAGE, totals: zero, byModel: [], byHarness: [], daily: [], turns: [] }, "/api/usage/sandboxes": { ...SANDBOX_USAGE, seconds: 0, started: 0, days: [], threads: [], sizes: [], memory: [] }, "/api/cloud/memory": { ...MEMORY, running: 0, usedMb: 0, sandboxes: [] } } });
+    await none.page.getByText("No turns in this range").waitFor();
+    await none.page.getByRole("tab", { name: "Sandboxes" }).click();
+    await none.page.getByText("No sandbox ran in this range").waitFor();
+    expect(none.errors).toEqual([]);
+    await none.close();
+  }, 30_000);
+
+  test("nothing moves when the numbers arrive, and nothing is wider than the window", async () => {
+    for (const width of [1440, 768, 390, 320]) {
+      for (const address of ["/settings/usage", "/settings/usage#sandboxes"]) {
+        const gate = Promise.withResolvers();
+        const late = (json) => async (route) => { await gate.promise; await route.fulfill({ json }); };
+        const t = await open(address, { width, answers: Object.fromEntries(["/api/usage", "/api/usage/summary", "/api/usage/sandboxes", "/api/cloud/memory"].map((p) => [p, late(ANSWERS[p])])) });
+        const tops = () => t.page.evaluate(() => ["usage-numbers", "usage-chart", "settings-card", "usage-models", "usage-sandboxes"].flatMap((slot) => [...document.querySelectorAll(`[data-slot="${slot}"]`)].slice(0, 1).map((el) => Math.round(el.getBoundingClientRect().top))));
+        await t.page.getByRole("link", { name: /All turns|History/ }).waitFor();
+        await t.page.waitForTimeout(150);
+        const before = await tops();
+        gate.resolve();
+        await t.page.getByText(address.includes("#") ? "68h 30m" : "$412.60").waitFor();
+        await t.page.waitForTimeout(150);
+        expect([width, address, await tops()]).toEqual([width, address, before]);
+        for (const path of [address, address.includes("#") ? "/settings/usage/history" : "/settings/usage/turns"]) {
+          if (path !== address) await t.page.goto(`https://fixture.invalid${path}`);
+          await t.page.waitForTimeout(300);
+          const wide = await t.page.evaluate(() => [...document.querySelectorAll('[data-slot="settings-layout"] *')].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > innerWidth + 0.5 && !el.closest(".overflow-x-auto")).slice(0, 3).map((el) => el.className));
+          expect([width, path, wide]).toEqual([width, path, []]);
+        }
+        await t.close();
+      }
+    }
+  }, 60_000);
+});

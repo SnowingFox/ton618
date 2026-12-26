@@ -6,18 +6,11 @@ import type {
 } from "@ton618/core";
 
 // ---------------------------------------------------------------------------
-// Spend and tokens: period, source, metric and split selection
+// Spend and tokens: source, metric and split selection
 // ---------------------------------------------------------------------------
 
-export type SpendPeriod = "current" | "7d" | "30d";
 export type SpendMetric = "billed" | "estApi" | "tokens";
 export type SpendSplit = "total" | "model" | "member" | "private";
-
-export const SPEND_PERIODS: readonly { id: SpendPeriod; label: string }[] = [
-  { id: "current", label: "Current period" },
-  { id: "7d", label: "Last 7 days" },
-  { id: "30d", label: "Last 30 days" },
-];
 
 export const SPEND_SOURCES: readonly { id: UsageSummarySource; label: string }[] = [
   { id: "all", label: "All sources" },
@@ -32,26 +25,6 @@ export const SPEND_SPLITS: readonly { id: SpendSplit; label: string }[] = [
   { id: "private", label: "Private work" },
 ];
 
-const DAY_MS = 86_400_000;
-const HOUR_MS = 3_600_000;
-
-/**
- * The summary query for a period. "Current period" leaves `from` empty so the server uses the
- * billing period start; rolling ranges start on a whole local hour so the query key stays put
- * within the hour (and refetches roll the window forward).
- */
-export function spendQueryRange(
-  period: SpendPeriod,
-  now: Date = new Date(),
-): { from?: string; to?: string } {
-  if (period === "current") return {};
-  const days = period === "7d" ? 7 : 30;
-  const end = new Date(now);
-  end.setMinutes(0, 0, 0);
-  const to = new Date(end.getTime() + HOUR_MS);
-  return { from: new Date(to.getTime() - days * DAY_MS).toISOString(), to: to.toISOString() };
-}
-
 export function localTimeZone(): string | undefined {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
@@ -61,37 +34,6 @@ export function localTimeZone(): string | undefined {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/** `Dec 11` (local); with the year when it differs from `now`'s. */
-export function shortDate(iso: string | undefined, now: Date = new Date()): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const base = `${MONTHS[d.getMonth()]} ${d.getDate()}`;
-  return d.getFullYear() === now.getFullYear() ? base : `${base}, ${d.getFullYear()}`;
-}
-
-/**
- * `Dec 11 – Dec 18`. An exclusive end (a midnight or the hour after the last bucket) is shown
- * as the last day it covers.
- */
-export function rangeLabel(fromIso: string, toIso: string, now: Date = new Date()): string {
-  const from = new Date(fromIso);
-  const to = new Date(toIso);
-  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return "";
-  const lastMs = Math.max(from.getTime(), to.getTime() - 1);
-  const last = new Date(lastMs);
-  const a = shortDate(from.toISOString(), now);
-  const b = shortDate(last.toISOString(), now);
-  return a === b ? a : `${a} – ${b}`;
-}
-
-/** "What's left" header detail: `Dec 11 – Jan 11, 29 days left`. */
-export function periodLabel(summary: Pick<UsageSummary, "period">, now: Date = new Date()): string {
-  const { start, end, daysLeft } = summary.period;
-  const range = `${shortDate(start, now)} – ${shortDate(end, now)}`;
-  return `${range}, ${daysLeft} ${daysLeft === 1 ? "day" : "days"} left`;
-}
 
 // ---------------------------------------------------------------------------
 // Chart series
@@ -255,6 +197,9 @@ export function formatMicrosCompact(micros: number | undefined): string {
   if (usd < 1000) return `$${usd.toFixed(2)}`;
   return `$${Math.round(usd).toLocaleString("en-US")}`;
 }
+
+/** What models cost: `$412.60`. */
+export const formatCost = (usd: number | undefined): string => formatMicrosCompact((usd ?? 0) * 1e6);
 
 /** Axis ticks: `$16`, `$0.50`, `$1.2K`. */
 export function formatMicrosAxis(micros: number): string {

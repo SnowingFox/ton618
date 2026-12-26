@@ -1,245 +1,50 @@
-import * as React from "react";
-import { RefreshCw } from "lucide-react";
-import {
-  useCloudConfig,
-  useModels,
-  useProbeQuotas,
-  useQuotas,
-  useUsage,
-  useUsageSummary,
-  type HarnessId,
-} from "@ton618/core";
-import {
-  Button,
-  HarnessLogo,
-  ProviderLogo,
-  SettingsCard,
-  SettingsSection,
-  SpinningLoader,
-  ViewTabs,
-  cn,
-  toast,
-} from "@ton618/ui";
-import { HARNESS_META, HARNESS_ORDER, formatRelativeTimeAgo } from "../common/format";
-import { describeSubscription, mergeSubscriptions } from "./models/model-catalog";
-import { QuotaWindows } from "./quota-windows";
-import { SettingsPageHeader, StatusDot } from "./settings-page-header";
+import type * as React from "react";
+import { Navigate } from "react-router-dom";
+import { SettingsCard, Skeleton, ViewTabs } from "@ton618/ui";
 import { UsageCreditsNotice } from "../billing/credits-notice";
-import { BudgetCard } from "./usage/budget-card";
-import { SandboxesSection } from "./usage/sandboxes-section";
-import {
-  buildUsageQuery,
-  describeRange,
-  type UsageRangeState,
-} from "./usage/usage-model";
-import {
-  BreakdownCard,
-  DailyActivityCard,
-  TokenMixCard,
-  UsageStatGrid,
-} from "./usage/usage-sections";
-import { UsageSummarySections } from "./usage/usage-summary-sections";
-import { UsageRangeControl, rangeBounds } from "./usage/usage-range-control";
-import { localTimeZone } from "./usage/usage-summary-model";
-import { UsageTurnsTable } from "./usage/usage-turns-table";
+import { SANDBOX_HISTORY, sandboxesPath } from "../cloud/cloud-model";
+import { useNavigation } from "../navigation";
+import { SettingsPageHeader } from "./settings-page-header";
+import { ModelsTab } from "./usage/models-tab";
+import { SandboxesTab } from "./usage/sandboxes-tab";
+import { useCloudHere, useUsageRange } from "./usage/use-usage-page";
+import { usageAddress, usageTab, type UsageTab } from "./usage/usage-address";
+import { UsageChart, UsageNumbers, UsageRowsLoading } from "./usage/usage-overview-parts";
+import { UsageRangeControl } from "./usage/usage-range-control";
 
-const TURN_LIMIT_STEPS = [200, 500] as const;
+const TABS: readonly { id: UsageTab; label: string }[] = [
+  { id: "models", label: "Models" },
+  { id: "sandboxes", label: "Sandboxes" },
+];
 
+/** Settings > Usage: models and sandboxes, each with one row of numbers, one chart and one list. One range for both. */
 export function UsageSettings(): React.JSX.Element {
-  const [range, setRange] = React.useState<UsageRangeState>({ range: "30d" });
-  const [harness, setHarness] = React.useState<"all" | HarnessId>("all");
-  const [limitStep, setLimitStep] = React.useState(0);
-  const limit = TURN_LIMIT_STEPS[limitStep]!;
-
-  const query = React.useMemo(
-    () => buildUsageQuery(range, harness, limit),
-    [harness, limit, range],
-  );
-  const usageQuery = useUsage(query);
-  const data = usageQuery.data;
-
-  // The workspace's sandbox time comes with the usage summary (TON-204).
-  const cloudOn = useCloudConfig().data?.enabled === true;
-  const cloudBounds = React.useMemo(() => rangeBounds(range), [range]);
-  const workspaceCloud = useUsageSummary({ ...cloudBounds, bucket: "day", tz: localTimeZone() }, { enabled: cloudOn });
-
-  const modelsQuery = useModels({ staleTime: 5 * 60_000 });
-  const modelNames = React.useMemo(() => {
-    const map = new Map<string, string>();
-    for (const m of modelsQuery.data ?? []) {
-      map.set(m.key, m.name);
-      if (m.providerModelId) map.set(m.providerModelId, m.name);
-    }
-    return map;
-  }, [modelsQuery.data]);
-  const modelName = React.useCallback(
-    (key: string) => modelNames.get(key) ?? key,
-    [modelNames],
-  );
-  const modelLabel = React.useCallback(
-    (row: { key: string; label: string }) => modelNames.get(row.key) ?? row.label,
-    [modelNames],
-  );
-
-  const rangeLabel = describeRange(range);
-  const turns = data?.turns ?? [];
-  const canLoadMore =
-    turns.length >= limit && limitStep < TURN_LIMIT_STEPS.length - 1;
-
-  React.useEffect(() => {
-    setLimitStep(0);
-  }, [range, harness]);
-
+  const nav = useNavigation();
+  const cloud = useCloudHere();
+  const wanted = usageTab(nav);
+  const tab = cloud === false ? "models" : wanted;
+  const [range, setRange] = useUsageRange({ tab });
+  if (nav.searchParams.get("sandbox") === SANDBOX_HISTORY) return <Navigate to={sandboxesPath(SANDBOX_HISTORY)} replace />;
   return (
-    <div className="@container flex min-w-0 flex-col gap-6">
-      <SettingsPageHeader
-        title="Usage"
-        description="What's left this period, spend and tokens, and turns across Claude Code, Codex and OpenCode."
-      />
-
+    <div className="@container flex min-w-0 flex-col gap-3">
+      <SettingsPageHeader title="Usage" />
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
+        {/* Without Cloud there is nothing to choose. */}
+        {cloud ? <ViewTabs label="Usage" items={TABS} value={tab} onValueChange={(id) => nav.replace(usageAddress({ range, tab: id }))} /> : <span className="flex h-(--h-control-sm) items-center">{cloud === undefined && <Skeleton className="h-4 w-32" />}</span>}
+        <UsageRangeControl range={range} onRange={setRange} />
+      </div>
       <UsageCreditsNotice />
-
-      <UsageSummarySections />
-
-      {/* Turns and sessions: per-harness analytics over turn usage */}
-      <h2 className="-mb-3 px-0.5 text-label font-medium text-foreground">Turns and sessions</h2>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <UsageRangeControl label="Range" range={range} onRange={setRange} />
-
-        <ViewTabs
-          label="Harness"
-          value={harness}
-          onValueChange={setHarness}
-          items={(["all", ...HARNESS_ORDER] as const).map((h) => ({
-            id: h,
-            label: (
-              <>
-                {h !== "all" && <HarnessLogo harness={h} size={12} mono={harness !== h} />}
-                <span className="sm:hidden">{h === "all" ? "All" : HARNESS_META[h].shortLabel}</span>
-                <span className="max-sm:hidden">{h === "all" ? "All harnesses" : HARNESS_META[h].label}</span>
-              </>
-            ),
-          }))}
-        />
-      </div>
-
-      <div className="-mt-3 flex h-4 min-w-0 items-center gap-1.5 text-micro text-muted-foreground-2">
-        <span>{rangeLabel}</span>
-        {harness !== "all" && <span>· {HARNESS_META[harness].label}</span>}
-        {usageQuery.isFetching && <SpinningLoader size={11} className="text-muted-foreground-2" />}
-        {usageQuery.isError && (
-          <span className="text-destructive">· {usageQuery.error.message}</span>
-        )}
-      </div>
-
-      <div
-        className={cn(
-          "flex flex-col gap-4 transition-opacity duration-200",
-          usageQuery.isPlaceholderData && "opacity-70",
-        )}
-      >
-        <UsageStatGrid
-          totals={data?.totals}
-          loading={usageQuery.isLoading}
-          cloud={
-            cloudOn
-              ? { usage: workspaceCloud.data?.cloud, loading: workspaceCloud.isLoading, failed: workspaceCloud.isError }
-              : null
-          }
-        />
-
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-          <BudgetCard harness={harness} />
-          <TokenMixCard totals={data?.totals} />
-        </div>
-
-        <DailyActivityCard
-          daily={data?.daily ?? []}
-          rangeState={range}
-          rangeLabel={rangeLabel}
-        />
-
-        <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2">
-          <BreakdownCard title="By harness" kind="harness" rows={data?.byHarness ?? []} />
-          <BreakdownCard
-            title="By model"
-            kind="model"
-            rows={data?.byModel ?? []}
-            labelFor={modelLabel}
-          />
-        </div>
-
-        <UsageTurnsTable
-          turns={turns}
-          canLoadMore={canLoadMore}
-          loadingMore={usageQuery.isFetching && limitStep > 0}
-          onLoadMore={() => setLimitStep((s) => Math.min(TURN_LIMIT_STEPS.length - 1, s + 1))}
-          modelName={modelName}
-        />
-      </div>
-
-      <SandboxesSection pageLoading={usageQuery.isLoading} />
-
-      <LiveQuotasSection />
+      {tab === "models" ? <ModelsTab range={range} /> : cloud ? <SandboxesTab range={range} /> : <SandboxesLoading />}
     </div>
   );
 }
 
-function LiveQuotasSection(): React.JSX.Element {
-  const quotasQuery = useQuotas();
-  const probeQuotas = useProbeQuotas();
-  const subscriptions = React.useMemo(
-    () => mergeSubscriptions(quotasQuery.data ?? []),
-    [quotasQuery.data],
-  );
-
+function SandboxesLoading(): React.JSX.Element {
   return (
-    <SettingsSection
-      title="Subscription limits"
-      description="Live rate windows reported by the CLIs and Magpie."
-      action={
-        <Button
-          type="button"
-          variant="ghost"
-          size="xs"
-          disabled={probeQuotas.isPending}
-          onClick={() =>
-            probeQuotas.mutate(undefined, {
-              onSuccess: () => toast.success("Refreshed limits"),
-              onError: (err) => toast.error(err.message),
-            })
-          }
-        >
-          <RefreshCw className={cn("size-3", probeQuotas.isPending && "animate-spin")} />
-          Refresh
-        </Button>
-      }
-    >
-      <SettingsCard>
-        {subscriptions.map((sub) => {
-          const connected = sub.authState === "subscription" || sub.authState === "api_key";
-          return (
-            <div key={sub.key} className="flex items-center gap-3 px-4 py-2.5">
-              <ProviderLogo provider={sub.logo} size={15} mono={!connected} className="shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="flex items-center gap-2 text-label text-foreground">
-                  {sub.label}
-                  <StatusDot tone={connected ? "ok" : "off"} />
-                </span>
-                <span className="truncate text-micro text-muted-foreground-2">
-                  {describeSubscription(sub)}
-                  {sub.updatedAt ? ` · ${formatRelativeTimeAgo(sub.updatedAt)}` : ""}
-                </span>
-              </div>
-              {sub.windows.length > 0 ? (
-                <QuotaWindows windows={sub.windows} className="max-w-[60%]" />
-              ) : (
-                <span className="text-caption text-muted-foreground-3">—</span>
-              )}
-            </div>
-          );
-        })}
-      </SettingsCard>
-    </SettingsSection>
+    <div className="flex flex-col gap-3">
+      <UsageNumbers numbers={["Running", "Time used", "Time left"].map((label) => ({ label, value: "", loading: true, details: null }))} />
+      <UsageChart days={[]} label="Running time per day" describe={() => ""} loading empty="" />
+      <SettingsCard><UsageRowsLoading /></SettingsCard>
+    </div>
   );
 }

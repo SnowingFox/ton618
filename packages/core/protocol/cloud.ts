@@ -746,7 +746,7 @@ export interface CloudSandboxUsage {
   /** Every day of the range, in the asked time zone. */
   days: { date: string; seconds: number; sandboxes: number }[];
   /** Most first, at most 50. One entry without threadId: their deleted threads, those they can't open any more, and the rest. */
-  threads: { threadId?: string; threadCode?: string; threadTitle?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
+  threads: { threadId?: string; threadCode?: string; threadTitle?: string; projectId?: string; seconds: number; unitSeconds: number; sandboxes: number; micros: number; lastSandboxId?: string }[];
   sizes: { vcpu: number; memoryMb: number; seconds: number; sandboxes: number }[];
   /** The most at once from `at` to the next point. */
   memory?: { at: string; usedMb: number }[];
