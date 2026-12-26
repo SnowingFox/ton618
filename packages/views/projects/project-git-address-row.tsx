@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ADMIN_ONLY_HINT, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
+import { isLocalFolder, useProjectGitAddress, useUpdateProject, type Project } from "@ton618/core";
 import { Button, DotGridLoader, Input, SettingsRow, Skeleton, cn } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
@@ -60,12 +60,6 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
     <SettingsRow
       data-slot="project-git-address"
       title="Git address"
-      description={
-        <>
-          The repository cloud threads clone.
-          {state.data?.canEdit === false && <span className="text-muted-foreground-3"> {ADMIN_ONLY_HINT}.</span>}
-        </>
-      }
       stacked
       control={
         <div className="flex flex-col gap-2">
@@ -99,7 +93,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
             )}
           </div>
           <div id="proj-git-address-state" role="status" className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-            {view.line === undefined ? (
+            {isLocalFolder(project) && !dirtyRef.current && !view.offer ? null : view.line === undefined ? (
               <Skeleton className="h-3 w-64 max-w-full rounded-[3px]" />
             ) : (
               <span className={cn("min-w-0 break-words text-caption", view.problem ? "text-foreground" : "text-muted-foreground-2")}>
@@ -113,7 +107,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
                 </Button>
               )}
               {view.fix && canEdit && <GitFixButton fix={view.fix} button={view.fixButton} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
-              {view.canRecheck && (
+              {view.canRecheck && !(isLocalFolder(project) && !state.data?.detected) && (
                 <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
                   {state.isFetching && <DotGridLoader size={8} label="Checking" />}
                   Check again

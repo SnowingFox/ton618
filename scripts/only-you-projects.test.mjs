@@ -12,20 +12,17 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => browser?.close());
 
-const DENIED = { onlyYou: true, detected: "https://github.com/acme/story.git", check: { ok: false, status: "no_access", message: "Connect GitHub to use acme/story: Settings → Account", fix: "connect_github" } };
-const OPEN = { onlyYou: false, check: { ok: true, status: "ok", message: "" } };
-const GITHUB = "https://provider.invalid/start";
 // The reasons as the server writes them (protocol.Project.Places).
 const STAYS = "Notes runs only on its device until its Git address works. Check it again in the project's settings";
 const REMOVED = "Notes ran only on its device, which was removed. Give it a Git address that works in the project's settings";
 const gate = () => Promise.withResolvers();
 
-/** Opens a page of the fixture and answers its requests; `check` answers each folder check in turn. */
-async function open(place, { projects, saved, orphan, device, slow = {}, cloud = true, machines = true, check = [DENIED], create, connect, blocked } = {}) {
+/** Opens a page of the fixture and answers its requests. */
+async function open(place, { projects, saved, orphan, device, slow = {}, cloud = true, machines = true } = {}) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
-  const sent = [], checked = [], errors = [];
+  const sent = [], errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   // `runsOn` as the server says it (protocol.Project.Places).
   const runsOn = saved ? { anyDevice: true, cloud: true, machines: false, why: "Notes is only yours" } : { anyDevice: false, devices: orphan ? undefined : ["mac"], cloud: false, machines: false, why: orphan ? REMOVED : STAYS };
@@ -53,26 +50,15 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
   await context.routeWebSocket("**/*", (socket) => socket.close());
   await context.route("**/*", async (route) => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
-    if (url.href === GITHUB) return route.fulfill({ contentType: "text/html", body: "GitHub" });
     if (url.hostname !== "fixture.invalid") return route.abort();
     if (path === `/${place}`) return route.fulfill({ contentType: "text/html", body: `<link rel="stylesheet" href="/app.css"><div id="root"></div><script type="module" src="/fixture.js"></script>` });
     if (path === "/app.css") return route.fulfill({ contentType: "text/css", body: css });
     if (path === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     const body = request.method() === "GET" ? undefined : request.postDataJSON();
-    if (path === "/api/projects/check-folder") {
-      checked.push(body.folders);
-      const answer = check[Math.min(checked.length, check.length) - 1];
-      const now = typeof answer === "function" ? await answer(body) : answer;
-      return now ? route.fulfill({ json: now }) : route.fulfill({ status: 503, json: { message: "Unavailable" } });
-    }
-    if (path === "/api/integrations/github/connect") {
-      await connect?.promise;
-      return connect?.fails ? route.fulfill({ status: 500, json: { message: "No" } }) : route.fulfill({ json: { url: GITHUB } });
-    }
     if (body) sent.push({ path, body });
     if (path.startsWith("/api/captains") && body) return route.fulfill({ json: { ...answers["/api/captains"][0], ...body } });
     if (path === "/api/projects/p") return projects?.list ? route.fulfill({ status: 404, json: { message: "project not found" } }) : route.fulfill({ json: notes });
-    if (path === "/api/projects/scoped") return route.fulfill((await create?.(body)) ?? { json: { ...notes, id: "new", onlyUserId: body.scope === "personal" ? "u" : undefined } });
+    if (path === "/api/projects/scoped") return route.fulfill({ json: { ...notes, id: "new", onlyUserId: body.scope === "personal" ? "u" : undefined } });
     if (path === "/api/projects") {
       await projects?.promise;
       return route.fulfill({ json: projects?.list ?? [notes] });
@@ -80,27 +66,12 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
     await slow[path]?.promise;
     return route.fulfill({ json: answers[path] ?? [] });
   });
-  if (blocked) await page.addInitScript(() => { window.open = () => null; });
   await page.goto(`https://fixture.invalid/${place}${device ? `?device=${device}` : ""}`);
   if (!["footer", "settings", "captain-card"].includes(place)) await page.getByRole("button", { name: "Open it" }).click();
   const posted = (path) => sent.filter((s) => s.path === path).map((s) => s.body);
-  return { context, page, checked, posted, errors, close: () => context.close() };
+  return { context, page, posted, errors, close: () => context.close() };
 }
 const settle = (page) => page.waitForTimeout(350);
-
-/** The dialog with these folders picked, on its last step; `start` is the scope clicked on the first. */
-async function dialog(options, folders = ["story"]) {
-  const t = await open("folder", options);
-  const box = t.page.locator('[data-slot="new-project-dialog"]');
-  if (options.start) await box.getByRole("radio", { name: options.start }).click();
-  await box.getByRole("option", { name: /Folder on a machine/ }).click();
-  await box.getByRole("option", { name: /Mac/ }).click();
-  for (const name of folders) await box.getByRole("checkbox", { name: `Select ${name}` }).click();
-  await box.getByRole("textbox").press("Meta+Enter");
-  const rows = box.locator('[data-slot="new-project-access"]');
-  await rows.waitFor();
-  return { ...t, box, rows, scope: (name) => box.getByRole("radio", { name }), create: box.getByRole("button", { name: /^Create/ }).last() };
-}
 
 describe.skipIf(!hasChromium())("projects only you see", () => {
   for (const place of ["palette", "resume", "home"]) {
@@ -147,142 +118,6 @@ describe.skipIf(!hasChromium())("projects only you see", () => {
     expect(await t.page.locator('[data-slot="footer-switch-runtime"], [data-slot="continue-in-cloud-action"]').count()).toBe(0);
     await t.close();
   }, 30_000);
-
-  test("creating waits for the check and sends what it said", async () => {
-    const wait = gate();
-    const t = await dialog({ check: [async () => (await wait.promise, DENIED)] });
-    expect(await t.create.isDisabled()).toBe(true);
-    wait.resolve();
-    await t.rows.getByText("Only this device", { exact: true }).waitFor();
-    await t.create.click();
-    await settle(t.page);
-    expect(t.posted("/api/projects/scoped")).toMatchObject([{ cwd: "~/story", targetId: "mac", scope: "personal" }]);
-    expect(t.posted("/api/projects/scoped")[0].notChecked).toBeUndefined();
-    await t.close();
-  }, 30_000);
-
-  test("a failed check says only you, and the server learns that it wasn't checked", async () => {
-    const t = await dialog({ check: [null] });
-    await t.rows.getByText("couldn't be checked").waitFor();
-    expect(await t.rows.innerText()).toContain("Only this device");
-    expect(await t.scope("Workspace").isDisabled()).toBe(true);
-    await t.create.click();
-    await settle(t.page);
-    expect(t.posted("/api/projects/scoped")).toMatchObject([{ scope: "personal", notChecked: true }]);
-    await t.close();
-  }, 30_000);
-
-  test("a workspace project that isn't possible any more is shown, and only a second click creates", async () => {
-    const t = await dialog({
-      check: [OPEN],
-      create: (body) => (body.scope === "personal" ? undefined : { status: 409, json: { code: "project_access_changed", message: "Connect GitHub. It can only be a personal project for now", folderCheck: DENIED } }),
-    });
-    await t.scope("Workspace").click();
-    await t.rows.getByText("Devices and the cloud").waitFor();
-    await t.create.click();
-    await t.rows.getByText("It can only be personal for now.").waitFor();
-    expect(await t.scope("Personal").getAttribute("aria-checked")).toBe("true");
-    expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual(["workspace"]);
-    await t.create.click();
-    await settle(t.page);
-    expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual(["workspace", "personal"]);
-    await t.close();
-  }, 30_000);
-
-  // Sharing is one-way, so only a click may choose it (TH-2764's M1 and L1 on #387).
-  for (const clicked of [undefined, "Personal", "Workspace"]) {
-    test(`after going back to Personal a check that works doesn't choose Workspace again (${clicked ?? "nothing"} clicked)`, async () => {
-      const t = await dialog({ start: "Workspace", check: [DENIED, OPEN] });
-      const chosen = () => t.box.getByRole("radio", { checked: true }).innerText();
-      await t.rows.getByText("It can only be personal for now.").waitFor();
-      expect(await chosen()).toBe("Personal");
-      if (clicked === "Personal") await t.scope("Personal").click();
-      await t.rows.getByRole("button", { name: "Check again" }).click();
-      await t.rows.getByText("Devices and the cloud").waitFor();
-      expect(await chosen()).toBe("Personal");
-      if (clicked === "Workspace") await t.scope("Workspace").click();
-      const shown = await chosen();
-      await t.create.click();
-      await settle(t.page);
-      expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual([shown.toLowerCase()]);
-      expect(shown).toBe(clicked ?? "Personal");
-      expect(t.errors).toEqual([]);
-      await t.close();
-    }, 30_000);
-  }
-
-  for (const scope of ["Personal", "Workspace"]) {
-    test(`the choice can't be changed while a ${scope} project is being created`, async () => {
-      const wait = gate(), other = scope === "Personal" ? "Workspace" : "Personal";
-      const t = await dialog({ check: [OPEN], create: async () => (await wait.promise, { status: 502, json: { message: "Try again" } }) });
-      await t.rows.getByText("Devices and the cloud").waitFor();
-      if (scope === "Workspace") await t.scope("Workspace").click();
-      await t.create.click();
-      await t.page.waitForFunction((name) => [...document.querySelectorAll('[role="radio"]')].some((r) => r.textContent === name && r.hasAttribute("disabled")), other);
-      await t.scope(other).click({ force: true });
-      await t.scope(scope).press("ArrowRight");
-      expect(await t.scope(scope).getAttribute("aria-checked")).toBe("true");
-      wait.resolve();
-      await t.box.getByText("Try again").waitFor();
-      expect(await t.scope(scope).getAttribute("aria-checked")).toBe("true");
-      expect(await t.scope(other).isEnabled()).toBe(true);
-      expect(t.posted("/api/projects/scoped").map((p) => p.scope)).toEqual([scope.toLowerCase()]);
-      await t.close();
-    }, 30_000);
-  }
-
-  test("an older server creates nothing, and the dialog says to update it", async () => {
-    const t = await dialog({ check: [OPEN], create: () => ({ status: 405, body: "" }) });
-    await t.rows.getByText("Devices and the cloud").waitFor();
-    await t.create.click();
-    await t.box.getByText("This server is older and can't make personal projects yet. Update it first.").waitFor();
-    expect([t.posted("/api/projects/scoped").length, t.posted("/api/projects").length]).toEqual([1, 0]);
-    await t.close();
-  }, 30_000);
-
-  test("one of several folders is the reason and can be left out", async () => {
-    const both = { onlyYou: true, folder: "~/notes", check: { ok: false, status: "no_remote", message: "notes: The folder has no Git remote" } };
-    const t = await dialog({ check: [({ folders }) => (folders.length > 1 ? both : OPEN)] }, ["story", "notes"]);
-    await t.rows.getByText("notes: The folder has no Git remote.").waitFor();
-    expect(await t.scope("Workspace").isDisabled()).toBe(true);
-    await t.rows.getByRole("button", { name: "Leave it out" }).click();
-    await t.rows.getByText("Devices and the cloud").waitFor();
-    await t.scope("Workspace").click();
-    expect(t.checked).toEqual([["~/story", "~/notes"], ["~/story"]]);
-    await t.create.click();
-    await settle(t.page);
-    const [created] = t.posted("/api/projects/scoped");
-    expect(created).toMatchObject({ cwd: "~/story", scope: "workspace" });
-    expect(created.folders).toBeUndefined();
-    await t.close();
-  }, 30_000);
-
-  for (const cloud of [true, false]) {
-    test(`"Runs on" follows the sandboxes, not the old cloud machines (${cloud})`, async () => {
-      const t = await dialog({ check: [OPEN], cloud, machines: !cloud });
-      await t.rows.getByText(cloud ? "Devices and the cloud" : "Devices", { exact: true }).waitFor();
-      await t.close();
-    }, 30_000);
-  }
-
-  for (const how of ["works", "fails", "dialog closed", "blocked"]) {
-    test(`GitHub opens beside the dialog: ${how}`, async () => {
-      const connect = { ...gate(), fails: how === "fails" };
-      const t = await dialog({ connect, blocked: how === "blocked" });
-      await t.rows.getByRole("button", { name: "Connect GitHub" }).click();
-      await settle(t.page);
-      const tab = t.context.pages()[1];
-      if (how === "dialog closed") for (let i = 0; i < 4; i++) await t.page.keyboard.press("Escape");
-      connect.resolve();
-      if (how === "blocked") await t.page.getByRole("button", { name: "Open GitHub" }).waitFor();
-      await settle(t.page);
-      expect(t.page.url()).toBe("https://fixture.invalid/folder");
-      if (how === "blocked") expect(await t.rows.isVisible()).toBe(true);
-      else if (how === "fails") expect(tab.isClosed()).toBe(true);
-      else expect(tab.url()).toBe(GITHUB);
-      await t.close();
-    }, 30_000);
-  }
 
   const pickNotes = async (page) => {
     await page.getByRole("combobox", { name: "Project" }).click();

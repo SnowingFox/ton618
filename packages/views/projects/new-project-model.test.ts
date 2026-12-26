@@ -1,19 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   asDir,
-  canonicalGitOrigin,
-  emptyProjectDir,
   filterByLabel,
   filterFolders,
   filterProjects,
-  gitUrlValidationError,
   homeFromEntries,
   locationOnTarget,
   locationSummary,
   machineSubtitleForProject,
   parentDir,
   popStep,
-  popToCreate,
   projectCwdOnTarget,
   projectLocations,
   projectSourceLabel,
@@ -21,93 +17,34 @@ import {
   repoNameFromUrl,
   repoOwnerFromUrl,
   shortRemote,
-  gitHubSourceHint,
-  machinesHint,
   splitBrowseInput,
   targetForPickedProject,
   threadCreateCwd,
   userCloudReadinessForProject,
-  validateGitUrl,
-  type NewProjectStep,
+  type AddToProjectStep,
 } from "./new-project-model";
-import { projectSources } from "./project-sources";
 
 const CLOUD = "__cloud_auto__";
 
-describe("step stack", () => {
-  test("push, Esc back, Esc on the first step closes", () => {
-    let stack: NewProjectStep[] = [{ kind: "source" }];
-    stack = pushStep(stack, { kind: "machine", purpose: "folder" });
+describe("the steps that add to a project", () => {
+  test("push, Esc back, Esc on the first step closes; an open step isn't opened twice", () => {
+    let stack: AddToProjectStep[] = [{ kind: "machine" }];
     stack = pushStep(stack, { kind: "folder", targetId: "tgt-a" });
-    expect(stack.map((s) => s.kind)).toEqual(["source", "machine", "folder"]);
-    stack = popStep(stack)!;
-    expect(stack.map((s) => s.kind)).toEqual(["source", "machine"]);
-    stack = popStep(stack)!;
-    expect(popStep(stack)).toBeNull();
-  });
-
-  test("re-opening a step already on the stack returns to it", () => {
-    let stack: NewProjectStep[] = [{ kind: "source" }, { kind: "from", source: "github" }, { kind: "create" }];
-    stack = pushStep(stack, { kind: "machine", purpose: "location" });
-    stack = pushStep(stack, { kind: "create" });
-    expect(stack.map((s) => s.kind)).toEqual(["source", "from", "create"]);
-  });
-
-  test("popToCreate drops the steps opened from the Create sheet", () => {
-    const stack: NewProjectStep[] = [
-      { kind: "source" },
-      { kind: "from", source: "github" },
-      { kind: "create" },
-      { kind: "machine", purpose: "location" },
-    ];
-    expect(popToCreate(stack).map((s) => s.kind)).toEqual(["source", "from", "create"]);
+    stack = pushStep(stack, { kind: "clone-to", targetId: "tgt-a" });
+    expect(stack.map((s) => s.kind)).toEqual(["machine", "folder", "clone-to"]);
+    expect(pushStep(stack, { kind: "folder", targetId: "tgt-a" }).map((s) => s.kind)).toEqual(["machine", "folder"]);
+    expect(popStep(popStep(stack)!)).toEqual([{ kind: "machine" }]);
+    expect(popStep([{ kind: "machine" }])).toBeNull();
   });
 });
 
-describe("source rows", () => {
-  test("hints are short: login · N repos, machine name or count", () => {
-    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 283 })).toBe("acme · 283 repos");
-    expect(gitHubSourceHint({ kind: "ready", login: "acme", repoCount: 1 })).toBe("acme · 1 repo");
-    expect(gitHubSourceHint({ kind: "ready", login: "acme" })).toBe("acme");
-    expect((["loading", "connect", "install", "unavailable"] as const).map((kind) => gitHubSourceHint({ kind }))).toEqual([
-      "", "Connect", "Add repositories", "Not set up",
-    ]);
-    expect([[], [{ name: "MacBook" }], [{ name: "a" }, { name: "b" }]].map(machinesHint)).toEqual(["No machine yet", "MacBook", "2 machines"]);
-  });
-
-  test("search filters by label", () => {
-    const rows = projectSources.all();
-    expect(rows.map((r) => r.label)).toEqual(["GitHub repository", "Folder on a machine", "Git URL", "Empty project"]);
-    expect(filterByLabel(rows, "git").map((r) => r.id)).toEqual(["github", "git-url"]);
-    expect(filterByLabel(rows, "").length).toBe(4);
-  });
+test("search filters by label", () => {
+  const rows = [{ label: "This computer" }, { label: "SSH host" }];
+  expect(filterByLabel(rows, "ssh")).toEqual([rows[1]!]);
+  expect(filterByLabel(rows, "")).toEqual(rows);
 });
 
-describe("git URLs", () => {
-  test("accepts https, ssh and scp-style URLs; rejects userinfo, http, queries, fragments, and the rest (M4)", () => {
-    expect(validateGitUrl(" https://github.com/acme/web.git ")).toBe("https://github.com/acme/web.git");
-    expect(validateGitUrl("git@gitlab.com:group/sub/app.git")).toBe("git@gitlab.com:group/sub/app.git");
-    expect(validateGitUrl("ssh://git@host.example:2222/acme/web")).toBe("ssh://git@host.example:2222/acme/web");
-    expect(validateGitUrl("http://git.example.org/acme/web.git")).toBeNull();
-    expect(validateGitUrl("https://user:secret@git.example.org/acme/web.git")).toBeNull();
-    expect(validateGitUrl("https://git.example.org/acme/web.git?token=abc")).toBeNull();
-    expect(validateGitUrl("https://git.example.org/acme/web.git#main")).toBeNull();
-    expect(validateGitUrl("acme/web")).toBeNull();
-    expect(validateGitUrl("not a url")).toBeNull();
-    expect(validateGitUrl("")).toBeNull();
-    expect(gitUrlValidationError("https://user:secret@git.example.org/acme/web.git")).toContain("embedded credentials");
-    expect(gitUrlValidationError("http://git.example.org/acme/web.git")).toContain("Plain http://");
-    expect(gitUrlValidationError("https://git.example.org/acme/web.git?foo=1")).toContain("query");
-  });
-
-  test("canonicalGitOrigin binds scheme, host, and non-default port for credential draft isolation (H2)", () => {
-    expect(canonicalGitOrigin("https://git.example.org/acme/a.git")).toBe("https://git.example.org");
-    expect(canonicalGitOrigin("https://git.example.org:443/acme/b.git")).toBe("https://git.example.org");
-    expect(canonicalGitOrigin("https://git.example.org:8443/acme/b.git")).toBe("https://git.example.org:8443");
-    expect(canonicalGitOrigin("git@git.example.org:acme/a.git")).toBe("scp://git.example.org");
-    expect(canonicalGitOrigin("ssh://git@git.example.org:2222/acme/a.git")).toBe("ssh://git.example.org:2222");
-  });
-
+describe("git addresses", () => {
   test("name and owner come from the path", () => {
     expect(repoNameFromUrl("https://github.com/acme/web.git")).toBe("web");
     expect(repoOwnerFromUrl("https://github.com/acme/web.git")).toBe("acme");
@@ -125,7 +62,7 @@ describe("git URLs", () => {
 
   test("project source label", () => {
     expect(projectSourceLabel({ repoUrl: "https://github.com/acme/web.git" })).toEqual({ kind: "github", text: "acme/web" });
-    expect(projectSourceLabel({ repoUrl: "git@gitlab.com:g/x.git" })).toEqual({ kind: "gitlab", text: "gitlab.com/g/x" });
+    expect(projectSourceLabel({ repoUrl: "git@gitlab.com:g/x.git" })).toEqual({ kind: "git", text: "gitlab.com/g/x" });
     expect(projectSourceLabel({ repoUrl: "https://code.example.org/team/sub/app.git" })).toEqual({ kind: "git", text: "code.example.org/team/sub/app" });
     expect(projectSourceLabel({ repoUrl: "" })).toEqual({ kind: "folder", text: "Folder" });
   });
@@ -160,11 +97,6 @@ describe("folder browser paths", () => {
     expect(names).toEqual(["dev", "Desktop", "my-dev"]);
     expect(asDir("~")).toBe("~/");
     expect(asDir("/x")).toBe("/x/");
-  });
-
-  test("empty project folder is a slug under the workbench", () => {
-    expect(emptyProjectDir("My Notes!")).toBe("~/.ton618/workbench/my-notes");
-    expect(emptyProjectDir("  ")).toBe("~/.ton618/workbench/project");
   });
 });
 

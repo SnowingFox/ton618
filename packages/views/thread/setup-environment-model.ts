@@ -110,7 +110,7 @@ export interface SetupEnvironmentOptions {
 export const CHECKOUT_FIX_LABELS: Record<CheckoutFix, string> = {
   retry: "Retry",
   connect_github: "Connect GitHub",
-  connect_gitlab: "Connect GitLab",
+  connect_gitlab: "Retry", // from before TON-537, in threads that are there
   connect_host: "Connect account",
   install_github_app: "Install the GitHub App",
   add_repo_access: "Add repository access",
@@ -126,14 +126,14 @@ export const START_WITHOUT_LABELS: Record<CheckoutWithout, string> = {
 
 /** What the button shows: the Git host's own words, when it has some. */
 export const fixLabel = (fix: CheckoutFix, button?: FixButton): string =>
-  button?.label || CHECKOUT_FIX_LABELS[fix] || CHECKOUT_FIX_LABELS.retry;
+  (fix !== "connect_gitlab" && button?.label) || CHECKOUT_FIX_LABELS[fix] || CHECKOUT_FIX_LABELS.retry;
 
 /** The page of the app where people connect a host that isn't connected on GitHub itself. */
 export function connectPage(fix: CheckoutFix, button?: FixButton): string | undefined {
-  if (fix !== "connect_gitlab" && fix !== "connect_host") return undefined;
+  if (fix !== "connect_host") return undefined;
   const page = button?.page;
   if (page?.startsWith("/") && !page.startsWith("//")) return page;
-  return fix === "connect_gitlab" ? "/settings/account/integrations/gitlab" : "/settings/account/integrations";
+  return "/settings/account/integrations";
 }
 
 /**

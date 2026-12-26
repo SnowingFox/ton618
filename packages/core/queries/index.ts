@@ -11,6 +11,7 @@ export * from "./connector-conversations";
 export * from "./browser";
 export * from "./machines";
 export * from "./cloud";
+export * from "./code-provider";
 export * from "./cloud-end-question";
 export * from "./cloud-metrics-seen";
 export { useCloudSandboxEvents, type CloudSandboxEvents } from "./cloud-sandbox-events";

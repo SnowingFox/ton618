@@ -6,6 +6,7 @@ import {
   useAskAboutSharedWork,
   useAuthMe,
   useCanChangeWorkspaceConfig,
+  useCodeProvider,
   useCloudConfig,
   useDeleteProject,
   useProjectDeletion,
@@ -67,6 +68,7 @@ export function ProjectSettingsTab({
   onDeleted,
 }: ProjectSettingsTabProps): React.JSX.Element {
   const updateProject = useUpdateProject();
+  const codeProvider = useCodeProvider();
   const deleteProject = useDeleteProject();
   const askAboutSharedWork = useAskAboutSharedWork();
   const startDeletion = useStartDeletion();
@@ -167,7 +169,7 @@ export function ProjectSettingsTab({
                 />
               }
             />
-            <ProjectGitAddressRow project={project} />
+            {(codeProvider.loading || codeProvider.provider) && <ProjectGitAddressRow project={project} />}
             <ProjectAccessRow project={project} />
             <SettingsRow
               title="Default branch"

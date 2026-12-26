@@ -1,11 +1,10 @@
 import * as React from "react";
+import { useCodeProvider } from "@ton618/core";
 import { GitHubLogo, LarkLogo } from "@ton618/ui";
-import { GitBranch } from "lucide-react";
 import { extendableList, type ListEntry, type ListView } from "../../common/extendable-list";
 import { LarkIntegrationPage } from "../connectors/lark-integration-page";
 import type { SettingsScope } from "../settings-registry";
 import { GitHubIntegrationPage } from "./github-integration-page";
-import { GitLabIntegrationPage } from "./gitlab-integration-page";
 
 /** Everything Settings knows about one integration: its row, its page, how the search finds it and where it was before. */
 export interface SettingsIntegration extends ListEntry {
@@ -14,6 +13,7 @@ export interface SettingsIntegration extends ListEntry {
   /** Whose it is, and so in which of the two lists: the person's own (Account), or shared by the workspace. */
   scope: SettingsScope;
   title: string;
+  /** A tooltip of its row. */
   description: string;
   icon: React.ReactNode;
   /** The last part of its address (integrationPath). */
@@ -32,6 +32,12 @@ export interface SettingsIntegration extends ListEntry {
   useShown?: () => boolean | undefined;
 }
 
+/** For the `useShown` of a code provider: a server has one, and the others have no row (TON-537). */
+export function useIsCodeProvider(id: string): boolean | undefined {
+  const { loading, provider } = useCodeProvider();
+  return loading ? undefined : provider?.id === id;
+}
+
 /**
  * The integrations in their fixed order (never by status). Another package adds one, or puts it in the place of another,
  * with `settingsIntegrations.add({ … })`. MCP servers live under Settings → Instructions & MCP.
@@ -46,21 +52,10 @@ export const settingsIntegrations = extendableList<SettingsIntegration>([
     icon: <GitHubLogo />,
     slug: "github",
     Page: GitHubIntegrationPage,
+    useShown: () => useIsCodeProvider("github"),
     keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth", "reconnect", "disconnect"],
     // Personal since TON-371; older links and GitHub App setup URLs keep working.
     oldPaths: ["/settings/github", "/settings/github-app", "/settings/integrations/github"],
-  },
-  {
-    id: "git_hosts",
-    order: 20,
-    scope: "account",
-    title: "GitLab",
-    description: "GitLab.com and self-hosted, with your own token",
-    icon: <GitBranch />,
-    slug: "gitlab",
-    Page: GitLabIntegrationPage,
-    keywords: ["gitlab", "self-hosted", "git hosts", "merge request", "mr", "pat", "personal access token", "oauth", "expiry"],
-    oldPaths: ["/settings/integrations/git-hosts"],
   },
   {
     id: "lark",
@@ -134,7 +129,7 @@ export function integrationMovedTo(path: string, integrations = allShown()): str
 export const knownIntegrations = (scope: SettingsScope, integrations: ShownIntegrations) =>
   integrationsOf(scope, integrations).filter((entry) => !integrations.unsure(entry));
 
-/** "GitHub and GitLab" */
+/** "GitHub" */
 export function integrationNames(scope: SettingsScope, integrations = allShown()): string {
   return new Intl.ListFormat("en").format(knownIntegrations(scope, integrations).map((entry) => entry.title));
 }

@@ -123,7 +123,7 @@ export function ProjectFilesTab({
         <div className="min-h-[360px] max-h-[600px] overflow-auto">
           {!selectedPath ? (
             <div className="flex h-full items-center justify-center p-8 text-caption text-muted-foreground-3">
-              Choose a file on the right to inspect its contents.
+              No file selected
             </div>
           ) : fileQuery.isLoading ? (
             <div className="flex flex-col gap-2 p-5">
@@ -135,7 +135,7 @@ export function ProjectFilesTab({
             project.targetId && isDeviceOfflineError(fileQuery.error) ? (
               <div className="p-6">
                 <DeviceOfflineNotice
-                  onUseCloud={project.repoUrl ? () => onUseCloud?.() : undefined}
+                  onUseCloud={onUseCloud}
                 />
               </div>
             ) : (

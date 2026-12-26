@@ -6,7 +6,7 @@ import { Toaster, TooltipProvider } from "@ton618/ui";
 import { MachinesPage } from "../../machines/machines-page";
 import { WebNavigationProvider } from "../../navigation/web";
 import { ProjectDetailPage } from "../project-detail-page";
-import { projectSources, type SourceStepProps } from "../project-sources";
+import { projectSources, type SourceTabProps } from "../project-sources";
 import { ProjectsPage } from "../projects-page";
 import { SettingsLayout } from "../../settings/settings-layout";
 
@@ -20,8 +20,8 @@ const platform: PlatformAdapter = {
   openExternal: () => undefined,
 };
 
-// A source that creates the project itself, as another package can add it. It asks with a question of its own.
-function ForgeStep({ scope, chosenScope, machines, defaultMachine, pending, setPending, created, askBeforeLeaving, back }: SourceStepProps) {
+// A code provider that creates the project itself, as another package can add it. It asks with a question of its own.
+function ForgeTab({ scope, chosenScope, defaultTargetId, pending, setPending, created, askBeforeLeaving, close }: SourceTabProps) {
   const [answer, setAnswer] = React.useState<((yes: boolean) => void) | null>(null);
   const [asks, setAsks] = React.useState(0);
   React.useEffect(() => askBeforeLeaving(() => new Promise<boolean>((resolve) => setAnswer(() => resolve))), [askBeforeLeaving, asks]);
@@ -38,7 +38,7 @@ function ForgeStep({ scope, chosenScope, machines, defaultMachine, pending, setP
   };
   return (
     <div className="flex flex-col gap-2 p-4">
-      <p>{`Forge on ${defaultMachine?.name} of ${machines.map((m) => m.name).join(", ")} as ${chosenScope}${pending ? ", working" : ""}`}</p>
+      <p>{`Forge${defaultTargetId ? ` on ${defaultTargetId}` : ""} as ${chosenScope}${pending ? ", working" : ""}`}</p>
       {answer && (
         <p>
           Leave the forge? <button onClick={() => reply(true)}>Leave</button> <button onClick={() => reply(false)}>Stay</button>
@@ -48,14 +48,13 @@ function ForgeStep({ scope, chosenScope, machines, defaultMachine, pending, setP
       <button onClick={() => void save()}>Save</button>
       <button onClick={() => setAsks(asks + 1)}>Ask anew</button>
       <button onClick={() => created({ id: "docs", name: "Handbook", targetId: "", cwd: "", createdAt: "", updatedAt: "" } as never)}>Done</button>
-      <button onClick={back}>Back</button>
+      <button onClick={close}>Elsewhere</button>
       {scope}
     </div>
   );
 }
-if (new URLSearchParams(window.location.search).get("new") === "forge") {
-  projectSources.add({ id: "forge", label: "Forge", icon: null, Step: ForgeStep });
-}
+// The tests' server says whether it is set up for this one.
+projectSources.add({ id: "forge", label: "Forge", icon: null, Tab: ForgeTab });
 
 /** As in the app, the pages come when it is known who is here. */
 function KnownReader({ children }: { children: React.ReactNode }) {

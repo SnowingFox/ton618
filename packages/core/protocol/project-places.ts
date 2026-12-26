@@ -36,3 +36,8 @@ export function projectPlaceProblem(
         : runsOn.anyDevice || (runsOn.devices ?? []).includes(place.id ?? "");
   return allowed ? undefined : (runsOn.why ?? fallback);
 }
+
+/** A folder on one computer: it runs only there, and only its person sees it. A server from before `localFolder` says it with `runsOn`. */
+export function isLocalFolder(project: Pick<Project, "runsOn" | "onlyUserId" | "localFolder">): boolean {
+  return project.localFolder ?? Boolean(project.onlyUserId && project.runsOn && !project.runsOn.anyDevice && !project.runsOn.cloud);
+}

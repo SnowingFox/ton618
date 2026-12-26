@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { GitHubIntegration } from "@ton618/core";
-import { gitHubPickerState, groupReposByOwner, parseRepoInput } from "./github-repo-picker";
+import { gitHubPickerState, parseRepoInput } from "./github-repository-model";
 
 const base: GitHubIntegration = {
   appConfigured: true,
@@ -40,21 +40,19 @@ describe("gitHubPickerState", () => {
   });
 });
 
-describe("groupReposByOwner", () => {
-  test("the signed-in account first, then alphabetical; order within a group kept", () => {
-    const groups = groupReposByOwner(
-      [{ owner: "zeta" }, { owner: "octo", n: 1 }, { owner: "acme" }, { owner: "octo", n: 2 }] as Array<{ owner: string; n?: number }>,
-      "Octo",
-    );
-    expect(groups.map((g) => g.owner)).toEqual(["octo", "acme", "zeta"]);
-    expect(groups[0]!.repos.map((r) => r.n)).toEqual([1, 2]);
-  });
-});
-
 describe("parseRepoInput", () => {
   test("owner/repo, https and ssh", () => {
     expect(parseRepoInput("acme/api")?.cloneUrl).toBe("https://github.com/acme/api.git");
     expect(parseRepoInput("git@github.com:acme/api.git")?.fullName).toBe("acme/api");
     expect(parseRepoInput("not a repo")).toBeNull();
+  });
+
+  test("an address as it is copied from a page or a terminal", () => {
+    for (const typed of ["https://github.com/acme/api", "github.com/acme/api/", "https://www.github.com/acme/api/tree/main/src?x=1#L2", "https://github.com/acme/api.git", "ssh://git@github.com/acme/api.git", " git@github.com:acme/api "]) {
+      expect([typed, parseRepoInput(typed)?.fullName]).toEqual([typed, "acme/api"]);
+    }
+    for (const typed of ["https://gitlab.com/acme/api", "https://github.com.example.org/acme/api", "https://github.com/acme", "git@example.org:acme/api.git"]) {
+      expect([typed, parseRepoInput(typed)]).toEqual([typed, null]);
+    }
   });
 });

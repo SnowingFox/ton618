@@ -9,7 +9,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  useCloudConfig,
+  isLocalFolder, useCloudConfig,
   useEnvironmentVersions,
   useProjectEnvironment,
   useRollbackEnvironment,
@@ -94,7 +94,7 @@ function EnvironmentEditor({
 }): React.JSX.Element {
   const update = useUpdateProjectEnvironment();
   const sync = useSyncEnvironmentRepo();
-  const configQuery = useCloudConfig();
+  const configQuery = useCloudConfig(), folder = isLocalFolder(project);
 
   const saved = React.useMemo(() => specToDraft(env.spec), [env.spec]);
   const [draft, setDraft] = React.useState<EnvironmentDraft>(saved);
@@ -182,7 +182,7 @@ function EnvironmentEditor({
 
       <form onSubmit={handleSave} className="flex flex-col gap-6">
         <fieldset disabled={readOnly} className="flex min-w-0 flex-col gap-6">
-          <SettingsSection
+          {!folder && <SettingsSection
             title="Cloud"
             description="New cloud sandboxes and the project snapshot use this size. Running sandboxes keep theirs."
           >
@@ -219,7 +219,7 @@ function EnvironmentEditor({
                 }
               />
             </SettingsCard>
-          </SettingsSection>
+          </SettingsSection>}
 
           <SettingsSection
             title="Repositories"
@@ -375,7 +375,7 @@ function EnvironmentEditor({
 
         {/* Outside the read-only fieldset: Rebuild and View log follow their own rules (admins
             rebuild, everyone reads logs) even when the setup comes from the repository file. */}
-          <SettingsSection
+          {!folder && <SettingsSection
             title="Cloud snapshots"
             description={`One per branch of the repository. New sandboxes start from the thread's branch, else the default branch, then get the branch, secrets and setup injected.${
               snapshotExpiry ? ` Unused snapshots expire after ${snapshotExpiry}.` : ""
@@ -396,7 +396,7 @@ function EnvironmentEditor({
                 }
               />
             </SettingsCard>
-          </SettingsSection>
+          </SettingsSection>}
 
         {!readOnly && (
           <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card/95 px-3 py-2 shadow-card backdrop-blur-xs">

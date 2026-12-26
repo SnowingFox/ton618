@@ -1,7 +1,6 @@
 import * as React from "react";
 import {
   useAuthMe,
-  useGitHostTokens,
   useGitHubIntegration,
   usePlatform,
   useRetryCheckout,
@@ -49,8 +48,7 @@ const wentToConnect = new Map<string, string | undefined>();
 
 /**
  * The single inline fix for a failed environment setup. Once the person did it, the thread goes on
- * by itself: back from GitHub in this tab, back in this window after a trip to another one, or
- * with a GitLab token saved since the failure.
+ * by itself: back from GitHub in this tab, or back in this window after a trip to another one.
  */
 export function CheckoutFixButton({
   thread,
@@ -69,7 +67,6 @@ export function CheckoutFixButton({
   const retry = useRetryCheckout();
   const github = useOpenGitHub();
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false, enabled: fix.kind === "add_repo_access" });
-  const tokens = useGitHostTokens({ enabled: fix.kind === "connect_gitlab" });
   const updateThread = useUpdateThread();
   const platform = usePlatform();
   const nav = useOptionalNavigation();
@@ -104,13 +101,6 @@ export function CheckoutFixButton({
     return () => window.removeEventListener("focus", onFocus);
   }, []);
 
-  // A GitLab token saved since this failure. The next failure is newer than the token: no loop.
-  const failedAt = Date.parse(view.updatedAt ?? "");
-  const saved = (tokens.data ?? []).some((t) => Date.parse(t.updatedAt) > failedAt);
-  React.useEffect(() => {
-    if (saved) retryRef.current();
-  }, [saved]);
-
   // Back from the page of another host. The next failure is a newer one: no loop.
   React.useEffect(() => {
     if (fix.kind !== "connect_host" || !wentToConnect.has(thread.id)) return;
@@ -127,6 +117,7 @@ export function CheckoutFixButton({
   const onClick = () => {
     switch (fix.kind) {
       case "retry":
+      case "connect_gitlab":
         retryRef.current();
         return;
       case "connect_github":
@@ -137,9 +128,6 @@ export function CheckoutFixButton({
         return;
       case "connect_host":
         wentToConnect.set(thread.id, view.updatedAt);
-        nav?.push(connectPage(fix.kind, { page: fix.page })!);
-        return;
-      case "connect_gitlab":
         nav?.push(connectPage(fix.kind, { page: fix.page })!);
         return;
       case "set_git_address":
