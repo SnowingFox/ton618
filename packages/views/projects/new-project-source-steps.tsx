@@ -10,6 +10,7 @@ import { GitHubLogo, Pressable, Skeleton, cn } from "@ton618/ui";
 import { formatRelativeTimeAgo } from "../common/format";
 import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
 import { getDevboxKind, getDevboxSubtitle } from "../devboxes/devbox-utils";
+import { THEN_NEW_PROJECT } from "../settings/integrations/use-open-github";
 import { gitHubPickerState, parseRepoInput } from "./github-repo-picker";
 import {
   filterByLabel,
@@ -43,7 +44,12 @@ export function SourceStep({
   onClose,
   onSetUp,
   scope,
+  startAt,
+  onStarted,
 }: {
+  /** Goes on to this source by itself, as soon as it is known whether it can be picked. */
+  startAt?: string;
+  onStarted?: () => void;
   /** The same ones as long as this shows: each brings a hook. */
   sources: readonly ProjectSource[];
   /** Personal or Workspace. */
@@ -64,6 +70,17 @@ export function SourceStep({
   const cursor = useCursor(rows.length, query);
   const pick = (row: (typeof rows)[number]) =>
     row.setUpAt ? onSetUp(row.setUpAt) : onPick(row.source);
+
+  const start = startAt === undefined ? undefined : offered.find((row) => row.source.id === startAt);
+  const waits = Boolean(start?.loading);
+  React.useEffect(() => {
+    if (startAt === undefined || waits) return;
+    onStarted?.();
+    if (start && !start.setUpAt) onPick(start.source);
+    else if (start) cursor.setActive(offered.indexOf(start));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the answer is there
+  }, [startAt, waits]);
+  if (startAt !== undefined) return <StepPlaceholder />;
 
   return (
     <>
@@ -136,9 +153,26 @@ export function SourceStep({
   );
 }
 
+/** As high as a step with a list, for the moment in which it isn't known yet which one it is. */
+function StepPlaceholder(): React.JSX.Element {
+  return (
+    <div aria-hidden="true" data-slot="new-project-placeholder">
+      <div className="flex h-12 items-center border-b-[0.5px] border-border-1 px-4">
+        <Skeleton className="h-3.5 w-40" />
+      </div>
+      <div className="p-1.5">
+        <SkeletonRows count={6} />
+      </div>
+      <div className="h-11 border-t-[0.5px] border-border-1" />
+    </div>
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* GitHub                                                                      */
 /* -------------------------------------------------------------------------- */
+
+const GITHUB_SET_UP = `/settings/account/integrations/github?${THEN_NEW_PROJECT}`;
 
 export function useGitHubRow(): SourceRowState {
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
@@ -152,7 +186,7 @@ export function useGitHubRow(): SourceRowState {
   return {
     hint: gitHubSourceHint(gh.kind === "ready" ? { ...gh, login, repoCount: reposQuery.data?.length } : gh),
     loading: gh.kind === "loading",
-    setUpAt: gh.kind === "ready" || gh.kind === "loading" ? undefined : "/settings/account/integrations/github",
+    setUpAt: gh.kind === "ready" || gh.kind === "loading" ? undefined : GITHUB_SET_UP,
   };
 }
 

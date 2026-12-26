@@ -10,7 +10,7 @@ import {
 } from "@ton618/ui";
 import { useNavigation } from "../navigation";
 import { PHONE_SHEET } from "../settings/responsive";
-import { stepKey } from "./new-project-model";
+import { stepKey, type NewProjectSource } from "./new-project-model";
 import {
   CLOUD_PROJECT_TARGET,
   Hint,
@@ -66,6 +66,8 @@ export interface NewProjectDialogProps {
   onOpenChange: (open: boolean) => void;
   defaultTargetId?: string | null;
   onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
+  /** Opens at this source instead of the list. The list stays when the source isn't offered or has to be set up first. */
+  source?: NewProjectSource;
   /** Where focus goes on close (e.g. the project picker that opened it from another dialog). */
   finalFocus?: React.RefObject<HTMLElement | null>;
   /**
@@ -110,6 +112,7 @@ export function NewProjectDialog({
   onOpenChange,
   defaultTargetId,
   onCreated,
+  source,
   finalFocus,
   addLocationFor,
   onAddLocation,
@@ -156,6 +159,7 @@ export function NewProjectDialog({
         {open && (
           <NewProjectFlow
             ref={flowRef}
+            source={source}
             defaultTargetId={defaultTargetId}
             addLocationFor={addLocationFor ?? null}
             onAddLocation={onAddLocation}
@@ -172,6 +176,7 @@ export function NewProjectDialog({
 }
 
 interface FlowProps {
+  source?: NewProjectSource;
   defaultTargetId?: string | null;
   addLocationFor: Project | null;
   onAddLocation?: NewProjectDialogProps["onAddLocation"];
@@ -185,6 +190,7 @@ interface FlowProps {
 const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
   function NewProjectFlow(
     {
+      source,
       defaultTargetId,
       addLocationFor,
       onAddLocation,
@@ -199,6 +205,7 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
     const nav = useNavigation();
     // Kept while the dialog is open: each source brings a hook.
     const [sources] = React.useState(projectSources.all);
+    const [startAt, setStartAt] = React.useState(source);
     const f = useNewProjectFlow({
       defaultTargetId,
       addLocationFor,
@@ -223,6 +230,8 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
         body = (
           <SourceStep
             sources={sources}
+            startAt={startAt}
+            onStarted={() => setStartAt(undefined)}
             scope={scope}
             machines={f.machines}
             onPick={f.pickSource}

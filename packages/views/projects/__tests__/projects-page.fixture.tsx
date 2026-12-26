@@ -7,6 +7,7 @@ import { MachinesPage } from "../../machines/machines-page";
 import { WebNavigationProvider } from "../../navigation/web";
 import { ProjectDetailPage } from "../project-detail-page";
 import { ProjectsPage } from "../projects-page";
+import { SettingsLayout } from "../../settings/settings-layout";
 
 // The Projects page on its real hooks, and Devices to compare it with: scripts/projects-page.test.mjs
 // answers the requests.
@@ -23,7 +24,7 @@ const queryClient = createDefaultQueryClient();
 Object.assign(window, { refetchProjects: () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never) });
 
 createRoot(document.getElementById("root")!).render(
-  <MemoryRouter initialEntries={[window.location.pathname]}>
+  <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
     <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
       <WebNavigationProvider>
         <TooltipProvider>
@@ -32,6 +33,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/devices" element={<MachinesPage />} />
               <Route path="/projects" element={<ProjectsPage />} />
               <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
+              <Route path="/settings/*" element={<SettingsLayout />} />
               <Route path="*" element={null} />
             </Routes>
           </div>

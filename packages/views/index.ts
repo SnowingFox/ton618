@@ -44,6 +44,7 @@ export { ProjectsPage } from "./projects/projects-page";
 export { ProjectDetailPage } from "./projects/project-detail-page";
 export { ProjectHoverCard } from "./projects/project-hover-card";
 export { ProjectMonogram } from "./projects/project-ui";
+export { newProjectPath } from "./projects/new-project-model";
 export { projectSources, type ProjectSource, type SourceRowState, type SourceStepProps } from "./projects/project-sources";
 export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";

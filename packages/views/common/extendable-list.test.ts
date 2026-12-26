@@ -65,4 +65,25 @@ describe("a list that can be extended", () => {
     undoX();
     expect(ids(l)).toBe("a b c");
   });
+
+  test("without a hidden entry, what it replaced is back in its place", () => {
+    const l = list();
+    l.add({ id: "x", replaces: "b" });
+    l.add({ id: "y", replaces: "x" });
+    const without = (...hidden: string[]) => l.without((entry) => hidden.includes(entry.id));
+    expect(ids(without())).toBe("a y c");
+    expect(ids(without("y"))).toBe("a x c");
+    expect(without("y").replacedBy("x").map((entry) => entry.id)).toEqual(["b"]);
+    expect(ids(without("y", "x"))).toBe("a b c");
+    expect(without("y", "x").find("x")).toBeUndefined();
+    expect(ids(without("a", "b"))).toBe("y c"); // b was replaced, so it has no say
+    expect(ids(l)).toBe("a y c");
+  });
+
+  test("a hidden entry with the id of the one it replaces", () => {
+    const l = list();
+    const newer = { id: "b", text: "newer b" };
+    l.add(newer);
+    expect(ids(l.without((entry) => entry === newer))).toBe("a b c");
+  });
 });

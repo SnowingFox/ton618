@@ -1,47 +1,18 @@
-import * as React from "react";
-import { useGitHubIntegration, useRefreshGitHubIntegration, useSyncGitHubIntegration } from "@ton618/core";
+import type * as React from "react";
+import { useGitHubIntegration, useSyncGitHubIntegration } from "@ton618/core";
 import { GitHubLogo, SettingsCard, SettingsSection, Skeleton, toast } from "@ton618/ui";
-import { useNavigation } from "../../navigation";
 import { GitHubAccountSection } from "./github-account-section";
 import { GitHubNotConfigured } from "./github-app-setup";
 import { GitHubConnectionsSection } from "./github-connections-section";
 import { RepositoriesSection } from "./github-repositories-section";
 import { IntegrationIconTile } from "./integration-row";
-import { parseGitHubReturn, stripGitHubReturn } from "./integrations-model";
+import { useGitHubReturn } from "./use-github-return";
 
 /** Settings → Account → Integrations → GitHub: the person's own account and what it reaches. */
 export function GitHubIntegrationPage(): React.JSX.Element {
   const query = useGitHubIntegration();
-  const nav = useNavigation();
-  const refreshAll = useRefreshGitHubIntegration();
   const sync = useSyncGitHubIntegration();
-  const syncRef = React.useRef(sync.mutate);
-  syncRef.current = sync.mutate;
-  const handled = React.useRef("");
-
-  // Back from github.com: toast once, re-read, and drop the params from the URL.
-  const search = nav.searchParams.toString();
-  React.useEffect(() => {
-    const ret = parseGitHubReturn(search);
-    if (!ret || handled.current === search) return;
-    handled.current = search;
-    switch (ret.kind) {
-      case "error":
-        toast.error(ret.message);
-        break;
-      case "requested":
-        toast.success("Installation requested. An owner of the organization has to approve it on GitHub.");
-        break;
-      case "installed":
-        syncRef.current();
-        toast.success("Back from GitHub. Refreshing…");
-        break;
-      default:
-        toast.success(ret.installed ? "GitHub App installed" : "GitHub connected");
-    }
-    refreshAll();
-    nav.replace(`${nav.pathname}${stripGitHubReturn(`?${search}`)}`);
-  }, [search, nav, refreshAll]);
+  useGitHubReturn();
 
   const data = query.data;
   return (
