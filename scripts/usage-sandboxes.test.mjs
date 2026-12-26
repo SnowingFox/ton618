@@ -31,9 +31,9 @@ const SUMMARY = {
 };
 const CONFIG = { enabled: true, provider: { id: "agent37", label: "Agent37", available: true, pause: true, metrics: false, logs: false }, sizes: [{ id: "small", label: "Small", vcpu: 2, memoryMb: 4096, diskMb: 20480 }], defaultSize: "small", limits: {}, running: 1, services: [] };
 
-async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId } = {}) {
+async function open(path, { role = "member", answers = {}, width = 1440, workspaces, timezoneId, before } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: "reduce", timezoneId });
-  const posts = [], asked = [], errors = [];
+  const posts = [], asked = [], answered = [], errors = [];
   const api = { "/api/cloud": CONFIG, "/api/cloud/memory": MEMORY, "/api/usage/sandboxes": USAGE, "/api/usage/summary": SUMMARY, "/api/cloud/sandboxes": { sandboxes: [sandbox("sbx_1"), sandbox("sbx_9")] }, "/api/cloud/sandboxes/sbx_1": { sandbox: sandbox("sbx_1"), events: [], canManage: false, provider: CONFIG.provider }, ...answers };
   await context.routeWebSocket(/.*/, () => undefined);
   await context.route("**/*", async (route) => {
@@ -58,8 +58,10 @@ async function open(path, { role = "member", answers = {}, width = 1440, workspa
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => errors.push(e.message));
+  page.on("response", (r) => { const u = new URL(r.url()); answered.push(u.pathname + u.search); });
+  await before?.(page);
   await page.goto(`https://fixture.invalid${path}`);
-  return { page, posts, asked, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
+  return { page, posts, asked, answered, errors, section: page.locator("#sandboxes"), where: () => { const u = new URL(page.url()); return u.pathname + u.search + u.hash; }, close: () => context.close() };
 }
 
 describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
@@ -189,6 +191,31 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
       await t.close();
     }, 30_000);
   }
+
+  test("the first usage report was asked for before the history hid a thread: its name never shows", async () => {
+    const wait = Promise.withResolvers();
+    const hidden = sandbox("sbx_1", { threadId: undefined, thread: undefined });
+    const answers = { "/api/cloud/memory": { ...MEMORY, sandboxes: [] }, "/api/cloud/sandboxes": { sandboxes: [hidden] } };
+    const t = await open("/settings/usage#sandboxes", { answers, before: async (page) => {
+      let reads = 0;
+      await page.route("**/api/usage/sandboxes?*", async (route) => {
+        const first = ++reads === 1;
+        if (first) await wait.promise;
+        await route.fulfill({ json: first ? USAGE : { ...USAGE, threads: [{ seconds: 3900, unitSeconds: 7800, sandboxes: 5, micros: 0 }] } });
+      });
+    } });
+    const reads = () => t.answered.filter((p) => p.startsWith("/api/usage/sandboxes")).length;
+    await t.section.getByRole("button", { name: "History" }).click();
+    await t.page.locator('[data-slot="sandbox-history-row"]').getByText("A thread you can't open").waitFor();
+    await t.page.keyboard.press("Escape");
+    await t.page.evaluate(() => { window.named = 0; new MutationObserver(() => { if (document.querySelector('a[href="/threads/th-1"]')) window.named++; }).observe(document.body, { childList: true, subtree: true }); });
+    wait.resolve();
+    await t.section.getByText("Your other threads").waitFor();
+    await t.page.waitForTimeout(300);
+    expect([await t.page.evaluate(() => window.named), reads()]).toEqual([0, 2]);
+    expect(t.errors).toEqual([]);
+    await t.close();
+  }, 30_000);
 
   test("the history opens in a drawer, a sandbox in the same one, and the way back is the list", async () => {
     const t = await open("/settings/usage");

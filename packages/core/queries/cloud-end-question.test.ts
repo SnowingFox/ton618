@@ -19,7 +19,7 @@ const READS: Record<keyof typeof cloud, readonly [readonly unknown[], unknown] |
   all: null, config: null, events: null, metrics: null, logs: null, endQuestion: null, sandboxUsage: null, threadChanges: null, snapshots: null, snapshotLog: null, admin: null,
   threadUsage: null, // no use count for some readers
   kept: null, // asks its own question
-  usageChecked: null, // a time
+  hidden: null, usageChecked: null, // notes about answers
   sharedWork: null, // a refused deletion, not a sandbox
 };
 

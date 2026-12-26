@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useApi } from "../platform/context";
 import type { CloudSandboxDetail, CloudSandboxEvent } from "../protocol/cloud";
 import { queryKeys } from "./keys";
+import { readAboutSandboxes } from "./sandbox-access-loss";
 
 /** Events without a gap, the oldest first, and the cursor for those before them. */
 type EventRun = Pick<CloudSandboxDetail, "events" | "older">;
@@ -37,7 +38,7 @@ export function useCloudSandboxEvents(detail: CloudSandboxDetail): CloudSandboxE
     retry: false,
     queryFn: async ({ signal }) => {
       const before = queryClient.getQueryData<EventRun>(queryKey)?.older;
-      const page = before ? await api.listOlderCloudSandboxEvents(id, before, signal) : { events: [] };
+      const page = before ? await readAboutSandboxes(queryClient, queryKey, signal, () => api.listOlderCloudSandboxEvents(id, before, signal)) : { events: [] };
       const now = queryClient.getQueryData<EventRun>(queryKey); // new events can have come meanwhile
       return { events: [...page.events, ...(now?.events ?? [])], older: page.older };
     },

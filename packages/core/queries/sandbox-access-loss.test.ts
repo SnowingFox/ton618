@@ -4,7 +4,7 @@ import { QueryObserver } from "@tanstack/react-query";
 import { createDefaultQueryClient } from "../platform/context";
 import type { CloudSandbox } from "../protocol/cloud";
 import { queryKeys } from "./query-key-factory";
-import { takeSandboxAnswer } from "./sandbox-access-loss";
+import { readAboutSandboxes, takeSandboxAnswer } from "./sandbox-access-loss";
 
 const { cloud } = queryKeys;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -243,5 +243,99 @@ describe("an answer that shows less of a sandbox than before", () => {
     stop.abort();
     assert.throws(() => takeSandboxAnswer(client, cloud.detail("sbx"), { sandbox: SBX, events: [] }, stop.signal));
     assert.ok(client.getQueryData(cloud.logs("sbx")));
+  });
+});
+
+describe("an answer that is older than the one that hid a thread", () => {
+  const OLD = { id: "sbx", kind: "thread", state: "killed", threadId: "t", thread: { id: "t", code: "TH-1", title: "Private" } } as CloudSandbox;
+  const NOW = { id: "sbx", kind: "thread", state: "killed" } as CloudSandbox;
+  const row = { threadId: "t", threadTitle: "Private", lastSandboxId: "sbx" };
+  const KINDS: Record<string, readonly [readonly unknown[], unknown, unknown]> = {
+    "the usage by thread": [cloud.sandboxUsage({ tz: "UTC" }), { threads: [row] }, { threads: [{ seconds: 1 }] }],
+    "the usage, which names it for another of its sandboxes": [cloud.sandboxUsage({ tz: "UTC" }), { threads: [{ ...row, lastSandboxId: "later" }] }, { threads: [{ seconds: 1 }] }],
+    "the memory list": [cloud.memory(), { sandboxes: [{ id: "sbx", threadId: "t", threadCode: "TH-1", threadTitle: "Private" }] }, { sandboxes: [{ id: "sbx" }] }],
+    "the history": [cloud.list({ limit: 7 }), { sandboxes: [OLD] }, { sandboxes: [NOW] }],
+    "the page": [cloud.detail("sbx"), { sandbox: OLD, events: [{ id: 1, actorName: "Private" }] }, { sandbox: NOW, events: [] }],
+    "a thread's sandbox": [cloud.thread("u"), OLD, NOW],
+    "a thread's last sandbox": [cloud.threadUsage("u"), { latest: OLD }, { latest: NOW }],
+    "what is kept": [cloud.kept(), { leftovers: [OLD] }, { leftovers: [NOW] }],
+    "the operator's list": [cloud.adminSandboxes(), { sandboxes: [OLD] }, { sandboxes: [NOW] }],
+    "the operator's page": [cloud.adminSandbox("sbx"), { sandbox: OLD, events: [] }, { sandbox: NOW, events: [] }],
+    "its logs": [cloud.logs("sbx"), { lines: ["Private"] }, { lines: [] }],
+    "its older events": [cloud.events("sbx"), { events: [{ sandboxId: "sbx", actorName: "Private" }] }, { events: [] }],
+  };
+  const hiding = [["the history", cloud.list({ limit: 9 }), { sandboxes: [NOW] }], ["the page", cloud.detail("sbx"), { sandbox: NOW, events: [] }], ["the memory list", cloud.memory(), { sandboxes: [{ id: "sbx" }] }]] as const;
+  const { signal } = new AbortController();
+
+  /** The first read of `key` starts, `meanwhile` happens, and the old answer arrives. */
+  async function late(key: readonly unknown[], old: unknown, now: unknown, meanwhile: (client: ReturnType<typeof createDefaultQueryClient>) => void) {
+    const client = createDefaultQueryClient();
+    let reads = 0, arrive = (_: unknown) => undefined as void;
+    const seen: unknown[] = [];
+    const page = new QueryObserver<unknown>(client, {
+      queryKey: key, staleTime: Infinity, retry: false,
+      queryFn: ({ signal: own }) => readAboutSandboxes<unknown>(client, key, own, () => (++reads === 1 ? new Promise((resolve) => (arrive = resolve)) : Promise.resolve(now))),
+    });
+    const close = page.subscribe((result) => void seen.push(result.data));
+    await tick();
+    meanwhile(client);
+    arrive(old);
+    await tick();
+    await tick();
+    const result = { reads, data: client.getQueryData(key), seen: JSON.stringify(seen) };
+    close();
+    client.clear();
+    return result;
+  }
+
+  for (const [by, hidingKey, answer] of hiding) {
+    for (const [what, [key, old, now]] of Object.entries(KINDS)) {
+      if (key[1] === hidingKey[1]) continue;
+      it(`${by} hid it, then ${what} arrives for the first time: read again, never shown`, async () => {
+        const t = await late(key, old, now, (client) => void client.setQueryData(hidingKey, takeSandboxAnswer(client, hidingKey, answer, signal)));
+        assert.doesNotMatch(t.seen, /Private/);
+        assert.deepEqual([t.reads, t.data], [2, now]);
+      });
+    }
+  }
+
+  it("nothing is read twice when the thread is shown, is another one, or is gone from the sandbox", async () => {
+    for (const sandbox of [OLD, { ...NOW, wasShared: true, threadId: "u", thread: { id: "u", code: "TH-2", title: "Next" } }, { ...NOW, wasShared: true, noThread: true }] as CloudSandbox[]) {
+      const [key, old, now] = KINDS["the usage by thread"]!;
+      const t = await late(key, old, now, (client) => void takeSandboxAnswer(client, cloud.list({ limit: 9 }), { sandboxes: [sandbox] }, signal));
+      assert.deepEqual([t.reads, t.data], [1, old], JSON.stringify(sandbox));
+    }
+  });
+
+  it("the same answer once more hides nothing new, so a read that began in between counts", async () => {
+    const client = createDefaultQueryClient();
+    const hide = () => void takeSandboxAnswer(client, cloud.list({ limit: 9 }), { sandboxes: [{ ...NOW, wasShared: true }] }, signal);
+    hide();
+    let reads = 0;
+    const [key, old] = KINDS["the usage by thread"]!; // an earlier thread, which the person may still open
+    const answer = await readAboutSandboxes(client, key, signal, async () => (++reads, hide(), old));
+    assert.deepEqual([reads, answer], [1, old]);
+  });
+
+  it("gives up when something is hidden during every read", async () => {
+    const client = createDefaultQueryClient();
+    let reads = 0;
+    const [key, old] = KINDS["the usage by thread"]!;
+    await assert.rejects(readAboutSandboxes(client, key, signal, async () => {
+      takeSandboxAnswer(client, cloud.detail(`sbx_${++reads}`), { sandbox: { ...NOW, id: `sbx_${reads}` }, events: [] }, signal);
+      return old;
+    }), /changing right now/);
+    assert.equal(reads, 3);
+  });
+
+  it("the history hides the thread: the page, its logs and the memory list that still have the name go", () => {
+    const client = createDefaultQueryClient();
+    client.setQueryData(cloud.detail("sbx"), { sandbox: OLD, events: [{ id: 1 }] });
+    client.setQueryData(cloud.logs("sbx"), { lines: ["Private"] });
+    client.setQueryData(cloud.memory(), KINDS["the memory list"]![1]);
+    client.setQueryData(cloud.logs("other"), { lines: ["Birch"] });
+    takeSandboxAnswer(client, cloud.list({ limit: 9 }), { sandboxes: [NOW] }, signal);
+    assert.doesNotMatch(JSON.stringify(client.getQueryCache().getAll().map((q) => q.state.data)), /Private/);
+    assert.ok(client.getQueryData(cloud.logs("other")));
   });
 });

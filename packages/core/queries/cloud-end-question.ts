@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type { CloudSandbox } from "../protocol/cloud";
 import { queryKeys } from "./query-key-factory";
-import { takeSandboxAnswer } from "./sandbox-access-loss";
+import { readAboutSandboxes } from "./sandbox-access-loss";
 import { mainThread, sandboxInAnswer, type ShownSandbox } from "./sandboxes-in-answers";
 
 const ids = (threads: CloudSandbox["sharedWith"]) => (threads ?? []).map((t) => t.id).sort();
@@ -50,13 +50,13 @@ export function useCloudEndQuestion(shown: Pick<ShownSandbox, "id"> | null | und
     queryFn: async ({ client, signal }) => {
       for (let reads = 0; reads < MAX_READS; reads++) {
         since.current = null;
-        const detail = await api.getCloudSandbox(id, signal);
+        const detail = await readAboutSandboxes(client, queryKey, signal, () => api.getCloudSandbox(id, signal));
         const { sandbox } = detail;
         signal.throwIfAborted();
         if (sandbox.id !== id) break;
         // It changed meanwhile, and this answer can be from before that.
         if (since.current !== null && since.current !== endDecisionKey(sandbox)) continue;
-        return takeSandboxAnswer(client, queryKey, detail, signal).sandbox;
+        return sandbox;
       }
       throw new Error("The sandbox is changing right now. Try again in a moment.");
     },

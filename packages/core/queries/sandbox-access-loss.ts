@@ -52,15 +52,17 @@ function namedInUsage(client: QueryClient, { state: { data, dataUpdatedAt } }: Q
   return ((data as CloudSandboxUsage | undefined)?.threads ?? []).flatMap((t) => (t.lastSandboxId === sb.id && t.threadId ? [t.threadId] : []));
 }
 
-/** The threads that `query` names for a sandbox. */
-function namedBy({ queryKey, state: { data } }: Query, sb: ShownSandbox): string[] {
+/** Every row of an answer that is about a sandbox, also in those that no End question is compared with. */
+function rowsIn(queryKey: QueryKey, data: unknown): ShownSandbox[] {
   const [root, kind] = queryKey;
   if (root !== "cloud" || !data) return [];
   const { cantPause = [], cantSave = [], leftovers = [] } = kind === "kept" ? (data as Partial<CloudKept>) : {};
   const latest = kind === "thread-usage" ? (data as CloudThreadUsage).latest : undefined;
-  const rows = [...sandboxesInAnswer(queryKey, data), ...cantPause, ...cantSave, ...leftovers, ...(latest ? [latest] : [])];
-  return rows.flatMap((row) => (row.id === sb.id ? threadsNamed(row) : []));
+  return [...sandboxesInAnswer(queryKey, data), ...cantPause, ...cantSave, ...leftovers, ...(latest ? [latest] : [])];
 }
+
+/** The threads that `query` names for a sandbox. */
+const namedBy = ({ queryKey, state: { data } }: Query, sb: ShownSandbox) => rowsIn(queryKey, data).flatMap((row) => (row.id === sb.id ? threadsNamed(row) : []));
 
 /** What stays of an answer until it is read again: the sandbox as `detail` shows it. Undefined when all of it goes. */
 function asShownBy(detail: CloudSandboxDetail, { queryKey: [, kind, of], state: { data } }: Query, lost: readonly string[]): unknown {
@@ -92,39 +94,113 @@ function asShownBy(detail: CloudSandboxDetail, { queryKey: [, kind, of], state: 
   return lost.some((id) => id === of || names(kept, id)) ? undefined : kept;
 }
 
+/** What the server last hid of a sandbox, from the answers in SAYS_WHAT_IS_HIDDEN. */
+interface SandboxHidden {
+  /** Since which moment (see `moment`). An answer that says the same again doesn't move it. */
+  at: number;
+  /** The threads that it still named. */
+  named: readonly string[];
+  /** Some thread is hidden, and whether that is the one it belongs to. */
+  threads: boolean;
+  main: boolean;
+  /** The page came without events: logs, metrics and events are not this person's either. */
+  events: boolean;
+}
+
+/** Counts reads and what they hid, so that both have an order also within one millisecond. */
+let moment = 0;
+
+/** These name every thread that the person may open, by one rule. The operator's pages have another, so they say nothing about them. */
+const SAYS_WHAT_IS_HIDDEN: ReadonlySet<unknown> = new Set(["sandbox", "end-question", "sandboxes", "thread", "memory"]);
+
+/** Notes what an answer hides. True when the thread that the sandbox belongs to wasn't known to be hidden. */
+function noteHidden(client: QueryClient, sb: ShownSandbox, detail: CloudSandboxDetail | undefined): boolean {
+  const queryKey = queryKeys.cloud.hidden(sb.id);
+  const before = client.getQueryData<SandboxHidden>(queryKey);
+  const now = { named: threadsNamed(sb), threads: hidesThreads(sb), main: hidesMainThread(sb), events: detail ? !detail.events?.length : Boolean(before?.events) };
+  if (!now.threads && !now.events) {
+    client.removeQueries({ queryKey, exact: true });
+    return false;
+  }
+  const more = !before || (now.main && !before.main) || (now.threads && !before.threads) || (now.events && !before.events) || (now.threads && before.named.some((id) => !now.named.includes(id)));
+  client.setQueryData<SandboxHidden>(queryKey, { ...now, at: more ? ++moment : before.at });
+  return now.main && !before?.main;
+}
+
+/** Whether an answer whose read began at `began` shows something that another one has hidden since. */
+function isOutdated(client: QueryClient, queryKey: QueryKey, answer: unknown, began: number): boolean {
+  const [, kind, of] = queryKey;
+  const since = client.getQueryCache().findAll({ queryKey: ["cloud", "hidden"] }).flatMap(({ queryKey: [, , id], state: { data } }) => {
+    const hidden = data as SandboxHidden | undefined;
+    return hidden && hidden.at > began ? [{ id, ...hidden }] : [];
+  });
+  if (since.length === 0) return false;
+  if (IN_FULL.has(kind) || kind === "events") return since.some((hidden) => hidden.id === of && (hidden.events || hidden.main));
+  // A row names a thread and only the last of its sandboxes, so it can be about any that was hidden.
+  if (kind === "sandbox-usage") return since.some((hidden) => hidden.main) && Boolean((answer as CloudSandboxUsage | undefined)?.threads?.some((t) => t.threadId));
+  return rowsIn(queryKey, answer).some((sb) => since.some((hidden) => hidden.id === sb.id && hidden.threads && threadsNamed(sb).some((id) => !hidden.named.includes(id))));
+}
+
+const MAX_READS = 3;
+
 /**
- * Every answer about sandboxes passes here before a page gets it. One that hides a thread which is still named somewhere, or
- * that has no events while the browser holds logs or events, says that this reader may see less now.
- *
- * The detail and the read before End say all that a reader may see, so they are compared with everything. The other answers
- * are compared only with what they said themselves before. A person's own lists name a thread by the same rule as the detail,
- * so they are compared with the usage by thread, too: for an ended sandbox that can be the only other place.
+ * Every read about sandboxes goes through here. An answer can be older than one that came before it, and still name what that
+ * one has hidden: also the very first of its kind, of which nothing is in the cache yet. It is read again, and never shown.
+ */
+export async function readAboutSandboxes<T>(client: QueryClient, queryKey: QueryKey, signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  for (let reads = 0; reads < MAX_READS; reads++) {
+    const began = ++moment;
+    const answer = await read();
+    signal.throwIfAborted(); // a newer read has taken its place
+    if (!isOutdated(client, queryKey, answer, began)) return takeSandboxAnswer(client, queryKey, answer, signal);
+  }
+  throw new Error("The sandbox is changing right now. Try again in a moment.");
+}
+
+/**
+ * What an answer that is not outdated takes with it. One that hides a thread which is still named somewhere, or that has no
+ * events while the browser holds logs or events, says that this reader may see less now. A person's own answers are compared
+ * with everything, also with the usage by thread: for an ended sandbox that can be the only other place. The operator's are
+ * compared only with what they said themselves before.
  */
 export function takeSandboxAnswer<T>(client: QueryClient, queryKey: QueryKey, answer: T, signal: AbortSignal): T {
-  signal.throwIfAborted(); // a newer read has taken its place
+  signal.throwIfAborted();
   const [, kind] = queryKey;
   const cache = client.getQueryCache();
   const own = cache.find({ queryKey, exact: true });
   const detail = kind === "sandbox" || kind === "end-question" ? (answer as CloudSandboxDetail) : undefined;
+  const says = SAYS_WHAT_IS_HIDDEN.has(kind);
+  const before = says ? cache.findAll({ queryKey: ["cloud"] }) : own ? [own] : [];
+  const usage = says ? before.filter(isUsage) : [];
+  const less: string[] = [], lost: string[] = [];
+  let onlyUsage = true, newlyHidden = false;
   for (const sb of detail ? [detail.sandbox] : sandboxesInAnswer(queryKey, answer)) {
     const now = threadsNamed(sb);
-    const before = detail ? cache.getAll() : own ? [own] : [];
-    const inUsage = detail || kind === "sandboxes" || kind === "thread" ? cache.findAll({ predicate: isUsage }).flatMap((query) => namedInUsage(client, query, sb)) : [];
+    const inUsage = usage.flatMap((query) => namedInUsage(client, query, sb));
     const elsewhere = hidesThreads(sb) ? before.flatMap((query) => namedBy(query, sb)).filter((id) => !now.includes(id)) : [];
-    const lost = [...new Set([...elsewhere, ...inUsage])];
-    if (inUsage.length > 0) client.setQueryData(queryKeys.cloud.usageChecked(sb.id), Date.now());
+    // Who can't open the thread it belongs to doesn't see it in full either.
+    const lostEvents = ((detail && !detail.events?.length) || (says && hidesMainThread(sb))) && readInFull(client, sb.id);
+    const hiddenNow = says && noteHidden(client, sb, detail);
+    newlyHidden ||= hiddenNow;
+    if (hiddenNow || inUsage.length > 0) client.setQueryData(queryKeys.cloud.usageChecked(sb.id), Date.now());
     else if (mainThread(sb)) client.removeQueries({ queryKey: queryKeys.cloud.usageChecked(sb.id), exact: true });
-    const lostEvents = Boolean(detail && !detail.events?.length && readInFull(client, sb.id));
-    if (lost.length === 0 && !lostEvents) continue;
+    if (elsewhere.length + inUsage.length === 0 && !lostEvents) continue;
+    less.push(sb.id);
+    lost.push(...elsewhere, ...inUsage);
     // Only the usage names it: the other answers are right already, so they stay, and no two of them set each other off.
-    const onlyUsage = elsewhere.length === 0 && !lostEvents;
-    const shows = about(sb.id);
-    forgetAnswers(client, [sb.id, ...lost], own, (query) => {
+    onlyUsage &&= elsewhere.length === 0 && !lostEvents;
+  }
+  // Once for all of them: every call starts the reads again that are on their way.
+  if (less.length > 0) {
+    const shows = less.map(about);
+    forgetAnswers(client, [...less, ...lost], own, (query) => {
       const part = query.queryKey[1];
       // An open question looks at each answer itself, and stays when it still says the same. So does the dialog that asked it.
       if (onlyUsage && !isUsage(query) && query.state.fetchStatus === "idle") return false;
-      return shows(query) && part !== "end-question" && !(part === "shared-work" && kind === "end-question");
+      return shows.some((show) => show(query)) && part !== "end-question" && !(part === "shared-work" && kind === "end-question");
     }, (query) => detail && asShownBy(detail, query, lost));
   }
+  // The thread can have a row under another of its sandboxes. Nothing here says so, but a new report does.
+  if (newlyHidden) void client.invalidateQueries({ predicate: (query) => isUsage(query) && query.state.data !== undefined });
   return answer;
 }
