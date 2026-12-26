@@ -144,6 +144,11 @@ func (d *DB) WithCloudReconcileLock(ctx context.Context, fn func(context.Context
 // path (most recently active first): target routes on the shared cloud target find the thread,
 // and so its sandbox, from the directory they ask about.
 func (d *DB) CloudThreadsAtCwd(ctx context.Context, workspaceID, path string) ([]protocol.Thread, error) {
+	return d.ThreadsAtCwd(ctx, workspaceID, CloudTargetID(workspaceID), path)
+}
+
+// ThreadsAtCwd is CloudThreadsAtCwd for any target.
+func (d *DB) ThreadsAtCwd(ctx context.Context, workspaceID, targetID, path string) ([]protocol.Thread, error) {
 	path = strings.TrimRight(strings.TrimSpace(path), "/")
 	if path == "" {
 		return nil, nil
@@ -153,7 +158,7 @@ func (d *DB) CloudThreadsAtCwd(ctx context.Context, workspaceID, path string) ([
 		FROM threads
 		WHERE workspace_id = $1 AND target_id = $2 AND (parent_thread_id IS NULL OR parent_thread_id = '') AND (worktree_path = $3 OR cwd = $3)
 		ORDER BY last_activity_at DESC
-		LIMIT 20`, workspaceID, CloudTargetID(workspaceID), path)
+		LIMIT 20`, workspaceID, targetID, path)
 	if err != nil {
 		return nil, err
 	}

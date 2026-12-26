@@ -114,13 +114,13 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 
 	// Enforce captain read access BEFORE reading live from the sandbox (not just in offline
 	// fallback) whenever imgPath targets `.drive` on a thread belonging to a captain.
-	if isSandboxDriveImagePath(cwd, imgPath) {
-		if captainID := s.driveCaptainIDForImageThread(r.Context(), thread); captainID != "" {
-			if !s.canReadCaptainDriveForImage(r, thread.WorkspaceID, captainID) {
-				writeError(w, http.StatusNotFound, "not_found", "image not found")
-				return
-			}
-		}
+	mayReadDrive := func(p string) bool {
+		captainID := s.driveCaptainIDForImageThread(r.Context(), thread)
+		return !isSandboxDriveImagePath(cwd, p) || captainID == "" || s.canReadCaptainDriveForImage(r, thread.WorkspaceID, captainID)
+	}
+	if !mayReadDrive(imgPath) {
+		writeError(w, http.StatusNotFound, "not_found", "image not found")
+		return
 	}
 
 	var execTarget target.ExecutionTarget
@@ -162,7 +162,18 @@ func (s *Server) handleGetThreadImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	img, status, code, msg := readTargetImage(r.Context(), execTarget, threadImagePathExpr(cwd, imgPath), imageConditionsFrom(r))
+	// The answer can name a picture anywhere, but what it leads to has to be a picture, in no private place (TON-504).
+	file, err := target.FindAnyFile(r.Context(), execTarget.ExecOnce, threadImagePathExpr(cwd, imgPath))
+	if _, isImage := threadImageContentType(file.Path); err == nil && (!isImage || !mayReadDrive(file.Path)) {
+		err = target.ErrNoSuchPlace
+	}
+	if err != nil {
+		if !errors.Is(err, target.ErrNoSuchPlace) || !s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
+			writePlaceError(w, err, "not_found", "image not found")
+		}
+		return
+	}
+	img, status, code, msg := readTargetImage(r.Context(), execTarget, target.ShellQuote(file.Path), imageConditionsFrom(r))
 	if status != http.StatusOK {
 		if status == http.StatusNotFound && s.tryServeDriveFallbackImage(w, r, thread, imgPath) {
 			return
