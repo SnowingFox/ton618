@@ -195,6 +195,8 @@ func (c *Coordinator) drainThreadQueue(ctx context.Context, threadID string) dra
 			}
 			queuedRetries.Delete(ids[0])
 			c.broadcastQueue(ctx, thread)
+		case errors.Is(err, ErrComputerOffline) && (run[0].Source == nil || run[0].Source.Kind == protocol.MessageSourceThread):
+			return drainFailed // what a person or another thread wrote waits for the computer, however long that takes (TON-543)
 		case queuedRunUnsendable(err):
 			// It can never start as sent (an invalid attachment, a sender who left, a device rule).
 			if !c.settleUnsent(ctx, qs, thread, run, err) {
