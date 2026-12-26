@@ -102,8 +102,9 @@ A deploy never cancels a running agent turn or cuts a model stream.
   finished (`TON618_DEPLOY_IDLE_WAIT`, default 20 minutes; then it stops and restarts nothing),
   restarts, waits for the agents of the running sandboxes and ends the hold. No turn is cut, and
   messages sent meanwhile start by themselves (`hold-turns.sh`). If somebody else holds new turns
-  already, the deploy stops and leaves that hold alone. If its own hold can't be ended, the deploy
-  fails and says so; the hold ends by itself after 25 minutes.
+  already, the deploy stops and leaves that hold alone. If the database doesn't say whose hold it is,
+  the deploy asks again, then stops and ends the hold only if it is its own. If its own hold can't be
+  ended, the deploy fails and says so; the hold ends by itself after 25 minutes.
 - **Hard restart** only on a first start, when the unit or `/etc/ton618/env` changed (a
   reload keeps the old environment; checksums in `/opt/ton618/state`), or when the service is
   down. It first waits for the main process's running turns (`TON618_DEPLOY_IDLE_WAIT`,
