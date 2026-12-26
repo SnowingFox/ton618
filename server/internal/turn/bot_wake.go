@@ -807,10 +807,9 @@ func (c *Coordinator) NotifyIssueComment(ctx context.Context, targetThreadID str
 	_, err = c.SendOrSteer(ctx, th.ID, StartTurnInput{
 		Message:  formatIssueCommentWakeMessage(issue, comment),
 		UserID:   userID,
-		CausedBy: userID,
 		AutoWake: !isHuman,
 		Source:   issueCommentSource(issue, comment),
-	})
+	}.CausedAs(causeOfPerson(ctx, userID)))
 	return err
 }
 

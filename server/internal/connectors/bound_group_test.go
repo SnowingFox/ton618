@@ -174,6 +174,9 @@ func TestBoundLarkGroupRoutesDirectlyToMainThreadWithMediaAndOrigin(t *testing.T
 	if got.input.UserID != "user-ada" {
 		t.Fatalf("sender userID = %q, want user-ada", got.input.UserID)
 	}
+	if want := (protocol.Cause{By: "user-ada", Via: protocol.SignInChat, Directly: true}); got.input.Cause() != want { // TON-528
+		t.Fatalf("cause = %+v, want %+v", got.input.Cause(), want)
+	}
 	if got.input.Source == nil || got.input.Source.Kind != protocol.MessageSourceConnector || got.input.Source.Via != "lark" ||
 		got.input.Source.Author != "Ada Lovelace" || got.input.Source.Title != "Payments Workstream" || got.input.Source.ConversationID == "" {
 		t.Fatalf("unexpected MessageSource: %+v", got.input.Source)

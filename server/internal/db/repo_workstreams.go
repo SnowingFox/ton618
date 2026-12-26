@@ -26,14 +26,14 @@ const MaxHeldMessagesPerThread = 1000
 // ErrQueueFull: the thread already holds MaxQueuedMessagesPerThread queued messages.
 var ErrQueueFull = fmt.Errorf("too many messages already wait in this thread: send it again when some of them have run")
 
-const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error, after_cut, caused_by`
+const queuedMessageCols = `id, thread_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, start_error, after_cut, caused_by, caused_via, caused_directly`
 
 func scanQueuedMessage(row pgx.Row) (protocol.QueuedMessage, error) {
 	var q protocol.QueuedMessage
 	var rawAtt, rawSource, rawReplyTo, rawOptions []byte
 	var intent string
 	var createdAt time.Time
-	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt, &q.Held, &rawOptions, &q.StartError, &q.AfterCut, &q.CausedBy); err != nil {
+	if err := row.Scan(&q.ID, &q.ThreadID, &q.SenderUserID, &q.Message, &rawAtt, &rawSource, &intent, &rawReplyTo, &createdAt, &q.Held, &rawOptions, &q.StartError, &q.AfterCut, &q.CausedBy, &q.CausedVia, &q.CausedDirectly); err != nil {
 		return protocol.QueuedMessage{}, err
 	}
 	if len(rawAtt) > 0 {
@@ -121,10 +121,10 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, err
 	}
 	out, err := scanQueuedMessage(tx.QueryRow(ctx, `
-		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, caused_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11, $12)
+		INSERT INTO thread_queued_messages (id, thread_id, workspace_id, user_id, message, attachments, source, intent, reply_to, created_at, held, options, caused_by, caused_via, caused_directly)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp(), $10, $11, $12, $13, $14)
 		RETURNING `+queuedMessageCols,
-		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, q.Held, optionsJSON, strings.TrimSpace(q.CausedBy)))
+		q.ID, q.ThreadID, workspaceID, strings.TrimSpace(q.SenderUserID), q.Message, attJSON, sourceJSON, string(q.Intent), replyToJSON, q.Held, optionsJSON, strings.TrimSpace(q.CausedBy), string(q.CausedVia), q.CausedDirectly))
 	if err != nil {
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}

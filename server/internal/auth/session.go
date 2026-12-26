@@ -102,9 +102,6 @@ func (s *Service) createSession(ctx context.Context, workspaceID, userID, userAg
 	if err != nil {
 		return "", "", time.Time{}, err
 	}
-	if clientKind == "" {
-		clientKind = "web"
-	}
 	sid := uuid.NewString()
 	exp := s.now().Add(SessionTTL)
 	if len(userAgent) > 200 {

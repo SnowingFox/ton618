@@ -163,6 +163,26 @@ func (b *InteractionBroker) ResolveQuestion(
 	return p.turnID, nil
 }
 
+// ApprovalTurn is the turn that waits for this decision.
+func (b *InteractionBroker) ApprovalTurn(threadID, approvalID string) (turnID string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p, ok := b.approvals[approvalID]; ok && (threadID == "" || p.threadID == threadID) {
+		return p.turnID, nil
+	}
+	return "", fmt.Errorf("%w: approval %s", ErrPendingNotFound, approvalID)
+}
+
+// QuestionTurn is the turn that waits for this answer.
+func (b *InteractionBroker) QuestionTurn(threadID, questionID string) (turnID string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p, ok := b.questions[questionID]; ok && (threadID == "" || p.threadID == threadID) {
+		return p.turnID, nil
+	}
+	return "", fmt.Errorf("%w: question %s", ErrPendingNotFound, questionID)
+}
+
 // HasPendingForThread reports whether any approval or question is currently awaiting user input.
 func (b *InteractionBroker) HasPendingForThread(threadID string) (hasApproval, hasQuestion bool) {
 	b.mu.Lock()

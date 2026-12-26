@@ -37,7 +37,7 @@ func TestLaterTriesKeepWhoStartedTheRun(t *testing.T) {
 					if origin == agent {
 						first = ""
 					}
-					if _, err := f.svc.Launch(ctx, a, automations.LaunchInput{TriggerKind: "manual", StartedByUserID: a.RunAsUserID, CausedBy: first}); err != nil {
+					if _, err := f.svc.Launch(ctx, a, automations.LaunchInput{TriggerKind: "manual", StartedByUserID: a.RunAsUserID, Cause: protocol.Cause{By: first}}); err != nil {
 						t.Fatal(err)
 					}
 				}

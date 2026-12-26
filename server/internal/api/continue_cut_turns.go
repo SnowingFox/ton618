@@ -114,7 +114,7 @@ func (s *Server) goOn(ctx context.Context, cut db.TurnToContinue) error {
 		return err
 	}
 	source := &protocol.MessageSource{Kind: protocol.MessageSourceRestart, CutTurnID: cut.TurnID}
-	if _, err := s.coordinator.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: continueMessage, UserID: cut.UserID, CausedBy: was.CausedBy, AutoWake: true, Source: source}); err != nil {
+	if _, err := s.coordinator.StartTurn(ctx, th.ID, turn.StartTurnInput{Message: continueMessage, UserID: cut.UserID, AutoWake: true, Source: source}.CausedAs(was.Cause().Follows())); err != nil {
 		return err
 	}
 	if th.IsCaptain {

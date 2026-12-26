@@ -604,7 +604,7 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, comment)
 	if canEdit {
-		s.maybeWakeOnIssueComment(writerPrincipal(r), wsID, s.callerUserID(r), actor, targetIssue, comment)
+		s.maybeWakeOnIssueComment(writerPrincipal(r), s.cause(r), wsID, s.callerUserID(r), actor, targetIssue, comment)
 	}
 }
 
@@ -612,7 +612,7 @@ func (s *Server) handleAddIssueComment(w http.ResponseWriter, r *http.Request) {
 // senderUserID, the authenticated caller who wrote it (never the thread's owner), so it carries
 // only that person's own identity, routes and credentials; and it wakes only threads the caller may
 // access. Agent comments, and comments without a known person behind them, wake nobody.
-func (s *Server) maybeWakeOnIssueComment(p auth.Principal, wsID, senderUserID string, callerActor db.IssueActor, iss protocol.Issue, comment protocol.IssueComment) {
+func (s *Server) maybeWakeOnIssueComment(p auth.Principal, cause protocol.Cause, wsID, senderUserID string, callerActor db.IssueActor, iss protocol.Issue, comment protocol.IssueComment) {
 	if s.coordinator == nil || s.db == nil {
 		return
 	}
@@ -626,7 +626,7 @@ func (s *Server) maybeWakeOnIssueComment(p auth.Principal, wsID, senderUserID st
 		return
 	}
 	go func() {
-		wakeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		wakeCtx, cancel := context.WithTimeout(auth.WithCauseOf(context.Background(), cause), 30*time.Second)
 		defer cancel()
 		candidates := s.issueCommentWakeCandidates(wakeCtx, p, wsID, senderUserID, iss)
 		writable := make(map[string]bool, len(candidates))

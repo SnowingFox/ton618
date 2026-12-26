@@ -53,7 +53,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 		return c.startPlanTurn(ctx, threadID, input)
 	}
-	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
+	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCauseOf(WithSender(ctx, input.UserID), input.Cause()), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 	wait, cancel := context.WithTimeout(ctx, startWait)
@@ -458,6 +458,9 @@ func (c *Coordinator) SteerTurnFrom(ctx context.Context, threadID, text string, 
 		}
 		return protocol.SteerReceipt{}, ErrNoActiveTurn
 	}
+	if err := c.letCauseJoin(ctx, m, auth.CauseOf(ctx)); err != nil {
+		return protocol.SteerReceipt{}, err
+	}
 
 	steerID := uuid.NewString()
 	// Record before handing it to the harness: it may consume the steer and emit turn_steered
@@ -618,9 +621,8 @@ func (c *Coordinator) CompactThread(ctx context.Context, threadID string) error 
 		return ErrTurnAlreadyActive
 	}
 	_, err := c.StartOrHold(ctx, threadID, StartTurnInput{
-		Message:  "/compact",
-		UserID:   SenderFrom(ctx),
-		CausedBy: auth.CauseFrom(ctx),
-	})
+		Message: "/compact",
+		UserID:  SenderFrom(ctx),
+	}.CausedAs(auth.CauseOf(ctx)))
 	return err
 }

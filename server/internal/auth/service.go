@@ -125,6 +125,7 @@ type Service struct {
 type turnEntry struct {
 	p       Principal
 	expires time.Time
+	shared  bool // another server issued it: its cause is read again each time (sharedCause)
 }
 
 // Now is the time on the service's clock.
@@ -665,7 +666,7 @@ func (s *Service) IssueTurnTokenForUser(ctx context.Context, workspaceID, userID
 		CausedBy:    CauseFrom(ctx),
 		RouteID:     routeID,
 		RouteKind:   routeKind,
-	}
+	}.withCause(CauseOf(ctx))
 	expires := s.now().Add(ttl)
 	hash := HashSecret(secret)
 	s.turnMu.Lock()
@@ -723,6 +724,9 @@ func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal
 		if !now.Before(e.expires) {
 			return Principal{}, ErrExpired
 		}
+		if e.shared && s.values != nil {
+			return s.sharedCause(ctx, hash, e.p), nil
+		}
 		return e.p, nil
 	}
 	if s.values != nil {
@@ -737,7 +741,7 @@ func (s *Service) resolveTurnToken(ctx context.Context, token string) (Principal
 					return Principal{}, ErrExpired
 				}
 				s.turnMu.Lock()
-				s.turns[hash] = turnEntry{p: rec.Principal, expires: rec.ExpiresAt}
+				s.turns[hash] = turnEntry{p: rec.Principal, expires: rec.ExpiresAt, shared: true}
 				s.turnMu.Unlock()
 				return rec.Principal, nil
 			}

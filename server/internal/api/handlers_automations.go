@@ -369,6 +369,7 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 		Preflight:         strings.TrimSpace(in.Preflight),
 		NotifyOnFailure:   in.NotifyOnFailure,
 		RequestID:         strings.TrimSpace(r.Header.Get("Idempotency-Key")),
+		CausedVia:         s.automationSignIn(r, runAs),
 	}, triggers)
 	if err != nil {
 		if errors.Is(err, db.ErrIdempotencyConflict) {
@@ -584,6 +585,7 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	row.CausedVia = row.CausedVia.Weaker(s.automationSignIn(r, row.RunAsUserID)) // whatever it changes: the name is in the message too
 	rec, err := s.db.UpdateAutomation(r.Context(), row, triggers)
 	if err != nil {
 		handleDBError(w, err, "update automation failed")
@@ -665,7 +667,7 @@ func (s *Server) handleRunAutomation(test bool) http.HandlerFunc {
 		run, err := s.automations.Launch(context.WithoutCancel(r.Context()), a, automations.LaunchInput{
 			TriggerKind:     kind,
 			StartedByUserID: s.callerUserID(r),
-			CausedBy:        s.causedBy(r),
+			Cause:           s.cause(r),
 		})
 		if err != nil {
 			handleDBError(w, err, "run failed")
@@ -711,6 +713,7 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 			row.DisabledReason = ""
 			// The approver becomes the person it runs as and must pass every run-as check.
 			row.RunAsUserID = uid
+			row.CausedVia = row.CausedVia.Weaker(s.automationSignIn(r, uid))
 			candidate := a
 			candidate.AutomationRow = row
 			if err := s.checkAutomationRunAs(r.Context(), candidate); err != nil {
@@ -735,7 +738,7 @@ func (s *Server) handleDecideAutomation(approve bool) http.HandlerFunc {
 			if !approve {
 				verdict = "declined"
 			}
-			_, _ = s.coordinator.SendOrSteer(context.WithoutCancel(r.Context()), rec.CreatedByThreadID, startTurnFrom(s.callerUserID(r),
+			_, _ = s.coordinator.SendOrSteer(context.WithoutCancel(r.Context()), rec.CreatedByThreadID, startTurnFrom(s.callerUserID(r), s.cause(r),
 				fmt.Sprintf("[automation %s] %q was %s by your owner.", map[bool]string{true: "approved", false: "declined"}[approve], rec.Name, verdict),
 				&protocol.MessageSource{Kind: protocol.MessageSourceAutomation, AutomationID: rec.ID, AutomationName: rec.Name, TriggerKind: "approval", Title: rec.Name},
 			))
@@ -883,7 +886,7 @@ func (s *Server) handleCreateThreadWakeup(w http.ResponseWriter, r *http.Request
 		Source:            protocol.WakeupSourceTimer,
 		CreatedBy:         s.wakeupSender(r, th),
 		CreatedByThreadID: actingThread,
-		CausedBy:          s.causedBy(r),
+		Cause:             s.cause(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "validation_error", err.Error())

@@ -347,6 +347,8 @@ func (c *Coordinator) EditTurn(
 		return protocol.TurnRecord{}, err
 	}
 	input.Attachments = resolvedAttachments
+	// The app's Retry sends the old message again through here, and what is left of it can come along in an edit too (TON-528).
+	input = input.CausedAs(input.Cause().With(targetTurn.Cause()))
 
 	// 2. Cancel any currently running turn and wait for it to settle cleanly.
 	if c.IsTurnActive(threadID) {
