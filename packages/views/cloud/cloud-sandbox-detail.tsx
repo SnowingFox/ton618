@@ -181,6 +181,9 @@ export function CloudSandboxDetailView({
             <section data-slot="cloud-shared-threads" className="flex flex-col gap-2">
               <SectionLabel>Also in this sandbox</SectionLabel>
               <SharedSandboxThreads sandbox={sb} className="gap-1.5 px-0.5" />
+              {isCloudSandboxLive(sb) && (
+                <p className="px-0.5 text-micro text-muted-foreground-3">{sb.sharedClosed ? "Its threads get their own at their next turn." : "Its time counts for the thread it was started for."}</p>
+              )}
             </section>
           )}
 

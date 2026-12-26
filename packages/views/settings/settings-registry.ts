@@ -201,13 +201,12 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     title: "Usage",
     description: "What models and sandboxes used, what is left, every turn and the history of your sandboxes.",
     rows: [
-      { title: "Models", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache", "credits", "remaining", "runs out", "quotas", "24h", "7d", "30d", "90d", "custom range"] },
+      { title: "Models", keywords: ["tokens", "usd", "cost", "spend", "turns", "sessions", "cache", "credits", "remaining", "runs out", "token mix", "members", "billed", "own keys", "quotas", "24h", "7d", "30d", "90d", "custom range"] },
       { title: "Sandboxes", path: "/settings/usage#sandboxes", keywords: ["cloud", "sandbox", "cloud time", "machine minutes", "running", "paused", "default size", "crew per sandbox", "compute", "hours", "minutes"] },
       { title: "Monthly budget", keywords: ["budget", "limit", "spent", "month"] },
-      { title: "All turns", path: "/settings/usage/turns", keywords: ["per-turn usage", "table", "thread", "model", "duration", "token mix", "harness", "heatmap", "daily activity"] },
-      { title: "Spend", path: "/settings/usage/turns", keywords: ["billed", "est. api value", "own keys", "subscription", "models", "members", "private work", "chart"] },
-      { title: "Subscription limits", path: "/settings/usage/turns", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
-      { title: "Sandbox history", path: "/settings/usage/history", keywords: ["ended", "memory", "size", "sandbox details", "copies"] },
+      { title: "All turns", path: "/settings/usage/turns", keywords: ["per-turn usage", "table", "thread", "model", "duration", "harness"] },
+      { title: "Subscription limits", path: "/settings/models", keywords: ["5h", "7d", "rate limit", "reset", "balance", "quota"] },
+      { title: "Sandbox history", path: "/settings/usage/history", keywords: ["ended", "size", "sandbox details", "copies"] },
     ],
   },
   {

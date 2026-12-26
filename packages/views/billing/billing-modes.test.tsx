@@ -17,8 +17,6 @@ import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import { BillingSettings } from "../settings/billing-settings";
 import { cloudTimeLeft } from "../settings/usage/cloud-time-left";
 import { creditsLeft } from "../settings/usage/credits-left";
-import { SpendSection } from "../settings/usage/spend-section";
-import { rangeBounds } from "../settings/usage/usage-range-control";
 import { localTimeZone } from "../settings/usage/usage-summary-model";
 import { FALLBACK_PLANS } from "./billing-shared";
 
@@ -138,7 +136,7 @@ function seedClient(account: BillingAccount, runsOutFirst = false) {
   qc.setQueryData(queryKeys.billing.account(), account);
   qc.setQueryData(queryKeys.billing.ledger(50), { pages: [[]], pageParams: [undefined] });
   qc.setQueryData(
-    queryKeys.billing.summary({ ...rangeBounds({ range: "30d" }), source: "all", tz: localTimeZone() }),
+    queryKeys.billing.summary({ source: "all", tz: localTimeZone() }),
     makeSummary(account, runsOutFirst),
   );
   return qc;
@@ -172,7 +170,6 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    expect(renderWithClient(qc, <SpendSection range={{ range: "30d" }} />)).toContain("Paid from your workspace credits");
     expect(creditsLeft(account, makeSummary(account))).toMatchObject({ label: "Credits left", value: "$0" });
     expect(cloudTimeLeft(makeSummary(account), undefined).lines).toEqual([["Your plan", "No Cloud time"]]);
   });
@@ -206,9 +203,6 @@ describe("Billing and Usage modes (TON-214)", () => {
     expect(billingHtml).not.toContain("Out-of-credits &amp; fallback policy");
     expect(billingHtml.toLowerCase()).not.toContain("cloud hours");
 
-    const spendHtml = renderWithClient(qc, <SpendSection range={{ range: "30d" }} />);
-    expect(spendHtml).toContain("Cloud charges");
-    expect(spendHtml.toLowerCase()).not.toContain("workspace credits");
     expect(creditsLeft(account, makeSummary(account, true))).toBeNull();
     expect(cloudTimeLeft(makeSummary(account, true), undefined).value).toBe("300,000 min");
   });

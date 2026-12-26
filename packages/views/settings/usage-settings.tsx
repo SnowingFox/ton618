@@ -1,8 +1,9 @@
 import type * as React from "react";
 import { Navigate } from "react-router-dom";
+import { useWorkspaceStore } from "@ton618/core";
 import { SettingsCard, Skeleton, ViewTabs } from "@ton618/ui";
 import { UsageCreditsNotice } from "../billing/credits-notice";
-import { SANDBOX_HISTORY, sandboxesPath } from "../cloud/cloud-model";
+import { SANDBOX_HISTORY } from "../cloud/cloud-model";
 import { useNavigation } from "../navigation";
 import { SettingsPageHeader } from "./settings-page-header";
 import { ModelsTab } from "./usage/models-tab";
@@ -19,12 +20,17 @@ const TABS: readonly { id: UsageTab; label: string }[] = [
 
 /** Settings > Usage: models and sandboxes, each with one row of numbers, one chart and one list. One range for both. */
 export function UsageSettings(): React.JSX.Element {
+  // What somebody has typed or opened goes with them, also when the next person is in the same workspace.
+  return <UsageTabs key={useWorkspaceStore((s) => s.scopeRevision)} />;
+}
+
+function UsageTabs(): React.JSX.Element {
   const nav = useNavigation();
   const cloud = useCloudHere();
   const wanted = usageTab(nav);
   const tab = cloud === false ? "models" : wanted;
   const [range, setRange] = useUsageRange({ tab });
-  if (nav.searchParams.get("sandbox") === SANDBOX_HISTORY) return <Navigate to={sandboxesPath(SANDBOX_HISTORY)} replace />;
+  if (nav.searchParams.get("sandbox") === SANDBOX_HISTORY) return <Navigate to={usageAddress({ range, page: "history" })} replace />;
   return (
     <div className="@container flex min-w-0 flex-col gap-3">
       <SettingsPageHeader title="Usage" />
@@ -43,7 +49,7 @@ function SandboxesLoading(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-3">
       <UsageNumbers numbers={["Running", "Time used", "Time left"].map((label) => ({ label, value: "", loading: true, details: null }))} />
-      <UsageChart days={[]} label="Running time per day" describe={() => ""} loading empty="" />
+      <UsageChart days={[]} label="Running time per day" describe={() => ""} details={() => null} loading empty="" />
       <SettingsCard><UsageRowsLoading /></SettingsCard>
     </div>
   );

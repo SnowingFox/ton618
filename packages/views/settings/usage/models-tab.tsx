@@ -6,13 +6,15 @@ import { creditsLeft } from "./credits-left";
 import { MonthlyBudget } from "./monthly-budget";
 import { useModelNames, useRangeSummary } from "./use-usage-page";
 import { usageAddress } from "./usage-address";
+import { utcDays } from "./usage-columns";
+import { MemberRows, ModelsOfDays, costRows, otherCounts } from "./usage-day";
 import { buildUsageQuery, cacheHitRate, fillDailySeries, formatTokenCount, tokenMix, type UsageRangeState } from "./usage-model";
-import { DetailLines, USAGE_ROW, UsageChart, UsageNumbers, UsageRestRow, UsageRowsLoading, type UsageNumber } from "./usage-overview-parts";
+import { DetailLines, DetailRows, USAGE_ROW, UsageChart, UsageMoreRow, UsageNumbers, UsageRestRow, UsageRowsLoading, type UsageNumber } from "./usage-overview-parts";
 import { formatCost, formatMicrosCompact } from "./usage-summary-model";
 
 const MOST_MODELS = 7;
 
-/** What the models cost in the range. Everything that was counted for it stands on the page behind "All turns". */
+/** What the models cost in the range. A number and a column open what they are made of; every turn stands behind "All turns". */
 export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Element {
   const query = useUsage(React.useMemo(() => buildUsageQuery(range, "all", 1), [range]));
   const usage = query.data, totals = usage?.totals;
@@ -23,6 +25,12 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
   // Where nothing has a price the columns are tokens.
   const priced = (totals?.totalCostUsd ?? 0) > 0;
   const columns = React.useMemo(() => days.map((d) => ({ day: d.day, value: priced ? d.costUsd : d.totalTokens })), [days, priced]);
+
+  // The most expensive ones first. A row for one more would be no shorter than that one.
+  const [all, setAll] = React.useState(false);
+  const models = [...(usage?.byModel ?? [])].sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens);
+  const cut = all || models.length <= MOST_MODELS ? models.length : MOST_MODELS - 1;
+  const shown = models.slice(0, cut), rest = models.slice(cut);
 
   const failed = !usage && query.isError;
   const loading = !totals && !failed;
@@ -35,8 +43,10 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
           <DetailLines
             lines={[
               summary && ["Billed by ton618", formatMicrosCompact(summary.totals.billedMicros)],
+              summary && summary.totals.machineBilledMicros > 0 && ["Of that for Cloud", formatMicrosCompact(summary.totals.machineBilledMicros)],
               summary && ["Your own plans, estimated", formatMicrosCompact(summary.totals.estApiMicros)],
               totals && totals.turnCount > 0 && ["Per turn", formatCost(totals.totalCostUsd / totals.turnCount)],
+              summary && summary.totals.unpricedTokens > 0 && ["Tokens without a price", <span key="unpriced" title={summary.totals.unpricedModels.join(", ")}>{formatTokenCount(summary.totals.unpricedTokens)}</span>],
             ]}
           />
           <MonthlyBudget />
@@ -45,11 +55,22 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
     },
     {
       label: "Tokens", value: totals ? formatTokenCount(totals.totalTokens) : "—", loading,
-      details: totals && <DetailLines lines={[...tokenMix(totals).map((s) => [s.label, formatTokenCount(s.value)] as const), ["From cache", `${Math.round(cacheHitRate(totals) * 100)}%`]]} />,
+      details: totals && (
+        <>
+          <DetailLines lines={[...tokenMix(totals).map((s) => [s.label, formatTokenCount(s.value)] as const), ["From cache", `${Math.round(cacheHitRate(totals) * 100)}%`]]} />
+          <DetailRows rows={(summary?.splits.private ?? []).filter((s) => s.totals.tokens > 0).map((s) => ({ key: s.key, label: s.label, values: [formatTokenCount(s.totals.tokens)] }))} />
+        </>
+      ),
     },
     {
       label: "Turns", value: totals ? totals.turnCount.toLocaleString("en-US") : "—", loading,
-      details: totals && <DetailLines lines={[["Sessions", totals.threadCount.toLocaleString("en-US")], ...(usage?.byHarness ?? []).map((h) => [h.label, h.turns.toLocaleString("en-US")] as const)]} />,
+      details: totals && (
+        <>
+          <DetailLines lines={[["Sessions", totals.threadCount.toLocaleString("en-US")]]} />
+          <DetailRows title="Harnesses" {...costRows(usage.byHarness, (h) => h.label, (h) => h.turns)} />
+          <MemberRows members={usage.byMember} count />
+        </>
+      ),
     },
   ];
   if (credits) {
@@ -77,6 +98,7 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
           label={priced ? "Cost per day" : "Tokens per day"}
           loading={loading}
           empty="No turns in this range"
+          details={(from, to) => <ModelsOfDays {...utcDays(days[from]!.day, days[to - 1]!.day, usage ?? {})} name={name} />}
           describe={(from, to) => {
             const part = days.slice(from, to), sum = (of: (d: (typeof days)[number]) => number) => part.reduce((n, d) => n + of(d), 0);
             return `${formatCost(sum((d) => d.costUsd))} · ${formatTokenCount(sum((d) => d.totalTokens))} tokens · ${sum((d) => d.turns).toLocaleString("en-US")} turns`;
@@ -84,25 +106,24 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
         />
       )}
       <SettingsCard data-slot="usage-models">
-        {loading ? <UsageRowsLoading /> : modelRows(usage?.byModel ?? []).map((m) => (
-          <div key={m.key} className={USAGE_ROW}>
-            {m.key === OTHER ? <span className="min-w-0 truncate text-muted-foreground-1">{m.label}</span> : <ModelName name={name(m.key, m.label)} model={`${m.key} ${m.label}`} size={13} title={m.key} className="gap-2 text-foreground" />}
-            <span className="ml-auto shrink-0 text-muted-foreground-2 tabular-nums">{formatTokenCount(m.tokens)}</span>
-            <span className="w-20 shrink-0 text-right text-foreground tabular-nums">{formatCost(m.costUsd)}</span>
+        {loading ? <UsageRowsLoading /> : shown.map((m) => (
+          <div key={m.key} title={otherCounts(m)} className={USAGE_ROW}>
+            <ModelName name={name(m.key, m.label)} model={`${m.key} ${m.label}`} size={13} className="gap-2 text-foreground" />
+            <ModelValues rows={[m]} />
           </div>
         ))}
+        {rest.length > 0 && <UsageMoreRow label={`${rest.length} more models`} values={<ModelValues rows={rest} />} onClick={() => setAll(true)} />}
         <UsageRestRow to={usageAddress({ range, page: "turns" })}>All turns</UsageRestRow>
       </SettingsCard>
     </div>
   );
 }
 
-const OTHER = "\0other";
-
-/** The most expensive ones first, and one row for all that have no place. */
-function modelRows(rows: readonly UsageBreakdownRow[]): Pick<UsageBreakdownRow, "key" | "label" | "tokens" | "costUsd">[] {
-  const sorted = [...rows].sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens);
-  if (sorted.length <= MOST_MODELS) return sorted;
-  const rest = sorted.slice(MOST_MODELS - 1);
-  return [...sorted.slice(0, MOST_MODELS - 1), { key: OTHER, label: `${rest.length} more models`, tokens: rest.reduce((n, m) => n + m.tokens, 0), costUsd: rest.reduce((n, m) => n + m.costUsd, 0) }];
+function ModelValues({ rows }: { rows: readonly UsageBreakdownRow[] }): React.JSX.Element {
+  return (
+    <>
+      <span className="ml-auto shrink-0 text-muted-foreground-2 tabular-nums">{formatTokenCount(rows.reduce((n, m) => n + m.tokens, 0))}</span>
+      <span className="w-20 shrink-0 text-right text-foreground tabular-nums">{formatCost(rows.reduce((n, m) => n + m.costUsd, 0))}</span>
+    </>
+  );
 }

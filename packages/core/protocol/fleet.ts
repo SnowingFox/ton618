@@ -364,6 +364,8 @@ export interface UsageAnalyticsResponse {
   totals: UsageTotals;
   byHarness: UsageBreakdownRow[];
   byModel: UsageBreakdownRow[];
+  /** By the person who sent the turn. Older servers leave it out. */
+  byMember?: UsageBreakdownRow[];
   daily: UsageDailyPoint[];
   turns: UsageTurnRow[];
 }

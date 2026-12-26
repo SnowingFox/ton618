@@ -15,8 +15,8 @@ export interface SandboxUsageRow {
 const FEW = 6;
 const paused = (sb: CloudMemorySandbox) => sb.state === "paused";
 
-/** Every sandbox that runs, then the paused ones and the threads that used the most, as many as have a place. */
-export function sandboxRows(now: readonly CloudMemorySandbox[], threads: CloudSandboxUsage["threads"]): SandboxUsageRow[] {
+/** Every sandbox that runs, then the paused ones and the threads that used the most. `first` of them have a place at once. */
+export function sandboxRows(now: readonly CloudMemorySandbox[], threads: CloudSandboxUsage["threads"]): { rows: SandboxUsageRow[]; first: number } {
   const used = new Map(threads.map((t) => [t.threadId, t]));
   const rows: SandboxUsageRow[] = [...now].sort((a, b) => Number(paused(a)) - Number(paused(b))).map((sb) => ({
     key: sb.id,
@@ -29,5 +29,8 @@ export function sandboxRows(now: readonly CloudMemorySandbox[], threads: CloudSa
   }));
   const shown = new Set(rows.map((r) => r.threadId));
   for (const t of threads) if (t.threadId && !shown.has(t.threadId)) rows.push({ key: t.threadId, threadId: t.threadId, title: t.threadTitle || t.threadCode || "Untitled thread", projectId: t.projectId, seconds: t.seconds, running: false });
-  return rows.slice(0, Math.max(FEW, rows.filter((r) => r.running).length));
+  const others = used.get(undefined);
+  if (others) rows.push({ key: "others", title: "Your other threads", seconds: others.seconds, running: false });
+  const first = Math.max(FEW, rows.filter((r) => r.running).length);
+  return { rows, first: rows.length <= first + 1 ? rows.length : first }; // a row for one more is no shorter than that one
 }

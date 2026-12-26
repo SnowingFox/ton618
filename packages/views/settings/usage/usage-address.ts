@@ -1,11 +1,11 @@
-import { parseLocalISODate, type UsageRangeState } from "./usage-model";
+import { customRange, parseLocalISODate, type UsageRangeState } from "./usage-model";
 
 /** The addresses of the Usage page. The range stands in them, so both tabs and the pages behind them share one. */
 export const USAGE_PATH = "/settings/usage";
 export type UsageTab = "models" | "sandboxes";
 export type UsagePage = "turns" | "history";
 
-const IN_ADDRESS = ["24h", "7d", "90d", "all"] as const;
+const IN_ADDRESS = ["24h", "7d", "90d", "1y"] as const;
 
 /** `#sandboxes` and `?sandbox=` are in messages and bookmarks from before there were tabs. */
 export function usageTab({ searchParams, hash }: { searchParams: URLSearchParams; hash: string }): UsageTab {
@@ -14,7 +14,7 @@ export function usageTab({ searchParams, hash }: { searchParams: URLSearchParams
 
 export function rangeInAddress(params: URLSearchParams): UsageRangeState {
   const from = params.get("from") ?? undefined, to = params.get("to") ?? undefined;
-  if (parseLocalISODate(from) && parseLocalISODate(to)) return { range: "custom", from, to };
+  if (from && to && parseLocalISODate(from) && parseLocalISODate(to)) return customRange(from, to);
   return { range: IN_ADDRESS.find((id) => id === params.get("range")) ?? "30d" };
 }
 

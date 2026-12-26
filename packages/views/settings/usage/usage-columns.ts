@@ -1,4 +1,4 @@
-import { formatDay } from "./usage-model";
+import { formatDay, parseLocalISODate } from "./usage-model";
 
 export interface DayValue {
   /** YYYY-MM-DD */
@@ -26,4 +26,24 @@ export function usageColumns(days: readonly DayValue[], most: number): UsageColu
     out.unshift({ key: part[0]!.day, label: first === last ? first : `${first} – ${last}`, value: part.reduce((sum, d) => sum + d.value, 0), from, to: end });
   }
   return out;
+}
+
+interface Counted {
+  from?: string;
+  to?: string;
+}
+
+/** Inside of what was counted: the first and the last day of a range are often not whole. */
+const inside = (from: Date, to: Date, { from: first, to: last }: Counted) => ({
+  from: first && Date.parse(first) > from.getTime() ? first : from.toISOString(),
+  to: last && Date.parse(last) < to.getTime() ? last : to.toISOString(),
+});
+
+/** From the first to the last of these days. Turns are counted by days in UTC. */
+export const utcDays = (first: string, last: string, counted: Counted) => inside(new Date(`${first}T00:00:00.000Z`), new Date(`${last}T23:59:59.999Z`), counted);
+
+/** The same for sandboxes, which are counted by the days of the reader, up to the midnight after the last one. */
+export function localDays(first: string, last: string, counted: Counted) {
+  const from = parseLocalISODate(first)!, to = parseLocalISODate(last)!;
+  return inside(from, new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1), counted);
 }

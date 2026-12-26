@@ -73,7 +73,7 @@ async function openSection(config, { width = 900, dark = false } = {}) {
     return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "not here" } } });
   });
   await page.goto("https://fixture.invalid/");
-  await page.getByRole("heading", { name: "Sandboxes" }).waitFor();
+  await page.getByRole("heading", { name: "History" }).waitFor();
   await page.waitForTimeout(300);
   return page;
 }
@@ -95,8 +95,9 @@ describe.skipIf(!hasChromium())("copies of a sandbox's files", () => {
     for (const copies of [true, false, undefined]) {
       const page = await openSection({ copies });
       try {
-        const notice = page.locator('[data-slot="cloud-copies-notice"]');
-        expect(await notice.count()).toBe(copies ? 1 : 0);
+        const about = page.getByRole("button", { name: "Copies of your files" }), notice = page.locator('[data-slot="cloud-copies-notice"]');
+        expect(await about.count()).toBe(copies ? 1 : 0);
+        if (copies) await about.click();
         if (copies) expect(await notice.innerText()).toContain("keeps a copy of the files");
       } finally {
         await page.close();

@@ -2,11 +2,10 @@ import { describe, expect, test } from "bun:test";
 import type { UsageDailyPoint, UsageTotals } from "@ton618/core";
 import {
   budgetStatus,
-  buildHeatmapWeeks,
   buildMonthGrid,
   buildUsageQuery,
   cacheHitRate,
-  describeRange,
+  customRange,
   fillDailySeries,
   formatTokenCount,
   localDayBounds,
@@ -14,6 +13,7 @@ import {
   orderDays,
   parseBudgetInput,
   parseLocalISODate,
+  rangeBounds,
   shiftMonth,
   toLocalISODate,
   tokenMix,
@@ -61,30 +61,26 @@ describe("date helpers", () => {
   });
 });
 
-describe("buildUsageQuery", () => {
-  test("presets pass through", () => {
-    expect(buildUsageQuery({ range: "7d" }, "codex", 100)).toEqual({
-      range: "7d",
-      harness: "codex",
-      limit: 100,
-    });
+describe("the range of a request", () => {
+  const at = new Date(2026, 11, 10, 14, 27);
+  const days = ({ from, to }: { from: string; to: string }) => (Date.parse(to) - Date.parse(from)) / 86_400_000;
+
+  test("a range that moves on ends with the next full hour", () => {
+    expect((["24h", "7d", "30d", "90d", "1y"] as const).map((range) => days(rangeBounds({ range }, at)))).toEqual([1, 7, 30, 90, 365]);
+    expect(rangeBounds({ range: "7d" }, at).to).toBe(new Date(2026, 11, 10, 15).toISOString());
+    expect(days(rangeBounds({ range: "custom", from: "2026-12-01" }, at))).toBe(30); // half a range is none
   });
 
-  test("custom ranges become RFC3339 bounds", () => {
-    const q = buildUsageQuery({ range: "custom", from: "2026-12-01", to: "2026-12-09" }, "all", 50);
-    expect(q.range).toBe("custom");
-    expect(toLocalISODate(new Date(q.from!))).toBe("2026-12-01");
-    expect(toLocalISODate(new Date(q.to!))).toBe("2026-12-09");
+  test("own days are whole local days, at most the last year of them", () => {
+    const { from, to } = rangeBounds({ range: "custom", from: "2026-12-01", to: "2026-12-09" });
+    expect([toLocalISODate(new Date(from)), toLocalISODate(new Date(to))]).toEqual(["2026-12-01", "2026-12-09"]);
+    expect(customRange("2026-12-09", "2026-12-01")).toEqual({ range: "custom", from: "2026-12-01", to: "2026-12-09" });
+    expect(customRange("2024-02-01", "2026-05-01")).toEqual({ range: "custom", from: "2025-05-02", to: "2026-05-01" });
   });
 
-  test("incomplete custom range falls back to 30d", () => {
-    expect(buildUsageQuery({ range: "custom", from: "2026-12-01" }, "all", 50).range).toBe("30d");
-  });
-
-  test("describes ranges", () => {
-    expect(describeRange({ range: "all" })).toBe("All time");
-    const now = new Date(2026, 11, 10);
-    expect(describeRange({ range: "custom", from: "2026-12-09", to: "2026-12-01" }, now)).toContain("–");
+  test("the turns are asked for with the same moments as everything else", () => {
+    const { from, to } = rangeBounds({ range: "custom", from: "2026-12-01", to: "2026-12-09" });
+    expect(buildUsageQuery({ range: "custom", from: "2026-12-01", to: "2026-12-09" }, "codex", 100)).toEqual({ range: "custom", from, to, harness: "codex", limit: 100 });
   });
 });
 
@@ -151,24 +147,6 @@ describe("metrics", () => {
     expect(mix.find((s) => s.key === "cacheRead")!.share).toBeCloseTo(0.6);
   });
 
-  test("heatmap aligns first day to its weekday", () => {
-    const daily: UsageDailyPoint[] = ["2026-12-01", "2026-12-02"].map((day) => ({
-      day,
-      totalTokens: 1,
-      inputTokens: 1,
-      outputTokens: 0,
-      cacheTokens: 0,
-      costUsd: 0,
-      turns: 1,
-      intensity: 9,
-    }));
-    const weeks = buildHeatmapWeeks(daily);
-    expect(weeks).toHaveLength(1);
-    expect(weeks[0]![0]).toBeNull(); // Sunday
-    expect(weeks[0]![2]?.day).toBe("2026-12-01"); // Tuesday
-    expect(weeks[0]![2]?.intensity).toBe(4); // clamped
-  });
-
   test("formats token counts compactly", () => {
     expect(formatTokenCount(908724)).toBe("909K");
     expect(formatTokenCount(1_250_000)).toBe("1.25M");
@@ -221,7 +199,7 @@ describe("fillDailySeries", () => {
   });
 
   test("caps very long histories to the most recent window", () => {
-    const out = fillDailySeries([pt("2024-01-01"), pt("2026-12-09")], { range: "all" }, "2026-12-10");
+    const out = fillDailySeries([pt("2024-01-01"), pt("2026-12-09")], { range: "1y" }, "2026-12-10");
     expect(out).toHaveLength(400);
     expect(out.at(-1)!.day).toBe("2026-12-09");
   });

@@ -43,18 +43,18 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     expect(t.where()).toBe("/settings/usage?range=7d#sandboxes");
     await t.page.getByRole("link", { name: "History" }).click();
     expect(t.where()).toBe("/settings/usage/history?range=7d");
-    expect(await t.page.getByRole("tab", { name: "7d" }).getAttribute("aria-selected")).toBe("true");
     await t.page.goBack();
     await t.page.getByRole("tab", { name: "Models" }).click();
     await t.page.getByRole("link", { name: "All turns" }).click();
     await t.page.locator('[data-slot="usage-turns"]').waitFor();
     expect(t.where()).toBe("/settings/usage/turns?range=7d");
-    expect(t.asked.filter((p) => p.startsWith("/api/usage?") && p.includes("limit=200")).every((p) => p.includes("range=7d"))).toBe(true);
+    expect(await t.page.getByRole("tab", { name: "7d" }).getAttribute("aria-selected")).toBe("true");
+    expect(t.asked.filter((p) => p.startsWith("/api/usage?") && p.includes("limit=200")).every((p) => { const q = new URL(`https://x.invalid${p}`).searchParams; return Date.parse(q.get("to")) - Date.parse(q.get("from")) === 7 * 86_400_000; })).toBe(true);
     // The ranges without a button of their own.
     await t.page.getByRole("button", { name: "Choose a range" }).click();
-    await t.page.getByRole("button", { name: "All time" }).click();
-    expect(t.where()).toBe("/settings/usage/turns?range=all");
-    await t.page.getByRole("button", { name: "Range: All time" }).waitFor();
+    await t.page.getByRole("button", { name: "1 year" }).click();
+    expect(t.where()).toBe("/settings/usage/turns?range=1y");
+    await t.page.getByRole("button", { name: "Range: 1 year" }).waitFor();
     expect(await t.page.getByRole("tab", { name: /^(7|30|90)d$/, selected: true }).count()).toBe(0);
     await t.close();
     const own = await open("/settings/usage?from=2026-11-02&to=2026-12-01#sandboxes");
@@ -72,9 +72,9 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
       return text;
     };
     await number(t, "Credits left").getByText("$87.40").waitFor();
-    expect(await behind("Cost")).toContain("Billed by ton618 $33.40 Your own plans, estimated $379.20 Per turn $0.31");
-    expect(await behind("Tokens")).toBe("Cache read 1.06B Input 71M Output 34M Cache write 66M Reasoning 9M From cache 89%");
-    expect(await behind("Turns")).toBe("Sessions 118 Claude Code 916 Codex 351 OpenCode 51");
+    expect(await behind("Cost")).toContain("Billed by ton618 $33.40 Of that for Cloud $4.30 Your own plans, estimated $379.20 Per turn $0.31");
+    expect(await behind("Tokens")).toBe("Cache read 1.06B Input 71M Output 34M Cache write 66M Reasoning 9M From cache 89% Project work 992M Private work 248M");
+    expect(await behind("Turns")).toBe("Sessions 118 Harnesses Claude Code 916 $282.80 Codex 351 $96.40 OpenCode 51 $33.40 Members Lee Park 923 $288.82 Noa Weiss 395 $123.78");
     expect(await behind("Credits left")).toBe("Plan $67.40 of $100, again Jan 11 Balance $20 Billing");
     await t.close();
   }, 30_000);
@@ -98,19 +98,35 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     await t.close();
   }, 30_000);
 
-  test("the chart says the day under the pointer, and a long range has several days in a column", async () => {
-    const days = Array.from({ length: 300 }, (_, i) => ({ ...USAGE.daily[0], day: new Date(Date.now() - (299 - i) * 86_400_000).toISOString().slice(0, 10), costUsd: 1, totalTokens: 1000, turns: 1 }));
-    const t = await open("/settings/usage", { answers: { "/api/usage": (route, url) => route.fulfill({ json: url.searchParams.get("range") === "all" ? { ...USAGE, daily: days } : USAGE }) } });
-    const chart = t.page.getByRole("region", { name: "Cost per day" }), columns = chart.locator(".flex-1");
+  test("the chart says the day under the pointer, a click opens what it is made of, and the arrows go through the days", async () => {
+    const days = Array.from({ length: 365 }, (_, i) => ({ ...USAGE.daily[0], day: new Date(Date.now() - (364 - i) * 86_400_000).toISOString().slice(0, 10), costUsd: 1, totalTokens: 1000, turns: 1 }));
+    const span = (q) => Date.parse(q.get("to")) - Date.parse(q.get("from"));
+    const day = { ...USAGE, totals: { ...USAGE.totals, totalCostUsd: 24.38, totalTokens: 73.3e6, turnCount: 78 }, byModel: USAGE.byModel.slice(0, 2).map((m, i) => ({ ...m, costUsd: [20, 4.38][i] })), byMember: USAGE.byMember.map((m, i) => ({ ...m, costUsd: [14, 10.38][i] })) };
+    const t = await open("/settings/usage", { answers: { "/api/usage": (route, url) => route.fulfill({ json: span(url.searchParams) <= 86_400_000 ? day : span(url.searchParams) > 300 * 86_400_000 ? { ...USAGE, daily: days } : USAGE }) } });
+    const chart = t.page.getByRole("region", { name: "Cost per day" }), columns = chart.locator('[data-slot="usage-column"]');
     await columns.first().waitFor();
     expect(await columns.count()).toBe(30);
     await columns.last().hover();
     expect(await chart.locator("p").innerText()).toMatch(/^\w+ \d+ · \$24\.38 · 73\.3M tokens · 78 turns$/);
+    await columns.last().click();
+    const card = t.page.getByRole("dialog", { name: /^\w+ \d+$/ });
+    await card.getByRole("heading", { name: "Members" }).waitFor();
+    expect(await flat(card)).toMatch(/^\w+ \d+ Cost \$24\.38 Tokens 73\.3M Turns 78 Models Claude Opus 5\.6 \$20\.00 GPT-6\.3 Astra \$4\.38 Members Lee Park \$14\.00 Noa Weiss \$10\.38$/);
+    await t.page.keyboard.press("Escape");
+    await card.waitFor({ state: "detached" });
+    // One stop for Tab, the arrows do the rest.
+    expect(await chart.locator('[data-slot="usage-column"][tabindex="0"]').count()).toBe(1);
+    await columns.last().press("ArrowLeft");
+    await t.page.keyboard.press("Home");
+    expect(await columns.first().evaluate((el) => el === document.activeElement)).toBe(true);
+    await t.page.keyboard.press("Enter");
+    await t.page.getByRole("dialog", { name: /^\w+ \d+$/ }).waitFor();
+    await t.page.keyboard.press("Escape");
     await t.page.getByRole("button", { name: "Choose a range" }).click();
-    await t.page.getByRole("button", { name: "All time" }).click();
-    await t.page.waitForFunction(() => document.querySelectorAll('[data-slot="usage-chart"] .flex-1').length === 75);
+    await t.page.getByRole("button", { name: "1 year" }).click();
+    await t.page.waitForFunction(() => document.querySelectorAll('[data-slot="usage-column"]').length === 73);
     await columns.last().hover();
-    expect(await chart.locator("p").innerText()).toMatch(/ – .* · \$4\.00 · 4K tokens · 4 turns$/);
+    expect(await chart.locator("p").innerText()).toMatch(/ – .* · \$5\.00 · 5K tokens · 5 turns$/);
     await t.close();
   }, 30_000);
 
@@ -129,14 +145,10 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     }
   }, 30_000);
 
-  test("everything the old page counted is still there", async () => {
+  test("behind the lists there is only a list with its filter", async () => {
     const t = await open("/settings/usage/turns");
     await t.page.locator('[data-slot="usage-turns"]').getByText("1–20 of 46").waitFor();
-    for (const name of ["Token mix", "By harness", "By model", "Daily activity", "Spend", "Subscription limits"]) await t.page.getByRole("heading", { name, exact: true }).waitFor();
-    for (const name of ["Total", "Models", "Members", "Private work"]) await t.page.getByRole("radio", { name, exact: true }).waitFor();
-    await t.page.getByRole("radio", { name: /Est\. API value/ }).click();
-    await t.page.getByRole("radio", { name: "Members", exact: true }).click();
-    await t.page.getByText("Noa Weiss").waitFor();
+    expect(await t.page.locator('[data-slot="settings-layout"] section').count()).toBe(1);
     await t.page.getByRole("tab", { name: "Codex" }).click();
     await t.page.waitForTimeout(200);
     expect(t.asked.filter((p) => p.includes("harness=codex")).length).toBe(1);
@@ -144,16 +156,50 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     await t.close();
     const h = await open("/settings/usage/history");
     const page = h.page.locator('[data-slot="sandbox-history-page"]');
-    for (const name of ["Now", "Where the time came from", "Memory over time", "Daily activity", "By thread", "By size", "Whole workspace, this period", "Sandboxes"]) await page.getByRole("heading", { name, exact: true }).waitFor();
-    await page.getByText("Other threads", { exact: true }).waitFor();
+    await page.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    expect(await page.evaluate((el) => [...el.children].map((c) => c.dataset.slot))).toEqual(["settings-page-header", "sandbox-history"]);
+    expect(h.asked.filter((p) => p.startsWith("/api/usage"))).toEqual([]);
     expect(h.errors).toEqual([]);
     await h.close();
-    // Time that is counted without a list of threads is no "nothing ran".
-    const bare = await open("/settings/usage/history", { answers: { "/api/usage/summary": { ...SUMMARY, cloudPeriod: { ...SUMMARY.cloudPeriod, threads: [] } } } });
-    await bare.page.getByRole("heading", { name: "By size", exact: true }).waitFor();
-    await bare.page.waitForTimeout(300);
-    expect(await bare.page.getByText("Whole workspace, this period").count()).toBe(0);
-    await bare.close();
+  }, 30_000);
+
+  test("what the sandboxes used stands behind their numbers and days", async () => {
+    const t = await open("/settings/usage#sandboxes");
+    const behind = async (name) => {
+      await number(t, name).click();
+      const text = await flat(t.page.getByRole("dialog", { name }));
+      await t.page.keyboard.press("Escape");
+      await t.page.getByRole("dialog", { name }).waitFor({ state: "detached" });
+      return text;
+    };
+    await t.page.locator('[data-slot="usage-sandbox-row"]').first().waitFor();
+    expect(await behind("Running")).toBe("Memory 8 of 200 GB Paused 1 Default size Small Crew per sandbox Up to 3");
+    expect(await behind("Time used")).toBe("Started 38 Most memory at once 24 GB Estimated cost $4.31 Whole workspace 56h Sizes 2 vCPU · 4 GB 27h 13m 8 vCPU · 16 GB 4h 16m Counted, 3,780 min Plan 3,167 min Free time 613 min");
+    expect(await behind("Time left")).toStartWith("Plan 68h 30m of 100h, again Jan 11 Whole workspace, this period 31h 30m Landing page 17h Fix the checkout test 10h 30m Other threads 4h 1 minute =");
+    await t.page.locator('[data-slot="usage-column"]').last().click();
+    const card = t.page.getByRole("dialog", { name: /^\w+ \d+$/ });
+    await card.getByRole("heading", { name: "Threads" }).waitFor();
+    expect(await flat(card)).toContain("Started 38 Estimated cost $4.31 Threads Landing page 1h 12m Fix the checkout test 42m");
+    const asked = new URL(`https://x.invalid${t.asked.filter((p) => p.startsWith("/api/usage/sandboxes")).at(-1)}`).searchParams;
+    expect(Date.parse(asked.get("to")) - Date.parse(asked.get("from"))).toBeLessThanOrEqual(86_400_000);
+    await t.close();
+  }, 30_000);
+
+  test("all numbers of the page count the same moments, and at most a year", async () => {
+    for (const search of ["?range=1y", "?range=7d", "?from=2024-02-01&to=2026-05-01"]) {
+      const t = await open(`/settings/usage${search}`);
+      await t.page.getByText("Claude Opus 5.6").waitFor();
+      await t.page.getByRole("tab", { name: "Sandboxes" }).click();
+      await t.page.locator('[data-slot="usage-sandbox-row"]').first().waitFor();
+      const bounds = ["/api/usage?", "/api/usage/summary?", "/api/usage/sandboxes?"].map((path) => { const q = new URL(`https://x.invalid${t.asked.find((p) => p.startsWith(path))}`).searchParams; return [q.get("from"), q.get("to")]; });
+      expect([search, bounds[1], bounds[2]]).toEqual([search, bounds[0], bounds[0]]);
+      expect(Date.parse(bounds[0][1]) - Date.parse(bounds[0][0])).toBeLessThanOrEqual(366 * 86_400_000);
+      await t.close();
+    }
+    const old = await open("/settings/usage?range=7d&sandbox=history");
+    await old.page.locator('[data-slot="sandbox-history-row"]').first().waitFor();
+    expect(old.where()).toBe("/settings/usage/history?range=7d");
+    await old.close();
   }, 30_000);
 
   test("a read that fails takes only its own part with it", async () => {
@@ -172,12 +218,13 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     await boxes.close();
   }, 50_000);
 
-  test("many models share the last row, and nothing used is said in the chart's place", async () => {
+  test("many models share a row until it is clicked, and nothing used is said in the chart's place", async () => {
     const byModel = Array.from({ length: 12 }, (_, i) => ({ ...USAGE.byModel[0], key: `m${i}`, label: `Model ${i}`, costUsd: 12 - i, tokens: 1000 }));
     const t = await open("/settings/usage", { answers: { "/api/usage": { ...USAGE, byModel } } });
-    await t.page.getByText("6 more models").waitFor();
-    const list = t.page.locator('[data-slot="usage-models"]');
-    expect((await list.innerText()).split("\n").filter(Boolean).slice(-4)).toEqual(["6 more models", "6K", "$21.00", "All turns"]);
+    const list = t.page.locator('[data-slot="usage-models"]'), more = t.page.getByRole("button", { name: "6 more models 6K $21.00" });
+    await more.click();
+    await list.getByText("Model 11", { exact: true }).waitFor();
+    expect((await list.innerText()).split("\n").filter(Boolean).slice(-4)).toEqual(["Model 11", "1K", "$1.00", "All turns"]);
     await t.close();
     const zero = Object.fromEntries(Object.keys(USAGE.totals).map((k) => [k, 0]));
     const none = await open("/settings/usage", { answers: { "/api/usage": { ...USAGE, totals: zero, byModel: [], byHarness: [], daily: [], turns: [] }, "/api/usage/sandboxes": { ...SANDBOX_USAGE, seconds: 0, started: 0, days: [], threads: [], sizes: [], memory: [] }, "/api/cloud/memory": { ...MEMORY, running: 0, usedMb: 0, sandboxes: [] } } });

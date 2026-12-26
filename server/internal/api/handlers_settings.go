@@ -247,6 +247,10 @@ func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
 		handleDBError(w, err, "query usage analytics failed")
 		return
 	}
+	if analytics.ByMember, err = s.db.UsageByMember(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter); err != nil {
+		handleDBError(w, err, "query usage analytics failed")
+		return
+	}
 	if analytics.Turns, err = s.turnsForReader(r, analytics.Turns); err != nil {
 		handleDBError(w, err, "query usage analytics failed")
 		return

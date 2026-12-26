@@ -31,6 +31,7 @@ export const USAGE = {
   totals: { totalTokens: 1.24e9, inputTokens: 71e6, outputTokens: 34e6, cacheReadTokens: 1.06e9, cacheWriteTokens: 66e6, reasoningTokens: 9e6, totalCostUsd: 412.6, turnCount: 1318, threadCount: 118 },
   byHarness: [harness("claude-code", "Claude Code", 852e6, 916, 74, 282.8), harness("codex", "Codex", 318e6, 351, 40, 96.4), harness("opencode", "OpenCode", 70e6, 51, 4, 33.4)],
   byModel: MODELS.map(([key, label, tokens, costUsd, turns, sessions]) => harness(key, label, tokens, turns, sessions, costUsd)),
+  byMember: [harness("u-me", "Lee Park", 868e6, 923, 74, 288.82), harness("noa", "Noa Weiss", 372e6, 395, 44, 123.78)],
   daily, turns: TURNS,
 };
 const metrics = (billedMicros, estApiMicros, tokens) => ({ billedMicros, estApiMicros, tokens });

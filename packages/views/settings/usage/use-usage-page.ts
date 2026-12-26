@@ -1,10 +1,9 @@
 import * as React from "react";
-import { useCloudConfig, useModels, useUsageSummary, type UsageSummarySource } from "@ton618/core";
+import { useCloudConfig, useModels, useUsageSummary } from "@ton618/core";
 import { useNavigation } from "../../navigation";
 import { rangeInAddress, usageAddress, type UsagePage } from "./usage-address";
-import { rangeBounds } from "./usage-range-control";
 import { localTimeZone } from "./usage-summary-model";
-import type { UsageRangeState } from "./usage-model";
+import { rangeBounds, type UsageRangeState } from "./usage-model";
 
 /** The range that stands in the address. Choosing another one replaces the address, so Back leaves the page. */
 export function useUsageRange(at: { tab?: "models" | "sandboxes"; page?: UsagePage }): [UsageRangeState, (range: UsageRangeState) => void] {
@@ -15,9 +14,9 @@ export function useUsageRange(at: { tab?: "models" | "sandboxes"; page?: UsagePa
 }
 
 /** Spend, allowances and the workspace's Cloud time. Both tabs ask for the same, so it is one answer. */
-export function useRangeSummary(range: UsageRangeState, source: UsageSummarySource = "all") {
+export function useRangeSummary(range: UsageRangeState) {
   const bounds = React.useMemo(() => rangeBounds(range), [range]);
-  return useUsageSummary({ ...bounds, source, tz: localTimeZone() });
+  return useUsageSummary({ ...bounds, source: "all", tz: localTimeZone() });
 }
 
 /** Whether there is a Cloud here for this person. Undefined: not known yet. */

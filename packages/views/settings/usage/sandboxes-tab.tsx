@@ -6,14 +6,15 @@ import { SandboxDrawer } from "../../cloud/sandbox-drawer";
 import { AppLink, useNavigation } from "../../navigation";
 import { StatusDot } from "../settings-page-header";
 import { cloudTimeLeft, countingHint } from "./cloud-time-left";
-import { SandboxActions, useElsewhere } from "./sandbox-memory-card";
+import { SandboxActions, useElsewhere } from "./sandbox-actions";
 import { SandboxDefaults } from "./sandbox-defaults";
 import { sandboxRows, type SandboxUsageRow } from "./sandbox-rows";
 import { useRangeSummary } from "./use-usage-page";
 import { usageAddress } from "./usage-address";
-import { formatRunningTime, type UsageRangeState } from "./usage-model";
-import { DetailLines, USAGE_ROW, UsageChart, UsageNumbers, UsageRestRow, UsageRowsLoading, type UsageNumber } from "./usage-overview-parts";
-import { rangeBounds } from "./usage-range-control";
+import { localDays } from "./usage-columns";
+import { SandboxesOfDays, threadRows } from "./usage-day";
+import { formatRunningTime, rangeBounds, type UsageRangeState } from "./usage-model";
+import { DetailLines, DetailRows, USAGE_ROW, UsageChart, UsageMoreRow, UsageNumbers, UsageRestRow, UsageRowsLoading, type UsageNumber } from "./usage-overview-parts";
 import { localTimeZone } from "./usage-summary-model";
 
 const minutes = (unitSeconds: number) => `${Math.round(unitSeconds / 60).toLocaleString("en-US")} min`;
@@ -43,7 +44,9 @@ export function SandboxesTab({ range }: { range: UsageRangeState }): React.JSX.E
   const runs = now?.running ?? sandboxes.filter((sb) => sb.state !== "paused").length;
   const days = React.useMemo(() => (usage?.days ?? []).map((d) => ({ day: d.date, value: d.seconds })), [usage]);
   const left = summary && cloudTimeLeft(summary, config);
-  const rows = sandboxRows(sandboxes, usage?.threads ?? []);
+  const [all, setAll] = React.useState(false);
+  const { rows, first } = sandboxRows(sandboxes, usage?.threads ?? []);
+  const shown = all ? rows : rows.slice(0, first), rest = rows.slice(shown.length);
 
   const numbers: UsageNumber[] = [
     {
@@ -58,22 +61,26 @@ export function SandboxesTab({ range }: { range: UsageRangeState }): React.JSX.E
     ...(notCounted ? [] : [{
       label: "Time used", value: usage ? formatRunningTime(usage.seconds) : "—", loading: !usage && !query.isError,
       details: usage && (
-        <DetailLines
-          lines={[
-            ["Started", usage.started.toLocaleString("en-US")],
-            ["Counted", minutes(usage.unitSeconds)],
-            ["Most memory at once", `${gbText(usage.peakMemoryMb)} GB`],
-            ["Estimated cost", formatCloudCost(usage.micros)],
-            summary?.cloud && ["Whole workspace", formatRunningTime(summary.cloud.seconds)],
-          ]}
-        />
+        <>
+          <DetailLines
+            lines={[
+              ["Started", usage.started.toLocaleString("en-US")],
+              ["Most memory at once", `${gbText(usage.peakMemoryMb)} GB`],
+              ["Estimated cost", formatCloudCost(usage.micros)],
+              summary?.cloud && ["Whole workspace", formatRunningTime(summary.cloud.seconds)],
+            ]}
+          />
+          <DetailRows title="Sizes" rows={usage.sizes.map((s) => ({ key: `${s.vcpu}-${s.memoryMb}`, label: `${s.vcpu} vCPU · ${gbText(s.memoryMb)} GB`, values: [formatRunningTime(s.seconds)] }))} />
+          <DetailRows title={`Counted, ${minutes(usage.unitSeconds)}`} rows={([["Plan", usage.planUnitSeconds], ["Free time", usage.freeUnitSeconds], ["Credits", usage.paidUnitSeconds]] as const).filter(([, n]) => n > 0).map(([label, n]) => ({ key: label, label, values: [minutes(n)] }))} />
+        </>
       ),
     }]),
     {
       label: "Time left", value: left?.value ?? "—", low: left?.low, loading: !left && !period.isError,
       details: left && (
         <>
-          <DetailLines lines={[...left.lines, summary.cloudPeriod && ["Used this period", formatRunningTime(summary.cloudPeriod.seconds)]]} />
+          <DetailLines lines={[...left.lines, summary.cloudPeriod && ["Whole workspace, this period", formatRunningTime(summary.cloudPeriod.seconds)]]} />
+          <DetailRows {...threadRows(summary.cloudPeriod?.threads ?? [])} />
           <p className="text-caption text-pretty text-muted-foreground-2">{countingHint(config)}</p>
         </>
       ),
@@ -89,6 +96,7 @@ export function SandboxesTab({ range }: { range: UsageRangeState }): React.JSX.E
           label="Running time per day"
           loading={!usage && !query.isError}
           empty="No sandbox ran in this range"
+          details={(from, to) => <SandboxesOfDays {...localDays(days[from]!.day, days[to - 1]!.day, usage ?? {})} />}
           describe={(from, to) => {
             const part = usage!.days.slice(from, to), most = part.reduce((n, d) => n + d.sandboxes, 0);
             return `${formatRunningTime(part.reduce((n, d) => n + d.seconds, 0))}${part.length === 1 ? ` · ${most} ${most === 1 ? "sandbox" : "sandboxes"}` : ""}`;
@@ -101,9 +109,12 @@ export function SandboxesTab({ range }: { range: UsageRangeState }): React.JSX.E
         </Notice>
       )}
       <SettingsCard data-slot="usage-sandboxes">
-        {!now && !failed ? <UsageRowsLoading /> : rows.map((row) => (
+        {!now && !failed ? <UsageRowsLoading /> : shown.map((row) => (
           <SandboxRow key={row.key} row={row} project={projects?.find((p) => p.id === row.projectId)?.name} onOpenSandbox={open} />
         ))}
+        {rest.length > 0 && (
+          <UsageMoreRow label={`${rest.length} more`} onClick={() => setAll(true)} values={<><span className="text-foreground tabular-nums">{formatRunningTime(rest.reduce((n, r) => n + (r.seconds ?? 0), 0))}</span><span className="w-6" /></>} />
+        )}
         <UsageRestRow to={usageAddress({ range, page: "history" })}>History</UsageRestRow>
       </SettingsCard>
       {opened && <SandboxDrawer sandboxId={opened} onClose={() => nav.replace(usageAddress({ range, tab: "sandboxes" }))} />}
