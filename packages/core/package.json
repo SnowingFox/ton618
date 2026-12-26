@@ -17,6 +17,7 @@
     "./ads/gravity-ad-handler": "./ads/gravity-ad-handler.ts",
     "./ads/ad-topics": "./ads/ad-topics.ts",
     "./cloud/copies-notice": "./cloud/copies-notice.ts",
+    "./downloads/server-files": "./downloads/server-files.ts",
     "./fixtures/cloud": "./fixtures/cloud.ts"
   },
   "scripts": {
