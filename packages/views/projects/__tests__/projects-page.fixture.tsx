@@ -21,7 +21,7 @@ const platform: PlatformAdapter = {
 };
 
 // A code provider that creates the project itself, as another package can add it. It asks with a question of its own.
-function ForgeTab({ scope, chosenScope, defaultTargetId, pending, setPending, created, askBeforeLeaving, close }: SourceTabProps) {
+function ForgeTab({ scope, chosenScope, computerId, pending, setPending, created, askBeforeLeaving, close }: SourceTabProps) {
   const [answer, setAnswer] = React.useState<((yes: boolean) => void) | null>(null);
   const [asks, setAsks] = React.useState(0);
   React.useEffect(() => askBeforeLeaving(() => new Promise<boolean>((resolve) => setAnswer(() => resolve))), [askBeforeLeaving, asks]);
@@ -38,7 +38,7 @@ function ForgeTab({ scope, chosenScope, defaultTargetId, pending, setPending, cr
   };
   return (
     <div className="flex flex-col gap-2 p-4">
-      <p>{`Forge${defaultTargetId ? ` on ${defaultTargetId}` : ""} as ${chosenScope}${pending ? ", working" : ""}`}</p>
+      <p>{`Forge${computerId ? ` on ${computerId}` : ""} as ${chosenScope}${pending ? ", working" : ""}`}</p>
       {answer && (
         <p>
           Leave the forge? <button onClick={() => reply(true)}>Leave</button> <button onClick={() => reply(false)}>Stay</button>

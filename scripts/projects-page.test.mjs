@@ -422,6 +422,107 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await other.close();
     }, 30_000);
 
+    // Without a cloud the repository is cloned on a computer, and whoever owns that one can read it (TON-537, H1).
+    const byId = Object.fromEntries(answers()["/api/targets"].map((t) => [t.id, t]));
+    const offline = (t) => ({ ...t, status: "offline" });
+    const without = (targets) => ({ "/api/targets": targets, "/api/cloud": { ...answers()["/api/cloud"], enabled: false }, "/api/machines/config": { enabled: true } });
+    const computerRow = (t) => box(t).locator('[data-slot="new-project-computer"]');
+
+    for (const [name, data, goesTo] of [
+      ["the cloud where there is one", { "/api/targets": [byId.mac, byId.studio] }, "cloud"],
+      ["the own computer, also when a shared one is the default", without([{ ...byId.studio, isDefault: true }, { ...byId.mac, isDefault: false }]), "mac"],
+    ]) {
+      test(`a private repository goes to ${name}, without a question`, async () => {
+        const t = await at("/projects", data);
+        await start(t);
+        await rows(t).nth(1).click();
+        expect(await computerRow(t).count()).toBe(0);
+        await create(t).click();
+        await box(t).waitFor({ state: "detached" });
+        expect(made(t).map((body) => body.targetId)).toEqual([goesTo]);
+        await t.close();
+      }, 30_000);
+    }
+
+    test("a shared computer is taken only when the person chooses it, by its name", async () => {
+      const t = await at("/projects", without([offline(byId.mac), byId.studio]));
+      await start(t);
+      await rows(t).nth(1).click();
+      await computerRow(t).getByText("Choose a computer").waitFor();
+      expect(await create(t).isDisabled()).toBe(true);
+      await box(t).getByRole("textbox", { name: "Search repositories" }).press("Enter");
+      expect(made(t)).toEqual([]);
+      await computerRow(t).getByRole("button", { name: "Computer" }).click();
+      const items = t.page.getByRole("menuitem");
+      await items.first().waitFor();
+      expect((await items.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim())).toEqual(["MacBook Pro Offline", "Studio server Shared"]);
+      expect(await items.first().getAttribute("aria-disabled")).toBe("true");
+      await items.nth(1).click();
+      await computerRow(t).getByText("Studio server").waitFor();
+      await create(t).click();
+      await box(t).waitFor({ state: "detached" });
+      expect(made(t)).toMatchObject([{ name: "first", scope: "personal", targetId: "studio" }]);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    test("GitHub isn't connected: that comes first, and nobody is asked for a computer", async () => {
+      const t = await at("/projects", { ...without([offline(byId.mac), byId.studio]), "/api/integrations": [{ id: "github", status: "not_connected" }], "/api/integrations/github": { appConfigured: true, account: null, installations: [] } });
+      await start(t);
+      await box(t).getByRole("button", { name: "Connect GitHub" }).waitFor();
+      expect(await computerRow(t).count()).toBe(0);
+      await t.close();
+    }, 30_000);
+
+    test("the only computer is offline: it says so, and nothing can be created; without any there is one button", async () => {
+      const t = await at("/projects", without([offline(byId.mac)]));
+      await start(t);
+      await rows(t).first().click();
+      expect((await computerRow(t).innerText()).replace(/\s+/g, " ").trim()).toBe("MacBook Pro Offline");
+      expect(await create(t).isDisabled()).toBe(true);
+      await t.close();
+      const none = await at("/projects", without([]));
+      await start(none);
+      await box(none).getByRole("button", { name: "Add a device" }).waitFor();
+      expect(await create(none).count()).toBe(0);
+      await none.close();
+    }, 30_000);
+
+    test("nothing is created before the server has said whether it has a cloud", async () => {
+      const answer = Promise.withResolvers();
+      const t = await at("/projects", {}, ({ path }) => (path === "/api/cloud" ? answer.promise : undefined));
+      await start(t);
+      await rows(t).first().click();
+      expect(await create(t).isDisabled()).toBe(true);
+      answer.resolve({ json: { ...answers()["/api/cloud"], enabled: false } });
+      await create(t).click();
+      await box(t).waitFor({ state: "detached" });
+      expect(made(t)).toMatchObject([{ targetId: "mac" }]);
+      await t.close();
+    }, 30_000);
+
+    test("a shared computer that comes before its device isn't opened", async () => {
+      const read = [];
+      const fresh = { id: "tgt-n-new", nodeId: "n-new", name: "New server", kind: "local", status: "online" };
+      const t = await at("/projects?new=folder", { "/api/targets": [fresh], "/api/targets/tgt-n-new/dirs": [{ path: "/home/noa/notes", name: "notes", isGitRepo: true }] }, ({ path }) => void read.push(path));
+      await box(t).getByRole("button", { name: "Add a device" }).waitFor();
+      expect(read.filter((path) => path.endsWith("/dirs"))).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    test("a server that doesn't say what it has: nothing is guessed, and it can be asked again", async () => {
+      const read = [];
+      let down = true;
+      const t = await at("/projects?new=github", {}, ({ path }) => { read.push(path); return down && path === "/api/bootstrap" ? { status: 503, json: { message: "Unavailable" } } : undefined; });
+      const again = box(t).getByRole("button", { name: "Try again" });
+      await again.waitFor({ timeout: 15_000 });
+      expect([await box(t).getByText("GitHub").count(), read.filter((path) => path.includes("github"))]).toEqual([0, []]);
+      down = false;
+      await again.click();
+      await rows(t).first().waitFor();
+      await t.close();
+    }, 40_000);
+
     test("a local folder: only own computers, only a Git repository, always personal", async () => {
       const t = await at("/projects");
       await start(t);

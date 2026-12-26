@@ -13,10 +13,12 @@ export interface SourceTabProps {
   scope: React.ReactNode;
   /** What `scope` is set to. */
   chosenScope: ProjectScope;
-  /** The computer that the page works with, if any. */
-  defaultTargetId?: string | null;
-  /** Creates the project from a repository: in the cloud, or on a computer where there is no cloud. */
+  /** Without a cloud: the computer that a new project goes to, the person's own or one that they chose. */
+  computerId?: string;
+  /** Creates the project from a repository: in the cloud, or on `computerId`. */
   create: (repository: Repository) => void;
+  /** Nothing can be created now: it isn't known yet where, or the person has to choose a computer. The dialog shows that itself. */
+  blocked: boolean;
   /** For a source that creates the project itself. While it works, `pending` is true and nothing else can be chosen. */
   setPending: (pending: boolean) => void;
   /** The project is there: closes the dialog without asking. If the tab was left meanwhile, the project only comes into the lists, with a note. */

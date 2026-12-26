@@ -53,7 +53,7 @@ const editable = (page, may = true) => page.waitForFunction((want) => document.q
 const saved = (page) => page.waitForFunction((address) => document.querySelector("#proj-git-address")?.value === address && !document.querySelector("#proj-git-address").readOnly, SAVED);
 /** The server has said that the project may be deleted. */
 const deletable = (page) => page.waitForFunction(() => [...document.querySelectorAll("button")].some((b) => b.textContent === "Delete project" && !b.disabled));
-const answers = (project) => ({ json: { address: project.repoUrl, canEdit: true, check: { ok: Boolean(project.repoUrl), status: "ok", message: project.repoUrl ? "Ready" : "No remote" } } });
+const answers = (project) => ({ json: { address: project.repoUrl, canEdit: true, check: { ok: Boolean(project.repoUrl), status: project.repoUrl ? "ok" : "no_remote", message: project.repoUrl ? "Ready" : "No remote" } } });
 
 test.skipIf(skip)("saving the Git address keeps what is typed in the other fields", async () => {
   const { page, patches, field } = await open("", answers);
@@ -94,6 +94,15 @@ test.skipIf(skip)("a folder without a remote says nothing about one, but a check
   await page.reload();
   await page.getByRole("button", { name: "Check again" }).waitFor();
   expect((await state.innerText()).replace("Check again", "").trim()).not.toBe("");
+}, 20_000);
+
+test.skipIf(skip)("a folder whose remote can't be read, or can't be cloned, says so", async () => {
+  for (const [status, message] of [["device_offline", "The folder's device didn't answer, so its Git remote is unknown"], ["not_cloneable", "The folder's Git remote is not an https or SSH address, so the cloud can't clone it"]]) {
+    const { page } = await open("", () => ({ json: { address: "", canEdit: true, check: { ok: false, status, message } } }), { onlyUserId: "u", localFolder: true });
+    await page.getByText(message).waitFor();
+    expect(await page.getByRole("button", { name: "Check again" }).count()).toBe(1);
+    await page.close();
+  }
 }, 20_000);
 
 // A project only this person sees (TON-369).

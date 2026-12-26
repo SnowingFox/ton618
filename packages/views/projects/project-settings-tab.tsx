@@ -164,7 +164,7 @@ export function ProjectSettingsTab({
                 />
               }
             />
-            {(codeProvider.loading || codeProvider.provider) && <ProjectGitAddressRow project={project} />}
+            {(codeProvider.loading || codeProvider.failed || codeProvider.provider) && <ProjectGitAddressRow project={project} />}
             <ProjectAccessRow project={project} />
             <SettingsRow
               title="Default branch"

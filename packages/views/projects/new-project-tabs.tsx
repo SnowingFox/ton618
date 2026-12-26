@@ -1,6 +1,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Button, Pressable, Skeleton, cn } from "@ton618/ui";
+import { useNavigation } from "../navigation";
 import { SkeletonRows } from "./new-project-palette";
 
 export interface NewProjectTab {
@@ -101,4 +102,10 @@ export function TabSkeleton(): React.JSX.Element {
 /** The one thing to do before there is a list. */
 export function TabAction({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div className="flex h-[152px] items-center justify-center max-sm:h-auto max-sm:flex-1">{children}</div>;
+}
+
+/** For somebody without any computer. `onLeave`: the way goes to another page. */
+export function AddDevice({ onLeave }: { onLeave: () => void }): React.JSX.Element {
+  const nav = useNavigation();
+  return <TabAction><Button variant="primary" size="sm" onClick={() => { onLeave(); nav.push("/devices"); }}>Add a device</Button></TabAction>;
 }

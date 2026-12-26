@@ -1,14 +1,12 @@
 import * as React from "react";
-import { ArrowUpLeft, Check, ChevronDown, ChevronRight, Folder } from "lucide-react";
+import { ArrowUpLeft, ChevronRight, Folder } from "lucide-react";
 import { useTargetDirs, type DirEntry, type ExecutionTarget } from "@ton618/core";
-import { Button, DotGridLoader, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Pressable, cn } from "@ton618/ui";
-import { DevboxKindIcon } from "../devboxes/devbox-kind-icon";
-import { getDevboxKind } from "../devboxes/devbox-utils";
-import { useNavigation } from "../navigation";
+import { Button, DotGridLoader, Input, Pressable, cn } from "@ton618/ui";
 import { useDebouncedValue } from "./combobox";
+import { ComputerMenu } from "./computer-menu";
 import { asDir, filterFolders, homeFromEntries, parentDir, splitBrowseInput } from "./new-project-model";
-import { ROW, SkeletonRows, StatusDot, useCursor, useScrollActive } from "./new-project-palette";
-import { NewProjectFooter, TAB_BODY, TabAction, TabSkeleton, useSkeletonCount } from "./new-project-tabs";
+import { ROW, SkeletonRows, useCursor, useScrollActive } from "./new-project-palette";
+import { AddDevice, NewProjectFooter, TAB_BODY, TabAction, TabSkeleton, useSkeletonCount } from "./new-project-tabs";
 import { useOwnComputers } from "./own-computers";
 import { folderKey } from "./project-folders-model";
 
@@ -20,18 +18,13 @@ export function NewProjectFolderTab({ defaultTargetId, pending, onCreate, onLeav
   /** The way goes to another page of the app. */
   onLeave: () => void;
 }): React.JSX.Element {
-  const nav = useNavigation();
   const { computers, loading, failed, retry } = useOwnComputers();
   const [chosen, setChosen] = React.useState(defaultTargetId ?? undefined);
   const computer = computers.find((c) => c.id === chosen) ?? computers[0];
   if (loading) return <TabSkeleton />;
   if (failed) return <TabAction><Button variant="outline" size="sm" onClick={retry}>Try again</Button></TabAction>;
   if (!computer) {
-    return (
-      <TabAction>
-        <Button variant="primary" size="sm" onClick={() => { onLeave(); nav.push("/devices"); }}>Add a device</Button>
-      </TabAction>
-    );
+    return <AddDevice onLeave={onLeave} />;
   }
   return <Folders key={computer.id} computer={computer} computers={computers} pending={pending} onComputer={setChosen} onCreate={(path) => onCreate({ targetId: computer.id, path })} />;
 }
@@ -89,27 +82,7 @@ function Folders({ computer, computers, pending, onComputer, onCreate }: {
   return (
     <>
       <div className="flex h-10 shrink-0 items-center gap-2 px-3 max-sm:h-12">
-        <DropdownMenu>
-          <DropdownMenuTrigger render={<Pressable aria-label="Computer" disabled={pending} className={cn("inline-flex h-7 max-w-[60%] shrink-0 items-center gap-2 rounded-md px-1.5 text-label outline-none hover:bg-secondary focus-visible:bg-secondary", offline ? "text-muted-foreground-3" : "text-foreground")} />}>
-            <DevboxKindIcon kind={getDevboxKind(computer)} className="size-4 shrink-0 text-muted-foreground-2" />
-            <span className="truncate">{computer.name}</span>
-            <StatusDot online={!offline} />
-            {offline && <span className="text-caption">Offline</span>}
-            {computers.length > 1 && <ChevronDown className="size-3.5 shrink-0 text-muted-foreground-3" />}
-          </DropdownMenuTrigger>
-          {computers.length > 1 && (
-            <DropdownMenuContent align="start" className="min-w-56 flat-overlay">
-              {computers.map((c) => (
-                <DropdownMenuItem key={c.id} onClick={() => onComputer(c.id)}>
-                  <DevboxKindIcon kind={getDevboxKind(c)} />
-                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                  {c.status === "online" ? <StatusDot online /> : <span className="text-caption text-muted-foreground-3">Offline</span>}
-                  <Check className={cn("size-3.5", c.id !== computer.id && "opacity-0")} />
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          )}
-        </DropdownMenu>
+        <ComputerMenu computer={computer} computers={computers} offline={offline} disabled={pending} onChange={onComputer} />
         <Input autoFocus value={input} readOnly={pending || offline} onChange={(e) => setInput(e.target.value)} onKeyDown={keys} aria-label={`Folder on ${computer.name}`}
           autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
           className="h-7 min-w-0 flex-1 border-0 bg-transparent px-0 text-right text-caption text-muted-foreground-2 shadow-none focus-visible:border-0 focus-visible:ring-0 max-sm:text-[16px]" />

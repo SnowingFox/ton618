@@ -19,7 +19,7 @@ const typedRepository = (text: string): Repository | null => {
   return repo && { fullName: repo.fullName, name: repo.name, owner: repo.owner, cloneUrl: repo.cloneUrl! };
 };
 
-export function GitHubTab({ scope, pending, create, close }: SourceTabProps): React.JSX.Element {
+export function GitHubTab({ scope, pending, create, blocked, close }: SourceTabProps): React.JSX.Element {
   const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
   const state = gitHubPickerState(integration.data, integration.isLoading);
   const repos = useGitHubIntegrationRepos("", undefined, { enabled: state.kind === "ready" });
@@ -67,6 +67,7 @@ export function GitHubTab({ scope, pending, create, close }: SourceTabProps): Re
       find={typedRepository}
       scope={scope}
       pending={pending}
+      blocked={blocked}
       onCreate={create}
     />
   );

@@ -155,6 +155,11 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, scoped bo
 	if cloud {
 		targetID = ""
 	} else if targetID == "" {
+		// Only a local server's own computer is surely the person's (TON-537). Any other one has to be named.
+		if s.cfg.AuthMode == "jwt" {
+			writeError(w, http.StatusBadRequest, "validation_error", "targetId is required: choose the computer")
+			return
+		}
 		targetID = db.DefaultLocalTargetID
 	}
 

@@ -33,8 +33,8 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
   const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
   const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
   const busy = update.isPending;
-  // A folder without a remote has nothing to check, so nothing is said. A remote that doesn't work and a failed check are.
-  const quiet = isLocalFolder(project) && !state.error && !state.data?.detected;
+  // A folder without a remote has nothing to check, so nothing is said. Every other answer that isn't good is.
+  const quiet = isLocalFolder(project) && !state.error && state.data?.check.status === "no_remote" && !state.data.detected; // detected: another of its folders has none
   const save = (address: string) => {
     if (busy) return;
     setDraft(address);

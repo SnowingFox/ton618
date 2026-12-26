@@ -16,7 +16,7 @@ export interface Repository {
 }
 
 /** The repositories of a code provider: find one, say who it is for, create. The same for every provider. */
-export function RepositoryTab({ icon, repositories, loading, failed, onRetry, action, find, scope, pending, onCreate }: {
+export function RepositoryTab({ icon, repositories, loading, failed, onRetry, action, find, scope, pending, blocked, onCreate }: {
   icon: React.ReactNode;
   repositories: readonly Repository[];
   loading: boolean;
@@ -28,6 +28,8 @@ export function RepositoryTab({ icon, repositories, loading, failed, onRetry, ac
   find?: (typed: string) => Repository | null;
   scope: React.ReactNode;
   pending: boolean;
+  /** There is no place for a new project now. */
+  blocked?: boolean;
   onCreate: (repository: Repository) => void;
 }): React.JSX.Element {
   const [query, setQuery] = React.useState("");
@@ -52,7 +54,7 @@ export function RepositoryTab({ icon, repositories, loading, failed, onRetry, ac
     );
   }
   const picked = loading ? undefined : rows[cursor.active];
-  const create = () => picked && !pending && onCreate(picked);
+  const create = () => picked && !pending && !blocked && onCreate(picked);
   return (
     <>
       <PaletteInput
@@ -97,7 +99,7 @@ export function RepositoryTab({ icon, repositories, loading, failed, onRetry, ac
         )}
       </div>
       <NewProjectFooter scope={scope}>
-        <Button variant="primary" size="sm" disabled={!picked || pending} onClick={create}>
+        <Button variant="primary" size="sm" disabled={!picked || pending || blocked} onClick={create}>
           {pending && <DotGridLoader size={9} label="Creating project" />}
           Create
         </Button>

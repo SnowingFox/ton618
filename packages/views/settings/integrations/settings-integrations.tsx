@@ -34,8 +34,8 @@ export interface SettingsIntegration extends ListEntry {
 
 /** For the `useShown` of a code provider: a server has one, and the others have no row (TON-537). */
 export function useIsCodeProvider(id: string): boolean | undefined {
-  const { loading, provider } = useCodeProvider();
-  return loading ? undefined : provider?.id === id;
+  const { loading, failed, provider } = useCodeProvider();
+  return loading || failed ? undefined : provider?.id === id;
 }
 
 /**
