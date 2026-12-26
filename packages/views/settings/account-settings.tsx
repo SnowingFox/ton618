@@ -69,6 +69,11 @@ export function AccountSettings(): React.JSX.Element {
         </SettingsSection>
       )}
 
+      {!loading && !signedIn && (
+        <p data-slot="account-none" className="text-caption text-muted-foreground-2">
+          {me.isError ? "Couldn't load your account." : "This server runs without sign-in."}
+        </p>
+      )}
       {(loading || signedIn) && (
         <SettingsSection
           title="Sessions"
