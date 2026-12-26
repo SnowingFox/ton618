@@ -52,6 +52,8 @@ export interface GetThreadOptions {
    * block (a large share of a big window), so the web app derives tasks from blocks.
    */
   includeTasks?: boolean;
+  /** With `limitTurns`: also return what still waits or runs in older turns, and how many blocks and tasks there are. */
+  includeOpen?: boolean;
 }
 
 export interface GetThreadHistoryParams {
@@ -267,6 +269,9 @@ export const threadClientMethods = {
     }
     if (opts?.includeTasks) {
       query.includeTasks = "1";
+    }
+    if (opts?.includeOpen) {
+      query.includeOpen = "1";
     }
     const detail = await this.request<ThreadDetail>(`/api/threads/${enc(id)}`, {
       signal,

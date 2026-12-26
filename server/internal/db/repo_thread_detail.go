@@ -21,6 +21,8 @@ type ThreadDetailOptions struct {
 	// IncludeTasks fills the top-level Tasks list. It repeats the task carried by every
 	// task block (often the bulk of a large window), so callers that read blocks skip it.
 	IncludeTasks bool
+	// IncludeOpen fills OpenBlocks, TotalBlocks and TotalTasks, for a caller that shows only the last turns.
+	IncludeOpen bool
 }
 
 const (
@@ -108,6 +110,11 @@ func threadDetailWindow(ctx context.Context, q rowQuerier, threadID string, opts
 	}
 	if windowed {
 		if out.UsageTotals, err = getThreadUsageSummary(ctx, q, threadID, thread, out.TotalTurns); err != nil {
+			return out, err
+		}
+	}
+	if opts.IncludeOpen {
+		if err := addOpenBlocks(ctx, q, &out); err != nil {
 			return out, err
 		}
 	}
