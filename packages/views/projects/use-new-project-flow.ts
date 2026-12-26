@@ -21,6 +21,7 @@ import {
   popStep,
   popToCreate,
   pushStep,
+  stepKey,
   repoNameFromUrl,
   repoOwnerFromUrl,
   type MachinePurpose,
@@ -40,6 +41,7 @@ import {
   type NewProjectDraft,
 } from "./new-project-palette";
 import type { ProjectSource } from "./project-sources";
+import { useStepWork } from "./use-step-work";
 
 export interface LocateFolderTarget {
   project: Project;
@@ -125,9 +127,8 @@ export function useNewProjectFlow({
     "forward",
   );
   const [draft, setDraft] = React.useState<NewProjectDraft>(EMPTY_DRAFT);
-  const [error, setError] = React.useState<string | null>(null);
-  const [pending, setPending] = React.useState(false);
   const step = stack[stack.length - 1]!;
+  const { pending, error, clearError, start } = useStepWork(stepKey(step));
 
   // Said before a folder is added: who will see it, where it runs, and why (TON-369).
   const checksFolder = step.kind === "create" && draftKind(draft) === "folder" && Boolean(draft.targetId);
@@ -158,12 +159,12 @@ export function useNewProjectFlow({
   }
 
   const go = (next: NewProjectStep) => {
-    setError(null);
+    clearError();
     setDirection("forward");
     setStack((s) => pushStep(s, next));
   };
   const back = React.useCallback(() => {
-    setError(null);
+    clearError();
     setDirection("back");
     setStack((s) => {
       const next = popStep(s);
@@ -194,7 +195,6 @@ export function useNewProjectFlow({
     );
 
   const finish = (project: Project, meta?: { cloudReady?: boolean }) => {
-    say(project, meta);
     onClose();
     onCreated?.(project, meta);
   };
@@ -202,6 +202,7 @@ export function useNewProjectFlow({
   /** A source created it itself. */
   const created = (project: Project) => {
     addCreated(project);
+    say(project);
     finish(project);
   };
 
@@ -211,16 +212,10 @@ export function useNewProjectFlow({
     say(project);
   };
 
-  const fail = (err: unknown) => {
-    setPending(false);
-    setError(err instanceof Error ? err.message : "Something went wrong");
-  };
-
   const create = async (d: NewProjectDraft = draft) => {
     const name = d.name.trim();
     if (!name || pending || access?.canCreate === false) return;
-    setPending(true);
-    setError(null);
+    const work = start();
     try {
       const onCloud = d.targetId === CLOUD_PROJECT_TARGET;
       const kind = draftKind(d);
@@ -282,10 +277,10 @@ export function useNewProjectFlow({
             .catch(() => created);
         }
       }
-      setPending(false);
-      finish(created);
+      say(created);
+      work.done(() => finish(created));
     } catch (err) {
-      fail(err);
+      work.failed(`${name} wasn't created`, err);
     }
   };
 
@@ -299,8 +294,7 @@ export function useNewProjectFlow({
     const name = input.name.trim();
     const repoUrl = input.repoUrl.trim();
     if (!name || !repoUrl || pending) return;
-    setPending(true);
-    setError(null);
+    const work = start();
     try {
       const created = await createProject.mutateAsync({
         name,
@@ -311,41 +305,38 @@ export function useNewProjectFlow({
         clone: false,
         defaultBranch: input.defaultBranch?.trim() || undefined,
       });
-      setPending(false);
-      finish(created, { cloudReady: input.cloudReady });
+      say(created, { cloudReady: input.cloudReady });
+      work.done(() => finish(created, { cloudReady: input.cloudReady }));
     } catch (err) {
-      fail(err);
+      work.failed(`${name} wasn't created`, err);
     }
   };
 
   /** "+ Add folder" on the project page: more folders for an existing project (TON-194). */
   const addFolders = async (targetId: string, paths: string[]) => {
     if (!addFoldersFor || pending || paths.length === 0) return;
-    setPending(true);
-    setError(null);
+    const work = start();
     try {
       await folderActions.add.mutateAsync({
         projectId: addFoldersFor.id,
         targetId,
         folders: paths.map((path) => ({ path })),
       });
-      setPending(false);
       toast.success(
         paths.length === 1
           ? `Added ${basenameOfPath(paths[0]!)} to ${addFoldersFor.name}`
           : `Added ${paths.length} folders to ${addFoldersFor.name}`,
       );
-      onClose();
+      work.done(onClose);
     } catch (err) {
-      fail(err);
+      work.failed(`Nothing was added to ${addFoldersFor.name}`, err);
     }
   };
 
   /** Locate one folder on a machine where the project doesn't know it yet. */
   const locate = async (targetId: string, path: string) => {
     if (!locateFolder || pending) return;
-    setPending(true);
-    setError(null);
+    const work = start();
     try {
       await folderActions.locate.mutateAsync({
         projectId: locateFolder.project.id,
@@ -353,20 +344,18 @@ export function useNewProjectFlow({
         targetId,
         path,
       });
-      setPending(false);
       toast.success(
         `${locateFolder.folderName} is on ${targetById(targetId)?.name ?? "that machine"}`,
       );
-      onClose();
+      work.done(onClose);
     } catch (err) {
-      fail(err);
+      work.failed(`${locateFolder.folderName} wasn't set`, err);
     }
   };
 
   const addLocation = async (targetId: string, path?: string) => {
     if (!addLocationFor || !onAddLocation || pending) return;
-    setPending(true);
-    setError(null);
+    const work = start();
     try {
       await onAddLocation({
         projectId: addLocationFor.id,
@@ -374,13 +363,12 @@ export function useNewProjectFlow({
         path: path?.trim() || undefined,
         clone: Boolean(addLocationFor.repoUrl?.trim()),
       });
-      setPending(false);
       toast.success(
         `${addLocationFor.name} is on ${targetById(targetId)?.name ?? "that machine"}`,
       );
-      onClose();
+      work.done(onClose);
     } catch (err) {
-      fail(err);
+      work.failed(`${addLocationFor.name} wasn't added to the machine`, err);
     }
   };
 
@@ -502,7 +490,7 @@ export function useNewProjectFlow({
   const leaveOut = (folder: string) => {
     const rest = pathsOf(draft).filter((p) => p !== folder);
     if (rest.length === 0) return;
-    setError(null);
+    clearError();
     setDraft((d) => ({
       ...withName(d, projectNameForPicks(rest)),
       path: rest[0],

@@ -185,6 +185,94 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     await t.close();
   }, 30_000);
 
+  describe("a project that takes long to create", () => {
+    const probe = { status: "ok", host: "git.example.org", hostKind: "generic", repoName: "first", defaultBranch: "main", hasSavedToken: false, cloudReady: true, message: "Ready" };
+    const slow = async (answer) => {
+      const sent = Promise.withResolvers(), end = Promise.withResolvers();
+      const t = await open({
+        onRequest: async ({ path }) => {
+          if (path === "/api/projects/probe-git-url") return { json: probe };
+          if (path !== "/api/projects/scoped") return undefined;
+          sent.resolve();
+          await end.promise;
+          return answer;
+        },
+      });
+      const box = t.page.locator('[data-slot="new-project-dialog"]');
+      const start = () => t.page.getByRole("button", { name: "New project" }).click();
+      const address = box.getByRole("textbox", { name: "Git URL" });
+      const gitUrl = async (url) => {
+        await box.getByRole("option", { name: /Git URL/ }).click();
+        await address.fill(url);
+      };
+      const posts = () => t.sent.filter((s) => s.path === "/api/projects/scoped").length;
+      return { ...t, box, start, address, gitUrl, posts, sent: sent.promise, end: end.resolve };
+    };
+    const refused = { status: 500, json: { code: "x", message: "The disk is full" } };
+
+    for (const [way, answer, note] of [["Back", undefined, "Created first"], ["closed", undefined, "Created first"], ["Back", refused, "first wasn't created"], ["closed", refused, "first wasn't created"]]) {
+      test(`${way} meanwhile: "${note}" is said, and the next draft stays`, async () => {
+        const t = await slow(answer);
+        await t.start();
+        await t.gitUrl("https://git.example.org/a/first.git");
+        await t.box.getByRole("button", { name: /^Create first/ }).click();
+        await t.sent;
+        if (way === "Back") await t.page.keyboard.press("Escape");
+        else {
+          await t.page.mouse.click(5, 5);
+          await t.box.waitFor({ state: "detached" });
+          await t.start();
+        }
+        await t.gitUrl("https://git.example.org/b/next.git");
+        t.end();
+        await t.page.getByText(note).first().waitFor();
+        await t.page.waitForTimeout(300);
+        expect(await t.address.inputValue()).toBe("https://git.example.org/b/next.git");
+        expect(await t.box.getByText("The disk is full").count()).toBe(0);
+        expect(await t.page.getByRole("dialog", { name: "Project", exact: true }).count()).toBe(0);
+        expect(t.posts()).toBe(1);
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+    }
+
+    test("on its own step a failure is said there, and it can be tried again", async () => {
+      const t = await slow(refused);
+      await t.start();
+      await t.gitUrl("https://git.example.org/a/first.git");
+      const create = t.box.getByRole("button", { name: /^Create first/ });
+      await create.click();
+      await t.sent;
+      t.end();
+      await t.box.getByText("The disk is full").waitFor();
+      await create.click();
+      await t.page.waitForTimeout(200);
+      expect(t.posts()).toBe(2);
+      await t.close();
+    }, 30_000);
+
+    test("its settings stand still, so it can't be created twice", async () => {
+      const t = await slow();
+      await t.start();
+      await t.box.getByRole("option", { name: /Folder on a machine/ }).click();
+      await t.box.getByRole("option", { name: /MacBook/ }).click();
+      await t.box.getByRole("checkbox", { name: "Select storefront" }).click();
+      await t.box.getByRole("textbox").press("Meta+Enter");
+      await t.box.getByText("Devices and the cloud").waitFor();
+      await t.box.getByRole("button", { name: "Create storefront" }).last().click();
+      await t.sent;
+      for (const row of [/^Location/, /^Branch/]) await t.box.getByRole("button", { name: row }).click();
+      const name = t.box.getByRole("textbox", { name: "Project name" });
+      for (const key of ["ArrowDown", "Enter", "ArrowDown", "Enter", "Meta+Enter"]) await name.press(key);
+      expect(await name.count()).toBe(1);
+      expect(t.posts()).toBe(1);
+      t.end();
+      await t.box.waitFor({ state: "detached" });
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+  });
+
   describe("the New project dialog at a source", () => {
     const ready = { appConfigured: true, account: { login: "leepark", connected: true }, installations: [{ id: 1, account: "leepark", accountType: "User" }] };
     const at = (path, github, onRequest) => open({ path, data: { ...answers(), "/api/integrations/github": github }, onRequest });
