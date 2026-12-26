@@ -75,6 +75,7 @@ type Server struct {
 
 	discoveryMu    sync.RWMutex
 	discoveryCache map[string]cachedDiscoveryEntry
+	priceRefreshes map[string]chan struct{} // by discoveryKey, closed at the end (usage_prices.go)
 
 	disconnectedMu        sync.RWMutex
 	disconnectedProviders map[string]bool
@@ -179,6 +180,8 @@ type cachedDiscoveryEntry struct {
 	epoch uint64 // node.NodeHub.ConnectionEpoch when the discovery started
 	disc  *provider.AggregatedDiscovery
 	at    time.Time
+	// outdated: something changed since (invalidateDiscoveryCache).
+	outdated bool
 }
 
 // Dependencies holds the collaborators required to construct the API Server.
