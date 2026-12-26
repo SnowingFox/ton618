@@ -26,6 +26,7 @@ import { useCanChangeWorkspaceConfig } from "./github";
 import {
   queryKeys,
 } from "./keys";
+import { sameScope } from "./reader-scope";
 import {
   type QueryOptionOverrides,
   combineEnabled,
@@ -212,14 +213,19 @@ export function useCreateProject() {
   const api = useApi();
   const queryClient = useQueryClient();
   const addCreated = useAddCreatedProject();
-  return useMutation<Project, Error, CreateProjectInput>({
+  // An answer that comes when another person or workspace is here must not get into their lists.
+  return useMutation<Project, Error, CreateProjectInput, () => boolean>({
     mutationFn: (input) => api.createProject(input),
-    onError: (error, input) => {
+    onMutate: sameScope,
+    onError: (error, input, sameReader) => {
+      if (!sameReader?.()) return;
       // Another answer than the one the person read: show it, they decide again (TON-369).
       const now = (error as { details?: { folderCheck?: ProjectFolderCheck } }).details?.folderCheck;
       if (now) queryClient.setQueryData(queryKeys.projectFolderCheck(input.targetId, input.folders ?? [input.cwd]), now);
     },
-    onSuccess: addCreated,
+    onSuccess: (project, _input, sameReader) => {
+      if (sameReader()) addCreated(project);
+    },
   });
 }
 
@@ -284,24 +290,29 @@ export function useRemoveProjectLocation() {
 export function useProjectFolderActions() {
   const api = useApi();
   const queryClient = useQueryClient();
-  const settle = (project: Project) => {
+  const settle = (project: Project, _input: unknown, sameReader: () => boolean) => {
+    if (!sameReader()) return;
     queryClient.setQueryData(queryKeys.projects.detail(project.id), project);
     void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
     void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
   };
-  const add = useMutation<Project, Error, { projectId: string } & AddProjectFoldersInput>({
+  const add = useMutation<Project, Error, { projectId: string } & AddProjectFoldersInput, () => boolean>({
+    onMutate: sameScope,
     mutationFn: ({ projectId, ...input }) => api.addProjectFolders(projectId, input),
     onSuccess: settle,
   });
-  const remove = useMutation<Project, Error, { projectId: string; folderId: string }>({
+  const remove = useMutation<Project, Error, { projectId: string; folderId: string }, () => boolean>({
+    onMutate: sameScope,
     mutationFn: ({ projectId, folderId }) => api.removeProjectFolder(projectId, folderId),
     onSuccess: settle,
   });
-  const setPrimary = useMutation<Project, Error, { projectId: string; folderId: string; targetId?: string }>({
+  const setPrimary = useMutation<Project, Error, { projectId: string; folderId: string; targetId?: string }, () => boolean>({
+    onMutate: sameScope,
     mutationFn: ({ projectId, folderId, targetId }) => api.setPrimaryProjectFolder(projectId, folderId, targetId),
     onSuccess: settle,
   });
-  const locate = useMutation<Project, Error, { projectId: string; folderId: string; targetId: string; path: string }>({
+  const locate = useMutation<Project, Error, { projectId: string; folderId: string; targetId: string; path: string }, () => boolean>({
+    onMutate: sameScope,
     mutationFn: ({ projectId, folderId, targetId, path }) => api.putProjectFolderPath(projectId, folderId, targetId, path),
     onSuccess: settle,
   });

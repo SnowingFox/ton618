@@ -306,6 +306,7 @@ export function GitUrlStep({
       <InputSlot
         icon={<Link2 className="size-4 shrink-0 text-muted-foreground-2" />}
         value={value}
+        readOnly={pending} // it was already sent
         onChange={(e) => {
           onChange(e.target.value);
         }}
@@ -573,6 +574,7 @@ export function GitUrlStep({
                 id="git-url-project-name"
                 type="text"
                 value={nameTouched ? name : effectiveName}
+                readOnly={pending}
                 onChange={(e) => onNameChange(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.nativeEvent.isComposing) {

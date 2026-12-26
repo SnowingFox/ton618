@@ -189,8 +189,12 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     const probe = { status: "ok", host: "git.example.org", hostKind: "generic", repoName: "first", defaultBranch: "main", hasSavedToken: false, cloudReady: true, message: "Ready" };
     const slow = async (answer) => {
       const sent = Promise.withResolvers(), end = Promise.withResolvers();
+      const data = answers();
+      let listStops = false; // no new list from the server any more: what stands there was put there by the page
       const t = await open({
+        data,
         onRequest: async ({ path }) => {
+          if (path === "/api/projects" && listStops) return new Promise(() => undefined);
           if (path === "/api/projects/probe-git-url") return { json: probe };
           if (path !== "/api/projects/scoped") return undefined;
           sent.resolve();
@@ -206,7 +210,23 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         await address.fill(url);
       };
       const posts = () => t.sent.filter((s) => s.path === "/api/projects/scoped").length;
-      return { ...t, box, start, address, gitUrl, posts, sent: sent.promise, end: end.resolve };
+      /** Another person signs in, or the workspace changes, in a second tab. */
+      const change = async (who) => {
+        const [userId, workspace] = who === "person" ? ["noa", "ws"] : ["u", "ws-2"];
+        data["/api/auth/me"] = { userId, name: "Next", kind: "user", role: "member", activeWorkspaceId: workspace, workspaces: [{ id: workspace }] };
+        const tab = await t.page.context().newPage();
+        await tab.goto("https://fixture.invalid/other-tab");
+        await tab.evaluate(() => localStorage.setItem("ton618.activeWorkspaceId", "changed"));
+        await t.page.waitForFunction((r) => window.reader === r, `${userId} ${workspace}`);
+        await tab.close();
+      };
+      const createFirst = async () => {
+        await start();
+        await gitUrl("https://git.example.org/a/first.git");
+        await box.getByRole("button", { name: /^Create first/ }).click();
+        await sent.promise;
+      };
+      return { ...t, box, start, address, gitUrl, posts, change, createFirst, stopList: () => (listStops = true), sent: sent.promise, end: end.resolve };
     };
     const refused = { status: 500, json: { code: "x", message: "The disk is full" } };
 
@@ -235,6 +255,64 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         await t.close();
       }, 30_000);
     }
+
+    for (const who of ["person", "workspace"]) {
+      for (const [how, answer] of [["good", undefined], ["bad", refused]]) {
+        test(`another ${who} hears nothing of a ${how} ending, and doesn't get the project into the list`, async () => {
+          const t = await slow(answer);
+          await t.page.getByText("Orders API").waitFor();
+          await t.createFirst();
+          await t.page.mouse.click(5, 5);
+          await t.box.waitFor({ state: "detached" });
+          await t.change(who);
+          await t.page.getByText("Orders API").waitFor();
+          await t.page.waitForTimeout(200);
+          t.stopList();
+          const answered = t.page.waitForResponse((r) => r.url().endsWith("/api/projects/scoped"));
+          t.end();
+          await (await answered).finished();
+          await t.page.waitForTimeout(400);
+          expect(await t.page.locator("body").innerText()).not.toMatch(/first|The disk is full/);
+          expect(t.errors).toEqual([]);
+          await t.close();
+        }, 30_000);
+
+        test(`a note about a ${how} ending goes when another ${who} comes`, async () => {
+          const t = await slow(answer);
+          await t.createFirst();
+          await t.page.mouse.click(5, 5);
+          await t.box.waitFor({ state: "detached" });
+          t.end();
+          const note = t.page.getByText(answer ? "first wasn't created" : "Created first");
+          await note.waitFor();
+          await t.change(who);
+          await t.page.waitForTimeout(500); // much less than a note stays by itself
+          expect(await note.count()).toBe(0);
+          await t.close();
+        }, 30_000);
+      }
+    }
+
+    test("another person doesn't see the draft in an open dialog", async () => {
+      const t = await slow();
+      await t.start();
+      await t.gitUrl("https://git.example.org/private/draft.git");
+      await t.change("person");
+      await t.box.getByRole("option", { name: /Git URL/ }).click();
+      expect(await t.address.inputValue()).toBe("");
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    test("what was sent can't be edited on its step", async () => {
+      const t = await slow();
+      await t.createFirst();
+      expect(await t.address.isEditable()).toBe(false);
+      expect(await t.box.getByRole("textbox", { name: "Project name" }).isEditable()).toBe(false);
+      t.end();
+      await t.box.waitFor({ state: "detached" });
+      await t.close();
+    }, 30_000);
 
     test("on its own step a failure is said there, and it can be tried again", async () => {
       const t = await slow(refused);

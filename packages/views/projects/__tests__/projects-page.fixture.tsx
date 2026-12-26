@@ -1,7 +1,7 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { CoreProvider, applyWorkspaceEventToQueryClient, createDefaultQueryClient, type PlatformAdapter } from "@ton618/core";
+import { CoreProvider, applyWorkspaceEventToQueryClient, createDefaultQueryClient, useSessionWatch, useWorkspaceStore, type PlatformAdapter } from "@ton618/core";
 import { Toaster, TooltipProvider } from "@ton618/ui";
 import { MachinesPage } from "../../machines/machines-page";
 import { WebNavigationProvider } from "../../navigation/web";
@@ -57,10 +57,12 @@ if (new URLSearchParams(window.location.search).get("new") === "forge") {
   projectSources.add({ id: "forge", label: "Forge", icon: null, Step: ForgeStep });
 }
 
-/** The address for the tests, and a way to go to one without loading the page again. */
+/** The address and the reader for the tests, and a way to go to an address without loading the page again. */
 function Address() {
   const { pathname, search, hash } = useLocation();
-  Object.assign(window, { address: pathname + search + hash, goTo: useNavigate() });
+  useSessionWatch(true, () => undefined); // another tab can change who is signed in
+  const reader = useWorkspaceStore((s) => `${s.lastUserId} ${s.activeWorkspaceId}`);
+  Object.assign(window, { address: pathname + search + hash, goTo: useNavigate(), reader });
   return null;
 }
 

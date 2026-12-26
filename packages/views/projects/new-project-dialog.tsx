@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { Project } from "@ton618/core";
+import { useWorkspaceStore, type Project } from "@ton618/core";
 import {
   AutoHeight,
   Dialog,
@@ -123,6 +123,7 @@ export function NewProjectDialog({
   locateFolder,
 }: NewProjectDialogProps): React.JSX.Element {
   const flowRef = React.useRef<FlowHandle | null>(null);
+  const reader = useWorkspaceStore((s) => s.scopeRevision); // a draft can name something private: another reader gets a new one
   return (
     <Dialog
       open={open}
@@ -161,6 +162,7 @@ export function NewProjectDialog({
         </DialogDescription>
         {open && (
           <NewProjectFlow
+            key={reader}
             ref={flowRef}
             source={source}
             defaultTargetId={defaultTargetId}

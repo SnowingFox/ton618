@@ -13,7 +13,6 @@ import {
   type Project,
   type ProjectScope,
 } from "@ton618/core";
-import { toast } from "@ton618/ui";
 import { isMachineTarget } from "../devboxes/devbox-utils";
 import {
   basenameOfPath,
@@ -41,6 +40,7 @@ import {
   type NewProjectDraft,
 } from "./new-project-palette";
 import type { ProjectSource } from "./project-sources";
+import { projectNotice } from "./project-notices";
 import { useStepWork } from "./use-step-work";
 
 export interface LocateFolderTarget {
@@ -185,12 +185,13 @@ export function useNewProjectFlow({
     d.nameTouched ? d : { ...d, name };
 
   const say = (project: Project, meta?: { cloudReady?: boolean }) =>
-    toast.success(
+    projectNotice(
+      "success",
       meta?.cloudReady === false
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
         : `Created ${project.name}`,
       project.onlyUserId
-        ? { description: project.repoUrl ? "Only you can open it" : "Only you can open it, and it runs only on its device" }
+        ? project.repoUrl ? "Only you can open it" : "Only you can open it, and it runs only on its device"
         : undefined,
     );
 
@@ -270,15 +271,15 @@ export function useNewProjectFlow({
           branch &&
           knownBranch &&
           branch !== knownBranch &&
-          created.defaultBranch !== branch
+          created.defaultBranch !== branch &&
+          work.sameReader()
         ) {
           created = await updateProject
             .mutateAsync({ id: created.id, patch: { defaultBranch: branch } })
             .catch(() => created);
         }
       }
-      say(created);
-      work.done(() => finish(created));
+      work.done(() => say(created), () => finish(created));
     } catch (err) {
       work.failed(`${name} wasn't created`, err);
     }
@@ -305,8 +306,8 @@ export function useNewProjectFlow({
         clone: false,
         defaultBranch: input.defaultBranch?.trim() || undefined,
       });
-      say(created, { cloudReady: input.cloudReady });
-      work.done(() => finish(created, { cloudReady: input.cloudReady }));
+      const meta = { cloudReady: input.cloudReady };
+      work.done(() => say(created, meta), () => finish(created, meta));
     } catch (err) {
       work.failed(`${name} wasn't created`, err);
     }
@@ -322,12 +323,8 @@ export function useNewProjectFlow({
         targetId,
         folders: paths.map((path) => ({ path })),
       });
-      toast.success(
-        paths.length === 1
-          ? `Added ${basenameOfPath(paths[0]!)} to ${addFoldersFor.name}`
-          : `Added ${paths.length} folders to ${addFoldersFor.name}`,
-      );
-      work.done(onClose);
+      const added = paths.length === 1 ? basenameOfPath(paths[0]!) : `${paths.length} folders`;
+      work.done(() => projectNotice("success", `Added ${added} to ${addFoldersFor.name}`), onClose);
     } catch (err) {
       work.failed(`Nothing was added to ${addFoldersFor.name}`, err);
     }
@@ -344,10 +341,8 @@ export function useNewProjectFlow({
         targetId,
         path,
       });
-      toast.success(
-        `${locateFolder.folderName} is on ${targetById(targetId)?.name ?? "that machine"}`,
-      );
-      work.done(onClose);
+      const machine = targetById(targetId)?.name ?? "that machine";
+      work.done(() => projectNotice("success", `${locateFolder.folderName} is on ${machine}`), onClose);
     } catch (err) {
       work.failed(`${locateFolder.folderName} wasn't set`, err);
     }
@@ -363,10 +358,8 @@ export function useNewProjectFlow({
         path: path?.trim() || undefined,
         clone: Boolean(addLocationFor.repoUrl?.trim()),
       });
-      toast.success(
-        `${addLocationFor.name} is on ${targetById(targetId)?.name ?? "that machine"}`,
-      );
-      work.done(onClose);
+      const machine = targetById(targetId)?.name ?? "that machine";
+      work.done(() => projectNotice("success", `${addLocationFor.name} is on ${machine}`), onClose);
     } catch (err) {
       work.failed(`${addLocationFor.name} wasn't added to the machine`, err);
     }

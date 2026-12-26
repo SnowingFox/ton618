@@ -48,6 +48,7 @@ export function CloneToStep({
       <PaletteInput
         icon={<Folder className="size-4 shrink-0 text-muted-foreground-2" />}
         value={path}
+        readOnly={pending}
         onChange={(e) => onPathChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -253,6 +254,7 @@ export function CreateStep({
     <>
       <PaletteInput
         value={draft.name}
+        readOnly={pending}
         onChange={(e) => onNameChange(e.target.value)}
         onKeyDown={(e) =>
           listKeys(e, cursor, {
