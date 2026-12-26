@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { CoreProvider, createDefaultQueryClient, type PlatformAdapter, type ThreadCheckoutStatus } from "@ton618/core";
 import { Toaster, TooltipProvider } from "@ton618/ui";
+import { useLeavingCloud } from "../../cloud/use-leaving-cloud";
 import { WebNavigationProvider } from "../../navigation/web";
 import { SetupEnvironmentLine } from "../setup-environment-block";
 import { setupEnvironmentView } from "../setup-environment-model";
@@ -18,6 +19,11 @@ const platform: PlatformAdapter = {
 const status = JSON.parse(new URLSearchParams(window.location.search).get("status") ?? "{}") as ThreadCheckoutStatus;
 const view = setupEnvironmentView(status, { isCloud: true });
 
+/** What both menus that move a thread go by. */
+function Leaving(): React.JSX.Element {
+  return <output data-leaving={useLeavingCloud({ id: "t", runOn: "cloud" }).leaving} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <MemoryRouter>
     <CoreProvider platform={platform} queryClient={createDefaultQueryClient()} autoConnectWorkspaceEvents={false}>
@@ -25,6 +31,7 @@ createRoot(document.getElementById("root")!).render(
         <TooltipProvider>
           <div className="mx-auto max-w-[720px] p-6">
             {view && <SetupEnvironmentLine view={view} thread={{ id: "t", projectId: "p", targetId: "cloud", title: "New" }} />}
+            <Leaving />
           </div>
           <Toaster position="bottom-right" />
         </TooltipProvider>
