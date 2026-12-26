@@ -146,10 +146,10 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
           ))}
         </div>
         <div className="hidden overflow-x-auto @2xl:block">
-          <table className="w-full min-w-[600px] table-fixed border-collapse text-caption">
+          <table className="w-full min-w-[628px] table-fixed border-collapse text-caption">
             <thead className="border-b-[0.5px] border-border-1">
               <tr>
-                {header("time", "Time", "w-[112px]")}
+                {header("time", "Time", "w-[140px]")}
                 {header(null, "Thread · model")}
                 {header("tokens", "Tokens", "w-[132px] text-right")}
                 {header(null, "Cache", "w-[72px] text-right")}

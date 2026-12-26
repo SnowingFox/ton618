@@ -63,12 +63,22 @@ func TestUsageByMemberCountsWhatTheReaderSees(t *testing.T) {
 			out[r.Key] = r
 			cost, turns = cost+r.CostUSD, turns+r.Turns
 		}
-		all, err := store.QueryUsageAnalyticsForUser(ctx, "default", viewer, &from, &to, harness, 1)
+		all, err := store.QueryUsageAnalyticsForUser(ctx, "default", viewer, &from, &to, harness, "", 1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if all.Totals.TotalCostUSD != cost || all.Totals.TurnCount != turns {
 			t.Errorf("%s, %q: the members are %v in %d turns, the totals %v in %d", viewer, harness, cost, turns, all.Totals.TotalCostUSD, all.Totals.TurnCount)
+		}
+		// The turns of one member are what their row says.
+		for _, id := range []string{ada, bob, eve} {
+			one, err := store.QueryUsageAnalyticsForUser(ctx, "default", viewer, &from, &to, harness, id, 50)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r := out[id]; one.Totals.TotalCostUSD != r.CostUSD || one.Totals.TurnCount != r.Turns || one.Totals.ThreadCount != r.Sessions || int64(len(one.Turns)) != r.Turns {
+				t.Errorf("%s reads %d turns of %s, %+v, want %+v", viewer, len(one.Turns), id, one.Totals, r)
+			}
 		}
 		return out
 	}
@@ -84,5 +94,50 @@ func TestUsageByMemberCountsWhatTheReaderSees(t *testing.T) {
 	}
 	if codex := read(ada, "codex"); len(codex) != 1 || codex[bob].Turns != 2 {
 		t.Errorf("Codex alone: %+v", codex)
+	}
+}
+
+// A turn in the last instant of a day counts for that day everywhere, and one at midnight for the next.
+func TestUsageCountsATurnInOneDayOnly(t *testing.T) {
+	store := openTestDB(t)
+	ctx := context.Background()
+	if err := store.SeedLocalDefaults(ctx); err != nil {
+		t.Fatal(err)
+	}
+	u, err := store.CreateUser(ctx, protocol.User{WorkspaceID: "default", Name: "day", Email: "day-" + uuid.NewString()[:8] + "@t.test", Role: "member"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	midnight := time.Date(2020, 3, 2, 0, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{midnight.Add(-500 * time.Microsecond), midnight} {
+		th, err := store.CreateThread(ctx, protocol.Thread{WorkspaceID: "default", TargetID: "local-target", Title: "t", Harness: protocol.HarnessCodex, CreatedByUserID: u.ID, Visibility: "workspace"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.DeleteThread(context.Background(), th.ID) })
+		tr, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: u.ID, UserMessage: "x", Harness: protocol.HarnessCodex, Status: protocol.TurnStatusCompleted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.InsertTurnUsage(ctx, protocol.TurnUsage{TurnID: tr.ID, ThreadID: th.ID, ModelKey: "m", InputTokens: 100, CostUSD: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Pool().Exec(ctx, `UPDATE turn_usage SET created_at = $2 WHERE turn_id = $1`, tr.ID, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, from := range []time.Time{midnight.AddDate(0, 0, -1), midnight} {
+		to := from.AddDate(0, 0, 1)
+		all, err := store.QueryUsageAnalyticsForUser(ctx, "default", u.ID, &from, &to, "", "", 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, err := store.UsageByMember(ctx, "default", u.ID, &from, &to, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if all.Totals.TurnCount != 1 || len(all.Turns) != 1 || len(all.Daily) != 1 || all.Daily[0].Day != from.Format(time.DateOnly) || len(members) != 1 || members[0].Turns != 1 {
+			t.Errorf("%s: %d turns, %d rows, days %+v, members %+v; want one of each", from.Format(time.DateOnly), all.Totals.TurnCount, len(all.Turns), all.Daily, members)
+		}
 	}
 }

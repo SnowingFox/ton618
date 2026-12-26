@@ -41,9 +41,7 @@ describe("date helpers", () => {
     const to = new Date(bounds.to);
     expect(toLocalISODate(from)).toBe("2026-12-01");
     expect(from.getHours()).toBe(0);
-    expect(toLocalISODate(to)).toBe("2026-12-09");
-    expect(to.getHours()).toBe(23);
-    expect(to.getMinutes()).toBe(59);
+    expect(to).toEqual(new Date(2026, 11, 10)); // not counted itself
   });
 
   test("month grid is padded to whole weeks starting Sunday", () => {
@@ -73,7 +71,7 @@ describe("the range of a request", () => {
 
   test("own days are whole local days, at most the last year of them", () => {
     const { from, to } = rangeBounds({ range: "custom", from: "2026-12-01", to: "2026-12-09" });
-    expect([toLocalISODate(new Date(from)), toLocalISODate(new Date(to))]).toEqual(["2026-12-01", "2026-12-09"]);
+    expect([toLocalISODate(new Date(from)), toLocalISODate(new Date(to))]).toEqual(["2026-12-01", "2026-12-10"]);
     expect(customRange("2026-12-09", "2026-12-01")).toEqual({ range: "custom", from: "2026-12-01", to: "2026-12-09" });
     expect(customRange("2024-02-01", "2026-05-01")).toEqual({ range: "custom", from: "2025-05-02", to: "2026-05-01" });
   });

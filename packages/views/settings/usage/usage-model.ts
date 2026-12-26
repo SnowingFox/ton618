@@ -49,14 +49,13 @@ export function orderDays(a: string, b: string): { from: string; to: string } {
   return a <= b ? { from: a, to: b } : { from: b, to: a };
 }
 
-/** Local-day bounds as RFC3339 instants, so a custom range covers whole local days. */
+/** Whole local days as RFC3339 instants, up to the midnight after the last one, which is not counted. */
 export function localDayBounds(from: string, to: string): { from: string; to: string } | undefined {
   const ordered = orderDays(from, to);
   const start = parseLocalISODate(ordered.from);
   const end = parseLocalISODate(ordered.to);
   if (!start || !end) return undefined;
-  const endOfDay = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59, 59, 999);
-  return { from: start.toISOString(), to: endOfDay.toISOString() };
+  return { from: start.toISOString(), to: new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1).toISOString() };
 }
 
 const DAY_MS = 86_400_000;

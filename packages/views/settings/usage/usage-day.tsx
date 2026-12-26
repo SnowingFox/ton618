@@ -35,10 +35,12 @@ export function costRows(rows: readonly UsageBreakdownRow[], label: (row: UsageB
   return { rows: sorted.map((r) => ({ key: r.key, label: label(r), hint: otherCounts(r), values: sum([r]) })), rest: (from: number) => sum(sorted.slice(from)) };
 }
 
+export const memberName = (m: Pick<UsageBreakdownRow, "key" | "label">) => m.label || (m.key ? "A former member" : "Unattributed");
+
 /** Who the turns are from. One person alone is no split. */
 export function MemberRows({ members, count }: { members: readonly UsageBreakdownRow[] | undefined; count?: boolean }): React.JSX.Element | null {
   if (!members || members.length < 2) return null;
-  return <DetailRows title="Members" {...costRows(members, (m) => m.label || (m.key ? "A former member" : "Nobody"), count ? (m) => m.turns : undefined)} />;
+  return <DetailRows title="Members" {...costRows(members, (m) => memberName(m), count ? (m) => m.turns : undefined)} />;
 }
 
 /** One column of the Models chart: which models and whose turns it was. */

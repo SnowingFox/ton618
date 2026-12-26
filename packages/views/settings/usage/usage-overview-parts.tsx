@@ -73,10 +73,10 @@ export interface DetailRow {
 const MOST_ROWS = 6;
 
 /** What a number is made of: names with one or two numbers. `rest` sums up those that have no place. */
-export function DetailRows({ title, rows, rest }: { title?: string; rows: readonly DetailRow[]; rest?: (hidden: number) => readonly string[] }): React.JSX.Element | null {
+export function DetailRows({ title, rows, rest, most = MOST_ROWS }: { title?: string; rows: readonly DetailRow[]; rest?: (from: number) => readonly string[]; most?: number }): React.JSX.Element | null {
   if (rows.length === 0) return null;
-  const all = !rest || rows.length <= MOST_ROWS + 1;
-  const shown: readonly DetailRow[] = all ? rows : [...rows.slice(0, MOST_ROWS), { key: "\0rest", label: `${rows.length - MOST_ROWS} more`, values: rest(MOST_ROWS) }];
+  const all = !rest || rows.length <= most + 1;
+  const shown: readonly DetailRow[] = all ? rows : [...rows.slice(0, most), { key: "\0rest", label: `${rows.length - most} more`, values: rest(most) }];
   return (
     <section aria-label={title} className="flex flex-col gap-2 border-t-[0.5px] border-border-1 pt-3 text-caption">
       {title && <h3 className="text-muted-foreground-2">{title}</h3>}

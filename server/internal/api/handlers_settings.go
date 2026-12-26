@@ -242,11 +242,12 @@ func (s *Server) handleGetUsage(w http.ResponseWriter, r *http.Request) {
 		rangeParam = "custom"
 	}
 
-	analytics, err := s.db.QueryUsageAnalyticsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter, limit)
+	analytics, err := s.db.QueryUsageAnalyticsForUser(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter, strings.TrimSpace(q.Get("member")), limit)
 	if err != nil {
 		handleDBError(w, err, "query usage analytics failed")
 		return
 	}
+	// All of them, also when only the turns of one are asked for: it is what a reader chooses from.
 	if analytics.ByMember, err = s.db.UsageByMember(r.Context(), s.callerWorkspaceID(r), s.callerUserID(r), fromTime, toTime, harnessFilter); err != nil {
 		handleDBError(w, err, "query usage analytics failed")
 		return
@@ -269,7 +270,7 @@ func parseUsageQueryTime(raw string, endOfDay bool) (time.Time, error) {
 	if t, err := time.Parse("2006-01-02", raw); err == nil {
 		t = t.UTC()
 		if endOfDay {
-			t = t.Add(24*time.Hour - time.Nanosecond)
+			t = t.Add(24 * time.Hour) // the end itself is not counted
 		}
 		return t, nil
 	}

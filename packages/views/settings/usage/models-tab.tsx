@@ -2,6 +2,7 @@ import * as React from "react";
 import { useBillingAccount, useUsage, type UsageBreakdownRow } from "@ton618/core";
 import { ModelName, Notice, NoticeAction, SettingsCard, cn } from "@ton618/ui";
 import { AppLink } from "../../navigation";
+import { BilledMembers } from "./billed-members";
 import { creditsLeft } from "./credits-left";
 import { MonthlyBudget } from "./monthly-budget";
 import { useModelNames, useRangeSummary } from "./use-usage-page";
@@ -49,6 +50,7 @@ export function ModelsTab({ range }: { range: UsageRangeState }): React.JSX.Elem
               summary && summary.totals.unpricedTokens > 0 && ["Tokens without a price", <span key="unpriced" title={summary.totals.unpricedModels.join(", ")}>{formatTokenCount(summary.totals.unpricedTokens)}</span>],
             ]}
           />
+          <BilledMembers summary={summary} all={usageAddress({ range, page: "turns" })} />
           <MonthlyBudget />
         </>
       ),

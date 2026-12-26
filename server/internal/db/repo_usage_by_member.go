@@ -10,6 +10,14 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
+// memberOfTurn is who a turn counts for: who sent it, else who made its thread.
+const memberOfTurn = `COALESCE(NULLIF(tr.user_id, ''), th.created_by_user_id, '')`
+
+// usageFilterSQL keeps the turns of a harness and of a member; an empty value keeps all.
+func usageFilterSQL(harness, member string) string {
+	return `(` + harness + ` = '' OR tr.harness = ` + harness + `) AND (` + member + ` = '' OR ` + memberOfTurn + ` = ` + member + `)`
+}
+
 // UsageByMember is what each person's turns used, for the same turns as QueryUsageAnalyticsForUser: a turn belongs to who
 // sent it, else to who made its thread. The key is empty for a turn of nobody.
 func (d *DB) UsageByMember(ctx context.Context, workspaceID, viewerUserID string, fromTime, toTime *time.Time, harnessFilter string) ([]protocol.UsageBreakdownRow, error) {
@@ -18,7 +26,7 @@ func (d *DB) UsageByMember(ctx context.Context, workspaceID, viewerUserID string
 	}
 	rows, err := d.pool.Query(ctx, `
 		SELECT
-			COALESCE(NULLIF(tr.user_id, ''), th.created_by_user_id, '') AS member,
+			`+memberOfTurn+` AS member,
 			COALESCE(MAX(NULLIF(us.name, '')), MAX(NULLIF(us.email, '')), ''),
 			COALESCE(SUM(u.total_tokens), 0)::bigint,
 			COALESCE(SUM(u.input_tokens), 0)::bigint,
@@ -34,7 +42,7 @@ func (d *DB) UsageByMember(ctx context.Context, workspaceID, viewerUserID string
 		WHERE th.workspace_id = $1
 			AND `+visibleUsageSQL("$5")+`
 			AND ($2::timestamptz IS NULL OR u.created_at >= $2)
-			AND ($3::timestamptz IS NULL OR u.created_at <= $3)
+			AND ($3::timestamptz IS NULL OR u.created_at < $3)
 			AND ($4 = '' OR tr.harness = $4)
 		GROUP BY member
 		ORDER BY COUNT(DISTINCT u.turn_id) DESC, member`, workspaceID, fromTime, toTime, harnessFilter, viewerUserID)

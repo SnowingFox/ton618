@@ -72,12 +72,56 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
       return text;
     };
     await number(t, "Credits left").getByText("$87.40").waitFor();
-    expect(await behind("Cost")).toContain("Billed by ton618 $33.40 Of that for Cloud $4.30 Your own plans, estimated $379.20 Per turn $0.31");
+    expect(await behind("Cost")).toContain("Billed by ton618 $33.40 Of that for Cloud $4.30 Your own plans, estimated $379.20 Per turn $0.31 Billed, by member Lee Park $23.38 Noa Weiss $10.02 All ");
     expect(await behind("Tokens")).toBe("Cache read 1.06B Input 71M Output 34M Cache write 66M Reasoning 9M From cache 89% Project work 992M Private work 248M");
     expect(await behind("Turns")).toBe("Sessions 118 Harnesses Claude Code 916 $282.80 Codex 351 $96.40 OpenCode 51 $33.40 Members Lee Park 923 $288.82 Noa Weiss 395 $123.78");
     expect(await behind("Credits left")).toBe("Plan $67.40 of $100, again Jan 11 Balance $20 Billing");
     await t.close();
   }, 30_000);
+
+  test("an admin sees who spends the credits, and every member's turns; a member only the turns", async () => {
+    const names = ["Lee Park", "Noa Weiss", "Sam Ortiz", "Ida Lund", "Max Roth", "Eva Klein", "Tom Hale", "Una Berg"];
+    const [one] = SUMMARY.splits.member, micros = (i) => (8 - i) * 1e6;
+    const member = names.map((label, i) => ({ ...one, key: `u${i}`, label, totals: { ...one.totals, billedMicros: micros(i) } }));
+    const usage = (route, url) => route.fulfill({ json: { ...USAGE, turns: url.searchParams.get("member") ? USAGE.turns.slice(0, 3) : USAGE.turns, byMember: names.slice(0, 7).map((label, i) => ({ ...USAGE.byMember[0], key: `u${i}`, label })) } });
+    const answers = { "/api/usage": usage, "/api/usage/summary": { ...SUMMARY, splits: { ...SUMMARY.splits, member } } };
+    const t = await open("/settings/usage?range=7d", { answers });
+    await number(t, "Credits left").getByText("$87.40").waitFor();
+    await number(t, "Cost").click();
+    const card = t.page.getByRole("dialog", { name: "Cost" });
+    expect(await flat(card.getByRole("region", { name: "Billed, by member" }))).toBe("Billed, by member Lee Park $8.00 Noa Weiss $7.00 Sam Ortiz $6.00 Ida Lund $5.00 Max Roth $4.00 3 more $6.00");
+    await card.getByRole("link", { name: "All" }).click();
+    await t.page.locator('[data-slot="usage-turns"]').getByText("1–20 of 46").waitFor();
+    expect(t.where()).toBe("/settings/usage/turns?range=7d");
+    const filter = t.page.getByRole("button", { name: "Filter by member" });
+    await filter.click();
+    await t.page.getByRole("menuitemradio", { name: "Una Berg" }).waitFor();
+    // The last one spent credits only in threads that this reader can't open.
+    expect((await t.page.getByRole("menuitemradio").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim())).toEqual(["All members", ...names.map((name, i) => `${name} $${8 - i}.00`)]);
+    await t.page.getByRole("menuitemradio", { name: "Noa Weiss" }).click();
+    await t.page.locator('[data-slot="usage-turns"] tbody tr').nth(3).waitFor({ state: "detached" });
+    expect([await filter.innerText(), t.asked.filter((p) => p.startsWith("/api/usage?") && p.includes("member=u1")).length]).toEqual(["Noa Weiss", 1]);
+    await t.close();
+    const m = await open("/settings/usage", { answers: { ...answers, "/api/auth/me": { ...ANSWERS["/api/auth/me"], role: "member" } } });
+    await number(m, "Credits left").getByText("$87.40").waitFor();
+    await number(m, "Cost").click();
+    await m.page.getByRole("dialog", { name: "Cost" }).getByText("Billed by ton618").waitFor();
+    expect(await m.page.getByText("Billed, by member").count()).toBe(0);
+    await m.page.goto("https://fixture.invalid/settings/usage/turns");
+    await m.page.getByRole("button", { name: "Filter by member" }).click();
+    expect(await m.page.getByRole("menuitemradio", { name: "$" }).count()).toBe(0);
+    await m.close();
+    // Alone, there is nothing to choose and nobody to name.
+    const alone = await open("/settings/usage", { answers: { "/api/usage": { ...USAGE, byMember: USAGE.byMember.slice(0, 1) }, "/api/usage/summary": { ...SUMMARY, splits: { ...SUMMARY.splits, member: [one] } } } });
+    await number(alone, "Credits left").getByText("$87.40").waitFor();
+    await number(alone, "Cost").click();
+    await alone.page.getByRole("dialog", { name: "Cost" }).getByText("Billed by ton618").waitFor();
+    expect(await alone.page.getByText("Billed, by member").count()).toBe(0);
+    await alone.page.goto("https://fixture.invalid/settings/usage/turns");
+    await alone.page.locator('[data-slot="usage-turns"]').waitFor();
+    expect(await alone.page.getByRole("button", { name: "Filter by member" }).count()).toBe(0);
+    await alone.close();
+  }, 40_000);
 
   test("a budget is set, kept and cleared behind the cost, and Escape closes only its field", async () => {
     const t = await open("/settings/usage");
@@ -152,6 +196,14 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     await t.page.getByRole("tab", { name: "Codex" }).click();
     await t.page.waitForTimeout(200);
     expect(t.asked.filter((p) => p.includes("harness=codex")).length).toBe(1);
+    // The longest time of a year keeps its distance from the thread's name.
+    const room = await t.page.locator('[data-slot="usage-turns"] tbody tr').first().evaluate((row) => {
+      const text = document.createRange();
+      row.cells[0].textContent = "Dec 28, 10:58 PM";
+      text.selectNodeContents(row.cells[0]);
+      return row.cells[1].querySelector("a").getBoundingClientRect().left - text.getBoundingClientRect().right;
+    });
+    expect(room).toBeGreaterThanOrEqual(24);
     expect(t.errors).toEqual([]);
     await t.close();
     const h = await open("/settings/usage/history");
@@ -159,6 +211,8 @@ describe.skipIf(!hasChromium())("Settings › Usage", () => {
     await page.locator('[data-slot="sandbox-history-row"]').first().waitFor();
     expect(await page.evaluate((el) => [...el.children].map((c) => c.dataset.slot))).toEqual(["settings-page-header", "sandbox-history"]);
     expect(h.asked.filter((p) => p.startsWith("/api/usage"))).toEqual([]);
+    const ran = await page.locator('[data-slot="sandbox-history-row"] > span:first-child > span:last-child').allInnerTexts();
+    expect([ran.length > 5, ran.filter((x) => !/^(\d+h( \d+m)?|\d+m|\d+s|—)$/.test(x))]).toEqual([true, []]);
     expect(h.errors).toEqual([]);
     await h.close();
   }, 30_000);

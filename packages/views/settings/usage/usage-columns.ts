@@ -39,10 +39,10 @@ const inside = (from: Date, to: Date, { from: first, to: last }: Counted) => ({
   to: last && Date.parse(last) < to.getTime() ? last : to.toISOString(),
 });
 
-/** From the first to the last of these days. Turns are counted by days in UTC. */
-export const utcDays = (first: string, last: string, counted: Counted) => inside(new Date(`${first}T00:00:00.000Z`), new Date(`${last}T23:59:59.999Z`), counted);
+/** From the first of these days up to the midnight after the last one. Turns are counted by days in UTC. */
+export const utcDays = (first: string, last: string, counted: Counted) => inside(new Date(`${first}T00:00:00.000Z`), new Date(Date.parse(`${last}T00:00:00.000Z`) + 86_400_000), counted);
 
-/** The same for sandboxes, which are counted by the days of the reader, up to the midnight after the last one. */
+/** The same for sandboxes, which are counted by the days of the reader. */
 export function localDays(first: string, last: string, counted: Counted) {
   const from = parseLocalISODate(first)!, to = parseLocalISODate(last)!;
   return inside(from, new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1), counted);

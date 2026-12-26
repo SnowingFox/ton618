@@ -17,7 +17,7 @@ test("a day has its own column until there are too many, and no day is lost", ()
 
 test("a column asks for its own days, but never for more than was counted", () => {
   const counted = { from: "2026-12-01T09:00:00.000Z", to: "2026-12-05T10:00:00.000Z" };
-  expect(utcDays("2026-12-02", "2026-12-03", counted)).toEqual({ from: "2026-12-02T00:00:00.000Z", to: "2026-12-03T23:59:59.999Z" });
+  expect(utcDays("2026-12-02", "2026-12-03", counted)).toEqual({ from: "2026-12-02T00:00:00.000Z", to: "2026-12-04T00:00:00.000Z" });
   expect(utcDays("2026-12-01", "2026-12-05", counted)).toEqual(counted);
   const { from, to } = localDays("2026-12-02", "2026-12-03", {});
   expect([new Date(from), new Date(to)]).toEqual([new Date(2026, 11, 2), new Date(2026, 11, 4)]);
