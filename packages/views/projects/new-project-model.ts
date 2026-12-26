@@ -577,18 +577,6 @@ export function threadCreateCwd(
   return effectiveCwd || undefined;
 }
 
-/** Subtitle of a device in the composer's machine menu while a project is selected. */
-export function machineSubtitleForProject(
-  project: (ProjectWithLocations & Pick<Project, "repoUrl">) | null | undefined,
-  targetId: string,
-): string | null {
-  if (!project) return null;
-  const loc = locationOnTarget(project, targetId);
-  if (loc) return compactPath(loc.path);
-  if (project.repoUrl?.trim()) return "Clones on first run";
-  return null;
-}
-
 /** Composer project search: name, then path/repo matches. */
 export function filterProjects<T extends Pick<Project, "name" | "cwd" | "repoUrl">>(
   projects: readonly T[],

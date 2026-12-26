@@ -36,6 +36,7 @@ async function open({ width = 1440, dark = false } = {}) {
     data: {
       "/api/auth/whoami": user, "/api/auth/me": user, "/api/auth/providers": { localMode: false }, "/api/workspaces": user.workspaces,
       "/api/bootstrap": { user: { id: "a" }, workspace: user.workspaces[0] }, "/api/projects": [project], "/api/threads": threads,
+      "/api/preferences": { themeMode: dark ? "dark" : "light", codeFontSize: 13, diffView: "unified", diffColors: "red-green", bgEffect: "none", enterToSend: true },
       "/api/cloud": { enabled: true, sizes: [], limits: {} }, "/api/fleet/summary": { threads: [], captains: [], totalThreads: 0, workingCount: 0 },
       "/api/targets": [{ id: "mac", nodeId: "n", kind: "local", status: "online", name: "Studio Mac", defaultCwd: "/w", isDefault: true }],
     },
@@ -45,8 +46,8 @@ async function open({ width = 1440, dark = false } = {}) {
       return { json: { pullRequests: [pr] } };
     },
   });
-  if (width < 700) await t.page.getByRole("button", { name: /sidebar|menu|navigation/i }).first().click();
-  return { ...t, asked, rows: t.page.locator('[data-slot="sidebar-branch-group"]') };
+  if (width < 700) await t.page.getByRole("button", { name: "Open menu" }).first().click();
+  return { ...t, asked, rows: t.page.locator('[data-slot="sidebar-branch-group"]:visible') };
 }
 
 describe.skipIf(!SHOTS || !hasChromium())("pictures", () => {

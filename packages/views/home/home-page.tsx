@@ -1,8 +1,8 @@
 import * as React from "react";
 import { CLOUD_AUTO_TARGET_ID } from "../common/cloud-target";
-import { PlaceProblem } from "../projects/place-problem";
-import { DEVICES_UNKNOWN, DEVICE_ONLY_HINT, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace } from "../projects/project-access-model";
-import { CloudPlaceItem } from "./cloud-place-item";
+import { DEVICES_UNKNOWN, PROJECT_GONE, newThreadVisibility, pickedProject, startPlace, staysOnComputer } from "../projects/project-access-model";
+import { isAway } from "../devboxes/devbox-utils";
+import { IN_CLOUD, MachineMenu, OnlyYouLock, menuComputer } from "../projects/machine-menu";
 import {
   Check,
   ChevronDown,
@@ -92,47 +92,13 @@ import {
 import { useNavigation } from "../navigation";
 import { BranchPicker, type BranchPickerSelection } from "../git/branch-picker";
 import { AddDeviceDialog } from "../machines/devices-section";
-import { getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { AddProjectDialog } from "../projects/add-project-dialog";
 import { ComposerProjectPicker } from "../projects/composer-project-picker";
-import { machineSubtitleForProject, projectCwdOnTarget, targetForPickedProject, threadCreateCwd, userCloudReadinessForProject } from "../projects/new-project-model";
+import { projectCwdOnTarget, targetForPickedProject, threadCreateCwd, userCloudReadinessForProject } from "../projects/new-project-model";
 import { TopBar } from "../shell/topbar";
-import { LocalWorkRow, useLocalWorkOffer } from "../cloud/local-work-offer";
+import { useLocalWorkOffer } from "../cloud/local-work-offer";
 import { useCloudModel } from "./use-cloud-model";
 
-
-function TargetKindIcon({
-  kind,
-  className,
-}: {
-  kind: ExecutionTarget["kind"];
-  className?: string;
-}): React.JSX.Element {
-  switch (kind) {
-    case "ssh":
-      return <Server className={className} />;
-    case "docker":
-      return <Container className={className} />;
-    case "local":
-    default:
-      return <Laptop className={className} />;
-  }
-}
-
-function targetStatusDotClass(status: ExecutionTarget["status"]): string {
-  switch (status) {
-    case "online":
-      return "bg-success";
-    case "probing":
-      return "animate-pulse bg-muted-foreground-2";
-    case "error":
-      return "bg-destructive";
-    case "offline":
-    case "unknown":
-    default:
-      return "bg-muted-foreground-3";
-  }
-}
 
 export function HomePage(): React.JSX.Element {
   const nav = useNavigation();
@@ -190,7 +156,6 @@ export function HomePage(): React.JSX.Element {
   const [branchPickerOpen, setBranchPickerOpen] = React.useState(false);
   const [addProjectOpen, setAddProjectOpen] = React.useState(false);
   const [addDeviceOpen, setAddDeviceOpen] = React.useState(false);
-  const [targetMenuOpen, setTargetMenuOpen] = React.useState(false);
   const [visibilityChoice, setVisibilityChoice] = React.useState<
     "workspace" | "private" | null
   >(null);
@@ -257,6 +222,9 @@ export function HomePage(): React.JSX.Element {
       selectedProject?.defaultBranch ||
       "main";
 
+  const onOneComputer = staysOnComputer(selectedProject);
+  const offline = isAway(activeTarget);
+  const cloudBranch = selectedProject?.repoUrl?.trim() ? selectedProject.defaultBranch || "main" : undefined;
   const localWork = useLocalWorkOffer(selectedProject, isCloudAuto);
   useCloudModel({ onCloud: isCloudAuto, models, harness, modelKey, routeId, setModel });
   const selectedModelEntry = findModelEntry(models, modelKey, routeId);
@@ -309,6 +277,7 @@ export function HomePage(): React.JSX.Element {
         toast.error(placeProblem);
         return;
       }
+      if (offline) return; // the chip says so, and the text stays
       if (!isCloudAuto && !activeTarget) {
         toast.error("No machine available. Add one on the Devices page first.");
         return;
@@ -390,7 +359,7 @@ export function HomePage(): React.JSX.Element {
           branch: isCloudAuto
             ? selectedProject?.defaultBranch || undefined
             : currentBranch || undefined,
-          createWorktree: !isCloudAuto && createWorktree && !isFolder,
+          createWorktree: !isCloudAuto && !onOneComputer && createWorktree && !isFolder,
           harness,
           modelKey: resolvedModel?.key || modelKey || "claude-sonnet-4-5",
           routeId: resolvedModel?.routeId || routeId || "default",
@@ -431,9 +400,11 @@ export function HomePage(): React.JSX.Element {
       isCloudAuto,
       isFolder,
       localWork.input,
+      onOneComputer,
       modelKey,
       models,
       nav,
+      offline,
       permissionMode,
       placeLoading,
       placeProblem,
@@ -491,159 +462,25 @@ export function HomePage(): React.JSX.Element {
               onManage={() => nav.push("/projects")}
             />
 
-            {/* TargetSelect: where it runs, Cloud first, then your devices */}
-            <DropdownMenu open={targetMenuOpen} onOpenChange={setTargetMenuOpen}>
-              <DropdownMenuTrigger
-                render={
-                  <button
-                    type="button"
-                    data-slot="target-select"
-                    className="inline-flex h-7 max-w-[205px] cursor-pointer items-center gap-1.5 rounded-md px-2 text-caption font-medium text-foreground/90 transition-colors outline-none hover:bg-secondary hover:text-foreground sm:max-w-[250px]"
-                  />
-                }
-              >
-                {(placeLoading || projectState === "loading") && !deviceChosen ? (
-                  <>
-                    <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-                    <Skeleton className="h-3.5 w-14" />
-                  </>
-                ) : isCloudAuto ? (
-                  <>
-                    <Cloud className="size-3.5 shrink-0 text-foreground/80" />
-                    <span className="truncate">Cloud</span>
-                  </>
-                ) : activeTarget ? (
-                  <>
-                    <TargetKindIcon
-                      kind={activeTarget.kind}
-                      className="size-3.5 shrink-0 text-foreground/80"
-                    />
-                    <span className="truncate">{activeTarget.name}</span>
-                    <span
-                      data-slot="target-status-dot"
-                      aria-label={activeTarget.status}
-                      className={cn(
-                        "size-1.5 shrink-0 rounded-full",
-                        targetStatusDotClass(activeTarget.status),
-                      )}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Laptop className="size-3.5 shrink-0 text-muted-foreground-2" />
-                    <span className="text-muted-foreground-2">
-                      Select machine
-                    </span>
-                  </>
-                )}
-                <ChevronDown className="size-3 shrink-0 text-muted-foreground-2" />
-              </DropdownMenuTrigger>
-
-              <DropdownMenuContent align="start" className="w-60">
-                <DropdownMenuLabel>Machine</DropdownMenuLabel>
-
-                <CloudPlaceItem
-                  config={cloudConfig}
-                  loading={cloudConfigQuery.isLoading}
-                  selected={isCloudAuto}
-                  unavailable={projectPlaceProblem(selectedProject, "cloud") && DEVICE_ONLY_HINT}
-                  onSelect={() => {
-                    setSelectedTargetId(CLOUD_AUTO_TARGET_ID);
-                    setTargetMenuOpen(false);
-                  }}
-                />
-
-                {targets.length === 0 && !targetsQuery.isLoading ? (
-                  // No device yet: one quiet entry that opens Add a device.
-                  <DropdownMenuItem
-                    data-slot="add-device-entry"
-                    onClick={() => {
-                      setTargetMenuOpen(false);
-                      setAddDeviceOpen(true);
-                    }}
-                  >
-                    <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
-                    <span className="flex-1 truncate text-foreground">Add a device</span>
-                    <Plus className="size-3.5 shrink-0 text-muted-foreground-2" />
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuSub>
-                    <DropdownMenuSubTrigger>
-                      <MonitorSmartphone className="size-3.5 shrink-0 text-muted-foreground-1" />
-                      <span className="flex-1 truncate text-foreground">
-                        Other devices
-                      </span>
-                      {!isCloudAuto && activeTarget && (
-                        <Check className="size-3.5 shrink-0 text-foreground" />
-                      )}
-                      <span className="text-caption text-muted-foreground-2 tabular-nums">
-                        {targets.length}
-                      </span>
-                    </DropdownMenuSubTrigger>
-
-                    <DropdownMenuSubContent sideOffset={6} className="w-64">
-                      {targets.map((target) => {
-                        const isSelected = !isCloudAuto && activeTarget?.id === target.id;
-                        return (
-                          <DropdownMenuItem
-                            key={target.id}
-                            disabled={Boolean(projectPlaceProblem(selectedProject, target))}
-                            onClick={() => selectTarget(target)}
-                            className="flex items-start gap-2 py-1.5"
-                          >
-                            <TargetKindIcon
-                              kind={target.kind}
-                              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground-2"
-                            />
-                            <div className="flex min-w-0 flex-1 flex-col">
-                              <span className="flex items-center gap-1.5 font-medium text-foreground">
-                                <span className="truncate">{target.name}</span>
-                                <span
-                                  aria-label={target.status}
-                                  className={cn(
-                                    "size-1.5 shrink-0 rounded-full",
-                                    targetStatusDotClass(target.status),
-                                  )}
-                                />
-                              </span>
-                              <span className="truncate text-micro text-muted-foreground-2">
-                                {machineSubtitleForProject(selectedProject, target.id) ??
-                                  getDevboxSubtitle(target)}
-                              </span>
-                            </div>
-                            {isSelected && (
-                              <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" />
-                            )}
-                          </DropdownMenuItem>
-                        );
-                      })}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => {
-                          setTargetMenuOpen(false);
-                          setAddDeviceOpen(true);
-                        }}
-                        className="text-muted-foreground-1 hover:text-foreground"
-                      >
-                        <Plus className="size-3.5" />
-                        <span>Add a device…</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        onClick={() => nav.push("/devices")}
-                        className="text-muted-foreground-1 hover:text-foreground"
-                      >
-                        <Settings2 className="size-3.5" />
-                        <span>Manage devices</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuSubContent>
-                  </DropdownMenuSub>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <MachineMenu
+              slot="target-select"
+              className="max-w-[205px] sm:max-w-[250px]"
+              value={isCloudAuto ? IN_CLOUD : activeTarget?.id}
+              loading={(placeLoading || projectState === "loading") && !deviceChosen}
+              cloud={cloudEnabled}
+              computers={targets.map((t) => menuComputer(t))}
+              fixed={onOneComputer}
+              problem={placeProblem}
+              branch={cloudBranch}
+              localWork={localWork}
+              onPick={(value) => setSelectedTargetId(value === IN_CLOUD ? CLOUD_AUTO_TARGET_ID : value)}
+              onAddDevice={() => setAddDeviceOpen(true)}
+            />
 
             {/* Right-aligned Visibility toggle + RepoBranchSelect */}
             <div className="ml-auto flex items-center gap-1">
-              {allowPrivateThreads && (
+              {onlyYou && <OnlyYouLock />}
+              {allowPrivateThreads && !onlyYou && (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -651,9 +488,7 @@ export function HomePage(): React.JSX.Element {
                         type="button"
                         data-slot="thread-visibility-toggle"
                         aria-pressed={threadVisibility === "private"}
-                        aria-disabled={onlyYou || undefined}
                         onClick={() =>
-                          !onlyYou &&
                           setVisibilityChoice(
                             threadVisibility === "private"
                               ? "workspace"
@@ -682,16 +517,20 @@ export function HomePage(): React.JSX.Element {
                     )}
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    {onlyYou
-                      ? "Only you can open this project, so its threads are private"
-                      : threadVisibility === "private"
+                    {threadVisibility === "private"
                       ? "Private thread — only visible to you"
                       : "Team thread — visible to workspace members"}
                   </TooltipContent>
                 </Tooltip>
               )}
 
-              {!isCloudAuto && (
+              {isCloudAuto && cloudBranch && (
+                <span data-slot="branch-select" className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 font-mono text-caption font-medium text-muted-foreground-1">
+                  <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-2" />
+                  <span className="max-w-[110px] truncate sm:max-w-[140px]">{cloudBranch}</span>
+                </span>
+              )}
+              {!isCloudAuto && !onOneComputer && (
                 isFolder ? (
                   <span
                     data-slot="branch-select"
@@ -747,9 +586,6 @@ export function HomePage(): React.JSX.Element {
             </div>
           </div>
 
-          <PlaceProblem className="mb-2 px-1">{placeProblem}</PlaceProblem>
-          {!placeProblem && <LocalWorkRow offer={localWork} className="mb-2 px-1" />}
-
           {/* Credits only where they matter: an Official model or Cloud on a server
               that bills them, and the workspace can't pay (TON-92). */}
           <ComposerCreditsNotice
@@ -769,7 +605,7 @@ export function HomePage(): React.JSX.Element {
               clearDraft(draftKey);
               clearAttachments(draftKey);
             }}
-            isSubmitting={createThread.isPending || projectState === "loading" || (placeLoading && !targetsQuery.isError)}
+            isSubmitting={createThread.isPending || offline || Boolean(placeProblem) || projectState === "loading" || (placeLoading && !targetsQuery.isError)}
             target={activeTarget}
             cwd={effectiveCwd}
             harness={harness}

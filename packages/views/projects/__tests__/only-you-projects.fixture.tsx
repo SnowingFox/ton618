@@ -100,6 +100,8 @@ openPersonStorage("u", "u"); // the app does it before it shows any page: drafts
 const queryClient = createDefaultQueryClient();
 /** A test calls it when it changed a project "in another tab": what the server's event does here. */
 (window as unknown as { projectsUpdated: () => void }).projectsUpdated = () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never);
+/** The same for a computer that goes offline or comes back. */
+(window as unknown as { computerChanged: (status: string) => void }).computerChanged = (status) => applyWorkspaceEventToQueryClient(queryClient, { type: "node.status", nodeId: "n-mac", status } as never);
 
 createRoot(document.getElementById("root")!).render(
   <MemoryRouter>
