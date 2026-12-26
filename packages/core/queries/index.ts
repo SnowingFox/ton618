@@ -15,6 +15,7 @@ export * from "./cloud-end-question";
 export { useCloudSandboxEvents, type CloudSandboxEvents } from "./cloud-sandbox-events";
 export * from "./shared-work";
 export { sameScope } from "./reader-scope";
+export { isThreadRefusal } from "./thread-access-loss";
 export * from "./admin";
 export * from "./turn-hold";
 export * from "./github";

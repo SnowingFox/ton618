@@ -271,7 +271,18 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     await t.page.route("**/api/cloud/sandboxes/sbx_1", (route) => route.fulfill({ status: 403, json: { code: "forbidden", error: "not yours to see" } }));
     await PLACES["the memory row"][1](t);
     await t.page.getByText("not yours to see").first().waitFor();
-    expect([await t.item("End").count(), await t.item("Confirm: end").count(), t.kills]).toEqual([1, 0, []]);
+    await row(t).waitFor(); // read again, and the menu closed with the old one
+    expect([await t.item("Confirm: end").count(), t.kills]).toEqual([0, []]);
+    await t.close();
+  }, 30_000);
+
+  test("the operator's page keeps the question when it names less than the answer", async () => {
+    const t = await open("/admin/cloud", { ...hidden, thread: undefined, threadId: undefined });
+    t.server.details = async () => ({ ...DISK, ...hidden });
+    await PLACES["the operator's page"][1](t);
+    await t.page.getByText("End this sandbox?").waitFor();
+    await t.page.waitForTimeout(500);
+    expect([await t.page.getByText("End this sandbox?").count(), t.kills]).toEqual([1, []]);
     await t.close();
   }, 30_000);
 

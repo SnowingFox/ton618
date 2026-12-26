@@ -20,7 +20,7 @@ async function open(count, { width = 1280, dark = false } = {}) {
   page.setDefaultTimeout(6000);
   const errors = [], asked = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const server = { count, fails: false, wait: undefined, refuses: undefined, reads: 0 };
+  const server = { count, fails: false, wait: undefined, refuses: undefined, reads: 0, down: false };
   const REFUSED = { code: "not_found", error: "sandbox not found" };
   const slice = (before, limit) => {
     const all = Array.from({ length: before - 1 }, (_, i) => event(i + 1));
@@ -38,6 +38,7 @@ async function open(count, { width = 1280, dark = false } = {}) {
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "agent37", label: "Agent37", available: true, metrics: false, logs: false }, sizes: [], limits: {} });
     if (p === "/api/cloud/sandboxes/sbx_1") {
       server.reads += 1;
+      if (server.down) return json({ code: "internal_error", error: "The database is away" }, 503);
       if (server.refuses === "all") return json(REFUSED, 404);
       if (server.refuses) return json({ sandbox: { ...SANDBOX, thread: undefined, threadId: undefined }, events: [], canManage: true });
       return json({ sandbox: SANDBOX, ...slice(server.count + 1, 5), canManage: true });
@@ -178,5 +179,52 @@ describe.skipIf(!hasChromium())("the events of a sandbox", () => {
       expect(await names(t)).toEqual([]);
       await t.close();
     }, 30_000);
+
+    // End reads the page once more before it asks.
+    for (const pending of [false, true]) {
+      test(`End is refused ${refuses === "all" ? "as a whole" : "the names"}${pending ? " while older ones are on their way" : ""}`, async () => {
+        const t = await open(12);
+        await t.older.click();
+        await t.until(10);
+        let go;
+        if (pending) {
+          t.server.wait = new Promise((resolve) => (go = resolve));
+          await t.older.click();
+          await t.page.waitForTimeout(100);
+        }
+        t.server.refuses = refuses;
+        const reads = t.server.reads;
+        await end(t);
+        await t.page.getByText(refuses === "all" ? /isn't yours to see/ : "A thread you can't open").first().waitFor();
+        go?.();
+        await t.page.waitForTimeout(400);
+        expect([await names(t), t.server.reads - reads]).toEqual([[], 2]);
+        expect(await t.page.getByText("End this sandbox?").count()).toBe(refuses === "all" ? 0 : 1);
+        await t.close();
+      }, 30_000);
+    }
   }
+
+  const end = async (t) => {
+    await t.page.getByRole("button", { name: "More sandbox actions" }).click();
+    await t.page.getByRole("menuitem", { name: "End sandbox", exact: true }).click();
+  };
+  test("End takes nothing away from somebody who still sees it all, or when the server is away", async () => {
+    const t = await open(12);
+    await t.older.click();
+    await t.until(10);
+    const reads = t.server.reads;
+    await end(t);
+    await t.page.getByText("End this sandbox?").waitFor();
+    await t.page.waitForTimeout(300);
+    expect([await t.steps(), t.server.reads - reads]).toEqual([down(12, 3), 1]);
+    await t.page.getByRole("button", { name: "Cancel" }).click();
+    t.server.down = true;
+    const answer = t.page.waitForResponse((r) => r.status() === 503);
+    await end(t);
+    await (await answer).finished();
+    await t.page.waitForTimeout(400);
+    expect([await t.steps(), await t.page.getByText("End this sandbox?").count()]).toEqual([down(12, 3), 0]);
+    await t.close();
+  }, 30_000);
 });

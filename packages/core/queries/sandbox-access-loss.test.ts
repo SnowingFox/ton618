@@ -23,6 +23,37 @@ function open(status: number) {
 }
 
 describe("a sandbox that the server refuses", () => {
+  for (const [what, key] of [["the question before End", cloud.endQuestion("sbx", "menu")], ["its logs, which were there before", cloud.logs("sbx")]] as const) {
+    it(`404 for ${what}: the page and the older events go, too`, async () => {
+      const t = open(404);
+      await t.refuse(key);
+      await tick();
+      assert.deepEqual([t.data(key), t.data(cloud.events("sbx")), t.data(cloud.lists())], [undefined, undefined, undefined]);
+      assert.deepEqual([t.data(cloud.detail("sbx")), t.reads()], [{ sandbox: { id: "sbx" } }, 1]);
+      t.close();
+    });
+  }
+
+  it("logs or metrics that somebody never had say nothing new, however often they are asked for", async () => {
+    const t = open(404);
+    await t.refuse(cloud.logs("sbx", "error"));
+    await t.refuse(cloud.metrics("sbx"));
+    await tick();
+    assert.ok(t.data(cloud.events("sbx")) && t.data(cloud.lists()));
+    assert.equal(t.reads(), 0);
+    t.close();
+  });
+
+  it("the older events of another sandbox that are on their way arrive", async () => {
+    const t = open(404);
+    let arrive = (_: unknown) => undefined as void;
+    const reading = t.client.fetchQuery({ queryKey: cloud.events("other"), queryFn: () => new Promise((resolve) => (arrive = resolve)) });
+    await t.refuse(cloud.events("sbx"));
+    arrive({ events: [] });
+    assert.deepEqual(await reading, { events: [] });
+    t.close();
+  });
+
   for (const status of [403, 404]) {
     it(`${status} for its events: all that names it goes, and its page is read again once`, async () => {
       const t = open(status);

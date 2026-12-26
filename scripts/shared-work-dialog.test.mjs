@@ -56,6 +56,7 @@ async function open({ width = 800, dark = false, saves = [], held, whileDeleting
     }
     if (path === "/api/cloud") return route.fulfill({ json: { enabled: true, sizes: [], provider: { id: "agent37", label: "Agent37", available: true }, limits: {} } });
     if (path === "/api/cloud/sandboxes/sbx_1" && now.reading) await now.reading;
+    if (path === "/api/cloud/sandboxes/sbx_1" && now.refused) return route.fulfill({ status: 404, json: { code: "not_found", error: "sandbox not found" } });
     if (path === "/api/cloud/sandboxes/sbx_1") return route.fulfill({ json: { sandbox: now.sandbox, events: [], canManage: true } });
     return route.fulfill({ json: {} });
   });
@@ -98,6 +99,19 @@ describe.skipIf(!hasChromium())("a deletion that would close a shared sandbox", 
       await confirm.click();
       await page.getByText("It is deleted").waitFor();
       expect(asked).toEqual(["DELETE /api/threads/t1", "POST /api/cloud/sandboxes/sbx_1/kill", "DELETE /api/threads/t1"]);
+    } finally {
+      await page.close();
+    }
+  }, 20_000);
+
+  test("closes with a word when the person can't see the sandbox any more", async () => {
+    const { page, asked, now } = await open();
+    try {
+      now.refused = true;
+      await page.getByRole("button", { name: "End the sandbox" }).click();
+      await page.getByText("sandbox not found").first().waitFor();
+      await page.getByText("Save the shared sandbox first").waitFor({ state: "detached" });
+      expect(asked).toEqual(["DELETE /api/threads/t1"]);
     } finally {
       await page.close();
     }

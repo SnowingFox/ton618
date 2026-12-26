@@ -153,7 +153,7 @@ describe.skipIf(!hasChromium())("Settings › Usage › Sandboxes", () => {
   }, 40_000);
 
   test("End asks first and sends what the person saw; a working one can't be paused", async () => {
-    const now = sandbox("sbx_0", { state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
+    const now = sandbox("sbx_0", { threadId: "th-0", thread: { id: "th-0", code: "TH-0", title: TITLES[0] }, state: "running", display: "running", used: true, useCount: 4, savesFirst: true });
     const t = await open("/settings/usage#sandboxes", { answers: { "/api/cloud/sandboxes/sbx_0": { sandbox: now, events: [], canManage: true } } });
     await t.section.getByRole("button", { name: "Actions for Readme" }).click();
     expect(await t.page.getByRole("menuitem", { name: /Pause/ }).getAttribute("aria-disabled")).toBe("true");

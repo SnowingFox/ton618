@@ -1,8 +1,9 @@
 import * as React from "react";
-import { useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
 import type { CloudSandbox, CloudSandboxDetail, CloudSandboxPage } from "../protocol/cloud";
 import type { CloudMemory, CloudMemorySandbox } from "../protocol/cloud-memory";
+import { rereadCloudSandbox } from "./cloud-sandbox-answer";
 import { queryKeys } from "./query-key-factory";
 
 type Shown = CloudSandbox | CloudMemorySandbox;
@@ -41,6 +42,27 @@ export function sandboxInAnswer(queryKey: readonly unknown[], data: unknown, id:
   return SANDBOXES_IN[kind]?.(data as never)?.find((sb) => sb?.id === id) ?? undefined;
 }
 
+const threadsIn = (sb: Shown) => [mainThread(sb), ...ids(sb.sharedWith), ...ids(sb.leftUnsaved)].filter(Boolean);
+
+/**
+ * When a notice was missed, the page still names a thread or a person that this answer leaves out: they are no longer this
+ * reader's to see. Then the page goes on from this answer, and all that shows the sandbox is read again (TON-530). An answer
+ * that only names more changes nothing: an operator's page says less than this one, and would take the question back.
+ */
+function dropWhatIsHidden(client: QueryClient, detail: CloudSandboxDetail): void {
+  const { sandbox, events } = detail;
+  const queryKey = queryKeys.cloud.detail(sandbox.id);
+  const named = new Set(threadsIn(sandbox));
+  const lostEvents = events.length === 0 && Boolean(client.getQueryData<CloudSandboxDetail>(queryKey)?.events.length);
+  const showsMore = client.getQueryCache().getAll().some((query) => {
+    const shown = sandboxInAnswer(query.queryKey, query.state.data, sandbox.id);
+    return shown && threadsIn(shown).some((id) => !named.has(id));
+  });
+  if (!lostEvents && !showsMore) return;
+  client.setQueryData<CloudSandboxDetail>(queryKey, (prev) => prev && detail);
+  rereadCloudSandbox(client, sandbox.id);
+}
+
 const MAX_READS = 3;
 
 /**
@@ -60,7 +82,8 @@ export function useCloudEndQuestion(shown: Pick<Shown, "id"> | null | undefined,
   clear: () => void;
 } {
   const api = useApi();
-  const cache = useQueryClient().getQueryCache();
+  const client = useQueryClient();
+  const cache = client.getQueryCache();
   const instance = React.useId();
   const id = shown?.id ?? "";
   const queryKey = queryKeys.cloud.endQuestion(id, instance);
@@ -75,11 +98,14 @@ export function useCloudEndQuestion(shown: Pick<Shown, "id"> | null | undefined,
     queryFn: async ({ signal }) => {
       for (let reads = 0; reads < MAX_READS; reads++) {
         since.current = null;
-        const { sandbox } = await api.getCloudSandbox(id, signal);
+        const detail = await api.getCloudSandbox(id, signal);
+        const { sandbox } = detail;
         signal.throwIfAborted();
         if (sandbox.id !== id) break;
         // It changed meanwhile, and this answer can be from before that.
-        if (since.current === null || since.current === endDecisionKey(sandbox)) return sandbox;
+        if (since.current !== null && since.current !== endDecisionKey(sandbox)) continue;
+        dropWhatIsHidden(client, detail);
+        return sandbox;
       }
       throw new Error("The sandbox is changing right now. Try again in a moment.");
     },
