@@ -301,6 +301,8 @@ export interface UsageQuery {
   from?: string;
   to?: string;
   harness?: HarnessId | "all";
+  /** Only the turns of this person (a key of byMember, which still has all of them). */
+  member?: string;
   limit?: number;
 }
 
@@ -366,6 +368,8 @@ export interface UsageAnalyticsResponse {
   totals: UsageTotals;
   byHarness: UsageBreakdownRow[];
   byModel: UsageBreakdownRow[];
+  /** By the person who sent the turn. Older servers leave it out. */
+  byMember?: UsageBreakdownRow[];
   daily: UsageDailyPoint[];
   turns: UsageTurnRow[];
 }

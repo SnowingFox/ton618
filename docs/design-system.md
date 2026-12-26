@@ -5,7 +5,7 @@ The spec behind every screen. It is derived from `packages/ui/styles/tokens.css`
 `packages/ui/components/ui/`. When this note and the code disagree, the tokens win;
 update this note. Reference screens that already follow it: Settings → General,
 Settings → Models (`settings/models/connections-section.tsx`), Usage
-(`settings/usage/usage-sections.tsx`), the Home composer and the sidebar.
+(`settings/usage/usage-overview-parts.tsx`), the Home composer and the sidebar.
 
 ## Principles
 

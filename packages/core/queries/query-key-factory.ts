@@ -169,6 +169,7 @@ export const queryKeys = {
         q.from ?? "",
         q.to ?? "",
         q.harness ?? "all",
+        q.member ?? "",
         q.limit ?? 0,
       ] as const,
   },

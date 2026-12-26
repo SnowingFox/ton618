@@ -1,6 +1,6 @@
 /**
  * What people read where a server keeps copies of the files of sleeping sandboxes (TON-362): on the site's /privacy page and in
- * the app under Settings > Usage > Sandboxes, because a server of one's own has no such page. Nobody reads it elsewhere.
+ * the app under Settings > Usage > Sandboxes > History, because a server of one's own has no such page. Nobody reads it elsewhere.
  */
 export const COPIES_NOTICE = {
   en: "While a sandbox sleeps, the ton618 server keeps a copy of the files in its /workspace folder, so that you can still download your work if the sandbox is lost. Files that look secret by their name, such as .env, are left out, also in your Git history. A secret in a file with another name stays in the copy. Installed packages, Git’s logs and resolved conflicts are left out too. The copy is not encrypted there. Only people who can open every thread that worked in the sandbox can download it, and no agent can. It is deleted 30 days after the sandbox ends, or when one of these threads or its project is deleted.",

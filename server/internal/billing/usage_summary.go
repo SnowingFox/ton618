@@ -12,7 +12,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/db"
 )
 
-// Usage summary: the data behind Settings > Usage's "What's left" and "Spend and tokens".
+// Usage summary: the data behind what is left and what was spent in Settings > Usage.
 //
 // Three metrics, each from its own source of truth:
 //   - Billed by ton618: what model usage and machine time drew from workspace credits (included

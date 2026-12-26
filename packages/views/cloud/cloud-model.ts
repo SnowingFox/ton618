@@ -726,10 +726,11 @@ export function gbText(mb: number): string {
   return String(Math.round(mb / 102.4) / 10);
 }
 
-/** `?sandbox=` of the history itself, without one opened. */
+/** What stands for the history in place of a sandbox's id. */
 export const SANDBOX_HISTORY = "history";
 
 /** Where the person's sandboxes are: Settings › Usage › Sandboxes, with one of them (or the history) opened. */
 export function sandboxesPath(sandbox?: string): string {
+  if (sandbox === SANDBOX_HISTORY) return "/settings/usage/history";
   return `/settings/usage${sandbox ? `?sandbox=${encodeURIComponent(sandbox)}` : ""}#sandboxes`;
 }

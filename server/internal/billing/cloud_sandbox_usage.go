@@ -98,7 +98,7 @@ func buildSandboxUsage(in SummaryInput, rows []db.CloudSandboxDay, names map[str
 		}
 		th := threads[id]
 		if th == nil {
-			th = &thread{CloudUsageOfThread: protocol.CloudUsageOfThread{ThreadID: id, ThreadCode: name.Code, ThreadTitle: name.Title}, boxes: map[string]bool{}}
+			th = &thread{CloudUsageOfThread: protocol.CloudUsageOfThread{ThreadID: id, ThreadCode: name.Code, ThreadTitle: name.Title, ProjectID: name.ProjectID}, boxes: map[string]bool{}}
 			threads[id] = th
 		}
 		th.Seconds += r.Seconds

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import type { UsageTurnRow } from "@ton618/core";
-import { Pressable, Button, HarnessLogo, ModelName, SpinningLoader, cn } from "@ton618/ui";
+import { Pressable, Button, HarnessLogo, ModelName, Skeleton, SpinningLoader, cn } from "@ton618/ui";
 import { formatDurationMs } from "../../common/format";
 import { AppLink } from "../../navigation";
 import { formatTokenCount, formatUsd } from "./usage-model";
@@ -19,6 +19,7 @@ const TIME_FMT = new Intl.DateTimeFormat(undefined, {
 
 export interface UsageTurnsTableProps {
   turns: readonly UsageTurnRow[];
+  loading: boolean;
   /** Server cap reached: offer loading a larger window. */
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -28,6 +29,7 @@ export interface UsageTurnsTableProps {
 
 export const UsageTurnsTable = React.memo(function UsageTurnsTable({
   turns,
+  loading,
   canLoadMore,
   loadingMore,
   onLoadMore,
@@ -82,23 +84,19 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
   );
 
   return (
-    <section className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <h3 className="text-label font-medium text-foreground">Turns</h3>
-        <span className="text-caption text-muted-foreground-2 tabular-nums">
-          {turns.length}
-          {canLoadMore ? "+" : ""} {turns.length === 1 ? "turn" : "turns"}
-        </span>
-      </div>
-
-      {turns.length === 0 ? (
-        <div className="border-t-[0.5px] border-border-1 px-4 py-10 text-center text-caption text-muted-foreground-2">
+    <section data-slot="usage-turns" aria-label="Turns" className="flex min-w-0 flex-col overflow-hidden rounded-[var(--radius-card)] border-[0.5px] border-card-hairline bg-card shadow-card">
+      {loading ? (
+        <div className="flex flex-col gap-4 px-4 py-4">
+          {Array.from({ length: 10 }, (_, i) => <Skeleton key={i} className="h-5 w-full" />)}
+        </div>
+      ) : turns.length === 0 ? (
+        <div className="px-4 py-10 text-center text-caption text-muted-foreground-2">
           No turns in this range.
         </div>
       ) : (
         <>
         {/* Narrow containers: stacked rows, never a page-level horizontal scroll. */}
-        <div className="flex flex-col border-t-[0.5px] border-border-1 @2xl:hidden">
+        <div className="flex flex-col @2xl:hidden">
           <div className="flex items-center gap-1 border-b-[0.5px] border-border-1 px-3 py-1.5 text-micro text-muted-foreground-2">
             <span className="mr-1">Sort</span>
             {(["time", "tokens", "cost"] as const).map((key) => (
@@ -147,11 +145,11 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
             </AppLink>
           ))}
         </div>
-        <div className="hidden overflow-x-auto border-t-[0.5px] border-border-1 @2xl:block">
-          <table className="w-full min-w-[600px] table-fixed border-collapse text-caption">
+        <div className="hidden overflow-x-auto @2xl:block">
+          <table className="w-full min-w-[628px] table-fixed border-collapse text-caption">
             <thead className="border-b-[0.5px] border-border-1">
               <tr>
-                {header("time", "Time", "w-[112px]")}
+                {header("time", "Time", "w-[140px]")}
                 {header(null, "Thread · model")}
                 {header("tokens", "Tokens", "w-[132px] text-right")}
                 {header(null, "Cache", "w-[72px] text-right")}
@@ -207,7 +205,7 @@ export const UsageTurnsTable = React.memo(function UsageTurnsTable({
       {(pageCount > 1 || canLoadMore) && (
         <div className="flex items-center justify-between gap-3 border-t-[0.5px] border-border-1 px-4 py-2">
           <span className="text-micro text-muted-foreground-2 tabular-nums">
-            {page * PAGE_SIZE + 1}–{Math.min(sorted.length, (page + 1) * PAGE_SIZE)} of {sorted.length}
+            {page * PAGE_SIZE + 1}–{Math.min(sorted.length, (page + 1) * PAGE_SIZE)} of {sorted.length}{canLoadMore ? "+" : ""}
           </span>
           <div className="flex items-center gap-1">
             {canLoadMore && page === pageCount - 1 && (
