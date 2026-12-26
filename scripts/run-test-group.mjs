@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
-import { commandFor, missingFor, testFiles } from "./test-groups.mjs";
+import { commandFor, countTests, missingFor, testFiles } from "./test-groups.mjs";
 
 // bun scripts/run-test-group.mjs <group> [--jobs n] [part of a file name ...]
 //
@@ -35,11 +35,13 @@ async function work() {
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
     const code = await new Promise((resolve) => child.on("close", resolve).on("error", (error) => ((output += error), resolve(1))));
-    if (code !== 0) {
+    const { passed, skipped } = countTests(output);
+    const good = code === 0 && passed > 0; // a file whose tests are all skipped has tested nothing
+    if (!good) {
       failed.push(file);
       console.log(output);
     }
-    console.log(`${code === 0 ? "pass" : "FAIL"} ${file} (${((Date.now() - began) / 1000).toFixed(1)} s)`);
+    console.log(`${good ? "pass" : "FAIL"} ${file}: ${passed} passed${skipped ? `, ${skipped} skipped` : ""} (${((Date.now() - began) / 1000).toFixed(1)} s)`);
   }
 }
 await Promise.all(Array.from({ length: jobs }, work));

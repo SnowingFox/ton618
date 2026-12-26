@@ -49,6 +49,13 @@ export async function missingFor(group) {
   return null;
 }
 
+/** How many tests passed and were skipped, read from what `bun test` or vitest printed at its end. */
+export function countTests(output) {
+  const text = output.replace(/\x1b\[[0-9;]*m/g, "");
+  const last = (pattern) => Number([...text.matchAll(pattern)].at(-1)?.[1] ?? 0);
+  return { passed: last(/^ *(\d+) pass$/gm) || last(/^ *Tests .*?(\d+) passed/gm), skipped: last(/^ *(\d+) skip$/gm) || last(/^ *Tests .*?(\d+) skipped/gm) };
+}
+
 /** The command that runs these files of a group, and the folder it runs in. */
 export function commandFor(group, files) {
   if (group === "worker") return { cwd: path.join(ROOT, WORKER), command: ["npx", "--no-install", "vitest", "run", ...files.map((file) => path.relative(WORKER, file))] };
