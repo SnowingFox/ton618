@@ -34,6 +34,7 @@ import { useRequestTrays } from "../thread/use-request-trays";
 import { SideThreadDivider } from "./side-thread-divider";
 import { SideThreadLoadError, sideThreadLoadFailure } from "./side-thread-load-error";
 import { sideThreadRelation } from "./side-thread-relation";
+import { ButtonSendContext } from "../thread/button-send";
 import { useSideThreadSend } from "./use-side-thread-send";
 import { useSideThreadSettings } from "./use-side-thread-settings";
 
@@ -132,7 +133,7 @@ export function SideThreadView({
     (stream?.status !== undefined && stream.status !== "idle" && stream.status !== "error");
 
   const { questionRouting, ...trays } = useRequestTrays({ threadId: sideThreadId, stream, harness: thread?.harness });
-  const { handleSubmit, steer, isSubmitting } = useSideThreadSend({
+  const { buttonSend, handleSubmit, steer, isSubmitting } = useSideThreadSend({
     sideThreadId,
     thread,
     detail,
@@ -188,7 +189,7 @@ export function SideThreadView({
             )}
           </div>
         ) : (
-          <TranscriptList
+          <ButtonSendContext.Provider value={buttonSend}><TranscriptList
             key={sideThreadId}
             threadId={sideThreadId}
             targetId={thread?.targetId}
@@ -208,7 +209,7 @@ export function SideThreadView({
             setupView={setupView}
             setupThread={thread}
             queue={queuedMessages}
-          />
+          /></ButtonSendContext.Provider>
         )}
 
         <div className="relative z-10 flex shrink-0 flex-col gap-2 bg-panel px-3 pt-1 pb-3">

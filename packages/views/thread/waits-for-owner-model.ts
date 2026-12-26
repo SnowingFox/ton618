@@ -11,16 +11,17 @@ const DID: Record<string, string> = {
   plan_proposed: "proposed a plan",
 };
 
-/** One line for all of it (TON-499): the update itself when it is one, else how many. */
-export function waitsForOwnerText(items: readonly WaitsForOwner[]): string | null {
+/** One line for all of it (TON-499): how many. Whose they are is its tooltip (TON-535). */
+export function waitsForOwnerText(items: readonly WaitsForOwner[]): { text: string; hint: string } | null {
   const first = items[0];
   if (!first) return null;
   const names = new Set(items.map((i) => i.personName ?? ""));
   const whose = names.size === 1 && first.personName ? `${first.personName}'s crew` : null;
   if (items.length > 1) {
-    return `${items.length} updates from ${whose ?? "crew that other people set to work"} are waiting. They are read with your next message.`;
+    return { text: `${items.length} updates waiting`, hint: `From ${whose ?? "crew that other people set to work"}. They are read with your next message.` };
   }
-  if (!first.threadCode) return "An update that another person set off is waiting. It is read with your next message.";
+  const text = "1 update waiting";
+  if (!first.threadCode) return { text, hint: "Another person set it off. It is read with your next message." };
   const did = first.kind === "crew_update" ? (DID[first.status ?? ""] ?? "has an update") : "sent a message";
-  return `${whose ?? "Crew"} ${first.threadCode} ${did}. It is read with your next message.`;
+  return { text, hint: `${whose ?? "Crew"} ${first.threadCode} ${did}. It is read with your next message.` };
 }

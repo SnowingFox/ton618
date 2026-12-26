@@ -2,7 +2,6 @@ import * as React from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Cloud,
   Download,
   FileDiff,
@@ -47,7 +46,6 @@ import { Pressable,
   DropdownMenuTrigger,
   Popover,
   PopoverContent,
-  PopoverTrigger,
   Skeleton,
   TextShimmer,
   cn,
@@ -64,6 +62,7 @@ import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
 import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
+import { CloudFooterChip, CloudFooterSkeleton, keptAtLeast } from "./cloud-footer-chip";
 import { waitsForPlace } from "./setup-environment-model";
 import { useThreadReadOnly } from "./thread-read-only";
 
@@ -107,38 +106,7 @@ export function CloudTargetFooter({
         if (!next) setView("summary");
       }}
     >
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            data-slot="composer-target-footer"
-            data-cloud-state={state.label}
-            className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-caption text-muted-foreground-2 outline-none transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:bg-secondary/70 focus-visible:text-foreground"
-          />
-        }
-      >
-        <Cloud className="size-3.5 shrink-0 text-muted-foreground-2" />
-        <span className="font-medium text-foreground/85">Cloud</span>
-        <span className="text-muted-foreground-3" aria-hidden="true">·</span>
-        {state.tone === "waking" ? (
-          <TextShimmer data-slot="footer-cloud-state" tone="secondary" className="shrink-0">
-            {state.label}
-          </TextShimmer>
-        ) : (
-          <span data-slot="footer-cloud-state" className="shrink-0 text-muted-foreground-1">{state.label}</span>
-        )}
-        {(state.tone === "running" || state.tone === "waking") && (
-          <span aria-hidden="true" className="inline-flex size-3 shrink-0 items-center justify-center">
-            <CloudStateMark meta={state} size={9} />
-          </span>
-        )}
-        <ChevronUp
-          className={cn(
-            "size-3 shrink-0 text-muted-foreground-3 transition-transform duration-150 motion-reduce:transition-none",
-            open && "rotate-180",
-          )}
-        />
-      </PopoverTrigger>
+      <CloudFooterChip state={state} kept={keptAtLeast(sandbox)} open={open} />
       <PopoverContent
         side="top"
         align="start"
@@ -175,21 +143,6 @@ export function CloudTargetFooter({
         )}
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** Same footprint as the trigger: switching threads never moves the composer. */
-export function CloudFooterSkeleton(): React.JSX.Element {
-  return (
-    <div
-      data-slot="composer-target-footer-skeleton"
-      aria-hidden="true"
-      className="inline-flex h-6 items-center gap-1.5 px-1.5"
-    >
-      <Cloud className="size-3.5 text-muted-foreground-3" />
-      <Skeleton className="h-3 w-24 rounded-[3px]" />
-      <Skeleton className="size-3 rounded-[3px]" />
-    </div>
   );
 }
 
@@ -238,6 +191,7 @@ export function CloudFooterSummary({
   const canDownload = Boolean(changesQuery.data?.downloadable);
   const carried = carriedWorkLine(changesQuery.data, formatRelativeTimeAgo);
   const showMenu = Boolean((live && !readOnly) || canDownload);
+  const kept = keptAtLeast(sandbox);
 
   return (
     <div data-slot="footer-cloud-summary" className="flex flex-col">
@@ -280,6 +234,7 @@ export function CloudFooterSummary({
             <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
+        {kept && <span data-slot="footer-kept-until" className="text-micro text-muted-foreground-2">{kept}</span>}
         {carried && <span data-slot="footer-carried-work" className="break-words text-micro text-muted-foreground-2">{carried}</span>}
       </div>
       {showMetrics && live && (

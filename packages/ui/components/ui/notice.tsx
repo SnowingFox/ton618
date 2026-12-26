@@ -7,6 +7,7 @@ import { Collapse } from "../../lib/layout-motion"
 import { copyText } from "../../lib/clipboard"
 import { cn } from "../../lib/utils"
 import { Button } from "./button"
+import { Hint } from "./hint"
 import { Pressable, type PressableProps } from "./pressable"
 
 /**
@@ -33,6 +34,8 @@ export interface NoticeProps extends Omit<React.ComponentProps<"div">, "children
   tone?: NoticeTone
   /** One sentence in plain words. */
   children: React.ReactNode
+  /** What is good to know but asks for nothing: a tooltip on the sentence, behind an "i" on a touch screen (TON-535). */
+  hint?: React.ReactNode
   /** One `NoticeAction`, or a component that draws one. */
   action?: React.ReactNode
   /** What support needs. Hidden until "Details" is opened, and copied as a whole. */
@@ -54,6 +57,7 @@ export function Notice({
   form = "line",
   tone = "error",
   children,
+  hint,
   action,
   details = [],
   live = false,
@@ -65,6 +69,7 @@ export function Notice({
   const panelId = React.useId()
   const block = form === "block"
   const more = details.length > 0
+  const sentence = hint ? <Hint text={hint}>{children}</Hint> : children
   const glyph = (
     <span
       aria-hidden="true"
@@ -121,7 +126,7 @@ export function Notice({
           <>
             <p className="max-w-full text-balance break-words">
               {glyph}
-              {children}
+              {sentence}
             </p>
             {action}
             {toggle}
@@ -132,7 +137,7 @@ export function Notice({
             <div className="flex min-w-0 gap-2">
               <span className="flex h-[1lh] shrink-0 items-center">{glyph}</span>
               <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="min-w-0 break-words">{children}</span>
+                <span className="min-w-0 break-words">{sentence}</span>
                 {(action || toggle) && (
                   <span className="inline-flex items-baseline gap-3 whitespace-nowrap">
                     {action}

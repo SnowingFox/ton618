@@ -25,6 +25,7 @@ import {
 } from "@ton618/core";
 import { toast } from "@ton618/ui";
 import type { ComposerSubmitMeta } from "../composer/composer-logic";
+import { useButtonSend } from "../thread/button-send";
 import { planRefusedMessage } from "../thread/plan-send-refusal";
 import { errorCode, type SendMessageOptions } from "../thread/use-thread-send";
 import { useThreadSteerQueue } from "../thread/use-thread-steer-queue";
@@ -132,6 +133,10 @@ export function useSideThreadSend({
       const returnedReply = (err: unknown) =>
         errorCode(err) === "invalid_reply_to" ? undefined : replyTo;
 
+      const giveBack: typeof returnMessage = (...message) => {
+        if (!options.fromButton) returnMessage(...message);
+      };
+
       if (options.fromComposer) {
         clearDraft(sideThreadId);
         clearAttachments(sideThreadId);
@@ -224,7 +229,7 @@ export function useSideThreadSend({
             // A refused plan request comes back as it was written, `/plan` included (TON-349 H2):
             // it is never queued or steered.
             if (planMode) {
-              returnMessage(sideThreadId, written, outgoing, returnedReply(err));
+              giveBack(sideThreadId, written, outgoing, returnedReply(err));
               toast.info(planRefusedMessage(err));
               return;
             }
@@ -303,14 +308,14 @@ export function useSideThreadSend({
                       return;
                     }
                     useThreadInteractionStore.getState().removeSteer(sideThreadId, queueId);
-                    returnMessage(sideThreadId, written, att, returnedReply(steerErr));
+                    giveBack(sideThreadId, written, att, returnedReply(steerErr));
                     toast.error(steerErr.message);
                   },
                 },
               );
               return;
             }
-            returnMessage(sideThreadId, written, outgoing, returnedReply(err));
+            giveBack(sideThreadId, written, outgoing, returnedReply(err));
             toast.error(err.message);
           },
         },
@@ -378,6 +383,7 @@ export function useSideThreadSend({
   }), [queue, allowPlanMode]);
 
   return {
+    buttonSend: useButtonSend(sendMessage),
     sendMessage,
     handleSubmit,
     steer,

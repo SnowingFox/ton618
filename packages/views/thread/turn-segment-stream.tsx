@@ -40,7 +40,7 @@ import {
   type TurnSegment,
 } from "./transcript-model";
 import { TranscriptStepList } from "./transcript-steps";
-import type { CloudNotices } from "./cloud-turn-notice";
+import type { TurnNotices } from "./turn-notices";
 import { TurnErrorBlock } from "./turn-error-notice";
 import { TurnLegacySteers, TurnSteerBlockRow } from "./turn-steer-row";
 import { buildAggregateSummary } from "./work-aggregate-summary";
@@ -75,7 +75,7 @@ export interface TurnSegmentStreamProps {
   hasTurnLevelFailure: boolean;
   failedFallback?: React.ReactNode;
   /** The line in place of an error block about Cloud. */
-  cloudNotice: CloudNotices["block"];
+  errorNotice: TurnNotices["block"];
   canRetry: boolean;
   turnFooter?: React.ReactNode;
   textSettledLong: boolean;
@@ -129,7 +129,7 @@ export function TurnSegmentStream({
   cancelledNote,
   hasTurnLevelFailure,
   failedFallback,
-  cloudNotice,
+  errorNotice,
   canRetry,
   turnFooter,
   textSettledLong,
@@ -520,7 +520,7 @@ export function TurnSegmentStream({
 
             {/* Error blocks in this segment (permission, machine & gateway failures get friendly copy) */}
             {seg.errorBlocks.map((block) => {
-              const notice = cloudNotice(block);
+              const notice = errorNotice(block);
               return notice === null ? null : (
                 <Arrival key={block.id}>
                   {notice ?? (
@@ -528,9 +528,6 @@ export function TurnSegmentStream({
                       code={block.code}
                       message={block.message}
                       modelKey={turn.modelKey}
-                      targetId={targetId}
-                      cwd={cwd}
-                      isCloud={isCloud}
                       setupFailedLive={setupFailedLive}
                       setupView={setupView}
                       setupThread={setupThread}

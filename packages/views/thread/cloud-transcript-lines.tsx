@@ -3,10 +3,10 @@ import { keptInPulls, type CloudSandbox, type TurnRecord } from "@ton618/core";
 import { DotGridLoader, Notice, TextShimmer, cn } from "@ton618/ui";
 import { formatRetention } from "../cloud/cloud-model";
 import { sentence } from "./cloud-problem";
-import { SandboxNotPushedLine, SandboxWaitsLine, SandboxWorkLostLine, isPastDate, keptUntil, unsavedWork } from "./sandbox-not-pushed-line";
+import { SandboxNotPushedLine, SandboxWaitsLine, SandboxWorkLostLine, endsSoon, isPastDate, keptUntil, unsavedWork } from "./sandbox-not-pushed-line";
 
 /**
- * Where a turn's sandbox is (TON-204): starting, paused after the turn, or ended. A turn that Cloud
+ * Where a turn's sandbox is (TON-204): starting, soon to be deleted, or ended. A turn that Cloud
  * stopped or never started has its own line (cloud-turn-notice.tsx).
  */
 
@@ -68,39 +68,47 @@ export function SandboxIdleLine({
   if (unsaved === "warn") return <SandboxNotPushedLine sandbox={sandbox} className={className} />;
   if (unsaved === "waits") return <SandboxWaitsLine sandbox={sandbox} className={className} />;
   if (sandbox.workLost) return <SandboxWorkLostLine savedAt={sandbox.savedAt} className={className} />;
-  const text = startFailed ? null : idleText(sandbox, unsaved, retentionSeconds);
-  // It is there after every pause, so it stays quieter than a line that asks for something.
-  return text ? (
-    <Notice data-slot="sandbox-idle-line" tone="neutral" className={cn("glass-rise-in py-[3px] text-muted-foreground-1", className)}>
-      {text}
+  const line = startFailed ? null : idleLine(sandbox, unsaved, retentionSeconds);
+  return line ? (
+    <Notice data-slot="sandbox-idle-line" tone="neutral" hint={line.hint} className={cn("glass-rise-in py-[3px] text-muted-foreground-1", className)}>
+      {line.text}
     </Notice>
   ) : null;
 }
 
-function idleText(sandbox: CloudSandbox, unsaved: ReturnType<typeof unsavedWork>, retentionSeconds?: number): string | null {
-  // The date is a promise, no plan: nobody has to do anything about it.
-  const until = isPastDate(sandbox.keepUntil) ? "" : keptUntil(sandbox.keepUntil);
+/** A sandbox that sleeps with everything saved has no line: the chip under the composer shows it, with its date (TON-535). */
+function idleLine(sandbox: CloudSandbox, unsaved: ReturnType<typeof unsavedWork>, retentionSeconds?: number): { text: string; hint?: string } | null {
+  const past = isPastDate(sandbox.keepUntil);
+  const until = past ? "" : keptUntil(sandbox.keepUntil);
+  const kept = until && `at least until ${until}`;
   if (sandbox.unavailable && sandbox.display !== "ended" && sandbox.display !== "failed") {
     return sandbox.used
-      ? `The sandbox's service doesn't answer. The work in it is kept${until && ` at least until ${until}`}.`
-      : "The sandbox isn't available. Your next message starts a fresh one.";
+      ? { text: "The sandbox's service doesn't answer", hint: `The work in it is kept${kept && ` ${kept}`}.` }
+      : { text: "The sandbox isn't available", hint: "Your next message starts a fresh one." };
   }
   if (sandbox.display === "paused") {
-    if (unsaved === "quiet") return `${sentence(sandbox.error || "Some files aren't saved")} It stays in this sandbox at least until ${until}.`;
-    return `The sandbox is paused and goes on with your next message.${
-      unsaved === "unproven"
-        ? " It stays until you end it, because maybe not everything in it is saved."
-        : until && ` It is kept at least until ${until}.`
-    }`;
+    if (unsaved === "quiet") return { text: `${sentence(sandbox.error || "Some files aren't saved")} It stays in this sandbox${kept && ` ${kept}`}.` };
+    if (unsaved === "unproven") return { text: "Maybe not everything in this sandbox is saved. It stays until you end it." };
+  }
+  // Also while it is awake: opening the thread wakes it, but only using it moves the date.
+  if (!unsaved && sandbox.used && !sandbox.busy && sandbox.display !== "ended" && sandbox.display !== "failed" && endsSoon(sandbox.keepUntil)) {
+    return { text: `${past ? "This sandbox can be deleted soon." : `This sandbox can be deleted from ${until}.`} A message keeps it longer.` };
   }
   if (sandbox.state === "running" && sandbox.pauseError && sandbox.used) {
-    return `The sandbox can't be paused now. It runs on${until && ` and is kept at least until ${until}`}.`;
+    return { text: "The sandbox can't be paused now, so it runs on", hint: kept ? `It is kept ${kept}.` : undefined };
   }
   if (sandbox.state === "killed") {
-    const after = sandbox.endReason === "retention" ? ` after ${formatRetention(retentionSeconds) || "its retention"} paused` : "";
-    const kept = keptInPulls(sandbox.savedPulls);
-    const copied = sandbox.copyUntil && !isPastDate(sandbox.copyUntil) ? ` A copy of its files is kept until ${keptUntil(sandbox.copyUntil)}.` : "";
-    return `The sandbox ended${after}.${kept && ` Its commits are ${kept}.`}${copied} Your next message starts a fresh one from the snapshot.`;
+    const pulls = keptInPulls(sandbox.savedPulls);
+    const copied = sandbox.copyUntil && !isPastDate(sandbox.copyUntil) ? keptUntil(sandbox.copyUntil) : "";
+    return {
+      text: "The sandbox ended",
+      hint: [
+        sandbox.endReason === "retention" && `It was paused for ${formatRetention(retentionSeconds) || "as long as sandboxes are kept"}.`,
+        pulls && `Its commits are ${pulls}.`,
+        copied && `A copy of its files is kept until ${copied}.`,
+        "Your next message starts a fresh one.",
+      ].filter(Boolean).join(" "),
+    };
   }
   return null;
 }

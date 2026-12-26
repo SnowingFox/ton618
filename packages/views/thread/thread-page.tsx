@@ -22,6 +22,7 @@ import { ChatRoomContext } from "../workstreams";
 import { BrowserWorkspaceView } from "./browser-workspace";
 import { isCheckoutPreparing } from "./checkout-status-model";
 import { failedToStart } from "./setup-environment-model";
+import { ButtonSendContext, useButtonSend } from "./button-send";
 import { SandboxIdleLine } from "./cloud-transcript-lines";
 import {
   WorkspaceFileTabView,
@@ -155,6 +156,8 @@ function ThreadPageContent({
     lastError,
     questionRouting: docks.questionRouting,
   });
+
+  const buttonSend = useButtonSend(send.sendMessage);
 
   const steer = useThreadSteerQueue({
     threadId,
@@ -340,7 +343,7 @@ function ThreadPageContent({
                       // The socket makes an empty stream even for a thread that failed to load.
                       <ThreadLoadFailed queryKey={queryKeys.threads.detail(threadId ?? "")} error={error} />
                     ) : (
-                      <ChatRoomContext.Provider value={d.chatRoom}>
+                      <ButtonSendContext.Provider value={buttonSend}><ChatRoomContext.Provider value={d.chatRoom}>
                         <TranscriptList
                           key={threadId ?? "empty"}
                           threadId={threadId ?? ""}
@@ -381,13 +384,13 @@ function ThreadPageContent({
                                 )}
                                 <WaitsForOwnerLine
                                   items={waitsForOwner}
-                                  onRead={() => send.sendMessage(READ_WAITING_MESSAGE, { fromComposer: false, fromButton: true })}
+                                  onRead={() => buttonSend(READ_WAITING_MESSAGE)}
                                 />
                               </>
                             ) : undefined
                           }
                         />
-                      </ChatRoomContext.Provider>
+                      </ChatRoomContext.Provider></ButtonSendContext.Provider>
                     )}
 
                     {/* Bottom Dock Stack: gradient + floating pills overlay the transcript right above the composer */}

@@ -6,11 +6,9 @@ import { CollapsibleStep, ToolCallCard, TooltipProvider } from "@ton618/ui";
 import { NavigationProvider } from "../../navigation";
 import { ChatAnswerBubble, type ChatRoom } from "../../workstreams/chat-presentation";
 import { WorkstreamCaptainFrame, type WorkstreamTurnMeta } from "../../workstreams/workstream-message-row";
-import { BypassPermissionNotice } from "../bypass-permission-notice";
 import { LlmErrorNotice } from "../llm-error-notice";
 import { MachineFailureNotice } from "../machine-turn-status";
 import { PlanCard } from "../plan-card";
-import { RouteErrorNotice } from "../route-error-notice";
 
 const noop = () => undefined;
 const platform = { isDesktop: false, os: "macos" as const, apiBaseUrl: location.origin, wsBaseUrl: "wss://fixture.invalid", openExternal: noop };
@@ -24,10 +22,8 @@ const plan: PlanBlock = {
 };
 
 const CARDS: Record<string, React.ReactNode> = {
-  route: <RouteErrorNotice code="magpie_unavailable" message="fetch failed" model={model} />,
   "managed-gateway": <LlmErrorNotice code="gateway_connection_error" message="connection reset" model={model} />,
   "user-gateway": <LlmErrorNotice code="user_gateway_error" message="502 Bad Gateway" model={model} />,
-  bypass: <BypassPermissionNotice targetId="local" cwd="/tmp" />,
   machine: <MachineFailureNotice code="machine_unavailable" message="No machine answered" />,
   plan: <PlanCard threadId="cap-1" block={plan} />,
   tool: <ToolCallCard header="Bash">ok</ToolCallCard>,

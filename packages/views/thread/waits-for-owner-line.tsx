@@ -8,17 +8,18 @@ export function WaitsForOwnerLine({ items, onRead }: {
   items: readonly WaitsForOwner[];
   onRead: () => void;
 }): React.JSX.Element | null {
-  const text = waitsForOwnerText(items);
-  if (!text) return null;
+  const line = waitsForOwnerText(items);
+  if (!line) return null;
   return (
     <Notice
       data-slot="waits-for-owner-line"
       tone="neutral"
+      hint={line.hint}
       live
       className="glass-rise-in py-[3px] text-muted-foreground-1"
       action={<NoticeAction onClick={onRead}>Read now</NoticeAction>}
     >
-      {text}
+      {line.text}
     </Notice>
   );
 }

@@ -53,7 +53,7 @@ import {
   InlineHighlightedText,
   PLAN_PREFIX_RE,
 } from "./turn-attachments";
-import { cloudNotices } from "./cloud-turn-notice";
+import { turnNotices } from "./turn-notices";
 import { TurnErrorLine, TurnFailedFallback } from "./turn-error-notice";
 import { chatPromptSender, chatTurnPlaces, rowPadding, threadTurnPlaces } from "./chat-row-groups";
 import { ChatRowGap, ChatRowsPublisher, useChatTail, useKeptAbove } from "./chat-row-rhythm";
@@ -483,14 +483,16 @@ export const TurnView = React.memo(function TurnView({
     room && hasRetryingPreStream ? (
       retrying && !reconnecting ? <TurnRetryLine threadId={threadId} retrying={retrying} /> : <ReconnectingLine />
     ) : null;
-  // What Cloud stopped or never started is one line with the turn's Retry in it (TON-425).
-  const cloud = cloudNotices({ turn, setupView, setupFailedLive, segments, onRetry: canRetry ? retryTurn : undefined, retrying: editTurn.isPending });
-  const failedFallbackNode = hasTurnLevelFailure ? cloud.turn ?? (
+  // What one can only send again, or go on with, is one line with that action in it (TON-425, TON-535).
+  const notices = turnNotices({
+    turn, setupView, setupFailedLive, segments, targetId, cwd,
+    onRetry: canRetry ? retryTurn : undefined,
+    canContinue: turn.status === "failed" && isLatestTurn && !isActiveTurn && !threadBusy,
+    retrying: editTurn.isPending,
+  });
+  const failedFallbackNode = hasTurnLevelFailure ? notices.turn ?? (
     <TurnFailedFallback
       turn={turn}
-      targetId={targetId}
-      cwd={cwd}
-      isCloud={isCloud}
       setupFailedLive={setupFailedLive}
       setupView={setupView}
       setupThread={setupThread}
@@ -501,7 +503,7 @@ export const TurnView = React.memo(function TurnView({
       room={room}
       turnStatus={turn.status}
       isSettled={isSettled}
-      canRetry={canRetry && !cloud.turn}
+      canRetry={canRetry && !notices.turn}
       retryingPending={editTurn.isPending}
       onRetry={retryTurn}
       interruptedByServer={interruptedByServer}
@@ -540,7 +542,7 @@ export const TurnView = React.memo(function TurnView({
       cancelledNote={cancelledNote}
       hasTurnLevelFailure={hasTurnLevelFailure}
       failedFallback={failedFallbackNode}
-      cloudNotice={cloud.block}
+      errorNotice={notices.block}
       canRetry={canRetry}
       turnFooter={turnFooterNode}
       textSettledLong={textSettledLong}
