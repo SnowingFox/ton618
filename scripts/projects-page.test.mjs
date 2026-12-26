@@ -15,6 +15,17 @@ afterAll(() => browser?.close());
 const open = (options = {}) => openPage(browser, { script, css, ...options });
 const names = (page, title) => page.locator(`section[aria-label="${title}"] [data-slot$="project-row"] .text-label`).allInnerTexts();
 
+/** Another person signs in, or the workspace changes, in a second tab. */
+async function changeReader(page, data, who) {
+  const [userId, workspace] = who === "person" ? ["noa", "ws"] : ["u", "ws-2"];
+  data["/api/auth/me"] = { userId, name: "Next", kind: "user", role: "member", activeWorkspaceId: workspace, workspaces: [{ id: workspace }] };
+  const tab = await page.context().newPage();
+  await tab.goto("https://fixture.invalid/other-tab");
+  await tab.evaluate(() => localStorage.setItem("ton618.activeWorkspaceId", "changed"));
+  await page.waitForFunction((r) => window.reader === r, `${userId} ${workspace}`);
+  await tab.close();
+}
+
 describe.skipIf(!hasChromium())("the Projects page", () => {
   test("a member sees their own and the workspace's, and asks for nobody else's", async () => {
     const asked = [];
@@ -185,6 +196,54 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     await t.close();
   }, 30_000);
 
+  describe("the notices on a project's own page", () => {
+    const site = () => ({ ...answers()["/api/projects"].find((p) => p.id === "site"), name: "Personal Maple", folders: [{ id: "a", name: "maple", primary: true, paths: [] }, { id: "b", name: "maple-notes", primary: false, paths: [] }] });
+    const own = async (tab, answer) => {
+      const sent = Promise.withResolvers(), end = Promise.withResolvers();
+      const data = answers();
+      const t = await open({
+        data,
+        path: `/projects/site?tab=${tab}`,
+        onRequest: async ({ method, path }) => {
+          if (path === "/api/projects/site" && method === "GET") return { json: site() };
+          if (path === "/api/projects/site/git-address") return { json: { canEdit: true, check: { ok: true, status: "ok", message: "" } } };
+          if (method === "GET" || !path.startsWith("/api/projects/site")) return undefined;
+          sent.resolve();
+          await end.promise;
+          return answer ?? { json: site() };
+        },
+      });
+      await t.page.getByRole("heading", { name: "Personal Maple" }).waitFor();
+      return { ...t, sent: sent.promise, end: end.resolve, change: (who) => changeReader(t.page, data, who) };
+    };
+    const act = {
+      settings: { do: (page) => page.getByRole("button", { name: "Save changes" }).click(), good: "Project settings saved", bad: "Personal Maple is busy" },
+      overview: { do: async (page) => { await page.getByRole("button", { name: "More for maple-notes" }).click(); await page.getByRole("menuitem", { name: /Remove/ }).click(); }, good: "Removed maple-notes from Personal Maple", bad: "Personal Maple is busy" },
+    };
+    const busy = { status: 409, json: { code: "x", message: "Personal Maple is busy" } };
+    for (const [tab, { do: run, good, bad }] of Object.entries(act)) {
+      for (const [answer, note] of [[undefined, good], [busy, bad]]) {
+        test(`${tab}: "${note}" goes when somebody else signs in, and isn't said after that`, async () => {
+          for (const late of [false, true]) {
+            const t = await own(tab, answer);
+            await run(t.page);
+            await t.sent;
+            if (late) await t.change("person");
+            t.end();
+            if (!late) {
+              await t.page.getByText(note).first().waitFor();
+              await t.change("workspace");
+            }
+            await t.page.waitForTimeout(500);
+            expect([late, await t.page.getByText(note).count()]).toEqual([late, 0]);
+            expect(t.errors).toEqual([]);
+            await t.close();
+          }
+        }, 30_000);
+      }
+    }
+  });
+
   describe("a project that takes long to create", () => {
     const probe = { status: "ok", host: "git.example.org", hostKind: "generic", repoName: "first", defaultBranch: "main", hasSavedToken: false, cloudReady: true, message: "Ready" };
     const slow = async (answer, { path: page, onRequest } = {}) => {
@@ -213,16 +272,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         await address.fill(url);
       };
       const posts = () => t.sent.filter((s) => s.path === "/api/projects/scoped").length;
-      /** Another person signs in, or the workspace changes, in a second tab. */
-      const change = async (who) => {
-        const [userId, workspace] = who === "person" ? ["noa", "ws"] : ["u", "ws-2"];
-        data["/api/auth/me"] = { userId, name: "Next", kind: "user", role: "member", activeWorkspaceId: workspace, workspaces: [{ id: workspace }] };
-        const tab = await t.page.context().newPage();
-        await tab.goto("https://fixture.invalid/other-tab");
-        await tab.evaluate(() => localStorage.setItem("ton618.activeWorkspaceId", "changed"));
-        await t.page.waitForFunction((r) => window.reader === r, `${userId} ${workspace}`);
-        await tab.close();
-      };
+      const change = (who) => changeReader(t.page, data, who);
       const createFirst = async () => {
         await start();
         await gitUrl("https://git.example.org/a/first.git");

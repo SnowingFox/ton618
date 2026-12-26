@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
+import { isThreadRefusal, useCloudEndQuestion, useKillCloudSandbox, useSharedWorkRefusal, type SharedWorkRefusal } from "@ton618/core";
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, toast } from "@ton618/ui";
 import { CAPTAIN_CHANGED, useAgreedCaptain } from "../captains/agreed-captain";
 import { onDeletionStart } from "../common/deletion-attempt";
@@ -21,7 +21,10 @@ function SharedWorkDialog({ refusal: { work, what, name: title, agreed, retry, o
   const [problem, setProblem] = React.useState(refused ?? "");
   const [doing, setDoing] = React.useState<"save" | "end" | null>(null);
   const end = useKillCloudSandbox();
-  const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => setProblem(e.message));
+  const { asked, reading, ask, clear } = useCloudEndQuestion({ id: work.sandboxId }, (e) => {
+    setProblem(e.message);
+    if (isThreadRefusal(e)) deletionNotice("error", e.message); // this dialog goes with the sandbox
+  });
   const busy = doing !== null || end.isPending;
   // Not every deletion says its name here. So it closes, also while it saves, when the person leaves the page or deletes something else.
   const { pathname } = useNavigation();

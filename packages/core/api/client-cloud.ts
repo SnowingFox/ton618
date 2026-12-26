@@ -106,6 +106,12 @@ export const cloudClientMethods = {
     return { events: asArray<CloudSandboxEvent>(data?.events), next: data?.next || undefined };
   },
 
+  /** The events before the one with the id `before`, the oldest first. */
+  async listOlderCloudSandboxEvents(this: Ton618ApiTransport, id: string, before: string, signal?: AbortSignal): Promise<{ events: CloudSandboxEvent[]; older?: string }> {
+    const data = await this.request<{ events?: CloudSandboxEvent[]; older?: string } | null>(`/api/cloud/sandboxes/${enc(id)}/events`, { query: { before }, signal });
+    return { events: asArray<CloudSandboxEvent>(data?.events), older: data?.older || undefined };
+  },
+
   async getCloudSandboxMetrics(this: Ton618ApiTransport, id: string, range: CloudMetricsRange = "1h", signal?: AbortSignal): Promise<CloudSandboxMetric[]> {
     const data = await this.request<unknown>(`/api/cloud/sandboxes/${enc(id)}/metrics`, { query: { range }, signal });
     return asArray<CloudSandboxMetric>(data);

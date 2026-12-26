@@ -196,6 +196,10 @@ export const queryKeys = {
     memory: () => ["cloud", "memory"] as const,
     /** What a person is asked before a sandbox ends, for each place that asks. */
     endQuestion: (id: string, place: string) => ["cloud", "end-question", id, place] as const,
+    /** What the server last hid of a sandbox (SandboxHidden). */
+    hidden: (id: string) => ["cloud", "hidden", id] as const,
+    /** When the usage by thread was read again because the sandbox's thread is hidden. */
+    usageChecked: (id: string) => ["cloud", "usage-checked", id] as const,
     /** A deletion that was refused for work in a shared sandbox. */
     sharedWork: () => ["cloud", "shared-work"] as const,
     sandboxUsage: (query: { from?: string; to?: string; tz?: string }) => ["cloud", "sandbox-usage", query] as const,
