@@ -55,6 +55,7 @@ type gitAccessRequest struct {
 	// Shared: the credential goes to a computer that isn't the person's own (a shared device, the
 	// cloud). A GitLab token can't be narrowed to a repository, so its owner has to allow that.
 	Shared bool
+	Cloud  bool // Shared, and that computer is a sandbox or a cloud machine
 	// API: only the host's API is used. The answer holds no token.
 	API bool
 	// Refused is a token git was refused with ("" = none): it isn't handed out again. AccountID is the
@@ -82,7 +83,7 @@ func (s *Server) gitAccessFor(ctx context.Context, in gitAccessRequest) (gitAcce
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitAccessTimeout)
 	defer cancel()
-	a, err := s.gitHostRegistry().Access(ctx, githost.AccessRequest{AuthContext: s.gitAuth(ctx, in), Ref: ref, API: in.API, Refused: in.Refused, AccountID: in.AccountID})
+	a, err := s.gitHostRegistry().Access(ctx, githost.AccessRequest{AuthContext: s.gitAuth(ctx, in), Ref: ref, Cloud: in.Cloud, API: in.API, Refused: in.Refused, AccountID: in.AccountID})
 	if left := strings.TrimSpace(in.PersonID); err == nil && left != "" && a.PersonID == "" && !a.Usable() {
 		a.State, a.PersonID = gitAccessPersonLeft, left
 	}

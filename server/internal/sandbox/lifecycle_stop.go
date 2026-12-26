@@ -18,6 +18,8 @@ type Actor struct {
 	ID   string
 	// Person is who a turn acts for, when ID is its thread.
 	Person string
+	// Confirmed: a user is known to have asked for it themself. An agent on their computer has their sign-in too.
+	Confirmed bool
 }
 
 // person is who has to be allowed to use Cloud for this.

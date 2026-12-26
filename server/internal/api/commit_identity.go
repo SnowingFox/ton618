@@ -78,7 +78,7 @@ func (s *Server) pushIdentityFor(ctx context.Context, in turn.PushIdentityInput)
 	if proj, err := s.db.GetProject(ctx, in.Thread.ProjectID); in.Thread.ProjectID != "" && err == nil && proj.WorkspaceID == in.Thread.WorkspaceID {
 		if parsed, perr := githost.ParseURL(proj.RepoURL); perr == nil {
 			ref = parsed
-			out.RepoURL, out.SSHURLs = ref.HTTPSURL, sshSpellings(ref)
+			out.RepoURL, out.SSHURLs, out.About = ref.HTTPSURL, sshSpellings(ref), s.gitHostRegistry().About(ref)
 		}
 	}
 	who := s.repoCommitIdentity(ctx, in.Thread.WorkspaceID, person, ref)

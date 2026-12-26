@@ -42,7 +42,7 @@ func newWaitingEnv(t *testing.T) (*env, *onlyThePerson, *fake.Driver, db.CloudSa
 	t.Helper()
 	e, sv, d, r := newFailingSaves(t, nil)
 	sv.works()
-	o := &onlyThePerson{countingSaver: sv, mayPush: func(ctx context.Context) bool { return sandbox.SaveBy(ctx) == person.ID }}
+	o := &onlyThePerson{countingSaver: sv, mayPush: func(ctx context.Context) bool { by, _ := sandbox.SaveBy(ctx); return by == person.ID }}
 	e.svc.SetWorkSaver(o)
 	e.idle(r.ID)
 	e.svc.Reconcile(context.Background())
@@ -124,10 +124,16 @@ func TestSaveOfWorkThatWaits(t *testing.T) {
 	e, sv, d, r := newWaitingEnv(t)
 	e.warned(r.ID)
 	before := e.get(r.ID)
-	_, err := e.svc.SaveNow(t.Context(), r.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "somebody-else"})
-	var kept *sandbox.KeptError
-	if !errors.As(err, &kept) || !errors.Is(err, sandbox.ErrWaitsForPerson) || !strings.Contains(err.Error(), onlyYou) {
-		t.Errorf("somebody else: %v", err)
+	for name, actor := range map[string]sandbox.Actor{
+		"somebody else":             {Kind: protocol.CloudActorUser, ID: "somebody-else", Confirmed: true},
+		"an agent on their machine": {Kind: protocol.CloudActorUser, ID: person.ID}, // it has their sign-in
+		"an agent":                  {Kind: protocol.CloudActorTurn, ID: "th", Person: person.ID, Confirmed: true},
+	} {
+		_, err := e.svc.SaveNow(t.Context(), r.ID, actor)
+		var kept *sandbox.KeptError
+		if !errors.As(err, &kept) || !errors.Is(err, sandbox.ErrWaitsForPerson) || !strings.Contains(err.Error(), onlyYou) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	after := e.wantWaiting(d, r, before.ExecutionSeq, "after somebody else's Save")
 	if after.UseCount != before.UseCount || after.WarnedAt == nil || !after.WarnedAt.Equal(*before.WarnedAt) || !after.KeepUntil.Equal(*before.KeepUntil) || after.SaveFailure != before.SaveFailure {

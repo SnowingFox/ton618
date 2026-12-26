@@ -234,13 +234,12 @@ type DetectResult struct {
 	Probe        *ProbeResult `json:"probe,omitempty"`
 }
 
-// Detect inspects repoURL for userID. probe: a host whose kind isn't known may be asked for it.
-func (r *Registry) Detect(ctx context.Context, workspaceID, userID, repoURL string, probe bool) (DetectResult, error) {
+// Detect inspects repoURL for the person of auth. probe: a host whose kind isn't known may be asked for it.
+func (r *Registry) Detect(ctx context.Context, auth AuthContext, repoURL string, probe bool) (DetectResult, error) {
 	ref, err := ParseURL(repoURL)
 	if err != nil {
 		return DetectResult{}, err
 	}
-	auth := AuthContext{WorkspaceID: workspaceID, ActingUserID: userID}
 	h := r.For(ref)
 	if d, ok := h.(DetectHost); ok {
 		return d.Detect(ctx, auth, ref, probe)

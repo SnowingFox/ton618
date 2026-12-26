@@ -428,7 +428,7 @@ func (s *Server) handleDetectGitHost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	res, err := s.gitHostRegistry().Detect(ctx, s.callerWorkspaceID(r), s.callerUserID(r), in.RepoURL, in.Probe)
+	res, err := s.gitHostRegistry().Detect(ctx, s.hostAuth(r, s.callerWorkspaceID(r), s.callerUserID(r), false), in.RepoURL, in.Probe)
 	if err != nil {
 		s.writeGitHostError(w, err)
 		return

@@ -66,7 +66,7 @@ func (s *Server) projectPulls(ctx context.Context, proj protocol.Project, auth g
 	if err != nil {
 		return list, false
 	}
-	key := pullListKey(proj.WorkspaceID, auth.ActingUserID, account, ref)
+	key := pullListKey(auth, account, ref)
 	if !refresh {
 		s.prCacheMu.RLock()
 		entry, found := s.prCache[key]
@@ -192,13 +192,18 @@ func pullRequestInfos(ref githost.RepoRef, crs []githost.ChangeRequest) []protoc
 	return out
 }
 
-// pullListKey keeps one person's list apart from everybody else's, and what an earlier account or token of theirs saw.
-func pullListKey(workspaceID, personID string, account githost.Account, ref githost.RepoRef) string {
-	owner := "user:" + personID
+// pullListKey keeps one person's list apart from everybody else's, and what an earlier account or token of theirs saw. A host
+// may answer only what the person asks themself, so that is kept apart too.
+func pullListKey(auth githost.AuthContext, account githost.Account, ref githost.RepoRef) string {
+	owner := "user:" + auth.ActingUserID
 	if account.Version != "" {
 		owner += ":" + account.Version
 	}
-	return "host\x00" + workspaceID + "\x00" + owner + "\x00" + strings.ToLower(ref.NormalizedRemote())
+	asked := "for them"
+	if auth.Confirmed {
+		asked = "themself"
+	}
+	return "host\x00" + auth.WorkspaceID + "\x00" + owner + "\x00" + asked + "\x00" + strings.ToLower(ref.NormalizedRemote())
 }
 
 // forgetPullLists forgets what everybody in a workspace saw of a repository.

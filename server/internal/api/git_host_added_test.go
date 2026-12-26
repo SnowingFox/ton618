@@ -22,6 +22,7 @@ type madeUpHost struct {
 	mu    sync.Mutex
 	calls []string
 	ended []string
+	cloud []bool // of every question for access that wants a credential for another computer
 	away  error
 }
 
@@ -53,6 +54,11 @@ func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities { return githost.
 
 func (h *madeUpHost) Access(_ context.Context, in githost.AccessRequest) (githost.Access, error) {
 	h.note("access %s confirmed=%v turn=%v write=%v", in.ActingUserID, in.Confirmed, in.TurnID != "", in.Write)
+	if in.ForSandbox && !in.API {
+		h.mu.Lock()
+		h.cloud = append(h.cloud, in.Cloud)
+		h.mu.Unlock()
+	}
 	out := in.Answer()
 	switch {
 	case h.away != nil:
@@ -105,7 +111,7 @@ func (p madeUpProvider) pull(n int) githost.ChangeRequest {
 	return githost.ChangeRequest{Number: n, HostKind: "example", Host: "code.example.test", Kind: "mr", Title: "Made up", State: "open", HeadRef: "feat/x", BaseRef: "trunk", HTMLURL: fmt.Sprintf("https://code.example.test/team/app/changes/%d", n)}
 }
 func (p madeUpProvider) ListChangeRequests(_ context.Context, _ githost.RepoRef, a githost.AuthContext, _ githost.ListCROptions) ([]githost.ChangeRequest, error) {
-	p.h.note("list %s", a.ActingUserID)
+	p.h.note("list %s confirmed=%v", a.ActingUserID, a.Confirmed)
 	if p.h.away != nil {
 		return nil, p.h.away
 	}

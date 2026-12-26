@@ -81,7 +81,7 @@ func TestOnlyThePersonsTurnPushes(t *testing.T) {
 		t.Errorf("a turn that bob caused: %q is pushed, %s %q", pushed(), r.StateReason, r.Error)
 	}
 	gitT(t, remote, "config", "receive.advertisePushOptions", "true")
-	out, err := e.svc.SaveNow(ctx, r.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "ada"})
+	out, err := e.svc.SaveNow(ctx, r.ID, sandbox.Actor{Kind: protocol.CloudActorUser, ID: "ada", Confirmed: true})
 	if err != nil || pushed() != "turn 2" || out.SaveOutcome != db.CloudSaveSaved || out.StateReason != "" || ended != 1 {
 		t.Errorf("their Save: %v, %q is pushed, outcome %q, %s %q, ended %d, asked %v", err, pushed(), out.SaveOutcome, out.StateReason, out.Error, ended, asked)
 	}

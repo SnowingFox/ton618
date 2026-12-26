@@ -76,10 +76,10 @@ func (c *Coordinator) leaveToSave(ctx context.Context, thread protocol.Thread, o
 	}
 	in := PushLeaveInput{Thread: thread, Project: proj, PersonID: GitPerson(ctx, c.store, thread, last.UserID, last.Source), By: githost.PushByNobody,
 		Shared: sandbox.OnSharedDisk(ctx), OnlyAsk: onlyAsk}
-	switch by := sandbox.SaveBy(ctx); {
+	switch by, asked := sandbox.SaveBy(ctx); {
 	case by != "" && by == in.PersonID:
 		in.By = githost.PushByRequest
-	case by != "", sandbox.SaveByAgent(ctx):
+	case asked:
 		in.By = githost.PushBySomebody
 	}
 	return c.askPushLeave(ctx, in)

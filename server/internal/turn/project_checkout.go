@@ -638,7 +638,7 @@ func cloneCheckout(ctx context.Context, tgt target.ExecutionTarget, projectID, r
 		return path, err
 	}
 	req := target.CloneRequest{RepoURL: repoURL, Dest: dest, Branch: branch, Username: cred.Username, Token: cred.Token, Isolated: cred.Isolated,
-		Through: cred.Through, NoLFS: cred.NoLFS, OnDemand: onDemand, Timeout: checkoutCloneTimeout}
+		Through: cred.Through, ServerURL: cred.ServerURL, NoLFS: cred.NoLFS, OnDemand: onDemand, Timeout: checkoutCloneTimeout}
 	path, err = clone(req)
 	if err != nil && branch != "" && ctx.Err() == nil && strings.Contains(err.Error(), "not found in upstream") {
 		// The project's default branch is gone upstream: take the remote's default instead.

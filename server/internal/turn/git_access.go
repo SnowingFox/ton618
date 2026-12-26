@@ -63,6 +63,8 @@ type GitAccess struct {
 	// Through is the https address that git really talks to for this clone or fetch, "" = the repository's own. Token is for
 	// it alone, and origin keeps the repository's address. It is not used on the person's own computer.
 	Through string
+	// ServerURL: see target.GitCredential. Only in the cloud.
+	ServerURL string
 	// OnDemand: a clone in the cloud leaves out the contents of files until git needs them. On a computer it has them all:
 	// git would ask for the rest with the logins that are saved there.
 	OnDemand bool
@@ -199,7 +201,7 @@ func (a GitAccess) ThroughFor() string {
 
 // gitCredential is what a clone or fetch authenticates with.
 func (a GitAccess) gitCredential() target.GitCredential {
-	return target.GitCredential{Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), NoLFS: a.NoLFS && !a.OwnComputer}
+	return target.GitCredential{Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), ServerURL: a.ServerURL, NoLFS: a.NoLFS && !a.OwnComputer}
 }
 
 // fetchBranchFiles gets the files of a branch that a clone on demand left out, with the access of ctx's person: the server's

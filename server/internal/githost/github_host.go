@@ -33,6 +33,7 @@ func (g *GitHubProvider) About(RepoRef) Integration {
 		Button: protocol.FixButton{Label: "Connect GitHub", Page: "/settings/account/integrations/github"}, App: "ton618 GitHub App",
 		Codes: ErrorCodes{NotConnected: "github_not_connected", NoAccess: "github_app_missing", NoRepository: "github_app_missing", Refused: "github_app_missing", Failed: "github_error", NoToken: "github_first_class"},
 		Audit: "github.pull",
+		PushNote: "GitHub refuses pushes that change files in `.github/workflows`, because ton618 doesn't ask for that permission. If that happens, tell the user in plain words and leave that file for them to push.",
 	}
 }
 

@@ -59,6 +59,27 @@ func TestThroughNeedsHTTPS(t *testing.T) {
 			t.Errorf("%q for %q: %s", through, repo, flags)
 		}
 	}
+	// Plain http is good enough for this server alone, at exactly the address that sandboxes are given.
+	const server = "http://10.0.0.5:8618"
+	for through, ok := range map[string]bool{
+		server + "/git/acme/api.git":                 true,
+		"http://10.0.0.5/git/acme/api.git":           false,
+		"http://10.0.0.5:86180/git/acme/api.git":     false,
+		"http://10.0.0.50:8618/git/acme/api.git":     false,
+		"http://10.0.0.5:8618@evil.example/api.git":  false,
+		"http://x:y@10.0.0.5:8618/git/acme/api.git":  false,
+		server + "/git/acme/a=b.git":                 false,
+		server + "/git/acme/api.git?x":               false,
+		"https://fetch.example.com/git/acme/api.git": true,
+	} {
+		_, flags, err := (GitCredential{Token: "t", Isolated: true, Through: through, ServerURL: server}).gitFlags(own)
+		if (err == nil) != ok {
+			t.Errorf("%q, the server is at %q: %s, %v", through, server, flags, err)
+		}
+	}
+	if _, _, err := (GitCredential{Token: "t", Isolated: true, Through: "http://a.example/b.git", ServerURL: ""}).gitFlags(own); err == nil {
+		t.Error("plain http without a server address")
+	}
 	script, err := cloneScript(CloneRequest{RepoURL: own, Dest: "/x", Token: "secret-ticket", Isolated: true, Through: "https://fetch.example.com/a.git"}, false)
 	if err != nil || strings.Contains(script, "secret-ticket") || !strings.Contains(script, "credential.https://fetch.example.com/a.git.helper=") {
 		t.Errorf("%v: %s", err, script)

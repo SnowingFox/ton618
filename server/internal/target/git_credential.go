@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -20,6 +21,9 @@ type GitCredential struct {
 	// Through is the https address that git talks to instead of the repository's ("" = none), for this command only: origin
 	// and every setting on the computer keep the repository's own. The token is for this address alone.
 	Through string
+	// ServerURL is this server's own address as sandboxes are told to reach it, "" elsewhere. It may be plain http within a
+	// private network, so Through may be http there, and only there.
+	ServerURL string
 	// NoLFS leaves the pointers of large files in the checkout. A clone keeps that for its later worktrees.
 	NoLFS bool
 }
@@ -31,7 +35,7 @@ func (g GitCredential) gitFlags(repoURL string) (read, flags string, err error) 
 	}
 	helperKey := "credential.helper="
 	if g.Through != "" {
-		if err := validateThrough(g.Through, repoURL); err != nil {
+		if err := validateThrough(g.Through, g.ServerURL, repoURL); err != nil {
 			return "", "", err
 		}
 		flags = " -c credential.helper= -c " + ShellQuote("url."+g.Through+".insteadOf="+repoURL)
@@ -86,15 +90,27 @@ printf '%s\n' "$missing" | GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=` + GitAllow
 	return strings.TrimSpace(res.Stdout) != "nothing", nil
 }
 
-// validateThrough: a token goes to this address, so it has to be https, and "=" would end the name of a git setting.
-func validateThrough(through, repoURL string) error {
-	if err := ValidateRepoURL(through); err != nil {
+// validateThrough: a token goes to this address, so it has to be https or this server itself, and "=" would end the name of
+// a git setting.
+func validateThrough(through, serverURL, repoURL string) error {
+	checked := through
+	if plain, ok := strings.CutPrefix(through, "http://"); ok && sameServer(through, serverURL) {
+		checked = "https://" + plain // everything else about the address counts all the same
+	}
+	if err := ValidateRepoURL(checked); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(through, "https://") || !strings.HasPrefix(repoURL, "https://") || strings.Contains(through, "=") {
+	if !strings.HasPrefix(checked, "https://") || !strings.HasPrefix(repoURL, "https://") || strings.Contains(through, "=") {
 		return invalidf("another address to fetch from needs https on both sides")
 	}
 	return nil
+}
+
+// sameServer: scheme, host and port are exactly those of serverURL.
+func sameServer(address, serverURL string) bool {
+	a, aerr := url.Parse(address)
+	b, berr := url.Parse(strings.TrimSpace(serverURL))
+	return aerr == nil && berr == nil && b.Host != "" && a.User == nil && a.Scheme == b.Scheme && a.Host == b.Host
 }
 
 func (g GitCredential) stdin() []byte {

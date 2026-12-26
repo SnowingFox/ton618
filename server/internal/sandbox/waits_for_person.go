@@ -71,18 +71,14 @@ func withSaveBy(ctx context.Context, actor Actor) context.Context {
 	return context.WithValue(ctx, saveByKey{}, actor)
 }
 
-// SaveBy is who asked for the save that runs with ctx, "" when nobody did.
-func SaveBy(ctx context.Context) (userID string) {
-	if a, _ := ctx.Value(saveByKey{}).(Actor); a.Kind == protocol.CloudActorUser {
-		return a.ID
+// SaveBy reports whether somebody asked for the save that runs with ctx. person is who, "" when that isn't known for sure:
+// also an agent asks with the sign-in of a person.
+func SaveBy(ctx context.Context) (person string, asked bool) {
+	a, asked := ctx.Value(saveByKey{}).(Actor)
+	if a.Kind == protocol.CloudActorUser && a.Confirmed {
+		return a.ID, true
 	}
-	return ""
-}
-
-// SaveByAgent reports whether an agent asked for it: that is not the person themself.
-func SaveByAgent(ctx context.Context) bool {
-	a, ok := ctx.Value(saveByKey{}).(Actor)
-	return ok && a.Kind != protocol.CloudActorUser
+	return "", asked
 }
 
 // waits asks whether a save of r has to wait for its person. It doesn't touch the sandbox.

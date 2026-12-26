@@ -24,6 +24,24 @@ func (i Integration) Called(person, login string) string {
 	return out
 }
 
+// PushHelp tells an agent what to do when a push there is refused.
+func (i Integration) PushHelp() string {
+	out := i.PushNote
+	if out != "" {
+		out += " "
+	}
+	if i.Tokens {
+		out += fmt.Sprintf("If %s refuses the sign-in itself, don't try again: tell the user to replace their token for it in %s.", i.Name, i.Page)
+	} else {
+		out += fmt.Sprintf("If %s refuses the sign-in itself, run the same command once more: that uses a new token. If it is refused again, stop and tell the user to reconnect %s in %s.", i.Name, i.Name, i.Page)
+	}
+	out += " If it says permission denied (403), don't try again: the user needs write access to the repository"
+	if i.App != "" {
+		out += ", and the " + i.App + " has to be installed for it (same page)"
+	}
+	return out + "."
+}
+
 // ButtonFor is the button for a fix that Line named: the host's own one when it is about connecting it.
 func (a Access) ButtonFor(fix string) *protocol.FixButton {
 	if fix == "" || fix != a.About.Fix || a.About.Button == (protocol.FixButton{}) {

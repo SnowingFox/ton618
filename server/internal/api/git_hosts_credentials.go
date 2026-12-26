@@ -72,7 +72,8 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 		// A path on that computer, or an address no person's account applies to.
 		return turn.GitAccess{OwnComputer: own, Usable: true}, nil
 	}
-	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, CausedBy: in.Turn.CausedBy, TurnID: in.Turn.ID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
+	cloud := in.Target.Kind == protocol.TargetKindCloud || in.Target.MachineID != ""
+	a, err := s.gitAccessFor(ctx, gitAccessRequest{WorkspaceID: in.WorkspaceID, PersonID: in.PersonID, Cloud: cloud, CausedBy: in.Turn.CausedBy, TurnID: in.Turn.ID, RepoURL: in.Project.RepoURL, Write: in.Write, Shared: !own,
 		Refused: in.After.Token, AccountID: in.After.AccountID})
 	if err != nil {
 		return turn.GitAccess{OwnComputer: own}, &turn.GitHostProblem{Message: gitHostProblem(a.Ref.Host, err), Err: err,
@@ -82,6 +83,9 @@ func (s *Server) turnGitAccess(ctx context.Context, in turn.GitAccessInput) (tur
 	out := turn.GitAccess{OwnComputer: own, Usable: own || usable, Username: a.Username, Token: a.Token, AccountID: a.AccountID,
 		Account: a.About.Called(firstNonEmpty(s.gitPersonName(ctx, a.PersonID), "the person this runs for")+"'s", a.Login), About: a.About,
 		Through: a.Through, OnDemand: a.OnDemand, NoLFS: a.NoLFS}
+	if cloud {
+		out.ServerURL = s.cfg.CloudServerURL
+	}
 	if left := strings.TrimSpace(in.PersonID); left != "" && person == "" {
 		gone := a
 		gone.State, gone.PersonID = gitAccessPersonLeft, left
@@ -122,7 +126,7 @@ func (s *Server) cloneAsPerson(ctx context.Context, exec target.ExecutionTarget,
 	path := ""
 	err = turn.WithGitToken(ctx, repoURL, first, access, func(a turn.GitAccess) (err error) {
 		path, err = target.CloneRepoWithProgress(ctx, exec, target.CloneRequest{RepoURL: firstNonEmpty(a.CloneURL, repoURL), Dest: dest, Branch: branch,
-			Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), NoLFS: a.NoLFS && !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
+			Username: a.Username, Token: a.Token, Isolated: !a.OwnComputer, Through: a.ThroughFor(), ServerURL: a.ServerURL, NoLFS: a.NoLFS && !a.OwnComputer, Timeout: 2 * time.Minute}, nil)
 		return err
 	})
 	return path, err

@@ -42,9 +42,9 @@ type CloneRequest struct {
 	Token string
 	// Isolated: see GitCredential.Isolated.
 	Isolated bool
-	// Through and NoLFS: see GitCredential.
-	Through string
-	NoLFS   bool
+	// Through, ServerURL and NoLFS: see GitCredential.
+	Through, ServerURL string
+	NoLFS              bool
 	// OnDemand leaves out the contents of files until git needs them, which takes the network and the access again.
 	OnDemand bool
 	Timeout  time.Duration
@@ -117,7 +117,7 @@ func cloneScript(req CloneRequest, progress bool) (string, error) {
 	if req.NoLFS {
 		flags += ` "$@"`
 	}
-	read, auth, err := GitCredential{Username: req.Username, Token: req.Token, Isolated: req.Isolated, Through: req.Through, NoLFS: req.NoLFS}.gitFlags(repoURL)
+	read, auth, err := GitCredential{Username: req.Username, Token: req.Token, Isolated: req.Isolated, Through: req.Through, ServerURL: req.ServerURL, NoLFS: req.NoLFS}.gitFlags(repoURL)
 	if err != nil {
 		return "", err
 	}

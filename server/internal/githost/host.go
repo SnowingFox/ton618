@@ -94,6 +94,8 @@ type Integration struct {
 	Codes ErrorCodes
 	// Audit begins the names of its entries in the audit log.
 	Audit string
+	// PushNote is what an agent has to know before it pushes there, "" = nothing special.
+	PushNote string
 	// Words says what is missing in the host's own words. nil, or an empty message: the usual sentence.
 	Words func(a Access, person, account string, you bool) (message, fix string)
 }
@@ -131,7 +133,8 @@ const (
 // that isn't the person's own.
 type AccessRequest struct {
 	AuthContext
-	Ref RepoRef
+	Ref   RepoRef
+	Cloud bool // that computer is a sandbox or a cloud machine: it reaches this server at TON618_CLOUD_SERVER_URL
 	// API: only the host's API is used. The answer holds no token.
 	API bool
 	// Refused is a token git was refused with ("" = none): it isn't handed out again. AccountID is the account that work
@@ -161,8 +164,8 @@ type Access struct {
 	// Certain is false when the Git host doesn't say why it refused (githubapp.RepoAccess).
 	Certain   bool
 	ManageURL string
-	// Through is the https address that git really talks to for a clone or fetch, "" = the repository's own. Token is for it
-	// alone. OnDemand: a clone in the cloud leaves out the contents of files until git needs them. NoLFS: large files can't
+	// Through is the https address that git really talks to for a clone or fetch, "" = the repository's own. In the cloud it
+	// may also be on this server's own TON618_CLOUD_SERVER_URL, when that is http. Token is for it alone. OnDemand: a clone in the cloud leaves out the contents of files until git needs them. NoLFS: large files can't
 	// be had that way.
 	Through         string
 	OnDemand, NoLFS bool
