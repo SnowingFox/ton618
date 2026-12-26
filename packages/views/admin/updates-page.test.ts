@@ -27,7 +27,7 @@ describe("turnHoldSummary (TON-386)", () => {
     expect(now(ready, { failed: true })).toContain("Don't install the update");
   });
   test("says what happened after it", () => {
-    expect(now(OFF)).toBe("New turns start normally.");
+    expect(now(OFF)).toBe(""); // nothing to do, nothing to say
     expect(now({ ...OFF, waitingMessages: 3 })).toContain("a few at a time");
     expect(now({ ...OFF, endedReason: "expired", endedAt: at(18, 45) })).toContain("ended by itself at 18:45");
   });

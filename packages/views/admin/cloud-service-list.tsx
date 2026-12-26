@@ -358,7 +358,7 @@ export function DeploymentDefaultsSection({
   return (
     <SettingsSection
       title="Template & sizes"
-      description="Deployment defaults from server environment. Individual services can override their template and size ladder."
+      hint="From the server's environment. A service can have its own"
     >
       {loading ? (
         <SettingsCard>

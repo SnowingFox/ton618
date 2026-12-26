@@ -117,7 +117,6 @@ export function AdminStabilityPage(): React.JSX.Element {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Stability"
-        description="Where runs and machines fail: error codes, lifecycle operations, OOM kills and disconnects."
         actions={<Segmented label="Range" options={ADMIN_RANGES} value={range} onChange={setRange} />}
       />
 
@@ -132,21 +131,21 @@ export function AdminStabilityPage(): React.JSX.Element {
               value: s ? s.oomKills : null,
               format: formatCount,
               tone: s && s.oomKills > 0 ? "danger" : "default",
-              detail: "Processes killed for memory",
+              hint: "Processes that were killed because memory ran out",
             },
             {
               key: "disconnects",
               label: "Daemon disconnects",
               value: s ? s.daemonDisconnects : null,
               format: formatCount,
-              detail: "Machine node dropped its socket",
+              hint: "A machine lost its connection to the server",
             },
             {
               key: "repairs",
               label: "Reconciler repairs",
               value: s ? s.reconcilerRepairs : null,
               format: formatCount,
-              detail: "Drift fixed between DB and provider",
+              hint: "Differences between our records and the provider that were put right",
             },
           ]}
         />
@@ -177,7 +176,7 @@ export function AdminStabilityPage(): React.JSX.Element {
             rowKey={(r) => r.type}
             loading={loading}
             skeletonRows={5}
-            empty="No lifecycle operations in this range."
+            empty="None"
             minWidth={420}
           />
         </div>
@@ -196,7 +195,7 @@ export function AdminStabilityPage(): React.JSX.Element {
           rowKey={(r) => r.machineId}
           loading={loading}
           skeletonRows={4}
-          empty="No machine errors in this range."
+          empty="None"
           minWidth={560}
         />
       </div>

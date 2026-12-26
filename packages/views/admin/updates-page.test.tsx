@@ -84,6 +84,6 @@ describe("Admin > Updates (TON-386)", () => {
     await actions.resume!();
     answer(ready);
     await earlier;
-    expect(summary(client)).toBe("New turns start normally.");
+    expect(summary(client)).toBe("");
   });
 });
