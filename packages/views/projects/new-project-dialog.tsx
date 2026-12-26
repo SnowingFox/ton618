@@ -35,6 +35,8 @@ import {
 import { NewProjectAccessRows } from "./new-project-access-rows";
 import { NewProjectScope } from "./new-project-scope";
 import { projectSources } from "./project-sources";
+import { SourceVisit } from "./new-project-source-visit";
+import type { Leave } from "./use-leave-question";
 import {
   useNewProjectFlow,
   type LocateFolderTarget,
@@ -120,7 +122,7 @@ export function NewProjectDialog({
   folderTargetId,
   locateFolder,
 }: NewProjectDialogProps): React.JSX.Element {
-  const flowRef = React.useRef<{ back: () => void } | null>(null);
+  const flowRef = React.useRef<FlowHandle | null>(null);
   return (
     <Dialog
       open={open}
@@ -130,7 +132,8 @@ export function NewProjectDialog({
           flowRef.current.back();
           return;
         }
-        onOpenChange(next);
+        if (!next && flowRef.current) flowRef.current.leave(() => onOpenChange(false));
+        else onOpenChange(next);
       }}
     >
       <DialogContent
@@ -175,6 +178,11 @@ export function NewProjectDialog({
   );
 }
 
+interface FlowHandle {
+  back: () => void;
+  leave: (go: () => void) => void;
+}
+
 interface FlowProps {
   source?: NewProjectSource;
   defaultTargetId?: string | null;
@@ -187,7 +195,7 @@ interface FlowProps {
   onCreated?: (project: Project, meta?: { cloudReady?: boolean }) => void;
 }
 
-const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
+const NewProjectFlow = React.forwardRef<FlowHandle, FlowProps>(
   function NewProjectFlow(
     {
       source,
@@ -216,9 +224,16 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
       onClose,
       onCreated,
     });
-    React.useImperativeHandle(ref, () => ({ back: f.back }), [f.back]);
+    const sourceLeave = React.useRef<Leave | null>(null); // while the own step of a source is open
+    const leave = React.useCallback<Leave>((go) => (sourceLeave.current ? sourceLeave.current(go) : go()), []);
+    const flowBack = f.back;
+    const back = React.useCallback(() => leave(flowBack), [leave, flowBack]);
+    React.useImperativeHandle(ref, () => ({ back, leave }), [back, leave]);
 
-    const scope = <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={f.pending} />;
+    const scopeChoice = (frozen: boolean) => (
+      <NewProjectScope value={f.scope} onChange={f.setScope} off={f.scopeOff} frozen={frozen} />
+    );
+    const scope = scopeChoice(f.pending);
     const stepClass =
       f.direction === "forward" ? "ton-step-forward" : "ton-step-back";
     const machineFor = (id?: string) =>
@@ -247,10 +262,17 @@ const NewProjectFlow = React.forwardRef<{ back: () => void }, FlowProps>(
         const from = f.step.source;
         const Step = sources.find((source) => source.id === from)?.Step;
         body = Step && (
-          <Step
+          <SourceVisit
+            Step={Step}
+            leaveRef={sourceLeave}
             draft={f.draft}
             pending={f.pending}
-            scope={scope}
+            scope={scopeChoice}
+            machines={f.machines}
+            defaultMachine={f.defaultMachine}
+            chosenScope={f.scope}
+            created={f.created}
+            createdLate={f.createdLate}
             patch={f.patch}
             go={f.go}
             pickRepo={f.pickRepo}

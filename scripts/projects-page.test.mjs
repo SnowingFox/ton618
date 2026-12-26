@@ -221,6 +221,22 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.close();
     }, 30_000);
 
+    test("the rest of the address stays, and the same answer of GitHub counts again when it comes again", async () => {
+      const t = await at("/projects?new=folder&keep=1#place", ready);
+      await box(t).getByRole("option", { name: /MacBook/ }).waitFor();
+      expect(await t.page.evaluate(() => window.address)).toBe("/projects?keep=1#place");
+      await t.page.mouse.click(5, 5); // an open dialog keeps what it shows
+      await box(t).waitFor({ state: "detached" });
+      for (let i = 0; i < 2; i++) {
+        await t.page.evaluate(() => window.goTo("/projects?new=github&connected=1#place"));
+        await box(t).getByRole("textbox", { name: "Search repositories" }).waitFor();
+        expect(await t.page.evaluate(() => window.address)).toBe("/projects#place");
+        await t.page.mouse.click(5, 5);
+        await box(t).waitFor({ state: "detached" });
+      }
+      await t.close();
+    }, 30_000);
+
     test("an unknown source shows the list", async () => {
       const t = await at("/projects?new=nobody", ready);
       expect(await box(t).getByRole("option").count()).toBe(4);
@@ -246,5 +262,124 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       expect(back.errors).toEqual([]);
       await back.close();
     }, 30_000);
+
+    describe("a source that creates the project itself", () => {
+      const forge = async () => {
+        const t = await at("/projects?new=forge", ready);
+        const button = (name) => box(t).getByRole("button", { name, exact: true });
+        await box(t).getByText("Forge on MacBook Pro of MacBook Pro, Studio server, Mac mini as personal", { exact: true }).waitFor();
+        return { ...t, box: box(t), button, question: box(t).getByText("Leave the forge?") };
+      };
+
+      test("it gets the choice Personal or Workspace, which stands still while it works, until the step is left", async () => {
+        const t = await forge();
+        await t.box.getByRole("radio", { name: "Workspace" }).click();
+        await t.box.getByText(/ as workspace$/).waitFor();
+        await t.button("Start").click();
+        await t.box.getByText(/ as workspace, working$/).waitFor();
+        await t.box.getByRole("radio", { name: "Personal" }).click({ force: true }).catch(() => undefined);
+        expect(await t.box.getByText(/ as workspace, working$/).count()).toBe(1);
+        await t.button("Back").click();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).click();
+        await t.box.getByText(/ as workspace$/).waitFor();
+        await t.close();
+      }, 30_000);
+
+      test("Escape, Back and a click outside ask first", async () => {
+        const t = await forge();
+        const ways = {
+          Escape: () => t.page.keyboard.press("Escape"),
+          Back: () => t.button("Back").click(),
+          outside: () => t.page.mouse.click(5, 5),
+        };
+        for (const way of Object.values(ways)) {
+          await way();
+          await t.question.waitFor();
+          await way(); // no second question
+          await t.button("Stay").click();
+          await t.question.waitFor({ state: "detached" });
+          await t.page.waitForTimeout(150);
+          expect(await t.button("Done").count()).toBe(1);
+        }
+        await ways.Escape();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).click(); // one step back
+        await t.button("Done").waitFor();
+        await ways.outside();
+        await t.button("Leave").click();
+        await t.box.waitFor({ state: "detached" });
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+
+      const ends = (t, job, project) => t.page.evaluate(([i, p]) => window.jobs[i](p), [job, project]);
+      const handbook = { id: "docs", name: "Handbook", targetId: "", cwd: "", createdAt: "", updatedAt: "" };
+
+      test("a creation that ends after its step was left says so, and leaves alone what is open by then", async () => {
+        for (const way of ["Back", "closed"]) {
+          const t = await forge();
+          await t.button("Save").click();
+          if (way === "Back") await t.button("Back").click();
+          else await t.page.mouse.click(5, 5);
+          await t.button("Leave").click();
+          if (way === "closed") {
+            await t.box.waitFor({ state: "detached" });
+            await t.page.getByRole("button", { name: "New project" }).click();
+          }
+          await t.box.getByRole("option", { name: /Git URL/ }).click();
+          const address = t.box.getByRole("textbox", { name: "Git URL" });
+          await address.fill("https://git.example.org/other/draft.git");
+          await ends(t, 0, handbook);
+          await t.page.getByText("Created Handbook").waitFor();
+          await t.page.waitForTimeout(300);
+          expect(await address.inputValue()).toBe("https://git.example.org/other/draft.git");
+          expect(await t.page.getByRole("dialog", { name: "Project", exact: true }).count()).toBe(0);
+          expect(t.errors).toEqual([]);
+          await t.close();
+        }
+      }, 30_000);
+
+      test("a creation of an earlier visit doesn't say that the later one has ended", async () => {
+        const t = await forge();
+        await t.button("Save").click();
+        await t.button("Back").click();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).click();
+        await t.button("Save").click();
+        await t.box.getByText(/, working$/).waitFor();
+        await ends(t, 0, null);
+        await t.page.waitForTimeout(200);
+        expect(await t.box.getByText(/, working$/).count()).toBe(1);
+        await ends(t, 1, null);
+        await t.box.getByText(/, working$/).waitFor({ state: "detached" });
+        await t.close();
+      }, 30_000);
+
+      test("a yes to a question that was replaced meanwhile doesn't leave, and the new one is asked", async () => {
+        const t = await forge();
+        await t.button("Back").click();
+        await t.question.waitFor();
+        await t.button("Ask anew").click();
+        await t.button("Leave").click();
+        await t.page.waitForTimeout(200);
+        expect(await t.button("Done").count()).toBe(1);
+        await t.button("Back").click();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).waitFor();
+        await t.close();
+      }, 30_000);
+
+      test("a project that is there closes the dialog without a question, and the page opens it", async () => {
+        const t = await forge();
+        await t.button("Done").click();
+        await t.box.waitFor({ state: "detached" });
+        await t.page.getByText("Created Handbook").waitFor();
+        await t.page.getByRole("dialog", { name: "Project" }).getByText("Handbook").first().waitFor();
+        expect(t.sent.filter((s) => s.path.startsWith("/api/projects"))).toEqual([]);
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+    });
   });
 });

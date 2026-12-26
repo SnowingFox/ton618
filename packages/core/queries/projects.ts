@@ -3,7 +3,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import type {
   CreateProjectInput,
   ProjectGitUrlProbeResult,
@@ -195,9 +195,23 @@ export function upsertProjectInList(
     : [...list, project];
 }
 
+/** Puts a project that was just created into the lists, whoever created it. */
+export function useAddCreatedProject(): (project: Project) => void {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (project) => {
+      queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) => upsertProjectInList(list, project));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
+    },
+    [queryClient],
+  );
+}
+
 export function useCreateProject() {
   const api = useApi();
   const queryClient = useQueryClient();
+  const addCreated = useAddCreatedProject();
   return useMutation<Project, Error, CreateProjectInput>({
     mutationFn: (input) => api.createProject(input),
     onError: (error, input) => {
@@ -205,13 +219,7 @@ export function useCreateProject() {
       const now = (error as { details?: { folderCheck?: ProjectFolderCheck } }).details?.folderCheck;
       if (now) queryClient.setQueryData(queryKeys.projectFolderCheck(input.targetId, input.folders ?? [input.cwd]), now);
     },
-    onSuccess: (project) => {
-      queryClient.setQueryData<Project[] | undefined>(queryKeys.projects.all, (list) =>
-        upsertProjectInList(list, project),
-      );
-      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap() });
-    },
+    onSuccess: addCreated,
   });
 }
 

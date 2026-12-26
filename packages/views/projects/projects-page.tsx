@@ -60,7 +60,7 @@ export function ProjectsPage(): React.JSX.Element {
     setNewOpen(true);
     const rest = new URLSearchParams(nav.searchParams);
     rest.delete("new");
-    nav.replace(`${nav.pathname}${rest.size ? `?${rest}` : ""}`);
+    nav.replace(`${nav.pathname}${rest.size ? `?${rest}` : ""}${nav.hash}`);
   }, [wanted, fromGitHub, nav]);
 
   const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);

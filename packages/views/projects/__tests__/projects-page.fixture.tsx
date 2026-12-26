@@ -1,11 +1,12 @@
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { CoreProvider, applyWorkspaceEventToQueryClient, createDefaultQueryClient, type PlatformAdapter } from "@ton618/core";
 import { Toaster, TooltipProvider } from "@ton618/ui";
 import { MachinesPage } from "../../machines/machines-page";
 import { WebNavigationProvider } from "../../navigation/web";
 import { ProjectDetailPage } from "../project-detail-page";
+import { projectSources, type SourceStepProps } from "../project-sources";
 import { ProjectsPage } from "../projects-page";
 import { SettingsLayout } from "../../settings/settings-layout";
 
@@ -19,12 +20,56 @@ const platform: PlatformAdapter = {
   openExternal: () => undefined,
 };
 
+// A source that creates the project itself, as another package can add it. It asks with a question of its own.
+function ForgeStep({ scope, chosenScope, machines, defaultMachine, pending, setPending, created, askBeforeLeaving, back }: SourceStepProps) {
+  const [answer, setAnswer] = React.useState<((yes: boolean) => void) | null>(null);
+  const [asks, setAsks] = React.useState(0);
+  React.useEffect(() => askBeforeLeaving(() => new Promise<boolean>((resolve) => setAnswer(() => resolve))), [askBeforeLeaving, asks]);
+  // A slow creation: window.jobs holds how each one ends.
+  const save = async () => {
+    setPending(true);
+    const project = await new Promise((resolve) => (((window as unknown as { jobs?: unknown[] }).jobs ??= []).push(resolve)));
+    setPending(false);
+    if (project) created(project as never);
+  };
+  const reply = (yes: boolean) => {
+    answer?.(yes);
+    setAnswer(null);
+  };
+  return (
+    <div className="flex flex-col gap-2 p-4">
+      <p>{`Forge on ${defaultMachine?.name} of ${machines.map((m) => m.name).join(", ")} as ${chosenScope}${pending ? ", working" : ""}`}</p>
+      {answer && (
+        <p>
+          Leave the forge? <button onClick={() => reply(true)}>Leave</button> <button onClick={() => reply(false)}>Stay</button>
+        </p>
+      )}
+      <button onClick={() => setPending(true)}>Start</button>
+      <button onClick={() => void save()}>Save</button>
+      <button onClick={() => setAsks(asks + 1)}>Ask anew</button>
+      <button onClick={() => created({ id: "docs", name: "Handbook", targetId: "", cwd: "", createdAt: "", updatedAt: "" } as never)}>Done</button>
+      <button onClick={back}>Back</button>
+      {scope}
+    </div>
+  );
+}
+if (new URLSearchParams(window.location.search).get("new") === "forge") {
+  projectSources.add({ id: "forge", label: "Forge", icon: null, Step: ForgeStep });
+}
+
+/** The address for the tests, and a way to go to one without loading the page again. */
+function Address() {
+  const { pathname, search, hash } = useLocation();
+  Object.assign(window, { address: pathname + search + hash, goTo: useNavigate() });
+  return null;
+}
+
 const queryClient = createDefaultQueryClient();
 // The event that the server sends when a project changes.
 Object.assign(window, { refetchProjects: () => applyWorkspaceEventToQueryClient(queryClient, { type: "projects.updated" } as never) });
 
 createRoot(document.getElementById("root")!).render(
-  <MemoryRouter initialEntries={[window.location.pathname + window.location.search]}>
+  <MemoryRouter initialEntries={[window.location.pathname + window.location.search + window.location.hash]}>
     <CoreProvider platform={platform} queryClient={queryClient} autoConnectWorkspaceEvents={false}>
       <WebNavigationProvider>
         <TooltipProvider>
@@ -35,6 +80,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/projects/:projectId" element={<ProjectDetailPage />} />
               <Route path="/settings/*" element={<SettingsLayout />} />
               <Route path="*" element={null} />
+            </Routes>
+            <Routes>
+              <Route path="*" element={<Address />} />
             </Routes>
           </div>
           <Toaster position="bottom-right" />
