@@ -149,46 +149,92 @@ func TestJoiningAShellThatThisServerDoesNotKnow(t *testing.T) {
 	}
 }
 
-func TestNoJoiningWithoutItsEvent(t *testing.T) {
-	f := newJoinFixture(t)
-	mine, opened := f.shell(f.creatorTok, 0)
+// refuseJoins lets the database refuse the event of a join, until the returned function is called.
+func (f *joinFixture) refuseJoins() (stop func()) {
+	f.t.Helper()
 	exec := func(sql string) {
-		t.Helper()
+		f.t.Helper()
 		if _, err := f.store.Pool().Exec(f.ctx, sql); err != nil {
-			t.Fatal(err)
+			f.t.Fatal(err)
 		}
 	}
 	fn := "refuse_" + randomHex(4)
 	exec(`CREATE FUNCTION ` + fn + `() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`)
 	exec(`CREATE TRIGGER ` + fn + ` BEFORE INSERT ON cloud_sandbox_events FOR EACH ROW WHEN (NEW.sandbox_id = '` + f.box.ID + `' AND NEW.type = 'shell_joined') EXECUTE FUNCTION ` + fn + `()`)
-	drop := func() { exec(`DROP FUNCTION IF EXISTS ` + fn + ` CASCADE`) }
-	t.Cleanup(drop)
-	if _, m := f.shell(f.editorTok, opened.PID); m.Type != "error" || m.Code != "connect_failed" {
-		t.Fatalf("joined without an event: %+v", m)
+	stop = func() { exec(`DROP FUNCTION IF EXISTS ` + fn + ` CASCADE`) }
+	f.t.Cleanup(stop)
+	return stop
+}
+
+func (f *joinFixture) answers(c *websocket.Conn, when string) {
+	f.t.Helper()
+	if err := c.WriteMessage(websocket.BinaryMessage, []byte("echo "+when+"\n")); err != nil {
+		f.t.Fatalf("%s: %v", when, err)
 	}
-	if err := mine.WriteMessage(websocket.BinaryMessage, []byte("echo still-mine\n")); err != nil {
-		t.Fatal(err)
+	readShellUntil(f.t, c, when, 5*time.Second)
+}
+
+// Nobody joins without the event, and the shell goes on for the person in it, also on a server that doesn't know it.
+func TestNoJoiningWithoutItsEvent(t *testing.T) {
+	for name, forget := range map[string]bool{"the same server": false, "another server": true} {
+		t.Run(name, func(t *testing.T) {
+			grace := shellDetachGraceNS.Swap(int64(50 * time.Millisecond))
+			t.Cleanup(func() { shellDetachGraceNS.Store(grace) })
+			f := newJoinFixture(t)
+			mine, opened := f.shell(f.creatorTok, 0)
+			if forget {
+				f.forget()
+			}
+			stop := f.refuseJoins()
+			if _, m := f.shell(f.editorTok, opened.PID); m.Type != "error" || m.Code != "connect_failed" {
+				t.Fatalf("joined without an event: %+v", m)
+			}
+			time.Sleep(300 * time.Millisecond) // longer than an abandoned shell lives
+			f.answers(mine, "still-mine")
+			if _, _, known := f.srv.shellSessions.lookup(f.box.ID, opened.PID, ""); known == forget {
+				t.Errorf("the server knows the shell: %v", known)
+			}
+			stop()
+			f.join(f.editorTok, opened.PID)
+			f.want("the next try", "opened creator", "joined editor creator")
+		})
 	}
-	readShellUntil(t, mine, "still-mine", 5*time.Second)
-	drop()
-	f.join(f.editorTok, opened.PID)
-	f.want("the next try", "opened creator", "joined editor creator")
+}
+
+// Its person has left. A refused join doesn't keep the shell longer.
+func TestARefusedJoinLeavesTheEndOfAShellAlone(t *testing.T) {
+	grace := shellDetachGraceNS.Swap(int64(time.Minute))
+	t.Cleanup(func() { shellDetachGraceNS.Store(grace) })
+	f := newJoinFixture(t)
+	mine, opened := f.shell(f.creatorTok, 0)
+	_ = mine.Close()
+	timer := func() (end *time.Timer, reconnects int) {
+		f.srv.shellSessions.mu.Lock()
+		defer f.srv.shellSessions.mu.Unlock()
+		rec, _ := f.srv.shellSessions.findLocked(f.box.ID, opened.PID)
+		return rec.closeTimer, rec.reconnects
+	}
+	eventually(t, "the shell waits for its person", func() bool { end, _ := timer(); return end != nil })
+	before, _ := timer()
+	f.refuseJoins()
+	if _, m := f.shell(f.editorTok, opened.PID); m.Type != "error" {
+		t.Fatalf("%+v", m)
+	}
+	if after, reconnects := timer(); after != before || reconnects != 0 {
+		t.Errorf("the refused join changed the end of the shell, %d reconnects", reconnects)
+	}
 }
 
 // A pid can come again, for example after the sandbox was restarted.
 func TestANewShellWithAnEarlierPidHasItsOwnOpener(t *testing.T) {
 	var tr shellSessionTracker
-	gen := tr.open("sbx", 7, "/", "ada", "r1", nil)
-	if !tr.visit("sbx", 7, gen, "bob") {
-		t.Fatal("bob's first visit")
-	}
-	tr.visitRecorded("sbx", 7, gen, "bob")
-	if tr.visit("sbx", 7, gen, "bob") {
-		t.Error("bob's second connection")
+	tr.arrive("sbx", 7, tr.open("sbx", 7, "/", "ada", "r1", nil), "bob")
+	if by, visiting, _ := tr.lookup("sbx", 7, "bob"); by != "ada" || !visiting {
+		t.Errorf("opened by %q, bob is in it: %v", by, visiting)
 	}
 	tr.open("sbx", 7, "/", "carol", "r2", nil)
-	if gen, by, ok := tr.reattach("sbx", 7, nil); !ok || by != "carol" || !tr.visit("sbx", 7, gen, "bob") {
-		t.Errorf("the new shell: opened by %q, %v", by, ok)
+	if by, visiting, _ := tr.lookup("sbx", 7, "bob"); by != "carol" || visiting {
+		t.Errorf("the new shell: opened by %q, bob is in it: %v", by, visiting)
 	}
 }
 

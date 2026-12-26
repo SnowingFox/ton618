@@ -13,21 +13,29 @@ import (
 // Everybody who may write in a sandbox can join its shells, by pid or tag. A shell on a computer can't be joined: it is kept
 // per thread and person (deviceShellKey).
 
-// shellVisit is somebody in a shell that another person opened.
+// shellVisit is somebody in a shell that another person opened. Its event is written.
 type shellVisit struct {
 	connections int // 0 = left a moment ago
-	recorded    bool
 	left        *time.Timer
 }
 
-// visit counts a connection of userID to the shell and reports whether its event is still to be written. It isn't for another
-// connection of theirs, nor for one that comes back within the grace time.
-func (t *shellSessionTracker) visit(sandboxID string, pid uint32, gen uint64, userID string) (record bool) {
+// lookup is who opened a shell that this server knows, and whether userID is in it, or left it within the grace time.
+func (t *shellSessionTracker) lookup(sandboxID string, pid uint32, userID string) (openedBy string, visiting, known bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	rec, _ := t.findLocked(sandboxID, pid)
+	if rec == nil || rec.closed {
+		return "", false, false
+	}
+	return rec.actorID, rec.visits[userID] != nil, true
+}
+
+func (t *shellSessionTracker) arrive(sandboxID string, pid uint32, gen uint64, userID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec, _ := t.findLocked(sandboxID, pid)
 	if rec == nil || rec.gen != gen {
-		return true // it has just ended
+		return // it has just ended
 	}
 	v := rec.visits[userID]
 	if v == nil {
@@ -42,15 +50,6 @@ func (t *shellSessionTracker) visit(sandboxID string, pid uint32, gen uint64, us
 		v.left = nil
 	}
 	v.connections++
-	return !v.recorded
-}
-
-func (t *shellSessionTracker) visitRecorded(sandboxID string, pid uint32, gen uint64, userID string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if rec, _ := t.findLocked(sandboxID, pid); rec != nil && rec.gen == gen && rec.visits[userID] != nil {
-		rec.visits[userID].recorded = true
-	}
 }
 
 func (t *shellSessionTracker) leave(sandboxID string, pid uint32, gen uint64, userID string, grace time.Duration) {
@@ -76,14 +75,19 @@ func (t *shellSessionTracker) leave(sandboxID string, pid uint32, gen uint64, us
 	})
 }
 
-// shellOpener is who opened a shell that this server doesn't know: another server did, or this one before it started again.
-// "" = nobody knows.
-func (s *Server) shellOpener(ctx context.Context, sandboxID string, pid uint32) (string, error) {
-	userID, err := s.db.CloudShellOpenedBy(ctx, sandboxID, pid)
-	if errors.Is(err, db.ErrNotFound) {
-		return "", nil
+// joinShell returns who opened a running shell ("" = nobody knows). When that isn't userID, it has written that they join it,
+// once per visit. It changes nothing else.
+func (s *Server) joinShell(ctx context.Context, sandboxID string, pid uint32, userID string) (openedBy string, err error) {
+	openedBy, visiting, known := s.shellSessions.lookup(sandboxID, pid, userID)
+	if !known { // another server opened it, or this one before it started again
+		if openedBy, err = s.db.CloudShellOpenedBy(ctx, sandboxID, pid); err != nil && !errors.Is(err, db.ErrNotFound) {
+			return "", err
+		}
 	}
-	return userID, err
+	if openedBy == userID || visiting {
+		return openedBy, nil
+	}
+	return openedBy, s.recordShellJoined(ctx, sandboxID, pid, userID, openedBy)
 }
 
 // recordShellJoined writes that userID joined a shell of openedBy ("" = not known).

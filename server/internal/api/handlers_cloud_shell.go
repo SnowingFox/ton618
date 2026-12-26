@@ -97,15 +97,15 @@ func (t *shellSessionTracker) open(sandboxID string, pid uint32, cwd, actorID, r
 
 // reattach binds an editor reconnect to an existing tracked shell session, cancelling any pending
 // detach grace timer and incrementing reconnects without logging a second shell_opened row.
-func (t *shellSessionTracker) reattach(sandboxID string, pid uint32, terminate func(context.Context)) (gen uint64, openedBy string, ok bool) {
+func (t *shellSessionTracker) reattach(sandboxID string, pid uint32, terminate func(context.Context)) (uint64, bool) {
 	if sandboxID == "" || pid == 0 {
-		return 0, "", false
+		return 0, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	rec, _ := t.findLocked(sandboxID, pid)
 	if rec == nil || rec.closed {
-		return 0, "", false
+		return 0, false
 	}
 	if rec.closeTimer != nil {
 		rec.closeTimer.Stop()
@@ -116,7 +116,7 @@ func (t *shellSessionTracker) reattach(sandboxID string, pid uint32, terminate f
 	}
 	rec.editorSubs++
 	rec.reconnects++
-	return rec.gen, rec.actorID, true
+	return rec.gen, true
 }
 
 // finish ends a shell session once (on process exit or explicit terminate) and returns a snapshot
@@ -538,25 +538,25 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		terminatePTYProcess(tctx, s.cloud, row, ptySess, pid, nil, nil)
 	}
 
-	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
-	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
-	// openedBy is the caller, or whose shell they join.
-	var sessionGen uint64
+	// Before anything is tracked here: a refused join must not count as a connection whose end closes the shell. And before
+	// the person sees or types anything in it.
 	openedBy := caller.userID
-	notJoined := func() {
-		if ctx.Err() == nil {
-			_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: "Couldn't join this shell. Try again."})
-			writeClose(websocket.CloseNormalClosure, "connect failed")
+	if reattached {
+		if openedBy, err = s.joinShell(ctx, row.ID, pid, caller.userID); err != nil {
+			if ctx.Err() == nil {
+				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: "Couldn't join this shell. Try again."})
+				writeClose(websocket.CloseNormalClosure, "connect failed")
+			}
+			return
 		}
 	}
+
+	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
+	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
+	var sessionGen uint64
 	known := false
 	if reattached {
-		if sessionGen, openedBy, known = s.shellSessions.reattach(row.ID, pid, terminateFn); !known {
-			if openedBy, err = s.shellOpener(ctx, row.ID, pid); err != nil {
-				notJoined()
-				return
-			}
-		}
+		sessionGen, known = s.shellSessions.reattach(row.ID, pid, terminateFn)
 	}
 	if pid != 0 && !known {
 		reqID := sandbox.NewRequestID()
@@ -574,6 +574,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 				},
 			})
 		}
+	}
+	if openedBy != caller.userID {
+		s.shellSessions.arrive(row.ID, pid, sessionGen, caller.userID)
 	}
 
 	var (
@@ -607,15 +610,6 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			s.recordShellClosed(rec, nil, "disconnected")
 		})
 	}()
-
-	// Written before the person sees or types anything in it.
-	if openedBy != caller.userID && (pid == 0 || s.shellSessions.visit(row.ID, pid, sessionGen, caller.userID)) {
-		if err := s.recordShellJoined(ctx, row.ID, pid, caller.userID, openedBy); err != nil {
-			notJoined()
-			return
-		}
-		s.shellSessions.visitRecorded(row.ID, pid, sessionGen, caller.userID)
-	}
 
 	// Keep the sandbox awake while a shell is open.
 	_ = s.cloud.TouchInteractive(ctx, row.ID)
