@@ -52,6 +52,7 @@ describe("decision primary (TON-181)", () => {
       // New project: one Create at the end of each tab, or the one thing to do first (TON-537).
       "projects/repository-tab.tsx",
       "projects/new-project-folder-tab.tsx",
+      "projects/new-project-tabs.tsx", // "Add a device", alone on its tab
       // Hold or resume new turns for the whole server: the one decision this page is for (TON-386).
       "admin/updates-page.tsx",
       // Share a project only you see: a dialog with one submit, and there is no way back (TON-369).
