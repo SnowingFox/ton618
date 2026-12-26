@@ -43,6 +43,7 @@ import {
 } from "./cloud-manual-sleep";
 import { useCloudSandboxAnswer } from "./cloud-sandbox-answer";
 import { queryKeys } from "./keys";
+import { takeSandboxAnswer } from "./sandbox-access-loss";
 import { useWorkspaceMutation } from "./workspace-mutation";
 
 export {
@@ -81,7 +82,7 @@ export function useCloudMemory(options?: QueryOptionOverrides<CloudMemory, Retur
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.memory(),
-    queryFn: ({ signal }) => api.getCloudMemory(signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.getCloudMemory(signal), signal),
   });
 }
 
@@ -105,7 +106,7 @@ export function useCloudSandboxes(
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.list(params),
-    queryFn: ({ signal }) => api.listCloudSandboxes(params, signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.listCloudSandboxes(params, signal), signal),
   });
 }
 
@@ -116,7 +117,7 @@ export function useInfiniteCloudSandboxes(params?: Omit<ListCloudSandboxesParams
     ...options,
     queryKey: [...queryKeys.cloud.list(params), "infinite"],
     initialPageParam: undefined,
-    queryFn: ({ pageParam, signal }) => api.listCloudSandboxes({ ...params, cursor: pageParam }, signal),
+    queryFn: async ({ client, queryKey, pageParam, signal }) => takeSandboxAnswer(client, queryKey, await api.listCloudSandboxes({ ...params, cursor: pageParam }, signal), signal),
     getNextPageParam: (last) => last.next || undefined,
   });
 }
@@ -131,7 +132,7 @@ export function useCloudSandbox(
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.detail(key),
-    queryFn: ({ signal }) => api.getCloudSandbox(key, signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.getCloudSandbox(key, signal), signal),
     enabled: Boolean(key) && (options?.enabled ?? true),
   });
 }
@@ -146,7 +147,7 @@ export function useThreadSandbox(
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.thread(key),
-    queryFn: ({ signal }) => api.getThreadSandbox(key, signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.getThreadSandbox(key, signal), signal),
     enabled: Boolean(key) && (options?.enabled ?? true),
   });
 }
@@ -433,7 +434,7 @@ export function useAdminCloudSandboxes(
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.adminSandboxes(params),
-    queryFn: ({ signal }) => api.listAdminCloudSandboxes(params, signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.listAdminCloudSandboxes(params, signal), signal),
   });
 }
 
@@ -469,7 +470,7 @@ export function useAdminCloudSandbox(
   return useQuery({
     ...options,
     queryKey: queryKeys.cloud.adminSandbox(key),
-    queryFn: ({ signal }) => api.getAdminCloudSandbox(key, signal),
+    queryFn: async ({ client, queryKey, signal }) => takeSandboxAnswer(client, queryKey, await api.getAdminCloudSandbox(key, signal), signal),
     enabled: Boolean(key) && (options?.enabled ?? true),
   });
 }

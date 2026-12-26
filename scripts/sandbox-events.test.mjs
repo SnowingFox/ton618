@@ -15,7 +15,7 @@ const start = Date.now() - 3_600_000;
 const SANDBOX = { id: "sbx_1", kind: "thread", workspaceId: "ws", ownerUserId: "ada", provider: "agent37", providerLabel: "Agent37", requestId: "req_1", size: "small", state: "running", display: "running", busy: false, requestedAt: new Date(start).toISOString(), startedAt: new Date(start).toISOString(), runs: 1, runSeconds: 60, costMicros: 0, threadId: "t", thread: { id: "t", code: "TH-1", title: "Readme" } };
 const event = (i) => ({ id: i, sandboxId: "sbx_1", type: `step_${i}`, at: new Date(start + i * 1000).toISOString(), thread: i === 2 ? { id: "secret", code: "TH-9", title: "Secret" } : undefined, ...(i === 6 ? { type: "paused", actorKind: "user", actorName: "Maple" } : {}) });
 
-async function open(count, { width = 1280, dark = false } = {}) {
+async function open(count, { width = 1280, dark = false, logs = false } = {}) {
   const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width, height: 900 }, colorScheme: dark ? "dark" : "light" });
   page.setDefaultTimeout(6000);
   const errors = [], asked = [];
@@ -35,7 +35,7 @@ async function open(count, { width = 1280, dark = false } = {}) {
     if (p === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: script });
     if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
     if (p === "/api/auth/me") return json({ userId: "ada", kind: "user", role: "admin", workspaceId: "ws", activeWorkspaceId: "ws" });
-    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "agent37", label: "Agent37", available: true, metrics: false, logs: false }, sizes: [], limits: {} });
+    if (p === "/api/cloud") return json({ enabled: true, provider: { id: "agent37", label: "Agent37", available: true, metrics: false, logs }, sizes: [], limits: {} });
     if (p === "/api/cloud/sandboxes/sbx_1") {
       server.reads += 1;
       if (server.down) return json({ code: "internal_error", error: "The database is away" }, 503);
@@ -43,6 +43,7 @@ async function open(count, { width = 1280, dark = false } = {}) {
       if (server.refuses) return json({ sandbox: { ...SANDBOX, thread: undefined, threadId: undefined }, events: [], canManage: true });
       return json({ sandbox: SANDBOX, ...slice(server.count + 1, 5), canManage: true });
     }
+    if (p === "/api/cloud/sandboxes/sbx_1/logs") return server.refuses ? json(REFUSED, 404) : json({ lines: [{ at: SANDBOX.startedAt, level: "error", message: "Maple wrote this" }] });
     if (p === "/api/cloud/sandboxes/sbx_1/events") {
       const before = Number(url.searchParams.get("before"));
       asked.push(before);
@@ -209,6 +210,45 @@ describe.skipIf(!hasChromium())("the events of a sandbox", () => {
     await t.page.getByRole("button", { name: "More sandbox actions" }).click();
     await t.page.getByRole("menuitem", { name: "End sandbox", exact: true }).click();
   };
+  // Logs stay in the browser for each level, also while they are closed.
+  const openLogs = (t) => t.page.locator('[data-slot="cloud-logs"] button').click();
+  const sheet = (t) => t.page.locator('[data-slot="cloud-logs-sheet"]');
+  const closeLogs = async (t) => { await t.page.keyboard.press("Escape"); await sheet(t).waitFor({ state: "detached" }); };
+  for (const [what, lose] of [
+    ["the read before End", async (t) => { await end(t); await t.page.getByText("End this sandbox?").waitFor(); await t.page.keyboard.press("Escape"); }],
+    ["a new read of the page", (t) => t.page.evaluate(() => window.drawer.reread())],
+  ]) {
+    test(`after ${what} shows less, the logs that were read before are gone, too`, async () => {
+      const t = await open(12, { logs: true });
+      await openLogs(t);
+      await sheet(t).getByText("Maple wrote this").waitFor();
+      await closeLogs(t);
+      t.server.refuses = "the names";
+      await lose(t);
+      await t.page.getByText("A thread you can't open").first().waitFor();
+      await openLogs(t);
+      await sheet(t).waitFor();
+      await t.page.waitForTimeout(400);
+      expect(await names(t)).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
+
+  test("another level of the logs is refused: the lines and names from before go", async () => {
+    const t = await open(12, { logs: true });
+    await openLogs(t);
+    await sheet(t).getByText("Maple wrote this").waitFor();
+    t.server.refuses = "the names";
+    const reads = t.server.reads;
+    await sheet(t).getByRole("button", { name: "Errors", exact: true }).click();
+    await t.page.getByText("A thread you can't open").first().waitFor(); // the logs closed with the page that showed the names
+    await openLogs(t);
+    await sheet(t).waitFor();
+    await t.page.waitForTimeout(400);
+    expect([await names(t), t.server.reads - reads]).toEqual([[], 1]);
+    await t.close();
+  }, 30_000);
+
   test("End takes nothing away from somebody who still sees it all, or when the server is away", async () => {
     const t = await open(12);
     await t.older.click();

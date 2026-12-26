@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { QueryObserver } from "@tanstack/react-query";
 import { createDefaultQueryClient } from "../platform/context";
+import type { CloudSandbox } from "../protocol/cloud";
 import { queryKeys } from "./query-key-factory";
+import { takeSandboxAnswer } from "./sandbox-access-loss";
 
 const { cloud } = queryKeys;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -34,12 +36,25 @@ describe("a sandbox that the server refuses", () => {
     });
   }
 
+  for (const [what, key] of [["another level of its logs", cloud.logs("sbx", "error")], ["another range of its metrics", cloud.metrics("sbx", "6h")]] as const) {
+    it(`404 for ${what}: the logs and events that were read before go, once`, async () => {
+      const t = open(404);
+      for (let i = 0; i < 3; i++) {
+        await t.refuse(key);
+        await tick();
+      }
+      assert.deepEqual([t.data(cloud.logs("sbx")), t.data(cloud.events("sbx")), t.data(cloud.lists()), t.reads()], [undefined, undefined, undefined, 1]);
+      t.close();
+    });
+  }
+
   it("logs or metrics that somebody never had say nothing new, however often they are asked for", async () => {
     const t = open(404);
+    for (const key of [cloud.events("sbx"), cloud.logs("sbx")]) t.client.removeQueries({ queryKey: key });
     await t.refuse(cloud.logs("sbx", "error"));
     await t.refuse(cloud.metrics("sbx"));
     await tick();
-    assert.ok(t.data(cloud.events("sbx")) && t.data(cloud.lists()));
+    assert.ok(t.data(cloud.lists()));
     assert.equal(t.reads(), 0);
     t.close();
   });
@@ -73,5 +88,63 @@ describe("a sandbox that the server refuses", () => {
     assert.ok(t.data(cloud.events("sbx")) && t.data(cloud.lists()));
     assert.equal(t.reads(), 0);
     t.close();
+  });
+});
+
+describe("an answer that shows less of a sandbox than before", () => {
+  const SBX = { id: "sbx", kind: "thread", state: "running" } as CloudSandbox;
+  const PRIVATE = { id: "t", code: "TH-1", title: "Private" };
+  const named = { ...SBX, threadId: "t", thread: PRIVATE };
+  const USED = [{ threadId: "t", threadTitle: "Private", lastSandboxId: "sbx" }, { threadId: "z", threadTitle: "Birch", lastSandboxId: "other" }];
+
+  /** Everything a page can hold of it, and what `answer` leaves of that. */
+  function take(key: readonly unknown[], answer: unknown, before: CloudSandbox = named) {
+    const client = createDefaultQueryClient();
+    const all: [readonly unknown[], unknown][] = [
+      [cloud.detail("sbx"), { sandbox: before, events: [{ id: 1, actorName: "Ada" }], canManage: true }],
+      [cloud.events("sbx"), { events: [{ sandboxId: "sbx", actorName: "Ada" }] }],
+      [cloud.logs("sbx"), { lines: ["Private"] }], [cloud.logs("sbx", "error"), { lines: ["Private"] }], [cloud.metrics("sbx", "seen"), [{ cpuUsedPct: 3 }]],
+      [cloud.list({ limit: 5 }), { sandboxes: [{ id: "other", thread: { id: "z" } }, before] }],
+      [cloud.memory(), { usedMb: 4, sandboxes: [{ id: "sbx", threadId: "t", threadCode: "TH-1", threadTitle: "Private", memoryMb: 4 }] }],
+      [cloud.sandboxUsage({ tz: "UTC" }), { threads: USED }],
+      [cloud.detail("other"), { sandbox: { id: "other", thread: { id: "z" } }, events: [{ id: 2 }] }], [cloud.logs("other"), { lines: ["Birch"] }],
+    ];
+    for (const [k, v] of all) client.setQueryData(k, v);
+    takeSandboxAnswer(client, key, answer, new AbortController().signal);
+    return { client, unchanged: all.every(([k, v]) => client.getQueryData(k) === v) };
+  }
+
+  for (const [what, key] of [["the page", cloud.detail("sbx")], ["the read before End", cloud.endQuestion("sbx", "menu")]] as const) {
+    it(`${what} without its thread and events: no name, log or event of it stays, in any copy`, () => {
+      const t = take(key, { sandbox: SBX, events: [], canManage: true });
+      // The page's own answer takes the place of the old one right after this.
+      if (key[1] === "sandbox") t.client.setQueryData(key, { sandbox: SBX, events: [] });
+      const left = JSON.stringify(t.client.getQueryCache().getAll().map((q) => q.state.data));
+      assert.doesNotMatch(left, /Private|Ada/);
+      assert.equal(t.client.getQueryData(cloud.sandboxUsage({ tz: "UTC" })), undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(t.client.getQueryData(cloud.memory()))), { usedMb: 4, sandboxes: [{ id: "sbx", memoryMb: 4 }] });
+      assert.ok(t.client.getQueryData(cloud.logs("other")) && t.client.getQueryData(cloud.detail("other")));
+    });
+
+    it(`${what} with the same as before changes nothing`, () => {
+      assert.ok(take(key, { sandbox: named, events: [{ id: 1 }], canManage: true }).unchanged);
+    });
+  }
+
+  it("a thread that left the sandbox is not hidden: its time stays in the list of threads", () => {
+    const t = take(cloud.detail("sbx"), { sandbox: { ...SBX, threadId: "u", thread: { id: "u", code: "TH-2", title: "Next" }, wasShared: true }, events: [{ id: 1 }], canManage: true });
+    assert.ok(t.unchanged);
+  });
+
+  it("an operator's page that never named the thread takes nothing from the person's own pages", () => {
+    assert.ok(take(cloud.adminSandbox("sbx"), { sandbox: SBX, events: [], canManage: true }).unchanged);
+  });
+
+  it("an answer whose read was cancelled is not taken", () => {
+    const client = createDefaultQueryClient(), stop = new AbortController();
+    client.setQueryData(cloud.logs("sbx"), { lines: ["x"] });
+    stop.abort();
+    assert.throws(() => takeSandboxAnswer(client, cloud.detail("sbx"), { sandbox: SBX, events: [] }, stop.signal));
+    assert.ok(client.getQueryData(cloud.logs("sbx")));
   });
 });

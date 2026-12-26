@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CloudSandbox } from "../protocol/cloud";
-import { sandboxInAnswer } from "./cloud-end-question";
+import { sandboxInAnswer } from "./sandboxes-in-answers";
 import { queryKeys } from "./query-key-factory";
 
 const sandbox = { id: "sbx_1", useCount: 2 } as CloudSandbox, other = { id: "sbx_2" } as CloudSandbox;

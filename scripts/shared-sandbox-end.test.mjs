@@ -46,16 +46,17 @@ async function open(path, sharing) {
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
     if (p === "/api/cloud") return json(CONFIG);
     if (p === "/api/cloud/memory") {
+      if (server.memoryDown) return json({ code: "internal_error", error: "The database is away" }, 503);
       if (server.slowMemory) await new Promise((r) => setTimeout(r, server.slowMemory));
-      return json({ usedMb: 4096, allowedMb: 32768, sandboxes: [{ ...disk, thread: undefined, threadCode: OWNER.code, threadTitle: OWNER.title, memoryMb: 4096, working: disk.busy, since: at }] });
+      return json({ usedMb: 4096, allowedMb: 32768, sandboxes: [{ ...disk, thread: undefined, threadCode: disk.thread?.code, threadTitle: disk.thread?.title, memoryMb: 4096, working: disk.busy, since: at }] });
     }
     if (p === "/api/cloud/sandboxes") return json({ sandboxes: [disk] });
     if (p === "/api/admin/cloud") return json({ providers: [], sizes: CONFIG.sizes, defaultSize: "small" });
     if (p === "/api/admin/cloud/sandboxes") return json({ sandboxes: [disk] });
     if (p === "/api/admin/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: EVENTS, canManage: true, provider: PROVIDER });
-    if (p === "/api/usage/sandboxes") return json({ from: at, to: at, seconds: 0, unitSeconds: 0, freeUnitSeconds: 0, planUnitSeconds: 0, paidUnitSeconds: 0, started: 0, peakMemoryMb: 0, micros: 0, days: [], threads: [], sizes: [] });
+    if (p === "/api/usage/sandboxes") return json({ from: at, to: at, seconds: 60, unitSeconds: 60, freeUnitSeconds: 60, planUnitSeconds: 0, paidUnitSeconds: 0, started: 1, peakMemoryMb: 0, micros: 0, days: [], threads: [disk.thread ? { threadId: OWNER.id, threadCode: OWNER.code, threadTitle: OWNER.title, lastSandboxId: disk.id, seconds: 60, unitSeconds: 60, sandboxes: 1, micros: 0 } : { seconds: 60, unitSeconds: 60, sandboxes: 1, micros: 0 }], sizes: [] });
     if (p === "/api/cloud/sandboxes/sbx_1" && server.details) return json({ sandbox: await server.details(), events: EVENTS, canManage: true, provider: PROVIDER });
-    if (p === "/api/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: EVENTS, canManage: true, provider: PROVIDER });
+    if (p === "/api/cloud/sandboxes/sbx_1") return json({ sandbox: disk, events: disk.thread ? EVENTS : [], canManage: true, provider: PROVIDER });
     if (/^\/api\/threads\/[^/]+\/sandbox$/.test(p)) return json(disk);
     if (p === "/api/threads") return json([THREADS[OWNER.id]]);
     const id = p.replace("/api/threads/", "");
@@ -275,6 +276,20 @@ describe.skipIf(!hasChromium())("Ending a shared sandbox", () => {
     expect([await t.item("Confirm: end").count(), t.kills]).toEqual([0, []]);
     await t.close();
   }, 30_000);
+
+  for (const memoryDown of [false, true]) {
+    test(`a thread that End no longer names leaves the row and the list of threads${memoryDown ? ", also when they can't be read again" : ""}`, async () => {
+      const t = await open("/settings/usage", {});
+      await t.page.getByRole("button", { name: "Details of the last sandbox of Checkout" }).waitFor();
+      Object.assign(t.server, { sharing: { thread: undefined, threadId: undefined }, memoryDown });
+      await PLACES["the memory row"][1](t);
+      await t.page.waitForFunction((name) => !document.body.innerText.includes(name), OWNER.title);
+      await t.item("Confirm: end").waitFor();
+      await t.page.waitForTimeout(300);
+      expect([(await t.text()).includes(OWNER.title), await t.item("Confirm: end").count(), t.kills]).toEqual([false, 1, []]);
+      await t.close();
+    }, 30_000);
+  }
 
   test("the operator's page keeps the question when it names less than the answer", async () => {
     const t = await open("/admin/cloud", { ...hidden, thread: undefined, threadId: undefined });

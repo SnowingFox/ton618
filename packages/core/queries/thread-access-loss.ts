@@ -50,7 +50,7 @@ function canShow(query: Query, threadId: string): boolean {
   return root !== "threads" || kind === "list" || kind === "side" || id === threadId;
 }
 
-function names(value: unknown, threadId: string): boolean {
+export function names(value: unknown, threadId: string): boolean {
   if (value === threadId) return true;
   return typeof value === "object" && value !== null && Object.values(value).some((inner) => names(inner, threadId));
 }
@@ -78,18 +78,21 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  */
 export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>, where: (query: Query) => boolean = (query) => canShow(query, threadId)): void {
   dropKeptText(threadId);
-  forgetAnswers(client, threadId, refused, where);
+  forgetAnswers(client, [threadId], refused, where, (query) => withoutThread(query, threadId));
 }
 
-/** The part of forgetThread in the query cache, for anything with an id. The refused read itself is left to the caller. */
-export function forgetAnswers(client: QueryClient, id: string, refused: Query<unknown, unknown> | undefined, where: (query: Query) => boolean): void {
+/**
+ * The part of forgetThread in the query cache, for anything with an id. `source`, the read that said so, is left to the caller.
+ * `keep`: what stays of an answer until it is read again.
+ */
+export function forgetAnswers(client: QueryClient, ids: readonly string[], source: Query<any, any, any, any> | undefined, where: (query: Query) => boolean, keep: (query: Query) => unknown = () => undefined): void {
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
-      if (query.queryHash === refused?.queryHash || !where(query)) continue;
+      if (query.queryHash === source?.queryHash || !where(query)) continue;
       const { data, dataUpdatedAt, fetchStatus } = query.state;
-      const shows = data !== undefined && (query.queryKey.includes(id) || names(data, id));
+      const shows = data !== undefined && ids.some((id) => query.queryKey.includes(id) || names(data, id));
       if (!shows && fetchStatus === "idle") continue;
-      const kept = shows ? withoutThread(query, id) : data;
+      const kept = shows ? keep(query) : data;
       query.reset();
       if (kept !== undefined) client.setQueryData(query.queryKey, kept, { updatedAt: dataUpdatedAt });
       void client.invalidateQueries({ queryKey: query.queryKey, exact: true });

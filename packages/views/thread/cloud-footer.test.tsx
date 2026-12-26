@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   CoreProvider,
   applyWorkspaceEventToQueryClient,
   createDefaultQueryClient,
+  mergeCloudMetrics,
   queryKeys,
   type CloudConfig,
   type CloudSandbox,
@@ -16,10 +17,8 @@ import {
 } from "@ton618/core";
 import { NavigationProvider, type NavigationAdapter } from "../navigation";
 import {
-  clearCloudMetricsBuffer,
   cloudPopoverHardware,
   formatGiBOf,
-  mergeCloudMetrics,
 } from "../cloud/cloud-metrics-panel";
 import { cloudStateMeta } from "../cloud/cloud-model";
 import { CloudFooterSummary, CloudTargetFooter } from "./cloud-footer";
@@ -151,10 +150,6 @@ function renderOpen(
   );
 }
 
-beforeEach(() => {
-  clearCloudMetricsBuffer();
-});
-
 describe("Cloud footer and popover", () => {
   test("awake popover shows size header, specs, live telemetry, owner menu, and never leaks provider/cost/request diagnostics", () => {
     const qc = createDefaultQueryClient();
@@ -221,7 +216,6 @@ describe("Cloud footer and popover", () => {
 
   test("the disk line names the folder where the provider counts only that one (TON-425)", () => {
     for (const [provider, label] of [["agent37", "Disk · /workspace"], ["e2b", "Disk"]] as const) {
-      clearCloudMetricsBuffer();
       const qc = createDefaultQueryClient();
       qc.setQueryData(queryKeys.auth.whoami(), OWNER);
       qc.setQueryData(queryKeys.cloud.thread("th1"), sandbox("sbx_disk", { busy: true, provider }));
