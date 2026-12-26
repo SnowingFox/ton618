@@ -86,7 +86,7 @@ func (s *Server) handleGetProjectOverview(w http.ResponseWriter, r *http.Request
 		}
 		if errors.Is(err, errCloudProject) {
 			writeJSON(w, http.StatusOK, protocol.ProjectOverview{ProjectID: proj.ID, Commits: []protocol.ProjectCommit{},
-				RemoteURL: proj.RepoURL, Error: cloudProjectOverviewError(proj)})
+				RemoteURL: proj.RepoURL, Error: s.cloudProjectOverviewError(proj)})
 			return
 		}
 		writeNoProjectDevice(w, err)
@@ -378,7 +378,7 @@ func (s *Server) handleGetProjectFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeCloudProjectFilesUnavailable(w, proj, "read")
+			s.writeCloudProjectFilesUnavailable(w, proj, "read")
 			return
 		}
 		writeNoProjectDevice(w, err)
@@ -577,7 +577,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 	}
 	proj, execTarget, err := s.resolveProjectTarget(r.Context(), id)
 	if errors.Is(err, errCloudProject) || errors.Is(err, errDeviceOffline) || errors.Is(err, errTeammateDevice) {
-		slug := projectRepoSlug(proj)
+		slug := s.projectRepoSlug(proj)
 		if who, aerr := s.repoReader(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug); aerr == nil {
 			entries, terr := who.RepoTree(r.Context(), proj.DefaultBranch, query, limit)
 			if terr != nil {
@@ -593,7 +593,7 @@ func (s *Server) handleListProjectFiles(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if errors.Is(err, errCloudProject) {
-			writeCloudProjectFilesUnavailable(w, proj, "browse")
+			s.writeCloudProjectFilesUnavailable(w, proj, "browse")
 			return
 		}
 		writeNoProjectDevice(w, err)

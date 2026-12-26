@@ -91,6 +91,28 @@ func (c *Coordinator) SetGitAccessSource(fn GitAccessSource) {
 	c.cfgMu.Unlock()
 }
 
+// AboutAddressSource is how the coordinator learns what people read about the host of an address.
+type AboutAddressSource func(repoURL string) githost.Integration
+
+// SetAboutAddress wires the API server's Git hosts.
+func (c *Coordinator) SetAboutAddress(fn AboutAddressSource) {
+	c.cfgMu.Lock()
+	c.aboutAddressSource = fn
+	c.cfgMu.Unlock()
+}
+
+// aboutAddress is what people read about the host of repoURL. Without a source (tests) the server is one with GitHub.
+func (c *Coordinator) aboutAddress(repoURL string) githost.Integration {
+	c.cfgMu.RLock()
+	fn := c.aboutAddressSource
+	c.cfgMu.RUnlock()
+	if fn != nil {
+		return fn(repoURL)
+	}
+	about, _ := githost.AboutAddress(repoURL)
+	return about
+}
+
 // gitAccess asks for the access of ctx's person. Without a source (tests, a server with no API)
 // the computer's own git applies.
 func (c *Coordinator) gitAccess(ctx context.Context, workspaceID string, tgt protocol.ExecutionTarget, project protocol.Project, credential bool, after GitAccess) (GitAccess, error) {

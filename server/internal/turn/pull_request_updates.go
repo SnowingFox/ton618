@@ -6,12 +6,17 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 )
 
-// PullRequestUpdatesOn: the server tells threads about their pull requests (TON-472). The operator's switch is
+// PullRequestUpdatesOn: the server tells threads about their pull requests on GitHub (TON-472). The operator's switch is
 // TON618_PR_UPDATES=off.
 func PullRequestUpdatesOn() bool {
+	if (config.Config{}).CodeProvider() != githost.ProviderGitHub {
+		return false
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("TON618_PR_UPDATES"))) {
 	case "off", "0", "false", "no":
 		return false

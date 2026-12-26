@@ -21,6 +21,7 @@ export { isThreadRefusal } from "./thread-access-loss";
 export * from "./admin";
 export * from "./turn-hold";
 export * from "./github";
+export * from "./has-github";
 export * from "./auth";
 export * from "./issues";
 export * from "./flows";
