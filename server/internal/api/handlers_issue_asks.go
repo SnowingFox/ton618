@@ -179,7 +179,7 @@ func (s *Server) handleAnswerIssueAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res.Issue)
-	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.callerUserID(r), actor, []turn.ResolvedIssueAsk{{Issue: res.Issue, Ask: res.Ask}})
+	s.wakeOnIssueAskAnswers(writerPrincipal(r), s.cause(r), s.callerUserID(r), actor, []turn.ResolvedIssueAsk{{Issue: res.Issue, Ask: res.Ask}})
 }
 
 func (s *Server) issueAskWakeCandidates(ctx context.Context, p auth.Principal, iss protocol.Issue, ask protocol.IssueAsk) []protocol.Thread {

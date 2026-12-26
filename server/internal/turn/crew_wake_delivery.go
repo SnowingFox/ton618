@@ -220,7 +220,7 @@ func (c *Coordinator) deliverCrewPart(ctx context.Context, botID, message string
 			return false // stored, and settled with it
 		}
 		if err == nil {
-			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, UserID: part.userID, CausedBy: part.causedBy, AutoWake: true, Source: source})
+			res, err = c.SendOrSteer(ctx, botID, StartTurnInput{Message: message, UserID: part.userID, AutoWake: true, Source: source}.CausedAs(part.cause))
 		}
 		if err == nil {
 			break

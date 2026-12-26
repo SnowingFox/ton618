@@ -68,13 +68,13 @@ func (c *Coordinator) TurnCause(ctx context.Context, crew protocol.Thread, turnI
 	return who, err
 }
 
-// turnCause is TurnCause with the confirmed person apart ("" = not known).
-func (c *Coordinator) turnCause(ctx context.Context, crew protocol.Thread, turnID string) (who, confirmed string, err error) {
+// turnCause is TurnCause with the confirmed cause of what follows from the turn apart.
+func (c *Coordinator) turnCause(ctx context.Context, crew protocol.Thread, turnID string) (who string, confirmed protocol.Cause, err error) {
 	rec, err := c.store.GetTurn(ctx, turnID)
 	if err != nil {
-		return "", "", err
+		return "", protocol.Cause{}, err
 	}
-	return firstNonEmptyString(rec.CausedBy, TurnActingUser(crew, rec.UserID)), rec.CausedBy, nil
+	return firstNonEmptyString(rec.CausedBy, TurnActingUser(crew, rec.UserID)), rec.Cause().Follows(), nil
 }
 
 // Wake sends input to a captain because of something that causedBy set off, or lets it wait (WakeActsFor). causedBy may
@@ -123,7 +123,7 @@ func (c *Coordinator) waitForOwner(ctx context.Context, thread protocol.Thread, 
 	if slices.ContainsFunc(input.Attachments, needsHydration) {
 		return SendResult{}, ErrWaitsWithoutFiles
 	}
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: waitsFor(thread), CausedBy: input.CausedBy, ForOwner: true, Message: input.Message + "\n" + WaitedNote,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: waitsFor(thread), CausedBy: input.CausedBy, CausedVia: input.CausedVia, CausedDirectly: input.CausedDirectly, ForOwner: true, Message: input.Message + "\n" + WaitedNote,
 		// What it mentions is looked up with the access of the person behind it: the sender gets the answer to see.
 		Attachments: c.withTypedMentions(ctx, thread, causedBy, input.Message, input.Attachments), Source: sendSource(ctx, input), CrewThreadID: crewID})
 	if err != nil {
@@ -162,8 +162,12 @@ func (c *Coordinator) putAsideForOwner(ctx context.Context, thread protocol.Thre
 			last := parts[len(parts)-1] // those that start come last
 			if starts = last.starts; starts && strings.TrimSpace(input.UserID) == "" {
 				input.UserID = last.userID
-				if !slices.ContainsFunc(parts, func(p crewWakePart) bool { return p.causedBy != last.causedBy }) {
-					input.CausedBy = last.causedBy // of all of it, or it is not known
+				if !slices.ContainsFunc(parts, func(p crewWakePart) bool { return p.cause.By != last.cause.By }) {
+					cause := last.cause // of all of it, or it is not known
+					for _, p := range parts {
+						cause = cause.With(p.cause)
+					}
+					*input = input.CausedAs(cause)
 				}
 			}
 		}
@@ -193,10 +197,10 @@ func asWaited(run []protocol.QueuedMessage, why string) []protocol.QueuedMessage
 
 // crewWakePart are the updates of a batch that act for the same person.
 type crewWakePart struct {
-	source   *protocol.MessageSource
-	userID   string
-	causedBy string // who is confirmed to have caused all of them, "" = not known
-	starts   bool
+	source *protocol.MessageSource
+	userID string
+	cause  protocol.Cause // what is confirmed for all of them
+	starts bool
 }
 
 // crewWakeParts splits the updates of a batch by who they act for, those that only wait first: a turn that the
@@ -219,17 +223,17 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 			return nil, err
 		}
 		i := slices.IndexFunc(parts, func(p crewWakePart) bool {
-			return p.starts == starts && p.userID == userID && (!starts || p.causedBy == confirmed || !apart)
+			return p.starts == starts && p.userID == userID && (!starts || p.cause.By == confirmed.By || !apart)
 		})
 		if i < 0 {
 			part := *source
 			part.Items = nil
 			i = len(parts)
-			parts = append(parts, crewWakePart{source: &part, userID: userID, causedBy: confirmed, starts: starts})
+			parts = append(parts, crewWakePart{source: &part, userID: userID, cause: confirmed, starts: starts})
 		}
 		parts[i].source.Items = append(parts[i].source.Items, item)
-		if parts[i].causedBy != confirmed {
-			parts[i].causedBy = ""
+		if parts[i].cause = parts[i].cause.With(confirmed); parts[i].cause.By != confirmed.By {
+			parts[i].cause = protocol.Cause{}
 		}
 	}
 	slices.SortStableFunc(parts, func(a, b crewWakePart) int {
@@ -246,10 +250,10 @@ func (c *Coordinator) crewWakeParts(ctx context.Context, bot protocol.Thread, so
 
 // crewItemCause is the person behind the crew turn that an update is about. An older server that hands over during
 // an update names no turn for a question or an approval: then it is the thread's last one, and item gets it.
-func (c *Coordinator) crewItemCause(ctx context.Context, item *protocol.MessageSourceItem) (who, confirmed string, err error) {
+func (c *Coordinator) crewItemCause(ctx context.Context, item *protocol.MessageSourceItem) (who string, confirmed protocol.Cause, err error) {
 	crew, err := c.store.GetThread(ctx, item.ThreadID)
 	if err != nil {
-		return "", "", err
+		return "", protocol.Cause{}, err
 	}
 	if item.UpdateID == "" && item.TurnID == "" {
 		item.TurnID = crew.LastTurnID

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // Role is a workspace role.
@@ -67,10 +69,13 @@ type Principal struct {
 	Generation       int64         `json:"generation,omitempty"`
 	ThreadID         string        `json:"threadId,omitempty"` // turn tokens
 	TurnID           string        `json:"turnId,omitempty"`
-	CausedBy         string        `json:"causedBy,omitempty"`  // turn tokens: who is confirmed to have caused the turn, "" = not known (CausedByItsUser)
-	RouteID          string        `json:"routeId,omitempty"`   // turn tokens: the model route they may use
-	RouteKind        string        `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
-	RateLimitRPM     int           `json:"rateLimitRpm,omitempty"`
+	CausedBy         string        `json:"causedBy,omitempty"` // turn tokens: who is confirmed to have caused the turn, "" = not known (CausedByItsUser)
+	// CausedVia and CausedDirectly: turn tokens, see Cause.
+	CausedVia      protocol.SignIn `json:"causedVia,omitempty"`
+	CausedDirectly bool            `json:"causedDirectly,omitempty"`
+	RouteID        string          `json:"routeId,omitempty"`   // turn tokens: the model route they may use
+	RouteKind      string          `json:"routeKind,omitempty"` // turn tokens: that route's kind (magpie|official|byok|…)
+	RateLimitRPM   int             `json:"rateLimitRpm,omitempty"`
 	// IsMock marks a developer mock sign-in user (session or API key of a users.is_mock user).
 	// Such principals only resolve while TON618_DEV_AUTH is enabled (config.DevAuthEnabled).
 	IsMock bool `json:"-"`

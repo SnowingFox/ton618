@@ -57,15 +57,17 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	input = input.withoutTokens()
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	msg := protocol.QueuedMessage{
-		ThreadID:     thread.ID,
-		SenderUserID: strings.TrimSpace(input.UserID),
-		CausedBy:     strings.TrimSpace(input.CausedBy),
-		Message:      input.Message,
-		Attachments:  input.Attachments,
-		Source:       input.Source,
-		Intent:       input.Intent,
-		ReplyTo:      cloneTurnReplyRef(input.ReplyTo),
-		Held:         held,
+		ThreadID:       thread.ID,
+		SenderUserID:   strings.TrimSpace(input.UserID),
+		CausedBy:       strings.TrimSpace(input.CausedBy),
+		CausedVia:      input.CausedVia,
+		CausedDirectly: input.CausedDirectly,
+		Message:        input.Message,
+		Attachments:    input.Attachments,
+		Source:         input.Source,
+		Intent:         input.Intent,
+		ReplyTo:        cloneTurnReplyRef(input.ReplyTo),
+		Held:           held,
 	}
 	if held || !protocol.IsWorkstream(thread) || !c.IsTurnActive(thread.ID) {
 		msg.Options = queuedOptions(input)
@@ -285,13 +287,14 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 		cp.Report = queuedReport(run)
 		src = &cp
 	}
-	in := StartTurnInput{UserID: head.SenderUserID, CausedBy: head.CausedBy, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
+	in := StartTurnInput{UserID: head.SenderUserID, Source: src, Intent: head.Intent, ReplyTo: cloneTurnReplyRef(head.ReplyTo)}
 	if o := head.Options; o != nil {
 		in.Harness, in.ModelKey, in.RouteID, in.Effort = o.Harness, o.ModelKey, o.RouteID, o.Effort
 		in.FastMode, in.PlanMode, in.PromptPrefix, in.AutoWake, in.CountsAsWake = o.FastMode, o.PlanMode, o.PromptPrefix, o.AutoWake, o.CountsAsWake
 	}
-	parts := make([]string, 0, len(run))
+	parts, cause := make([]string, 0, len(run)), head.Cause()
 	for _, q := range run {
+		cause = cause.With(q.Cause())
 		if t := strings.TrimSpace(q.Message); t != "" {
 			parts = append(parts, q.Message)
 		}
@@ -299,7 +302,7 @@ func queuedRunInput(run []protocol.QueuedMessage) StartTurnInput {
 		in.CountsAsWake = in.CountsAsWake || (q.Options != nil && q.Options.CountsAsWake)
 	}
 	in.Message = strings.Join(parts, "\n\n")
-	return in
+	return in.CausedAs(cause)
 }
 
 func queuedOptions(in StartTurnInput) *protocol.QueuedTurnOptions {

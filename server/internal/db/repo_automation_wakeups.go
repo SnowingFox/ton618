@@ -33,7 +33,7 @@ func (e wakeupCapError) Unwrap() error { return ErrTooManyPendingWakeups }
 const wakeupSelect = `SELECT w.id, w.workspace_id, w.thread_id, w.fire_at, w.message, w.source,
 	COALESCE(w.automation_id, ''), COALESCE(w.outcome_id, ''), w.metric,
 	COALESCE(w.created_by_user_id, ''), COALESCE(w.created_by_thread_id, ''), w.status, w.error,
-	COALESCE(w.turn_id, ''), w.created_at, w.fired_at, COALESCE(t.code, ''), COALESCE(t.title, ''), w.caused_by
+	COALESCE(w.turn_id, ''), w.created_at, w.fired_at, COALESCE(t.code, ''), COALESCE(t.title, ''), w.caused_by, w.caused_via
 	FROM thread_wakeups w LEFT JOIN threads t ON t.id = w.thread_id`
 
 // WakeupRow is a stored wake-up with its workspace.
@@ -41,6 +41,7 @@ type WakeupRow struct {
 	protocol.ThreadWakeup
 	WorkspaceID string
 	CausedBy    string // TurnRecord.CausedBy of the turn that set it, and of the one it starts
+	CausedVia   protocol.SignIn
 }
 
 func scanWakeup(row pgx.Row) (WakeupRow, error) {
@@ -50,7 +51,7 @@ func scanWakeup(row pgx.Row) (WakeupRow, error) {
 	var source, status string
 	err := row.Scan(&w.ID, &w.WorkspaceID, &w.ThreadID, &fireAt, &w.Message, &source,
 		&w.AutomationID, &w.OutcomeID, &w.Metric, &w.CreatedByUserID, &w.CreatedByThreadID, &status, &w.Error,
-		&w.TurnID, &createdAt, &firedAt, &w.ThreadCode, &w.ThreadTitle, &w.CausedBy)
+		&w.TurnID, &createdAt, &firedAt, &w.ThreadCode, &w.ThreadTitle, &w.CausedBy, &w.CausedVia)
 	if err != nil {
 		return WakeupRow{}, err
 	}
@@ -99,10 +100,10 @@ func (d *DB) CreateWakeupCapped(ctx context.Context, w WakeupRow, fireAt time.Ti
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO thread_wakeups (id, workspace_id, thread_id, fire_at, message, source, automation_id, outcome_id,
-			metric, created_by_user_id, created_by_thread_id, status, caused_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12)
+			metric, created_by_user_id, created_by_thread_id, status, caused_by, caused_via)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,$13)
 	`, w.ID, w.WorkspaceID, w.ThreadID, fireAt.UTC(), w.Message, string(w.Source), nullableString(w.AutomationID),
-		nullableString(w.OutcomeID), w.Metric, nullableString(w.CreatedByUserID), nullableString(w.CreatedByThreadID), w.CausedBy); err != nil {
+		nullableString(w.OutcomeID), w.Metric, nullableString(w.CreatedByUserID), nullableString(w.CreatedByThreadID), w.CausedBy, string(w.CausedVia)); err != nil {
 		return WakeupRow{}, fmt.Errorf("insert wakeup: %w", err)
 	}
 	row, err := scanWakeup(tx.QueryRow(ctx, wakeupSelect+` WHERE w.id = $1`, w.ID))

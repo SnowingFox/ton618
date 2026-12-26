@@ -595,9 +595,8 @@ func (s *Server) handleCreateThread(w http.ResponseWriter, r *http.Request) {
 				Message:     msg,
 				Attachments: boundAtts,
 				UserID:      callerUserID,
-				CausedBy:    s.causedBy(r),
 				Source:      src,
-			}); err == nil {
+			}.CausedAs(s.cause(r))); err == nil {
 				if refreshed, err := s.db.GetThread(ctx, created.ID); err == nil {
 					created = refreshed
 				}

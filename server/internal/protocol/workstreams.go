@@ -77,16 +77,19 @@ const (
 // QueuedMessage is a message a member sent to a workstream while another member's turn was
 // running. It waits on the server, visible to every member, and is sent when the turn ends.
 type QueuedMessage struct {
-	ID           string           `json:"id"`
-	ThreadID     string           `json:"threadId"`
-	SenderUserID string           `json:"senderUserId"`
-	CausedBy     string           `json:"-"` // TurnRecord.CausedBy of the turn it becomes
-	Message      string           `json:"message"`
-	Attachments  []TurnAttachment `json:"attachments,omitempty"`
-	Source       *MessageSource   `json:"source,omitempty"`
-	Intent       TurnIntent       `json:"intent,omitempty"`
-	ReplyTo      *TurnReplyRef    `json:"replyTo,omitempty"`
-	CreatedAt    string           `json:"createdAt"`
+	ID           string `json:"id"`
+	ThreadID     string `json:"threadId"`
+	SenderUserID string `json:"senderUserId"`
+	CausedBy     string `json:"-"` // TurnRecord.CausedBy of the turn it becomes
+	// CausedVia and CausedDirectly: TurnRecord.
+	CausedVia      SignIn           `json:"-"`
+	CausedDirectly bool             `json:"-"`
+	Message        string           `json:"message"`
+	Attachments    []TurnAttachment `json:"attachments,omitempty"`
+	Source         *MessageSource   `json:"source,omitempty"`
+	Intent         TurnIntent       `json:"intent,omitempty"`
+	ReplyTo        *TurnReplyRef    `json:"replyTo,omitempty"`
+	CreatedAt      string           `json:"createdAt"`
 	// Held: it waits because an operator holds new turns (TON-386), not for another turn.
 	Held bool `json:"held,omitempty"`
 	// StartError is why it could not start after the hold. It stays until its sender withdraws it.

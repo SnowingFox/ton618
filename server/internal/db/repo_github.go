@@ -314,11 +314,11 @@ func (d *DB) CreateSession(ctx context.Context, s SessionRow) (SessionRow, error
 	if s.ActiveWorkspaceID == "" {
 		s.ActiveWorkspaceID = s.WorkspaceID
 	}
-	if s.ClientKind == "" {
-		s.ClientKind = "web"
-	}
 	if s.TokenHash == "" || s.UserID == "" || s.WorkspaceID == "" {
 		return SessionRow{}, errors.New("session needs a token hash, user and workspace")
+	}
+	if s.ClientKind == "" { // turns store it (TON-528), so it is never guessed
+		return SessionRow{}, errors.New("session needs a client kind")
 	}
 	now := time.Now().UTC()
 	_, err := d.pool.Exec(ctx, `

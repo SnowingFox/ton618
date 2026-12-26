@@ -156,6 +156,12 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	if (m.storesMessages.Load() || starting && !m.preparing() && m.device.waiting()) && c.canQueue() { // set together with turnID
 		return protocol.SteerReceipt{}, false, fmt.Errorf("%w: its turn waits before its agent starts", harness.ErrInputRefused)
 	}
+	if !m.preparing() {
+		return protocol.SteerReceipt{}, false, nil
+	}
+	if err := c.letCauseJoin(ctx, m, auth.CauseOf(ctx)); err != nil {
+		return protocol.SteerReceipt{}, false, err
+	}
 	id, ok := m.queuePending(harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
 	if !ok {
 		return protocol.SteerReceipt{}, false, nil

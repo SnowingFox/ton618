@@ -82,6 +82,7 @@ func TestPasswordUserCommand(t *testing.T) {
 	if _, err := store.CreateSession(ctx, db.SessionRow{
 		WorkspaceID: userRow.WorkspaceID,
 		UserID:      acct.UserID,
+		ClientKind:  "web",
 		TokenHash:   tokHash,
 		ExpiresAt:   time.Now().UTC().Add(24 * time.Hour),
 	}); err != nil {

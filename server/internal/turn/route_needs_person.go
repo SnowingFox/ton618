@@ -67,7 +67,7 @@ func (c *Coordinator) waitForPerson(ctx context.Context, threadID string, input 
 	if err != nil {
 		return SendResult{}, err
 	}
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: firstNonEmptyString(input.UserID, waitsFor(thread)), CausedBy: input.CausedBy,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: firstNonEmptyString(input.UserID, waitsFor(thread)), CausedBy: input.CausedBy, CausedVia: input.CausedVia, CausedDirectly: input.CausedDirectly,
 		Message: input.Message + "\n" + UnconfirmedNote, Attachments: c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments), Source: sendSource(ctx, input)})
 	if err != nil {
 		return SendResult{}, err

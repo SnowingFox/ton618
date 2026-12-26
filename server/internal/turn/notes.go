@@ -136,7 +136,7 @@ func (c *Coordinator) steerOrNote(ctx context.Context, ns NoteStore, thread prot
 }
 
 func (c *Coordinator) putNote(ctx context.Context, ns NoteStore, thread protocol.Thread, input StartTurnInput, wakes bool) (SendResult, error) {
-	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, CausedBy: input.CausedBy, Message: input.Message,
+	q, err := ns.PutNote(ctx, db.Note{ThreadID: thread.ID, WorkspaceID: thread.WorkspaceID, UserID: input.UserID, CausedBy: input.CausedBy, CausedVia: input.CausedVia, CausedDirectly: input.CausedDirectly, Message: input.Message,
 		Attachments: c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments), Source: input.Source, Wakes: wakes, Within: c.window()})
 	if err != nil {
 		return SendResult{}, err
@@ -190,7 +190,7 @@ func (c *Coordinator) holdCrewUpdate(ctx context.Context, botID, message string,
 			return false, err
 		}
 	}
-	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: part.userID, CausedBy: part.causedBy, Source: source}, !told)
+	_, err = c.putNote(ctx, ns, bot, StartTurnInput{Message: message, UserID: part.userID, Source: source}.CausedAs(part.cause), !told)
 	return err == nil, err
 }
 
@@ -237,6 +237,13 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 		return
 	}
 	l.m.tookNotes.Store(true)
+	for _, q := range notes {
+		if err := c.letCauseJoin(ctx, l.m, q.Cause()); err != nil {
+			c.notesUnread(l) // a later turn reads them
+			l.m.tookNotes.Store(false)
+			return
+		}
+	}
 	if cause == nil {
 		c.broadcastThreadSnapshot(ctx, l.thread.ID) // nothing waits for its owner any more
 	}
