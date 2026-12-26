@@ -805,7 +805,8 @@ export interface CloudApplyResult {
 /** GET /api/threads/{id}/cloud-changes (TON-213). */
 export interface ThreadCloudChanges {
   threadId: string;
-  mode?: "" | "folder" | "git_overlay";
+  /** "empty": a person started the thread without its project's code. */
+  mode?: "" | "folder" | "git_overlay" | "empty";
   hasChanges: boolean;
   downloadable: boolean;
   pendingApply?: boolean;
@@ -818,6 +819,36 @@ export interface ThreadCloudChanges {
   summary?: CloudSyncSummary;
   lastApply?: CloudApplyResult;
   expiresAt?: string;
+  /** Git work that a person brought along (TON-372): it goes back to the device with the thread. */
+  carried?: boolean;
+  /** When the server last stored that work. */
+  savedAt?: string;
+  /** Why newer work in the sandbox isn't in what is stored. */
+  notSaved?: string;
+}
+
+/**
+ * What a new cloud thread could bring along from the project's folder on the viewer's device (TON-372). Mirrors
+ * ProjectLocalWork in cloud_sync.go. Nothing was sent for this answer.
+ */
+export interface ProjectLocalWork {
+  /** Absent when there is no such folder that the viewer may read. */
+  deviceId?: string;
+  deviceName?: string;
+  online: boolean;
+  /** "folder": the project has no Git address, the whole folder is copied. */
+  mode?: "git" | "folder";
+  branch?: string;
+  /** Absent when the device did not say it: offline, no answer in time, refused, or a folder. */
+  changes?: CloudSyncSummary;
+  /** Everything there is on the remote already. */
+  empty?: boolean;
+  /** Why the device can't hand it over now, in words. */
+  refused?: string;
+  /** ton618 there can't hand work over before an update, and `refused` says how to get it. */
+  needsUpdate?: boolean;
+  /** Names this person, project, device, folder and Git address. A create that asks for the work sends it back. */
+  source?: string;
 }
 
 /** GET /api/projects/{id}/cloud-folder-copy (TON-213). */

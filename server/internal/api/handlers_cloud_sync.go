@@ -19,10 +19,9 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/cloudsync"
 	"github.com/SnowingFox/ton618/server/internal/db"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/target"
-	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 const cloudSyncSweepInterval = time.Hour
@@ -48,94 +47,87 @@ func (s *Server) prepareCloudHandoff(ctx context.Context, r *http.Request, sourc
 		return
 	}
 
-	sourceTargetID := strings.TrimSpace(sourceThread.TargetID)
-	if sourceTargetID == "" || isCloudTargetID(sourceTargetID) {
-		sourceTargetID = strings.TrimSpace(proj.TargetID)
-	}
-	if sourceTargetID == "" || isCloudTargetID(sourceTargetID) {
-		return
-	}
-	sourceTgt, err := s.db.GetTarget(ctx, sourceTargetID)
-	if err != nil || sourceTgt.MachineID != "" || !s.targetUsableBy(ctx, p, sourceTgt) {
-		return
-	}
-
-	// The folder the thread's turns use there, never the device's default folder (TON-367).
-	source := sourceThread
-	source.ProjectID, source.TargetID = proj.ID, sourceTargetID
-	var sourceExec target.ExecutionTarget
-	if _, live, err := s.execTargetFor(ctx, sourceTargetID); err == nil {
-		sourceExec = live
-	}
-	folder, err := s.folderRules().ThreadFolder(ctx, source, sourceTgt, sourceExec)
-	sourcePath := folder.Cwd
-	if err != nil || sourcePath == "" {
-		return
-	}
-
-	mode := "folder"
-	if strings.TrimSpace(proj.RepoURL) != "" {
-		mode = "git_overlay"
-	}
-
-	row, err := s.db.GetCloudThreadSync(ctx, cloudThread.ID)
-	if err != nil {
-		row = db.CloudThreadSyncRow{
-			ThreadID:    cloudThread.ID,
-			WorkspaceID: cloudThread.WorkspaceID,
-			ProjectID:   proj.ID,
+	if l, ok := s.localWorkOf(ctx, sourceThread, *proj); ok {
+		if err := s.recordHandoff(ctx, r, l, cloudThread, sourceThread.Branch); err != nil {
+			log.Printf("cloud sync: record handoff for thread %s: %s", cloudThread.ID, errkind.Of(err))
 		}
 	}
-	row.ProjectID = proj.ID
-	row.Mode = mode
-	row.HandoffPending = true
+}
+
+// recordHandoff notes on the thread that its person brings l along. A thread that was started without its code stays without.
+func (s *Server) recordHandoff(ctx context.Context, r *http.Request, l localWork, cloudThread protocol.Thread, branch string) error {
+	row, err := s.db.GetCloudThreadSync(ctx, cloudThread.ID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return err
+	}
+	if s.coordinator != nil {
+		if why, err := s.coordinator.StaysWithoutCode(ctx, cloudThread); err != nil || why != "" {
+			return err
+		}
+	}
+	row.ThreadID, row.WorkspaceID, row.ProjectID = cloudThread.ID, cloudThread.WorkspaceID, l.proj.ID
+	row.Mode, row.HandoffPending = l.mode, true
 	row.HandoffRequestedBy = s.callerUserID(r)
-	row.HandoffSourceTargetID = sourceTargetID
-	row.HandoffSourceDeviceName = strings.TrimSpace(sourceTgt.Name)
-	row.HandoffSourcePath = sourcePath
-	row.HandoffSourceBranch = strings.TrimSpace(sourceThread.Branch)
+	row.HandoffSourceTargetID = l.tgt.ID
+	row.HandoffSourceDeviceName = strings.TrimSpace(l.tgt.Name)
+	row.HandoffSourcePath = l.path
+	row.HandoffSourceBranch = strings.TrimSpace(branch)
 	if row.FolderName == "" {
-		row.FolderName = db.FolderNameFromPath(sourcePath, proj.Name)
+		row.FolderName = db.FolderNameFromPath(l.path, l.proj.Name)
 	}
-	if _, err := s.db.UpsertCloudThreadSync(ctx, row); err != nil {
-		log.Printf("cloud sync: record handoff for thread %s: %s", cloudThread.ID, errkind.Of(err))
-	}
+	_, err = s.db.UpsertCloudThreadSync(ctx, row)
+	return err
 }
 
 // returnCloudThreadToDevice captures the live sandbox's latest change set synchronously before
 // ending the sandbox (skipping duplicate SaveWork in EndThread for sync-managed threads so it
 // never runs against the device's updated Cwd or races with ApplyCloudChangesToDevice), then
-// applies folder changes file-by-file to the destination device.
-func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) {
-	capturedSync := false
-	if s.coordinator != nil && s.cloud != nil && s.db != nil {
-		if live, err := s.db.GetLiveThreadSandbox(ctx, updated.ID); err == nil && live.State == protocol.CloudSandboxRunning {
-			workdir := strings.TrimSpace(before.WorktreePath)
-			if workdir == "" {
-				workdir = strings.TrimSpace(before.Cwd)
-			}
+// applies folder changes file-by-file to the destination device, or brings its Git work back (TON-372). When the capture
+// fails, nothing is applied: what is stored is older. It returns the thread as it is then: Git work is in a worktree of its own.
+func (s *Server) returnCloudThreadToDevice(ctx context.Context, r *http.Request, before, updated protocol.Thread) protocol.Thread {
+	workdir := firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd))
+	captured, notSaved := false, false
+	if s.coordinator != nil && s.cloud != nil {
+		live, err := s.db.GetLiveThreadSandbox(ctx, updated.ID)
+		if err == nil && live.State == protocol.CloudSandboxRunning {
 			cctx, cancel := context.WithTimeout(ctx, 25*time.Second)
-			handled, _, cerr := s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
+			captured, _, err = s.coordinator.CaptureCloudChanges(cctx, sandbox.NodeIDFor(live.ID), before, workdir)
 			cancel()
-			capturedSync = handled
-			if cerr != nil {
-				log.Printf("cloud sync: capture before move off cloud for thread %s: %s", updated.ID, errkind.Of(cerr))
+		}
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			log.Printf("cloud sync: capture before move off cloud for thread %s: %s", updated.ID, errkind.Of(err))
+			captured, notSaved = false, true
+			if err := s.coordinator.CloudWorkStays(ctx, updated); err != nil {
+				log.Printf("cloud sync: thread %s: note that its work stays: %s", updated.ID, errkind.Of(err))
 			}
 		}
 	}
-	if capturedSync && s.cloud != nil {
+	if captured {
 		go s.cloud.EndThreadNoSave(context.WithoutCancel(ctx), updated.ID, protocol.CloudEndMoved)
 	} else {
-		preMoveCwd := firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd))
-		s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, preMoveCwd)
+		s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, workdir)
 	}
-	if s.coordinator != nil {
+	if s.coordinator != nil && !notSaved {
 		actx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, updated.Cwd); err != nil {
+		if _, _, err := s.coordinator.ApplyCloudChangesToDevice(actx, updated, s.callerUserID(r), updated.TargetID, s.returnFolder(ctx, updated)); err != nil {
 			log.Printf("cloud sync: apply back to device for thread %s: %s", updated.ID, errkind.Of(err))
 		}
 		cancel()
 	}
+	if latest, err := s.db.GetThread(ctx, updated.ID); err == nil {
+		return latest
+	}
+	return updated
+}
+
+// returnFolder is where the project is on the device that a thread's cloud work goes back to, "" when it isn't there yet. A
+// workstream may name the device's default folder instead, and nothing may be written there.
+func (s *Server) returnFolder(ctx context.Context, th protocol.Thread) string {
+	if th.IsCaptain {
+		th.Cwd, th.WorktreePath, th.BotHome = "", "", ""
+		return s.storedProjectFolder(ctx, th)
+	}
+	return th.Cwd
 }
 
 // GET /api/threads/{id}/cloud-changes
@@ -163,6 +155,13 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 	out.FolderName = row.FolderName
 	out.SourceDeviceName = firstNonEmpty(row.BaseSourceDeviceName, row.HandoffSourceDeviceName)
 	out.PendingReturnTargetID = row.PendingReturnTargetID
+	if row.Mode == "git_overlay" && row.GitImported {
+		out.Carried = true
+		if row.HandoffAt != nil {
+			out.SavedAt = row.HandoffAt.UTC().Format(time.RFC3339)
+		}
+	}
+	out.NotSaved = notSavedNow(row)
 	if row.BaseUploadedAt != nil {
 		out.BaseUploadedAt = row.BaseUploadedAt.UTC().Format(time.RFC3339)
 	}
@@ -187,12 +186,24 @@ func (s *Server) handleGetThreadCloudChanges(w http.ResponseWriter, r *http.Requ
 				out.Downloadable = okChg
 			}
 		}
-		out.PendingApply = row.Mode == "folder" && row.ChangesetAppliedAt == nil
+		out.PendingApply = row.Mode == "folder" && row.ChangesetAppliedAt == nil && row.ChangesetSummary.NotNewest == ""
 	}
 	if row.ChangesetApplyResult != nil {
 		out.LastApply = row.ChangesetApplyResult
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// notSavedNow is why the thread's newest work isn't stored ("" = it is, or a save of it runs at the moment).
+func notSavedNow(row db.CloudThreadSyncRow) string {
+	why := row.HandoffSummary.NotNewest
+	if row.Mode == "folder" {
+		why = row.ChangesetSummary.NotNewest
+	}
+	if why == cloudsync.AllUndone || (why == cloudsync.NotFinished && time.Since(row.UpdatedAt) < 2*time.Minute) {
+		return ""
+	}
+	return why
 }
 
 // GET /api/threads/{id}/cloud-changes/download?format=zip|patch
@@ -361,7 +372,7 @@ func (s *Server) handleApplyThreadCloudChanges(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "coordinator unavailable")
 		return
 	}
-	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, s.callerUserID(r), th.TargetID, th.Cwd)
+	res, applied, err := s.coordinator.ApplyCloudChangesToDevice(r.Context(), th, s.callerUserID(r), th.TargetID, s.returnFolder(r.Context(), th))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "apply_failed", err.Error())
 		return

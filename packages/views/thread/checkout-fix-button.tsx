@@ -5,7 +5,9 @@ import {
   useGitHubIntegration,
   usePlatform,
   useRetryCheckout,
+  useStartWithout,
   useUpdateThread,
+  type CheckoutWithout,
   type Thread,
 } from "@ton618/core";
 import { NoticeAction, Pressable, toast, useInNotice } from "@ton618/ui";
@@ -14,7 +16,7 @@ import { useOptionalNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { useOpenGitHub } from "../settings/integrations/use-open-github";
-import { CHECKOUT_FIX_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
+import { CHECKOUT_FIX_LABELS, START_WITHOUT_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
 
 /** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
 export function CheckoutFixAction({
@@ -55,8 +57,10 @@ export function CheckoutFixButton({
   view: SetupEnvironmentView & { fix: NonNullable<SetupEnvironmentView["fix"]> };
 }): React.JSX.Element {
   const me = useAuthMe();
-  const places = useProjectPlaces(view.fix.kind === "use_cloud" ? thread.projectId : null);
-  const fix = places.problemAt("cloud")
+  const places = useProjectPlaces(view.fix.kind === "use_cloud" || view.fix.kind === "set_git_address" ? thread.projectId : null);
+  // The address is set by now: what is left is to try again.
+  const addressSet = view.fix.kind === "set_git_address" && Boolean(places.project?.repoUrl?.trim());
+  const fix = addressSet || (view.fix.kind === "use_cloud" && places.problemAt("cloud"))
     ? { kind: "retry" as const, label: CHECKOUT_FIX_LABELS.retry }
     : checkoutFixFor(view.fix, me.data?.userId);
   const retry = useRetryCheckout();
@@ -123,6 +127,9 @@ export function CheckoutFixButton({
       case "connect_gitlab":
         nav?.push("/settings/account/integrations/gitlab");
         return;
+      case "set_git_address":
+        if (thread.projectId) nav?.push(`/projects/${encodeURIComponent(thread.projectId)}?tab=settings`);
+        return;
       case "add_repo_access": {
         const owner = view.repo.split("/")[0]?.toLowerCase();
         const manageUrl = integration.data?.installations.find((i) => i.account.toLowerCase() === owner)?.manageUrl;
@@ -160,6 +167,18 @@ export function CheckoutFixButton({
       label={fix.label}
       onClick={onClick}
       pending={retry.isPending || github.pending || updateThread.isPending}
+    />
+  );
+}
+
+/** Beside the fix: the person lets a stopped cloud thread start without what is missing (TON-372). */
+export function StartWithoutAction({ threadId, without }: { threadId: string; without: CheckoutWithout }): React.JSX.Element {
+  const start = useStartWithout();
+  return (
+    <CheckoutFixAction
+      label={START_WITHOUT_LABELS[without]}
+      onClick={() => start.mutate({ threadId, without }, { onError: (e) => toast.error(e.message) })}
+      pending={start.isPending}
     />
   );
 }

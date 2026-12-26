@@ -71,6 +71,7 @@ import {
   seedThreadHistoryReactions,
 } from "./reactions";
 import { readWithNewestQueue } from "./thread-queue-during-read";
+import { refreshLocalWork } from "./project-local-work";
 import { scheduleThreadRefresh } from "./thread-refresh";
 
 export function useThreads(
@@ -401,6 +402,7 @@ export function useCreateThread() {
       if (input.initialMessage) noteOwnTurn(created.lastTurnId, senderId);
       scheduleThreadRefresh(queryClient);
     },
+    onError: (err) => refreshLocalWork(queryClient, err),
   });
 }
 

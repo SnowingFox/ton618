@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/sandbox"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -260,9 +261,16 @@ func (c *Coordinator) openCloud(ctx context.Context, l turnLaunch, thread, owner
 		repo.DefaultBranch = strings.TrimSpace(proj.DefaultBranch)
 	}
 	folder := c.cloudThreadWorksOnFolder(ctx, owner.ID)
+	if !isSide {
+		if err := c.codeOnlyOnDevice(ctx, l, owner, proj); err != nil {
+			c.failMissingCode(l, c.newCheckoutReporter(thread, *proj, tgtCfg), err)
+			return nil, false
+		}
+	}
 	var rep *checkoutReporter
 	if proj != nil {
 		rep = c.newCheckoutReporter(thread, *proj, tgtCfg)
+		rep.fixUserID = gitperson.From(ctx)
 	} else {
 		rep = c.newCheckoutReporter(thread, protocol.Project{Name: "Cloud"}, tgtCfg)
 	}

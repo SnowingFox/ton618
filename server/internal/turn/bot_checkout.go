@@ -61,6 +61,12 @@ func (c *Coordinator) ensureBotProjectCheckout(ctx context.Context, l turnLaunch
 	info.known = true
 	info.instructions = proj.Instructions
 	thread := l.thread
+	if why, err := c.StaysWithoutCode(ctx, thread); err != nil || why != "" { // a workstream: it goes on, without the checkout
+		if info.err = "The user started this without the project's code"; err != nil {
+			info.err = err.Error()
+		}
+		return info, false
+	}
 	if projectOnTarget(proj, thread.TargetID) {
 		// A folder project on its own target: that folder is the checkout.
 		info.path = strings.TrimSpace(proj.Cwd)

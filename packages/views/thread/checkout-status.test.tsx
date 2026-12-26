@@ -562,6 +562,17 @@ describe("SetupEnvironmentLine", () => {
     expect(html).toContain(">Add a machine<");
   });
 
+  // TON-372: a cloud thread that waits for its code has a fix, and the way to start without it.
+  test("a cloud start that stopped offers its fix and, when the server says so, to start without", () => {
+    const status: ThreadCheckoutStatus = { phase: "error", repo: "notes", error: "notes has no Git address, and its code is only on Studio Mac", fix: "set_git_address", without: "code" };
+    const view = setupEnvironmentView(status, { isCloud: true })!;
+    expect(view.fix?.label).toBe("Set Git address");
+    expect(view.without).toBe("code");
+    expect(setupEnvironmentView({ ...status, without: undefined }, { isCloud: true })?.without).toBeUndefined();
+    // A side chat works in its parent's sandbox: the choice is the parent's.
+    expect(setupEnvironmentView(status, { isCloud: true, isSideThread: true })?.without).toBeUndefined();
+  });
+
   test("an earlier turn's checkout failure is the same line, without a fix", () => {
     const html = renderToStaticMarkup(
       <SetupErrorLine message="Couldn't clone acme/web: network error" />,

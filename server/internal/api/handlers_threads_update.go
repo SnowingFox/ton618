@@ -194,7 +194,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 			nextMachineID = tgt.MachineID
 		}
 		if newTargetID != "" && newTargetID != existing.TargetID {
-			if s.refusePlace(r.Context(), w, existing.ProjectID, newTargetID) {
+			if s.refuseMove(r.Context(), w, existing, newTargetID) {
 				return
 			}
 			switchedRuntime = true
@@ -424,7 +424,7 @@ func (s *Server) handleUpdateThread(w http.ResponseWriter, r *http.Request) {
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
 			// Moved off the cloud: capture folder/overlay changes first, end sandbox (carrying pre-move
 			// checkout path for WIP push), apply to device (TON-213 + TON-217).
-			s.returnCloudThreadToDevice(r.Context(), r, before, updated)
+			updated = s.returnCloudThreadToDevice(r.Context(), r, before, updated)
 		} else if !isCloudTargetID(before.TargetID) && isCloudTargetID(updated.TargetID) {
 			// Explicit user-initiated Continue in cloud from a device (TON-213).
 			wantCarry := in.CarryLocal == nil || *in.CarryLocal

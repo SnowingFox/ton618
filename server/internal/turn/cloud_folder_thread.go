@@ -8,18 +8,15 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
-	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 // A cloud thread works either on a copy of a local folder or on a clone of the project's
 // repository. Which one is the thread's own state, not the project's: when a project gets a Git
 // address later, threads that already work on a copy keep it and what they changed in it (TON-368).
 
-// cloudWorksOnFolder reports whether the thread's sandbox gets a folder copy instead of a clone. A
-// handoff that hasn't run yet follows the project: with nothing to clone, the folder is copied.
-func cloudWorksOnFolder(row db.CloudThreadSyncRow, proj *protocol.Project) bool {
-	return row.Mode == "folder" || (row.HandoffPending && strings.TrimSpace(proj.RepoURL) == "")
-}
+// cloudWorksOnFolder reports whether the thread's sandbox gets a folder copy instead of a clone. It is what the person asked
+// for: when the project loses its address, changes on top of a clone never turn into a copy of the whole folder (TON-372).
+func cloudWorksOnFolder(row db.CloudThreadSyncRow) bool { return row.Mode == "folder" }
 
 // cloudThreadSync is the thread's sync state, empty when it has none. An error means the database
 // couldn't say. Then the turn has to stop: a clone in place of the copy would hide the thread's files.

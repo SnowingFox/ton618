@@ -169,6 +169,11 @@ func (w cloudWorkSaver) saveCheckout(ctx context.Context, st *sandbox.Started, t
 			return sandbox.SavedWork{Doubt: doubt}, cerr
 		}
 	}
+	if empty, err := c.startsWithoutCode(ctx, thread.ID); err != nil {
+		return sandbox.SavedWork{}, err
+	} else if empty {
+		return sandbox.SavedWork{}, errNoRepository
+	}
 	branch := strings.TrimSpace(thread.Branch)
 	def, noRepository := "main", thread.ProjectID == "" && branch == ""
 	if thread.ProjectID != "" {

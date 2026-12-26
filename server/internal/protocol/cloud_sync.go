@@ -40,6 +40,11 @@ type ThreadCloudChanges struct {
 	Summary               *CloudSyncSummary `json:"summary,omitempty"`
 	LastApply             *CloudApplyResult `json:"lastApply,omitempty"`
 	ExpiresAt             string            `json:"expiresAt,omitempty"`
+	// Git work that a person brought along (TON-372): it goes back to the device with the thread. SavedAt is when the server
+	// last stored it, NotSaved why newer work in the sandbox isn't in it.
+	Carried  bool   `json:"carried,omitempty"`
+	SavedAt  string `json:"savedAt,omitempty"`
+	NotSaved string `json:"notSaved,omitempty"`
 }
 
 // CloudFolderCopyInfo is returned by GET /api/projects/{id}/cloud-folder-copy.
@@ -54,4 +59,24 @@ type CloudFolderCopyInfo struct {
 	CreatedAt        string            `json:"createdAt"`
 	LastUsedAt       string            `json:"lastUsedAt"`
 	ExpiresAt        string            `json:"expiresAt"`
+}
+
+// ProjectLocalWork is returned by GET /api/projects/{id}/local-work (TON-372): what a new cloud thread could bring along from
+// the project's folder on the caller's device. Nothing was sent for this answer.
+type ProjectLocalWork struct {
+	// DeviceID is "" when there is no such folder that the caller may read.
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+	Online     bool   `json:"online"`
+	Mode       string `json:"mode,omitempty"` // "git" | "folder" (no Git address: the whole folder is copied)
+	Branch     string `json:"branch,omitempty"`
+	// Changes is nil when the device did not say it: offline, no answer in time, refused, or a folder.
+	Changes *CloudSyncSummary `json:"changes,omitempty"`
+	Empty   bool              `json:"empty,omitempty"`   // everything there is on the remote already
+	Refused string            `json:"refused,omitempty"` // why the device can't hand it over now, in words
+	// NeedsUpdate: ton618 there is too old to hand work over, and Refused says how to update it.
+	NeedsUpdate bool `json:"needsUpdate,omitempty"`
+	// Source names what this is about: this person, project, device, folder and Git address. A create that asks for the work sends
+	// it back, and is refused when any of them has changed.
+	Source string `json:"source,omitempty"`
 }

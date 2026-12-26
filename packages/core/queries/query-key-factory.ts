@@ -56,6 +56,8 @@ export const queryKeys = {
   /** Apart from `projects`: reading it asks the Git host, so project events must not repeat it. */
   projectFolderCheck: (targetId: string, folders: readonly string[]) => ["projectFolderCheck", targetId, ...folders] as const,
   projectGitAddress: (id: string, saved: string) => ["projectGitAddress", id, saved] as const,
+  /** With everything that decides what would be sent: another folder, device or address is another question. */
+  projectLocalWork: (id: string, ...source: string[]) => ["projectLocalWork", id, ...source] as const,
   projects: {
     all: ["projects"] as const,
     members: ["projects", "members"] as const,

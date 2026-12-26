@@ -53,11 +53,13 @@ import { Pressable,
   cn,
   toast,
 } from "@ton618/ui";
+import { carriedWorkLine, moveToDeviceText, staysInCloud } from "../cloud/carried-work-model";
 import { CLOUD_STATES, SANDBOX_HISTORY, cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, sandboxesPath, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
 import { CloudMemoryLink } from "../cloud/cloud-memory-link";
 import { EndSandboxWarning, endSeen } from "../cloud/end-sandbox-warning";
+import { formatRelativeTimeAgo } from "../common/format";
 import { useNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { waitsForPlace } from "./setup-environment-model";
@@ -232,6 +234,7 @@ export function CloudFooterSummary({
   const showMetrics = awake && canViewMetrics && Boolean(config) && config?.provider?.metrics !== false;
   const changesQuery = useThreadCloudChanges(thread.id);
   const canDownload = Boolean(changesQuery.data?.downloadable);
+  const carried = carriedWorkLine(changesQuery.data, formatRelativeTimeAgo);
   const showMenu = Boolean((live && !readOnly) || canDownload);
 
   return (
@@ -275,6 +278,7 @@ export function CloudFooterSummary({
             <span className="truncate" title={branch}>{branch}</span>
           </span>
         )}
+        {carried && <span data-slot="footer-carried-work" className="break-words text-micro text-muted-foreground-2">{carried}</span>}
       </div>
       {showMetrics && live && (
         <CloudMetricsPanel key={live.id} sandboxId={live.id} provider={live.provider} hardware={hardware} enabled={open} />
@@ -477,7 +481,8 @@ function MoveToDeviceView({
   const updateThread = useUpdateThread();
   const [note, setNote] = React.useState<string | null>(null);
   // A thread on a copied folder stays on it when its project gets a Git address later (TON-368).
-  const isFolderProject = useThreadCloudChanges(thread.id).data?.mode === "folder" || Boolean(project && !project.repoUrl?.trim());
+  const changes = useThreadCloudChanges(thread.id).data;
+  const isFolderProject = changes?.mode === "folder" || Boolean(project && !project.repoUrl?.trim());
   const devices = (targetsQuery.data ?? []).filter(
     (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
   );
@@ -508,9 +513,7 @@ function MoveToDeviceView({
         </p>
       )}
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
-        {isFolderProject
-          ? "The next message runs on the device. Cloud changes apply back to your folder (conflicts are saved as .cloud files), then the sandbox ends."
-          : "The next message runs on the device. Uncommitted work is saved before the sandbox ends."}
+        {updateThread.isPending ? "Saving the work and moving the thread…" : moveToDeviceText(changes, isFolderProject)}
       </p>
       <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5">
         {targetsQuery.isLoading ? (
@@ -518,7 +521,7 @@ function MoveToDeviceView({
         ) : devices.length === 0 ? (
           <span className="px-2.5 py-2 text-caption text-muted-foreground-2">No devices yet. Add one on Devices.</span>
         ) : (
-          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || Boolean(problemAt(t))} onClick={() => move(t)} />)
+          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || staysInCloud(changes) || Boolean(problemAt(t))} onClick={() => move(t)} />)
         )}
       </div>
     </div>

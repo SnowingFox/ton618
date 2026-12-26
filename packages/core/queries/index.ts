@@ -1,6 +1,7 @@
 export { applyWorkspaceEventToQueryClient, queryKeys } from "./keys";
 export * from "./providers";
 export * from "./projects";
+export * from "./project-local-work";
 export * from "./targets";
 export * from "./threads";
 export * from "./thread-stream";

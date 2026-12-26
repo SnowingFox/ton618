@@ -166,6 +166,9 @@ func TestRetryDoesNotRunOnTheWritersAccount(t *testing.T) {
 	if _, err := e.store.Pool().Exec(ctx, `UPDATE turns SET status = 'failed', error_code = $2 WHERE id = $1`, tr.ID, turn.ErrorCodeCheckoutFailed); err != nil {
 		t.Fatal(err)
 	}
+	if err := e.c.MayRetry(ctx, room.ID, e.bob); !errors.Is(err, turn.ErrRetryNotYours) { // nor may Bob leave the code out for it
+		t.Errorf("Bob may decide about somebody else's message: %v", err)
+	}
 	if _, err := e.c.RetryCheckout(ctx, room.ID, turn.StartTurnInput{UserID: e.bob, CausedBy: e.bob}); !errors.Is(err, turn.ErrRetryNotYours) {
 		t.Fatalf("Bob's Retry: %v", err)
 	}

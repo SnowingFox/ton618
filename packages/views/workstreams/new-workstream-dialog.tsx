@@ -39,6 +39,7 @@ import { PersonAvatar } from "../automations/person-avatar";
 import { AvatarEditor } from "../captains/avatar-editor";
 import { runtimePlace } from "../captains/captain-runtime-model";
 import { useAvatarDraft } from "../captains/use-avatar-draft";
+import { LocalWorkRow, useLocalWorkOffer } from "../cloud/local-work-offer";
 import { ModelPicker } from "../model-picker/model-picker";
 import { useNavigation, workstreamRoutePath } from "../navigation";
 import { decisionPrimary } from "../outcomes/decision-primary";
@@ -159,6 +160,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
     ? targetsQuery.isError ? DEVICES_UNKNOWN : undefined
     : projectPlaceProblem(selectedProject, runtime === "cloud" ? "cloud" : (runtimePlace(runtime, targets) ?? {}));
   const cloudProblem = projectPlaceProblem(selectedProject, "cloud");
+  const localWork = useLocalWorkOffer(selectedProject, !waiting && !placeProblem && cloudOn && runtime === "cloud");
   const canCreate = Boolean(trimmedName && !waiting && !placeProblem && (runtime === "cloud" ? cloudOn : selectedTarget) && !create.isPending && !(onlyYou && memberIds.length > 0));
 
   const others = React.useMemo(
@@ -197,6 +199,7 @@ export function NewWorkstreamForm(): React.JSX.Element {
         routeId,
         effort,
         runOn: runtime === "cloud" ? "cloud" : "target",
+        ...localWork.input,
         targetId: runtime === "cloud" ? undefined : selectedTarget?.id,
         machineId: selectedMachine?.id,
       },
@@ -402,6 +405,8 @@ export function NewWorkstreamForm(): React.JSX.Element {
                 </SelectContent>
               </Select>
             </DialogRow>
+
+            <LocalWorkRow offer={localWork} className="py-2" />
 
             <DialogRow label="Model">
               <ModelPicker

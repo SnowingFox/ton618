@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -212,9 +213,19 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 		paths = append(paths, p)
 		changed[p] = true
 	}
+	for _, p := range src.arrived() {
+		// It came along as an untracked file and is ignored now, so git doesn't list it. It isn't deleted: it is left out.
+		if _, tracked := entries[p]; tracked || changed[p] || denied[p] {
+			continue
+		}
+		if _, err := r.Lstat(p); err == nil {
+			s.Skipped = append(s.Skipped, p)
+		}
+	}
 	s.Files = len(changed)
 	s.Secrets = len(denied)
 	slices.Sort(s.Skipped)
+	s.Skipped = slices.Compact(s.Skipped)
 
 	if s.Commits == 0 && s.Files == 0 {
 		s.Empty = true
@@ -317,5 +328,35 @@ func overlay(ctx context.Context, dir, file string, q Request) error {
 	if !filepath.IsAbs(gitDir) {
 		gitDir = filepath.Join(dir, gitDir)
 	}
-	return os.WriteFile(filepath.Join(gitDir, "cloud-overlay.json"), []byte(`{"applied":true}`), 0600)
+	note, err := json.Marshal(overlayNote{Applied: true, Work: work})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(gitDir, overlayNoteFile), note, 0600)
+}
+
+// overlayNote is what a sandbox's checkout knows about the work that came into it.
+type overlayNote struct {
+	Applied bool   `json:"applied"`
+	Work    string `json:"work,omitempty"` // the commit with the files as they came
+}
+
+const overlayNoteFile = "cloud-overlay.json"
+
+// arrived lists the untracked files that came with an overlay. Best effort: it only names files, it decides nothing.
+func (g git) arrived() []string {
+	dir, err := g.cmd("rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, overlayNoteFile))
+	var note overlayNote
+	if err != nil || json.Unmarshal(b, &note) != nil || note.Work == "" {
+		return nil
+	}
+	names, err := g.names("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=A", "-z", note.Work+"^", note.Work, "--")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(names, func(p string) bool { return p == "" || !safe(p) })
 }

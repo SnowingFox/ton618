@@ -623,7 +623,11 @@ export type CheckoutFix =
   | "install_github_app"
   | "add_repo_access"
   | "use_cloud"
-  | "add_machine";
+  | "add_machine"
+  | "set_git_address";
+
+/** What a person may leave out to start a stopped cloud thread anyway (TON-372). */
+export type CheckoutWithout = "code" | "local_work";
 
 /**
  * Lifecycle state of a single step inside the thread's Setup environment block. `skipped`: the
@@ -670,6 +674,8 @@ export interface ThreadCheckoutStatus {
   fix?: CheckoutFix;
   /** Whose Git account the fix is about (TON-371): only they can do it, others get Retry. */
   fixUserId?: string;
+  /** The thread can start anyway when a person leaves this out. Absent: it can't. */
+  without?: CheckoutWithout;
   startedAt?: string;
   updatedAt?: string;
   elapsedMs?: number;

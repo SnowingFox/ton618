@@ -27,6 +27,13 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 		return false
 	}
 	ws.systemInstructions = proj.Instructions
+	if why, err := c.StaysWithoutCode(ctx, *thread); err != nil || why != "" {
+		if err == nil {
+			err = &ProjectFolderError{Message: why}
+		}
+		c.refuseProjectFolder(ctx, l, c.newCheckoutReporter(*thread, proj, tgtCfg), err)
+		return false
+	}
 	if why := proj.PlaceProblem(tgtCfg); why != "" && ownFolder {
 		c.failLaunch(l, ErrorCodeCheckoutFailed, errors.New(why))
 		return false
@@ -83,6 +90,13 @@ func (c *Coordinator) resolveProjectWorkspace(ctx context.Context, l turnLaunch,
 	}
 	if ws.effectiveCwd == "" {
 		ws.effectiveCwd = repoCwd
+	}
+	if repoCwd != "" {
+		if err := c.returnPendingGitWork(ctx, thread, TurnActingUser(*thread, input.UserID), tgtCfg, repoCwd); err != nil {
+			c.failMissingCode(l, rep, err)
+			return false
+		}
+		ws.effectiveCwd = firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), ws.effectiveCwd)
 	}
 	// A branch pinned on the thread without a worktree yet: check it out. A failure ends the
 	// turn with the reason; it never runs on another branch (TON-346).

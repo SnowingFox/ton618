@@ -54,6 +54,7 @@ func (s *Server) mountCloudRoutes(api chi.Router) {
 	api.Get("/threads/{id}/cloud-changes/download", s.handleDownloadThreadCloudChanges)
 	api.Post("/threads/{id}/cloud-changes/apply", s.handleApplyThreadCloudChanges)
 	api.Get("/projects/{id}/cloud-folder-copy", s.handleGetProjectCloudFolderCopy)
+	api.Get("/projects/{id}/local-work", s.handleGetProjectLocalWork)
 	api.Get("/projects/{id}/cloud-snapshots", s.handleProjectCloudSnapshots)
 	api.Get("/projects/{id}/cloud-snapshots/{snapshotId}/log", s.handleCloudSnapshotLog)
 	api.Post("/projects/{id}/cloud-snapshots/rebuild", s.handleRebuildCloudSnapshot)

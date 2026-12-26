@@ -411,11 +411,12 @@ func (d *DB) GetCloudThreadSync(ctx context.Context, threadID string) (CloudThre
 	`, threadID))
 }
 
-// CloudThreadWorksOnFolder reports whether a cloud thread works on a copied folder, whatever its
+// CloudThreadWorksOnFolder reports whether a cloud thread has no clone of the repository: it works on a copied folder, or a
+// person started it without the code (TON-372), who may be somebody the Git host refused. Whatever its
 // project's Git address says today.
 func (d *DB) CloudThreadWorksOnFolder(ctx context.Context, threadID string) (bool, error) {
 	var folder bool
-	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_thread_sync WHERE thread_id = $1 AND mode = 'folder')`, threadID).Scan(&folder)
+	err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cloud_thread_sync WHERE thread_id = $1 AND mode IN ('folder', 'empty'))`, threadID).Scan(&folder)
 	return folder, err
 }
 

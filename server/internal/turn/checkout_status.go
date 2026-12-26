@@ -468,12 +468,7 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 	if err != nil {
 		return protocol.TurnRecord{}, err
 	}
-	var last *protocol.TurnRecord
-	for i := range turns {
-		if last == nil || turns[i].TurnIndex >= last.TurnIndex {
-			last = &turns[i]
-		}
-	}
+	last := lastTurnOf(turns)
 	c.forgetThreadCheckoutFailure(ctx, thread)
 	if last == nil || last.Status != protocol.TurnStatusFailed || last.ErrorCode != ErrorCodeCheckoutFailed {
 		// Nothing to re-run: prepare the checkout again so the next message finds it ready.
@@ -484,7 +479,7 @@ func (c *Coordinator) RetryCheckout(ctx context.Context, threadID string, input 
 		return protocol.TurnRecord{}, ErrNothingToRetry
 	}
 	// In a workstream the message runs on the account of whoever wrote it, so nobody else sends it again (TON-499).
-	if protocol.IsWorkstream(thread) && last.UserID != "" && last.UserID != strings.TrimSpace(input.UserID) {
+	if retryNotYours(thread, last, input.UserID) {
 		return protocol.TurnRecord{}, ErrRetryNotYours
 	}
 	input.Attachments = last.Attachments

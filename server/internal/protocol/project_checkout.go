@@ -208,6 +208,14 @@ const (
 	CheckoutFixUseCloud      = "use_cloud"
 	// CheckoutFixAddMachine: the project isn't on the thread's device; connect its folder there.
 	CheckoutFixAddMachine = "add_machine"
+	// CheckoutFixGitAddress: the project has no Git address, so a cloud thread has nothing to clone (TON-372).
+	CheckoutFixGitAddress = "set_git_address"
+)
+
+// What a person may leave out to start a stopped cloud thread anyway (TON-372).
+const (
+	CheckoutWithoutCode      = "code"
+	CheckoutWithoutLocalWork = "local_work"
 )
 
 // CheckoutStepStatus is the lifecycle state of one initialization step inside ThreadCheckoutStatus.
@@ -254,7 +262,9 @@ type ThreadCheckoutStatus struct {
 	Fix     string `json:"fix,omitempty"`
 	// FixUserID: whose Git account Fix is about (TON-371). Only that person can connect it;
 	// everybody else reads who has to, and gets Retry.
-	FixUserID string         `json:"fixUserId,omitempty"`
+	FixUserID string `json:"fixUserId,omitempty"`
+	// Without: the thread can start anyway when a person leaves this out (CheckoutWithout…). "" = it can't.
+	Without   string         `json:"without,omitempty"`
 	StartedAt string         `json:"startedAt,omitempty"`
 	UpdatedAt string         `json:"updatedAt,omitempty"`
 	ElapsedMS int64          `json:"elapsedMs,omitempty"`

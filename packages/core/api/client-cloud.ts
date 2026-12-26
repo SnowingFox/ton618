@@ -7,6 +7,7 @@ import type {
   CloudConfig,
   CloudDesktopSession,
   CloudFolderCopyInfo,
+  ProjectLocalWork,
   CloudSandboxUsage,
   CloudSandboxUsageQuery,
   CloudThreadUsage,
@@ -201,6 +202,11 @@ export const cloudClientMethods = {
       { signal },
     );
     return asArray<CloudFolderCopyInfo>(data?.copies);
+  },
+
+  /** GET /api/projects/{id}/local-work (TON-372). */
+  getProjectLocalWork(this: Ton618ApiTransport, projectId: string, signal?: AbortSignal): Promise<ProjectLocalWork> {
+    return this.request<ProjectLocalWork>(`/api/projects/${enc(projectId)}/local-work`, { signal });
   },
 
   /** Wake a paused sandbox or start a fresh cloud sandbox for an interactive tab (TON-224/225). */

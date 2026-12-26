@@ -9,6 +9,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { useApi } from "../platform/context";
+import { refreshLocalWork } from "./project-local-work";
 import type { ThreadDetail } from "../protocol/targets";
 import type {
   CreateWorkstreamInput,
@@ -72,6 +73,7 @@ export function useCreateWorkstream() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.issues.all });
       invalidateWorkstreams(queryClient, detail.id);
     },
+    onError: (err) => refreshLocalWork(queryClient, err),
   });
 }
 

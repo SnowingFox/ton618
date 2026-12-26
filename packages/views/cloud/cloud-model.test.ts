@@ -255,5 +255,7 @@ describe("runtimeSwitchError", () => {
     });
     expect(runtimeSwitchError({ status: 503, code: "cloud_unavailable" }).quiet).toBe(true);
     expect(runtimeSwitchError({ status: 500, message: "boom" })).toEqual({ quiet: false, message: "boom" });
+    // Waiting would not help: the thread has no code of its project and stays where it is.
+    expect(runtimeSwitchError({ status: 409, code: "thread_without_code", message: "It stays in the cloud" })).toEqual({ quiet: true, message: "It stays in the cloud" });
   });
 });

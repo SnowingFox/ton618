@@ -31,10 +31,10 @@ func captureCloudFolder(ctx context.Context, ss CloudSyncStore, uploader *clouds
 		},
 	})
 	if err != nil {
-		return "", err
+		return "", errors.Join(err, noteNotNewest(ctx, ss, row, "it couldn't be packed"))
 	}
 	if pull.OverCap {
-		return "", errors.New(pull.Summary.Over)
+		return "", errors.Join(errors.New(pull.Summary.Over), noteNotNewest(ctx, ss, row, pull.Summary.Over))
 	}
 	now := time.Now().UTC()
 	exp := now.Add(db.DefaultCloudSyncRetention)
@@ -54,8 +54,7 @@ func captureCloudFolder(ctx context.Context, ss CloudSyncStore, uploader *clouds
 		row.ChangesetSummary = cloudsync.Summary{}
 		row.ChangesetAt = nil
 	}
-	_, err = ss.UpsertCloudThreadSync(ctx, row)
-	return notCopiedText(pull.Summary), err
+	return notCopiedText(pull.Summary), storeSync(ctx, ss, row)
 }
 
 // notCopiedText names what a copy left out, at most three by name ("" = nothing).

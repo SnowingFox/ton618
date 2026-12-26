@@ -607,7 +607,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if (switchedRuntime || in.ProjectID != nil) && s.refusePlace(ctx, w, existing.ProjectID, existing.TargetID) {
+	if (switchedRuntime || in.ProjectID != nil) && s.refuseMove(ctx, w, existing, existing.TargetID) {
 		return
 	}
 	if switchedRuntime && in.BotConfig == nil {
@@ -717,7 +717,7 @@ func (s *Server) handleUpdateCaptain(w http.ResponseWriter, r *http.Request) {
 		_ = s.db.SetThreadBotHome(ctx, updated.ID, "")
 		updated.BotHome = ""
 		if isCloudTargetID(before.TargetID) && !isCloudTargetID(updated.TargetID) {
-			s.endCloudSandboxWithCwd(ctx, updated.ID, protocol.CloudEndMoved, firstNonEmptyString(strings.TrimSpace(before.WorktreePath), strings.TrimSpace(before.Cwd)))
+			updated = s.returnCloudThreadToDevice(ctx, r, before, updated)
 		}
 		if sides, err := s.db.SyncSideThreadRuntime(ctx, updated, nextMachineID); err != nil {
 			log.Printf("captain %s: sync side thread runtime: %s", updated.ID, errkind.Of(err))
