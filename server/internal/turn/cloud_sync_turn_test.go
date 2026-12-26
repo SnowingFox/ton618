@@ -33,7 +33,7 @@ type syncNodeRuntime struct {
 }
 
 func (n *syncNodeRuntime) Info() protocol.NodeInfo {
-	return protocol.NodeInfo{ID: n.id, Status: protocol.NodeStatusOnline, Capabilities: []string{node.CapabilityCloudSync}}
+	return protocol.NodeInfo{ID: n.id, Status: protocol.NodeStatusOnline, Capabilities: []string{node.CapabilityCloudSync, node.CapabilityGitReturn}}
 }
 func (n *syncNodeRuntime) Target(protocol.ExecutionTarget) (target.ExecutionTarget, error) {
 	return n.tgt, nil

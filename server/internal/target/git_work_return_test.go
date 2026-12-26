@@ -22,7 +22,6 @@ type workTrip struct {
 	sandbox string
 	left    []byte // the bundle that left the device
 	base    string
-	gone    []string // what the sandbox says it deleted
 }
 
 func (w *workTrip) git(dir string, args ...string) string {
@@ -73,7 +72,7 @@ func (w *workTrip) state(dir string) string {
 	}); err != nil {
 		w.t.Fatal(err)
 	}
-	return w.git(dir, "rev-parse", "HEAD") + " " + w.git(dir, "rev-parse", "--abbrev-ref", "HEAD") + "\n" + w.git(dir, "ls-files", "--stage") + "\n" + w.git(dir, "ls-files", "-v") + "\n" + w.git(dir, "status", "--porcelain") + "\n" + files
+	return w.git(dir, "rev-parse", "HEAD") + " " + w.git(dir, "rev-parse", "--abbrev-ref", "HEAD") + "\n" + w.git(dir, "ls-files", "--stage") + "\n" + w.git(dir, "status", "--porcelain") + "\n" + files
 }
 
 func (w *workTrip) pack(dir string, sandbox bool, q cloudsync.Request) ([]byte, cloudsync.Summary) {
@@ -169,25 +168,15 @@ func newWorkTrip(t *testing.T) *workTrip {
 	return w
 }
 
-// bring is what the server does with the bundle of the sandbox. original: it is certain about the folder the work left.
-func (w *workTrip) bring(original bool) (target.GitWorkReturned, error) {
+// comeBack is what the server does with the bundle of the sandbox.
+func (w *workTrip) comeBack() (target.GitWorkReturned, error) {
 	w.t.Helper()
-	back, sum := w.pack(w.sandbox, true, cloudsync.Request{Base: w.base, Branch: "ton618/go-on"})
-	r := target.GitWorkReturn{Repo: w.repo, Work: bytes.NewReader(back), Branch: "ton618/go-on"}
-	if original {
-		if w.gone == nil {
-			w.gone = sum.Deleted
-		}
-		r.Original = &target.OriginalFolder{Left: bytes.NewReader(w.left), Branch: "feature", Deleted: w.gone}
-	}
-	return target.ReturnGitWork(w.t.Context(), w.device, r)
+	back, _ := w.pack(w.sandbox, true, cloudsync.Request{Base: w.base, Branch: "ton618/go-on"})
+	return target.ReturnGitWork(w.t.Context(), w.device, target.GitWorkReturn{Repo: w.repo, Work: bytes.NewReader(back), Branch: "ton618/go-on"})
 }
 
 func (w *workTrip) wantClean() {
 	w.t.Helper()
-	if left, _ := filepath.Glob(filepath.Join(w.repo, ".git", "ton618-return-index*")); len(left) != 0 {
-		w.t.Errorf("left in the repository: %v", left)
-	}
 	if refs := w.git(w.repo, "for-each-ref", "refs/ton618"); refs != "" {
 		w.t.Errorf("left on the device: %s", refs)
 	}
@@ -201,88 +190,10 @@ func TestCloudWorkComesBack(t *testing.T) {
 			t.Errorf("left on the device: %v", now)
 		}
 	})
-	t.Run("into the folder it left", func(t *testing.T) { t.Parallel(); intoTheFolder(t, trip.again(t)) })
-	t.Run("a missing file is no deletion", func(t *testing.T) { t.Parallel(); missingIsNoDeletion(t, trip.again(t)) })
-	t.Run("what left can't be read", func(t *testing.T) { t.Parallel(); leftIsUnreadable(t, trip.again(t)) })
-	t.Run("a failure in the middle is undone", func(t *testing.T) { t.Parallel(); undoneInTheFolder(t, trip.again(t)) })
 	t.Run("nothing stays after a failure", func(t *testing.T) { t.Parallel(); failsCleanly(t, trip.again(t)) })
 	for name, change := range changedSince {
-		// The server's look at the folder can be older than a change, so the device looks again at everything it would touch.
-		original := name != "nothing changed" && name != "an untracked file is new"
-		t.Run("beside a folder where "+name, func(t *testing.T) { t.Parallel(); besideTheFolder(t, trip.again(t), change, original) })
+		t.Run("beside a folder where "+name, func(t *testing.T) { t.Parallel(); besideTheFolder(t, trip.again(t), change) })
 	}
-}
-
-func intoTheFolder(t *testing.T, w *workTrip) {
-	w.write(w.repo, "mine.txt", "mine\n") // new since the server looked, and in nobody's way
-	got, err := w.bring(true)
-	if err != nil || got != (target.GitWorkReturned{Branch: "feature"}) {
-		t.Fatalf("%+v, %v", got, err)
-	}
-	if head := w.git(w.repo, "rev-parse", "HEAD"); head != w.git(w.sandbox, "rev-parse", "HEAD") || w.git(w.repo, "symbolic-ref", "--short", "HEAD") != "feature" {
-		t.Errorf("the commit of the cloud is not there: %s", head)
-	}
-	if a, b := w.git(w.repo, "status", "--porcelain"), w.git(w.sandbox, "status", "--porcelain"); strings.ReplaceAll(strings.ReplaceAll(a, "?? .env\n", ""), "?? mine.txt\n", "") != b {
-		t.Errorf("staged and changed on the device:\n%s\nin the sandbox:\n%s", a, b)
-	}
-	for name, want := range map[string]string{"a.txt": "cloud edit\n", "b.txt": "cloud commit\n", "staged.txt": "cloud staged\n", "new.txt": "untracked\n", "cloud/made.txt": "made there\n", "dir/keep.txt": "base\n", "ignored.txt": "ignored\n", ".env": "KEY=1\n", "mine.txt": "mine\n"} {
-		if got := w.read(w.repo, name); got != want {
-			t.Errorf("%s has %q, want %q", name, got, want)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(w.repo, "gone.txt")); !os.IsNotExist(err) {
-		t.Errorf("a file that was deleted in the cloud: %v", err)
-	}
-	if n := w.git(w.repo, "worktree", "list"); strings.Contains(n, "\n") {
-		t.Errorf("worktrees: %s", n)
-	}
-	w.wantClean()
-}
-
-// The bundle lacks a file and the sandbox doesn't say that it deleted it: the folder stays, and the work is beside it.
-func missingIsNoDeletion(t *testing.T, w *workTrip) {
-	for _, said := range [][]string{{}, {"gone"}, {"gone.txt.bak", "dir/gone.txt"}} {
-		before := w.state(w.repo)
-		w.gone = said
-		got, err := w.bring(true)
-		if err != nil || got.Worktree == "" || !strings.Contains(got.Stayed, "didn't say") {
-			t.Fatalf("said %v: %+v, %v", said, got, err)
-		}
-		if now := w.state(w.repo); now != before {
-			t.Errorf("said %v, and the person's folder changed:\n%s", said, now)
-		}
-	}
-	w.wantClean()
-}
-
-// What left can't be read any more: that is no reason to keep the work back.
-func leftIsUnreadable(t *testing.T, w *workTrip) {
-	before := w.state(w.repo)
-	w.left = w.left[:100]
-	if got, err := w.bring(true); err != nil || got.Worktree == "" || !strings.Contains(got.Stayed, "isn't known") {
-		t.Errorf("%+v, %v", got, err)
-	}
-	if now := w.state(w.repo); now != before {
-		t.Errorf("the person's folder changed:\n%s", now)
-	}
-	w.wantClean()
-}
-
-// The last step fails, when the files are already there. Everything is as before then, and the work is beside it.
-func undoneInTheFolder(t *testing.T, w *workTrip) {
-	before := w.state(w.repo)
-	w.write(w.repo, ".git/refs/heads/feature.lock", "")
-	got, err := w.bring(true)
-	if err != nil || got.Worktree == "" || !strings.Contains(got.Stayed, "couldn't be changed") {
-		t.Errorf("%+v, %v", got, err)
-	}
-	if err := os.Remove(filepath.Join(w.repo, ".git/refs/heads/feature.lock")); err != nil {
-		t.Fatal(err)
-	}
-	if now := w.state(w.repo); now != before {
-		t.Errorf("before:\n%s\nafter:\n%s", before, now)
-	}
-	w.wantClean()
 }
 
 var changedSince = map[string]func(w *workTrip){
@@ -290,16 +201,11 @@ var changedSince = map[string]func(w *workTrip){
 	"the same commit is on main": func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-qC", "main") },
 	"a file was edited":          func(w *workTrip) { w.write(w.repo, "a.txt", "mine\n") },
 	"something else is staged":   func(w *workTrip) { w.git(w.repo, "add", "a.txt") },
-	"a local edit is hidden from git": func(w *workTrip) {
-		w.git(w.repo, "update-index", "--skip-worktree", "dir/keep.txt")
-		w.write(w.repo, "dir/keep.txt", "only here\n")
-	},
-	"a file is assumed unchanged": func(w *workTrip) { w.git(w.repo, "update-index", "--assume-unchanged", "b.txt") },
-	"nothing is staged any more":  func(w *workTrip) { w.git(w.repo, "reset", "-q") },
-	"another commit":              func(w *workTrip) { w.git(w.repo, "commit", "-qm", "mine") },
-	"another branch":              func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-q", "main") },
-	"no branch":                   func(w *workTrip) { w.git(w.repo, "checkout", "-q", "--detach") },
-	"an untracked file is new":    func(w *workTrip) { w.write(w.repo, "mine.txt", "mine\n") },
+	"nothing is staged any more": func(w *workTrip) { w.git(w.repo, "reset", "-q") },
+	"another commit":             func(w *workTrip) { w.git(w.repo, "commit", "-qm", "mine") },
+	"another branch":             func(w *workTrip) { w.git(w.repo, "stash", "-qu"); w.git(w.repo, "switch", "-q", "main") },
+	"no branch":                  func(w *workTrip) { w.git(w.repo, "checkout", "-q", "--detach") },
+	"an untracked file is new":   func(w *workTrip) { w.write(w.repo, "mine.txt", "mine\n") },
 	"an ignored file is in the way": func(w *workTrip) {
 		w.write(w.repo, ".git/info/exclude", "cloud/\n")
 		w.write(w.repo, "cloud/made.txt", "mine\n")
@@ -318,15 +224,12 @@ var changedSince = map[string]func(w *workTrip){
 }
 
 // The folder it left stays byte for byte, whatever changed there since or didn't, and the work of the cloud is beside it.
-func besideTheFolder(t *testing.T, w *workTrip, change func(w *workTrip), original bool) {
+func besideTheFolder(t *testing.T, w *workTrip, change func(w *workTrip)) {
 	change(w)
 	before, refs := w.state(w.repo), w.git(w.repo, "for-each-ref", "refs/heads")
-	got, err := w.bring(original)
+	got, err := w.comeBack()
 	if err != nil || got.Worktree == "" || got.Worktree == w.repo {
 		t.Fatalf("%+v, %v", got, err)
-	}
-	if original != (got.Stayed != "") {
-		t.Errorf("why it stayed: %q", got.Stayed)
 	}
 	if now := w.state(w.repo); now != before {
 		t.Errorf("the person's folder changed.\nbefore:\n%s\nafter:\n%s", before, now)

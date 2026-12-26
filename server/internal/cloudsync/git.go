@@ -34,14 +34,8 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	if err != nil {
 		return err
 	}
-	for _, p := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
-		f, err := src.cmd("rev-parse", "--path-format=absolute", "--git-path", p)
-		if err != nil {
-			return err
-		}
-		if _, err = os.Lstat(f); !os.IsNotExist(err) {
-			return errors.New("finish the Git operation before moving this thread")
-		}
+	if err := src.unfinished(); err != nil {
+		return err
 	}
 	// Resolve prerequisite commit strictly from origin's remote-tracking refs (never contact the network).
 	base := q.Base
@@ -278,6 +272,20 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	return nil
 }
 
+// unfinished is an error in the middle of a merge, a rebase or similar.
+func (g git) unfinished() error {
+	for _, p := range []string{"MERGE_HEAD", "rebase-apply", "rebase-merge", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
+		f, err := g.cmd("rev-parse", "--path-format=absolute", "--git-path", p)
+		if err != nil {
+			return err
+		}
+		if _, err = os.Lstat(f); !os.IsNotExist(err) {
+			return errors.New("finish the Git operation before moving this thread")
+		}
+	}
+	return nil
+}
+
 // overlay applies a git overlay bundle inside a sandbox checkout (never on a device).
 // HEAD moves to H (preserving unpushed commits), the index matches I's tree (staged state),
 // and the working tree matches W's tree (unstaged and untracked files).
@@ -372,8 +380,9 @@ func (g git) arrived() []string {
 	return slices.DeleteFunc(names, func(p string) bool { return p == "" || !safe(p) })
 }
 
-// maxDeletedNames is how many deletions a sandbox names. With more it names none, and the work goes into a new worktree.
-const maxDeletedNames = 5000
+// maxDeletedBytes is how much the names of the deletions take. With more the sandbox names none, and the work goes into a new
+// worktree.
+const maxDeletedBytes = 256 << 10
 
 // sayGone looks at each file that came into this checkout and that work doesn't have: one that isn't on the disk was deleted,
 // any other is only left out.
@@ -386,17 +395,18 @@ func (g git) sayGone(src git, r *os.Root, work string, s *Summary) {
 	if err != nil {
 		return
 	}
+	size := 0
 	for _, p := range names {
 		if !safe(p) {
 			continue
 		}
-		if _, err := r.Lstat(p); errors.Is(err, os.ErrNotExist) {
-			s.Deleted = append(s.Deleted, p)
+		if st, err := r.Lstat(p); missing(err) || err == nil && st.IsDir() { // or a folder is in its place
+			s.Deleted, size = append(s.Deleted, p), size+len(p)
 		} else {
 			s.Skipped = append(s.Skipped, p)
 		}
 	}
-	if len(s.Deleted) > maxDeletedNames {
+	if size > maxDeletedBytes {
 		s.Deleted = nil
 	}
 	slices.Sort(s.Skipped)

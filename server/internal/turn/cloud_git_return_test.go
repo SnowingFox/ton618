@@ -28,6 +28,26 @@ func (d realDevice) Target(protocol.ExecutionTarget) (target.ExecutionTarget, er
 	return d.live, nil
 }
 
+// withoutReturn is a device whose ton618 can hand work over, and can't put it back into a folder yet.
+type withoutReturn struct{ realDevice }
+
+func (d withoutReturn) Info() protocol.NodeInfo {
+	info := d.realDevice.Info()
+	info.Capabilities = []string{node.CapabilityCloudSync}
+	return info
+}
+
+// lostAnswer is a device that goes away in the middle of a return.
+type lostAnswer struct{ realDevice }
+
+func (d lostAnswer) CloudSync(ctx context.Context, q cloudsync.Request) (cloudsync.Response, error) {
+	out, err := d.realDevice.CloudSync(ctx, q)
+	if out.Returned != nil {
+		return cloudsync.Response{}, errors.New("the device is offline")
+	}
+	return out, err
+}
+
 // outOfTime is a sandbox whose time for a save is over when it is asked to pack kind ("" = anything).
 type outOfTime struct {
 	*syncNodeRuntime
@@ -166,6 +186,16 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "another thread works in it"},
+		"ton618 there can't do it yet": {func(t *testing.T, e *codeEnv, _ string) {
+			device, _ := e.resolver.GetNode(e.devTgt.NodeID)
+			e.resolver.setOnline(e.devTgt.NodeID, withoutReturn{device.(realDevice)})
+		}, "ton618 there needs an update"},
+		"a part of it can't be written": {func(t *testing.T, e *codeEnv, dev string) {
+			if err := os.Chmod(dev, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dev, 0o755) })
+		}, "a folder in it can't be written"},
 		"the branch wasn't noted": {func(t *testing.T, e *codeEnv, _ string) {
 			if _, err := e.pg.Pool().Exec(ctx, `UPDATE cloud_thread_sync SET base_summary = base_summary - 'branch' WHERE thread_id = $1`, e.th.ID); err != nil {
 				t.Fatal(err)
@@ -324,6 +354,42 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		e.wantRunning(e.again(protocol.CheckoutWithoutLocalWork))
 		if got := readFileStr(t, dev, "mine.txt"); got != "mine\n" {
 			t.Errorf("the device's file has %q", got)
+		}
+	})
+	// The work may be in the folder or not. Both bundles stay, and the next message brings it beside the folder.
+	t.Run("the device goes away in the middle", func(t *testing.T) {
+		e, dev, device := start(t)
+		e.resolver.setOnline(e.devTgt.NodeID, lostAnswer{device.(realDevice)})
+		before, err := e.pg.GetCloudThreadSync(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th, err := e.pg.GetThread(ctx, e.th.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		th.TargetID, th.RunOn, th.WorktreePath, th.Cwd = e.devTgt.ID, "target", "", dev
+		if th, err = e.pg.UpdateThread(ctx, th); err != nil {
+			t.Fatal(err)
+		}
+		if _, applied, err := e.coord.ApplyCloudChangesToDevice(ctx, th, "", th.TargetID, dev); err == nil || applied {
+			t.Fatalf("applied %v, %v", applied, err)
+		}
+		row, err := e.pg.GetCloudThreadSync(ctx, th.ID)
+		if err != nil || row.BaseBlobKey != before.BaseBlobKey || row.HandoffBlobKey != before.HandoffBlobKey || row.PendingReturnTargetID != e.devTgt.ID {
+			t.Fatalf("stored: %+v, %v", row, err)
+		}
+		if th, err = e.pg.GetThread(ctx, th.ID); err != nil || th.CheckoutStatus == nil || !strings.Contains(th.CheckoutStatus.Steps[0].Detail, "isn't certain") {
+			t.Errorf("the thread shows %+v, %v", th.CheckoutStatus, err)
+		}
+		e.resolver.setOnline(e.devTgt.NodeID, device)
+		var ran string
+		e.onTurn = func(req harness.TurnRequest) { ran = req.Cwd; has(t, req.Cwd) }
+		if st := e.send(); ran == "" || ran == dev {
+			t.Errorf("the agent ran in %q; the thread shows %+v", ran, st)
+		}
+		if row, err := e.pg.GetCloudThreadSync(ctx, th.ID); err != nil || row.PendingReturnTargetID != "" || row.HandoffBlobKey != "" || row.BaseBlobKey != before.BaseBlobKey {
+			t.Errorf("what left the device isn't kept: %+v, %v", row, err)
 		}
 	})
 	t.Run("the device is offline, and the next message brings it", func(t *testing.T) {

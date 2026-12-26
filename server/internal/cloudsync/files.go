@@ -293,7 +293,7 @@ type git struct {
 	env []string
 }
 
-func (g git) run(input []byte, args ...string) (string, error) {
+func (g git) command(args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(g.ctx, "git", append([]string{
 		"-c", "core.hooksPath=/dev/null",
 		"-c", "core.fsmonitor=false",
@@ -317,6 +317,11 @@ func (g git) run(input []byte, args ...string) (string, error) {
 		"GIT_COMMITTER_NAME=ton618",
 		"GIT_COMMITTER_EMAIL=noreply@ton618.dev",
 	}, g.env...)
+	return cmd
+}
+
+func (g git) run(input []byte, args ...string) (string, error) {
+	cmd := g.command(args...)
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {

@@ -22,7 +22,7 @@ export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFold
   }
   if (!changes?.carried) return "The next message runs on the device. Uncommitted work is saved before the sandbox ends.";
   const from = changes.sourceDeviceName?.trim() || "your device";
-  return `The next message runs on the device you pick. If nothing changed in your folder on ${from} and everything was saved, the work goes back into it. Otherwise it goes into a new worktree, and your folder stays as it is.`;
+  return `The next message runs on the device you pick. If you pick ${from}, the work can go back into its original folder: when nothing changed there, no other thread uses it and everything was saved. Otherwise it goes into a new worktree on that device.`;
 }
 
 /** How the work goes back: a thread keeps its own way when its project gets or loses a Git address later (TON-368). */
@@ -33,8 +33,10 @@ export function returnsAsFolder(changes: ThreadCloudChanges | undefined, project
 /** Whether a thread can leave the cloud for a device. "stays": a person started it without its project's code. */
 export type LeavingCloud = "allowed" | "pending" | "unknown" | "stays";
 
+/** failed: the newest read failed. An earlier answer that allowed it may be out of date then; "stays" never changes. */
 export function leavingCloud(onCloud: boolean, changes: ThreadCloudChanges | undefined, failed: boolean): LeavingCloud {
   if (!onCloud) return "allowed";
-  if (changes) return changes.mode === "empty" ? "stays" : "allowed";
-  return failed ? "unknown" : "pending";
+  if (changes?.mode === "empty") return "stays";
+  if (failed) return "unknown";
+  return changes ? "allowed" : "pending";
 }

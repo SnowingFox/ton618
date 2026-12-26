@@ -14,7 +14,7 @@ describe("carried work (TON-372)", () => {
   });
 
   test("the way back is said before a device is picked", () => {
-    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. If nothing changed in your folder on Studio Mac and everything was saved, the work goes back into it. Otherwise it goes into a new worktree, and your folder stays as it is.");
+    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. If you pick Studio Mac, the work can go back into its original folder: when nothing changed there, no other thread uses it and everything was saved. Otherwise it goes into a new worktree on that device.");
     expect(moveToDeviceText({ ...work, carried: false }, false)).toContain("Uncommitted work is saved");
     expect(moveToDeviceText(undefined, true)).toContain(".cloud files");
   });
@@ -35,6 +35,9 @@ describe("carried work (TON-372)", () => {
     expect(leavingCloud(true, undefined, false)).toBe("pending");
     expect(leavingCloud(true, undefined, true)).toBe("unknown");
     expect(leavingCloud(false, undefined, false)).toBe("allowed");
+    // An earlier yes is out of date when the newest read failed. "Without code" never changes.
+    expect(leavingCloud(true, work, true)).toBe("unknown");
+    expect(leavingCloud(true, empty, true)).toBe("stays");
     expect(moveToDeviceText(empty, true)).toContain("stays in the cloud");
   });
 

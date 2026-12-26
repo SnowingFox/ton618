@@ -60,8 +60,10 @@ func (c *Coordinator) whyNotBackInto(ctx context.Context, device node.CloudSyncR
 		return "the sandbox may have newer work than the last save"
 	case !c.nobodyWorksIn(ctx, thread, row.BaseSourceTargetID, row.BaseSourcePath):
 		return "another thread works in it"
-	case deviceNeedsUpdate(device) != "":
-		return "ton618 there can't say whether it has changed"
+	case left.NotNewest != "":
+		return "the last try to put it there wasn't finished"
+	case !canGiveBack(device):
+		return "ton618 there needs an update for that"
 	}
 	// The device packs its folder again by the same rules. Any other answer, also none, is a changed folder.
 	is, err := cloudsync.LookAtGit(ctx, device.CloudSync, cloudsync.Request{Dir: row.BaseSourcePath, Branch: left.Branch, Base: left.Base, Limits: cloudsync.Policy()})
@@ -70,6 +72,14 @@ func (c *Coordinator) whyNotBackInto(ctx context.Context, device node.CloudSyncR
 	}
 	return ""
 }
+
+func canGiveBack(device node.CloudSyncRuntime) bool {
+	rt, ok := device.(node.NodeRuntime)
+	return ok && deviceNeedsUpdate(device) == "" && node.HasCapability(rt.Info(), node.CapabilityGitReturn)
+}
+
+// errReturnUnsure: nobody can say whether the work is in the folder it left.
+var errReturnUnsure = errors.New("the return into the original folder has no certain end")
 
 // noteNotNewest marks what is stored of the thread's work as older than the work in the sandbox. The next copy that is stored
 // has no mark.
@@ -128,37 +138,41 @@ func (c *Coordinator) sayNotBack(ctx context.Context, thread protocol.Thread, ta
 	c.publishApplyCheckoutStatus(thread, tgt, protocol.CheckoutStepError, "Cloud work not brought back", detail)
 }
 
-// ranAfter is how long the thread's sandbox ran after its work was stored at saved, when that is more than a save and the
-// pause behind it take. Programs go on without a turn, so there may be newer work in it.
-func (c *Coordinator) ranAfter(ctx context.Context, threadID string, saved *time.Time) time.Duration {
-	live, ok := c.store.(liveSandboxStore)
-	if !ok || saved == nil {
-		return 0
-	}
-	r, err := live.GetLiveThreadSandbox(ctx, threadID)
-	if err != nil {
-		return 0
-	}
+// ranSince is how long r ran after its work was stored at saved, when that is more than a save and the pause behind it take, or
+// a wake came later. Programs go on without a turn, so there may be newer work in it.
+func ranSince(r db.CloudSandboxRow, saved time.Time) time.Duration {
 	until := time.Now()
 	if r.PausedAt != nil {
 		until = *r.PausedAt
 	}
-	if ran := until.Sub(*saved); ran > db.CloudSaveTime {
+	ran := max(until.Sub(saved), time.Second)
+	if r.LastRunningAt != nil && r.LastRunningAt.After(saved) || ran > db.CloudSaveTime {
 		return ran
 	}
 	return 0
 }
 
-// savedLast reports that nothing can be newer than what was stored at saved. Not known is a no.
-func (c *Coordinator) savedLast(ctx context.Context, threadID string, saved *time.Time) bool {
+// newerWork is how long the sandbox ran after the last save (0 = not longer than for the save). known is false when nobody can
+// say it.
+func (c *Coordinator) newerWork(ctx context.Context, threadID string, saved *time.Time) (ran time.Duration, known bool) {
 	live, ok := c.store.(liveSandboxStore)
 	if !ok || saved == nil {
-		return false
+		return 0, false
 	}
-	if _, err := live.GetLiveThreadSandbox(ctx, threadID); err != nil {
-		return errors.Is(err, db.ErrNotFound) // it has ended: only what was saved is left
+	r, err := live.GetLiveThreadSandbox(ctx, threadID)
+	if errors.Is(err, db.ErrNotFound) {
+		return 0, true // it has ended: only what was saved is left
 	}
-	return c.ranAfter(ctx, threadID, saved) == 0
+	if err != nil {
+		return 0, false
+	}
+	return ranSince(r, *saved), true
+}
+
+// savedLast reports that nothing can be newer than what was stored at saved. Not known is a no.
+func (c *Coordinator) savedLast(ctx context.Context, threadID string, saved *time.Time) bool {
+	ran, known := c.newerWork(ctx, threadID, saved)
+	return known && ran == 0
 }
 
 // nobodyWorksIn reports that no other thread's agent runs in the folder. Not known is a no.
@@ -238,28 +252,35 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	if err != nil {
 		return later("waiting for "+name, err)
 	}
-	saved, err := blobs.Get(ctx, row.HandoffBlobKey)
-	if err != nil {
-		return later("the saved work couldn't be read. Download it from the Cloud menu", fmt.Errorf("read the saved work: %w", err))
-	}
-	defer saved.Close()
 	unlock := c.checkouts.locks.lock("return\x00" + targetID + "\x00" + repo) // one return at a time looks at a folder and writes into it
 	defer unlock()
-	work, stayed := target.GitWorkReturn{Repo: repo, Work: saved, Branch: thread.Branch}, ""
+	at, stayed, back := target.GitWorkReturned{}, "", false
 	if targetID == row.HandoffSourceTargetID && row.HandoffSourcePath != "" {
 		if stayed = c.whyNotBackInto(ctx, device, row, thread); stayed == "" {
-			left, err := blobs.Get(ctx, row.BaseBlobKey)
-			if err != nil {
-				stayed = "it isn't known what left it"
-			} else {
-				defer left.Close()
-				work.Original = &target.OriginalFolder{Left: left, Branch: row.BaseSummary.Branch, Deleted: row.HandoffSummary.Deleted}
+			end := cloudsync.GiveBack(ctx, device.CloudSync, blobs, row.HandoffBlobKey, row.BaseBlobKey,
+				cloudsync.Request{Dir: repo, Branch: row.BaseSummary.Branch, Deleted: row.HandoffSummary.Deleted, Limits: cloudsync.Policy()})
+			if end.Unsure != "" { // both bundles stay, and the next try doesn't touch the folder
+				row.BaseSummary.NotNewest = end.Unsure
+				return later("it isn't certain that it is in "+repo+" on "+name+": "+end.Unsure+". The next try brings it in a new worktree", errReturnUnsure)
 			}
+			stayed, back = end.Stayed, end.Stayed == ""
 		}
 	}
-	at, err := target.ReturnGitWork(ctx, live, work)
-	if err != nil {
-		return later("couldn't write the work on "+name+". Download it from the Cloud menu", err)
+	if back {
+		at.Branch = row.BaseSummary.Branch
+		// It is there, whatever time the caller has left: the thread has to say so.
+		c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		ctx = c
+	} else {
+		saved, err := blobs.Get(ctx, row.HandoffBlobKey)
+		if err != nil {
+			return later("the saved work couldn't be read. Download it from the Cloud menu", fmt.Errorf("read the saved work: %w", err))
+		}
+		defer saved.Close()
+		if at, err = target.ReturnGitWork(ctx, live, target.GitWorkReturn{Repo: repo, Work: saved, Branch: thread.Branch}); err != nil {
+			return later("couldn't write the work on "+name+". Download it from the Cloud menu", err)
+		}
 	}
 
 	latest, err := c.store.GetThread(ctx, thread.ID)
@@ -278,7 +299,9 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	row.ChangesetAppliedAt, row.ChangesetApplyResult, row.PendingReturnTargetID = &now, &res, ""
 	row.GitImported = false                        // it lives on the device now: the next sandbox gets what the person brings then
 	row.HandoffBlobKey, row.HandoffSHA256 = "", "" // and never this state again, also when the device is offline then
-	row.BaseBlobKey, row.BaseSHA256, row.BaseSummary = "", "", cloudsync.Summary{}
+	if row.BaseSummary.NotNewest == "" {           // else what left stays on the server until its date: a return into the folder wasn't finished
+		row.BaseBlobKey, row.BaseSHA256, row.BaseSummary = "", "", cloudsync.Summary{}
+	}
 	if _, err := ss.UpsertCloudThreadSync(ctx, row); err != nil {
 		return nil, false, err
 	}
@@ -289,10 +312,10 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	if saved := row.HandoffAt; saved != nil {
 		detail += ", as saved " + formatAge(time.Since(*saved)) + " ago"
 	}
-	if stayed = firstNonEmptyStr(stayed, at.Stayed); stayed != "" {
+	if stayed != "" {
 		detail += ". The folder it left stays as it is: " + stayed
 	}
-	if ran := c.ranAfter(ctx, thread.ID, row.HandoffAt); ran > 0 {
+	if ran, _ := c.newerWork(ctx, thread.ID, row.HandoffAt); ran > 0 {
 		detail += ". The sandbox ran on for " + formatAge(ran) + " after that, and it is kept with anything newer"
 	}
 	if left := notCopiedText(row.HandoffSummary); left != "" {
