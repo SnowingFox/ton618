@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/harness"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
@@ -185,6 +186,35 @@ func MissingAPIKey(label string) *RouteError {
 		Code:    ErrorCodeMissingAPIKey,
 		Message: "No API key for " + label + ". Add one in Settings > Models to run this model.",
 	}
+}
+
+// routeUsable asks whether the turn's model can be used, and ends the turn when it can't. A turn on a cloud machine or in
+// a sandbox asks before it wakes that, which costs time and money (TON-513), and again when it is awake: the answer can
+// change meanwhile. inCloud: the turn has its sandbox already.
+func (c *Coordinator) routeUsable(ctx context.Context, l turnLaunch, thread protocol.Thread, route *RouteInfo, inCloud bool, res *turnResources) bool {
+	tgt, actor := l.tgtCfg, TurnActingUser(thread, l.input.UserID)
+	rerr := c.preflightRoute(ctx, RoutePreflightInput{
+		ActorID:       actor,
+		Background:    computerBackground(thread, l.input),
+		LaunchMeta:    &route.Meta,
+		WorkspaceID:   thread.WorkspaceID,
+		UserID:        actor,
+		ThreadID:      thread.ID,
+		CausedBy:      l.turnRecord.CausedBy,
+		Harness:       thread.Harness,
+		ModelKey:      thread.ModelKey,
+		RouteID:       thread.RouteID,
+		Route:         *route,
+		TargetIsLocal: !inCloud && thread.RunOn != "cloud" && tgt.Kind == protocol.TargetKindLocal && tgt.MachineID == "",
+		NodeID:        tgt.NodeID,
+		TargetName:    tgt.Name,
+	})
+	if rerr == nil {
+		return true
+	}
+	res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
+	c.failLaunch(l, rerr.Code, rerr)
+	return false
 }
 
 // preflightRoute runs the installed availability check plus the structural checks the

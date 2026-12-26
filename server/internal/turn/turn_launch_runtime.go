@@ -43,6 +43,9 @@ func (c *Coordinator) prepareCloudLaunch(
 			c.failLaunch(*l, rerr.Code, rerr)
 			return nil, machineCLIPath{}, false
 		}
+		if !c.routeUsable(ctx, *l, *thread, &ri, false, res) {
+			return nil, machineCLIPath{}, false
+		}
 	}
 	owner, isSide, oerr := c.cloudSandboxOwner(ctx, *thread)
 	if oerr != nil {
@@ -225,6 +228,10 @@ func (c *Coordinator) prepareMachineLaunch(
 	res *turnResources,
 ) (machineCLIPath, bool) {
 	tgtCfg := l.tgtCfg
+	route := c.resolveRouteForActor(ctx, thread, l.input.UserID)
+	if !c.routeUsable(ctx, *l, thread, &route, false, res) {
+		return machineCLIPath{}, false
+	}
 	gateStart := time.Now()
 	lease, gateErr := c.gate().EnsureReady(ctx, tgtCfg.ID, thread.ID, l.turnRecord.ID, func(stage, message string) {
 		_, _ = l.norm.Emit(context.Background(), protocol.StreamEvent{
