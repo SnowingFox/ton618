@@ -48,7 +48,7 @@ async function open(place, { projects, saved, orphan, device, slow = {}, cloud =
     "/api/projects/p/git-address": { address: "", detected: "https://github.com/primary/story.git", canEdit: true,
       check: { ok: false, status: "no_access", message: "notes: the ton618 GitHub App on secondary doesn't include secondary/notes", fix: "add_repo_access", address: "https://github.com/secondary/notes.git" } },
     "/api/captains": [{ id: "c", title: "Review", workspaceId: "ws", visibility: "private", harness: "claude-code", modelKey: "m", routeId: "r", targetId: "mac", botConfig: { crewTargetId: "linux", branchPrefix: "lee" } }],
-    "/api/threads": { id: "thread" },
+    "/api/threads": { id: "thread", firstMessage: { stored: true } },
   };
   await context.routeWebSocket("**/*", (socket) => socket.close());
   await context.route("**/*", async (route) => {

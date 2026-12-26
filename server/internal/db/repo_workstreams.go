@@ -129,7 +129,7 @@ func (d *DB) EnqueueThreadMessage(ctx context.Context, q protocol.QueuedMessage,
 		return protocol.QueuedMessage{}, fmt.Errorf("enqueue message: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return protocol.QueuedMessage{}, fmt.Errorf("commit enqueue: %w", err)
+		return protocol.QueuedMessage{}, fmt.Errorf("commit enqueue: %w: %w", ErrCommitUnknown, err)
 	}
 	return out, nil
 }

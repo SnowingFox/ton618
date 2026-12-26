@@ -70,11 +70,27 @@ func lockThreadTree(ctx context.Context, tx pgx.Tx, id string) ([]string, error)
 // disk that other threads share with it, and with *CloudDisksInUse unless confirmed names exactly
 // the used disks that go with it, as they are at this moment. proofs: the saves of shared disks made for this deletion.
 func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
+	return d.deleteThreadTree(ctx, id, nil, confirmed, proofs...)
+}
+
+// treeGuard has a say in a deletion: first runs before anything is locked, locked once the threads are. An error refuses it.
+type treeGuard struct {
+	first  func(tx pgx.Tx) error
+	locked func(tx pgx.Tx, tree []string) error
+}
+
+// deleteThreadTree is DeleteThreadTree with a guard, if there is one.
+func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return out, fmt.Errorf("begin delete thread tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	if guard != nil {
+		if err := guard.first(tx); err != nil {
+			return out, fmt.Errorf("before deleting a thread: %w", err)
+		}
+	}
 
 	tree, err := lockThreadTree(ctx, tx, id)
 	if err != nil {
@@ -82,6 +98,11 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	}
 	if len(tree) == 0 {
 		return out, ErrNotFound
+	}
+	if guard != nil {
+		if err := guard.locked(tx, tree); err != nil {
+			return out, err
+		}
 	}
 	out.Threads = tree
 	// The Drive of a captain goes with it, and with it the place for files of its crew.

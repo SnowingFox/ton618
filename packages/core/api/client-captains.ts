@@ -23,6 +23,7 @@ import type {
   BrowserTab,
   OpenBrowserTabInput,
 } from "../protocol/browser";
+import type { FirstMessage } from "../protocol/first-message";
 import { deletionQuery, type DeletionChoice } from "./disks-in-use";
 import {
   type Ton618ApiTransport,
@@ -139,8 +140,8 @@ export const captainClientMethods = {
     return this.request<CaptainCard>(`/api/bots/${enc(id)}`, { signal });
   },
 
-  createBot(this: Ton618ApiTransport, input: CreateCaptainInput): Promise<CaptainCard> {
-    return this.request<CaptainCard>("/api/bots", {
+  createBot(this: Ton618ApiTransport, input: CreateCaptainInput): Promise<CaptainCard & { firstMessage?: FirstMessage }> {
+    return this.request<CaptainCard & { firstMessage?: FirstMessage }>("/api/bots", {
       method: "POST",
       body: input,
     });
