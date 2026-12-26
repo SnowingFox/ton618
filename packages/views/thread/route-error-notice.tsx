@@ -148,7 +148,7 @@ export function routeErrorCopy(code?: string, message?: string): RouteErrorCopy 
 
 /** What the server says about a computer that went away (device_wait.go, device_connection.go). */
 function deviceAway(body: string): { title: string; hint?: string } {
-  const [, name, how, rest = ""] = /^(.+?) (went offline|lost its connection)\b(.*)$/s.exec(body) ?? [];
+  const [, name, how, rest = ""] = /^(.+?) (went offline|lost its connection)\b([\s\S]*)$/.exec(body) ?? [];
   if (!name) return { title: "The computer went offline", hint: "Try again once it's back online." };
   const title = `${name === "this computer" ? "This computer" : name} ${how}`;
   // The agent may be at work there, and a Retry would do it twice: only the person can look.
