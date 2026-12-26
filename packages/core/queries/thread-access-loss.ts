@@ -95,15 +95,24 @@ export function forgetThread(client: QueryClient, threadId: string, refused?: Qu
 /** The Cloud reads that name threads. */
 const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
 
+/** The thread that a refused read was about as a whole: its detail, all of a step's output, or a captain's pull requests. */
+function refusedAsAWhole(error: unknown, [root, kind, id]: readonly unknown[]): unknown {
+  if (!isThreadRefusal(error)) return undefined;
+  if (root === "bots") return id === "prs" ? kind : undefined;
+  if (root !== "threads") return undefined;
+  if (kind === "output") return (error as { code?: unknown }).code === "step_not_found" ? undefined : id;
+  return kind === "detail" ? id : undefined;
+}
+
 /**
- * A thread's detail was refused, for example because the notice was missed while the computer slept.
+ * A thread was refused, for example because the notice was missed while the computer slept.
  * The query keeps its old answer beside the error, so it is dropped here, for every view at once.
  */
 export function dropRefusedThread(client: QueryClient, error: unknown, query: Query<unknown, unknown>): void {
-  const [root, kind, id] = query.queryKey;
-  if (root !== "threads" || kind !== "detail" || typeof id !== "string" || !isThreadRefusal(error)) return;
+  const id = refusedAsAWhole(error, query.queryKey);
+  if (typeof id !== "string") return;
   notifyManager.batch(() => closeSharedRefs(client, error, id));
-  const shown = query.state.data !== undefined || id in useThreadStreamStore.getState().threads;
+  const shown = query.queryKey[1] !== "detail" || query.state.data !== undefined || id in useThreadStreamStore.getState().threads;
   query.setState({ data: undefined, dataUpdatedAt: 0 });
   if (shown) {
     forgetThread(client, id, query);

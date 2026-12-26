@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -56,15 +57,15 @@ func beginning(s string, size int) string {
 
 // ToolOutput is everything a tool call of a turn printed, also when its row isn't complete yet.
 func (d *DB) ToolOutput(ctx context.Context, threadID, turnID, blockID string) (any, error) {
-	turn, err := d.GetTurn(ctx, turnID)
-	if err != nil {
-		return nil, err
-	}
-	if turn.ThreadID != threadID {
-		return nil, ErrNotFound
-	}
+	turn := protocol.TurnRecord{ID: turnID, ThreadID: threadID}
+	var completedAt *time.Time
 	var blocks []protocol.ChatBlock
-	err = d.readAtOneMoment(ctx, func(tx pgx.Tx) (err error) {
+	err := d.readAtOneMoment(ctx, func(tx pgx.Tx) (err error) {
+		if err := tx.QueryRow(ctx, `SELECT status, error_code, completed_at, blocks_through_seq FROM turns WHERE id = $1 AND thread_id = $2`, turnID, threadID).
+			Scan(&turn.Status, &turn.ErrorCode, &completedAt, &turn.BlocksThroughSeq); err != nil {
+			return mapNotFound(err)
+		}
+		turn.CompletedAt = formatOptionalTS(completedAt)
 		if blocks, err = listBlocksForTurns(ctx, tx, threadID, []string{turnID}, false); err != nil {
 			return err
 		}

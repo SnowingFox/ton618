@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -99,5 +101,78 @@ func TestARefusedListIsNotKnownAnyLonger(t *testing.T) {
 				t.Errorf("%d %s, %d known, want %d", rec.Code, rec.Body, known(), c.want)
 			}
 		})
+	}
+}
+
+// A read that began before a refusal or a new token can end after it. It brings nothing back: whoever was refused doesn't
+// get its rows either.
+func TestAnOlderReadBringsNoDroppedListBack(t *testing.T) {
+	for name, c := range map[string]struct {
+		status        int // of the second read; 0: a new token instead
+		answers, kept bool
+	}{"refused": {http.StatusNotFound, false, false}, "no answer": {http.StatusServiceUnavailable, true, true}, "a new token": {0, true, false}} {
+		t.Run(name, func(t *testing.T) {
+			f := newGitPeople(t)
+			reading, goOn := make(chan struct{}), make(chan struct{})
+			var lists atomic.Int32
+			f.atHost(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/pipelines"):
+					close(reading)
+					<-goOn
+					_, _ = w.Write([]byte(`[]`))
+				case lists.Add(1) > 1:
+					w.WriteHeader(c.status)
+				default:
+					_, _ = w.Write([]byte(`[{"iid":4,"title":"One","state":"opened","web_url":"https://gitlab.example.com/team/app/-/merge_requests/4","source_branch":"a","target_branch":"main"}]`))
+				}
+			})
+			path, ada := "/api/projects/"+f.project("https://gitlab.example.com/team/app.git")+"/prs?refresh=1", f.session(f.ada)
+			first := make(chan string, 1)
+			go func() { first <- f.call("GET", path, ada, "").Body.String() }()
+			<-reading
+			if c.status == 0 {
+				f.srv.forgetPullListsOf(f.ada)
+			} else {
+				f.call("GET", path, ada, "")
+			}
+			close(goOn)
+			if got := strings.Contains(<-first, `"One"`); got != c.answers {
+				t.Errorf("the older read answers with the list: %t, want %t", got, c.answers)
+			}
+			if got := len(f.srv.prCache) > 0; got != c.kept {
+				t.Errorf("the list is kept: %t, want %t", got, c.kept)
+			}
+			if len(f.srv.prReads) != 0 {
+				t.Errorf("%d reads are still noted", len(f.srv.prReads))
+			}
+		})
+	}
+}
+
+// Forty crew threads of one repository need no more lookups than one.
+func TestKnownPullRequestsLookUpARepositoryOnce(t *testing.T) {
+	f := newGitPeople(t)
+	thread := protocol.Thread{WorkspaceID: f.ws, TargetID: f.target, ProjectID: f.project("https://gitlab.example.com/team/app.git"), Title: "captain", IsCaptain: true, CreatedByUserID: f.ada, Harness: protocol.HarnessClaudeCode}
+	bot, err := f.store.CreateThread(f.ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread.IsCaptain, thread.CaptainID, thread.Branch = false, bot.ID, "feat/x"
+	ada := f.session(f.ada)
+	lookups := func(crew int) int64 {
+		for range crew {
+			if _, err := f.store.CreateThread(f.ctx, thread); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.call("GET", "/api/bots/"+bot.ID+"/prs?known=1", ada, "")
+		before := f.store.Pool().Stat().AcquireCount()
+		f.call("GET", "/api/bots/"+bot.ID+"/prs?known=1", ada, "")
+		return f.store.Pool().Stat().AcquireCount() - before
+	}
+	if one, many := lookups(1), lookups(40); many > one+5 {
+		t.Errorf("%d database calls with one crew thread, %d with 41", one, many)
 	}
 }

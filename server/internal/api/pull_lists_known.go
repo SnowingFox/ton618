@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -25,6 +26,41 @@ func (s *Server) knownPulls(key string) (entry prCacheEntry, fresh bool) {
 	return entry, time.Now().Before(entry.expiresAt)
 }
 
+// pullRead is a list on its way from the host. An older read can end after a newer one was refused (dropPullLists).
+type pullRead struct {
+	key              string
+	dropped, refused bool
+}
+
+func (s *Server) startPullRead(key string) *pullRead {
+	read := &pullRead{key: key}
+	s.prCacheMu.Lock()
+	defer s.prCacheMu.Unlock()
+	s.prReads[read] = struct{}{}
+	return read
+}
+
+func (s *Server) endPullRead(read *pullRead) {
+	s.prCacheMu.Lock()
+	defer s.prCacheMu.Unlock()
+	delete(s.prReads, read)
+}
+
+// keepPulls stores what was read, unless its list was dropped meanwhile. It is false when nobody may see it any more.
+func (s *Server) keepPulls(read *pullRead, list pullList) bool {
+	s.prCacheMu.Lock()
+	defer s.prCacheMu.Unlock()
+	if !read.dropped {
+		s.prCache[read.key] = prCacheEntry{repo: list.Repo, prs: append([]protocol.PullRequestInfo(nil), list.Pulls...), expiresAt: time.Now().Add(prCacheTTL)}
+	}
+	return !read.refused
+}
+
+// pullsRefused reports whether the host said no. No answer, also because nobody waited for it, says nothing.
+func pullsRefused(err error) bool {
+	return !gitHostAway(err) && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled)
+}
+
 // repoRoot is a checkout on a computer.
 type repoRoot struct{ targetID, cwd string }
 
@@ -40,7 +76,7 @@ func (s *Server) pullsOfCrew(r *http.Request, projects []protocol.Project, roots
 	ofRoots := make([][]protocol.PullRequestInfo, len(roots))
 	repos = make(map[string]string, len(roots))
 	if parseBoolQuery(q, "known") && !refresh {
-		for _, proj := range projects {
+		for _, proj := range oncePerRepository(projects) {
 			entry, fresh := s.knownProjectPulls(r.Context(), proj, auth)
 			ofProjects, stale = append(ofProjects, entry.prs...), stale || !fresh
 		}
@@ -75,11 +111,8 @@ func (s *Server) pullsOfCrew(r *http.Request, projects []protocol.Project, roots
 	return pulls, repos, missing, stale
 }
 
-// knownProjectPulls is what the person of auth last saw of a project's repository. A project without one has nothing to know.
+// knownProjectPulls is what the person of auth last saw of a project's repository.
 func (s *Server) knownProjectPulls(ctx context.Context, proj protocol.Project, auth githost.AuthContext) (entry prCacheEntry, fresh bool) {
-	if strings.TrimSpace(proj.RepoURL) == "" {
-		return prCacheEntry{}, true
-	}
 	reg := s.gitHostRegistry()
 	auth.WorkspaceID = proj.WorkspaceID
 	ref, _, err := reg.Resolve(ctx, strings.TrimSpace(proj.RepoURL), auth)

@@ -149,6 +149,7 @@ type Server struct {
 
 	prCacheMu sync.RWMutex
 	prCache   map[string]prCacheEntry
+	prReads   map[*pullRead]struct{} // lists that are being read from their hosts
 	// credentialMints caps App push-credential mints per turn (TON-348).
 	credentialMints credentialMintLimiter
 	// nodeRenewed throttles renewConnectedNodeToken per node (TON-123).
@@ -259,6 +260,7 @@ func NewServer(deps Dependencies) *Server {
 		disconnectedProviders: make(map[string]bool),
 		ctxCache:              make(map[string]contextCacheEntry),
 		prCache:               make(map[string]prCacheEntry),
+		prReads:               make(map[*pullRead]struct{}),
 		connectors:            deps.Connectors,
 		auth:                  deps.Auth,
 		telemetry:             deps.Telemetry,

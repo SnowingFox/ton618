@@ -77,3 +77,36 @@ func TestShorteningKeepsAnInputThatIsOnlyPieces(t *testing.T) {
 		t.Error("the caller's own input was changed")
 	}
 }
+
+// The last write of a turn's blocks can be missing after its server went away. The chat then shows the turn from its
+// events, and an opened step has to agree with it.
+func TestAnOpenedStepAgreesWithTheChat(t *testing.T) {
+	f := newReplayFixture(t)
+	for name, spoil := range map[string]string{
+		"the row is missing": `DELETE FROM thread_blocks WHERE turn_id = $1`,
+		"the row is old":     `UPDATE thread_blocks SET payload = jsonb_set(payload, '{output}', '"old"'), updated_at = NOW() - INTERVAL '1 hour' WHERE turn_id = $1`,
+	} {
+		th := f.thread()
+		turn := f.start(th)
+		turn.emit(protocol.StreamEvent{Type: "tool_call_started", CallID: "x", ToolName: "Bash", Input: map[string]any{"command": "list"}})
+		through := f.read(th, 0).LatestSeq
+		if name == "the row is missing" {
+			through = 0
+		}
+		whole := strings.Repeat("a line of output\n", 600)
+		turn.emit(protocol.StreamEvent{Type: "tool_call_completed", CallID: "x", Status: "completed", Output: whole})
+		turn.complete()
+		for sql, args := range map[string][]any{spoil: {turn.id}, `UPDATE turns SET blocks_through_seq = $2 WHERE id = $1`: {turn.id, through}} {
+			if _, err := f.store.Pool().Exec(f.ctx, sql, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chat := f.read(th, 1).Blocks
+		if len(chat) != 1 || chat[0].Output != whole {
+			t.Fatalf("%s: the chat doesn't show the output", name)
+		}
+		if out, err := f.store.ToolOutput(f.ctx, th.ID, turn.id, chat[0].ID); err != nil || out != whole {
+			t.Errorf("%s: the opened step has something else: %v", name, err)
+		}
+	}
+}
