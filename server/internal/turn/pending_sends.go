@@ -30,6 +30,7 @@ func (m *managedTurn) openPending() {
 	m.pendMu.Lock()
 	m.pendOpen = true
 	m.pendMu.Unlock()
+	m.markOpened()
 }
 
 // queuePending queues a message on a turn that is preparing its checkout. ok is false when the

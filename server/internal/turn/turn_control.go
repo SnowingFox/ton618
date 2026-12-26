@@ -30,9 +30,8 @@ type SendResult struct {
 // steerOrStart starts a turn, or, when a live turn on the thread can still accept input (e.g. a
 // Claude Code session waiting on background subagents after an intermediate `result`), delivers
 // the message to it as a steer. Steering never changes the thread's plan mode or other settings. A
-// turn that is still launching (worktree, process start) is waited for briefly so the message
-// steers it once it is live. The error is a threadBusy one when the active turn does not take the
-// message and does not end in time.
+// turn that is still being started takes it as soon as it can (offerToTurn). The error is a
+// threadBusy one when the active turn does not take the message and does not end in time.
 func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input StartTurnInput) (SendResult, error) {
 	// A steer reaches the live harness on the device just like a new turn (TON-120).
 	if strings.TrimSpace(input.UserID) != "" && c.senderDeviceCheckFn() != nil {
@@ -57,35 +56,27 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 	steerCtx := withSteerSender(WithSteerReplyTo(WithSteerIntent(auth.WithCause(WithSender(ctx, input.UserID), input.CausedBy), input.Intent), input.ReplyTo), input)
 	// Resolved here so a message queued while the turn prepares carries them too (TON-186).
 	input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
-	if receipt, ok, err := c.queueWhilePreparing(steerCtx, threadID, input.UserID, input.Message, input.Attachments, input.Source, input.Intent, input.ReplyTo); err != nil {
-		return SendResult{}, err
-	} else if ok {
-		return SendResult{Steer: &receipt}, nil
-	}
+	wait, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
 	for attempt := 0; attempt < 2; attempt++ {
-		if runs, takesInput := c.lookForTurn(ctx, threadID); takesInput {
-			receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, input.Attachments, input.Source)
-			if err == nil {
-				if !input.AutoWake && c.crewWaker != nil {
-					c.crewWaker.ResetBot(threadID)
-				}
-				return SendResult{Steer: &receipt}, nil
+		receipt, state, err := c.offerToTurn(wait, steerCtx, threadID, input)
+		if receipt != nil {
+			return SendResult{Steer: receipt}, nil
+		}
+		if err != nil && !errors.Is(err, ErrNoActiveTurn) {
+			return SendResult{}, err
+		}
+		if state == turnStarts {
+			if ctx.Err() != nil {
+				return SendResult{}, ctx.Err()
 			}
-			if !errors.Is(err, ErrNoActiveTurn) {
-				return SendResult{}, err
-			}
-			// The turn finished or closed its input meanwhile: fall through to a normal start.
-			if waitErr := c.waitTurnSettled(ctx, threadID, turnSettleWait); waitErr != nil {
-				if ctx.Err() != nil {
-					return SendResult{}, ctx.Err()
-				}
-				return SendResult{}, ErrTurnAlreadyActive
-			}
-		} else if runs {
+			return SendResult{}, ErrTurnAlreadyActive // it needs too long to start: the message runs after it
+		}
+		if state != noTurn {
 			if c.canQueue() && c.neverTakesInput(threadID) {
 				return SendResult{}, ErrTurnAlreadyActive // nothing to wait for: its end starts the queue
 			}
-			// The active turn cannot accept steering input (its input stream has closed while
+			// The active turn takes no steering input any more (its input stream has closed while
 			// finishing): wait briefly for it to release the thread slot before starting a new
 			// turn so follow-ups right at turn completion never hit spurious 409 (TON-283).
 			if waitErr := c.waitTurnSettled(ctx, threadID, turnSettleWait); waitErr != nil {
@@ -102,39 +93,14 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		if errors.Is(err, ErrThreadRetiring) || !errors.Is(err, ErrTurnAlreadyActive) {
 			return SendResult{}, err
 		}
-		// A concurrent POST /turns won the active slot; loop once so canSteer waits for
-		// its launch and routes this message as a steer instead of returning 409 (unless that
+		// A concurrent POST /turns won the active slot; loop once so offerToTurn waits for
+		// its launch and gives it this message instead of returning 409 (unless that
 		// turn acts as someone else).
 		if gErr := c.checkTurnJoin(threadID, input.UserID, input.CausedBy); gErr != nil {
 			return SendResult{}, gErr
 		}
 	}
 	return SendResult{}, ErrTurnAlreadyActive
-}
-
-// canSteer reports whether threadID has a live harness turn that accepts steering input.
-func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
-	_, takesInput := c.lookForTurn(ctx, threadID)
-	return takesInput
-}
-
-// lookForTurn reports whether threadID has a turn, and whether that turn accepts steering input. Both come from one
-// look: asked one after the other, a turn that starts in between seems to be one that is ending (TON-461).
-func (c *Coordinator) lookForTurn(ctx context.Context, threadID string) (runs, takesInput bool) {
-	m, active := c.liveTurn(ctx, threadID)
-	if active == nil {
-		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-			return true, true
-		}
-		return m != nil, false
-	}
-	if _, ok := active.(harness.SteerableTurn); !ok {
-		return true, false
-	}
-	if in, ok := active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
-		return true, false
-	}
-	return true, true
 }
 
 // CancelTurn gracefully stops the currently active turn on threadID. Its thread does not go on by itself after a
