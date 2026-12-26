@@ -69,24 +69,7 @@ func (c *Coordinator) resolveLaunchRoute(
 	}
 	// Pickers never gate on connection state: a route that can't run fails here, before the
 	// harness starts, with a classified error the thread renders with a fix action.
-	if rerr := c.preflightRoute(ctx, RoutePreflightInput{
-		ActorID:       actingUserID,
-		Background:    computerBackground(thread, input),
-		LaunchMeta:    &routeInfo.Meta,
-		WorkspaceID:   thread.WorkspaceID,
-		UserID:        actingUserID,
-		ThreadID:      thread.ID,
-		CausedBy:      l.turnRecord.CausedBy,
-		Harness:       thread.Harness,
-		ModelKey:      thread.ModelKey,
-		RouteID:       thread.RouteID,
-		Route:         routeInfo,
-		TargetIsLocal: cloud == nil && thread.RunOn != "cloud" && tgtCfg.Kind == protocol.TargetKindLocal && tgtCfg.MachineID == "",
-		NodeID:        tgtCfg.NodeID,
-		TargetName:    tgtCfg.Name,
-	}); rerr != nil {
-		res.addSpan("route.preflight", time.Now(), rerr, map[string]any{"code": rerr.Code, "routeId": thread.RouteID})
-		c.failLaunch(l, rerr.Code, rerr)
+	if !c.routeUsable(ctx, l, thread, &routeInfo, cloud != nil, res) {
 		return launchRouteContext{}, false
 	}
 	if routeInfo.RouteKind == protocol.RouteKindMagpie && tgtCfg.Kind != protocol.TargetKindLocal {
