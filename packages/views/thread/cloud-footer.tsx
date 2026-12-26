@@ -53,7 +53,9 @@ import { Pressable,
   cn,
   toast,
 } from "@ton618/ui";
-import { carriedWorkLine, moveToDeviceText, staysInCloud } from "../cloud/carried-work-model";
+import { carriedWorkLine, moveToDeviceText, returnsAsFolder } from "../cloud/carried-work-model";
+import { MoveUnknown } from "../cloud/move-unknown";
+import { useLeavingCloud } from "../cloud/use-leaving-cloud";
 import { CLOUD_STATES, SANDBOX_HISTORY, cloudStateMeta, isCloudSandboxLive, runtimeSwitchError, sandboxesPath, type CloudStateMeta } from "../cloud/cloud-model";
 import { CloudMetricsPanel, cloudPopoverHardware } from "../cloud/cloud-metrics-panel";
 import { CloudStateMark } from "../cloud/cloud-state";
@@ -480,14 +482,12 @@ function MoveToDeviceView({
   const { project, problemAt } = useProjectPlaces(thread.projectId);
   const updateThread = useUpdateThread();
   const [note, setNote] = React.useState<string | null>(null);
-  // A thread on a copied folder stays on it when its project gets a Git address later (TON-368).
-  const changes = useThreadCloudChanges(thread.id).data;
-  const isFolderProject = changes?.mode === "folder" || Boolean(project && !project.repoUrl?.trim());
+  const { leaving, changes, again } = useLeavingCloud(thread);
   const devices = (targetsQuery.data ?? []).filter(
     (t) => !t.machineId && (t.kind === "local" || t.kind === "ssh"),
   );
   const move = (t: ExecutionTarget) => {
-    if (isStreaming || updateThread.isPending) return;
+    if (isStreaming || updateThread.isPending || leaving !== "allowed") return;
     updateThread.mutate(
       { id: thread.id, patch: { targetId: t.id } },
       {
@@ -513,7 +513,7 @@ function MoveToDeviceView({
         </p>
       )}
       <p className="px-3.5 pt-2.5 pb-1 text-caption text-muted-foreground-2">
-        {updateThread.isPending ? "Saving the work and moving the thread…" : moveToDeviceText(changes, isFolderProject)}
+        {updateThread.isPending ? "Saving the work and moving the thread…" : leaving === "unknown" ? <MoveUnknown again={again} /> : moveToDeviceText(changes, returnsAsFolder(changes, project))}
       </p>
       <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5">
         {targetsQuery.isLoading ? (
@@ -521,7 +521,7 @@ function MoveToDeviceView({
         ) : devices.length === 0 ? (
           <span className="px-2.5 py-2 text-caption text-muted-foreground-2">No devices yet. Add one on Devices.</span>
         ) : (
-          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || staysInCloud(changes) || Boolean(problemAt(t))} onClick={() => move(t)} />)
+          devices.map((t) => <DeviceRow key={t.id} target={t} disabled={isStreaming || updateThread.isPending || leaving !== "allowed" || Boolean(problemAt(t))} onClick={() => move(t)} />)
         )}
       </div>
     </div>

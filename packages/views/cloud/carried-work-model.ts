@@ -1,4 +1,4 @@
-import type { ThreadCloudChanges } from "@ton618/core";
+import type { Project, ThreadCloudChanges } from "@ton618/core";
 
 // What a thread says about local work that it brought into the cloud (TON-372).
 
@@ -25,5 +25,16 @@ export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFold
   return `The next message runs on the device you pick. The work goes into a new worktree there. Your folder on ${from} stays as it is.`;
 }
 
-/** A thread that was started without its project's code never works in the project's folder. */
-export const staysInCloud = (changes: ThreadCloudChanges | undefined): boolean => changes?.mode === "empty";
+/** How the work goes back: a thread keeps its own way when its project gets or loses a Git address later (TON-368). */
+export function returnsAsFolder(changes: ThreadCloudChanges | undefined, project: Pick<Project, "repoUrl"> | null | undefined): boolean {
+  return changes?.mode ? changes.mode === "folder" : Boolean(project && !project.repoUrl?.trim());
+}
+
+/** Whether a thread can leave the cloud for a device. "stays": a person started it without its project's code. */
+export type LeavingCloud = "allowed" | "pending" | "unknown" | "stays";
+
+export function leavingCloud(onCloud: boolean, changes: ThreadCloudChanges | undefined, failed: boolean): LeavingCloud {
+  if (!onCloud) return "allowed";
+  if (changes) return changes.mode === "empty" ? "stays" : "allowed";
+  return failed ? "unknown" : "pending";
+}
