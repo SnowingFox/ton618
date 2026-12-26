@@ -172,7 +172,7 @@ export function ComposerEditorSurface({
               paddingRight:
                 scrollbarGutter > 0 ? `${14 + scrollbarGutter}px` : undefined,
             }}
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] in-data-[slot=conversation-column]:text-[12.5px] whitespace-pre-wrap break-words text-foreground max-sm:px-3 max-sm:pt-2 max-sm:pb-1"
+            className="pointer-events-none absolute inset-x-0 top-0 z-0 px-3.5 pt-2.5 pb-1.5 text-body font-normal leading-[1.5] whitespace-pre-wrap break-words text-foreground max-sm:px-3 max-sm:pt-2 max-sm:pb-1"
           >
             {segments.map((seg, idx) => {
               const chipAttachment =
@@ -235,7 +235,7 @@ export function ComposerEditorSurface({
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           className={cn(
-            "relative z-10 block field-sizing-fixed max-h-60 min-h-[44px] w-full resize-none rounded-none border-0 bg-transparent px-3.5 pt-2.5 pb-1.5 text-[13.5px] font-normal leading-[21px] in-data-[slot=conversation-column]:text-[12.5px] text-foreground shadow-none placeholder:truncate placeholder:text-muted-foreground-2 outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
+            "relative z-10 block field-sizing-fixed max-h-60 min-h-[44px] w-full resize-none rounded-none border-0 bg-transparent px-3.5 pt-2.5 pb-1.5 text-body font-normal leading-[1.5] text-foreground shadow-none placeholder:truncate placeholder:text-muted-foreground-2 outline-none focus-visible:border-0 focus-visible:shadow-none focus-visible:ring-0 max-sm:max-h-36 max-sm:min-h-[38px] max-sm:px-3 max-sm:pt-2 max-sm:pb-1",
             value
               ? "whitespace-pre-wrap break-words"
               : "overflow-hidden whitespace-nowrap text-ellipsis",

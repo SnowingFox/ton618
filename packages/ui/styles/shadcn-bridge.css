@@ -178,6 +178,11 @@
   --text-body--line-height: 20px;
   --text-body-lg: 15px;
   --text-body-lg--line-height: 22px;
+  /* Reading, distinct from the denser labels in the tool trace and sidebars. */
+  --text-message: 15px;
+  --text-message--line-height: 1.6;
+  --text-message--font-weight: 425;
+  --container-reading: calc(42 * var(--text-message));
   --text-title-sm: 16px;
   --text-title-sm--line-height: 24px;
   --text-title: 18px;
@@ -188,6 +193,13 @@
   --text-display-sm--line-height: 32px;
   --text-display: 36px;
   --text-display--line-height: 40px;
+}
+
+/* Keep the chat readable without adding too many lines to each streamed update on phones. */
+@media (width < 40rem) {
+  :root {
+    --text-message: 14px;
+  }
 }
 
 /* Live var(...) alias map: re-evaluates dynamically across modes & presets */

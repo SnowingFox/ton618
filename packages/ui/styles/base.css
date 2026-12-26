@@ -129,13 +129,20 @@
 
   html {
     @apply font-sans antialiased;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    text-autospace: ideograph-alpha ideograph-numeric;
+    /* Inter's curved lowercase l (cv05) distinguishes it from I and 1 at UI sizes. */
+    font-feature-settings: "cv02", "cv03", "cv04", "cv05", "cv11";
+    text-autospace: normal;
     font-synthesis: style;
   }
 
   body {
     @apply bg-chrome text-foreground;
+  }
+
+  /* Preserve literal columns in code and a pixel match between the caret and syntax overlay. */
+  :where(pre, code, kbd, samp, .font-mono, .xterm),
+  :where(input, textarea, [contenteditable], [data-slot="composer-highlight-backdrop"]) {
+    text-autospace: no-autospace;
   }
 
   :focus-visible {
@@ -146,6 +153,7 @@
   @media (max-width: 767px), (pointer: coarse) {
     input:not([type="button"]):not([type="checkbox"]):not([type="color"]):not([type="file"]):not([type="hidden"]):not([type="image"]):not([type="radio"]):not([type="range"]):not([type="reset"]):not([type="submit"]),
     textarea,
+    [data-slot="composer-highlight-backdrop"],
     select,
     [contenteditable]:not([contenteditable="false"]) {
       font-size: 16px !important;
@@ -213,6 +221,25 @@
   background-color: color-mix(in oklab, var(--fg) 9.5%, transparent);
 }
 
+/* Bound prose, not the transcript: code, tables and other wide blocks keep their room. */
+.markdown-content.text-message > :is(h1, h2, h3, h4, p, ul, ol, blockquote),
+.text-message [data-slot="message-collapsible"] p {
+  max-inline-size: var(--container-reading);
+}
+
+.text-message :is(p, li) {
+  text-wrap-style: pretty;
+}
+
+.markdown-content :is(h1, h2, h3, h4) {
+  text-wrap: balance;
+}
+
+/* Keep a heading closer to the following text, even when paragraph margins collapse. */
+.markdown-content :is(h1, h2, h3, h4) + :is(p, ul, ol) {
+  margin-block-start: 0;
+}
+
 /* Keep the composer and transcript on the same measure as the workspace panel resizes.
  * Each child still fits its own gutter on phones and in narrow split panes. */
 [data-slot="conversation-column"] {
@@ -243,8 +270,6 @@
 
 [data-slot="conversation-column"] [data-slot="turn-steer-message"] {
   padding: 0.5rem 0.75rem;
-  font-size: 12.5px;
-  line-height: 1.55;
 }
 
 [data-slot="conversation-column"] [data-slot="chat-action-timestamp"] {

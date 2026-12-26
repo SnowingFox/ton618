@@ -255,7 +255,7 @@ function TurnSteerMessage({
         data-slot="turn-steer-message"
         className={cn(
           animateSteer && "glass-rise-in",
-          "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground",
+          "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-message text-foreground",
         )}
       >
         {content}
@@ -309,7 +309,7 @@ export function TurnLegacySteers({
         className={
           person
             ? chatBubbleClass(person.isYou)
-            : "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-[13.5px] leading-[1.58] text-foreground"
+            : "max-w-[85%] rounded-2xl bg-secondary/75 px-3.5 py-2.5 text-message text-foreground"
         }
       >
         <CollapsibleMessageText>

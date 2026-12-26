@@ -4,12 +4,10 @@ import { ChevronDown } from "lucide-react";
 import { Pressable, cn } from "@ton618/ui";
 import { useMessageRow } from "./waiting-row";
 
-/** Collapsed height of a long chat bubble (~15 lines at 13.5px / 1.58). */
+/** Approximate height budget for a long chat bubble. */
 const COLLAPSED_MESSAGE_PX = 320;
 /** Only collapse when it hides a meaningful amount, so "Show more" never reveals one line. */
 const COLLAPSE_SLACK_PX = 96;
-/** Line height of the message text (12.5px / 1.55). */
-const LINE_PX = 19.375;
 
 function collapsedStyle(height: number): React.CSSProperties {
   const fade = `linear-gradient(to bottom, black calc(100% - ${Math.min(56, Math.round(height / 3))}px), transparent)`;
@@ -34,42 +32,44 @@ export function CollapsibleMessageText({
   /** Collapse to this many lines instead (a crew message in the chat). */
   lines?: number;
 }): React.JSX.Element {
-  const collapsedPx = lines ? Math.round(lines * LINE_PX) : COLLAPSED_MESSAGE_PX;
-  const limitPx = collapsedPx + (lines ? LINE_PX : COLLAPSE_SLACK_PX);
   const { waiting } = useMessageRow();
   const innerRef = React.useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = React.useState(false);
-  const [overflows, setOverflows] = React.useState(false);
+  const [cutoff, setCutoff] = React.useState<number | null>(null);
+  const currentCutoff = React.useRef<number | null>(null);
 
   React.useEffect(() => {
     const inner = innerRef.current;
     if (!inner || typeof ResizeObserver === "undefined") return;
-    let current = false;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-      const next = height > limitPx;
-      if (next === current) return;
-      current = next;
-      flushSync(() => setOverflows(next));
+      // Crew reports fold by line count. Read the rendered Markdown line box, not a
+      // second copy of the type scale. Ordinary messages keep their pixel budget.
+      const line = lines ? parseFloat(getComputedStyle(inner.firstElementChild ?? inner).lineHeight) : 0;
+      const cap = lines ? Math.round(lines * line) : COLLAPSED_MESSAGE_PX;
+      const next = height > cap + (lines ? line : COLLAPSE_SLACK_PX) ? cap : null;
+      if (next === currentCutoff.current) return;
+      currentCutoff.current = next;
+      flushSync(() => setCutoff(next));
     });
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [limitPx]);
+  }, [lines]);
 
-  const collapsed = overflows && !expanded;
+  const collapsed = cutoff !== null && !expanded;
   return (
     <>
       <div
         data-slot="message-collapsible"
         data-collapsed={collapsed || undefined}
-        style={collapsed ? collapsedStyle(collapsedPx) : undefined}
+        style={collapsed ? collapsedStyle(cutoff) : undefined}
         className={cn("relative transition-opacity duration-200", collapsed && "overflow-hidden", waiting && "opacity-60")}
       >
         <div ref={innerRef}>{children}</div>
       </div>
-      {overflows && (
+      {cutoff !== null && (
         <Pressable
           type="button"
           onClick={(e) => {

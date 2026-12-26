@@ -289,37 +289,37 @@ const COMPONENTS_BY_MODE: Record<RenderMode, Partial<Components>> = {
     code: createFencedCodeRenderer("my-3"),
     pre: ({ children }) => <>{children}</>,
     p: ({ children }) => (
-      <p className="my-2.5 leading-[1.68] first:mt-0 last:mb-0">{children}</p>
+      <p className="my-3 first:mt-0 last:mb-0">{children}</p>
     ),
     ul: ({ children }) => (
-      <ul className="my-2.5 list-disc space-y-1.5 ps-5 pe-1 marker:text-muted-foreground-3 [&_ul]:my-1 [&_ul]:list-[circle] [&_ul_ul]:list-[square] first:mt-0 last:mb-0">
+      <ul className="my-3 list-disc space-y-1 ps-5 pe-1 marker:text-muted-foreground-3 [&_ul]:my-1 [&_ul]:list-[circle] [&_ul_ul]:list-[square] first:mt-0 last:mb-0">
         {children}
       </ul>
     ),
     ol: ({ children }) => (
-      <ol className="my-2.5 list-decimal space-y-1.5 pl-5 marker:text-muted-foreground-2 [&_ol]:my-1 first:mt-0 last:mb-0">
+      <ol className="my-3 list-decimal space-y-1 pl-5 marker:text-muted-foreground-2 [&_ol]:my-1 first:mt-0 last:mb-0">
         {children}
       </ol>
     ),
-    li: ({ children }) => <li className="leading-[1.65] pl-0.5">{children}</li>,
+    li: ({ children }) => <li className="pl-0.5">{children}</li>,
     ...markdownTableComponents,
     h1: ({ children }) => (
-      <h1 className="mt-5 mb-2.5 font-sans text-[18px] leading-[1.35] font-semibold tracking-[-0.015em] text-foreground first:mt-0">
+      <h1 className="mt-6 mb-2 font-sans text-title-lg leading-[1.35] font-semibold tracking-[-0.02em] text-foreground first:mt-0">
         {children}
       </h1>
     ),
     h2: ({ children }) => (
-      <h2 className="mt-4.5 mb-2 font-sans text-[15.5px] leading-[1.4] font-semibold tracking-[-0.01em] text-foreground first:mt-0">
+      <h2 className="mt-5 mb-1.5 font-sans text-[17px] leading-[1.4] font-semibold tracking-[-0.01em] text-foreground first:mt-0">
         {children}
       </h2>
     ),
     h3: ({ children }) => (
-      <h3 className="mt-3.5 mb-1.5 font-sans text-[14px] leading-[1.45] font-semibold tracking-[-0.005em] text-foreground first:mt-0">
+      <h3 className="mt-5 mb-1.5 font-sans text-title-sm leading-[1.4] font-semibold tracking-[-0.005em] text-foreground first:mt-0">
         {children}
       </h3>
     ),
     h4: ({ children }) => (
-      <h4 className="mt-3 mb-1 font-sans text-[13px] leading-[1.45] font-semibold text-foreground first:mt-0">
+      <h4 className="mt-5 mb-1.5 font-sans text-[1em] leading-[1.45] font-semibold text-foreground first:mt-0">
         {children}
       </h4>
     ),
@@ -495,7 +495,7 @@ export function MarkdownFrame({
       ref={frameRef}
       className={cn(
         "markdown-content break-words",
-        mode === "full" ? "text-[14px] leading-[1.68]" : "text-[13.5px] leading-relaxed",
+        mode === "full" ? "text-message" : "text-[13.5px] leading-relaxed",
         className
       )}
     >

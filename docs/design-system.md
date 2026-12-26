@@ -98,6 +98,18 @@ tracking-[-0.02em]`. Numbers that change are `tabular-nums` (sans); `font-mono` 
 code, paths and keys only. Text colours: `text-foreground` → `muted-foreground-1`
 (secondary) → `-2` (descriptions) → `-3` (disabled / placeholders).
 
+### Reading and writing
+
+`text-message` is for messages and long-form Markdown: 15px Inter (14px below
+40rem), weight 425, 1.6 line height. Keep prose to `max-w-reading` (42 body em) without
+narrowing code blocks or tables. Paragraphs are 12px apart; leave more space
+above headings than below. Keep tools at 13/18 and the composer at 14/21
+(16/24 on touch); the composer's highlight layer must match its input.
+
+Use the system's CJK fallback and native `text-autospace: normal` for mixed
+scripts. Don't add spaces to the text itself. Code and editable text keep
+literal spacing. Inline code scales with the surrounding text (0.87em, 11px floor).
+
 ## Pills
 
 One component, `Pill` (`@ton618/ui`), `h-5 px-2 text-micro rounded-full` (`size="sm"`

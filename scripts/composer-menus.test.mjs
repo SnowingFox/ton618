@@ -127,6 +127,19 @@ describe.skipIf(!hasChromium())("the @ and / menus fit in the window (TON-465)",
     }), TIMEOUT);
   }
 
+  for (const width of [1280, 390]) {
+    test.concurrent(`the highlighted draft and caret share the same type at ${width}px`, () =>
+      run({ width, height: 720, path: "/threads/th-a" }, async ({ page, box }) => {
+        await box.fill("/plan " + "检查CSV文件第12行。".repeat(7));
+        const mirror = page.locator('[data-slot="composer-highlight-backdrop"]').first();
+        const metrics = (el) => {
+          const style = getComputedStyle(el);
+          return [style.fontSize, style.lineHeight, style.fontFamily, style.textAutospace];
+        };
+        expect(await mirror.evaluate(metrics)).toEqual(await box.evaluate(metrics));
+      }), TIMEOUT);
+  }
+
   const atTop = { width: 1280, height: 640, style: '[data-slot="home-page"] > div:last-of-type{justify-content:flex-start}' };
   test.concurrent("opens below when there is clearly more room, and stays on its side while typing", () => run(atTop, async ({ page, type, look }) => {
     await type("/");

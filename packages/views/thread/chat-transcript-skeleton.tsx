@@ -14,7 +14,7 @@ const CHAT_SKELETON_TURNS: readonly { mine: string; answer: string; lines: numbe
 ];
 
 /** Bubble geometry shared with `chatBubbleClass` / `ChatAnswerBubble`: same padding and line box. */
-const BUBBLE = "rounded-2xl px-2.5 py-1.5 text-[12.5px] leading-[1.55]";
+const BUBBLE = "rounded-2xl px-2.5 py-1.5 text-message";
 
 /** Empty line boxes at the bubble's text size, so a bubble of N lines is as tall as the real one. */
 function BubbleLines({ lines }: { lines: number }): React.JSX.Element {
