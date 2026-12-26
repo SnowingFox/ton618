@@ -1,6 +1,7 @@
 package harness_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -28,6 +29,8 @@ type btwExecRecorder struct {
 	imgSeen     []bool
 	stagedPaths []string
 	response    string
+	servers     map[string]any                              // the MCP servers of the person's Codex
+	once        func(target.ExecRequest) *target.ExecResult // instead of response
 }
 
 func newBtwExecRecorder(response string) *btwExecRecorder {
@@ -46,10 +49,30 @@ func newBtwExecRecorder(response string) *btwExecRecorder {
 			cmd.Stderr = stderr
 			return cmd.Run()
 		}
-		_, _ = io.Copy(io.Discard, stdin)
-		return nil
+		return answerCodexSettings(stdin, stdout, r.servers)
 	}
 	return r
+}
+
+// answerCodexSettings is a Codex app-server that knows its settings and nothing else.
+func answerCodexSettings(stdin io.Reader, stdout io.Writer, servers map[string]any) error {
+	sc := bufio.NewScanner(stdin)
+	for sc.Scan() {
+		var m struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 {
+			continue
+		}
+		result := map[string]any{}
+		if m.Method == "config/read" {
+			result["config"] = map[string]any{"mcp_servers": servers}
+		}
+		line, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": result})
+		_, _ = stdout.Write(append(line, '\n'))
+	}
+	return nil
 }
 
 func (r *btwExecRecorder) ExecOnce(ctx context.Context, req target.ExecRequest) (*target.ExecResult, error) {
@@ -83,6 +106,9 @@ func (r *btwExecRecorder) ExecOnce(ctx context.Context, req target.ExecRequest) 
 	r.mu.Lock()
 	r.imgSeen = append(r.imgSeen, seen)
 	r.mu.Unlock()
+	if r.once != nil {
+		return r.once(req), nil
+	}
 	return &target.ExecResult{Stdout: r.response, ExitCode: 0}, nil
 }
 
@@ -160,8 +186,8 @@ func TestAskCodexSideQuestionPassesImageFiles(t *testing.T) {
 	if len(rec.imgSeen) != 1 || !rec.imgSeen[0] {
 		t.Fatalf("codex exec did not get an existing -i image file: %v", rec.reqs[0].Args)
 	}
-	if len(rec.streamReqs) != 1 {
-		t.Fatalf("expected remote image staged via ExecStream, got %d stream calls", len(rec.streamReqs))
+	if len(rec.streamReqs) != 2 || rec.streamReqs[0].Command != "sh" || rec.streamReqs[1].Args[0] != "app-server" {
+		t.Fatalf("expected the image staged and the settings read, got %+v", rec.streamReqs)
 	}
 	if len(rec.cleanupReqs) != 1 {
 		t.Fatalf("expected remote image cleaned up via ExecOnce, got %d cleanup calls", len(rec.cleanupReqs))

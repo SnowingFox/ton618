@@ -49,7 +49,7 @@ func CompleteOnce(ctx context.Context, harnessID protocol.HarnessID, execTarget 
 }
 
 func completeOnceClaude(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
-	args := []string{"-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "plan", "--tools", ""}
+	args := []string{"-p", "--output-format", "json", "--no-session-persistence", "--permission-mode", "plan", "--tools", "", "--strict-mcp-config"}
 	if model := EffectiveModelID(req); model != "" {
 		args = append(args, "--model", model)
 	}
@@ -71,8 +71,11 @@ func completeOnceClaude(ctx context.Context, execTarget target.ExecutionTarget, 
 }
 
 func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
-	args := []string{"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"}
-	args = append(args, codexConfigArgs(req)...)
+	answerArgs, err := codexExecAnswerArgs(ctx, execTarget, req)
+	if err != nil {
+		return "", err
+	}
+	args := append([]string{"exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral"}, answerArgs...)
 	if model := codexEffectiveModelID(req); model != "" {
 		args = append(args, "-m", model)
 	}
@@ -113,61 +116,18 @@ func completeOnceCodex(ctx context.Context, execTarget target.ExecutionTarget, r
 	return "", errors.New("empty response from codex")
 }
 
-// openCodeRunRequest builds `opencode run <args> <message>`. OpenCode takes the message only as
-// an argument, and Linux caps one argument at 128 KiB, so a long message (a carried-over
-// conversation, TON-141) is written to a temp file on the target from stdin and attached with
-// -f, with a short instruction to follow it.
+// openCodeRunRequest builds `opencode run <args> <message>`. Linux caps one argument at 128 KiB, so a long message (a
+// carried-over conversation, TON-141) goes in on stdin.
 func openCodeRunRequest(args []string, message string) target.ExecRequest {
 	if len(message) <= maxPromptArgBytes {
 		return target.ExecRequest{Command: "opencode", Args: append(append([]string{}, args...), message)}
 	}
-	quoted := make([]string, 0, len(args)+1)
-	quoted = append(quoted, "opencode")
-	for _, a := range args {
-		quoted = append(quoted, target.ShellQuote(a))
-	}
-	script := `f=$(mktemp "${TMPDIR:-/tmp}/ton618-prompt-XXXXXX") || exit 1; cat > "$f"; ` +
-		strings.Join(quoted, " ") + ` -f "$f" ` + target.ShellQuote(openCodeAttachedPrompt) + `; s=$?; rm -f "$f"; exit $s`
-	return target.ExecRequest{Command: script, Shell: true, Stdin: []byte(message)}
+	return target.ExecRequest{Command: "opencode", Args: args, Stdin: []byte(message)}
 }
 
-const openCodeAttachedPrompt = "The attached file is this message (too long to send inline). Read it in full and follow it exactly."
-
 func completeOnceOpenCode(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
-	args := []string{"run", "--format", "json", "--agent", "plan", "--archived"}
-	if model := EffectiveModelID(req); model != "" {
-		args = append(args, "--model", model)
-	}
-	er := openCodeRunRequest(args, prompt)
-	er.Cwd = req.Cwd
-	er.Env = BuildRouteEnv(protocol.HarnessOpenCode, req)
-	er.Timeout = timeout
-	res, err := execTarget.ExecOnce(ctx, er)
-	if err != nil {
-		return "", err
-	}
-	if res == nil {
-		return "", errors.New("opencode returned no result")
-	}
-	var out strings.Builder
-	for _, line := range strings.Split(res.Stdout, "\n") {
-		var ev struct {
-			Type string `json:"type"`
-			Part *struct {
-				Text string `json:"text"`
-			} `json:"part"`
-		}
-		if json.Unmarshal([]byte(strings.TrimSpace(line)), &ev) == nil && ev.Type == "text" && ev.Part != nil {
-			out.WriteString(ev.Part.Text)
-		}
-	}
-	if s := strings.TrimSpace(out.String()); s != "" {
-		return s, nil
-	}
-	if s := strings.TrimSpace(res.Stderr); s != "" {
-		return "", errors.New(truncateString(s, 400))
-	}
-	return "", errors.New("empty response from opencode")
+	req.ProviderSessionID = "" // the prompt has everything
+	return openCodeAnswer(ctx, execTarget, req, nil, prompt, timeout)
 }
 
 // maxPromptArgBytes: prompts longer than this are passed on stdin instead of as one argument
