@@ -7,6 +7,7 @@ import {
   useProjects,
   useTargets,
   useThreads,
+  useWorkspaceStore,
   type Project,
 } from "@ton618/core";
 import { Button, FlipGroup, Skeleton } from "@ton618/ui";
@@ -33,6 +34,12 @@ import { useLaunchProjectThread, usePinnedProjects } from "./project-ui";
 
 /** Projects, laid out like Devices (TON-408): yours, the workspace's, and for admins that others have some. */
 export function ProjectsPage(): React.JSX.Element {
+  // It remembers a project, a search and an open dialog: another person or workspace starts with none of them.
+  const reader = useWorkspaceStore((s) => s.scopeRevision);
+  return <ReaderProjects key={reader} />;
+}
+
+function ReaderProjects(): React.JSX.Element {
   const nav = useNavigation();
   const projectsQuery = useProjects();
   const targetsQuery = useTargets();

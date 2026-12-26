@@ -187,13 +187,16 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
 
   describe("a project that takes long to create", () => {
     const probe = { status: "ok", host: "git.example.org", hostKind: "generic", repoName: "first", defaultBranch: "main", hasSavedToken: false, cloudReady: true, message: "Ready" };
-    const slow = async (answer) => {
+    const slow = async (answer, { path: page, onRequest } = {}) => {
       const sent = Promise.withResolvers(), end = Promise.withResolvers();
       const data = answers();
       let listStops = false; // no new list from the server any more: what stands there was put there by the page
       const t = await open({
         data,
+        path: page,
         onRequest: async ({ path }) => {
+          const own = onRequest?.({ path });
+          if (own) return own;
           if (path === "/api/projects" && listStops) return new Promise(() => undefined);
           if (path === "/api/projects/probe-git-url") return { json: probe };
           if (path !== "/api/projects/scoped") return undefined;
@@ -226,7 +229,17 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         await box.getByRole("button", { name: /^Create first/ }).click();
         await sent.promise;
       };
-      return { ...t, box, start, address, gitUrl, posts, change, createFirst, stopList: () => (listStops = true), sent: sent.promise, end: end.resolve };
+      return { ...t, data, box, start, address, gitUrl, posts, change, createFirst, stopList: () => (listStops = true), sent: sent.promise, end: end.resolve };
+    };
+    const addMachine = async (t, step) => {
+      await t.page.waitForFunction(() => window.reader === "u ws");
+      await t.page.getByRole("button", { name: "Actions for Portfolio site" }).click();
+      await t.page.getByRole("menuitem", { name: "Add a machine" }).click();
+      const machine = t.box.getByRole("option", { name: /Studio server/ });
+      await machine.waitFor();
+      if (step === "the machines") return;
+      await machine.click();
+      await t.box.getByRole("textbox", { name: "Clone into" }).fill("/custom/folder");
     };
     const refused = { status: 500, json: { code: "x", message: "The disk is full" } };
 
@@ -298,9 +311,68 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.start();
       await t.gitUrl("https://git.example.org/private/draft.git");
       await t.change("person");
+      await t.box.waitFor({ state: "detached" });
+      await t.start();
       await t.box.getByRole("option", { name: /Git URL/ }).click();
       expect(await t.address.inputValue()).toBe("");
       expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    for (const who of ["person", "workspace"]) {
+      for (const step of ["the machines", "the folder"]) {
+        test(`another ${who} doesn't see to which project a machine was added, at ${step}`, async () => {
+          const t = await slow();
+          await addMachine(t, step);
+          t.data["/api/projects"] = t.data["/api/projects"].filter((p) => !p.onlyUserId);
+          await t.change(who);
+          await t.box.waitFor({ state: "detached" });
+          await t.page.getByText("Orders API").waitFor();
+          await t.page.waitForTimeout(300);
+          expect(await t.page.getByRole("dialog").count()).toBe(0);
+          expect(await t.page.locator("body").innerText()).not.toMatch(/Portfolio site|leepark/);
+          expect(t.errors).toEqual([]);
+          await t.close();
+        }, 30_000);
+      }
+
+      test(`another ${who} starts without the search and the open project`, async () => {
+        const t = await slow();
+        await t.page.getByText("Orders API").waitFor();
+        await t.page.keyboard.press("/");
+        await t.page.getByRole("textbox", { name: "Search projects" }).fill("handb");
+        await t.page.locator('[data-slot="project-row"]', { hasText: "Handbook" }).click();
+        await t.page.getByRole("button", { name: "Open project" }).waitFor();
+        await t.change(who);
+        await t.page.getByText("Orders API").waitFor();
+        expect(await t.page.getByRole("textbox", { name: "Search projects" }).count()).toBe(0);
+        expect(await t.page.getByRole("button", { name: "Open project" }).count()).toBe(0);
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+
+      test(`another ${who} doesn't get an open dialog of a project's own page`, async () => {
+        const site = answers()["/api/projects"].find((p) => p.id === "site");
+        let gone = false;
+        const t = await slow(undefined, { path: "/projects/site?tab=overview", onRequest: ({ path }) => (path !== "/api/projects/site" ? undefined : gone ? { status: 404, json: { code: "not_found", message: "project not found" } } : { json: site }) });
+        await t.page.getByRole("button", { name: "Add folder" }).click();
+        await t.box.waitFor();
+        gone = true;
+        await t.change(who);
+        await t.box.waitFor({ state: "detached" });
+        await t.page.getByText("Project not found").first().waitFor();
+        expect(await t.page.locator("body").innerText()).not.toMatch(/Portfolio site|leepark/);
+        expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+    }
+
+    test("a new list for the same person leaves the dialog and the folder that was typed", async () => {
+      const t = await slow();
+      await addMachine(t, "the folder");
+      await t.page.evaluate(() => window.refetchProjects());
+      await t.page.waitForTimeout(400);
+      expect(await t.box.getByRole("textbox", { name: "Clone into" }).inputValue()).toBe("/custom/folder");
       await t.close();
     }, 30_000);
 
@@ -405,6 +477,7 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
 
     test("an unknown source shows the list", async () => {
       const t = await at("/projects?new=nobody", ready);
+      await box(t).getByRole("option", { name: /Empty project/ }).waitFor();
       expect(await box(t).getByRole("option").count()).toBe(4);
       await t.close();
     }, 30_000);
