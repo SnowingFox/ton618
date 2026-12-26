@@ -207,8 +207,10 @@ const (
 	CloudEventUnavailable = "service_unavailable"
 	CloudEventAvailable   = "service_available"
 	// Interactive Shell / Desktop audit events (TON-224 / TON-225).
-	CloudEventShellOpened   = "shell_opened"
-	CloudEventShellClosed   = "shell_closed"
+	CloudEventShellOpened = "shell_opened"
+	CloudEventShellClosed = "shell_closed"
+	// CloudEventShellJoined: somebody joined a shell that another person opened (data: pid, opened_by, opened_by_name).
+	CloudEventShellJoined   = "shell_joined"
 	CloudEventDesktopOpened = "desktop_opened"
 	CloudEventDesktopClosed = "desktop_closed"
 )

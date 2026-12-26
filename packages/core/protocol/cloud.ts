@@ -88,6 +88,8 @@ export type CloudSandboxEventType =
   /** Interactive Shell / Desktop audit events (TON-224 / TON-225). */
   | "shell_opened"
   | "shell_closed"
+  /** Somebody joined a shell that another person opened (data: pid, opened_by, opened_by_name). */
+  | "shell_joined"
   | "desktop_opened"
   | "desktop_closed";
 

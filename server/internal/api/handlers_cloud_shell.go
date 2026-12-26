@@ -35,6 +35,7 @@ type shellSessionRecord struct {
 	closed     bool
 	closeTimer *time.Timer
 	terminate  func(context.Context)
+	visits     map[string]*shellVisit // by user: who joined it
 }
 
 type shellSessionTracker struct {
@@ -70,6 +71,9 @@ func (t *shellSessionTracker) open(sandboxID string, pid uint32, cwd, actorID, r
 		}
 		if terminate != nil {
 			existing.terminate = terminate
+		}
+		if existing.actorID != actorID { // the pid belongs to a new shell
+			existing.actorID, existing.visits = actorID, nil
 		}
 		existing.editorSubs++
 		existing.reconnects++
@@ -534,31 +538,30 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		terminatePTYProcess(tctx, s.cloud, row, ptySess, pid, nil, nil)
 	}
 
+	// Before anything is tracked here: a refused join must not count as a connection whose end closes the shell. And before
+	// the person sees or types anything in it.
+	openedBy := caller.userID
+	if reattached {
+		if openedBy, err = s.joinShell(ctx, row.ID, pid, caller.userID); err != nil {
+			if ctx.Err() == nil {
+				_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: "Couldn't join this shell. Try again."})
+				writeClose(websocket.CloseNormalClosure, "connect failed")
+			}
+			return
+		}
+	}
+
 	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
 	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
 	var sessionGen uint64
-	if pid != 0 {
-		if reattached {
-			if gen, ok := s.shellSessions.reattach(row.ID, pid, terminateFn); ok {
-				sessionGen = gen
-			} else {
-				reqID := sandbox.NewRequestID()
-				sessionGen = s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID, terminateFn)
-				_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
-					SandboxID: row.ID,
-					Type:      protocol.CloudEventShellOpened,
-					ActorKind: protocol.CloudActorUser,
-					ActorID:   caller.userID,
-					RequestID: reqID,
-					Data: map[string]any{
-						"pid": pid,
-						"cwd": cwd,
-					},
-				})
-			}
-		} else {
-			reqID := sandbox.NewRequestID()
-			sessionGen = s.shellSessions.open(row.ID, pid, cwd, caller.userID, reqID, terminateFn)
+	known := false
+	if reattached {
+		sessionGen, known = s.shellSessions.reattach(row.ID, pid, terminateFn)
+	}
+	if pid != 0 && !known {
+		reqID := sandbox.NewRequestID()
+		sessionGen = s.shellSessions.open(row.ID, pid, cwd, openedBy, reqID, terminateFn)
+		if openedBy == caller.userID {
 			_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{
 				SandboxID: row.ID,
 				Type:      protocol.CloudEventShellOpened,
@@ -572,6 +575,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 			})
 		}
 	}
+	if openedBy != caller.userID {
+		s.shellSessions.arrive(row.ID, pid, sessionGen, caller.userID)
+	}
 
 	var (
 		exitCodeMu  sync.Mutex
@@ -582,6 +588,9 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	defer func() {
 		if pid == 0 {
 			return
+		}
+		if openedBy != caller.userID {
+			s.shellSessions.leave(row.ID, pid, sessionGen, caller.userID, time.Duration(shellDetachGraceNS.Load()))
 		}
 		exitCodeMu.Lock()
 		termFlag := terminated
