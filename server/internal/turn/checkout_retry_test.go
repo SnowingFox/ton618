@@ -354,7 +354,7 @@ func TestFetchOnceSanitizesHostileRemoteStderr(t *testing.T) {
 		left:              2,
 		stderr:            "remote: echoed " + canary + "\nfatal: early EOF\n",
 	}
-	err := fetchOnce(context.Background(), m, m.home, GitAccess{OwnComputer: true})
+	err := fetchOnce(context.Background(), m, m.home, "", GitAccess{OwnComputer: true})
 	if err == nil {
 		t.Fatal("expected fetchOnce error")
 	}

@@ -6,6 +6,7 @@ package githost
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -26,6 +27,31 @@ const (
 	TokenPAT   TokenKind = "pat"   // Personal / Project / Group Access Token (PRIVATE-TOKEN header)
 	TokenOAuth TokenKind = "oauth" // OAuth2 access token (Authorization: Bearer header, git user "oauth2")
 )
+
+// HasAPI reports whether hosts of this kind have an API that a saved token is checked with.
+func (k HostKind) HasAPI() bool { return k == HostGitLab }
+
+// Plain reports whether nothing but git is known to work with the host.
+func (k HostKind) Plain() bool { return k == HostGeneric || k == "" }
+
+// ParseTokenHost reads the kind of a host that people save a token for ("" = gitlab).
+func ParseTokenHost(raw string) (HostKind, bool) {
+	switch k := HostKind(strings.ToLower(strings.TrimSpace(raw))); k {
+	case "":
+		return HostGitLab, true
+	case HostGitLab, HostGeneric:
+		return k, true
+	}
+	return "", false
+}
+
+// Shown is the kind as the page for a new project knows it: a plain host is "generic".
+func (k HostKind) Shown() string {
+	if k.Plain() {
+		return "generic"
+	}
+	return string(k)
+}
 
 // RepoRef is a normalized git repository reference parsed from an HTTPS, SSH or SCP-like URL.
 type RepoRef struct {
@@ -130,16 +156,16 @@ type ProbeResult struct {
 
 // TokenVerifyResult is the identity & scope metadata returned when verifying a per-user token.
 type TokenVerifyResult struct {
-	Host      string     `json:"host"`
-	HostKind  HostKind   `json:"hostKind"`
-	Login     string     `json:"login,omitempty"`
-	Name      string     `json:"name,omitempty"`
-	Email     string     `json:"email,omitempty"`
+	Host          string     `json:"host"`
+	HostKind      HostKind   `json:"hostKind"`
+	Login         string     `json:"login,omitempty"`
+	Name          string     `json:"name,omitempty"`
+	Email         string     `json:"email,omitempty"`
 	UserID        int64      `json:"userId,omitempty"`
 	ProjectScoped bool       `json:"projectScoped,omitempty"`
 	Scopes        []string   `json:"scopes,omitempty"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	Version   string     `json:"version,omitempty"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	Version       string     `json:"version,omitempty"`
 }
 
 // Common sentinel errors returned by providers and the registry.
@@ -150,6 +176,7 @@ var (
 	ErrHostUnsupported        = errors.New("git host does not support this operation")
 	ErrBlockedHost            = errors.New("git host address is blocked by network policy")
 	ErrInvalidURL             = errors.New("invalid git repository URL")
+	errPortRefused            = fmt.Errorf("%w: non-standard port refused", ErrBlockedHost)
 )
 
 // ErrChangeRequestExists means an open PR/MR for the head branch already exists.

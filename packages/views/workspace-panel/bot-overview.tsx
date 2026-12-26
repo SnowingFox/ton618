@@ -730,6 +730,7 @@ export function BotOverview({
       <OverviewPullRequests
         captainId={botId}
         query={prsQuery}
+        missing={prsQuery.data?.missing}
         pullRequests={recentPRs}
         open={!collapsed.has("prs")}
         onToggle={() => toggle("prs")}

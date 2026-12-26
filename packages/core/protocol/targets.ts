@@ -620,11 +620,18 @@ export type CheckoutFix =
   | "retry"
   | "connect_github"
   | "connect_gitlab"
+  | "connect_host"
   | "install_github_app"
   | "add_repo_access"
   | "use_cloud"
   | "add_machine"
   | "set_git_address";
+
+/** What the button of a fix shows, and the page of the app it opens. Absent: what the fix always shows. */
+export interface FixButton {
+  label?: string;
+  page?: string;
+}
 
 /** What a person may leave out to start a stopped cloud thread anyway (TON-372). */
 export type CheckoutWithout = "code" | "local_work";
@@ -674,6 +681,7 @@ export interface ThreadCheckoutStatus {
   fix?: CheckoutFix;
   /** Whose Git account the fix is about (TON-371): only they can do it, others get Retry. */
   fixUserId?: string;
+  fixButton?: FixButton;
   /** The thread can start anyway when a person leaves this out. Absent: it can't. */
   without?: CheckoutWithout;
   startedAt?: string;

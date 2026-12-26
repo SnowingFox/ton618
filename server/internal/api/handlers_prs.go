@@ -502,20 +502,11 @@ func (s *Server) handleListProjectPRs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-	// The caller's own GitHub or GitLab account first (server-side, no gh, no online device); gh on
+	// The caller's own account on the Git host first (server-side, no gh, no online device); gh on
 	// the project's target only when that is their own computer (fetchRepoPRs).
-	if slug := projectRepoSlug(proj); slug != "" {
-		if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
-			writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: slug, PullRequests: prs})
-			return
-		}
-	}
-	if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
-		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: repo, PullRequests: prs})
-		return
-	}
-	if isCloudProject(proj) {
-		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: projectRepoSlug(proj), PullRequests: []protocol.PullRequestInfo{}})
+	list, ok := s.projectPulls(r.Context(), proj, s.listAuth(r), refresh)
+	if ok || isCloudProject(proj) {
+		writeJSON(w, http.StatusOK, protocol.ProjectPullRequestsResponse{ProjectID: proj.ID, Repo: list.Repo, PullRequests: nonNilPulls(list.Pulls), Missing: list.missing()})
 		return
 	}
 	prs, repo := s.fetchRepoPRs(r.Context(), s.requestGitPerson(r), proj.TargetID, proj.Cwd, refresh)
@@ -550,16 +541,9 @@ func (s *Server) handleGetThreadPRs(w http.ResponseWriter, r *http.Request) {
 	// sleeps and with no gh anywhere.
 	if thread.ProjectID != "" {
 		if proj, perr := s.db.GetProject(r.Context(), thread.ProjectID); perr == nil {
-			if slug := projectRepoSlug(proj); slug != "" {
-				if prs, aerr := s.gitHubPRs(r.Context(), proj.WorkspaceID, s.requestGitPerson(r), slug, refresh); aerr == nil {
-					writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: slug,
-						BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
-					return
-				}
-			}
-			if prs, repo, ok := s.nonGitHubProjectMRs(r.Context(), proj, s.requestGitPerson(r), refresh); ok {
-				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: repo,
-					BranchPR: matchBranchPR(prs, branch), PullRequests: prs})
+			if list, ok := s.projectPulls(r.Context(), proj, s.listAuth(r), refresh); ok {
+				writeJSON(w, http.StatusOK, protocol.ThreadPullRequestsResponse{ThreadID: thread.ID, Branch: branch, Repo: list.Repo,
+					BranchPR: matchBranchPR(list.Pulls, branch), PullRequests: nonNilPulls(list.Pulls), Missing: list.missing()})
 				return
 			}
 		}
@@ -784,37 +768,19 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	seenPRs := make(map[string]bool)
 	combined := make([]protocol.PullRequestInfo, 0)
 
-	appRepos := map[string]bool{}
-	addAppPRs := func(projectID string) {
-		proj, ok := getProject(projectID)
-		if !ok {
-			return
-		}
-		slug := projectRepoSlug(proj)
-		key := strings.ToLower(slug)
-		if slug == "" || appRepos[key] {
-			return
-		}
-		appRepos[key] = true
-		prs, aerr := s.gitHubPRs(ctx, wsID, s.requestGitPerson(r), slug, refresh)
-		if aerr != nil {
-			return
-		}
-		for _, pr := range prs {
-			if prKey := prDedupKey(pr); !seenPRs[prKey] {
-				seenPRs[prKey] = true
-				combined = append(combined, pr)
-			}
+	projects := make([]protocol.Project, 0, len(crew)+1)
+	for _, id := range append([]string{bot.ProjectID}, crewProjectIDs(crew)...) {
+		if proj, ok := getProject(id); ok {
+			projects = append(projects, proj)
 		}
 	}
-	projectIDs := make([]string, 0, len(crew)+1)
-	projectIDs = append(projectIDs, bot.ProjectID)
-	addAppPRs(bot.ProjectID)
-	for _, th := range crew {
-		projectIDs = append(projectIDs, th.ProjectID)
-		addAppPRs(th.ProjectID)
+	found, missing := s.pullsOfProjects(ctx, projects, s.listAuth(r), refresh)
+	for _, pr := range found {
+		if key := prDedupKey(pr); !seenPRs[key] {
+			seenPRs[key] = true
+			combined = append(combined, pr)
+		}
 	}
-	combined = s.appendBotHostMRs(ctx, s.requestGitPerson(r), projectIDs, getProject, refresh, seenPRs, combined)
 
 	rootRepo := make(map[string]string, len(roots))
 	for _, root := range roots {
@@ -857,5 +823,6 @@ func (s *Server) handleGetBotPRs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, protocol.BotPullRequestsResponse{
 		BotID:        bot.ID,
 		PullRequests: combined,
+		Missing:      missing,
 	})
 }

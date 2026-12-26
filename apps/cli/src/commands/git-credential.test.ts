@@ -108,7 +108,8 @@ describe('ton git-credential', () => {
       ['git_token_refused', 502, 'or reconnect it: Settings → Account → Integrations → GitHub'],
       ['git_person_left', 409, 'is no longer in this workspace'],
       ['git_repo_unavailable', 409, "has no access to this repository, or it doesn't exist"],
-      ['git_host_auth_missing', 409, 'Settings → Account → Integrations → GitLab'],
+      ['git_host_auth_missing', 409, 'on this Git host: Settings → Account → Integrations\n'],
+      ['git_credential_stays', 409, 'stays on the ton618 server'],
       ['sandbox_token_disallowed', 409, 'only be used on their own computer'],
       ['', 500, 'the server refused the request'],
     ] as const) {

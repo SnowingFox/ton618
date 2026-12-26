@@ -1,5 +1,6 @@
 import type {
   CheckoutFix,
+  FixButton,
   CheckoutWithout,
   CheckoutPhase,
   CheckoutPlace,
@@ -73,7 +74,7 @@ export interface SetupEnvironmentView {
   /** The reason part of `error` ("permission denied"), shown muted after the headline. */
   errorReason?: string;
   /** Single inline fix action when phase === "error". */
-  fix?: { kind: CheckoutFix; label: string; userId?: string };
+  fix?: { kind: CheckoutFix; label: string; page?: string; userId?: string };
   /** phase === "error" only: the person can start the thread without this (TON-372). */
   without?: CheckoutWithout;
   /** True when rendering a side thread whose harness & runtime are locked to its parent (TON-217). */
@@ -110,6 +111,7 @@ export const CHECKOUT_FIX_LABELS: Record<CheckoutFix, string> = {
   retry: "Retry",
   connect_github: "Connect GitHub",
   connect_gitlab: "Connect GitLab",
+  connect_host: "Connect account",
   install_github_app: "Install the GitHub App",
   add_repo_access: "Add repository access",
   use_cloud: "Continue in cloud",
@@ -122,6 +124,18 @@ export const START_WITHOUT_LABELS: Record<CheckoutWithout, string> = {
   local_work: "Start without local work",
 };
 
+/** What the button shows: the Git host's own words, when it has some. */
+export const fixLabel = (fix: CheckoutFix, button?: FixButton): string =>
+  button?.label || CHECKOUT_FIX_LABELS[fix] || CHECKOUT_FIX_LABELS.retry;
+
+/** The page of the app where people connect a host that isn't connected on GitHub itself. */
+export function connectPage(fix: CheckoutFix, button?: FixButton): string | undefined {
+  if (fix !== "connect_gitlab" && fix !== "connect_host") return undefined;
+  const page = button?.page;
+  if (page?.startsWith("/") && !page.startsWith("//")) return page;
+  return fix === "connect_gitlab" ? "/settings/account/integrations/gitlab" : "/settings/account/integrations";
+}
+
 /**
  * The fix as `viewerId` can do it: a Git account is its owner's to connect (TON-371). Everybody
  * else reads who has to do what in the message, and gets Retry for when that is done.
@@ -129,9 +143,9 @@ export const START_WITHOUT_LABELS: Record<CheckoutWithout, string> = {
 export function checkoutFixFor(
   fix: NonNullable<SetupEnvironmentView["fix"]>,
   viewerId: string | undefined,
-): { kind: CheckoutFix; label: string } {
+): { kind: CheckoutFix; label: string; page?: string } {
   if (fix.userId && viewerId && fix.userId !== viewerId) return { kind: "retry", label: CHECKOUT_FIX_LABELS.retry };
-  return { kind: fix.kind, label: fix.label };
+  return { kind: fix.kind, label: fix.label, ...(fix.page ? { page: fix.page } : {}) };
 }
 
 function clampPercent(value: unknown): number | undefined {
@@ -480,7 +494,8 @@ export function setupEnvironmentView(
       errorReason: reason,
       fix: {
         kind,
-        label: CHECKOUT_FIX_LABELS[kind] ?? CHECKOUT_FIX_LABELS.retry,
+        label: fixLabel(kind, kind === status.fix ? status.fixButton : undefined),
+        ...(connectPage(kind, kind === status.fix ? status.fixButton : undefined) ? { page: connectPage(kind, status.fixButton) } : {}),
         ...(status.fixUserId ? { userId: status.fixUserId } : {}),
       },
       ...(status.without && !opts.isSideThread ? { without: status.without } : {}),

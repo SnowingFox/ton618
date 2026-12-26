@@ -196,7 +196,11 @@ func (x sharedSaves) check(ctx context.Context, sandboxID, threadID, refused str
 	if err != nil {
 		return fail(sandbox.ErrNothingToPushTo)
 	}
-	if s.grants != nil && ref.HostKind == githost.HostGitHub {
+	can := s.gitHostRegistry().Can(ref)
+	if !can.ServerPush {
+		return fail(sandbox.WaitsForPerson(needsPersonsTurn, sandbox.PushedUnknown, nil))
+	}
+	if s.grants != nil && can.AppGrants {
 		if err := s.grants.Check(ctx, grants.Request{WorkspaceID: row.WorkspaceID, Connector: grants.ConnectorGitHub, Resource: "repo:" + ref.RepoPath,
 			Action: grants.ActionWrite, Purpose: grants.PurposeGitCredential,
 			Principals: []grants.PrincipalRef{{Type: grants.PrincipalThread, ID: th.ID}, {Type: grants.PrincipalWorkspace, ID: row.WorkspaceID}}}); errors.Is(err, grants.ErrDenied) {

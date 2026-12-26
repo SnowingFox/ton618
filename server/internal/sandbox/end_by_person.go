@@ -92,7 +92,7 @@ func (s *Service) whileSame(ctx context.Context, use int64, r db.CloudSandboxRow
 // saveBeforeEnd saves the work of r for the person who ends it. Without an error everything was saved when out was read,
 // or done says that the sandbox is gone already.
 func (s *Service) saveBeforeEnd(ctx context.Context, r db.CloudSandboxRow, actor Actor, reason string) (out db.CloudSandboxRow, done bool, err error) {
-	use := r.UseCount
+	use, ctx := r.UseCount, withSaveBy(ctx, actor)
 	if r.State != protocol.CloudSandboxRunning {
 		// Also when an earlier save found everything saved: the remote can have lost the branch since then (TON-467).
 		_, err := s.Resume(ctx, r.ID, actor)
@@ -150,8 +150,8 @@ func (s *Service) toldWhy(ctx context.Context, r db.CloudSandboxRow, why error) 
 // has shown that something stays behind: then they know that, and ending it is their choice. A failed push at the end of
 // a turn is no such save.
 func (s *Service) savesFirst(r db.CloudSandboxRow) bool {
-	if r.Spare || r.SaveOutcome == db.CloudSaveRefused || r.SaveOutcome == db.CloudSaveUnproven ||
-		(r.SaveFailure > 0 && r.SaveTries > 0 && r.StateReason != protocol.CloudStateLeftOut) {
+	if r.Spare || r.SaveOutcome == db.CloudSaveRefused || r.SaveOutcome == db.CloudSaveWaits || r.SaveOutcome == db.CloudSaveUnproven ||
+		(r.SaveFailure > 0 && r.SaveTries > 0 && r.StateReason != protocol.CloudStateLeftOut && r.StateReason != protocol.CloudStateWaits) {
 		return false
 	}
 	switch r.State {

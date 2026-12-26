@@ -156,6 +156,8 @@ type ProjectPullRequestsResponse struct {
 	ProjectID    string            `json:"projectId"`
 	Repo         string            `json:"repo,omitempty"`
 	PullRequests []PullRequestInfo `json:"pullRequests"`
+	// Missing: repositories whose Git host gave no answer in time. Nobody knows what is there.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // ThreadPullRequestsResponse returns the PR matching a thread's branch plus recent repo PRs.
@@ -165,6 +167,8 @@ type ThreadPullRequestsResponse struct {
 	Repo         string            `json:"repo,omitempty"`
 	BranchPR     *PullRequestInfo  `json:"branchPr,omitempty"`
 	PullRequests []PullRequestInfo `json:"pullRequests"`
+	// Missing: repositories whose Git host gave no answer in time. Nobody knows what is there.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // GitFileStatus matches @ton618/core/protocol GitFileStatus.

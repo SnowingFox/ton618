@@ -39,6 +39,7 @@ func (s *Server) sandboxView(ctx context.Context, p auth.Principal, row db.Cloud
 		}
 		return out
 	}
+	v.RoomRunsOut = s.cloud.RoomRunsOut(ctx, row)
 	return v
 }
 
@@ -179,7 +180,7 @@ func stateOnly(v protocol.CloudSandbox) protocol.CloudSandbox {
 		EndReason: v.EndReason, ExpiresAt: v.ExpiresAt, PausedAt: v.PausedAt,
 		Used: v.Used, KeepUntil: v.KeepUntil, WorkLost: v.WorkLost, SavedAt: v.SavedAt, SavedPulls: v.SavedPulls}
 	switch v.StateReason {
-	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateUnproven:
+	case protocol.CloudStateNotPushed, protocol.CloudStateLeftOut, protocol.CloudStateWaits, protocol.CloudStateUnproven:
 		out.StateReason = v.StateReason
 	}
 	return out
@@ -247,7 +248,7 @@ func (s *Server) handleAdminCloudKept(w http.ResponseWriter, r *http.Request) {
 		}
 		return out
 	}
-	writeJSON(w, http.StatusOK, protocol.CloudKept{CantPause: view(kept.CantPause), CantSave: view(kept.CantSave), Leftovers: view(kept.Leftovers), Waiting: kept.Waiting, Copies: copies})
+	writeJSON(w, http.StatusOK, protocol.CloudKept{CantPause: view(kept.CantPause), CantSave: view(kept.CantSave), Leftovers: view(kept.Leftovers), Waiting: kept.Waiting, ForPerson: kept.ForPerson, NearLimit: kept.NearLimit, Copies: copies})
 }
 
 // POST /api/admin/cloud/sandboxes/{id}/end {use, failure}: an operator ends a disk that no thread uses any more. Like

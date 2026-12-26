@@ -1,21 +1,23 @@
 import * as React from "react";
-import { useGitHubIntegration, usePlatform, type CheckoutFix } from "@ton618/core";
+import { useGitHubIntegration, usePlatform, type CheckoutFix, type FixButton } from "@ton618/core";
 import { Button, toast } from "@ton618/ui";
 import { useOptionalNavigation } from "../navigation";
 import { useOpenGitHub } from "../settings/integrations/use-open-github";
-import { CHECKOUT_FIX_LABELS } from "../thread/setup-environment-model";
+import { connectPage, fixLabel } from "../thread/setup-environment-model";
 import { repoOwnerFromUrl } from "./new-project-model";
 
 /** The one action that lets a person's account reach a repository. `returnTo` is where GitHub
  * sends them back to; a dialog keeps its page (`keepPage`) and closes before the app leaves it. */
 export function GitFixButton({
   fix,
+  button,
   address,
   returnTo,
   keepPage,
   onLeave,
 }: {
   fix: CheckoutFix;
+  button?: FixButton;
   address?: string;
   returnTo?: string;
   keepPage?: boolean;
@@ -26,9 +28,10 @@ export function GitFixButton({
   const platform = usePlatform();
   const nav = useOptionalNavigation();
   const run = () => {
-    if (fix === "connect_gitlab") {
+    const page = connectPage(fix, button);
+    if (page) {
       onLeave?.();
-      nav?.push("/settings/account/integrations/gitlab");
+      nav?.push(page);
       return;
     }
     const owner = repoOwnerFromUrl(address ?? "").toLowerCase();
@@ -42,7 +45,7 @@ export function GitFixButton({
   };
   return (
     <Button type="button" variant="outline" size="xs" disabled={github.pending} onClick={run}>
-      {CHECKOUT_FIX_LABELS[fix]}
+      {fixLabel(fix, button)}
     </Button>
   );
 }

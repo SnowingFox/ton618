@@ -1,7 +1,7 @@
 import * as React from "react";
 import { ArrowUpDown } from "lucide-react";
 import { personStorage, type PullRequestInfo, type useBotPRs } from "@ton618/core";
-import { MOTION_EASE_CSS, MOTION_SIZE_MS, prefersReducedMotion } from "@ton618/ui";
+import { MOTION_EASE_CSS, MOTION_SIZE_MS, Notice, NoticeAction, prefersReducedMotion } from "@ton618/ui";
 import { CollapsibleGroup, PanelIconButton, SectionHeader } from "./issue-primitives";
 import type { PullRequestSort } from "./pr-stacks-model";
 import { PRStacksSection } from "./pr-stacks-section";
@@ -42,20 +42,23 @@ function usePlaceOfList(captainId: string, loading: boolean, failed: boolean) {
 }
 
 /** The Pull requests section of a captain's Overview. */
-export function OverviewPullRequests({ captainId, query, pullRequests, open, onToggle }: {
+export function OverviewPullRequests({ captainId, query, pullRequests, missing = [], open, onToggle }: {
   captainId: string;
   query: Pick<ReturnType<typeof useBotPRs>, "isPending" | "error" | "refetch">;
   pullRequests: readonly PullRequestInfo[];
+  /** Repositories whose Git host gave no answer: an empty list would say that there is nothing. */
+  missing?: readonly string[];
   open: boolean;
   onToggle: () => void;
 }): React.JSX.Element {
   const [sort, setSort] = React.useState<PullRequestSort>("status");
+  const nobodyKnows = pullRequests.length === 0 && missing.length > 0;
   const { box, height } = usePlaceOfList(captainId, query.isPending, Boolean(query.error));
   return (
     <section data-section="pull-requests" className="flex flex-col gap-1">
       <SectionHeader
         label="Pull requests"
-        count={query.isPending ? null : pullRequests.length}
+        count={query.isPending ? null : nobodyKnows ? undefined : pullRequests.length}
         open={open}
         onToggle={onToggle}
         actions={
@@ -71,16 +74,23 @@ export function OverviewPullRequests({ captainId, query, pullRequests, open, onT
       />
       <CollapsibleGroup open={open}>
         <div ref={box} data-slot="overview-pull-requests" style={height === undefined ? undefined : { height, overflow: "hidden" }}>
-          <PRStacksSection
-            hideHeader
-            sort={sort}
-            pullRequests={pullRequests}
-            isLoading={query.isPending}
-            skeletonCount={height === undefined ? undefined : Math.max(1, Math.floor(height / ROW_HEIGHT))}
-            error={query.error}
-            onRetry={() => void query.refetch()}
-            emptyMessage="No recent pull requests"
-          />
+          {(!nobodyKnows || query.isPending) && (
+            <PRStacksSection
+              hideHeader
+              sort={sort}
+              pullRequests={pullRequests}
+              isLoading={query.isPending}
+              skeletonCount={height === undefined ? undefined : Math.max(1, Math.floor(height / ROW_HEIGHT))}
+              error={query.error}
+              onRetry={() => void query.refetch()}
+              emptyMessage="No recent pull requests"
+            />
+          )}
+          {missing.length > 0 && (
+            <Notice tone="neutral" data-slot="pull-requests-missing" className="px-2 py-1.5" action={<NoticeAction onClick={() => void query.refetch()}>Try again</NoticeAction>}>
+              {missing.length === 1 ? `The Git host of ${missing[0]} didn't answer.` : `The Git hosts of ${missing.length} repositories didn't answer.`}
+            </Notice>
+          )}
         </div>
       </CollapsibleGroup>
     </section>

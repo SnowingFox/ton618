@@ -97,6 +97,11 @@ func (s *Server) cloudCallerOf(r *http.Request) cloudCaller {
 	return c
 }
 
+// askedBy is c as the one who asks for an action on a sandbox.
+func (s *Server) askedBy(r *http.Request, c cloudCaller) sandbox.Actor {
+	return sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID, Confirmed: c.userID != "" && s.causedBy(r) == c.userID}
+}
+
 // cloudSandboxOwnerThread resolves which thread owns the cloud sandbox for th (TON-217):
 // for an ordinary thread it is th itself; for a side thread it is the verified parent/root
 // thread in the same workspace, provided caller p may see it. Missing/deleted or inaccessible
@@ -465,7 +470,7 @@ func (s *Server) handleCloudSandboxAction(action string) http.HandlerFunc {
 			writeError(w, http.StatusForbidden, "forbidden", "only the sandbox's owner or a workspace admin can do this")
 			return
 		}
-		actor := sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID}
+		actor := s.askedBy(r, c)
 		ctx := r.Context()
 		var out db.CloudSandboxRow
 		var err error

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/githost"
 	"github.com/SnowingFox/ton618/server/internal/gitperson"
 	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -37,6 +38,8 @@ type checkoutReporter struct {
 	previewWorktree bool
 	// fixUserID: whose Git account a failure is about ("" = not about one).
 	fixUserID string
+	// button is what the button of a failure shows and opens, nil = what its fix always does.
+	button *protocol.FixButton
 
 	mu  sync.Mutex
 	cur *protocol.ThreadCheckoutStatus
@@ -143,9 +146,17 @@ func (r *checkoutReporter) fail(message, fix string) {
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix, st.FixUserID = message, fix, r.fixUserID
+		st.Error, st.Fix, st.FixUserID, st.FixButton = message, fix, r.fixUserID, r.button
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
+}
+
+// buttonOf takes the button from an error that says who has to connect which account.
+func (r *checkoutReporter) buttonOf(err error) {
+	var denied *gitAccessError
+	if r != nil && errors.As(err, &denied) {
+		r.button = denied.button
+	}
 }
 
 // failContinued is fail for a turn that runs anyway without the checkout (a captain in its home,
@@ -157,7 +168,7 @@ func (r *checkoutReporter) failContinued(message, fix string) {
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix, st.FixUserID, st.Continued = message, fix, r.fixUserID, true
+		st.Error, st.Fix, st.FixUserID, st.FixButton, st.Continued = message, fix, r.fixUserID, r.button, true
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }
@@ -360,14 +371,13 @@ func (r *checkoutReporter) publish(mut func(*protocol.ThreadCheckoutStatus, time
 // --- one-line errors with one fix ---
 
 var (
-	reAuthFailed   = regexp.MustCompile(`(?i)authentication failed|could not read (username|password)|permission denied|invalid username or password|access denied|returned error: 40[13]|terminal prompts disabled|publickey`)
-	reNotFound     = regexp.MustCompile(`(?i)repository not found|not found|does not appear to be a git repository|returned error: 404`)
-	reNetwork      = regexp.MustCompile(`(?i)could not resolve host|connection (timed out|refused|reset)|network is unreachable|unable to access|failed to connect|early eof|the remote end hung up`)
-	reTimedOut     = regexp.MustCompile(`(?i)timed out|deadline exceeded`)
-	reDiskFull     = regexp.MustCompile(`(?i)no space left on device|disk quota exceeded`)
-	reOffline      = regexp.MustCompile(`(?i)node .* (is )?(offline|not connected)|daemon disconnected|device is offline`)
-	reNoGit        = regexp.MustCompile(`(?i)git: (command )?not found|git: not found`)
-	reGitHubRemote = regexp.MustCompile(`(?i)(^|[/@.])github\.com[:/]`)
+	reAuthFailed = regexp.MustCompile(`(?i)authentication failed|could not read (username|password)|permission denied|invalid username or password|access denied|returned error: 40[13]|terminal prompts disabled|publickey`)
+	reNotFound   = regexp.MustCompile(`(?i)repository not found|not found|does not appear to be a git repository|returned error: 404`)
+	reNetwork    = regexp.MustCompile(`(?i)could not resolve host|connection (timed out|refused|reset)|network is unreachable|unable to access|failed to connect|early eof|the remote end hung up`)
+	reTimedOut   = regexp.MustCompile(`(?i)timed out|deadline exceeded`)
+	reDiskFull   = regexp.MustCompile(`(?i)no space left on device|disk quota exceeded`)
+	reOffline    = regexp.MustCompile(`(?i)node .* (is )?(offline|not connected)|daemon disconnected|device is offline`)
+	reNoGit      = regexp.MustCompile(`(?i)git: (command )?not found|git: not found`)
 )
 
 // describeCheckoutError turns a checkout failure into one short line ("Couldn't clone acme/web:
@@ -384,7 +394,8 @@ func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (str
 	}
 	verb := "clone"
 	var occ *checkoutOccupiedError
-	isGitHub := reGitHubRemote.MatchString(repoURL)
+	about, ref := githost.AboutAddress(repoURL)
+	connects := ref.Host != "" && !about.Tokens // a host that people connect in ton618, instead of saving a token
 	reason, fix := "", protocol.CheckoutFixRetry
 	switch {
 	case errors.As(err, &occ):
@@ -399,15 +410,15 @@ func describeCheckoutError(repo, repoURL string, err error, onMachine bool) (str
 		fix = protocol.CheckoutFixUseCloud
 	case reDiskFull.MatchString(msg):
 		reason = "no space left on the device"
-	case reAuthFailed.MatchString(msg), isGitHub && reNotFound.MatchString(msg):
+	case reAuthFailed.MatchString(msg), connects && reNotFound.MatchString(msg):
 		if reAuthFailed.MatchString(msg) {
 			reason = "permission denied"
 		} else {
 			reason = "repository not found"
 		}
 		switch {
-		case isGitHub: // the person's own computer: its git login doesn't reach the repository
-			fix = protocol.CheckoutFixConnectGitHub
+		case connects: // the person's own computer: its git login doesn't reach the repository
+			fix = about.Fix
 		case !onMachine:
 			fix = protocol.CheckoutFixUseCloud
 		}
@@ -543,6 +554,7 @@ func (c *Coordinator) PrepareThreadCheckout(ctx context.Context, threadID string
 			return
 		}
 		line, fix := describeCheckoutError(protocol.RepoDisplayName(proj), proj.RepoURL, err, false)
+		rep.buttonOf(err)
 		rep.fail(line, fix)
 		return
 	}

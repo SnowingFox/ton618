@@ -100,7 +100,7 @@ func (r *checkoutReporter) failMissing(e *codeMissingError) {
 	}
 	r.publish(func(st *protocol.ThreadCheckoutStatus, now time.Time) {
 		st.Phase, st.Step, st.Percent = protocol.CheckoutPhaseError, "", nil
-		st.Error, st.Fix, st.FixUserID, st.Without = e.line, e.fix, r.fixUserID, e.without
+		st.Error, st.Fix, st.FixUserID, st.FixButton, st.Without = e.line, e.fix, r.fixUserID, r.button, e.without
 		r.finishStepsLocked(st, protocol.CheckoutStepError, now)
 	})
 }

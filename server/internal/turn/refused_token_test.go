@@ -119,7 +119,7 @@ func TestARefusedTokenOnTheirOwnComputerKeepsGitsAnswer(t *testing.T) {
 	runs = 0
 	err = WithGitToken(context.Background(), "https://gitlab.example.com/team/app.git", saved,
 		func(context.Context, GitAccess) (GitAccess, error) { return saved, nil }, func(GitAccess) error { runs++; return refused })
-	if want := "gitlab.example.com refused Bob's account on gitlab.example.com for team/app. Reconnect it in Settings → Account → Integrations → GitLab, then retry"; runs != 1 || err == nil || err.Error() != want {
+	if want := "gitlab.example.com refused Bob's account on gitlab.example.com for team/app. Reconnect it in Settings → Account → Integrations, then retry"; runs != 1 || err == nil || err.Error() != want {
 		t.Errorf("after %d runs: %v", runs, err)
 	}
 	// Nothing to replace: a public repository, or a failure that isn't about the token.

@@ -39,7 +39,7 @@ export function NewProjectAccessRows({
         <div role="status" className="flex flex-col items-start gap-2 pt-0.5 pr-3 pb-2 pl-10">
           <p className="min-w-0 text-caption break-words text-muted-foreground-1">{view.reason}</p>
           <span className="flex flex-wrap items-center gap-1">
-            {view.fix && <GitFixButton fix={view.fix} address={address} keepPage onLeave={onLeave} />}
+            {view.fix && <GitFixButton fix={view.fix} button={view.fixButton} address={address} keepPage onLeave={onLeave} />}
             {view.leaveOut && (
               <Button type="button" variant="outline" size="xs" onClick={() => onLeaveOut(view.leaveOut!)}>
                 Leave it out

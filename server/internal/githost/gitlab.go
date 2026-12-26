@@ -443,12 +443,12 @@ func (g *GitLabProvider) rawCall(ctx context.Context, host, method, endpoint, to
 				return 0, nil, nil, fmt.Errorf("%w: %s", ErrBlockedHost, safeMsg)
 			}
 		}
-		return 0, nil, nil, fmt.Errorf("request to %s failed: %s", host, safeMsg)
+		return 0, nil, nil, noAnswer(err, fmt.Sprintf("request to %s failed: %s", host, safeMsg))
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return resp.StatusCode, resp.Header, nil, fmt.Errorf("read response from %s: %s", host, redactSecret(err.Error(), token))
+		return resp.StatusCode, resp.Header, nil, noAnswer(err, fmt.Sprintf("read response from %s: %s", host, redactSecret(err.Error(), token)))
 	}
 	return resp.StatusCode, resp.Header, raw, nil
 }

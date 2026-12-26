@@ -16,7 +16,7 @@ import { useOptionalNavigation } from "../navigation";
 import { useProjectPlaces } from "../projects/use-project-places";
 import { parseGitHubReturn, stripGitHubReturn } from "../settings/integrations/integrations-model";
 import { useOpenGitHub } from "../settings/integrations/use-open-github";
-import { CHECKOUT_FIX_LABELS, START_WITHOUT_LABELS, checkoutFixFor, type SetupEnvironmentView } from "./setup-environment-model";
+import { CHECKOUT_FIX_LABELS, START_WITHOUT_LABELS, checkoutFixFor, connectPage, type SetupEnvironmentView } from "./setup-environment-model";
 
 /** The inline fix: a quiet muted link that underlines on hover, not a call to action. */
 export function CheckoutFixAction({
@@ -44,6 +44,9 @@ export function CheckoutFixAction({
   );
 }
 
+/** Failures whose person went to the host's own page, by thread. Once they are back, the thread tries again. */
+const wentToConnect = new Map<string, string | undefined>();
+
 /**
  * The single inline fix for a failed environment setup. Once the person did it, the thread goes on
  * by itself: back from GitHub in this tab, back in this window after a trip to another one, or
@@ -61,7 +64,7 @@ export function CheckoutFixButton({
   // The address is set by now: what is left is to try again.
   const addressSet = view.fix.kind === "set_git_address" && Boolean(places.project?.repoUrl?.trim());
   const fix = addressSet || (view.fix.kind === "use_cloud" && places.problemAt("cloud"))
-    ? { kind: "retry" as const, label: CHECKOUT_FIX_LABELS.retry }
+    ? { kind: "retry" as const, label: CHECKOUT_FIX_LABELS.retry, page: undefined }
     : checkoutFixFor(view.fix, me.data?.userId);
   const retry = useRetryCheckout();
   const github = useOpenGitHub();
@@ -108,6 +111,14 @@ export function CheckoutFixButton({
     if (saved) retryRef.current();
   }, [saved]);
 
+  // Back from the page of another host. The next failure is a newer one: no loop.
+  React.useEffect(() => {
+    if (fix.kind !== "connect_host" || !wentToConnect.has(thread.id)) return;
+    const back = wentToConnect.get(thread.id) === view.updatedAt;
+    wentToConnect.delete(thread.id);
+    if (back) retryRef.current();
+  }, [fix.kind, thread.id, view.updatedAt]);
+
   const openGitHub = (intent: "connect" | "install") => {
     away.current = platform.isDesktop;
     github.open({ intent });
@@ -124,8 +135,12 @@ export function CheckoutFixButton({
       case "install_github_app":
         openGitHub("install");
         return;
+      case "connect_host":
+        wentToConnect.set(thread.id, view.updatedAt);
+        nav?.push(connectPage(fix.kind, { page: fix.page })!);
+        return;
       case "connect_gitlab":
-        nav?.push("/settings/account/integrations/gitlab");
+        nav?.push(connectPage(fix.kind, { page: fix.page })!);
         return;
       case "set_git_address":
         if (thread.projectId) nav?.push(`/projects/${encodeURIComponent(thread.projectId)}?tab=settings`);

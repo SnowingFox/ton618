@@ -10,7 +10,6 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
-	"github.com/SnowingFox/ton618/server/internal/sandbox"
 )
 
 // deleteAfterSaving runs a deletion. When it is refused because of work on a shared disk and the person chose to save that first
@@ -37,7 +36,7 @@ func (s *Server) deleteAfterSaving(r *http.Request, mayStill func(ctx context.Co
 		if !manage || c.turnThread != "" {
 			return "only the sandbox's owner or a workspace admin can save it", err
 		}
-		saved, serr := s.cloud.SaveNow(r.Context(), id, sandbox.Actor{Kind: protocol.CloudActorUser, ID: c.userID})
+		saved, serr := s.cloud.SaveNow(r.Context(), id, s.askedBy(r, c))
 		if saved.State == protocol.CloudSandboxPaused {
 			s.flushSandboxShellSessions(id, "paused")
 		}
