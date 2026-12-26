@@ -63,7 +63,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		return SendResult{Steer: &receipt}, nil
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if c.canSteer(ctx, threadID) {
+		if runs, takesInput := c.lookForTurn(ctx, threadID); takesInput {
 			receipt, err := c.SteerTurnFrom(steerCtx, threadID, input.Message, input.Attachments, input.Source)
 			if err == nil {
 				if !input.AutoWake && c.crewWaker != nil {
@@ -81,7 +81,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 				}
 				return SendResult{}, ErrTurnAlreadyActive
 			}
-		} else if c.IsTurnActive(threadID) {
+		} else if runs {
 			if c.canQueue() && c.neverTakesInput(threadID) {
 				return SendResult{}, ErrTurnAlreadyActive // nothing to wait for: its end starts the queue
 			}
@@ -114,20 +114,27 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 
 // canSteer reports whether threadID has a live harness turn that accepts steering input.
 func (c *Coordinator) canSteer(ctx context.Context, threadID string) bool {
-	_, active := c.liveTurn(ctx, threadID)
+	_, takesInput := c.lookForTurn(ctx, threadID)
+	return takesInput
+}
+
+// lookForTurn reports whether threadID has a turn, and whether that turn accepts steering input. Both come from one
+// look: asked one after the other, a turn that starts in between seems to be one that is ending (TON-461).
+func (c *Coordinator) lookForTurn(ctx context.Context, threadID string) (runs, takesInput bool) {
+	m, active := c.liveTurn(ctx, threadID)
 	if active == nil {
 		if p := c.peerProxy(); p != nil && p.ActiveTurnID(threadID) != "" {
-			return true
+			return true, true
 		}
-		return false
+		return m != nil, false
 	}
 	if _, ok := active.(harness.SteerableTurn); !ok {
-		return false
+		return true, false
 	}
 	if in, ok := active.(harness.InputStateReporter); ok && !in.AcceptsInput() {
-		return false
+		return true, false
 	}
-	return true
+	return true, true
 }
 
 // CancelTurn gracefully stops the currently active turn on threadID. Its thread does not go on by itself after a
