@@ -221,6 +221,22 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
       await t.close();
     }, 30_000);
 
+    test("the rest of the address stays, and the same answer of GitHub counts again when it comes again", async () => {
+      const t = await at("/projects?new=folder&keep=1#place", ready);
+      await box(t).getByRole("option", { name: /MacBook/ }).waitFor();
+      expect(await t.page.evaluate(() => window.address)).toBe("/projects?keep=1#place");
+      await t.page.mouse.click(5, 5); // an open dialog keeps what it shows
+      await box(t).waitFor({ state: "detached" });
+      for (let i = 0; i < 2; i++) {
+        await t.page.evaluate(() => window.goTo("/projects?new=github&connected=1#place"));
+        await box(t).getByRole("textbox", { name: "Search repositories" }).waitFor();
+        expect(await t.page.evaluate(() => window.address)).toBe("/projects#place");
+        await t.page.mouse.click(5, 5);
+        await box(t).waitFor({ state: "detached" });
+      }
+      await t.close();
+    }, 30_000);
+
     test("an unknown source shows the list", async () => {
       const t = await at("/projects?new=nobody", ready);
       expect(await box(t).getByRole("option").count()).toBe(4);
@@ -294,6 +310,63 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         await t.button("Leave").click();
         await t.box.waitFor({ state: "detached" });
         expect(t.errors).toEqual([]);
+        await t.close();
+      }, 30_000);
+
+      const ends = (t, job, project) => t.page.evaluate(([i, p]) => window.jobs[i](p), [job, project]);
+      const handbook = { id: "docs", name: "Handbook", targetId: "", cwd: "", createdAt: "", updatedAt: "" };
+
+      test("a creation that ends after its step was left says so, and leaves alone what is open by then", async () => {
+        for (const way of ["Back", "closed"]) {
+          const t = await forge();
+          await t.button("Save").click();
+          if (way === "Back") await t.button("Back").click();
+          else await t.page.mouse.click(5, 5);
+          await t.button("Leave").click();
+          if (way === "closed") {
+            await t.box.waitFor({ state: "detached" });
+            await t.page.getByRole("button", { name: "New project" }).click();
+          }
+          await t.box.getByRole("option", { name: /Git URL/ }).click();
+          const address = t.box.getByRole("textbox", { name: "Git URL" });
+          await address.fill("https://git.example.org/other/draft.git");
+          await ends(t, 0, handbook);
+          await t.page.getByText("Created Handbook").waitFor();
+          await t.page.waitForTimeout(300);
+          expect(await address.inputValue()).toBe("https://git.example.org/other/draft.git");
+          expect(await t.page.getByRole("dialog", { name: "Project", exact: true }).count()).toBe(0);
+          expect(t.errors).toEqual([]);
+          await t.close();
+        }
+      }, 30_000);
+
+      test("a creation of an earlier visit doesn't say that the later one has ended", async () => {
+        const t = await forge();
+        await t.button("Save").click();
+        await t.button("Back").click();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).click();
+        await t.button("Save").click();
+        await t.box.getByText(/, working$/).waitFor();
+        await ends(t, 0, null);
+        await t.page.waitForTimeout(200);
+        expect(await t.box.getByText(/, working$/).count()).toBe(1);
+        await ends(t, 1, null);
+        await t.box.getByText(/, working$/).waitFor({ state: "detached" });
+        await t.close();
+      }, 30_000);
+
+      test("a yes to a question that was replaced meanwhile doesn't leave, and the new one is asked", async () => {
+        const t = await forge();
+        await t.button("Back").click();
+        await t.question.waitFor();
+        await t.button("Ask anew").click();
+        await t.button("Leave").click();
+        await t.page.waitForTimeout(200);
+        expect(await t.button("Done").count()).toBe(1);
+        await t.button("Back").click();
+        await t.button("Leave").click();
+        await t.box.getByRole("option", { name: "Forge" }).waitFor();
         await t.close();
       }, 30_000);
 

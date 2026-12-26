@@ -32,13 +32,17 @@ export interface SourceStepProps {
   defaultMachine?: ExecutionTarget;
   /** What `scope` is set to. */
   chosenScope: ProjectScope;
-  /** While it works on the project: `pending` is true, and `scope` can't be changed. Ends with the step. */
+  /** While it works on the project: `pending` is true, and `scope` can't be changed. Counts for this visit of the step only. */
   setPending: (pending: boolean) => void;
-  /** The project is there: closes the dialog without asking and hands the project to the page. */
+  /**
+   * The project is there: closes the dialog without asking and hands the project to the page. If the step was left
+   * meanwhile, the project only comes into the lists, with a note. All else that a step does after it was left is ignored.
+   */
   created: (project: Project) => void;
   /**
-   * Asks before Escape, Back or a click outside leaves the step; false keeps it open. The latest question counts. Returns
-   * the way back, so it fits into an effect. created, go and pickRepo don't ask.
+   * Asks before Escape, Back or a click outside leaves the step; false keeps it open. The latest question counts, and an
+   * answer only as long as its question stands: don't register a new one on each render. Returns the way back, so it fits
+   * into an effect. created, go and pickRepo don't ask.
    */
   askBeforeLeaving: (ask: () => boolean | Promise<boolean>) => () => void;
   /** Creates the project from an address, without a machine. */

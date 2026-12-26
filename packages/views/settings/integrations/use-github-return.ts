@@ -15,6 +15,7 @@ export function useGitHubReturn(enabled = true): void {
   const search = nav.searchParams.toString();
   React.useEffect(() => {
     const ret = enabled ? parseGitHubReturn(search) : null;
+    if (!ret) handled.current = ""; // the same answer can come again later
     if (!ret || handled.current === search) return;
     handled.current = search;
     switch (ret.kind) {
@@ -32,6 +33,6 @@ export function useGitHubReturn(enabled = true): void {
         toast.success(ret.installed ? "GitHub App installed" : "GitHub connected");
     }
     refreshAll();
-    nav.replace(`${nav.pathname}${stripGitHubReturn(`?${search}`)}`);
+    nav.replace(`${nav.pathname}${stripGitHubReturn(`?${search}`)}${nav.hash}`);
   }, [enabled, search, nav, refreshAll]);
 }

@@ -183,7 +183,7 @@ export function useNewProjectFlow({
   const withName = (d: NewProjectDraft, name: string): NewProjectDraft =>
     d.nameTouched ? d : { ...d, name };
 
-  const finish = (project: Project, meta?: { cloudReady?: boolean }) => {
+  const say = (project: Project, meta?: { cloudReady?: boolean }) =>
     toast.success(
       meta?.cloudReady === false
         ? `Created ${project.name} (devices only — enable Cloud access in Git host settings to use Cloud sandboxes)`
@@ -192,6 +192,9 @@ export function useNewProjectFlow({
         ? { description: project.repoUrl ? "Only you can open it" : "Only you can open it, and it runs only on its device" }
         : undefined,
     );
+
+  const finish = (project: Project, meta?: { cloudReady?: boolean }) => {
+    say(project, meta);
     onClose();
     onCreated?.(project, meta);
   };
@@ -200,6 +203,12 @@ export function useNewProjectFlow({
   const created = (project: Project) => {
     addCreated(project);
     finish(project);
+  };
+
+  /** The same after its step was left: the project is there, but what is open now stays as it is. */
+  const createdLate = (project: Project) => {
+    addCreated(project);
+    say(project);
   };
 
   const fail = (err: unknown) => {
@@ -552,6 +561,7 @@ export function useNewProjectFlow({
     patch,
     create,
     created,
+    createdLate,
     createFromGitUrl,
     addLocation,
     pickSource,
