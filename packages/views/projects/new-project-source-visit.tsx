@@ -1,5 +1,5 @@
 import * as React from "react";
-import type { Project } from "@ton618/core";
+import { sameScope, type Project } from "@ton618/core";
 import type { ProjectSource, SourceStepProps } from "./project-sources";
 import { useLeaveQuestion, type Leave } from "./use-leave-question";
 
@@ -21,6 +21,7 @@ export function SourceVisit({ Step, scope, pending, created, createdLate, leaveR
     here.current = true;
     return () => void (here.current = false);
   }, []);
+  const [sameReader] = React.useState(sameScope);
   const [working, setWorking] = React.useState(false);
   const { askBeforeLeaving, leave } = useLeaveQuestion();
   React.useImperativeHandle(leaveRef, () => leave, [leave]);
@@ -28,7 +29,7 @@ export function SourceVisit({ Step, scope, pending, created, createdLate, leaveR
   const ifHere =
     <A extends unknown[]>(run: (...args: A) => void) =>
     (...args: A) => {
-      if (here.current) run(...args);
+      if (here.current && sameReader()) run(...args);
     };
   return (
     <Step
@@ -37,13 +38,15 @@ export function SourceVisit({ Step, scope, pending, created, createdLate, leaveR
       scope={scope(frozen)}
       setPending={setWorking}
       askBeforeLeaving={askBeforeLeaving}
-      created={(project) => (here.current ? created : createdLate)(project)}
+      created={(project) => {
+        if (sameReader()) (here.current ? created : createdLate)(project);
+      }}
       back={ifHere(() => leave(back))}
       patch={ifHere(patch)}
       go={ifHere(go)}
       pickRepo={ifHere(pickRepo)}
       createFromGitUrl={async (input) => {
-        if (here.current) await createFromGitUrl(input);
+        if (here.current && sameReader()) await createFromGitUrl(input);
       }}
     />
   );

@@ -48,6 +48,7 @@ export function CloneToStep({
       <PaletteInput
         icon={<Folder className="size-4 shrink-0 text-muted-foreground-2" />}
         value={path}
+        readOnly={pending}
         onChange={(e) => onPathChange(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.nativeEvent.isComposing) {
@@ -233,12 +234,18 @@ export function CreateStep({
       ? `${target?.name ?? "Machine"} · ${folders.length} folders`
       : `${target?.name ?? "Machine"} · ${compactPath(path)}`;
 
+  // What is being created was already sent: its settings can't be changed any more.
+  const unlessPending = (run: () => void) => () => {
+    if (!pending) run();
+  };
+  const changeLocation = unlessPending(onChangeLocation);
+  const changeBranch = unlessPending(onChangeBranch);
   type Row = { id: "create" | "location" | "branch"; run: () => void };
   const rows: Row[] = [
     { id: "create", run: onSubmit },
-    { id: "location", run: onChangeLocation },
+    { id: "location", run: changeLocation },
     ...(hasBranches
-      ? [{ id: "branch" as const, run: onChangeBranch }]
+      ? [{ id: "branch" as const, run: changeBranch }]
       : []),
   ];
   const cursor = useCursor(rows.length, "create");
@@ -247,6 +254,7 @@ export function CreateStep({
     <>
       <PaletteInput
         value={draft.name}
+        readOnly={pending}
         onChange={(e) => onNameChange(e.target.value)}
         onKeyDown={(e) =>
           listKeys(e, cursor, {
@@ -290,8 +298,8 @@ export function CreateStep({
           tabIndex={-1}
           data-index={1}
           onMouseMove={() => cursor.active !== 1 && cursor.setActive(1)}
-          onClick={onChangeLocation}
-          className={cn(ROW, cursor.active === 1 && "bg-popover-hover")}
+          onClick={changeLocation}
+          className={cn(ROW, cursor.active === 1 && "bg-popover-hover", pending && "opacity-60")}
         >
           {onCloud ? (
             <Cloud className="size-4 shrink-0 text-muted-foreground-2" />
@@ -341,8 +349,8 @@ export function CreateStep({
             tabIndex={-1}
             data-index={2}
             onMouseMove={() => cursor.active !== 2 && cursor.setActive(2)}
-            onClick={onChangeBranch}
-            className={cn(ROW, cursor.active === 2 && "bg-popover-hover")}
+            onClick={changeBranch}
+            className={cn(ROW, cursor.active === 2 && "bg-popover-hover", pending && "opacity-60")}
           >
             <GitBranch className="size-4 shrink-0 text-muted-foreground-2" />
             <span className="min-w-0 flex-1 truncate text-foreground">
