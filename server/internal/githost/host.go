@@ -224,7 +224,8 @@ type TurnRequest struct {
 	Cloud    bool // a sandbox or a cloud machine, else a computer that others use too
 }
 
-// PushBy is who a push would happen for.
+// PushBy is who a push would happen for. "The person" includes an agent in a turn that they are confirmed to have caused, and an
+// agent on their own computer that calls with their sign-in and doesn't say that it is one.
 type PushBy string
 
 const (

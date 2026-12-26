@@ -235,7 +235,7 @@ func TestAnAddedHostAnswersForItself(t *testing.T) {
 	if rec := f.call("POST", "/api/git-hosts/tokens", f.session(f.ada), `{"host":"code.example.test","token":"x"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Example Code") {
 		t.Errorf("a token for it: %d %s", rec.Code, rec.Body)
 	}
-	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.Enabled {
+	if info := f.srv.CloudRepoInfo(f.ctx, protocol.Project{WorkspaceID: f.ws, RepoURL: madeUpRepo}); info.Enabled || !info.NoSnapshots {
 		t.Error("its code goes into a snapshot")
 	}
 }

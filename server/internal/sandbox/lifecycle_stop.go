@@ -18,7 +18,8 @@ type Actor struct {
 	ID   string
 	// Person is who a turn acts for, when ID is its thread.
 	Person string
-	// Confirmed: a user is known to have asked for it themself. An agent on their computer has their sign-in too.
+	// Confirmed: a user is known to have asked for it, themself or through an agent in a turn that they caused. An agent on
+	// their computer has their sign-in too, so one that doesn't name its thread can't be told apart from them.
 	Confirmed bool
 }
 

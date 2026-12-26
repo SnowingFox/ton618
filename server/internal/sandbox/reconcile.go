@@ -186,12 +186,6 @@ func (s *Service) reconcileOne(ctx context.Context, r db.CloudSandboxRow, now ti
 			return
 		}
 	}
-	if !busy && r.PauseError != "" && r.SaveOutcome == db.CloudSaveWaits { // it can't be paused, so its date counts here
-		s.endWaiting(ctx, r)
-		if cur, err := s.db.GetCloudSandbox(ctx, r.ID); err != nil || cur.StateVersion != r.StateVersion {
-			return
-		}
-	}
 	switch {
 	case s.lastSaveDue(r):
 		s.lastSave(ctx, r)
@@ -258,8 +252,8 @@ func (s *Service) pastDate(r db.CloudSandboxRow) bool {
 // endPastDate ends a used sandbox whose date has passed, right after the save that found r, when the database permits it. Without a result of its last save, a
 // proof or a warning it stays. A spare one has no date: it stays until an operator decides.
 func (s *Service) endPastDate(ctx context.Context, r db.CloudSandboxRow) bool {
-	if !s.pastDate(r) ||
-		(r.SaveOutcome != db.CloudSaveSaved && (r.SaveOutcome != db.CloudSaveRefused || r.WarnedAt == nil)) {
+	warned := r.WarnedAt != nil && (r.SaveOutcome == db.CloudSaveRefused || r.SaveOutcome == db.CloudSaveWaits)
+	if !s.pastDate(r) || r.SaveOutcome != db.CloudSaveSaved && !warned {
 		return false
 	}
 	_, err := s.endAt(ctx, r.ID, r.StateVersion, db.CloudPermitDate, db.CloudDiskUse{}, Actor{Kind: protocol.CloudActorPolicy}, protocol.CloudEndRetention)

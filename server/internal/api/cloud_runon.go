@@ -263,7 +263,7 @@ func (s *Server) CloudRepoInfo(ctx context.Context, proj protocol.Project) sandb
 		}
 	}
 	if ref, err := githost.ParseURL(proj.RepoURL); err == nil && !s.gitHostRegistry().Can(ref).Snapshots {
-		info.Enabled = false // its host doesn't want its code in a snapshot
+		info.Enabled, info.NoSnapshots = false, true
 	}
 	template := ""
 	if s.cloud != nil {

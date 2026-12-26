@@ -33,6 +33,14 @@ func TestWhoAsksForASandboxAction(t *testing.T) {
 			t.Errorf("%s: %+v, want confirmed %v", name, got, c.confirmed)
 		}
 	}
+	// In a turn that she caused, her agent does what she asked for.
+	mustExecAPI(t, f.store, `UPDATE turns SET caused_by = $2 WHERE id = $1`, agent.turn, f.ada)
+	r := httptest.NewRequest("POST", "/api/cloud/sandboxes/sbx_1/save", nil)
+	r.Header.Set(ActingThreadHeader, agent.thread)
+	r = r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.ws, UserID: f.ada}))
+	if got := f.srv.askedBy(r, f.srv.cloudCallerOf(r)); !got.Confirmed {
+		t.Errorf("her agent in a turn that she caused: %+v", got)
+	}
 }
 
 // A host may answer only what the person asks themself. So what it told them isn't shown in a turn that somebody else caused.

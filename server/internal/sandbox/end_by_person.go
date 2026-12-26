@@ -151,7 +151,7 @@ func (s *Service) toldWhy(ctx context.Context, r db.CloudSandboxRow, why error) 
 // a turn is no such save.
 func (s *Service) savesFirst(r db.CloudSandboxRow) bool {
 	if r.Spare || r.SaveOutcome == db.CloudSaveRefused || r.SaveOutcome == db.CloudSaveWaits || r.SaveOutcome == db.CloudSaveUnproven ||
-		(r.SaveFailure > 0 && r.SaveTries > 0 && r.StateReason != protocol.CloudStateLeftOut) {
+		(r.SaveFailure > 0 && r.SaveTries > 0 && r.StateReason != protocol.CloudStateLeftOut && r.StateReason != protocol.CloudStateWaits) {
 		return false
 	}
 	switch r.State {

@@ -109,13 +109,10 @@ func (s *Service) waits(ctx context.Context, r db.CloudSandboxRow) error {
 	return ask.WaitsForPerson(ctx, ids)
 }
 
-// noteWaits records that the work of r's last use waits for its person, without a look into the sandbox. What is known about
-// it already stays, word for word.
+// noteWaits records that the work of r's last use waits for its person, without a look into the sandbox. What an earlier look
+// found isn't said again: the work may have changed since.
 func (s *Service) noteWaits(ctx context.Context, r db.CloudSandboxRow, why error) db.CloudSandboxRow {
 	text := notSavedText(why)
-	if r.StateReason == protocol.CloudStateWaits && r.Error != "" {
-		text = r.Error
-	}
 	out, err := s.db.FinishCloudSave(ctx, r.ID, db.CloudSaveResult{Use: r.UseCount, Outcome: db.CloudSaveWaits, Why: text})
 	if err != nil {
 		s.logSandbox(r, "record that its work waits for its person: %v", err)
