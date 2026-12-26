@@ -37,19 +37,34 @@ func (e *deviceAwayError) Error() string { return e.message }
 // onDevice: the turn runs on someone's own computer, through its daemon.
 func onDevice(t protocol.ExecutionTarget) bool { return t.NodeID != "" && !remoteTarget(t) }
 
+// asksDevice reports whether a turn on t asks its computer for a sign of life before it does anything (deviceReady).
+func (c *Coordinator) asksDevice(t protocol.ExecutionTarget) bool {
+	_, ok := c.nodes.(deviceConnections)
+	return ok && onDevice(t)
+}
+
 // expectsDevice reports whether a turn may start although its computer is not connected right now.
 func (c *Coordinator) expectsDevice(ctx context.Context, thread protocol.Thread, nodeID string) bool {
 	conns, ok := c.nodes.(deviceConnections)
 	return ok && nodeID != "" && conns.Expects(nodeID) && c.nodeAllowedFor(ctx, thread, nodeID, nil) == nil
 }
 
-// deviceReady returns once the turn's computer answers.
+// deviceReady returns once the turn's computer answers. Before the first answer whatever is sent to the turn is stored
+// (storesMessages, set by startTurn): a message kept in memory would be lost if the turn ends without its agent. Later
+// questions come after drainPending, when nothing is taken into memory any more, so they store only during a wait.
 func (c *Coordinator) deviceReady(ctx context.Context, l *turnLaunch) error {
-	conns, ok := c.nodes.(deviceConnections)
-	if !ok || !onDevice(l.tgtCfg) || (l.execTarget != nil && conns.Answers(ctx, l.tgtCfg.NodeID)) {
+	if !c.asksDevice(l.tgtCfg) {
 		return nil
 	}
-	return c.waitForDevice(ctx, l, conns)
+	conns := c.nodes.(deviceConnections)
+	if l.execTarget == nil || !conns.Answers(ctx, l.tgtCfg.NodeID) {
+		l.m.storesMessages.Store(true)
+		if err := c.waitForDevice(ctx, l, conns); err != nil {
+			return err
+		}
+	}
+	l.m.storesMessages.Store(false)
+	return nil
 }
 
 // startAgent starts the turn's agent. If the connection is lost before the agent can have its prompt, it waits for
@@ -68,9 +83,11 @@ func (c *Coordinator) startAgent(ctx context.Context, l *turnLaunch, req harness
 		case errors.Is(err, harness.ErrMayHaveBegun):
 			return nil, &deviceAwayError{DeviceLabel(l.tgtCfg.Name) + " lost its connection just as the agent was starting, so it may or may not have begun. Check the result, then send a message to continue."}
 		}
+		l.m.storesMessages.Store(true)
 		if err := c.waitForDevice(ctx, l, conns); err != nil {
 			return nil, err
 		}
+		l.m.storesMessages.Store(false)
 	}
 }
 
@@ -78,8 +95,6 @@ func (c *Coordinator) startAgent(ctx context.Context, l *turnLaunch, req harness
 func (c *Coordinator) waitForDevice(ctx context.Context, l *turnLaunch, conns deviceConnections) error {
 	m, nodeID, began := l.m, l.tgtCfg.NodeID, time.Now()
 	log.Printf("turn %s (thread %s): device %s does not answer, the turn waits for it", m.turnID, m.threadID, nodeID)
-	m.storesMessages.Store(true)
-	defer m.storesMessages.Store(false)
 	c.cfgMu.RLock()
 	delay := c.reconnectNotice
 	c.cfgMu.RUnlock()

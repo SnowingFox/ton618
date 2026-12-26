@@ -297,7 +297,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 	placeholder.planMode = turnRecord.PlanMode
 	placeholder.normalizer = norm
 	placeholder.runNode = tgtCfg.NodeID
-	placeholder.storesMessages.Store(isCloudTarget(tgtCfg))
+	placeholder.storesMessages.Store(isCloudTarget(tgtCfg) || c.asksDevice(tgtCfg))
 	c.mu.Unlock()
 	c.cfgMu.RLock()
 	onStart := c.onTurnStarted

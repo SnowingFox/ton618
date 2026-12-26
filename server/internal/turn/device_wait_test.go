@@ -14,6 +14,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hotreload"
 	"github.com/SnowingFox/ton618/server/internal/node"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
@@ -285,6 +286,145 @@ func TestMessagesDuringAWaitForAComputerAreStored(t *testing.T) {
 	}
 	if got := e.messages(th.ID); !slices.Equal(got, []string{"first", "second"}) {
 		t.Fatalf("turns = %q", got)
+	}
+}
+
+// slowAnswer is a silent computer whose answer to question at takes until release.
+type slowAnswer struct {
+	*silentNodes
+	at             int
+	asked, release chan struct{}
+}
+
+func (n *slowAnswer) Answers(ctx context.Context, id string) bool {
+	yes := n.silentNodes.Answers(ctx, id)
+	n.mu.Lock()
+	now := n.silentNodes.asked == n.at
+	n.mu.Unlock()
+	if now {
+		close(n.asked)
+		<-n.release
+	}
+	return yes
+}
+
+// A message that was taken is still there when the turn ends without its agent, also one from the first question, before
+// anybody knows that the computer is silent, and one that the next server passes on.
+func TestNoMessageIsLostWhileAComputerIsAsked(t *testing.T) {
+	const second = "also this"
+	for _, tc := range []struct {
+		name     string
+		at       int
+		peer     bool // sent through the next server
+		handOver bool // the turn ends because its server hands over, else because the computer stays away
+	}{
+		{"first question, away", 1, false, false},
+		{"first question, hand-over", 1, false, true},
+		{"first question, hand-over, next server", 1, true, true},
+		{"waiting, away", 2, false, false},
+		{"waiting, hand-over", 2, false, true},
+		{"waiting, hand-over, next server", 2, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			most := time.Minute
+			if !tc.handOver {
+				most = 50 * time.Millisecond
+			}
+			t.Cleanup(turn.SetDeviceWaitForTest(10*time.Millisecond, most))
+			e := newHoldEnv(t)
+			n := &slowAnswer{&silentNodes{online: true, silent: true, expected: true, stubNodeResolver: stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}}, tc.at, make(chan struct{}), make(chan struct{})}
+			old := e.serverOnNodes(n)
+			th := e.thread(false)
+			if _, err := old.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "first", UserID: db.DefaultUserID}); err != nil {
+				t.Fatal(err)
+			}
+			<-n.asked
+			sender := old
+			if tc.peer {
+				dir, err := os.MkdirTemp("/tmp", "peer") // a socket's path has to be short
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer os.RemoveAll(dir)
+				drain, err := hotreload.StartDrainServer(filepath.Join(dir, "p-4242.sock"), old)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer drain.Close()
+				peers := hotreload.NewPeerHub(hotreload.PeerHubConfig{Dir: dir})
+				defer peers.Close()
+				peers.DiscoverAndAttach(ctx)
+				sender = e.serverOnNodes(n)
+				sender.SetPeerProxy(peers)
+			}
+			res, err := sender.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: second, UserID: db.DefaultUserID})
+			if err != nil || res.Queued == nil {
+				t.Errorf("send = %+v, %v, want it stored", res, err)
+			}
+			if tc.handOver {
+				old.SetCrewWakeForwarder(func(string, string, *protocol.MessageSource) {})
+			} else {
+				n.set(false, false, false)
+			}
+			close(n.release)
+			idle, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := old.WaitThreadIdle(idle, th.ID); err != nil {
+				t.Fatal(err)
+			}
+			e.noneStarted()
+			turns, err := e.store.ListTurns(ctx, th.ID)
+			want := turn.ErrorCodeDeviceOffline
+			if tc.handOver {
+				want = turn.ServerRestartedCode
+			}
+			if err != nil || len(turns) != 1 || turns[0].ErrorCode != want {
+				t.Fatalf("turns = %+v, %v, want one that ended as %s", turns, err, want)
+			}
+			if q, err := e.store.ListThreadQueuedMessages(ctx, th.ID); err != nil || len(q) != 1 || q[0].Message != second {
+				t.Errorf("stored: %+v, %v", q, err)
+			}
+		})
+	}
+}
+
+// The computer answers the first question and is silent at the one right before the agent starts. A message sent then is
+// not confirmed as long as nobody knows where it goes: its sender gets an error, or it is stored.
+func TestAMessageAtTheLastQuestionIsNotLost(t *testing.T) {
+	ctx := context.Background()
+	t.Cleanup(turn.SetDeviceWaitForTest(10*time.Millisecond, time.Minute))
+	e := newHoldEnv(t)
+	n := &slowAnswer{&silentNodes{online: true, expected: true, stubNodeResolver: stubNodeResolver{rt: &stubNodeRuntime{tgt: &stubTarget{}}}}, 2, make(chan struct{}), make(chan struct{})}
+	c := e.serverOnNodes(n)
+	th := e.thread(false)
+	if _, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "first", UserID: db.DefaultUserID}); err != nil {
+		t.Fatal(err)
+	}
+	<-n.asked
+	type sent struct {
+		res turn.SendResult
+		err error
+	}
+	got := make(chan sent, 1)
+	go func() {
+		res, err := c.SendOrSteer(ctx, th.ID, turn.StartTurnInput{Message: "second", UserID: db.DefaultUserID})
+		got <- sent{res, err}
+	}()
+	select {
+	case s := <-got:
+		if s.err == nil && s.res.Queued == nil {
+			t.Fatalf("send = %+v, confirmed but not stored", s.res)
+		}
+		got <- s
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(n.release) // that answer was yes, so the agent starts and takes the message, or its own turn does
+	e.waitStarted()
+	s := <-got
+	e.finish <- struct{}{}
+	if s.err != nil || (s.res.Steer == nil && s.res.Queued == nil) {
+		t.Fatalf("send = %+v, %v", s.res, s.err)
 	}
 }
 
