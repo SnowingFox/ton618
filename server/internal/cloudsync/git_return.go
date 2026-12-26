@@ -20,12 +20,13 @@ import (
 // The new files are complete beside the index before anything changes. Then each old one is moved away, not copied, and the new
 // one is linked to its place, which fails when somebody has made a file there meanwhile. Everything is checked afterwards, also
 // what has to be gone. When a step fails, the very same files go back to their places. A program that had one open can write to it
-// at any time, so the moved ones aren't deleted at the end (git_return_kept.go).
+// at any time, so the moved ones are never deleted (git_return_kept.go).
 const GitReturn = "git_return"
 
 // Returned is how that ended. Neither Stayed nor Unsure: the work is in the folder.
 type Returned struct {
-	// Kept is where the files are that it replaced or deleted, "" when there are none.
+	// Kept is where files are that it took out of the folder, "" when there are none: the ones it replaced or deleted, or with
+	// Stayed the new ones that were there for a moment.
 	Kept string `json:"kept,omitempty"`
 	// Stayed is why the folder is exactly as it was.
 	Stayed string `json:"stayed,omitempty"`
@@ -123,12 +124,11 @@ func returnSteps(ctx context.Context, dir, workFile, leftFile string, q Request,
 			return Returned{Unsure: fmt.Sprintf("%d of its files couldn't be put back. The ones from before are in %s", lost, w.stage)}
 		}
 	}
-	w.keep("new")
-	var why stays
+	out, why := Returned{Stayed: "it couldn't be changed", Kept: w.keep("new")}, stays("")
 	if errors.As(err, &why) {
-		return Returned{Stayed: string(why)}
+		out.Stayed = string(why)
 	}
-	return Returned{Stayed: "it couldn't be changed"}
+	return out
 }
 
 func (w *gitReturn) at(p string) string { return filepath.Join(w.dir, filepath.FromSlash(p)) }
@@ -149,7 +149,6 @@ func (w *gitReturn) prepare(workFile, leftFile string, q Request) error {
 		return stays("its .git folder can't be written")
 	}
 	w.ref = "refs/ton618/return/" + strings.TrimPrefix(filepath.Base(w.stage), stagePrefix)
-	sweepKept(gitDir)
 	for _, d := range []string{"old", "new", "undone"} {
 		if err := os.Mkdir(filepath.Join(w.stage, d), 0o700); err != nil {
 			return err

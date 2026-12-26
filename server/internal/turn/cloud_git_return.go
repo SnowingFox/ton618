@@ -316,7 +316,11 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 		detail += ". The folder it left stays as it is: " + stayed
 	}
 	if kept != "" {
-		detail += ". The files it replaced or deleted there are in " + kept + " for at least 7 days"
+		what := "The files it replaced or deleted there"
+		if stayed != "" {
+			what = "New files that were in it for a moment"
+		}
+		detail += ". " + what + " are in " + kept + ". They stay until you delete that folder"
 	}
 	if ran, _ := c.newerWork(ctx, thread.ID, row.HandoffAt); ran > 0 {
 		detail += ". The sandbox ran on for " + formatAge(ran) + " after that, and it is kept with anything newer"

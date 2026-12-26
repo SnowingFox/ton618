@@ -138,12 +138,17 @@ func (w *roundTrip) all() string {
 	return b.String()
 }
 
-// nothingLeft: no lock and no name of ours is in .git, and only files that may go after their time.
+// nothingLeft: no lock and no name of ours is in .git, and only files that were taken out of the folder, with their list.
 func (w *roundTrip) nothingLeft() {
 	w.t.Helper()
 	for _, stage := range w.stages() {
-		if _, err := os.Lstat(filepath.Join(stage, keptList)); err != nil {
-			w.t.Errorf("left in .git: %v", err)
+		var names []string
+		files, _ := os.ReadDir(stage)
+		for _, f := range files {
+			names = append(names, f.Name())
+		}
+		if !slices.Equal(names, []string{beforeList, "old"}) && !slices.Equal(names, []string{"new", newList}) {
+			w.t.Errorf("left in %s: %q", stage, names)
 		}
 	}
 	if refs := run(w.t, w.repo, "for-each-ref", "refs/ton618"); refs != "" {

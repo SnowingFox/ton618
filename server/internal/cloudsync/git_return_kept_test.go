@@ -125,12 +125,13 @@ func TestAWriteAfterTheReturn(t *testing.T) {
 			}
 			return nil
 		}
-		if got := w.back(); got.Stayed == "" || got.Unsure != "" {
+		got := w.back()
+		if got.Stayed == "" || got.Unsure != "" || got.Kept == "" {
 			t.Fatalf("%+v", got)
 		}
 		write(t, f)
-		if has := w.with(); len(has) != 1 || !strings.Contains(has[0], stagePrefix) {
-			t.Errorf("the line is in %q", has)
+		if has := w.with(); len(has) != 1 || !strings.HasPrefix(filepath.Join(w.repo, has[0]), got.Kept+string(filepath.Separator)) || !strings.Contains(read(t, got.Kept, newList), "cloud/deep/made.txt") {
+			t.Errorf("the line is in %q, and the thread says %+v", has, got)
 		}
 		w.nothingLeft()
 	})
@@ -160,51 +161,31 @@ func TestAnUndoDeletesNoFileOfTheirs(t *testing.T) {
 	}
 }
 
-// What was kept goes with a later return, after its time, and only when nobody has written to it.
-func TestKeptFilesGoAfterTheirTime(t *testing.T) {
-	trip := newRoundTrip(t)
-	old := time.Now().Add(-keepReturned - time.Hour)
-	for name, c := range map[string]struct {
-		then  func(t *testing.T, stage string)
-		stays bool
-	}{
-		"its time is over":    {func(*testing.T, string) {}, false},
-		"it isn't over yet":   {func(t *testing.T, s string) { age(t, s, time.Now().Add(-keepReturned+time.Hour)) }, true},
-		"one was written to":  {func(t *testing.T, s string) { write(t, opened(t, filepath.Join(s, "old", first(t, s)))) }, true},
-		"one came to it":      {func(t *testing.T, s string) { put(t, s, "old/mine", "mine\n") }, true},
-		"no certain end":      {func(t *testing.T, s string) { _ = os.Remove(filepath.Join(s, keptList)) }, true},
-		"a list without them": {func(t *testing.T, s string) { put(t, s, keptList, ""); age(t, s, old) }, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			w := trip.again(t)
-			got := w.back()
-			w.wantBack(got)
-			age(t, got.Kept, old)
-			c.then(t, got.Kept)
-			sweepKept(filepath.Join(w.repo, ".git"))
-			if _, err := os.Lstat(got.Kept); (err == nil) != c.stays {
-				t.Errorf("stays: %v, %v", c.stays, err)
-			}
-			if _, err := os.Lstat(filepath.Join(w.repo, ".git", "HEAD")); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-}
-
-func age(t *testing.T, stage string, to time.Time) {
-	t.Helper()
-	if err := os.Chtimes(filepath.Join(stage, keptList), to, to); err != nil {
+// Nothing deletes what was kept, however old it is: a program can write to it while somebody looks whether it did (TH-2784's
+// review). A later return leaves it alone.
+func TestKeptFilesStayForGood(t *testing.T) {
+	w := newRoundTrip(t)
+	draft := opened(t, filepath.Join(w.repo, "draft.txt"))
+	first := w.back()
+	w.wantBack(first)
+	if err := filepath.WalkDir(first.Kept, func(p string, _ fs.DirEntry, err error) error {
+		old := time.Now().AddDate(-1, 0, 0)
+		return errors.Join(err, os.Chtimes(p, old, old))
+	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func first(t *testing.T, stage string) string {
-	t.Helper()
-	files, err := os.ReadDir(filepath.Join(stage, "old"))
-	if err != nil || len(files) == 0 {
-		t.Fatal(files, err)
+	if later := w.back(); later.Stayed == "" || later.Kept != "" { // the folder has the work of the first one now
+		t.Fatalf("%+v", later)
 	}
-	return files[0].Name()
+	write(t, draft)
+	if got := w.with(); len(got) != 1 || !strings.HasPrefix(filepath.Join(w.repo, got[0]), first.Kept+string(filepath.Separator)) {
+		t.Errorf("the line is in %q", got)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(read(t, first.Kept, beforeList)), "\n") {
+		at, name, _ := strings.Cut(line, "\t")
+		if _, err := os.Lstat(filepath.Join(first.Kept, at)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	w.nothingLeft()
 }

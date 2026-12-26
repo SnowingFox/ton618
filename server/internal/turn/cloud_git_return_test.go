@@ -174,7 +174,7 @@ func TestCloudWorkGoesBackToItsDevice(t *testing.T) {
 		}
 		// A program can have one of the old files open. They are kept, and the thread says where.
 		kept, _ := filepath.Glob(filepath.Join(dev, ".git", "ton618-return-*"))
-		if len(kept) != 1 || !strings.Contains(th.CheckoutStatus.Steps[0].Detail, "The files it replaced or deleted there are in "+kept[0]+" for at least 7 days") {
+		if len(kept) != 1 || !strings.Contains(th.CheckoutStatus.Steps[0].Detail, "The files it replaced or deleted there are in "+kept[0]+". They stay until you delete that folder") {
 			t.Fatalf("%v, and the thread says %+v", kept, th.CheckoutStatus.Steps)
 		}
 		var had []string
