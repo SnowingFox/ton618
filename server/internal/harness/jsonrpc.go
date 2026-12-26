@@ -225,6 +225,9 @@ func (c *jsonRPCConn) writeLineAs(w *inputWrite, v any) error {
 func (c *jsonRPCConn) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	result, err := c.call(ctx, method, params)
 	if err != nil {
+		if c.proc.ConnectionLost() {
+			err = fmt.Errorf("%w: %w", target.ErrConnectionLost, err)
+		}
 		return nil, c.callFailed(method, err)
 	}
 	return result, nil

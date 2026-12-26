@@ -43,7 +43,8 @@ type managedTurn struct {
 	stopped atomic.Bool
 	// storesMessages: what is sent to the turn is stored and becomes the next turn. A Cloud turn does that until it
 	// holds its sandbox: kept in memory, a message would be lost when the server stops or hands over during a wait
-	// (waitForGitHost, waitForPlace), and nobody knows before that whether there will be one.
+	// (waitForGitHost, waitForPlace), and nobody knows before that whether there will be one. The same while a turn
+	// waits for its computer (waitForDevice).
 	storesMessages atomic.Bool
 	// runLimit is set when its cloud sandbox has run for as long as it may (cloud_run_limit.go).
 	runLimit atomic.Pointer[sandbox.RunLimit]

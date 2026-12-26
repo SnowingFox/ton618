@@ -133,7 +133,7 @@ func foldPending(ctx context.Context, norm *Normalizer, turnID string, input *St
 // queueWhilePreparing queues a message on the thread's turn while that turn is still preparing
 // (machine wake, clone, worktree). ok is false when there is no such turn, or when it acts as
 // another user than sender (TON-107: its prompt would carry this message with their keys). A turn that
-// asks its Git host for access refuses the message (managedTurn.storesMessages): the caller, perhaps the next server, stores it.
+// waits for its Git host, a place or its computer refuses the message (managedTurn.storesMessages): the caller, perhaps the next server, stores it.
 func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender, text string, attachments []protocol.TurnAttachment, source *protocol.MessageSource, intent protocol.TurnIntent, replyTo *protocol.TurnReplyRef) (protocol.SteerReceipt, bool, error) {
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return protocol.SteerReceipt{}, false, nil
@@ -141,8 +141,9 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	c.mu.RLock()
 	m := c.active[threadID]
 	var turnID string
+	starting := false
 	if m != nil {
-		turnID = m.turnID
+		turnID, starting = m.turnID, m.active == nil
 	}
 	c.mu.RUnlock()
 	if m == nil || turnID == "" || !inputAllowed(m.actingUser, sender) || !m.causeJoins(auth.CauseFrom(ctx)) {
@@ -151,8 +152,8 @@ func (c *Coordinator) queueWhilePreparing(ctx context.Context, threadID, sender,
 	if err := c.checkPlanSteer(ctx, threadID, sender, source); err != nil {
 		return protocol.SteerReceipt{}, false, err
 	}
-	if m.storesMessages.Load() && c.canQueue() { // set together with turnID
-		return protocol.SteerReceipt{}, false, fmt.Errorf("%w: its turn asks the Git host for access", harness.ErrInputRefused)
+	if (m.storesMessages.Load() || starting && !m.preparing() && m.device.waiting()) && c.canQueue() { // set together with turnID
+		return protocol.SteerReceipt{}, false, fmt.Errorf("%w: its turn waits before its agent starts", harness.ErrInputRefused)
 	}
 	id, ok := m.queuePending(harness.MessageText(text), attachments, source, steerFromPerson(ctx, source), intent, replyTo)
 	if !ok {

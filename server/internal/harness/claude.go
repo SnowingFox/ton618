@@ -139,6 +139,9 @@ func (r *ClaudeRunner) StartTurn(ctx context.Context, execTarget target.Executio
 		cancelCtx()
 		_ = proc.Cancel()
 		cleanupMCP()
+		if proc.ConnectionLost() { // Claude never got a whole prompt
+			err = fmt.Errorf("%w: %w", target.ErrConnectionLost, err)
+		}
 		return nil, fmt.Errorf("write initial frames to claude stdin: %w", err)
 	}
 

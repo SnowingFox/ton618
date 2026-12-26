@@ -107,7 +107,7 @@ func (n *RemoteDaemonNode) StartPTY(ctx context.Context, spec PTYSpec) (PTYSessi
 	if n.closed {
 		n.mu.Unlock()
 		rp.queue.stop()
-		return nil, errors.New("remote daemon disconnected")
+		return nil, errRemoteDisconnected
 	}
 	if n.ptys == nil {
 		n.ptys = make(map[string]*remotePTY)
@@ -175,7 +175,7 @@ func (n *RemoteDaemonNode) StartPTY(ctx context.Context, spec PTYSpec) (PTYSessi
 		return nil, startCtx.Err()
 	case <-n.doneCh:
 		cleanup()
-		return nil, errors.New("remote daemon disconnected")
+		return nil, errRemoteDisconnected
 	}
 }
 

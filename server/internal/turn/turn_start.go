@@ -240,12 +240,13 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		if errors.Is(nerr, ErrNodeNotAllowed) {
 			return protocol.TurnRecord{}, nerr
 		}
-		if nerr != nil {
+		if nerr != nil && !c.expectsDevice(ctx, thread, tgtCfg.NodeID) {
 			return protocol.TurnRecord{}, fmt.Errorf("node %s is offline", tgtCfg.NodeID)
 		}
-		execTarget, err = rt.Target(tgtCfg)
-		if err != nil {
-			return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+		if nerr == nil { // else launchTurn waits for it
+			if execTarget, err = rt.Target(tgtCfg); err != nil {
+				return protocol.TurnRecord{}, fmt.Errorf("build execution target %s: %w", tgtCfg.ID, err)
+			}
 		}
 	}
 	runner := c.registry.GetOrDefault(thread.Harness)

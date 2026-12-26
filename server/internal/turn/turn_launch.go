@@ -51,6 +51,10 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	var machineCLI machineCLIPath
 
 	l.gitTarget = l.tgtCfg
+	if err := c.deviceReady(ctx, &l); err != nil {
+		c.failBeforeAgent(ctx, l, err)
+		return
+	}
 	ctx = gitperson.With(ctx, GitPerson(ctx, c.store, thread, input.UserID, input.Source))
 	if !c.checkGitAccess(ctx, l, thread, res) {
 		return
@@ -227,16 +231,14 @@ func (c *Coordinator) launchTurn(turnCtx context.Context, l turnLaunch) {
 	l.m.carried.Store(carry.carried)
 	makeCallbacks := c.buildTurnCallbacksFactory(thread, turnRecord, turnReq, l.m, norm, assembled.readOnly)
 	harnessStart := time.Now()
-	active, err := l.runner.StartTurn(ctx, execTarget, forAgent(turnReq, l.m.projectVars), makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != ""))
+	active, err := c.startAgent(ctx, &l, turnReq, func() harness.Callbacks {
+		return makeCallbacks(strings.TrimSpace(turnReq.ProviderSessionID) != "")
+	})
 	if err != nil {
-		if ctx.Err() != nil {
-			c.failLaunch(l, "", nil)
-			return
-		}
-		startErr := fmt.Errorf("start harness turn: %w", err)
-		c.failLaunch(l, classifyLaunchFailure(tgtCfg.MachineID != "", "start_turn_failed", startErr), startErr)
+		c.failBeforeAgent(ctx, l, err)
 		return
 	}
+	execTarget = l.execTarget // a new one when the computer was away meanwhile
 
 	c.notesRead(l)
 	c.agentWasTold(context.WithoutCancel(ctx), thread.ID, cutNote)
