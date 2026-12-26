@@ -14,7 +14,7 @@ describe("carried work (TON-372)", () => {
   });
 
   test("the way back is said before a device is picked", () => {
-    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. The work goes into a new worktree there. Your folder on Studio Mac stays as it is.");
+    expect(moveToDeviceText(work, false)).toBe("The next message runs on the device you pick. If nothing changed in your folder on Studio Mac and everything was saved, the work goes back into it. Otherwise it goes into a new worktree, and your folder stays as it is.");
     expect(moveToDeviceText({ ...work, carried: false }, false)).toContain("Uncommitted work is saved");
     expect(moveToDeviceText(undefined, true)).toContain(".cloud files");
   });

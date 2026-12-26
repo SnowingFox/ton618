@@ -22,7 +22,7 @@ export function moveToDeviceText(changes: ThreadCloudChanges | undefined, isFold
   }
   if (!changes?.carried) return "The next message runs on the device. Uncommitted work is saved before the sandbox ends.";
   const from = changes.sourceDeviceName?.trim() || "your device";
-  return `The next message runs on the device you pick. The work goes into a new worktree there. Your folder on ${from} stays as it is.`;
+  return `The next message runs on the device you pick. If nothing changed in your folder on ${from} and everything was saved, the work goes back into it. Otherwise it goes into a new worktree, and your folder stays as it is.`;
 }
 
 /** How the work goes back: a thread keeps its own way when its project gets or loses a Git address later (TON-368). */

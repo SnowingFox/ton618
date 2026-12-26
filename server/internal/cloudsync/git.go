@@ -241,6 +241,9 @@ func bundle(ctx context.Context, dir, file string, q Request, s *Summary) error 
 	if err != nil {
 		return err
 	}
+	if q.Kind == Git {
+		g.sayGone(src, r, work, s)
+	}
 	hash := sha256.Sum256([]byte(base + ":" + head + ":" + index + ":" + work))
 	s.ManifestHash = hex.EncodeToString(hash[:])
 
@@ -343,15 +346,23 @@ type overlayNote struct {
 
 const overlayNoteFile = "cloud-overlay.json"
 
-// arrived lists the untracked files that came with an overlay. Best effort: it only names files, it decides nothing.
-func (g git) arrived() []string {
+// note reads it, empty in a checkout that nothing came into.
+func (g git) note() (note overlayNote) {
 	dir, err := g.cmd("rev-parse", "--absolute-git-dir")
 	if err != nil {
-		return nil
+		return note
 	}
 	b, err := os.ReadFile(filepath.Join(dir, overlayNoteFile))
-	var note overlayNote
-	if err != nil || json.Unmarshal(b, &note) != nil || note.Work == "" {
+	if err != nil || json.Unmarshal(b, &note) != nil {
+		return overlayNote{}
+	}
+	return note
+}
+
+// arrived lists the untracked files that came with an overlay. Best effort: it only names files, it decides nothing.
+func (g git) arrived() []string {
+	note := g.note()
+	if note.Work == "" {
 		return nil
 	}
 	names, err := g.names("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=A", "-z", note.Work+"^", note.Work, "--")
@@ -359,4 +370,35 @@ func (g git) arrived() []string {
 		return nil
 	}
 	return slices.DeleteFunc(names, func(p string) bool { return p == "" || !safe(p) })
+}
+
+// maxDeletedNames is how many deletions a sandbox names. With more it names none, and the work goes into a new worktree.
+const maxDeletedNames = 5000
+
+// sayGone looks at each file that came into this checkout and that work doesn't have: one that isn't on the disk was deleted,
+// any other is only left out.
+func (g git) sayGone(src git, r *os.Root, work string, s *Summary) {
+	note := src.note()
+	if note.Work == "" {
+		return
+	}
+	names, err := g.names("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-only", "--diff-filter=D", "-z", note.Work, work, "--")
+	if err != nil {
+		return
+	}
+	for _, p := range names {
+		if !safe(p) {
+			continue
+		}
+		if _, err := r.Lstat(p); errors.Is(err, os.ErrNotExist) {
+			s.Deleted = append(s.Deleted, p)
+		} else {
+			s.Skipped = append(s.Skipped, p)
+		}
+	}
+	if len(s.Deleted) > maxDeletedNames {
+		s.Deleted = nil
+	}
+	slices.Sort(s.Skipped)
+	s.Skipped = slices.Compact(s.Skipped)
 }

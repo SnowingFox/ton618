@@ -144,6 +144,11 @@ type Summary struct {
 	LeftOut      []string `json:"leftOut,omitempty"`      // the first maxLeftOutNames names
 	LeftOutCount int      `json:"leftOutCount,omitempty"` // all of them
 	names        bool
+	// Deleted are the files that came into this sandbox and aren't on its disk any more, in its own words. A file that is only
+	// missing from a bundle isn't one: it may be left out. Older agents don't say it.
+	Deleted []string `json:"deleted,omitempty"`
+	// Branch is the server's own note: what was checked out on the device when this left it.
+	Branch string `json:"branch,omitempty"`
 	// NotNewest is the server's own note on a stored copy: why the work that came after it isn't in it.
 	NotNewest string `json:"notNewest,omitempty"`
 }

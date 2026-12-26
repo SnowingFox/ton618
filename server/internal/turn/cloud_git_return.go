@@ -17,8 +17,59 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
 
-// Git work that a person brought into the cloud goes back to their device with the thread, in a new worktree (TON-372). Their own
-// folder there stays exactly as it is.
+// Git work that a person brought into the cloud goes back to their device with the thread (TON-372): into the folder it left when
+// everything about it is certain, else into a new worktree, and then their folder stays exactly as it is.
+
+// keepLeft remembers what left the device, and on which branch. The bundle of the thread's newest work takes the place of
+// HandoffBlobKey later.
+func keepLeft(row *db.CloudThreadSyncRow, pull *cloudsync.PullResult, branch string) {
+	row.BaseBlobKey, row.BaseSHA256, row.BaseSummary, row.BaseUploadedAt = pull.BlobKey, pull.ArchiveSHA256, pull.Summary, row.HandoffAt
+	row.BaseSummary.Branch = branch
+	row.BaseSourceTargetID, row.BaseSourceDeviceName, row.BaseSourcePath = row.HandoffSourceTargetID, row.HandoffSourceDeviceName, row.HandoffSourcePath
+}
+
+// branchOnDevice is the branch that is checked out in the folder local work comes from, "" when nobody can say it.
+func (c *Coordinator) branchOnDevice(ctx context.Context, device node.CloudSyncRuntime, tgt protocol.ExecutionTarget, row db.CloudThreadSyncRow) string {
+	rt, ok := device.(node.NodeRuntime)
+	if !ok {
+		return ""
+	}
+	live, err := rt.Target(tgt)
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	head, err := target.Git(live).GitHead(ctx, row.HandoffSourcePath)
+	if err != nil {
+		return ""
+	}
+	return head.Branch
+}
+
+// whyNotBackInto says why the work can't go into the folder it left ("" = it can, as far as anybody can say without changing
+// it). Anything that isn't known is a reason.
+func (c *Coordinator) whyNotBackInto(ctx context.Context, device node.CloudSyncRuntime, row db.CloudThreadSyncRow, thread protocol.Thread) string {
+	left, now := row.BaseSummary, row.HandoffSummary
+	switch {
+	case row.BaseBlobKey == "" || left.ManifestHash == "" || left.Branch == "" || row.BaseSourcePath != row.HandoffSourcePath || row.BaseSourceTargetID != row.HandoffSourceTargetID:
+		return "it isn't known what left it"
+	case len(left.Skipped)+left.Secrets+len(now.Skipped)+now.Secrets+now.LeftOutCount > 0:
+		return "some files weren't copied"
+	case !c.savedLast(ctx, thread.ID, row.HandoffAt):
+		return "the sandbox may have newer work than the last save"
+	case !c.nobodyWorksIn(ctx, thread, row.BaseSourceTargetID, row.BaseSourcePath):
+		return "another thread works in it"
+	case deviceNeedsUpdate(device) != "":
+		return "ton618 there can't say whether it has changed"
+	}
+	// The device packs its folder again by the same rules. Any other answer, also none, is a changed folder.
+	is, err := cloudsync.LookAtGit(ctx, device.CloudSync, cloudsync.Request{Dir: row.BaseSourcePath, Branch: left.Branch, Base: left.Base, Limits: cloudsync.Policy()})
+	if err != nil || is.ManifestHash != left.ManifestHash {
+		return "it has changed since"
+	}
+	return ""
+}
 
 // noteNotNewest marks what is stored of the thread's work as older than the work in the sandbox. The next copy that is stored
 // has no mark.
@@ -98,6 +149,41 @@ func (c *Coordinator) ranAfter(ctx context.Context, threadID string, saved *time
 	return 0
 }
 
+// savedLast reports that nothing can be newer than what was stored at saved. Not known is a no.
+func (c *Coordinator) savedLast(ctx context.Context, threadID string, saved *time.Time) bool {
+	live, ok := c.store.(liveSandboxStore)
+	if !ok || saved == nil {
+		return false
+	}
+	if _, err := live.GetLiveThreadSandbox(ctx, threadID); err != nil {
+		return errors.Is(err, db.ErrNotFound) // it has ended: only what was saved is left
+	}
+	return c.ranAfter(ctx, threadID, saved) == 0
+}
+
+// nobodyWorksIn reports that no other thread's agent runs in the folder. Not known is a no.
+func (c *Coordinator) nobodyWorksIn(ctx context.Context, thread protocol.Thread, targetID, dir string) bool {
+	in, ok := c.store.(interface {
+		ListThreadIDsInDir(ctx context.Context, workspaceID, targetID, dir string) ([]string, error)
+	})
+	if !ok {
+		return false
+	}
+	ids, err := in.ListThreadIDsInDir(ctx, thread.WorkspaceID, targetID, dir)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if id == thread.ID {
+			continue
+		}
+		if other, err := c.store.GetThread(ctx, id); err != nil || other.Status == protocol.ThreadStatusRunning || c.ActiveTurnID(id) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // storeSync stores row also when the time for a save has run out.
 func storeSync(ctx context.Context, ss CloudSyncStore, row db.CloudThreadSyncRow) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -157,7 +243,21 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 		return later("the saved work couldn't be read. Download it from the Cloud menu", fmt.Errorf("read the saved work: %w", err))
 	}
 	defer saved.Close()
-	at, err := target.ReturnGitWork(ctx, live, target.GitWorkReturn{Repo: repo, Work: saved, Branch: thread.Branch})
+	unlock := c.checkouts.locks.lock("return\x00" + targetID + "\x00" + repo) // one return at a time looks at a folder and writes into it
+	defer unlock()
+	work, stayed := target.GitWorkReturn{Repo: repo, Work: saved, Branch: thread.Branch}, ""
+	if targetID == row.HandoffSourceTargetID && row.HandoffSourcePath != "" {
+		if stayed = c.whyNotBackInto(ctx, device, row, thread); stayed == "" {
+			left, err := blobs.Get(ctx, row.BaseBlobKey)
+			if err != nil {
+				stayed = "it isn't known what left it"
+			} else {
+				defer left.Close()
+				work.Original = &target.OriginalFolder{Left: left, Branch: row.BaseSummary.Branch, Deleted: row.HandoffSummary.Deleted}
+			}
+		}
+	}
+	at, err := target.ReturnGitWork(ctx, live, work)
 	if err != nil {
 		return later("couldn't write the work on "+name+". Download it from the Cloud menu", err)
 	}
@@ -178,12 +278,19 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	row.ChangesetAppliedAt, row.ChangesetApplyResult, row.PendingReturnTargetID = &now, &res, ""
 	row.GitImported = false                        // it lives on the device now: the next sandbox gets what the person brings then
 	row.HandoffBlobKey, row.HandoffSHA256 = "", "" // and never this state again, also when the device is offline then
+	row.BaseBlobKey, row.BaseSHA256, row.BaseSummary = "", "", cloudsync.Summary{}
 	if _, err := ss.UpsertCloudThreadSync(ctx, row); err != nil {
 		return nil, false, err
 	}
-	detail := "in a new worktree on " + name + ", branch " + at.Branch
+	detail := "in " + repo + " on " + name + ", branch " + at.Branch
+	if at.Worktree != "" {
+		detail = "in a new worktree on " + name + ", branch " + at.Branch
+	}
 	if saved := row.HandoffAt; saved != nil {
 		detail += ", as saved " + formatAge(time.Since(*saved)) + " ago"
+	}
+	if stayed = firstNonEmptyStr(stayed, at.Stayed); stayed != "" {
+		detail += ". The folder it left stays as it is: " + stayed
 	}
 	if ran := c.ranAfter(ctx, thread.ID, row.HandoffAt); ran > 0 {
 		detail += ". The sandbox ran on for " + formatAge(ran) + " after that, and it is kept with anything newer"
@@ -239,6 +346,6 @@ func (c *Coordinator) returnBotWork(ctx context.Context, l turnLaunch, thread *p
 	}
 	// Changes of a copied folder wait for the device too. They go to the project, never to the workstream's own folder.
 	c.maybeApplyPendingCloudChanges(ctx, *thread, TurnActingUser(*thread, l.input.UserID), l.tgtCfg, ws.botCheckout.path)
-	ws.effectiveCwd = firstNonEmptyStr(strings.TrimSpace(thread.WorktreePath), ws.effectiveCwd)
+	ws.effectiveCwd = firstNonEmptyStr(namedFolder(*thread), ws.effectiveCwd)
 	return true
 }
