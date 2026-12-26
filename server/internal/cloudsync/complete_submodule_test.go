@@ -128,6 +128,54 @@ func TestCompletePushWithASubmodule(t *testing.T) {
 	}
 }
 
+// A commit was made in the submodule of a second worktree, whose folder was then deleted. Git's record of that worktree still has
+// the only copy, whatever lies at the old path now (TH-2784's review).
+func TestCompletePushAfterAWorktreeIsGone(t *testing.T) {
+	const other = "something else is in the folder of a worktree"
+	clone := func(r *pushRig, second string) {
+		r.git(filepath.Dir(second), "clone", "-q", "-b", "ton/fix", r.remote, second)
+	}
+	for name, tc := range map[string]struct {
+		change func(r *pushRig, second string)
+		doubt  string // "" = everything is saved
+	}{
+		"nothing is there":       {func(*pushRig, string) {}, "a worktree is missing"},
+		"another clone is there": {clone, other},
+		"an empty folder is there": {func(r *pushRig, second string) {
+			if err := os.Mkdir(second, 0o755); err != nil {
+				r.t.Fatal(err)
+			}
+		}, other},
+		"git has lost its path": {func(r *pushRig, _ string) {
+			removeAll(r.t, filepath.Join(r.work, ".git", "worktrees", "second", "gitdir"))
+		}, "git doesn't know where a worktree is"},
+		"git has deleted its record": {func(r *pushRig, _ string) { r.git(r.work, "worktree", "prune") }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, root := cloneWithSubmodule(t)
+			second := filepath.Join(r.work, "second") // inside, so that git finds a repository around an empty folder
+			r.git(r.work, "worktree", "add", "-q", "--detach", second)
+			r.git(second, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init")
+			commitIn(r, filepath.Join(second, "vendor/lib"), "own.txt", "x")
+			removeAll(t, second)
+			tc.change(r, second)
+			alone := func(ctx context.Context, root string) (cloudsync.Proof, error) {
+				return r.push().CompleteOwn(ctx, root, nil)
+			}
+			for how, look := range map[string]func(context.Context, string) (cloudsync.Proof, error){"asked": r.push().Complete, "known": r.push().KnownPushed, "own": alone} {
+				proof, err := look(context.Background(), root)
+				if err != nil {
+					t.Fatalf("%s: %v", how, err)
+				}
+				if proof.Complete() != (tc.doubt == "") || !strings.Contains(proof.Doubt, tc.doubt) {
+					t.Errorf("%s: %+v, want %q", how, proof, tc.doubt)
+				}
+			}
+		})
+	}
+}
+
 // Where threads share a clone, only the submodules of one's own worktree count.
 func TestOwnWorkBesideTheSubmoduleOfAnother(t *testing.T) {
 	r, root := cloneWithSubmodule(t)
@@ -144,5 +192,11 @@ func TestOwnWorkBesideTheSubmoduleOfAnother(t *testing.T) {
 	commitInSubmodule(r)
 	if proof, err := r.push().CompleteOwn(context.Background(), root, others); err != nil || !strings.Contains(proof.Doubt, "a submodule was checked out") {
 		t.Errorf("one's own: %+v, %v", proof, err)
+	}
+	removeAll(t, filepath.Join(r.work, ".git", "modules"))
+	r.git(r.work, "submodule", "--quiet", "deinit", "--all", "-f")
+	removeAll(t, second)
+	if proof, err := r.push().CompleteOwn(context.Background(), root, others); err != nil || !strings.Contains(proof.Doubt, "a submodule was checked out") {
+		t.Errorf("the other thread's folder is gone, and nobody can say whose work is left: %+v, %v", proof, err)
 	}
 }
