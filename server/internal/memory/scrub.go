@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 )
 
 // ErrSecretDetected is returned when a memory entry contains text resembling an API key,
@@ -94,6 +96,9 @@ var placeholderRe = regexp.MustCompile(`(?i)^(?:x+|your[_-].*|example.*|changeme
 func DetectSecret(text string) (string, bool) {
 	if strings.TrimSpace(text) == "" {
 		return "", false
+	}
+	if hiddentoken.Hide(text) != text {
+		return "Ton618 token", true
 	}
 	for _, rule := range secretRules {
 		matches := rule.re.FindAllStringSubmatch(text, -1)

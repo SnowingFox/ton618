@@ -317,7 +317,7 @@ func (s *Server) handleCreateGitHubPull(w http.ResponseWriter, r *http.Request) 
 		prWriteInput
 		githubapp.CreatePullInput
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

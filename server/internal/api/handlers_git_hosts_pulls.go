@@ -77,7 +77,7 @@ func (s *Server) handleCreateGitHostPull(w http.ResponseWriter, r *http.Request)
 		gitHostPRWriteInput
 		githost.CreateCRInput
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

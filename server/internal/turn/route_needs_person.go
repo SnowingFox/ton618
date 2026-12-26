@@ -59,6 +59,7 @@ func (c *Coordinator) waitForPerson(ctx context.Context, threadID string, input 
 	if !ok || !canWaitUnread(input) {
 		return SendResult{}, ErrNeedsPerson
 	}
+	input = input.withoutTokens()
 	if slices.ContainsFunc(input.Attachments, needsHydration) {
 		return SendResult{}, ErrWaitsWithoutFiles
 	}

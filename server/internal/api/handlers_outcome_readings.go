@@ -25,7 +25,7 @@ func (s *Server) handleRecordOutcomeReading(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in protocol.RecordOutcomeReadingRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -190,7 +190,7 @@ func (s *Server) handleEditOutcomeReading(del bool) http.HandlerFunc {
 		rid := strings.TrimSpace(chi.URLParam(r, "rid"))
 		var in protocol.EditOutcomeReadingRequest
 		if !del {
-			if err := decodeJSON(r, &in); err != nil {
+			if err := decodeText(r, &in); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 				return
 			}

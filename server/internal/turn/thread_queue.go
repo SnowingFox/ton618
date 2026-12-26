@@ -54,6 +54,7 @@ func (c *Coordinator) enqueue(ctx context.Context, qs WorkstreamQueueStore, thre
 	if err != nil {
 		return SendResult{}, err
 	}
+	input = input.withoutTokens()
 	input.Attachments = c.withTypedMentions(ctx, thread, input.UserID, input.Message, input.Attachments)
 	msg := protocol.QueuedMessage{
 		ThreadID:     thread.ID,

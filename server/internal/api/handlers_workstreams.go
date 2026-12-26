@@ -166,7 +166,7 @@ func (s *Server) handleCreateWorkstream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in createWorkstreamInput
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -357,7 +357,7 @@ func (s *Server) handleSetWorkstreamMembers(w http.ResponseWriter, r *http.Reque
 	var in struct {
 		UserIDs []string `json:"userIds"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -458,7 +458,7 @@ func (s *Server) handleUpdateWorkstream(w http.ResponseWriter, r *http.Request) 
 	var in struct {
 		Goal *string `json:"goal"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

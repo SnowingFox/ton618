@@ -12,6 +12,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -788,6 +789,9 @@ func (s *Service) ScheduleWakeup(ctx context.Context, in WakeupInput) (protocol.
 		if err := ValidateWakeTime(in.FireAt, s.now()); err != nil {
 			return protocol.ThreadWakeup{}, err
 		}
+	}
+	if in.CreatedByThreadID != "" { // an agent wrote it
+		in.Message = hiddentoken.Hide(in.Message)
 	}
 	row, err := s.db.CreateWakeupCapped(ctx, db.WakeupRow{
 		ThreadWakeup: protocol.ThreadWakeup{

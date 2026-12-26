@@ -15,6 +15,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/config"
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/kv"
 )
 
@@ -100,6 +101,10 @@ func grantFromSetupKeyRow(r db.DeviceSetupKeyRow) setupKeyGrant {
 		Admin:         r.Admin,
 		ExpiresAt:     r.ExpiresAt.UTC(),
 	}
+}
+
+func init() {
+	hiddentoken.Add(hiddentoken.Format{Prefix: setupKeyPrefix, Chars: hiddentoken.URLSafe, Min: hiddentoken.CutOff})
 }
 
 // mintSetupKey stores a fresh single-use key for grant and returns its plaintext.

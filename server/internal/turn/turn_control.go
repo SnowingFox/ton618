@@ -49,6 +49,7 @@ func (c *Coordinator) steerOrStart(ctx context.Context, threadID string, input S
 		return SendResult{}, err
 	}
 	input.Source = sendSource(ctx, input)
+	input = input.withoutTokens()
 	if isPlanInput(input) {
 		input.Attachments = c.withTypedMentionsFor(ctx, threadID, input.UserID, input.Message, input.Attachments)
 		return c.startPlanTurn(ctx, threadID, input)

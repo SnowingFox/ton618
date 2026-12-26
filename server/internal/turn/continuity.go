@@ -35,6 +35,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/errkind"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/target"
 )
@@ -120,15 +121,6 @@ func truncateRunes(s string, max int) string {
 		strings.TrimLeftFunc(string(runes[len(runes)-tail:]), unicode.IsSpace)
 }
 
-// truncateRunesHead keeps only the beginning of s (for one-line previews).
-func truncateRunesHead(s string, max int) string {
-	if max <= 0 || utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	runes := []rune(s)
-	return strings.TrimRightFunc(string(runes[:max]), unicode.IsSpace) + "…"
-}
-
 // carryTurn is one earlier turn rendered for carry-over.
 type carryTurn struct {
 	index  int
@@ -142,7 +134,7 @@ type carryTurn struct {
 func renderCarryTurns(turns []protocol.TurnRecord, blocks []protocol.ChatBlock, skipTurnID string) []carryTurn {
 	byTurn := make(map[string][]protocol.ChatBlock, len(turns))
 	for _, b := range blocks {
-		byTurn[b.TurnID] = append(byTurn[b.TurnID], b)
+		byTurn[b.TurnID] = append(byTurn[b.TurnID], hideInBlock(b))
 	}
 	for id := range byTurn {
 		bs := byTurn[id]
@@ -203,6 +195,9 @@ func renderCarryTurn(n int, tr protocol.TurnRecord, blocks []protocol.ChatBlock)
 	}
 	sb.WriteString("**" + who + ":**\n")
 	if msg := strings.TrimSpace(tr.UserMessage); msg != "" {
+		if agentWrote(tr.Source) {
+			msg = hiddentoken.Hide(msg)
+		}
 		sb.WriteString(truncateRunes(msg, carryoverUserRunes))
 		sb.WriteString("\n")
 	}
@@ -830,7 +825,7 @@ func (c *Coordinator) carryoverSummary(ctx context.Context, thread protocol.Thre
 		// It covers at least what must be summarized (a later carry-over with more room
 		// may get a summary that reaches further): verbatim starts right after it. The
 		// newest turn always stays verbatim.
-		return prev.Summary, coveredUpTo + 1
+		return hiddentoken.Hide(prev.Summary), coveredUpTo + 1
 	}
 	if summarize == nil {
 		return "", plan.keepFrom
@@ -859,7 +854,7 @@ func (c *Coordinator) carryoverSummary(ctx context.Context, thread protocol.Thre
 		sctx, cancel := context.WithTimeout(ctx, carryoverSummaryTimeout)
 		out, err := summarize(sctx, thread, summaryPrompt(summary, chunk.String(), start+1, end))
 		cancel()
-		out = strings.TrimSpace(out)
+		out = hiddentoken.Hide(strings.TrimSpace(out))
 		if err != nil || out == "" || LooksLikeJSONOutput(out) {
 			log.Printf("carryover: summary for thread %s failed: %s", thread.ID, errkind.Of(err))
 			return "", plan.keepFrom

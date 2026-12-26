@@ -289,7 +289,7 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in protocol.CreateAutomationInput
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -421,7 +421,7 @@ func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var in protocol.UpdateAutomationInput
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -757,7 +757,7 @@ func (s *Server) handleDuplicateAutomation(w http.ResponseWriter, r *http.Reques
 		ProjectID string `json:"projectId"`
 		Name      string `json:"name"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -851,7 +851,7 @@ func (s *Server) handleCreateThreadWakeup(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in protocol.CreateThreadWakeupInput
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

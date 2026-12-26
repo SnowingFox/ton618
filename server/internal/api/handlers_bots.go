@@ -149,7 +149,7 @@ func (s *Server) handlePutBotSoul(w http.ResponseWriter, r *http.Request) {
 		Soul *string `json:"soul"`
 		By   string  `json:"by"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -345,7 +345,7 @@ func (s *Server) handlePutBotFile(w http.ResponseWriter, r *http.Request) {
 		Content *string `json:"content"`
 		By      string  `json:"by"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

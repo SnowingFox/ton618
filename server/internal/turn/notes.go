@@ -105,6 +105,7 @@ func (c *Coordinator) Tell(ctx context.Context, threadID string, input StartTurn
 		return SendResult{}, err
 	}
 	input.Source = sendSource(ctx, input)
+	input = input.withoutTokens()
 	res, stored, err := c.steerOrNote(ctx, ns, thread, input, mode == TellRoutine)
 	if err != nil || stored || res.Steer != nil {
 		return res, err

@@ -10,6 +10,7 @@ import (
 	"github.com/SnowingFox/ton618/server/internal/auth"
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/harness"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 	"github.com/SnowingFox/ton618/server/internal/turn"
 )
@@ -23,7 +24,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		Question    string                    `json:"question"`
 		Attachments []protocol.TurnAttachment `json:"attachments"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -51,7 +52,7 @@ func (s *Server) handleAskBtw(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, db.ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "thread not found")
 		default:
-			writeError(w, http.StatusInternalServerError, "btw_failed", err.Error())
+			writeError(w, http.StatusInternalServerError, "btw_failed", hiddentoken.Hide(err.Error()))
 		}
 		return
 	}
@@ -200,7 +201,7 @@ func (s *Server) handleResumeTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Message string `json:"message"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}

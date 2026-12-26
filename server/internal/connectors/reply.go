@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -52,6 +53,7 @@ func (m *Manager) ReplyWith(ctx context.Context, conversationID string, in Reply
 	if in.FromOwner {
 		return m.sendReply(ctx, c, conv, in, "owner", nil)
 	}
+	in.Text = hiddentoken.Hide(in.Text) // an agent wrote it
 	if in.TurnID == "" {
 		return m.sendReply(ctx, c, conv, in, "bot", nil)
 	}

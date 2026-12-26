@@ -10,6 +10,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/hiddentoken"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
@@ -42,7 +43,7 @@ func (c *Coordinator) maybeNotifyCaptainCrewEvent(ctx context.Context, thread pr
 	}
 	c.mu.RUnlock()
 	if wakeID, err := c.crewWakeTarget(ctx, thread); err == nil && wakeID != "" {
-		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{TurnIndex: index, TurnID: turnID, Status: status, Summary: lastLineSummary(summary, 180)})
+		c.enqueueCrewWake(ctx, thread, wakeID, crewWakeEvent{TurnIndex: index, TurnID: turnID, Status: status, Summary: lastLineSummary(hiddentoken.Hide(summary), 180)})
 	}
 }
 

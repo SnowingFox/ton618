@@ -153,7 +153,7 @@ func (s *Server) handleRequestOutcomeBudget(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in protocol.RequestOutcomeBudgetRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
@@ -208,7 +208,7 @@ func (s *Server) handleDecideOutcomeBudget(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var in protocol.DecideOutcomeBudgetRequest
-	if err := decodeJSON(r, &in); err != nil {
+	if err := decodeText(r, &in); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", err.Error())
 		return
 	}
