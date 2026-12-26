@@ -121,33 +121,81 @@ func TestClaimingAnIdleShell(t *testing.T) {
 	}
 	const grace = 30 * time.Second
 	for name, tc := range map[string]struct {
-		row  string // seen_at, left_at
-		want shellIdle
+		row   string // seen_at, left_at
+		want  shellIdle
+		again time.Duration // to the second
 	}{
-		"somebody is in it":                       {"now(), NULL", shellWaits},
-		"a stopped server left its row":           {"now() - interval '50 seconds', NULL", shellEnds},
-		"somebody left a moment ago":              {"now(), now() - interval '10 seconds'", shellWaits},
-		"the last one left one grace time ago":    {"now(), now() - interval '30 seconds'", shellEnds},
-		"another server has claimed it already":   {"", shellGone},
-		"somebody is in it, another one has left": {"now(), NULL), ('b', $1, 7, now(), now() - interval '1 hour'", shellWaits},
+		"somebody is in it":                       {"now(), NULL", shellWaits, grace},
+		"it missed some of its signs of life":     {"now() - interval '90 seconds', NULL", shellWaits, grace},
+		"a stopped server left its row":           {"now() - interval '3 minutes', NULL", shellEnds, 0},
+		"the last one left 27 seconds ago":        {"now(), now() - interval '27 seconds'", shellWaits, 3 * time.Second},
+		"the last one left one grace time ago":    {"now(), now() - interval '30 seconds'", shellEnds, 0},
+		"one left long ago, another one just now": {"now(), now() - interval '1 hour'), ('b', $1, 7, now(), now() - interval '10 seconds'", shellWaits, 20 * time.Second},
+		"another server has claimed it already":   {"", shellGone, 0},
+		"somebody is in it, another one has left": {"now(), NULL), ('b', $1, 7, now(), now() - interval '1 hour'", shellWaits, grace},
 	} {
 		exec(`DELETE FROM cloud_shell_connections`)
 		if tc.row != "" {
 			exec(`INSERT INTO cloud_shell_connections (id, sandbox_id, pid, seen_at, left_at) VALUES ('a', $1, 7, `+tc.row+`)`, f.box.ID)
 		}
-		if got := f.srv.shellIdleNow(f.box.ID, 7, grace); got != tc.want {
-			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		if got, again := f.srv.shellIdleNow(f.box.ID, 7, grace); got != tc.want || again.Round(time.Second) != tc.again {
+			t.Errorf("%s: %d, again in %s, want %d in %s", name, got, again, tc.want, tc.again)
 		}
 	}
 	exec(`INSERT INTO cloud_shell_connections (id, sandbox_id, pid, left_at) VALUES ('c', $1, 7, now() - interval '1 hour')`, f.box.ID)
 	for state, want := range map[string]shellIdle{"pausing": shellWaits, "paused": shellGone, "killed": shellGone} {
 		exec(`UPDATE cloud_sandboxes SET state = $2 WHERE id = $1`, f.box.ID, state)
-		if got := second.srv.shellIdleNow(f.box.ID, 7, grace); got != want {
+		if got, _ := second.srv.shellIdleNow(f.box.ID, 7, grace); got != want {
 			t.Errorf("a sandbox that is %s: %d, want %d", state, got, want)
 		}
 	}
-	if got := f.srv.shellIdleNow("sbx_unknown", 7, grace); got != shellGone {
+	if got, _ := f.srv.shellIdleNow("sbx_unknown", 7, grace); got != shellGone {
 		t.Errorf("no such sandbox: %d", got)
+	}
+}
+
+// Nobody is told "ready" before every server can know that they are in the shell. The shell itself goes on.
+func TestNoShellWithoutItsConnection(t *testing.T) {
+	first, second, alive := twoServers(t, time.Minute)
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := first.store.Pool().Exec(first.ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine, opened := first.shell(first.creatorTok, 0)
+	exec(`ALTER TABLE cloud_shell_connections ADD CONSTRAINT refuse CHECK (sandbox_id = '') NOT VALID`)
+	t.Cleanup(func() { exec(`ALTER TABLE cloud_shell_connections DROP CONSTRAINT IF EXISTS refuse`) })
+	if _, m := second.shell(second.creatorTok, opened.PID); m.Type != "error" || m.Code != "connect_failed" {
+		t.Errorf("connected again: %+v", m)
+	}
+	if _, m := second.shell(second.creatorTok, 0); m.Type != "error" || m.Code != "connect_failed" {
+		t.Errorf("a new one: %+v", m)
+	}
+	eventually(t, "the new one that nobody got ends", func() bool { return !alive(opened.PID + 1) })
+	first.answers(mine, "still-mine")
+	exec(`ALTER TABLE cloud_shell_connections DROP CONSTRAINT refuse`)
+	first.answers(second.join(second.creatorTok, opened.PID), "again")
+}
+
+// Its opener ends a shell while a visitor on another server is in it, or has just left.
+func TestAShellEndsOnceForAllServers(t *testing.T) {
+	for _, visitor := range []string{"in it", "left"} {
+		t.Run("the visitor "+visitor, func(t *testing.T) {
+			const grace = 300 * time.Millisecond
+			first, second, alive := twoServers(t, grace)
+			mine, opened := first.shell(first.creatorTok, 0)
+			theirs := second.join(second.editorTok, opened.PID)
+			if visitor == "left" {
+				_ = theirs.Close()
+			}
+			if err := mine.WriteJSON(shellClientMsg{Type: "terminate"}); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it ends", func() bool { return !alive(opened.PID) })
+			time.Sleep(5 * grace)
+			first.want("the visitor "+visitor, "opened creator", "joined editor creator", "closed creator")
+		})
 	}
 }
 

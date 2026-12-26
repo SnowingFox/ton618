@@ -78,13 +78,18 @@ function withoutThread({ queryKey: [root, kind, id], state: { data } }: Query, t
  */
 export function forgetThread(client: QueryClient, threadId: string, refused?: Query<unknown, unknown>, where: (query: Query) => boolean = (query) => canShow(query, threadId)): void {
   dropKeptText(threadId);
+  forgetAnswers(client, threadId, refused, where);
+}
+
+/** The part of forgetThread in the query cache, for anything with an id. The refused read itself is left to the caller. */
+export function forgetAnswers(client: QueryClient, id: string, refused: Query<unknown, unknown> | undefined, where: (query: Query) => boolean): void {
   notifyManager.batch(() => {
     for (const query of client.getQueryCache().getAll()) {
       if (query.queryHash === refused?.queryHash || !where(query)) continue;
       const { data, dataUpdatedAt, fetchStatus } = query.state;
-      const shows = data !== undefined && (query.queryKey.includes(threadId) || names(data, threadId));
+      const shows = data !== undefined && (query.queryKey.includes(id) || names(data, id));
       if (!shows && fetchStatus === "idle") continue;
-      const kept = shows ? withoutThread(query, threadId) : data;
+      const kept = shows ? withoutThread(query, id) : data;
       query.reset();
       if (kept !== undefined) client.setQueryData(query.queryKey, kept, { updatedAt: dataUpdatedAt });
       void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
@@ -93,7 +98,7 @@ export function forgetThread(client: QueryClient, threadId: string, refused?: Qu
 }
 
 /** The Cloud reads that name threads. */
-const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "events", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
+export const CLOUD_NAMES: ReadonlySet<unknown> = new Set(["memory", "sandboxes", "sandbox", "events", "thread", "thread-usage", "sandbox-usage", "end-question", "shared-work", "admin-sandbox", "admin-sandboxes", "kept"]);
 
 /**
  * A thread's detail was refused, for example because the notice was missed while the computer slept.

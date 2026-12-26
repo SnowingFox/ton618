@@ -13,14 +13,15 @@ afterAll(() => browser?.close());
 
 const start = Date.now() - 3_600_000;
 const SANDBOX = { id: "sbx_1", kind: "thread", workspaceId: "ws", ownerUserId: "ada", provider: "agent37", providerLabel: "Agent37", requestId: "req_1", size: "small", state: "running", display: "running", busy: false, requestedAt: new Date(start).toISOString(), startedAt: new Date(start).toISOString(), runs: 1, runSeconds: 60, costMicros: 0, threadId: "t", thread: { id: "t", code: "TH-1", title: "Readme" } };
-const event = (i) => ({ id: i, sandboxId: "sbx_1", type: `step_${i}`, at: new Date(start + i * 1000).toISOString(), thread: i === 2 ? { id: "secret", code: "TH-9", title: "Secret" } : undefined });
+const event = (i) => ({ id: i, sandboxId: "sbx_1", type: `step_${i}`, at: new Date(start + i * 1000).toISOString(), thread: i === 2 ? { id: "secret", code: "TH-9", title: "Secret" } : undefined, ...(i === 6 ? { type: "paused", actorKind: "user", actorName: "Maple" } : {}) });
 
 async function open(count, { width = 1280, dark = false } = {}) {
   const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width, height: 900 }, colorScheme: dark ? "dark" : "light" });
   page.setDefaultTimeout(6000);
   const errors = [], asked = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  const server = { count, fails: false, wait: undefined };
+  const server = { count, fails: false, wait: undefined, refuses: undefined, reads: 0 };
+  const REFUSED = { code: "not_found", error: "sandbox not found" };
   const slice = (before, limit) => {
     const all = Array.from({ length: before - 1 }, (_, i) => event(i + 1));
     const events = all.slice(-limit);
@@ -35,11 +36,18 @@ async function open(count, { width = 1280, dark = false } = {}) {
     if (!p.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: `<!doctype html><html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><body class="bg-panel"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>` });
     if (p === "/api/auth/me") return json({ userId: "ada", kind: "user", role: "admin", workspaceId: "ws", activeWorkspaceId: "ws" });
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "agent37", label: "Agent37", available: true, metrics: false, logs: false }, sizes: [], limits: {} });
-    if (p === "/api/cloud/sandboxes/sbx_1") return json({ sandbox: SANDBOX, ...slice(server.count + 1, 5), canManage: true });
+    if (p === "/api/cloud/sandboxes/sbx_1") {
+      server.reads += 1;
+      if (server.refuses === "all") return json(REFUSED, 404);
+      if (server.refuses) return json({ sandbox: { ...SANDBOX, thread: undefined, threadId: undefined }, events: [], canManage: true });
+      return json({ sandbox: SANDBOX, ...slice(server.count + 1, 5), canManage: true });
+    }
     if (p === "/api/cloud/sandboxes/sbx_1/events") {
       const before = Number(url.searchParams.get("before"));
       asked.push(before);
+      const { refuses } = server;
       await server.wait;
+      if (refuses) return json(REFUSED, 404);
       return server.fails ? json({ code: "x", error: "The database is away" }, 400) : json(slice(before, 5));
     }
     return json(p.endsWith("s") ? [] : {});
@@ -47,7 +55,7 @@ async function open(count, { width = 1280, dark = false } = {}) {
   await page.goto("https://fixture.invalid/settings/usage");
   const rows = page.locator('[data-slot="cloud-timeline"] li');
   await rows.first().waitFor();
-  const steps = async () => (await rows.allInnerTexts()).map((text) => Number(/Step (\d+)/.exec(text)[1]));
+  const steps = async () => (await rows.allInnerTexts()).map((text) => Number(/Step (\d+)/.exec(text)?.[1] ?? 6)); // 6 is the pause
   const older = page.getByRole("button", { name: "Show older" });
   const until = async (n) => { await page.waitForFunction((n) => document.querySelectorAll('[data-slot="cloud-timeline"] li').length === n, n); };
   return { page, server, asked, steps, older, until, close: async () => { expect(errors).toEqual([]); await page.close(); } };
@@ -132,4 +140,43 @@ describe.skipIf(!hasChromium())("the events of a sandbox", () => {
     expect(await t.steps()).toEqual(down(12, 8));
     await t.close();
   }, 30_000);
+
+  // The server refuses, and no notice about the lost access came.
+  const names = (t) => t.page.locator("body").innerText().then((text) => text.match(/Readme|Maple/g) ?? []);
+  for (const refuses of ["the names", "all"]) {
+    for (const [when, pages] of [["at the first older page", 0], ["after some", 1]]) {
+      test(`refused ${when}, ${refuses === "all" ? "nothing" : "only its state"} is theirs to see: every name goes at once`, async () => {
+        const t = await open(12);
+        if (pages) {
+          await t.older.click();
+          await t.until(10);
+          expect(await names(t)).toContain("Maple");
+        }
+        t.server.refuses = refuses;
+        const reads = t.server.reads;
+        await t.older.click();
+        await t.page.getByText(refuses === "all" ? /isn't yours to see/ : "A thread you can't open").first().waitFor();
+        await t.page.waitForTimeout(400);
+        expect([await names(t), t.server.reads - reads, t.asked.length]).toEqual([[], 1, pages + 1]);
+        await t.close();
+      }, 30_000);
+    }
+
+    test(`the page itself is refused ${refuses === "all" ? "as a whole" : "its names"} while older ones are on their way`, async () => {
+      const t = await open(12);
+      await t.older.click();
+      await t.until(10);
+      let go;
+      t.server.wait = new Promise((resolve) => (go = resolve));
+      await t.older.click();
+      await t.page.waitForTimeout(100);
+      t.server.refuses = refuses;
+      await t.page.evaluate(() => window.drawer.reread());
+      await t.page.getByText(refuses === "all" ? /isn't yours to see/ : "A thread you can't open").first().waitFor();
+      go();
+      await t.page.waitForTimeout(400);
+      expect(await names(t)).toEqual([]);
+      await t.close();
+    }, 30_000);
+  }
 });

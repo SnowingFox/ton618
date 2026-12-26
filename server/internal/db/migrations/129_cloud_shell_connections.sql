@@ -1,5 +1,5 @@
 -- Who is in a shell of a sandbox, one row per connection on any server (TON-530). Each server refreshes its own rows, so one
--- that a stopped server left behind counts for less than a minute. Read before a shell ends because nobody is in it.
+-- that a stopped server left behind counts for two minutes. Read before a shell ends because nobody is in it.
 CREATE TABLE IF NOT EXISTS cloud_shell_connections (
     id         TEXT PRIMARY KEY,
     sandbox_id TEXT NOT NULL,

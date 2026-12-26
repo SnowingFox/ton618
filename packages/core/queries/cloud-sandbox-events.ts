@@ -45,7 +45,10 @@ export function useCloudSandboxEvents(detail: CloudSandboxDetail): CloudSandboxE
   const newest = useMemo<EventRun>(() => ({ events: detail.events, older: detail.older }), [detail.events, detail.older]);
   const run = useMemo(() => continueEvents(query.data, newest), [query.data, newest]);
   useEffect(() => {
-    queryClient.setQueryData<EventRun>(queryKeys.cloud.events(id), (prev) => continueEvents(prev, newest) ?? prev);
+    const key = queryKeys.cloud.events(id);
+    // An answer without events is that of somebody who sees only the state: what they read before goes, also from memory.
+    if (newest.events.length === 0) void queryClient.resetQueries({ queryKey: key, exact: true });
+    else queryClient.setQueryData<EventRun>(key, (prev) => continueEvents(prev, newest) ?? prev);
   }, [queryClient, id, newest]);
 
   return {

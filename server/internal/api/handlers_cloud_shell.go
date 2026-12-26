@@ -484,6 +484,20 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	leave := func() {}
+	if pid != 0 {
+		if leave, err = s.enterShell(row.ID, pid); err != nil {
+			if !reattached { // nobody would ever end it
+				tctx, tcancel := context.WithTimeout(context.Background(), 10*time.Second)
+				terminateFn(tctx)
+				tcancel()
+			}
+			_ = writeJSONMsg(shellControlMsg{Type: "error", Code: "connect_failed", Message: "Couldn't connect to the shell. Try again."})
+			writeClose(websocket.CloseNormalClosure, "connect failed")
+			return
+		}
+	}
+
 	// Audit one lifecycle row per shell session: open once on start, close once on exit/terminate/detach expiry.
 	// Reconnects increment the session's reconnect counter without emitting duplicate timeline rows (UI-REVIEW A2).
 	var sessionGen uint64
@@ -511,10 +525,6 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 	if openedBy != caller.userID {
 		s.shellSessions.arrive(row.ID, pid, sessionGen, caller.userID)
 	}
-	leave := func() {}
-	if pid != 0 {
-		leave = s.enterShell(row.ID, pid)
-	}
 
 	var (
 		exitCodeMu  sync.Mutex
@@ -537,7 +547,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		exitCodeMu.Unlock()
 		if termFlag || ec != nil {
 			if rec := s.shellSessions.finish(row.ID, pid, sessionGen); rec != nil {
-				s.recordShellClosed(rec, ec, reason)
+				s.shellEnded(rec, ec, reason)
 			}
 			return
 		}
@@ -546,7 +556,7 @@ func (s *Server) handleCloudSandboxShellWS(w http.ResponseWriter, r *http.Reques
 		// and terminate the abandoned PTY if nobody reattaches before grace expires.
 		grace := time.Duration(shellDetachGraceNS.Load())
 		s.shellSessions.detach(row.ID, pid, sessionGen, grace,
-			func() shellIdle { return s.shellIdleNow(row.ID, pid, grace) },
+			func() (shellIdle, time.Duration) { return s.shellIdleNow(row.ID, pid, grace) },
 			func(rec *shellSessionRecord) { s.recordShellClosed(rec, nil, "disconnected") })
 	}()
 

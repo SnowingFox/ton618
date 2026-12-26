@@ -20,20 +20,29 @@ import (
 
 const (
 	shellSeenEvery = 15 * time.Second
-	shellSeenFor   = 3 * shellSeenEvery
+	// A connection that nobody took out counts this long: its server stopped, or can't reach the database.
+	shellSeenFor = 2 * time.Minute
 )
 
-// enterShell says that somebody is in the shell, until leave is called.
-func (s *Server) enterShell(sandboxID string, pid uint32) (leave func()) {
+// enterShell says in the database that somebody is in the shell, until leave is called. Without that another server could end
+// it under them, so on an error they must not get in.
+func (s *Server) enterShell(sandboxID string, pid uint32) (leave func(), err error) {
 	id := uuid.NewString()
-	see := func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	write := func(do func(ctx context.Context) error) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
-		if err := s.db.SeeCloudShellConnection(ctx, id, sandboxID, pid); err != nil {
-			log.Printf("cloud: sandbox=%s: a connection to its shell: %s", sandboxID, errkind.Of(err))
+		return do(ctx)
+	}
+	for try := range 3 {
+		time.Sleep(time.Duration(try) * 200 * time.Millisecond)
+		if err = write(func(ctx context.Context) error { return s.db.EnterCloudShell(ctx, id, sandboxID, pid) }); err == nil {
+			break
 		}
 	}
-	see()
+	if err != nil {
+		log.Printf("cloud: sandbox=%s: a connection to its shell: %s", sandboxID, errkind.Of(err))
+		return nil, err
+	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -44,53 +53,61 @@ func (s *Server) enterShell(sandboxID string, pid uint32) (leave func()) {
 			case <-stop:
 				return
 			case <-t.C:
-				see()
+				_ = write(func(ctx context.Context) error { return s.db.SeeCloudShellConnection(ctx, id) }) // the next one is soon
 			}
 		}
 	}()
 	return sync.OnceFunc(func() {
 		close(stop)
 		<-stopped
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = s.db.LeaveCloudShellConnection(ctx, id) // if that fails, the row counts for shellSeenFor
-	})
+		_ = write(func(ctx context.Context) error { return s.db.LeaveCloudShell(ctx, id) }) // else it counts for shellSeenFor
+	}), nil
+}
+
+// shellEnded writes that a shell has ended, once: every server with somebody in it sees that, and one that waits for somebody
+// to come back must not write it again.
+func (s *Server) shellEnded(rec *shellSessionRecord, exitCode *int, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if first, err := s.db.EndCloudShell(ctx, rec.sandboxID, rec.pid); first || err != nil {
+		s.recordShellClosed(rec, exitCode, reason)
+	}
 }
 
 type shellIdle int
 
 const (
 	shellEnds  shellIdle = iota // nobody is in it anywhere
-	shellWaits                  // somebody is in it on another server, or that is not known
+	shellWaits                  // somebody is in it on another server or can still come back, or that is not known
 	shellGone                   // another server ends it, or its sandbox doesn't run any more
 )
 
-// shellIdleNow is what to do with a shell that nobody on this server has been in for the grace time.
-func (s *Server) shellIdleNow(sandboxID string, pid uint32, grace time.Duration) shellIdle {
+// shellIdleNow is what to do with a shell that nobody on this server has been in for the grace time, and when to ask again.
+func (s *Server) shellIdleNow(sandboxID string, pid uint32, grace time.Duration) (answer shellIdle, again time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	row, err := s.db.GetCloudSandbox(ctx, sandboxID)
 	switch {
 	case errors.Is(err, db.ErrNotFound) || err == nil && (row.State.Terminal() || row.State == protocol.CloudSandboxPaused):
-		return shellGone // never wake it to end a shell
+		return shellGone, 0 // never wake it to end a shell
 	case err != nil || row.State != protocol.CloudSandboxRunning:
-		return shellWaits // it is on its way to sleep, which can fail
+		return shellWaits, grace // it is on its way to sleep, which can fail
 	}
-	// Whoever left another server has the grace time to come back as well. A little less, or the leave of the last one here,
-	// which is just as long ago, would count too.
-	inUse, claimed, err := s.db.ClaimIdleCloudShell(ctx, sandboxID, pid, shellSeenFor, grace*9/10)
+	inUse, wait, claimed, err := s.db.ClaimIdleCloudShell(ctx, sandboxID, pid, shellSeenFor, grace)
 	switch {
 	case err != nil || inUse:
-		return shellWaits
+		return shellWaits, grace
+	case wait > 0:
+		return shellWaits, wait
 	case claimed:
-		return shellEnds
+		return shellEnds, 0
 	}
-	return shellGone
+	return shellGone, 0
 }
 
 // detach takes one connection of this server out of a shell. When it was the last one here and nobody comes back within the
 // grace time, idle decides (nil = it ends); onEnd gets the shell that ended.
-func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, grace time.Duration, idle func() shellIdle, onEnd func(*shellSessionRecord)) {
+func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, grace time.Duration, idle func() (shellIdle, time.Duration), onEnd func(*shellSessionRecord)) {
 	if sandboxID == "" || pid == 0 {
 		return
 	}
@@ -112,25 +129,25 @@ func (t *shellSessionTracker) detach(sandboxID string, pid uint32, gen uint64, g
 	t.waitIdleLocked(rec, grace, idle, onEnd)
 }
 
-func (t *shellSessionTracker) waitIdleLocked(rec *shellSessionRecord, grace time.Duration, idle func() shellIdle, onEnd func(*shellSessionRecord)) {
+func (t *shellSessionTracker) waitIdleLocked(rec *shellSessionRecord, wait time.Duration, idle func() (shellIdle, time.Duration), onEnd func(*shellSessionRecord)) {
 	if rec.closeTimer != nil {
 		rec.closeTimer.Stop()
 	}
 	rec.idleWait++
-	wait := rec.idleWait
-	rec.closeTimer = time.AfterFunc(grace, func() {
-		answer := shellEnds
+	turn := rec.idleWait
+	rec.closeTimer = time.AfterFunc(wait, func() {
+		answer, again := shellEnds, time.Duration(0)
 		if idle != nil {
-			answer = idle()
+			answer, again = idle()
 		}
 		t.mu.Lock()
 		cur, _ := t.findLocked(rec.sandboxID, rec.pid)
-		if cur != rec || rec.closed || rec.editorSubs > 0 || rec.idleWait != wait { // somebody came, also if they have left again
+		if cur != rec || rec.closed || rec.editorSubs > 0 || rec.idleWait != turn { // somebody came, also if they have left again
 			t.mu.Unlock()
 			return
 		}
 		if answer == shellWaits {
-			t.waitIdleLocked(rec, grace, idle, onEnd)
+			t.waitIdleLocked(rec, max(again, 20*time.Millisecond), idle, onEnd)
 			t.mu.Unlock()
 			return
 		}
