@@ -70,6 +70,23 @@ func pushCommit(t *testing.T, remote, msg string) string {
 	return runGit(t, work, "rev-parse", "HEAD")
 }
 
+func TestProjectOnTarget(t *testing.T) {
+	for name, c := range map[string]struct {
+		proj protocol.Project
+		want bool
+	}{
+		"its own computer":                   {protocol.Project{TargetID: "a", Cwd: "/x"}, true},
+		"another computer":                   {protocol.Project{TargetID: "b", Cwd: "/x"}, false},
+		"in the cloud":                       {protocol.Project{RepoURL: "https://github.com/acme/web.git"}, false},
+		"in the cloud, with an older path":   {protocol.Project{RepoURL: "https://github.com/acme/web.git", Cwd: "/x"}, false},
+		"an older folder without a computer": {protocol.Project{Cwd: "/x"}, true},
+	} {
+		if got := projectOnTarget(c.proj, "a"); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestProjectCheckoutPath(t *testing.T) {
 	p := protocol.Project{ID: "p1", Name: "skills", Cwd: "/Users/me/dev/skills", RepoURL: "https://github.com/acme/skills.git"}
 	if got := ProjectCheckoutPath(p, true); got != "/workspace/skills" {
