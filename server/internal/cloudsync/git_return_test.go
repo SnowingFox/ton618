@@ -25,7 +25,7 @@ type roundTrip struct {
 // again is a copy of the trip for one case. Making one starts a hundred programs, copying it one.
 func (w *roundTrip) again(t *testing.T) *roundTrip {
 	t.Helper()
-	root := t.TempDir()
+	root := realTempDir(t)
 	if out, err := exec.Command("cp", "-Rp", w.repo, w.sandbox, w.left, root).CombinedOutput(); err != nil {
 		t.Fatalf("copy: %v: %s", err, out)
 	}
@@ -34,7 +34,7 @@ func (w *roundTrip) again(t *testing.T) *roundTrip {
 
 func newRoundTrip(t *testing.T) *roundTrip {
 	t.Helper()
-	root := t.TempDir()
+	root := realTempDir(t)
 	w := &roundTrip{t: t, repo: filepath.Join(root, "web"), sandbox: filepath.Join(root, "sandbox"), left: filepath.Join(root, "left.bundle")}
 	remote := filepath.Join(root, "remote.git")
 	run(t, root, "init", "-q", "--bare", "-b", "main", remote)
@@ -79,6 +79,16 @@ func newRoundTrip(t *testing.T) *roundTrip {
 	put(t, w.sandbox, "ünï cödé.txt", "made there\n")
 	run(t, w.sandbox, "rm", "-q", "gone.txt", "only/one.txt")
 	return w
+}
+
+// realTempDir has the name that Git gives it. On a Mac the usual one goes through a link.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 // back is what the device does with the bundle of the sandbox.
@@ -128,21 +138,30 @@ func (w *roundTrip) all() string {
 	return b.String()
 }
 
-// nothingLeft: no lock, no folder and no name of ours is in .git.
+// nothingLeft: no lock and no name of ours is in .git, and only files that may go after their time.
 func (w *roundTrip) nothingLeft() {
 	w.t.Helper()
-	left, _ := filepath.Glob(filepath.Join(w.repo, ".git", "ton618-return-*"))
-	if refs := run(w.t, w.repo, "for-each-ref", "refs/ton618"); len(left) > 0 || refs != "" {
-		w.t.Errorf("left in .git: %v %s", left, refs)
+	for _, stage := range w.stages() {
+		if _, err := os.Lstat(filepath.Join(stage, keptList)); err != nil {
+			w.t.Errorf("left in .git: %v", err)
+		}
+	}
+	if refs := run(w.t, w.repo, "for-each-ref", "refs/ton618"); refs != "" {
+		w.t.Errorf("left in .git: %s", refs)
 	}
 	if _, err := os.Lstat(filepath.Join(w.repo, ".git", "index.lock")); err == nil {
 		w.t.Error("the lock is still there")
 	}
 }
 
+func (w *roundTrip) stages() []string {
+	dirs, _ := filepath.Glob(filepath.Join(w.repo, ".git", stagePrefix+"*"))
+	return dirs
+}
+
 func (w *roundTrip) wantBack(got Returned) {
 	w.t.Helper()
-	if got != (Returned{}) {
+	if got.Stayed != "" || got.Unsure != "" || !slices.Equal(w.stages(), []string{got.Kept}) {
 		w.t.Fatalf("%+v", got)
 	}
 	if run(w.t, w.repo, "symbolic-ref", "--short", "HEAD") != "feature" || run(w.t, w.repo, "rev-parse", "HEAD") != run(w.t, w.sandbox, "rev-parse", "HEAD") {
@@ -308,6 +327,10 @@ func TestAReturnThatFailsIsUndone(t *testing.T) {
 	w := trip.again(t)
 	w.step = func(step, path string) error { steps = append(steps, step+" "+path); return nil }
 	w.wantBack(w.back())
+	if steps[len(steps)-1] != "end " { // then it is done, and nothing can fail any more
+		t.Fatalf("the last step: %q", steps)
+	}
+	steps = steps[:len(steps)-1]
 	if len(steps) < 14 || !slices.Contains(steps, "move draft.txt") || !slices.Contains(steps, "place cloud/deep/made.txt") || !slices.Contains(steps, "index ") {
 		t.Fatalf("the steps: %q", steps)
 	}
@@ -418,7 +441,7 @@ func TestFilesAndFoldersChangePlaces(t *testing.T) {
 	run(t, w.sandbox, "rm", "-q", "dir/keep.txt", "a.txt", "-f")
 	put(t, w.sandbox, "dir", "a file now\n")
 	put(t, w.sandbox, "a.txt/inside.txt", "a folder now\n")
-	if got := w.back(); got != (Returned{}) || read(t, w.repo, "dir") != "a file now\n" || read(t, w.repo, "a.txt/inside.txt") != "a folder now\n" {
+	if got := w.back(); got.Stayed+got.Unsure != "" || read(t, w.repo, "dir") != "a file now\n" || read(t, w.repo, "a.txt/inside.txt") != "a folder now\n" {
 		t.Errorf("%+v", got)
 	}
 	w.nothingLeft()

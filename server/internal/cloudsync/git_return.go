@@ -19,11 +19,14 @@ import (
 // GitReturn is for a device: Git work goes back into the folder it left (TON-372). No file of the person's is ever written over.
 // The new files are complete beside the index before anything changes. Then each old one is moved away, not copied, and the new
 // one is linked to its place, which fails when somebody has made a file there meanwhile. Everything is checked afterwards, also
-// what has to be gone. When a step fails, the very same files go back to their places.
+// what has to be gone. When a step fails, the very same files go back to their places. A program that had one open can write to it
+// at any time, so the moved ones aren't deleted at the end (git_return_kept.go).
 const GitReturn = "git_return"
 
-// Returned is how that ended. Empty: the work is in the folder.
+// Returned is how that ended. Neither Stayed nor Unsure: the work is in the folder.
 type Returned struct {
+	// Kept is where the files are that it replaced or deleted, "" when there are none.
+	Kept string `json:"kept,omitempty"`
 	// Stayed is why the folder is exactly as it was.
 	Stayed string `json:"stayed,omitempty"`
 	// Unsure: it is neither as before nor complete, or nobody knows. It says where the files from before are.
@@ -61,7 +64,7 @@ func GiveBack(ctx context.Context, call Call, blobs blobstore.Store, workKey, le
 	case err != nil && !begun:
 		return Returned{Stayed: "the work couldn't be sent to it"}
 	case err != nil || resp.Returned == nil:
-		return Returned{Unsure: "there was no answer. Files from before are in .git/ton618-return-… there, if it wasn't finished"}
+		return Returned{Unsure: "there was no answer. If it had begun, the files from before are in .git/ton618-return-… there"}
 	}
 	return *resp.Returned
 }
@@ -75,6 +78,7 @@ type gitChange struct {
 	path          string
 	before, after gitFile
 	moved, placed bool
+	lost          bool // it couldn't be put back
 }
 
 type gitReturn struct {
@@ -105,18 +109,21 @@ func returnSteps(ctx context.Context, dir, workFile, leftFile string, q Request,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), returnTime)
 	defer cancel()
 	w := &gitReturn{g: git{ctx: ctx, dir: dir}, dir: dir, step: step}
+	defer w.unlock()
 	err := w.prepare(workFile, leftFile, q)
 	if err == nil {
 		if err = w.write(); err == nil {
-			w.forget(true)
-			return Returned{}
+			_ = w.step("end", "")
+			if late := w.written(); late != "" { // too late to undo it. All of it stays in the stage.
+				return Returned{Unsure: late}
+			}
+			return Returned{Kept: w.keep("old")}
 		}
 		if lost := w.undo(); lost > 0 {
-			w.forget(false)
 			return Returned{Unsure: fmt.Sprintf("%d of its files couldn't be put back. The ones from before are in %s", lost, w.stage)}
 		}
 	}
-	w.forget(true)
+	w.keep("new")
 	var why stays
 	if errors.As(err, &why) {
 		return Returned{Stayed: string(why)}
@@ -138,11 +145,12 @@ func (w *gitReturn) prepare(workFile, leftFile string, q Request) error {
 	if w.index, err = w.g.cmd("rev-parse", "--path-format=absolute", "--git-path", "index"); err != nil {
 		return err
 	}
-	if w.stage, err = os.MkdirTemp(gitDir, "ton618-return-"); err != nil {
+	if w.stage, err = os.MkdirTemp(gitDir, stagePrefix); err != nil {
 		return stays("its .git folder can't be written")
 	}
-	w.ref = "refs/ton618/return/" + strings.TrimPrefix(filepath.Base(w.stage), "ton618-return-")
-	for _, d := range []string{"old", "new"} {
+	w.ref = "refs/ton618/return/" + strings.TrimPrefix(filepath.Base(w.stage), stagePrefix)
+	sweepKept(gitDir)
+	for _, d := range []string{"old", "new", "undone"} {
 		if err := os.Mkdir(filepath.Join(w.stage, d), 0o700); err != nil {
 			return err
 		}

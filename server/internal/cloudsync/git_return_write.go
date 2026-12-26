@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 )
 
 // The part of a GitReturn that writes, and how it is undone.
@@ -33,7 +32,7 @@ func (w *gitReturn) stageFiles() error {
 			shas, at = append(shas, c.after.sha), append(at, i)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(w.stage, "files-from-before.txt"), []byte(list.String()), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(w.stage, beforeList), []byte(list.String()), 0o600); err != nil {
 		return err
 	}
 	err := w.g.blobs(shas, func(n int, content io.Reader) error {
@@ -64,7 +63,7 @@ func (w *gitReturn) stageFiles() error {
 	if err != nil {
 		return err
 	}
-	probe := filepath.Join(w.stage, "files-from-before.txt")
+	probe := filepath.Join(w.stage, beforeList)
 	if err := os.Link(probe, probe+".link"); err != nil {
 		return stays("its disk has no links")
 	}
@@ -109,19 +108,8 @@ func (w *gitReturn) write() error {
 			}
 		}
 	}
-	if err := w.step("check", ""); err != nil {
+	if err := w.still("check"); err != nil {
 		return err
-	}
-	for i, c := range w.changes {
-		if c.moved && !w.is(w.kept("old", i), c.before) { // a program had it open, and has written to it
-			return stays("a file changed meanwhile")
-		}
-		if c.after.sha != "" && !w.is(w.at(c.path), c.after) {
-			return stays("a file changed meanwhile")
-		}
-		if c.after.sha == "" && !noFile(w.at(c.path)) {
-			return fmt.Errorf("%q is still there", c.path)
-		}
 	}
 	next := filepath.Join(w.stage, "index")
 	g := w.with(next)
@@ -132,14 +120,14 @@ func (w *gitReturn) write() error {
 	if err := copyTo(next, w.index+".lock"); err != nil {
 		return err
 	}
-	if err := w.step("branch", ""); err != nil {
+	if err := w.still("branch"); err != nil {
 		return err
 	}
 	if _, err := w.g.cmd("update-ref", "-m", "ton618: work came back from the cloud", "HEAD", w.next, w.head); err != nil {
 		return err
 	}
 	w.refd = true
-	if err := w.step("index", ""); err != nil {
+	if err := w.still("index"); err != nil {
 		return err
 	}
 	if err := os.Rename(w.index+".lock", w.index); err != nil {
@@ -147,6 +135,30 @@ func (w *gitReturn) write() error {
 	}
 	w.locked = false
 	return nil
+}
+
+// still: nobody has written to any of the files since. A program can have one open, and writes to it wherever it was moved.
+func (w *gitReturn) still(step string) error {
+	if err := w.step(step, ""); err != nil {
+		return err
+	}
+	if w.written() != "" {
+		return stays("a file changed meanwhile")
+	}
+	return nil
+}
+
+// written names a file that somebody has written to since it was moved or placed, and where that version is ("" = none).
+func (w *gitReturn) written() string {
+	for i, c := range w.changes {
+		if old := w.kept("old", i); c.moved && !w.is(old, c.before) {
+			return fmt.Sprintf("%s was changed there meanwhile, and that version is %s", c.path, old)
+		}
+		if c.after.sha != "" && !w.is(w.at(c.path), c.after) || c.after.sha == "" && !noFile(w.at(c.path)) {
+			return c.path + " was changed there meanwhile"
+		}
+	}
+	return ""
 }
 
 // makeRoom makes the folders above p, and takes away an empty one that is in its place.
@@ -184,7 +196,7 @@ func (w *gitReturn) makeRoom(p string) error {
 
 func (w *gitReturn) dropEmpty(d string) bool {
 	st, err := os.Lstat(d)
-	if err != nil || !st.IsDir() || os.Remove(d) != nil {
+	if err != nil || !st.IsDir() || syscall.Rmdir(d) != nil { // os.Remove would also delete a file that has come there
 		return false
 	}
 	if i := slices.Index(w.made, d); i >= 0 {
@@ -195,8 +207,8 @@ func (w *gitReturn) dropEmpty(d string) bool {
 	return true
 }
 
-// undo puts everything back as it was, and returns how many files it couldn't. A file that somebody else has written meanwhile
-// stays.
+// undo puts everything back as it was, and returns how many files it couldn't. It deletes no file: somebody can have written to it
+// or put their own in its place.
 func (w *gitReturn) undo() (lost int) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(w.g.ctx), undoTime)
 	defer cancel()
@@ -207,12 +219,12 @@ func (w *gitReturn) undo() (lost int) {
 		}
 	}
 	for i, c := range w.changes {
-		if c.placed && sameFile(w.at(c.path), w.kept("new", i)) && w.is(w.at(c.path), c.after) {
-			_ = os.Remove(w.at(c.path))
+		if c.placed {
+			c.lost = !w.takeBack(i, c)
 		}
 	}
 	for _, d := range slices.Backward(w.made) {
-		_ = os.Remove(d)
+		_ = syscall.Rmdir(d)
 	}
 	for _, d := range slices.Backward(w.emptied) {
 		if os.Mkdir(d.path, d.mode) == nil {
@@ -220,35 +232,34 @@ func (w *gitReturn) undo() (lost int) {
 		}
 	}
 	for i, c := range w.changes {
-		if c.moved {
-			if err := os.Link(w.kept("old", i), w.at(c.path)); err != nil || !sameFile(w.at(c.path), w.kept("old", i)) {
-				lost++
-			}
-		} else if c.placed && !noFile(w.at(c.path)) {
+		if c.moved && (os.Link(w.kept("old", i), w.at(c.path)) != nil || !sameFile(w.at(c.path), w.kept("old", i))) {
+			c.lost = true
+		}
+		if c.placed && !w.is(w.kept("new", i), c.after) {
+			c.lost = true
+		}
+		if c.lost {
 			lost++
 		}
 	}
 	return lost
 }
 
-// forget takes away what was only for this, and the lock, or nobody could use Git there. files: also the ones from before. They
-// stay when an undo wasn't complete.
-func (w *gitReturn) forget(files bool) {
-	if w.locked {
-		_ = os.Remove(w.index + ".lock")
+// takeBack moves a new file out of the folder. What isn't ours any more stays there.
+func (w *gitReturn) takeBack(i int, c *gitChange) bool {
+	at, ours := w.at(c.path), w.kept("new", i)
+	if !sameFile(at, ours) || !w.is(at, c.after) {
+		return false
 	}
-	if w.stage == "" {
-		return
+	out := w.kept("undone", i)
+	if err := os.Rename(at, out); err != nil {
+		return false
 	}
-	g, cancel := w.g, context.CancelFunc(nil) // its time can be over
-	g.ctx, cancel = context.WithTimeout(context.WithoutCancel(w.g.ctx), 10*time.Second)
-	defer cancel()
-	for _, name := range []string{"left", "work"} {
-		_, _ = g.cmd("update-ref", "-d", w.ref+"/"+name)
+	if !sameFile(out, ours) { // somebody saved their own just now
+		_ = os.Link(out, at)
+		return false
 	}
-	if files {
-		_ = os.RemoveAll(w.stage)
-	}
+	return true
 }
 
 // is reports that file has exactly this content, and may be run or not.
@@ -257,18 +268,23 @@ func (w *gitReturn) is(file string, want gitFile) bool {
 	if err != nil || !st.Mode().IsRegular() || (st.Mode()&0o100 != 0) != want.exec {
 		return false
 	}
+	return hasContent(file, st.Size(), want.sha)
+}
+
+// hasContent: sha is Git's own name of the content.
+func hasContent(file string, size int64, sha string) bool {
 	f, err := os.Open(file)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	var h hash.Hash = sha1.New() // Git's own names of files
-	if len(want.sha) == 64 {
+	var h hash.Hash = sha1.New()
+	if len(sha) == 64 {
 		h = sha256.New()
 	}
-	fmt.Fprintf(h, "blob %d\x00", st.Size())
+	fmt.Fprintf(h, "blob %d\x00", size)
 	n, err := io.Copy(h, f)
-	return err == nil && n == st.Size() && hex.EncodeToString(h.Sum(nil)) == want.sha
+	return err == nil && n == size && hex.EncodeToString(h.Sum(nil)) == sha
 }
 
 func sameFile(a, b string) bool {

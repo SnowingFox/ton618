@@ -254,7 +254,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	}
 	unlock := c.checkouts.locks.lock("return\x00" + targetID + "\x00" + repo) // one return at a time looks at a folder and writes into it
 	defer unlock()
-	at, stayed, back := target.GitWorkReturned{}, "", false
+	at, stayed, kept, back := target.GitWorkReturned{}, "", "", false
 	if targetID == row.HandoffSourceTargetID && row.HandoffSourcePath != "" {
 		if stayed = c.whyNotBackInto(ctx, device, row, thread); stayed == "" {
 			end := cloudsync.GiveBack(ctx, device.CloudSync, blobs, row.HandoffBlobKey, row.BaseBlobKey,
@@ -263,7 +263,7 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 				row.BaseSummary.NotNewest = end.Unsure
 				return later("it isn't certain that it is in "+repo+" on "+name+": "+end.Unsure+". The next try brings it in a new worktree", errReturnUnsure)
 			}
-			stayed, back = end.Stayed, end.Stayed == ""
+			stayed, kept, back = end.Stayed, end.Kept, end.Stayed == ""
 		}
 	}
 	if back {
@@ -314,6 +314,9 @@ func (c *Coordinator) returnGitWork(ctx context.Context, ss CloudSyncStore, blob
 	}
 	if stayed != "" {
 		detail += ". The folder it left stays as it is: " + stayed
+	}
+	if kept != "" {
+		detail += ". The files it replaced or deleted there are in " + kept + " for at least 7 days"
 	}
 	if ran, _ := c.newerWork(ctx, thread.ID, row.HandoffAt); ran > 0 {
 		detail += ". The sandbox ran on for " + formatAge(ran) + " after that, and it is kept with anything newer"

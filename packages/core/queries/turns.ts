@@ -185,6 +185,10 @@ export function useStartWithout() {
       }
       void queryClient.invalidateQueries({ queryKey });
     },
+    // The server may have stored the choice before the start failed. Only a new answer says whether it can still move.
+    onError: (_error, { threadId }) => {
+      void queryClient.resetQueries({ queryKey: queryKeys.cloud.threadChanges(threadId) });
+    },
   });
 }
 
