@@ -27,14 +27,15 @@ type CloudLimits struct {
 
 // cloudOwnRuns says that a row counts against what one person may run at once (PersonRunning, PersonMemoryMB). A sandbox that
 // crew share is one row, so it counts once. Not a spare one: nobody can use it. Not one that the server started to copy its disk,
-// before it runs: for its person it sleeps, and they need a place to wake it. RunsForPerson is the same rule for a row.
-const cloudOwnRuns = `(kind = 'thread' AND NOT spare AND state IN ('requested','creating','running','pausing','resuming') AND NOT (state = 'resuming' AND copy_op <> 0))`
+// also when it runs on because the pause after that was refused: it is no run of theirs until they take it over, and for that
+// they need a place (TakeOverCloudCopy). RunsForPerson is the same rule for a row.
+const cloudOwnRuns = `(kind = 'thread' AND NOT spare AND state IN ('requested','creating','running','pausing','resuming') AND NOT (state IN ('running','resuming') AND copy_op <> 0))`
 
 // RunsForPerson is cloudOwnRuns.
 func (r CloudSandboxRow) RunsForPerson() bool {
 	switch r.State {
-	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxRunning, protocol.CloudSandboxPausing:
-	case protocol.CloudSandboxResuming:
+	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating, protocol.CloudSandboxPausing:
+	case protocol.CloudSandboxRunning, protocol.CloudSandboxResuming:
 		if r.CopyOp != 0 {
 			return false
 		}

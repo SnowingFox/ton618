@@ -259,7 +259,7 @@ func (s *Service) moveOut(ctx context.Context, req StartRequest, r db.CloudSandb
 	}
 	var whole *time.Time // of the save that proved the whole disk
 	if r.UseCount > 0 {
-		if r.State != protocol.CloudSandboxRunning { // its work can only be read while it runs
+		if r.State != protocol.CloudSandboxRunning || r.AwakeAfterCopy() { // its work can only be read while it runs
 			st, rerr := s.resume(ctx, req, r)
 			if rerr != nil {
 				return false, rerr

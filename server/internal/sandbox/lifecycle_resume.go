@@ -22,13 +22,11 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New(s.serviceProblem(e)))
 	}
 	admit := func() error {
-		code, aerr := s.admitBilling(ctx, r.WorkspaceID, r.OwnerUserID)
-		if aerr == nil {
-			return nil
+		err := s.admitUse(ctx, r)
+		if err != nil {
+			req.progress(protocol.SandboxStageFailed, err.Error(), &r)
 		}
-		req.progress(protocol.SandboxStageFailed, aerr.Error(), &r)
-		_ = s.db.AppendCloudSandboxEvent(ctx, db.CloudEventRow{SandboxID: r.ID, Type: protocol.CloudEventAdmissionRefused, Reason: code, Data: map[string]any{"error": aerr.Error()}})
-		return &GateError{Code: code, RequestID: r.RequestID, SandboxID: r.ID, Err: aerr, transient: true} // it says nothing against the sandbox
+		return err
 	}
 	var err error
 	if req.TurnID != "" {
@@ -55,6 +53,17 @@ func (s *Service) resume(ctx context.Context, req StartRequest, r db.CloudSandbo
 	case protocol.CloudSandboxRequested, protocol.CloudSandboxCreating:
 		// A create left half-way (server restart): give up on it and start fresh.
 		return nil, gateErr(protocol.CloudErrUnavailable, r, errors.New("a previous start did not finish"))
+	}
+	if r.AwakeAfterCopy() {
+		if err := s.notItsTurn(req, r); err != nil {
+			return nil, err
+		}
+		if r, err = s.takeOver(ctx, r); err != nil {
+			if !req.Waits || errors.Is(err, ErrOutOfCredits) { // a turn waits only for a place
+				req.progress(protocol.SandboxStageFailed, err.Error(), &r)
+			}
+			return nil, err
+		}
 	}
 	wasPaused := r.State == protocol.CloudSandboxPaused || r.State == protocol.CloudSandboxResuming
 	if wasPaused {

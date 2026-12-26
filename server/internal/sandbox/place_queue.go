@@ -154,6 +154,7 @@ func (w *PlaceWait) makeRoom(ctx context.Context) bool {
 	s.places.mu.Unlock()
 	rows = slices.DeleteFunc(rows, func(r db.CloudSandboxRow) bool {
 		return r.OwnerUserID != person || r.ThreadID == w.req.ThreadID ||
+			(place.Scope == protocol.CloudPlacePerson && !r.RunsForPerson()) ||
 			(place.Scope == protocol.CloudPlaceWorkspace && r.WorkspaceID != w.req.WorkspaceID) ||
 			(place.Scope == protocol.CloudPlaceService && place.ServiceID != "" && r.ServiceID != place.ServiceID) || !s.idle(r)
 	})

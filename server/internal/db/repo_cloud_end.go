@@ -63,16 +63,18 @@ func (s CloudSandboxRow) Disk() CloudDiskUse {
 // UseCloudSandbox counts one use that is not a turn, before it begins (a turn takes a hold: TakeCloudHold). ErrConflict:
 // it does not run, or a pause or its end has begun.
 func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET `+cloudTakenOver+`, use_count = use_count + 1, last_used_at = clock_timestamp(),
+	tag, err := d.pool.Exec(ctx, `UPDATE cloud_sandboxes s SET use_count = use_count + 1, last_used_at = clock_timestamp(),
 		last_active_at = CASE WHEN `+cloudHolder+` = '' THEN clock_timestamp() ELSE last_active_at END,
 		state_version = state_version + 1, updated_at = NOW()
-		WHERE id = $1 AND state = 'running'`, id)
+		WHERE id = $1 AND state = 'running' AND copy_op = 0`, id)
 	if err != nil {
 		return CloudSandboxRow{}, fmt.Errorf("use cloud sandbox: %w", cloudGuardError(err))
 	}
 	r, err := d.GetCloudSandbox(ctx, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		err = fmt.Errorf("%w: sandbox is %s", ErrConflict, r.State)
+		if err = fmt.Errorf("%w: sandbox is %s", ErrConflict, r.State); r.AwakeAfterCopy() {
+			err = ErrCloudAwakeAfterCopy
+		}
 	}
 	return r, err
 }
@@ -82,15 +84,17 @@ func (d *DB) UseCloudSandbox(ctx context.Context, id string) (CloudSandboxRow, e
 func (d *DB) UseCloudSandboxAlone(ctx context.Context, id string) (CloudSandboxRow, error) {
 	now := time.Now().UTC()
 	return d.transitionCloudSandbox(ctx, id, -1, "", CloudSandboxPatch{LastActiveAt: &now}, nil, func(ctx context.Context, tx pgx.Tx) error {
-		var free bool
-		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE) AND `+cloudHolder+` = '' FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free)
+		var free, awake bool
+		err := tx.QueryRow(ctx, `SELECT s.state = 'running' AND NOT COALESCE(s.op_until > clock_timestamp(), FALSE) AND `+cloudHolder+` = '', s.copy_op <> 0 FROM cloud_sandboxes s WHERE s.id = $1`, id).Scan(&free, &awake)
 		if err == nil && !free {
 			err = fmt.Errorf("%w: the sandbox is in use", ErrConflict)
+		} else if err == nil && awake {
+			err = ErrCloudAwakeAfterCopy
 		}
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET `+cloudTakenOver+`, use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
+		_, err = tx.Exec(ctx, `UPDATE cloud_sandboxes SET use_count = use_count + 1, last_used_at = clock_timestamp() WHERE id = $1`, id)
 		return cloudGuardError(err)
 	})
 }

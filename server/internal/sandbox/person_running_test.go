@@ -101,7 +101,7 @@ func TestWhatCountsAsRunningForAPerson(t *testing.T) {
 		"a snapshot build":     {"kind = 'prebuild'", false},
 		"a copy starts it":     {"state = 'resuming', op_seq = 7, copy_op = 7, op_until = NOW() + INTERVAL '1 minute'", false},
 		"a copy is stopped":    {"state = 'resuming', op_seq = 7, copy_op = -7, op_until = NOW() + INTERVAL '1 minute'", false},
-		"a copy left it awake": {"state = 'running', op_seq = 7, copy_op = 7", true}, // a turn gets in without asking for a place
+		"a copy left it awake": {"state = 'running', op_seq = 7, copy_op = 7", false}, // whoever needs it asks for a place
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newPlaceEnv(t, func(c *sandbox.Config) { c.Person.Running = 1 })

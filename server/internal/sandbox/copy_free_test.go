@@ -2,6 +2,7 @@ package sandbox_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -299,6 +300,12 @@ func TestWhoeverTakesASandboxOverPaysFromTheirOwnStart(t *testing.T) {
 		},
 		"a terminal": func(e *env, r db.CloudSandboxRow) error { return e.svc.Use(ctx, r.ID) },
 		"a person saves it": func(e *env, r db.CloudSandboxRow) error {
+			if _, err := e.store.UseCloudSandboxAlone(ctx, r.ID); !errors.Is(err, db.ErrCloudAwakeAfterCopy) {
+				return fmt.Errorf("used without a place: %w", err)
+			}
+			if _, _, err := e.store.TakeOverCloudCopy(ctx, r.ID, db.CloudLimits{}); err != nil {
+				return err
+			}
 			_, err := e.store.UseCloudSandboxAlone(ctx, r.ID)
 			return err
 		},

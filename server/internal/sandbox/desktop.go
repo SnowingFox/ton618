@@ -384,8 +384,8 @@ func (s *Service) ResizeDesktop(ctx context.Context, id string, width, height in
 	if !caps.Desktop || !caps.Ports {
 		return DesktopStatus{}, ErrDesktopUnsupported
 	}
-	if r.State != protocol.CloudSandboxRunning {
-		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	if r.ShownState() != protocol.CloudSandboxRunning {
+		return DesktopStatus{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.ShownState())
 	}
 	conn, err := s.ensureDesktopConn(ctx, r, e)
 	if err != nil {
@@ -444,8 +444,8 @@ func (s *Service) PortTarget(ctx context.Context, id string, port int, path stri
 	if err != nil {
 		return PortTarget{}, err
 	}
-	if r.State != protocol.CloudSandboxRunning {
-		return PortTarget{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.State)
+	if r.ShownState() != protocol.CloudSandboxRunning {
+		return PortTarget{}, fmt.Errorf("%w: sandbox is %s", db.ErrConflict, r.ShownState())
 	}
 	e := s.entry(r.ServiceID)
 	if e == nil || e.driver == nil {
