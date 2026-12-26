@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -196,17 +197,26 @@ func TestReadNowGetsATurnOfItsOwn(t *testing.T) {
 	}
 }
 
-// More waits than one turn reads. Read now begins with what the page offers, also behind fifty older notes that come along
-// by themselves, and the rest is read later.
+// More waits than one turn reads. Read now begins with what the page offers, also behind fifty older notes that it doesn't
+// offer: harmless ones, those that come along on any route, and those that start a turn of their own soon.
 func TestReadNowBeginsWithWhatItOffers(t *testing.T) {
-	for name, needs := range map[string]bool{"a captain on any route": false, "a route that needs a person": true} {
+	for name, tc := range map[string]struct {
+		needs bool
+		older func(*db.Note)
+		comes bool // the rest comes along with the next message
+	}{
+		"harmless ones, any route":                   {false, nil, true},
+		"harmless ones, a route that needs a person": {true, nil, true},
+		"with somebody's name, any route":            {false, func(n *db.Note) { n.Source.NoOthers = false }, true},
+		"start a turn, a route that needs a person":  {true, func(n *db.Note) { n.Source.NoOthers, n.Wakes, n.Within = false, true, time.Hour }, false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			e := newPayEnv(t)
-			if needs {
+			if tc.needs {
 				e.needsPerson()
 			}
 			for i := range 50 {
-				e.puts(fmt.Sprintf("msg-hers-%02d.", i), inTheApp(e.alice).Follows(), nil)
+				e.puts(fmt.Sprintf("msg-hers-%02d.", i), inTheApp(e.alice).Follows(), tc.older)
 			}
 			for _, his := range []string{"msg-bob-1.", "msg-bob-2."} {
 				e.puts(his, protocol.Cause{}, func(n *db.Note) { n.ForOwner = true })
@@ -216,7 +226,9 @@ func TestReadNowBeginsWithWhatItOffers(t *testing.T) {
 			if n := e.count(`read_at IS NULL`); n != 2 {
 				t.Fatalf("%d wait, want the 2 that had no room", n)
 			}
-			e.reads(e.says("and now", ""), "and now", "msg-hers-48.", "msg-hers-49.")
+			if tc.comes {
+				e.reads(e.says("and now", ""), "and now", "msg-hers-48.", "msg-hers-49.")
+			}
 		})
 	}
 }

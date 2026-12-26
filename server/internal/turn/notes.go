@@ -233,10 +233,13 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 	now := l.m.causeNow()
 	if !l.m.writtenByPerson(l.input) {
 		cause = &l.m.causedBy
-	} else if l.input.Intent == protocol.TurnIntentReadWaiting {
-		choice.First = offeredTo(now)
-	} else if l.m.needsPerson || c.hostNeedsPerson(ctx, l.thread) {
-		choice.Stays = notHarmlessFor(now)
+	} else {
+		if l.m.needsPerson || c.hostNeedsPerson(ctx, l.thread) {
+			choice.Stays = notHarmlessFor(now)
+		}
+		if l.input.Intent == protocol.TurnIntentReadWaiting {
+			choice = db.NoteChoice{First: offered(choice.Stays)}
+		}
 	}
 	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause, choice)
 	if err != nil {

@@ -49,17 +49,18 @@ type NoteFacts struct {
 	ServerText protocol.ServerText
 	NoOthers   bool // MessageSource.NoOthers
 	ForOwner   bool
+	Due        bool // it starts a turn of its own soon, if none takes it before
 }
 
 // TakenNote is a note that a turn has claimed.
 type TakenNote struct {
 	protocol.QueuedMessage
-	ForOwner bool
+	ForOwner, Due bool
 }
 
 // Facts are the facts of the note.
 func (n TakenNote) Facts() NoteFacts {
-	f := NoteFacts{Cause: n.Cause(), ForOwner: n.ForOwner}
+	f := NoteFacts{Cause: n.Cause(), ForOwner: n.ForOwner, Due: n.Due}
 	if n.Source != nil {
 		f.ServerText, f.NoOthers = n.Source.ServerText, n.Source.NoOthers
 	}
@@ -97,14 +98,14 @@ func (c NoteChoice) of(notes []TakenNote) []TakenNote {
 	})
 }
 
-// withForOwner reads one more column behind those of a message.
-type withForOwner struct {
+// rowWithMore reads more columns behind those of a message.
+type rowWithMore struct {
 	pgx.CollectableRow
-	forOwner *bool
+	more []any
 }
 
-func (r withForOwner) Scan(dest ...any) error {
-	return r.CollectableRow.Scan(append(dest, r.forOwner)...)
+func (r rowWithMore) Scan(dest ...any) error {
+	return r.CollectableRow.Scan(append(dest, r.more...)...)
 }
 
 // WaitedNote is the last line of what another person set off and the owner reads later (TON-499). It is part of a
@@ -226,12 +227,12 @@ func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string,
 		most = 2 * MaxNotesPerThread // all: the oldest ones must not keep those behind them out
 	}
 	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+noteCols+`, `+forOwnerNote+` FROM `+nextNotes+` FOR UPDATE SKIP LOCKED`, threadID, strings.TrimSpace(actingUser), cause, most)
+		rows, err := tx.Query(ctx, `SELECT `+noteCols+`, `+forOwnerNote+`, n.due_at IS NOT NULL FROM `+nextNotes+` FOR UPDATE SKIP LOCKED`, threadID, strings.TrimSpace(actingUser), cause, most)
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (n TakenNote, err error) {
-			n.QueuedMessage, err = scanQueuedMessage(withForOwner{row, &n.ForOwner})
+			n.QueuedMessage, err = scanQueuedMessage(rowWithMore{row, []any{&n.ForOwner, &n.Due}})
 			return n, err
 		})
 		if err != nil {

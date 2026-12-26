@@ -101,9 +101,9 @@ func notHarmlessFor(cause protocol.Cause) func(db.NoteFacts) bool {
 	return func(n db.NoteFacts) bool { return !harmless(n, cause) }
 }
 
-// offeredTo is what the page offers a person of this cause to read now, whatever else waits there.
-func offeredTo(cause protocol.Cause) func(db.NoteFacts) bool {
-	return func(n db.NoteFacts) bool { return n.ForOwner || !harmless(n, cause) }
+// offered is what the page offers to read now (api.waitsForReader), where stays is what their other messages leave behind.
+func offered(stays func(db.NoteFacts) bool) func(db.NoteFacts) bool {
+	return func(n db.NoteFacts) bool { return !n.Due && (n.ForOwner || stays != nil && stays(n)) }
 }
 
 // showWaiting has open pages read the thread again when a note may stay behind there: they show what does.
