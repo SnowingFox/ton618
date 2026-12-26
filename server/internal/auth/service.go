@@ -127,6 +127,9 @@ type turnEntry struct {
 	expires time.Time
 }
 
+// Now is the time on the service's clock.
+func (s *Service) Now() time.Time { return s.now() }
+
 // NewService returns the auth service. kvStore may be nil (turn tokens then live in memory
 // only). cfg.AuthMode "local" trusts tokenless loopback callers as the local owner.
 func NewService(store Store, kvStore kv.Store, cfg config.Config, opts Options) *Service {

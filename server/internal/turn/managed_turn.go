@@ -68,6 +68,9 @@ type managedTurn struct {
 	// or given up; steers that arrive during launch wait on it.
 	launched     chan struct{}
 	launchedOnce sync.Once
+	// opened is closed once the turn takes messages for the first time (openPending), or was given up before.
+	opened     chan struct{}
+	openedOnce sync.Once
 	// res holds the machine lease, gateway token and trace for the turn (nil for none).
 	res *turnResources
 	// gatewayErr stores structured admission errors captured from the model gateway mid-turn
@@ -273,10 +276,30 @@ func (m *managedTurn) steerReplyPrefixesFor(steerID string, merged []string) []s
 }
 
 func (m *managedTurn) markLaunched() {
+	m.markOpened()
 	if m.launched == nil {
 		return
 	}
 	m.launchedOnce.Do(func() { close(m.launched) })
+}
+
+func (m *managedTurn) markOpened() {
+	if m.opened != nil {
+		m.openedOnce.Do(func() { close(m.opened) })
+	}
+}
+
+// launching reports whether the turn's agent is still to come.
+func (m *managedTurn) launching() bool {
+	if m.launched == nil {
+		return false // it only holds the thread, for a rewind or the queue
+	}
+	select {
+	case <-m.launched:
+		return false
+	default:
+		return true
+	}
 }
 
 // turnLaunch carries what StartTurn resolved synchronously into the async launch.

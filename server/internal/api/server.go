@@ -314,7 +314,7 @@ func NewServer(deps Dependencies) *Server {
 	// Password sign-in (TON618_PASSWORD_SIGNIN, testing only): without the service the
 	// /api/auth/password/* routes are not mounted (404) and providers reports password:false.
 	if deps.Config.PasswordSignIn && deps.DB != nil && s.authSvc != nil {
-		s.passwordSvc = auth.NewPasswordService(deps.DB, s.kvValues(), s.kvCounters(), deps.Config.PasswordAllowlist)
+		s.passwordSvc = auth.NewPasswordService(deps.DB, s.kvValues(), s.kvCounters(), deps.Config.PasswordAllowlist, s.authSvc.Now)
 	}
 	if deps.Config.GoogleClientID != "" && deps.Config.GoogleClientSecret != "" {
 		s.googleOAuth = &auth.GoogleOAuth{

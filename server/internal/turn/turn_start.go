@@ -105,6 +105,7 @@ func (c *Coordinator) startTurn(ctx context.Context, threadID string, input Star
 		needsPerson:    needsPerson,
 		done:           make(chan struct{}),
 		launched:       make(chan struct{}),
+		opened:         make(chan struct{}),
 	}
 	c.mu.Lock()
 	if c.isRetiringLocked(threadID, placeholder.parentThreadID) {
