@@ -15,11 +15,12 @@ import {
   ROW,
   SectionLabel,
   SkeletonRows,
+  draftKind,
   listKeys,
   useCursor,
-  useDraftBranches,
   type NewProjectDraft,
 } from "./new-project-palette";
+import { useDraftBranches } from "./project-sources";
 
 /* -------------------------------------------------------------------------- */
 /* Clone to (add a machine to a repo project)                                  */
@@ -214,20 +215,16 @@ export function CreateStep({
     branchesQuery.data?.current && branchesQuery.data.current !== "HEAD"
       ? branchesQuery.data.current
       : branchesQuery.data?.defaultBranch;
-  const isGit =
-    draft.source === "github" ||
-    draft.source === "git-url" ||
-    (draft.source === "folder" &&
-      (branchesQuery.data?.branches.length ?? 0) > 0);
+  const hasBranches = Boolean(draft.repo) || (branchesQuery.data?.branches.length ?? 0) > 0;
   const branch = draft.branch || detected || "";
   const onCloud = draft.targetId === CLOUD_PROJECT_TARGET;
   const path =
-    draft.source === "empty"
+    draftKind(draft) === "empty"
       ? emptyProjectDir(draft.name || "project")
       : (draft.path ?? "");
   const name = draft.name.trim();
   const folders =
-    draft.source === "folder" && (draft.folders?.length ?? 0) > 1
+    draftKind(draft) === "folder" && (draft.folders?.length ?? 0) > 1
       ? draft.folders!
       : null;
   const where = onCloud
@@ -240,7 +237,7 @@ export function CreateStep({
   const rows: Row[] = [
     { id: "create", run: onSubmit },
     { id: "location", run: onChangeLocation },
-    ...(isGit && draft.source !== "git-url"
+    ...(hasBranches
       ? [{ id: "branch" as const, run: onChangeBranch }]
       : []),
   ];

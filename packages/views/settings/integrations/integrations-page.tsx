@@ -1,48 +1,13 @@
 import * as React from "react";
 import { useIntegrations, type IntegrationSummary } from "@ton618/core";
-import { GitHubLogo, LarkLogo, SettingsCard } from "@ton618/ui";
-import { GitBranch } from "lucide-react";
+import { SettingsCard } from "@ton618/ui";
 import { AppLink } from "../../navigation";
 import { SettingsPageHeader } from "../settings-page-header";
+import type { SettingsScope } from "../settings-registry";
 import { IntegrationRow, IntegrationRowSkeleton } from "./integration-row";
+import { integrationNames, integrationPath, integrationsOf } from "./settings-integrations";
 
-interface IntegrationEntry {
-  id: string;
-  to: string;
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-}
-
-/** Fixed order (never by status). MCP servers live under Settings → Instructions & MCP. */
-const ACCOUNT_ENTRIES: readonly IntegrationEntry[] = [
-  {
-    id: "github",
-    to: "/settings/account/integrations/github",
-    title: "GitHub",
-    description: "Clone, push and open pull requests as you",
-    icon: <GitHubLogo />,
-  },
-  {
-    id: "git_hosts",
-    to: "/settings/account/integrations/gitlab",
-    title: "GitLab",
-    description: "GitLab.com and self-hosted, with your own token",
-    icon: <GitBranch />,
-  },
-];
-
-const WORKSPACE_ENTRIES: readonly IntegrationEntry[] = [
-  {
-    id: "lark",
-    to: "/settings/integrations/lark",
-    title: "Lark / Feishu",
-    description: "Chat with your bots from Lark and reply in thread",
-    icon: <LarkLogo />,
-  },
-];
-
-function IntegrationList({ entries }: { entries: readonly IntegrationEntry[] }): React.JSX.Element {
+function IntegrationList({ scope }: { scope: SettingsScope }): React.JSX.Element {
   const query = useIntegrations();
   const byId = React.useMemo(() => {
     const map = new Map<string, IntegrationSummary>();
@@ -52,13 +17,13 @@ function IntegrationList({ entries }: { entries: readonly IntegrationEntry[] }):
   return (
     <>
       <SettingsCard>
-        {entries.map((entry) =>
+        {integrationsOf(scope).map((entry) =>
           query.isLoading ? (
             <IntegrationRowSkeleton key={entry.id} />
           ) : (
             <IntegrationRow
               key={entry.id}
-              to={entry.to}
+              to={integrationPath(entry)}
               icon={entry.icon}
               title={entry.title}
               description={entry.description}
@@ -82,7 +47,7 @@ export function AccountIntegrationsPage(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader title="Integrations" description="Your own accounts. Nobody else can use them." />
-      <IntegrationList entries={ACCOUNT_ENTRIES} />
+      <IntegrationList scope="account" />
     </div>
   );
 }
@@ -92,9 +57,9 @@ export function IntegrationsPage(): React.JSX.Element {
   return (
     <div className="flex flex-col gap-6">
       <SettingsPageHeader title="Integrations" description="Shared by the workspace" />
-      <IntegrationList entries={WORKSPACE_ENTRIES} />
+      <IntegrationList scope="workspace" />
       <p className="px-0.5 text-caption text-muted-foreground-2">
-        GitHub and GitLab are personal:{" "}
+        {`${integrationNames("account")} ${integrationsOf("account").length === 1 ? "is" : "are"} personal:`}{" "}
         <AppLink to="/settings/account/integrations" className="text-muted-foreground-1 underline underline-offset-[3px] hover:text-foreground">
           Account → Integrations
         </AppLink>

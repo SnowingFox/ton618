@@ -1,13 +1,5 @@
 import * as React from "react";
-import {
-  Check,
-  Cloud,
-  Inbox,
-  Link2,
-  Monitor,
-  Plus,
-  Search,
-} from "lucide-react";
+import { Check, Cloud, Plus, Search } from "lucide-react";
 import {
   useGitHubIntegration,
   useGitHubIntegrationRepos,
@@ -21,10 +13,10 @@ import { getDevboxKind, getDevboxSubtitle } from "../devboxes/devbox-utils";
 import { gitHubPickerState, parseRepoInput } from "./github-repo-picker";
 import {
   filterByLabel,
-  sourceRows,
+  gitHubSourceHint,
   type MachinePurpose,
-  type NewProjectSource,
 } from "./new-project-model";
+import type { ProjectSource, SourceRowState } from "./project-sources";
 import {
   CLOUD_PROJECT_TARGET,
   MobileBack,
@@ -44,65 +36,34 @@ import {
 /* Source                                                                      */
 /* -------------------------------------------------------------------------- */
 
-const SOURCE_ICONS: Record<NewProjectSource, React.ReactNode> = {
-  github: <GitHubLogo size={15} />,
-  folder: <Monitor className="size-4" />,
-  "git-url": <Link2 className="size-4" />,
-  empty: <Inbox className="size-4" />,
-};
-
 export function SourceStep({
+  sources,
   machines,
   onPick,
   onClose,
-  onManageGitHub,
+  onSetUp,
   scope,
 }: {
+  /** The same ones as long as this shows: each brings a hook. */
+  sources: readonly ProjectSource[];
   /** Personal or Workspace. */
   scope?: React.ReactNode;
   machines: readonly ExecutionTarget[];
-  onPick: (source: NewProjectSource) => void;
+  onPick: (source: ProjectSource) => void;
   onClose: () => void;
-  onManageGitHub: () => void;
+  /** Opens the page on which a source is set up. */
+  onSetUp: (path: string) => void;
 }): React.JSX.Element {
-  const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
-  const gh = gitHubPickerState(integration.data, integration.isLoading);
-  const reposQuery = useGitHubIntegrationRepos("", undefined, {
-    enabled: gh.kind === "ready",
-  });
-  const login =
-    integration.data?.account?.login ??
-    integration.data?.installations[0]?.account;
+  const offered: (SourceRowState & { source: ProjectSource; label: string })[] = [];
+  for (const source of sources) {
+    const row = source.useRow ? source.useRow({ machines }) : {};
+    if (row) offered.push({ ...row, source, label: source.label });
+  }
   const [query, setQuery] = React.useState("");
-  const rows = filterByLabel(
-    sourceRows({
-      github:
-        gh.kind === "ready"
-          ? { kind: "ready", login, repoCount: reposQuery.data?.length }
-          : gh.kind === "install"
-            ? { kind: "install", login: gh.login }
-            : gh.kind === "connect"
-              ? { kind: "connect" }
-              : gh.kind === "unavailable"
-                ? { kind: "unavailable" }
-                : { kind: "loading" },
-      machines,
-    }),
-    query,
-  );
+  const rows = filterByLabel(offered, query);
   const cursor = useCursor(rows.length, query);
-  const pick = (id: NewProjectSource) => {
-    if (
-      id === "github" &&
-      (gh.kind === "connect" ||
-        gh.kind === "install" ||
-        gh.kind === "unavailable")
-    ) {
-      onManageGitHub();
-      return;
-    }
-    onPick(id);
-  };
+  const pick = (row: (typeof rows)[number]) =>
+    row.setUpAt ? onSetUp(row.setUpAt) : onPick(row.source);
 
   return (
     <>
@@ -112,7 +73,7 @@ export function SourceStep({
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={(e) =>
           listKeys(e, cursor, {
-            enter: () => rows[cursor.active] && pick(rows[cursor.active]!.id),
+            enter: () => rows[cursor.active] && pick(rows[cursor.active]!),
           })
         }
         placeholder="Search sources"
@@ -126,21 +87,21 @@ export function SourceStep({
         <SectionLabel>Where does this project live?</SectionLabel>
         {rows.map((row, i) => (
           <div
-            key={row.id}
+            key={row.source.id}
             role="option"
             aria-selected={cursor.active === i}
             data-index={i}
             onMouseMove={() => cursor.active !== i && cursor.setActive(i)}
-            onClick={() => pick(row.id)}
+            onClick={() => pick(row)}
             className={cn(ROW, cursor.active === i && "bg-popover-hover")}
           >
             <span className="grid size-4 shrink-0 place-items-center text-muted-foreground-1">
-              {SOURCE_ICONS[row.id]}
+              {row.source.icon}
             </span>
             <span className="min-w-0 flex-1 truncate text-foreground">
               {row.label}
             </span>
-            {row.id === "github" && gh.kind === "loading" ? (
+            {row.loading ? (
               <Skeleton className="h-3 w-24" />
             ) : (
               <span className="shrink-0 truncate text-caption text-muted-foreground-2 tabular-nums">
@@ -178,6 +139,22 @@ export function SourceStep({
 /* -------------------------------------------------------------------------- */
 /* GitHub                                                                      */
 /* -------------------------------------------------------------------------- */
+
+export function useGitHubRow(): SourceRowState {
+  const integration = useGitHubIntegration({ staleTime: 30_000, retry: false });
+  const gh = gitHubPickerState(integration.data, integration.isLoading);
+  const reposQuery = useGitHubIntegrationRepos("", undefined, {
+    enabled: gh.kind === "ready",
+  });
+  const login =
+    integration.data?.account?.login ??
+    integration.data?.installations[0]?.account;
+  return {
+    hint: gitHubSourceHint(gh.kind === "ready" ? { ...gh, login, repoCount: reposQuery.data?.length } : gh),
+    loading: gh.kind === "loading",
+    setUpAt: gh.kind === "ready" || gh.kind === "loading" ? undefined : "/settings/account/integrations/github",
+  };
+}
 
 function toRepo(
   r: GitHubIntegrationRepo,

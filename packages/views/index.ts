@@ -44,6 +44,7 @@ export { ProjectsPage } from "./projects/projects-page";
 export { ProjectDetailPage } from "./projects/project-detail-page";
 export { ProjectHoverCard } from "./projects/project-hover-card";
 export { ProjectMonogram } from "./projects/project-ui";
+export { projectSources, type ProjectSource, type SourceRowState, type SourceStepProps } from "./projects/project-sources";
 export { MachinesPage } from "./machines/machines-page";
 export { SettingsLayout } from "./settings/settings-layout";
 export { AuthGate, isUnauthorized } from "./settings/auth-gate";
@@ -56,6 +57,7 @@ export { InviteLinkPage } from "./onboarding/invite-link-page";
 export { BillingSettings } from "./settings/billing-settings";
 export { WorkspaceSettings } from "./settings/workspace-settings";
 export { LarkIntegrationPage } from "./settings/connectors/lark-integration-page";
+export { settingsIntegrations, type SettingsIntegration } from "./settings/integrations/settings-integrations";
 export {
   FundingSheet,
   useFundingGate,

@@ -1,3 +1,5 @@
+import { integrationMovedTo, integrationNames, integrationSearchRows } from "./integrations/settings-integrations";
+
 export type SettingsScope = "account" | "workspace";
 
 export const SETTINGS_GROUPS = [
@@ -44,11 +46,12 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/account/integrations",
     group: "preferences",
     title: "Integrations",
-    description: "Your own GitHub and GitLab accounts. Agents working for you clone, push and open pull requests with them.",
-    rows: [
-      { title: "GitHub", path: "/settings/account/integrations/github", keywords: ["github", "repos", "repositories", "install", "app", "account", "pull request", "connect", "oauth", "reconnect", "disconnect"] },
-      { title: "GitLab", path: "/settings/account/integrations/gitlab", keywords: ["gitlab", "self-hosted", "git hosts", "merge request", "mr", "pat", "personal access token", "oauth", "expiry"] },
-    ],
+    get description() {
+      return `Your own ${integrationNames("account")} accounts. Agents working for you clone, push and open pull requests with them.`;
+    },
+    get rows() {
+      return integrationSearchRows("account");
+    },
   },
   {
     slug: "general",
@@ -85,11 +88,12 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/integrations",
     group: "workspace",
     title: "Integrations",
-    description: "Lark / Feishu, shared by the workspace.",
-    rows: [
-      { title: "Lark / Feishu", path: "/settings/integrations/lark", keywords: ["lark", "feishu", "飞书", "chat", "bot", "qr", "scan", "create bot", "app id", "app secret", "access", "long connection", "connectors"] },
-      { title: "GitHub issue & PR triggers", path: "/settings/integrations/lark", keywords: ["issues", "pull request", "pr", "comments", "trigger", "@ton618", "connector"] },
-    ],
+    get description() {
+      return `${integrationNames("workspace")}, shared by the workspace.`;
+    },
+    get rows() {
+      return integrationSearchRows("workspace");
+    },
   },
   {
     slug: "appearance",
@@ -245,19 +249,14 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
   },
 ];
 
-const ALIASES: Readonly<Record<string, string>> = {
-  "/settings/devboxes": "/settings/machines",
-  "/settings/connectors": "/settings/integrations/lark",
-  "/settings/github": "/settings/account/integrations/github",
-  "/settings/github-app": "/settings/account/integrations/github",
-  // GitHub and GitLab became personal (TON-371); older links and GitHub App setup URLs keep working.
-  "/settings/integrations/github": "/settings/account/integrations/github",
-  "/settings/integrations/git-hosts": "/settings/account/integrations/gitlab",
-};
+/** Where an older address leads now. `path` is in small letters, without a slash at the end. */
+function movedTo(path: string): string | undefined {
+  return path === "/settings/devboxes" ? "/settings/machines" : integrationMovedTo(path);
+}
 
 /** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
 export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
-  const target = ALIASES[pathname.replace(/\/+$/, "").toLowerCase()];
+  const target = movedTo(pathname.replace(/\/+$/, "").toLowerCase());
   return target ? { pathname: target, search, hash } : undefined;
 }
 
@@ -265,7 +264,7 @@ export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pa
 export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
   const path = pathname.replace(/\/+$/, "").toLowerCase();
   // The callback must execute in place, even though it highlights Integrations.
-  const target = path === "/settings/github-app/callback" ? "/settings/account/integrations/github" : ALIASES[path] ?? path;
+  const target = path === "/settings/github-app/callback" ? "/settings/account/integrations/github" : movedTo(path) ?? path;
   // The longest match wins: /settings/account/integrations is its own page, not part of Account.
   return SETTINGS_PAGES.filter((page) => target === page.path || target.startsWith(`${page.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];

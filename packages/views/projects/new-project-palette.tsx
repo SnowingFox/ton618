@@ -1,9 +1,5 @@
 import * as React from "react";
-import {
-  useGitHubBranches,
-  useTargetBranches,
-  type ExecutionTarget,
-} from "@ton618/core";
+import type { ExecutionTarget } from "@ton618/core";
 import { DotGridLoader, Input, Kbd, Pressable, Skeleton, cn } from "@ton618/ui";
 import { basenameOfPath, type NewProjectSource } from "./new-project-model";
 
@@ -53,31 +49,18 @@ export interface NewProjectDraft {
   folders?: string[];
 }
 
+/** What a draft makes the project from, whichever source it came through. */
+export function draftKind(draft: NewProjectDraft): "repo" | "git-url" | "folder" | "empty" {
+  if (draft.repo) return "repo";
+  if (draft.gitUrl) return "git-url";
+  return draft.path ? "folder" : "empty";
+}
+
 export const EMPTY_DRAFT: NewProjectDraft = {
   source: "github",
   name: "",
   nameTouched: false,
 };
-
-export function useDraftBranches(
-  draft: NewProjectDraft,
-  target: ExecutionTarget | undefined,
-) {
-  const github = useGitHubBranches(draft.repo?.owner, draft.repo?.name, {
-    enabled: draft.source === "github" && Boolean(draft.repo),
-    staleTime: 60_000,
-  });
-  const folder = useTargetBranches(
-    draft.source === "folder" ? target?.id : undefined,
-    draft.source === "folder" ? draft.path : undefined,
-    {
-      enabled: draft.source === "folder" && Boolean(target?.id && draft.path),
-      staleTime: 15_000,
-      retry: false,
-    },
-  );
-  return draft.source === "github" ? github : folder;
-}
 
 export const ROW =
   "flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-3 rounded-lg px-3 text-left text-label outline-none select-none max-sm:min-h-11";
