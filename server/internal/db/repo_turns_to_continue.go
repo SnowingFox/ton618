@@ -71,7 +71,7 @@ func takeContinue(ctx context.Context, tx pgx.Tx, next protocol.TurnRecord) erro
 	tag, err := tx.Exec(ctx, `
 		DELETE FROM turns_to_continue c USING threads t, turns u
 		WHERE c.turn_id = $3 AND c.thread_id = $1 AND c.user_id = $2 AND c.until > clock_timestamp() AND t.id = c.thread_id AND u.id = c.turn_id
-			AND t.last_turn_id = u.id AND u.status = 'cancelled' AND u.agent_stopped AND NOT t.archived
+			AND t.last_turn_id = u.id AND u.status = 'cancelled' AND u.agent_stopped AND NOT u.stop_asked AND NOT t.archived
 			AND t.target_id = c.target_id AND t.harness = u.harness AND t.harness_session_id <> ''
 			AND (t.created_by_user_id = $2 OR $2 = ANY(t.editor_user_ids))
 			AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = t.workspace_id AND m.user_id = $2)

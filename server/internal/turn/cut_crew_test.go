@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -128,5 +129,56 @@ func TestCrewThatWillGoOnIsNoNews(t *testing.T) {
 	}
 	if !news() {
 		t.Error("nothing starts it any more, and nobody hears of it")
+	}
+}
+
+// The captain has used up its automatic wakes while other crew works. The news about cut crew starts no turn then, but it
+// is kept, and the captain's next turn reads it, once. What else the cap holds back is dropped as before.
+func TestNewsOfCutCrewSurvivesTheWakeCap(t *testing.T) {
+	ctx := context.Background()
+	e := newPayEnv(t)
+	if _, err := e.store.Pool().Exec(ctx, `DELETE FROM cut_crew_turns`); err != nil {
+		t.Fatal(err)
+	}
+	second, done := e.owned(false), e.owned(false)
+	for _, th := range []protocol.Thread{e.crew, second} {
+		if _, err := e.store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserID: e.alice, CausedBy: e.alice, UserMessage: "work", Harness: protocol.HarnessClaudeCode, Status: protocol.TurnStatusRunning}, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.store.ReconcileOrphanedTurns(ctx, map[string]string{e.crew.ID: "", second.ID: ""}); err != nil {
+		t.Fatal(err)
+	}
+	e.writes(e.alice, e.other, "still working") // so nothing ends the batch
+	for range 10 {
+		e.c.CountAutoWake(e.bot.ID)
+	}
+	tr, err := e.store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: done.ID, UserID: e.alice, CausedBy: e.alice, UserMessage: "work", Status: protocol.TurnStatusCompleted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.SaveCrewTurnEnd(ctx, tr, "completed"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := e.c.TellCutCrewNow(ctx); err != nil {
+			t.Fatal(err)
+		}
+		e.c.FlushPendingCrewWakes()
+		if _, err := e.store.Pool().Exec(ctx, `UPDATE crew_updates SET taken_at = taken_at - INTERVAL '2 minutes'`); err != nil {
+			t.Fatal(err)
+		}
+		e.c.SendLeftCrewUpdates(ctx)
+		e.c.FlushPendingCrewWakes()
+	}
+	e.captainStays(1)
+	if n := e.c.AutoWakes(e.bot.ID); n != 10 {
+		t.Fatalf("%d wakes counted, want the 10 from before", n)
+	}
+	id := e.writes(e.alice, e.bot, "from alice")
+	e.reads(id, "from alice", "[crew update]")
+	told := e.told(id)
+	if strings.Count(told, "[interrupted]") != 2 || !strings.Contains(told, e.crew.Code+" ") || !strings.Contains(told, second.Code+" ") || strings.Contains(told, done.Code+" ") {
+		t.Fatalf("the captain was told %q", told)
 	}
 }

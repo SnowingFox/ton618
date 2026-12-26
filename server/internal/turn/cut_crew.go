@@ -7,6 +7,7 @@ import (
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/errkind"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
 )
 
 const (
@@ -62,4 +63,29 @@ func (c *Coordinator) tellCutCrew(ctx context.Context, wait time.Duration) error
 		c.crewWaker.Enqueue(n.captainID, n.event)
 	}
 	return nil
+}
+
+// keepCutCrew stores what the cap on wakes holds back about cut crew as one note: it starts no turn, and the captain's
+// next one reads it. rest is what may be dropped. After an error the news is still in crew_updates.
+func (c *Coordinator) keepCutCrew(ctx context.Context, bot protocol.Thread, part crewWakePart) (rest *protocol.MessageSource, err error) {
+	ns, ok := c.store.(NoteStore)
+	if !ok || part.source == nil {
+		return part.source, nil
+	}
+	cut, other := *part.source, *part.source
+	cut.Items, other.Items = nil, nil
+	for _, item := range part.source.Items {
+		if item.Status == crewStatusInterrupted {
+			cut.Items = append(cut.Items, item)
+		} else {
+			other.Items = append(other.Items, item)
+		}
+	}
+	news, err := c.withoutDelivered(ctx, &cut)
+	if err != nil || len(news.Items) == 0 {
+		return &other, err
+	}
+	news.Report = crewReport(news.Items, []string{""}) // never the end of a batch
+	_, err = ns.PutNote(ctx, db.Note{ThreadID: bot.ID, WorkspaceID: bot.WorkspaceID, UserID: waitsFor(bot), CausedBy: part.causedBy, Message: formatCrewWakeMessage(crewWakeEvents(news)), Source: news})
+	return &other, err
 }

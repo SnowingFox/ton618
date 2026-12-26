@@ -45,6 +45,11 @@ func endedByReboot(ctx context.Context, tx pgx.Tx, excludeThreadIDs []string, st
 	if last == "" || start.BootID == "" || last == start.BootID {
 		return nil, nil // an agent may still live
 	}
+	// A Stop holds the thread's row as well: it is either seen here, or takes away afterwards what is written here.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM threads WHERE id IN (SELECT thread_id FROM turns WHERE status IN ('queued', 'running')) AND id <> ALL($1) ORDER BY id FOR NO KEY UPDATE`,
+		append([]string{}, excludeThreadIDs...)); err != nil {
+		return nil, fmt.Errorf("lock the threads before the restart: %w", err)
+	}
 	type cutTurn struct {
 		ID, UserID, TargetID string
 		Worked               bool

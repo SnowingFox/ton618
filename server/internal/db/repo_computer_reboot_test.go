@@ -2,9 +2,12 @@ package db_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/SnowingFox/ton618/server/internal/db"
 	"github.com/SnowingFox/ton618/server/internal/protocol"
@@ -143,4 +146,64 @@ func TestWhoWaitsForAPersonAfterAReboot(t *testing.T) {
 			t.Error("it goes on")
 		}
 	})
+}
+
+// Another server writes down a Stop at the moment when the one that starts decides who goes on. Whoever has the thread
+// first, the other one waits, and the thread does not go on.
+func TestStopWinsAgainstTheStartAfterAReboot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	f := newRebootFixture(t)
+	blocked := func() {
+		t.Helper()
+		for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
+			if err := f.store.Pool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hold := func(threadID string) pgx.Tx {
+		t.Helper()
+		tx, err := f.store.Pool().Begin(ctx)
+		if err == nil {
+			_, err = tx.Exec(ctx, `SELECT 1 FROM threads WHERE id = $1 FOR NO KEY UPDATE`, threadID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	start := func() error {
+		_, err := f.store.ReconcileAtStart(ctx, nil, db.ServerStart{BootID: uuid.NewString(), GoOn: true})
+		return err
+	}
+	done := make(chan error, 2)
+
+	// The Stop has the thread, and has marked the turn.
+	first := f.works()
+	stop := hold(first.ThreadID)
+	if _, err := stop.Exec(ctx, `UPDATE turns SET stop_asked = TRUE WHERE id = $1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- start() }()
+	blocked()
+	if err := errors.Join(stop.Commit(ctx), <-done); err != nil {
+		t.Fatal(err)
+	}
+	if goesOn, _, _ := f.after(first); goesOn {
+		t.Error("the Stop came first, and it goes on")
+	}
+
+	// The start has it: both wait for the same row, in this order.
+	second := f.works()
+	gate := hold(second.ThreadID)
+	go func() { done <- start() }()
+	blocked()
+	go func() { done <- f.store.DontContinue(ctx, second.ThreadID) }()
+	if err := errors.Join(gate.Commit(ctx), <-done, <-done); err != nil {
+		t.Fatal(err)
+	}
+	if goesOn, _, _ := f.after(second); goesOn {
+		t.Error("the Stop came last, and it goes on")
+	}
 }
