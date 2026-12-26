@@ -56,6 +56,7 @@ export const CreateProject = React.forwardRef<Leave, CreateProjectProps>(functio
   const leave = React.useCallback<Leave>((go) => (leaveRef.current ? leaveRef.current(go) : go()), []);
   React.useImperativeHandle(ref, () => leave, [leave]);
 
+  // Only for a dialog that was left: otherwise the project itself opens, or is chosen, where the person looks.
   const say = (project: Project) => projectNotice("success", `Created ${project.name}`);
   const finish = (project: Project) => {
     onClose();
@@ -66,7 +67,7 @@ export const CreateProject = React.forwardRef<Leave, CreateProjectProps>(functio
     const work = start();
     try {
       const project = await createProject.mutateAsync(input);
-      work.done(() => say(project), () => finish(project));
+      work.done((here) => !here && say(project), () => finish(project));
     } catch (err) {
       work.failed(`${input.name} wasn't created`, err);
     }
@@ -113,7 +114,6 @@ export const CreateProject = React.forwardRef<Leave, CreateProjectProps>(functio
           create={fromRepository}
           created={(project) => {
             addCreated(project);
-            say(project);
             finish(project);
           }}
           createdLate={(project) => {

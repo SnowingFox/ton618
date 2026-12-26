@@ -648,8 +648,8 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
         const t = await forge();
         await t.button("Done").click();
         await t.box.waitFor({ state: "detached" });
-        await t.page.getByText("Created Handbook").waitFor();
         await t.page.getByRole("dialog", { name: "Project" }).getByText("Handbook").first().waitFor();
+        expect(await t.page.getByText("Created Handbook").count()).toBe(0); // it would lie on the drawer's buttons
         expect(t.sent.filter((s) => s.path.startsWith("/api/projects"))).toEqual([]);
         expect(t.errors).toEqual([]);
         await t.close();

@@ -78,6 +78,21 @@ test.skipIf(skip)("nobody can type an address until the server says that they ma
   expect(await field.isEditable()).toBe(false);
 }, 20_000);
 
+// A folder on one computer (TON-537).
+test.skipIf(skip)("a folder without a remote says nothing about one, but a check that failed is said", async () => {
+  let down = false;
+  const { page, field } = await open("", (project) => (down ? { status: 503, json: { error: "unavailable" } } : answers(project)), { onlyUserId: "u" });
+  const state = page.locator("#proj-git-address-state");
+  await page.waitForFunction(() => document.querySelector("#proj-git-address")?.readOnly === false);
+  expect(await state.innerText()).toBe("");
+  await field.fill("nonsense");
+  expect(await state.innerText()).not.toBe("");
+  down = true;
+  await page.reload();
+  await page.getByRole("button", { name: "Check again" }).waitFor();
+  expect((await state.innerText()).replace("Check again", "").trim()).not.toBe("");
+}, 20_000);
+
 // A project only this person sees (TON-369).
 test.skipIf(skip)("checking again saves the remote once it works, and shares nothing", async () => {
   let works = false;
@@ -86,7 +101,7 @@ test.skipIf(skip)("checking again saves the remote once it works, and shares not
     : { address: "", detected: SAVED, canEdit: true, check: works ? { ok: true, status: "ok", message: "Ready" } : { ok: false, status: "no_access", message: "No access" } } }), { onlyUserId: "u" });
   await page.getByText("No access").waitFor();
   const share = page.getByRole("button", { name: "Share with the workspace" });
-  expect(await share.isDisabled()).toBe(true);
+  expect(await share.count()).toBe(0); // a folder on one computer: there is nothing to choose (TON-537)
   await page.getByRole("button", { name: "Check again" }).click();
   await page.getByText("No access").waitFor();
   expect(patches).toEqual([]);

@@ -33,6 +33,8 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
   const canEdit = state.data?.canEdit === true; // unknown while loading or after an error
   const view = gitAddressView({ saved, draft, data: state.data, loadError: state.error, saveError: update.error });
   const busy = update.isPending;
+  // A folder without a remote has nothing to check, so nothing is said. A remote that doesn't work and a failed check are.
+  const quiet = isLocalFolder(project) && !state.error && !state.data?.detected;
   const save = (address: string) => {
     if (busy) return;
     setDraft(address);
@@ -93,7 +95,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
             )}
           </div>
           <div id="proj-git-address-state" role="status" className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1">
-            {isLocalFolder(project) && !dirtyRef.current && !view.offer ? null : view.line === undefined ? (
+            {quiet && !dirtyRef.current ? null : view.line === undefined ? (
               <Skeleton className="h-3 w-64 max-w-full rounded-[3px]" />
             ) : (
               <span className={cn("min-w-0 break-words text-caption", view.problem ? "text-foreground" : "text-muted-foreground-2")}>
@@ -107,7 +109,7 @@ export function ProjectGitAddressRow({ project }: { project: Project }): React.J
                 </Button>
               )}
               {view.fix && canEdit && <GitFixButton fix={view.fix} button={view.fixButton} address={view.fixAddress || draft || state.data?.detected} returnTo={`/projects/${project.id}?tab=settings`} />}
-              {view.canRecheck && !(isLocalFolder(project) && !state.data?.detected) && (
+              {view.canRecheck && !quiet && (
                 <Button type="button" variant="ghost" size="xs" disabled={state.isFetching} onClick={() => void recheck()}>
                   {state.isFetching && <DotGridLoader size={8} label="Checking" />}
                   Check again
