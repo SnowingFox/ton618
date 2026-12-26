@@ -198,6 +198,16 @@ describe("cloudTimeline", () => {
       ["Shell closed", "by you · 2m 30s", "muted"],
     ]);
   });
+
+  test("says who joined whose shell", () => {
+    const joined = (actorId: string, actorName: string, data: Record<string, unknown>) =>
+      cloudTimeline([ev(12, "shell_joined", "2026-12-26T14:05:00Z", { actorKind: "user", actorId, actorName, data })], undefined, { me: "u1" })
+        .map((r) => [r.label, r.detail, r.tone]);
+    expect(joined("u2", "Bob", { pid: 42, opened_by: "u1", opened_by_name: "Ada" })).toEqual([["Shell joined", "by Bob · opened by you", "default"]]);
+    expect(joined("u1", "Ada", { pid: 42, opened_by: "u2", opened_by_name: "Bob" })).toEqual([["Shell joined", "by you · opened by Bob", "default"]]);
+    expect(joined("u2", "Bob", { pid: 42, opened_by: "u3" })).toEqual([["Shell joined", "by Bob · opened by a person", "default"]]);
+    expect(joined("u2", "Bob", { pid: 42 })).toEqual([["Shell joined", "by Bob", "default"]]);
+  });
 });
 
 test("one address for the section, the history and a sandbox in it", () => {

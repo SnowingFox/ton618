@@ -26,6 +26,12 @@ describe('savedWorkDetail', () => {
   });
 });
 
+test('says whose shell somebody joined', () => {
+  const base = { id: 1, sandboxId: 'sbx_1', type: 'shell_joined', at: '2026-12-26T08:00:00Z', actorKind: 'user', actorName: 'Bob' };
+  expect(sandboxEventLine({ ...base, data: { opened_by: 'u-1', opened_by_name: 'Ada', pid: 42 } } as never, (r) => r)).toBe('opened by Ada');
+  expect(sandboxEventLine({ ...base, data: { pid: 42 } } as never, (r) => r)).toBe('pid=42');
+});
+
 test('a saved-work line is not cut, other lines are', () => {
   const base = { id: 1, sandboxId: 'sbx_1', requestId: 'req_1', at: '2026-12-22T08:00:00Z', actorKind: 'policy' };
   const names = Array.from({ length: 12 }, (_, i) => `deploy/keys/server-${i}.pem`);

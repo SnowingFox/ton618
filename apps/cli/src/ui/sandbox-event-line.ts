@@ -15,7 +15,8 @@ export const sandboxEventLine = (
   if (e.serviceName) parts.push(e.serviceName);
   if (e.reason) parts.push(reasonLabel(e.reason) || e.reason);
   const saved = savedWorkDetail(e);
-  const data = saved ?? summarizeEventData({ data: e.data }, 60);
+  const opener = e.type === 'shell_joined' ? e.data?.opened_by_name : undefined;
+  const data = saved ?? (typeof opener === 'string' && opener ? `opened by ${opener}` : summarizeEventData({ data: e.data }, 60));
   if (data !== '-') parts.push(data);
   if (e.providerRequestId) parts.push(`provider ${e.providerRequestId}`);
   const line = parts.join(' · ') || '-';

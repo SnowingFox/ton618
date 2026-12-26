@@ -508,6 +508,10 @@ export function cloudTimeline(
         );
         break;
       }
+      case "shell_joined":
+        label = "Shell joined";
+        detail = join(byYou, d?.opened_by ? `opened by ${d.opened_by === opts.me ? "you" : (dataString(d, "opened_by_name") ?? "a person")}` : undefined);
+        break;
       case "shell_closed": {
         label = "Shell closed";
         const dur = secs(dataNumber(d, "duration_ms", "durationMs"));
