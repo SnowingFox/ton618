@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SnowingFox/ton618/server/internal/blobstore"
 	"github.com/SnowingFox/ton618/server/internal/db"
@@ -192,6 +194,130 @@ func TestTakingAThreadBackLeavesTheWorkOfOthers(t *testing.T) {
 			}
 			if !tc.stays && (threads != 0 || is.Status != protocol.IssueStatusDone) {
 				t.Fatalf("%d threads, issue %+v: want no thread, and the newer change of the issue", threads, is)
+			}
+		})
+	}
+}
+
+// refusedCreate sends a first message that the queue refuses, on a computer that is offline. meanwhile runs while the queue
+// stores it, and so must not touch the thread, which is locked then.
+func (f *sharingFixture) refusedCreate(path string, body map[string]any, meanwhile func()) {
+	f.t.Helper()
+	fn := "refuse_" + randomHex(4)
+	f.t.Cleanup(func() { _, _ = f.store.Pool().Exec(f.ctx, `DROP FUNCTION IF EXISTS `+fn+`() CASCADE`) })
+	gate, err := f.store.Pool().Begin(f.ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = gate.Rollback(f.ctx) }()
+	key := int64(len(fn)) * 7919
+	mustExecAPI(f.t, f.store, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(`+strconv.FormatInt(key, 10)+`); RAISE EXCEPTION 'no room'; END $$`)
+	mustExecAPI(f.t, f.store, `CREATE TRIGGER `+fn+` BEFORE INSERT ON thread_queued_messages FOR EACH ROW WHEN (NEW.workspace_id = '`+f.teamWS.ID+`') EXECUTE FUNCTION `+fn+`()`)
+	if _, err := gate.Exec(f.ctx, `SELECT pg_advisory_xact_lock($1)`, key); err != nil {
+		f.t.Fatal(err)
+	}
+	type answer struct {
+		code int
+		raw  string
+	}
+	done := make(chan answer, 1)
+	go func() {
+		rec := f.do(f.creatorTok, f.teamWS.ID, http.MethodPost, path, body)
+		done <- answer{rec.Code, rec.Body.String()}
+	}()
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		if err := f.store.Pool().QueryRow(f.ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1::int = ANY(pg_blocking_pids(pid)))`, int(gate.Conn().PgConn().PID())).Scan(&waiting); err != nil {
+			f.t.Fatal(err)
+		}
+		select {
+		case got := <-done:
+			f.t.Fatalf("create ended before its message was refused: %d %s", got.code, got.raw)
+		default:
+		}
+	}
+	if meanwhile != nil {
+		meanwhile()
+	}
+	if err := gate.Commit(f.ctx); err != nil {
+		f.t.Fatal(err)
+	}
+	if got := <-done; got.code != http.StatusInternalServerError || !strings.Contains(got.raw, "no room") {
+		f.t.Fatalf("create = %d %s, want it refused by the queue", got.code, got.raw)
+	}
+}
+
+// Migration 079 archives the issues of a private thread that is deleted. One that was there before is not the thread's.
+func TestRefusedPrivateThreadLeavesTheIssue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		visibility string
+		meanwhile  string // on the issue, while the thread is there
+		stays      bool   // the thread
+		status     protocol.IssueStatus
+		events     string
+	}{
+		"private":                        {"private", "", false, protocol.IssueStatusTodo, "created"},
+		"workspace":                      {"workspace", "", false, protocol.IssueStatusTodo, "created"},
+		"private, edited meanwhile":      {"private", `UPDATE issues SET status = 'in_review', updated_at = now() WHERE id = $1`, false, protocol.IssueStatusInReview, "created status_changed"},
+		"workspace, moved and back":      {"workspace", `INSERT INTO issue_events (id, issue_id, workspace_id, kind, actor_kind, created_at) SELECT 'm-' || id, id, workspace_id, 'status_changed', 'user', clock_timestamp() + interval '1 second' FROM issues WHERE id = $1`, false, protocol.IssueStatusInProgress, "created status_changed status_changed"},
+		"private, commented meanwhile":   {"private", `INSERT INTO issue_events (id, issue_id, workspace_id, kind, actor_kind, created_at) SELECT 'c-' || id, id, workspace_id, 'commented', 'user', clock_timestamp() + interval '1 second' FROM issues WHERE id = $1`, true, protocol.IssueStatusInProgress, "created status_changed assignee_changed commented"},
+		"workspace, commented meanwhile": {"workspace", `INSERT INTO issue_events (id, issue_id, workspace_id, kind, actor_kind, created_at) SELECT 'c-' || id, id, workspace_id, 'commented', 'user', clock_timestamp() + interval '1 second' FROM issues WHERE id = $1`, false, protocol.IssueStatusTodo, "created commented"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSharingFixture(t)
+			issue, err := f.store.CreateIssue(f.ctx, protocol.Issue{WorkspaceID: f.teamWS.ID, Title: "Refunds", Status: protocol.IssueStatusTodo})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := map[string]any{"title": "Secret plan", "visibility": tc.visibility, "targetId": f.offlineComputer(), "cwd": "/w/p", "harness": "claude-code", "initialMessage": "Check it", "issueId": issue.ID}
+			f.refusedCreate("/api/threads", body, func() {
+				if tc.meanwhile != "" {
+					mustExecAPI(t, f.store, tc.meanwhile, issue.ID)
+				}
+			})
+			got, err := f.store.GetIssue(f.ctx, f.teamWS.ID, issue.ID)
+			if err != nil {
+				t.Fatalf("the issue is gone: %v", err)
+			}
+			var threads, archived int
+			var events, history string
+			if err := f.store.Pool().QueryRow(f.ctx, `SELECT (SELECT COUNT(*) FROM threads WHERE workspace_id = $1), (SELECT COUNT(*) FROM private_issue_archive WHERE id = $2),
+				(SELECT string_agg(kind, ' ' ORDER BY created_at, id) FROM issue_events WHERE issue_id = $2), (SELECT string_agg(data::text, ' ') FROM issue_events WHERE issue_id = $2)`,
+				f.teamWS.ID, issue.ID).Scan(&threads, &archived, &events, &history); err != nil {
+				t.Fatal(err)
+			}
+			if archived != 0 || got.Status != tc.status || (threads == 1) != tc.stays || (got.AssignedThreadID != "") != tc.stays || events != tc.events {
+				t.Fatalf("%d threads, %d archived, assigned to %q, status %s, history %q", threads, archived, got.AssignedThreadID, got.Status, events)
+			}
+			if !tc.stays && strings.Contains(history, "Secret plan") {
+				t.Fatalf("the history still names the thread: %s", history)
+			}
+		})
+	}
+}
+
+// What somebody has set up for a new captain keeps it, and an unused one goes.
+func TestRefusedCaptain(t *testing.T) {
+	for name, meanwhile := range map[string]string{
+		"unused":     "",
+		"a memory":   `INSERT INTO captain_memories (id, workspace_id, captain_id, kind, text) VALUES ('m-' || NEW.id, NEW.workspace_id, NEW.id, 'preference', 'short answers')`,
+		"a crew":     `INSERT INTO threads (id, workspace_id, target_id, title, harness, captain_id) VALUES ('crew-' || NEW.id, NEW.workspace_id, NEW.target_id, 'crew', NEW.harness, NEW.id)`,
+		"a reminder": `INSERT INTO thread_wakeups (id, workspace_id, thread_id, fire_at, message) VALUES ('w-' || NEW.id, NEW.workspace_id, NEW.id, now() + interval '1 day', 'look again')`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSharingFixture(t)
+			if meanwhile != "" {
+				fn := "setup_" + randomHex(4)
+				t.Cleanup(func() { _, _ = f.store.Pool().Exec(f.ctx, `DROP FUNCTION IF EXISTS `+fn+`() CASCADE`) })
+				mustExecAPI(t, f.store, `CREATE FUNCTION `+fn+`() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN `+meanwhile+`; RETURN NEW; END $$`)
+				mustExecAPI(t, f.store, `CREATE TRIGGER `+fn+` AFTER INSERT ON threads FOR EACH ROW WHEN (NEW.workspace_id = '`+f.teamWS.ID+`' AND NEW.is_captain) EXECUTE FUNCTION `+fn+`()`)
+			}
+			f.refusedCreate("/api/bots", map[string]any{"name": "Totals", "targetId": f.offlineComputer(), "cwd": "/w/p", "harness": "claude-code", "initialMessage": "Check it"}, nil)
+			var captains int
+			if err := f.store.Pool().QueryRow(f.ctx, `SELECT COUNT(*) FROM threads WHERE workspace_id = $1 AND is_captain`, f.teamWS.ID).Scan(&captains); err != nil {
+				t.Fatal(err)
+			}
+			if (captains == 1) != (meanwhile != "") {
+				t.Fatalf("%d captains", captains)
 			}
 		})
 	}

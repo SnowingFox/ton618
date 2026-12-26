@@ -2,7 +2,6 @@ package db
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -74,39 +73,24 @@ func (d *DB) DeleteThreadTree(ctx context.Context, id string, confirmed []CloudD
 	return d.deleteThreadTree(ctx, id, nil, confirmed, proofs...)
 }
 
-// ErrThreadInUse: somebody has used the thread that was to be taken back.
-var ErrThreadInUse = errors.New("the thread is in use")
-
-// TakeBackThread deletes a thread whose creation failed after it was stored, and gives its uploads back to those who made
-// them. It is refused with ErrThreadInUse once anything was written or started there: the thread is locked for the
-// question and until it is gone, as it is for every message and every turn.
-func (d *DB) TakeBackThread(ctx context.Context, id string) (ThreadDeletion, error) {
-	return d.deleteThreadTree(ctx, id, func(tx pgx.Tx, tree []string) error {
-		var used bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM turns WHERE thread_id = $1)
-			OR EXISTS (SELECT 1 FROM thread_queued_messages WHERE thread_id = $1)
-			OR EXISTS (SELECT 1 FROM thread_notes WHERE thread_id = $1)
-			OR EXISTS (SELECT 1 FROM threads WHERE captain_id = $1)`, id).Scan(&used)
-		if err != nil {
-			return fmt.Errorf("look for use of a new thread: %w", err)
-		}
-		if used || len(tree) > 1 {
-			return ErrThreadInUse
-		}
-		if _, err := tx.Exec(ctx, `UPDATE uploaded_attachments SET thread_id = NULL, attached_at = NULL WHERE thread_id = $1`, id); err != nil {
-			return fmt.Errorf("give uploads of a thread back: %w", err)
-		}
-		return nil
-	}, nil)
+// treeGuard has a say in a deletion: first runs before anything is locked, locked once the threads are. An error refuses it.
+type treeGuard struct {
+	first  func(tx pgx.Tx) error
+	locked func(tx pgx.Tx, tree []string) error
 }
 
-// deleteThreadTree is DeleteThreadTree; first runs once the threads are locked, and can refuse.
-func (d *DB) deleteThreadTree(ctx context.Context, id string, first func(tx pgx.Tx, tree []string) error, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
+// deleteThreadTree is DeleteThreadTree with a guard, if there is one.
+func (d *DB) deleteThreadTree(ctx context.Context, id string, guard *treeGuard, confirmed []CloudDiskUse, proofs ...CloudSaveProof) (out ThreadDeletion, err error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return out, fmt.Errorf("begin delete thread tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
+	if guard != nil {
+		if err := guard.first(tx); err != nil {
+			return out, fmt.Errorf("before deleting a thread: %w", err)
+		}
+	}
 
 	tree, err := lockThreadTree(ctx, tx, id)
 	if err != nil {
@@ -115,8 +99,8 @@ func (d *DB) deleteThreadTree(ctx context.Context, id string, first func(tx pgx.
 	if len(tree) == 0 {
 		return out, ErrNotFound
 	}
-	if first != nil {
-		if err := first(tx, tree); err != nil {
+	if guard != nil {
+		if err := guard.locked(tx, tree); err != nil {
 			return out, err
 		}
 	}
