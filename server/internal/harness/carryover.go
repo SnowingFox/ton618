@@ -126,7 +126,7 @@ func openCodeRunRequest(args []string, message string) target.ExecRequest {
 }
 
 func completeOnceOpenCode(ctx context.Context, execTarget target.ExecutionTarget, req TurnRequest, prompt string, timeout time.Duration) (string, error) {
-	req.ProviderSessionID = "" // the prompt has everything
+	// No --session: the prompt has everything. req keeps the thread's session, which must never be deleted.
 	return openCodeAnswer(ctx, execTarget, req, nil, prompt, timeout)
 }
 

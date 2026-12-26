@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -206,8 +207,8 @@ func TestAskOpenCodeSideQuestionPassesImageFiles(t *testing.T) {
 	if err != nil || ans != "red" {
 		t.Fatalf("ans=%q err=%v", ans, err)
 	}
-	if len(rec.imgSeen) != 1 || !rec.imgSeen[0] {
-		t.Fatalf("opencode run did not get an existing -f image file: %v", rec.reqs[0].Args)
+	if run := slices.IndexFunc(rec.reqs, func(r target.ExecRequest) bool { return r.Args[0] == "run" }); run < 0 || !rec.imgSeen[run] {
+		t.Fatalf("opencode run did not get an existing -f image file: %+v", rec.reqs)
 	}
 	if len(rec.streamReqs) != 1 || len(rec.cleanupReqs) != 1 {
 		t.Fatalf("expected remote image staged & cleaned up, stream=%d cleanup=%d", len(rec.streamReqs), len(rec.cleanupReqs))

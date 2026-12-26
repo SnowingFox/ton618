@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,12 @@ func openCodeAnswer(ctx context.Context, execTarget target.ExecutionTarget, req 
 		return "", err
 	}
 	env["OPENCODE_CONFIG_CONTENT"] = config
+	own, forked := strings.TrimSpace(req.ProviderSessionID), ""
+	if slices.Contains(runArgs, "--fork") {
+		forked = own
+	}
+	sessions := openCodeSessions{exec: execTarget, cwd: req.Cwd, env: env}
+	sessions.lookBefore(ctx, forked)
 	args := append([]string{"run", "--format", "json", "--agent", agent}, runArgs...)
 	if model := EffectiveModelID(req); model != "" {
 		args = append(args, "--model", model)
@@ -44,9 +51,7 @@ func openCodeAnswer(ctx context.Context, execTarget target.ExecutionTarget, req 
 		return "", err
 	}
 	answer, session := readOpenCodeRun(res.Stdout)
-	if session != strings.TrimSpace(req.ProviderSessionID) && sessionIDPattern.MatchString(session) {
-		deleteOpenCodeSession(ctx, execTarget, req.Cwd, env, session)
-	}
+	sessions.deleteNew(ctx, session, own)
 	switch {
 	case err != nil:
 		return "", err
@@ -76,9 +81,10 @@ func withToollessAgent(config, name string) (string, error) {
 	return string(out), err
 }
 
-// readOpenCodeRun reads the text and the session of `opencode run --format json`.
+// readOpenCodeRun reads the text and the session of `opencode run --format json`; "" when it names none, or more than one.
 func readOpenCodeRun(stdout string) (text, session string) {
 	var out strings.Builder
+	several := false
 	for _, line := range strings.Split(stdout, "\n") {
 		var ev struct {
 			Type      string `json:"type"`
@@ -91,33 +97,15 @@ func readOpenCodeRun(stdout string) (text, session string) {
 			continue
 		}
 		if ev.SessionID != "" {
+			several = several || session != "" && session != ev.SessionID
 			session = ev.SessionID
 		}
 		if ev.Type == "text" && ev.Part != nil {
 			out.WriteString(ev.Part.Text)
 		}
 	}
+	if several {
+		session = ""
+	}
 	return strings.TrimSpace(out.String()), session
-}
-
-// deleteOpenCodeSession takes the session of one answer out of the person's list. When it fails, the session just stays there.
-// Without --standalone newer versions leave a background service behind. Older ones don't know the flag: they delete nothing
-// and print their options, and only then the command runs without it.
-func deleteOpenCodeSession(ctx context.Context, execTarget target.ExecutionTarget, cwd string, env map[string]string, session string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-	defer cancel()
-	run := func(args ...string) *target.ExecResult {
-		res, err := execTarget.ExecOnce(ctx, target.ExecRequest{Command: "opencode", Args: append([]string{"session", "delete"}, args...), Cwd: cwd, Env: env, Timeout: 10 * time.Second})
-		if err != nil {
-			return nil
-		}
-		return res
-	}
-	res := run("--standalone", session)
-	if res == nil || res.ExitCode == 0 {
-		return
-	}
-	if said := res.Stdout + res.Stderr; strings.Contains(said, "--help") && !strings.Contains(said, "--standalone") {
-		run(session)
-	}
 }

@@ -19,19 +19,53 @@ import (
 
 const openCodeSaid = `{"type":"step_start","sessionID":"ses_fork12345"}` + "\n" + `{"type":"text","sessionID":"ses_fork12345","part":{"text":"pear"}}`
 
-// openCode is an OpenCode that answers every run; old doesn't know --standalone.
+// openCode is an OpenCode that answers every run and keeps sessions; old doesn't know --standalone.
 func openCode(old bool, answer string) *btwExecRecorder {
-	rec := newBtwExecRecorder("")
+	return openCodeWith(old, answer, `[{"id":"ses_thread123"}]`, `[{"id":"ses_thread123"},{"id":"ses_fork12345"}]`)
+}
+
+// openCodeWith lists before until something has run, and after from then on. A list that starts with "!" is a failure.
+func openCodeWith(old bool, answer, before, after string) *btwExecRecorder {
+	rec, list := newBtwExecRecorder(""), before
 	rec.once = func(req target.ExecRequest) *target.ExecResult {
 		switch {
 		case req.Args[0] == "run":
+			list = after
 			return &target.ExecResult{Stdout: answer}
 		case old && slices.Contains(req.Args, "--standalone"):
-			return &target.ExecResult{Stderr: "opencode session delete <sessionID>\n\nOptions:\n  -h, --help  show help", ExitCode: 1}
+			return &target.ExecResult{Stderr: "opencode session " + req.Args[1] + "\n\nOptions:\n  -h, --help  show help", ExitCode: 1}
+		case req.Args[1] == "list" && strings.HasPrefix(list, "!"):
+			return &target.ExecResult{Stderr: list, ExitCode: 1}
+		case req.Args[1] == "list":
+			return &target.ExecResult{Stdout: list}
 		}
 		return &target.ExecResult{}
 	}
 	return rec
+}
+
+// runOf is the one run of rec, deletesOf the ids that it deleted.
+func runOf(t *testing.T, rec *btwExecRecorder) target.ExecRequest {
+	t.Helper()
+	var runs []target.ExecRequest
+	for _, r := range rec.reqs {
+		if r.Args[0] == "run" {
+			runs = append(runs, r)
+		}
+	}
+	if len(runs) != 1 {
+		t.Fatalf("%d runs", len(runs))
+	}
+	return runs[0]
+}
+
+func deletesOf(rec *btwExecRecorder) (deletes []string) {
+	for _, r := range rec.reqs {
+		if r.Args[0] == "session" && r.Args[1] == "delete" {
+			deletes = append(deletes, strings.Join(r.Args[2:], " "))
+		}
+	}
+	return deletes
 }
 
 func argAfter(args []string, flag string) string {
@@ -58,7 +92,7 @@ func TestOpenCodeAnswersWithoutTools(t *testing.T) {
 		if ans, err := ask(rec); err != nil || ans != "pear" {
 			t.Fatalf("%s: %q, %v", what, ans, err)
 		}
-		run := rec.reqs[0]
+		run := runOf(t, rec)
 		if !strings.Contains(string(run.Stdin), long) || strings.Contains(strings.Join(run.Args, " "), "长") {
 			t.Errorf("%s: a prompt of any length goes in on stdin", what)
 		}
@@ -96,28 +130,54 @@ func TestOpenCodeAnswersWithoutTools(t *testing.T) {
 	}
 }
 
-func TestOpenCodeAnswerLeavesNoSession(t *testing.T) {
-	ask := func(rec *btwExecRecorder, session string) (deletes []string) {
-		_, _ = harness.AskOpenCodeSideQuestion(context.Background(), rec, harness.TurnRequest{Cwd: "/tmp", ProviderSessionID: session}, "why?")
-		for _, r := range rec.reqs[1:] {
-			deletes = append(deletes, strings.Join(r.Args, " "))
+// The session of an answer goes, and nothing else ever does. Only one that this run made may be deleted.
+func TestOpenCodeAnswerDeletesOnlyItsOwnSession(t *testing.T) {
+	const thread, fork, older = `{"id":"ses_thread123"}`, `{"id":"ses_fork12345"}`, `{"id":"ses_older1234"}`
+	list := func(entries ...string) string { return "[" + strings.Join(entries, ",") + "]" }
+	said := func(ids ...string) string {
+		var lines []string
+		for _, id := range ids {
+			lines = append(lines, `{"type":"text","sessionID":"`+id+`","part":{"text":"pear"}}`)
 		}
-		return deletes
+		return strings.Join(lines, "\n")
 	}
+	with := list(thread, older)
 	for name, tc := range map[string]struct {
-		rec     *btwExecRecorder
-		session string
-		want    []string
+		old                   bool
+		answer, before, after string
+		question, summary     []string // what is deleted
 	}{
-		"new version":          {openCode(false, openCodeSaid), "ses_thread123", []string{"session delete --standalone ses_fork12345"}},
-		"old version":          {openCode(true, openCodeSaid), "ses_thread123", []string{"session delete --standalone ses_fork12345", "session delete ses_fork12345"}},
-		"no answer":            {openCode(false, `{"type":"error","sessionID":"ses_fork12345"}`), "ses_thread123", []string{"session delete --standalone ses_fork12345"}},
-		"the thread's session": {openCode(false, openCodeSaid), "ses_fork12345", nil},
-		"no session":           {openCode(false, `{"type":"text","part":{"text":"pear"}}`), "ses_thread123", nil},
-		"not an id":            {openCode(false, `{"type":"text","sessionID":"--all","part":{"text":"pear"}}`), "ses_thread123", nil},
+		"a new version":                    {false, said("ses_fork12345"), with, list(thread, older, fork), []string{"--standalone ses_fork12345"}, []string{"--standalone ses_fork12345"}},
+		"an old version":                   {true, said("ses_fork12345"), with, list(thread, older, fork), []string{"ses_fork12345"}, []string{"ses_fork12345"}},
+		"no answer":                        {false, `{"type":"error","sessionID":"ses_fork12345"}`, with, list(thread, older, fork), []string{"--standalone ses_fork12345"}, []string{"--standalone ses_fork12345"}},
+		"the first session of a computer":  {true, said("ses_fork12345"), "", list(fork), nil, []string{"ses_fork12345"}},
+		"it says the thread's own":         {false, said("ses_thread123"), with, with, nil, nil},
+		"the thread's own, not listed":     {false, said("ses_thread123"), list(older), with, nil, nil},
+		"it says one that was there":       {false, said("ses_older1234"), with, with, nil, nil},
+		"it says two":                      {false, said("ses_older1234", "ses_fork12345"), with, list(thread, older, fork), nil, nil},
+		"it says none":                     {false, `{"type":"text","part":{"text":"pear"}}`, with, list(thread, older, fork), nil, nil},
+		"it says something else":           {false, said("--all"), with, list(thread, `{"id":"--all"}`), nil, nil},
+		"no list before":                   {false, said("ses_fork12345"), "!no database", list(thread, older, fork), nil, nil},
+		"a list before that isn't one":     {false, said("ses_fork12345"), "Session  Title", list(thread, older, fork), nil, nil},
+		"null before":                      {false, said("ses_fork12345"), "null", list(thread, older, fork), nil, nil},
+		"entries without an id before":     {false, said("ses_fork12345"), list(thread, "{}"), list(thread, fork), nil, nil},
+		"no list after":                    {false, said("ses_fork12345"), with, "!no database", nil, nil},
+		"it isn't in the list after":       {false, said("ses_fork12345"), with, with, nil, nil},
+		"a list without the forked thread": {false, said("ses_fork12345"), list(older), list(older, fork), nil, []string{"--standalone ses_fork12345"}},
 	} {
-		if got := ask(tc.rec, tc.session); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		req := harness.TurnRequest{Cwd: "/tmp", ProviderSessionID: "ses_thread123"}
+		rec := openCodeWith(tc.old, tc.answer, tc.before, tc.after)
+		_, _ = harness.AskOpenCodeSideQuestion(context.Background(), rec, req, "why?")
+		if got := deletesOf(rec); !slices.Equal(got, tc.question) {
+			t.Errorf("side question, %s: deleted %q, want %q", name, got, tc.question)
+		}
+		rec = openCodeWith(tc.old, tc.answer, tc.before, tc.after)
+		_, _ = harness.CompleteOnce(context.Background(), protocol.HarnessOpenCode, rec, req, "Summarize.", time.Minute)
+		if got := deletesOf(rec); !slices.Equal(got, tc.summary) {
+			t.Errorf("summary, %s: deleted %q, want %q", name, got, tc.summary)
+		}
+		if run := runOf(t, rec); slices.Contains(run.Args, "--session") {
+			t.Errorf("summary, %s: runs in a session: %q", name, run.Args)
 		}
 	}
 }
