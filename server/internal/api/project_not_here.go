@@ -44,6 +44,15 @@ func projectNotHere(err error) bool {
 	return errors.As(err, &folder) && folder.Fix == protocol.CheckoutFixAddMachine
 }
 
+// projectFolderFor is the project's folder when it is a place for th on its computer, by the rule its turns use, else "".
+func (s *Server) projectFolderFor(ctx context.Context, th protocol.Thread, proj protocol.Project) string {
+	folder, here, err := s.folderRules().ProjectFolderFor(ctx, th, proj)
+	if err != nil || !here {
+		return ""
+	}
+	return folder
+}
+
 // storedProjectFolder is the folder to store on a thread created in, or moved to, its project.
 func (s *Server) storedProjectFolder(ctx context.Context, thread protocol.Thread) string {
 	if strings.TrimSpace(thread.ProjectID) == "" || s.db == nil {

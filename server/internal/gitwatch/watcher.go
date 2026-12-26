@@ -49,6 +49,9 @@ type Broadcaster interface {
 // TurnActivity reports whether a thread has a running turn (satisfied by *turn.Coordinator).
 type TurnActivity interface {
 	IsTurnActive(threadID string) bool
+	// ProjectFolderFor is the project's folder for the thread on its computer. here is false when it has none there: the
+	// same path on another computer is another folder.
+	ProjectFolderFor(ctx context.Context, thread protocol.Thread, project protocol.Project) (folder string, here bool, err error)
 }
 
 // Config tunes the watcher. Zero values get sensible defaults.
@@ -273,6 +276,21 @@ func (w *Watcher) Poll(ctx context.Context, force bool) {
 	wg.Wait()
 }
 
+// projectFolderFor is where a thread that names no folder works, "" when that isn't known.
+func (w *Watcher) projectFolderFor(ctx context.Context, t protocol.Thread, p protocol.Project) string {
+	if w.turns == nil {
+		if p.TargetID != t.TargetID {
+			return ""
+		}
+		return strings.TrimSpace(p.Cwd)
+	}
+	folder, here, err := w.turns.ProjectFolderFor(ctx, t, p)
+	if err != nil || !here {
+		return ""
+	}
+	return strings.TrimSpace(folder)
+}
+
 // refresh rebuilds the (target, cwd) -> threads map from the DB.
 func (w *Watcher) refresh(ctx context.Context) error {
 	threads, err := w.store.ListThreads(ctx, db.ThreadFilter{WorkspaceID: w.cfg.WorkspaceID, AllVisibility: true, Limit: 500})
@@ -287,7 +305,7 @@ func (w *Watcher) refresh(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 
-	projectCwd := map[string]string{}
+	projects := map[string]protocol.Project{}
 	targetKinds := map[string]protocol.TargetKind{}
 	type cand struct {
 		key    watchKey
@@ -309,12 +327,12 @@ func (w *Watcher) refresh(ctx context.Context) error {
 			cwd = strings.TrimSpace(t.Cwd)
 		}
 		if cwd == "" && t.ProjectID != "" {
-			if pc, ok := projectCwd[t.ProjectID]; ok {
-				cwd = pc
-			} else if p, err := w.store.GetProject(ctx, t.ProjectID); err == nil {
-				projectCwd[t.ProjectID] = p.Cwd
-				cwd = strings.TrimSpace(p.Cwd)
+			p, known := projects[t.ProjectID]
+			if !known {
+				p, _ = w.store.GetProject(ctx, t.ProjectID)
+				projects[t.ProjectID] = p
 			}
+			cwd = w.projectFolderFor(ctx, t, p)
 		}
 		if cwd == "" {
 			continue
