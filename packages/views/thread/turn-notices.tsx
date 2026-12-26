@@ -23,7 +23,7 @@ export function turnNotices({ turn, setupView, setupFailedLive, segments, onRetr
   setupView?: Pick<SetupEnvironmentView, "isSideThread" | "cloud"> | null;
   /** The turn is still live, and its setup line says what failed. */
   setupFailedLive: boolean;
-  segments: readonly Pick<TurnSegment, "errorBlocks">[];
+  segments: readonly Pick<TurnSegment, "errorBlocks" | "steerAfter">[];
   onRetry?: () => void;
   /** It is the thread's last turn and has ended. */
   canContinue: boolean;
@@ -33,6 +33,7 @@ export function turnNotices({ turn, setupView, setupFailedLive, segments, onRetr
 }): TurnNotices {
   const errors = segments.flatMap((seg) => seg.errorBlocks);
   const last = errors.at(-1) ?? (turn.status === "failed" ? { code: turn.errorCode, message: turn.errorMessage } : undefined);
+  const added = Boolean(turn.steers?.length) || segments.some((seg) => seg.steerAfter);
   // Never the caller's "in the cloud": that is also true for a managed machine, which has its own card.
   const cloudTurn = Boolean(turn.sandboxRequestId || turn.sandboxStatus || turn.setupStatus || setupView?.cloud);
   const line = (code: string | undefined, message: string | undefined, final: boolean) => {
@@ -42,7 +43,7 @@ export function turnNotices({ turn, setupView, setupFailedLive, segments, onRetr
       return <CloudTurnNotice turn={turn} code={code} harnessLocked={setupView?.isSideThread} message={message ?? turn.errorMessage} onRetry={retry} canContinue={final && canContinue} retrying={retrying} />;
     }
     if (isBypassPermissionError(code, message)) {
-      return <BypassPermissionNotice threadId={turn.threadId} turnId={turn.id} targetId={targetId} cwd={cwd} message={message} onRetry={retry} retrying={retrying} />;
+      return <BypassPermissionNotice threadId={turn.threadId} turnId={turn.id} targetId={targetId} cwd={cwd} message={message} added={added} onRetry={retry} retrying={retrying} />;
     }
     return code === "device_offline" ? <RouteErrorNotice code={code} message={message} model={turn.modelKey} onRetry={retry} retrying={retrying} /> : undefined;
   };

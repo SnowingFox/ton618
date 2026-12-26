@@ -218,7 +218,7 @@ export function useThreadDerived({
   // Sync composer state whenever switching to a different thread (useLayoutEffect
   // so ComposerCard sees the initial planMode on the same commit as threadId and
   // never misinterprets thread switching as an external `/plan` trigger). Also
-  // follow server-driven exits from Plan Mode (e.g. approving a plan).
+  // follow server-driven exits from Plan Mode (e.g. a plan approved on another page).
   const lastSyncedThreadRef = React.useRef<string | null>(null);
   const prevServerPlanModeRef = React.useRef<boolean | undefined>(undefined);
   React.useLayoutEffect(() => {
@@ -243,7 +243,10 @@ export function useThreadDerived({
     const prevPlan = prevServerPlanModeRef.current;
     prevServerPlanModeRef.current = thread.planMode;
     if (prevPlan !== thread.planMode && !thread.planMode) {
-      exitThreadPlanMode(thread.id);
+      // The last turn wasn't a plan. A `/plan …` that somebody is writing meanwhile stays one (TON-535): only the bare
+      // command goes here. Who approves a plan or leaves plan mode on this page takes it out there.
+      const draft = useComposerStore.getState().draftsByThread[thread.id] ?? "";
+      if (!hasLeadingPlanToken(draft) || !stripLeadingPlanToken(draft).trim()) exitThreadPlanMode(thread.id);
     }
   }, [thread, exitThreadPlanMode]);
 

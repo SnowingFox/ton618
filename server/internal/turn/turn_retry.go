@@ -9,8 +9,9 @@ import (
 
 // RetryLastTurn runs a failed turn again in its place: the same message, files and mode, with the thread's settings. Unlike
 // EditTurn it never takes anything else away. It stops nothing, and it does nothing (db.ErrNotLastTurn,
-// ErrTurnAlreadyActive, db.ErrTurnsHeld) once a newer turn or a waiting message is there, also one from another server: the
-// old turn is removed in the transaction that stores the new one. So a page may ask for it by itself (TON-535).
+// ErrTurnAlreadyActive, db.ErrTurnsHeld) once a newer turn or a waiting message is there, also one from another server, nor
+// when the turn itself holds more than its message (db.ErrTurnHasMore): the old turn is removed in the transaction that
+// stores the new one. So a page may ask for it by itself (TON-535).
 func (c *Coordinator) RetryLastTurn(ctx context.Context, threadID, turnID, userID string, cause protocol.Cause) (protocol.TurnRecord, error) {
 	old, err := c.store.GetTurn(ctx, turnID)
 	if err != nil {

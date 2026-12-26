@@ -23,6 +23,40 @@ func TestAFailedTurnIsReplacedOnlyWhileItIsTheLast(t *testing.T) {
 		}
 		return tr
 	}
+	block := func(kind protocol.BlockKind, b protocol.ChatBlock) func(string, string) {
+		return func(th, id string) {
+			b.ID, b.ThreadID, b.TurnID, b.Kind, b.Seq = "b-"+id, th, id, kind, 5
+			if _, err := store.UpsertBlock(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	file := []protocol.TurnAttachment{{ID: "f", Kind: "file", Name: "notes.txt"}}
+	for name, tc := range map[string]struct {
+		holds func(th, turnID string)
+		ok    bool
+	}{
+		"why it failed":         {block(protocol.BlockKindError, protocol.ChatBlock{Message: "disabled"}), true},
+		"that turns came along": {block(protocol.BlockKindToolCall, protocol.ChatBlock{ToolName: protocol.CarryoverToolName}), true},
+		"a message added to it": {block(protocol.BlockKindSteer, protocol.ChatBlock{Text: "Keep the examples"}), false},
+		"a file added to it":    {block(protocol.BlockKindSteer, protocol.ChatBlock{Attachments: file}), false},
+		"words of the agent":    {block(protocol.BlockKindText, protocol.ChatBlock{Content: "I start"}), false},
+		"a step of the agent":   {block(protocol.BlockKindToolCall, protocol.ChatBlock{ToolName: "Bash"}), false},
+		"a message without a block": {func(th, id string) {
+			if _, err := store.AppendEvent(ctx, th, id, "turn_steered", protocol.StreamEvent{Type: "turn_steered", TurnID: id, Attachments: file}); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		th := newWorkstreamRow(t, store, db.DefaultWorkspaceID)
+		old := turnOf(th.ID, "again", protocol.TurnStatusFailed)
+		tc.holds(th.ID, old.ID)
+		_, err := store.StartThreadTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "again", Status: protocol.TurnStatusRunning, Replaces: old.ID}, nil, nil)
+		_, gone := store.GetTurn(ctx, old.ID)
+		if tc.ok && (err != nil || !errors.Is(gone, db.ErrNotFound)) || !tc.ok && (!errors.Is(err, db.ErrTurnHasMore) || gone != nil) {
+			t.Errorf("a turn that holds %s: %v, the old one %v", name, err, gone)
+		}
+	}
 	for name, tc := range map[string]struct {
 		last  protocol.TurnStatus
 		after func(th string)

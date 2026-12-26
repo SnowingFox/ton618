@@ -20,7 +20,7 @@ const LONGEST = ["run_limit_reached", "On free Cloud time a sandbox runs for at 
 const DISK = { id: "sbx_1", kind: "thread", threadId: "th-a", ownerUserId: "u-me", workspaceId: "ws", provider: "fake", requestId: "req_1", size: "small", state: "paused", display: "paused", used: true, requestedAt: at };
 
 /** A thread whose last turn failed with this code, or went well without one. */
-async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, width = 1280, touch = false, dark = false } = {}) {
+async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = null, enable, retry, added, width = 1280, touch = false, dark = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 700 }, hasTouch: touch, isMobile: touch, reducedMotion: "reduce", colorScheme: dark ? "dark" : "light" });
   const sent = [], errors = [], lost = [];
   let turn = { id: "turn-1", threadId: "th-a", turnIndex: 1, userMessage: "Fix the upload", senderUserId: "u-me", harness: "claude-code", modelKey: "m", routeId: "r", status: errorCode ? "failed" : "completed", errorCode, errorMessage, startedAt: at, completedAt: at, ...(cloud ? { sandboxRequestId: "req_1" } : {}) };
@@ -35,6 +35,7 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
     if (request.method() !== "GET") {
       if (!p.endsWith("/sandbox/wake")) sent.push([p.replace("/api/", ""), request.postDataJSON()]); // opening the thread does that
       if (p.endsWith("/enable-bypass-permissions")) return json(await enable());
+      if (request.method() === "PATCH") return json(Object.assign(thread, request.postDataJSON()));
       if (p.endsWith("/sandbox/wake")) return json((sandbox = { ...(sandbox ?? DISK), state: "running", display: "running" }));
       if (p.endsWith("/retry")) {
         if (retry) return json({ code: retry.code, error: retry.code, message: retry.code }, retry.status);
@@ -43,11 +44,15 @@ async function open([errorCode, errorMessage] = [], { cloud = false, sandbox = n
       if (p.endsWith("/edit") && turn.id !== "turn-1") lost.push(turn.userMessage); // what the real server would remove
       const message = p.endsWith("/retry") ? turn.userMessage : request.postDataJSON().message;
       turn = { ...turn, id: "turn-2", userMessage: message, status: "running", errorCode: undefined, errorMessage: undefined, completedAt: undefined };
+      thread.planMode = turn.planMode = Boolean(request.postDataJSON()?.planMode);
       return json(turn, 201);
     }
     if (p === "/api/auth/me" || p === "/api/auth/whoami") return json({ userId: "u-me", workspaceId: "ws", kind: "user", role: "owner", name: "Me" });
     if (p === "/api/threads") return json([thread]);
-    if (p === "/api/threads/th-a") return json({ thread, turns: [turn], blocks: [], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
+    if (p === "/api/threads/th-a") return json({ thread, turns: [turn], blocks: added && turn.id === "turn-1" ? [
+      { id: "steer-1", turnId: "turn-1", kind: "steer", seq: 2, steerId: "s1", text: added, steerText: added, fromPerson: true, createdAt: at, updatedAt: at },
+      { id: "error-1", turnId: "turn-1", kind: "error", seq: 3, code: errorCode, message: errorMessage, createdAt: at, updatedAt: at },
+    ] : [], latestSeq: 4, liveActive: turn.status === "running", totalTurns: 1 });
     if (p === "/api/threads/th-a/sandbox") return json(sandbox);
     if (p === "/api/models") return json([{ id: "r/m", key: "m", name: "Model", provider: "anthropic", routeId: "r", routeKind: "byok", routeLabel: "Key", harnesses: ["claude-code"], contextWindow: 200_000, efforts: ["high"] }]);
     if (p === "/api/cloud") return json({ enabled: true, provider: { id: "fake", label: "Fake", available: true, pause: true }, sizes: [], limits: { pausedRetentionSeconds: 604_800 }, services: [] });
@@ -100,6 +105,22 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     await t.close();
   }, 20_000);
 
+  test("a message added while the turn started stays, and nothing is sent again without it", async () => {
+    // The page may not have it yet. Then the server refuses, and the page says so without another try.
+    for (const known of [true, false]) {
+      const t = await open(BLOCKED, { enable: () => ({ enabled: true }), added: known ? "Keep all examples" : undefined, retry: { status: 409, code: "turn_has_more" } });
+      await t.page.getByRole("button", { name: "Turn on" }).click();
+      await t.page.getByText(known ? "Skip permissions is on. Send your messages again." : "Skip permissions is on. Send a message to go on.").waitFor();
+      await t.page.waitForTimeout(300);
+      expect(t.sent.map(([path]) => path)).toEqual(["targets/local/enable-bypass-permissions", ...(known ? [] : ["threads/th-a/turns/turn-1/retry"])]);
+      expect(await t.page.getByRole("button", { name: "Retry" }).count()).toBe(0);
+      if (known) await t.chat.getByText("Keep all examples", { exact: true }).waitFor();
+      await t.shot(`permissions-added-${known}`);
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }
+  }, 20_000);
+
   test("on a server without the careful retry nothing is sent by itself, and Retry is there for the person", async () => {
     const t = await open(BLOCKED, { enable: () => ({ enabled: true }), retry: { status: 404, code: "not_found" } });
     await t.page.getByRole("button", { name: "Turn on" }).click();
@@ -147,6 +168,17 @@ describe.skipIf(!hasChromium())("a stopped thread", () => {
     expect(await t.box.inputValue()).toBe("half a sentence");
     expect(await t.page.getByRole("button", { name: "Continue", exact: true }).count()).toBe(0);
     expect(t.errors).toEqual([]);
+    await t.close();
+  }, 20_000);
+
+  test("Continue leaves a /plan that somebody is writing a plan", async () => {
+    const t = await open(LONGEST, { cloud: true });
+    await t.box.fill("/plan my draft for later");
+    await t.page.waitForTimeout(500);
+    await t.page.getByRole("button", { name: "Continue", exact: true }).click();
+    await t.page.waitForTimeout(1200);
+    expect(t.sent.filter(([path]) => path.endsWith("/turns")).map(([, body]) => [body.message, body.planMode])).toEqual([["Continue where you stopped.", false]]);
+    expect(await t.box.inputValue()).toBe("/plan my draft for later");
     await t.close();
   }, 20_000);
 
