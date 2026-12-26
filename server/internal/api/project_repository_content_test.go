@@ -407,3 +407,23 @@ func TestAPublicRepositoryWithoutTheApp(t *testing.T) {
 		}
 	}
 }
+
+// A repository without a commit is no failure: the page says that there are none.
+func TestAnEmptyRepositoryOnGitHub(t *testing.T) {
+	f := newGitPeople(t)
+	f.intercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/commits") && !strings.HasSuffix(r.URL.Path, "/readme") {
+			return false
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"message":"Git Repository is empty."}`))
+		return true
+	})
+	overview := contentReads(f.project(gitHubPrivate))["overview"]
+	for _, path := range []string{overview, overview + "?summaryOnly=true"} {
+		rec := f.call(http.MethodGet, path, f.inApp(f.ada), "")
+		if body := rec.Body.String(); !strings.Contains(body, `"isGitRepo":true`) || !strings.Contains(body, `"commits":[]`) || strings.Contains(body, `"error"`) {
+			t.Errorf("%s: %d %s", path, rec.Code, body)
+		}
+	}
+}

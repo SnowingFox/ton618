@@ -2,6 +2,7 @@ package githost
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/SnowingFox/ton618/server/internal/githubapp"
 )
@@ -28,6 +29,7 @@ func (g *GitHubProvider) Overview(ctx context.Context, ref RepoRef, auth AuthCon
 		}
 	}
 	path, readme, found, readmeErr := who.RepoReadme(ctx, out.Branch, q.MaxReadme)
+	readmeErr = unlessEmpty(readmeErr)
 	if readmeErr == nil && found {
 		out.ReadmePath, out.Readme = path, readme
 	}
@@ -35,7 +37,7 @@ func (g *GitHubProvider) Overview(ctx context.Context, ref RepoRef, auth AuthCon
 		return out, readmeErr
 	}
 	commits, err := who.RepoCommits(ctx, out.Branch, q.Commits)
-	if err != nil {
+	if err = unlessEmpty(err); err != nil {
 		if readmeErr != nil {
 			return out, err
 		}
@@ -45,6 +47,14 @@ func (g *GitHubProvider) Overview(ctx context.Context, ref RepoRef, auth AuthCon
 		out.Commits = append(out.Commits, Commit(c))
 	}
 	return out, nil
+}
+
+// unlessEmpty is err, but nil when GitHub says with it that the repository has no commit yet.
+func unlessEmpty(err error) error {
+	if githubapp.IsStatus(err, http.StatusConflict) {
+		return nil
+	}
+	return err
 }
 
 func (g *GitHubProvider) File(ctx context.Context, ref RepoRef, auth AuthContext, branch, path string, max int) (File, error) {
