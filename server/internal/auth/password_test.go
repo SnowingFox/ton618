@@ -104,7 +104,7 @@ func newFakePasswordService(t *testing.T, allowlist []string) (*PasswordService,
 		"retired": {UserID: "u-retired", Username: "retired", PasswordHash: hash("retired-pass-1"), DisabledAt: &now},
 	}}
 	mem := kv.NewMemory()
-	return NewPasswordService(store, mem, mem, allowlist), store
+	return NewPasswordService(store, mem, mem, allowlist, time.Now), store
 }
 
 func TestPasswordServiceAuthenticate(t *testing.T) {

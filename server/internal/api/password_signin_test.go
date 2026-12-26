@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -23,8 +24,12 @@ type pwHarness struct {
 
 func newPasswordHarness(t *testing.T, store *db.DB, cfg config.Config) pwHarness {
 	t.Helper()
+	return newPasswordHarnessAt(store, cfg, time.Now)
+}
+
+func newPasswordHarnessAt(store *db.DB, cfg config.Config, now func() time.Time) pwHarness {
 	kvMem := kv.NewMemory()
-	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{})
+	authSvc := auth.NewService(store, kvMem, cfg, auth.Options{Now: now})
 	srv := NewServer(Dependencies{Config: cfg, DB: store, Auth: authSvc, KV: kvMem})
 	return pwHarness{srv: srv, router: srv.Router()}
 }
@@ -228,7 +233,10 @@ func TestPasswordLoginIgnoresSpoofedCFConnectingIPByDefault(t *testing.T) {
 		PublicURL:      "https://ton618.example.com",
 		PasswordSignIn: true,
 	}
-	h := newPasswordHarness(t, store, cfg)
+	// Attempts are counted in fixed windows of 15 minutes. The clock stands still, so that the run never crosses into
+	// the next one, where the count starts again.
+	began := time.Now()
+	h := newPasswordHarnessAt(store, cfg, func() time.Time { return began })
 	doLoopback := func(i int) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/password/login",
 			strings.NewReader(`{"username":"nobody-`+suffix+`-`+string(rune('a'+i%26))+string(rune('0'+i/26))+`","password":"wrong-password"}`))

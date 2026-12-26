@@ -28,7 +28,7 @@ func TestUsageReportsNameThreadsForTheirReader(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC() // the server's clock, also for the usage: the database's can be ahead of it
 	used := func(visibility string) protocol.Thread {
 		t.Helper()
 		th, box := f.thread(visibility, false), "sbx_reader_"+randomHex(6)
@@ -43,7 +43,7 @@ func TestUsageReportsNameThreadsForTheirReader(t *testing.T) {
 			t.Fatal(err)
 		}
 		exec(`INSERT INTO turns (id, thread_id, user_id, status) VALUES ($1, $2, $3, 'completed')`, "turn-"+th.ID, th.ID, f.creator.ID)
-		exec(`INSERT INTO turn_usage (id, turn_id, thread_id, input_tokens, total_tokens) VALUES ($1, $1, $2, 5, 5)`, "turn-"+th.ID, th.ID)
+		exec(`INSERT INTO turn_usage (id, turn_id, thread_id, input_tokens, total_tokens, created_at) VALUES ($1, $1, $2, 5, 5, $3)`, "turn-"+th.ID, th.ID, now)
 		th.Title += " " + randomHex(4)
 		exec(`UPDATE threads SET title = $2 WHERE id = $1`, th.ID, th.Title)
 		return th
@@ -56,7 +56,7 @@ func TestUsageReportsNameThreadsForTheirReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`INSERT INTO turns (id, thread_id, user_id, status) VALUES ($1, $2, $3, 'completed')`, "turn-"+side.ID, side.ID, f.creator.ID)
-	exec(`INSERT INTO turn_usage (id, turn_id, thread_id, input_tokens, total_tokens) VALUES ($1, $1, $2, 5, 5)`, "turn-"+side.ID, side.ID)
+	exec(`INSERT INTO turn_usage (id, turn_id, thread_id, input_tokens, total_tokens, created_at) VALUES ($1, $1, $2, 5, 5, $3)`, "turn-"+side.ID, side.ID, now)
 	key := func(kind string) string {
 		k, err := f.authn.CreateAPIKey(f.ctx, auth.Principal{Kind: auth.PrincipalUser, WorkspaceID: f.teamWS.ID, UserID: f.creator.ID, Role: auth.RoleOwner, Scopes: []auth.Scope{auth.ScopeAll}},
 			auth.CreateAPIKeyInput{Name: kind, Kind: kind, Scopes: []auth.Scope{auth.ScopeRead}})

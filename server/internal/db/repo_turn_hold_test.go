@@ -30,8 +30,9 @@ func holdStore(t *testing.T) (*db.DB, protocol.Thread) {
 func TestTurnHoldRefusesNewTurns(t *testing.T) {
 	store, th := holdStore(t)
 	ctx := context.Background()
+	// How long it holds is counted from its own start: the clock of the database is not the clock of this computer.
 	h, err := store.StartTurnHold(ctx, "u-op", 0)
-	if err != nil || !h.Active || h.StartedBy != "u-op" || time.Until(*h.HeldUntil) < 14*time.Minute || time.Until(*h.HeldUntil) > 15*time.Minute {
+	if err != nil || !h.Active || h.StartedBy != "u-op" || h.HeldUntil.Sub(*h.StartedAt).Round(time.Second) != 15*time.Minute {
 		t.Fatalf("hold = %+v, %v, want 15 minutes by default", h, err)
 	}
 	if _, err := store.CreateTurn(ctx, protocol.TurnRecord{ThreadID: th.ID, UserMessage: "no"}); !errors.Is(err, db.ErrTurnsHeld) {
@@ -44,7 +45,7 @@ func TestTurnHoldRefusesNewTurns(t *testing.T) {
 	if again, err := store.StartTurnHold(ctx, "u-other", 60); err != nil || again.StartedBy != "u-op" || !again.HeldUntil.Equal(*h.HeldUntil) {
 		t.Fatalf("second hold = %+v, %v, want the first one unchanged", again, err)
 	}
-	if h, err = store.ChangeTurnHoldEnd(ctx, "u-other", 60); err != nil || h.StartedBy != "u-op" || time.Until(*h.HeldUntil) < 59*time.Minute {
+	if h, err = store.ChangeTurnHoldEnd(ctx, "u-other", 60); err != nil || h.StartedBy != "u-op" || h.HeldUntil.Sub(*h.StartedAt) < 60*time.Minute {
 		t.Fatalf("changed end = %+v, %v", h, err)
 	}
 	if h, err := store.EndTurnHold(ctx, "u-other"); err != nil || h.Active || h.EndedReason != db.TurnHoldResumed || h.EndedBy != "u-other" {
