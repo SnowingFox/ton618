@@ -453,10 +453,15 @@ export function IssuesPage(): React.JSX.Element {
                 <p className="text-caption font-medium text-foreground/85">
                   {narrowed
                     ? "No matching issues"
-                    : scope === "for_you"
+                    : scope === "for_you" && allIssues.length > 0
                       ? "All caught up"
-                      : "No issues in this view"}
+                      : allIssues.length > 0 ? "No issues in this view" : "No issues yet"}
                 </p>
+                {allIssues.length === 0 && !narrowed && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setComposerOpen(true)} className="mt-1">
+                    New issue
+                  </Button>
+                )}
                 {scope === "for_you" && allIssues.length > 0 && !narrowed && (
                   <Button
                     type="button"

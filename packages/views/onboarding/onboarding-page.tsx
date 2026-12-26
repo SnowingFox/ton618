@@ -50,6 +50,7 @@ export function OnboardingPage(): React.JSX.Element {
           <OnboardingStepProgress
             step={w.step}
             steps={w.steps}
+            known={w.stepsKnown}
             stepName={w.stepName}
             canAdvance={w.canAdvance}
             onSelectStep={w.setStep}

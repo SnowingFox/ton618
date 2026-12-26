@@ -131,10 +131,13 @@ export function useOnboardingWizard() {
   const [selectedSkills, setSelectedSkills] = React.useState<Record<string, boolean>>({});
   const [selectedMcps, setSelectedMcps] = React.useState<Record<string, boolean>>({});
   const steps = onboardingSteps({
-    // Only the desktop app and a local server can read somebody's folders. The server's own answer counts as soon as it is there.
+    // Only the desktop app and a local server can read somebody's folders. Nothing is read before the step is open; when it
+    // turns out then that it can't be, the next step comes.
     skills: discovery ? !discovery.desktopRequired : platform.isDesktop || bootstrap.data?.authMode !== "jwt",
     plan: paidPlansAvailable,
   });
+  // Until this is known the number of steps isn't said, so it doesn't change under somebody's eyes.
+  const stepsKnown = !bootstrap.isPending && !providers.isPending && !billing.isPending;
   // A step that isn't there (an older address, or an answer that came later) leads to the next one.
   const step = steps.includes(chosenStep) ? chosenStep : nextStep(steps, chosenStep, 1);
   const lastStep = step === steps[steps.length - 1];
@@ -248,10 +251,10 @@ export function useOnboardingWizard() {
   }, [platform.isDesktop]);
 
   React.useEffect(() => {
-    if (discoveryAttempted.current) return;
+    if (step !== S.skills || discoveryAttempted.current) return;
     discoveryAttempted.current = true;
-    runLocalDiscovery(); // at once: it decides whether there is a step for it
-  }, [runLocalDiscovery]);
+    runLocalDiscovery();
+  }, [step, runLocalDiscovery]);
 
   const canAdvance = React.useMemo(() => {
     if (step === 1 && workspaceKind === "team") {
@@ -543,6 +546,7 @@ export function useOnboardingWizard() {
   return {
     step,
     steps,
+    stepsKnown,
     lastStep,
     setStep,
     stepName: step === S.github && codeProvider ? `${codeProvider.name} & essentials` : (STEP_NAMES[step - 1] ?? ""),

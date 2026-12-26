@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { Button, DotGridLoader, Pressable, cn } from "@ton618/ui";
+import { Button, DotGridLoader, Pressable, Skeleton, cn } from "@ton618/ui";
 import { ONBOARDING_STEPS } from "./onboarding-model";
 
 const S = ONBOARDING_STEPS;
@@ -9,6 +9,8 @@ export interface OnboardingStepProgressProps {
   step: number;
   /** The steps that this person has. */
   steps: readonly number[];
+  /** Whether `steps` is final. */
+  known: boolean;
   stepName: string;
   canAdvance: boolean;
   onSelectStep: (step: number) => void;
@@ -17,6 +19,7 @@ export interface OnboardingStepProgressProps {
 export function OnboardingStepProgress({
   step,
   steps,
+  known,
   stepName,
   canAdvance,
   onSelectStep,
@@ -25,16 +28,16 @@ export function OnboardingStepProgress({
   return (
     <div className="flex items-center justify-between gap-4 px-5 pt-5 sm:px-7 sm:pt-6">
       <span className="min-w-0 truncate text-micro font-medium text-muted-foreground-2 tabular-nums">
-        Step {at} of {steps.length}
+        {known ? <>Step {at} of {steps.length}</> : <Skeleton className="inline-block h-3 w-14 align-middle" />}
         <span className="px-1.5 text-muted-foreground-3">·</span>
         <span className="text-muted-foreground-1">{stepName}</span>
       </span>
       <div
         role="group"
-        aria-label={`Step ${at} of ${steps.length}`}
-        className="flex shrink-0 items-center gap-1"
+        aria-label={known ? `Step ${at} of ${steps.length}` : undefined}
+        className="flex h-4 shrink-0 items-center gap-1"
       >
-        {steps.map((s, idx) => {
+        {known && steps.map((s, idx) => {
           const isCurrent = s === step;
           const isDone = s < step;
           return (
