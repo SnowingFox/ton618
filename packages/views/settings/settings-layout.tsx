@@ -13,8 +13,8 @@ import { DiagnosticsSettings } from "./diagnostics-settings";
 import { GeneralSettings } from "./general-settings";
 import { GitHubAppCallback } from "./github-settings";
 import { HarnessesSettings } from "./harnesses-settings";
-import { AccountIntegrationsPage, IntegrationsPage } from "./integrations/integrations-page";
-import { integrationPath, settingsIntegrations } from "./integrations/settings-integrations";
+import { AccountIntegrationsPage, IntegrationPagePlaceholder, IntegrationsPage } from "./integrations/integrations-page";
+import { integrationAddresses, integrationPath, useShownIntegrations } from "./integrations/settings-integrations";
 import { McpSettings } from "./mcp-settings";
 import { ModelsSettings } from "./models-settings";
 import { COMPACT_QUERY, useMediaQuery } from "./responsive";
@@ -37,10 +37,11 @@ export function SettingsLayout(): React.JSX.Element {
   const compact = useMediaQuery(COMPACT_QUERY);
   const path = nav.pathname.toLowerCase().replace(/\/+$/, "");
   const atIndex = path === "/settings";
-  const scope = settingsScope(nav.pathname, nav.searchParams.get("scope"));
-  const page = activeSettingsPage(nav.pathname);
+  const integrations = useShownIntegrations();
+  const scope = settingsScope(nav.pathname, nav.searchParams.get("scope"), integrations);
+  const page = activeSettingsPage(nav.pathname, integrations);
   const workspace = useSettingsWorkspace();
-  const redirect = legacySettingsRedirect(location);
+  const redirect = legacySettingsRedirect(location, integrations);
   if (redirect) return <Navigate to={redirect} replace />;
 
   const nested = page && path !== page.path;
@@ -69,9 +70,15 @@ export function SettingsLayout(): React.JSX.Element {
         <Route path="harnesses" element={<HarnessesSettings />} />
         <Route path="mcp" element={<McpSettings />} />
         <Route path="integrations" element={<IntegrationsPage />} />
-        {settingsIntegrations.all().map((entry) => (
-          <Route key={entry.id} path={integrationPath(entry).slice("/settings/".length)} element={<entry.Page />} />
-        ))}
+        {integrations.all().map((entry) =>
+          integrations.unsure(entry) ? (
+            integrationAddresses(entry, integrations).map((address) => (
+              <Route key={address} path={address.slice("/settings/".length)} element={<IntegrationPagePlaceholder />} />
+            ))
+          ) : (
+            <Route key={entry.id} path={integrationPath(entry).slice("/settings/".length)} element={<entry.Page />} />
+          ),
+        )}
         <Route path="machines" element={<MachinesSettings />} />
         <Route path="git" element={<GitSettings />} />
         <Route path="api-keys" element={<ApiKeysSettings />} />

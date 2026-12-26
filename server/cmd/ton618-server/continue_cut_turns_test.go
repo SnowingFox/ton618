@@ -193,6 +193,22 @@ func (a *agentServer) working(thread string) int {
 	return 0
 }
 
+// worksOn waits until an agent of the thread works again, and returns its pid. An agent on a busy computer can pause for
+// longer than working looks back.
+func (a *agentServer) worksOn(thread string) (pid int) {
+	a.t.Helper()
+	now := time.Now().UnixMilli()
+	waitFor(a.t, "the agent to work on", func() bool {
+		for _, n := range a.agents() {
+			if n.thread == thread && n.what == "works" && n.at > now {
+				pid = n.pid
+			}
+		}
+		return pid != 0
+	})
+	return pid
+}
+
 // wentOn returns the thread's turns that a restart continued, once they have ended.
 func (a *agentServer) wentOn(thread string) (done []protocol.TurnRecord) {
 	turns, err := a.db.ListTurns(context.Background(), thread)
@@ -216,8 +232,8 @@ func TestKilledServersThreadWaitsForAPerson(t *testing.T) {
 	a.proc.kill()
 	a.up()
 	time.Sleep(8 * time.Second)
-	if n := len(a.wentOn(thread)); n != 0 || a.working(thread) != old {
-		t.Fatalf("%d turns went on, the old agent is %d, want %d", n, a.working(thread), old)
+	if n, pid := len(a.wentOn(thread)), a.worksOn(thread); n != 0 || pid != old {
+		t.Fatalf("%d turns went on, the agent is %d, want %d", n, pid, old)
 	}
 }
 
@@ -284,8 +300,8 @@ func TestReloadLeavesTheRunningTurnAlone(t *testing.T) {
 	thread, pid := a.work()
 	a.proc.reload()
 	time.Sleep(4 * time.Second)
-	if a.working(thread) != pid || len(a.wentOn(thread)) != 0 {
-		t.Fatalf("agent %d, want %d; went on %d times", a.working(thread), pid, len(a.wentOn(thread)))
+	if n, now := len(a.wentOn(thread)), a.worksOn(thread); n != 0 || now != pid {
+		t.Fatalf("agent %d, want %d; went on %d times", now, pid, n)
 	}
 	if out := a.proc.output(); strings.Contains(out, "restart: thread") {
 		t.Fatalf("a reload continued something:\n%s", out)

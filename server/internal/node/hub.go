@@ -65,7 +65,8 @@ type NodeHub struct {
 	serverID      string
 	keeper        *streamKeeper
 	timing        nodeTiming
-	epochs        map[string]uint64 // see ConnectionEpoch
+	epochs        map[string]uint64    // see ConnectionEpoch
+	lostAt        map[string]time.Time // see Expects
 	onDisconnect  func(nodeID string)
 	forwardResume ResumeForwarder
 }
@@ -128,9 +129,10 @@ func (h *NodeHub) Disconnect(nodeID string) {
 		_ = remote.end("disconnected by the server", ErrDeviceRevoked)
 	}
 	h.keeper.end(nodeID, ErrDeviceRevoked)
-	h.mu.RLock()
+	h.mu.Lock()
+	delete(h.lostAt, nodeID)
 	fn := h.onDisconnect
-	h.mu.RUnlock()
+	h.mu.Unlock()
 	if fn != nil {
 		fn(nodeID)
 	}
@@ -242,6 +244,7 @@ func NewNodeHub(defaultWorkspaceID string, onNodeChange func(info protocol.NodeI
 		keeper:       newStreamKeeper(),
 		timing:       defaultNodeTiming,
 		epochs:       make(map[string]uint64),
+		lostAt:       make(map[string]time.Time),
 		onNodeChange: onNodeChange,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  32 * 1024,
@@ -555,6 +558,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 		if cur, ok := h.nodes[disconnectedID]; ok && cur == r {
 			delete(h.nodes, disconnectedID)
 			delete(h.identities, disconnectedID)
+			h.noteGoneLocked(disconnectedID, r.endedForGood())
 			removed = true
 		}
 		h.mu.Unlock()
@@ -582,6 +586,7 @@ func (h *NodeHub) serveNode(conn *websocket.Conn, regFrame Frame, reg RegisterPa
 	replaced, _ = h.nodes[nodeID].(*RemoteDaemonNode)
 	h.nodes[nodeID] = remote
 	h.identities[nodeID] = identity
+	delete(h.lostAt, nodeID)
 	h.epochs[wsID]++
 	h.mu.Unlock()
 

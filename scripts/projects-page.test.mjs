@@ -184,4 +184,67 @@ describe.skipIf(!hasChromium())("the Projects page", () => {
     expect(await names(t.page, "Workspace projects")).toEqual(["Storefront", "Orders API"]);
     await t.close();
   }, 30_000);
+
+  describe("the New project dialog at a source", () => {
+    const ready = { appConfigured: true, account: { login: "leepark", connected: true }, installations: [{ id: 1, account: "leepark", accountType: "User" }] };
+    const at = (path, github, onRequest) => open({ path, data: { ...answers(), "/api/integrations/github": github }, onRequest });
+    const box = (t) => t.page.locator('[data-slot="new-project-dialog"]');
+
+    test("one that is ready opens at its step, Escape leads to the list, and the next dialog starts there", async () => {
+      const t = await at("/projects?new=github", ready);
+      await box(t).getByRole("textbox", { name: "Search repositories" }).waitFor();
+      await t.page.keyboard.press("Escape");
+      await box(t).getByRole("option", { name: /Empty project/ }).waitFor();
+      await t.page.keyboard.press("Escape");
+      await box(t).waitFor({ state: "detached" });
+      await t.page.getByRole("button", { name: "New project" }).click();
+      await box(t).getByRole("option", { name: /GitHub repository/ }).waitFor();
+      expect(t.errors).toEqual([]);
+      await t.close();
+    }, 30_000);
+
+    test("one that opens a common step", async () => {
+      const t = await at("/projects?new=folder", ready);
+      await box(t).getByRole("option", { name: /MacBook/ }).waitFor();
+      await t.close();
+    }, 30_000);
+
+    test("a placeholder until the answer is there; one that isn't set up stands marked in the list, and nothing jumps", async () => {
+      let answer;
+      const wait = new Promise((resolve) => (answer = resolve));
+      const t = await at("/projects?new=github", {}, async ({ path }) => (path === "/api/integrations/github" ? (await wait, { json: { appConfigured: true, account: null, installations: [] } }) : undefined));
+      await t.page.locator('[data-slot="new-project-placeholder"]').waitFor();
+      expect(await box(t).getByRole("option").count()).toBe(0);
+      answer();
+      await box(t).getByRole("option", { name: /GitHub repository/ }).waitFor();
+      expect(await box(t).getByRole("option", { name: /GitHub repository/ }).getAttribute("aria-selected")).toBe("true");
+      await t.close();
+    }, 30_000);
+
+    test("an unknown source shows the list", async () => {
+      const t = await at("/projects?new=nobody", ready);
+      expect(await box(t).getByRole("option").count()).toBe(4);
+      await t.close();
+    }, 30_000);
+
+    test("connecting GitHub from the dialog leads back to its repositories", async () => {
+      const asked = [];
+      const t = await at("/projects", { appConfigured: true, account: null, installations: [] }, ({ path, body }) => {
+        if (path !== "/api/integrations/github/connect") return undefined;
+        asked.push(body);
+        return { status: 503, json: { code: "x", message: "not in this test" } };
+      });
+      await t.page.getByRole("button", { name: "New project" }).click();
+      await box(t).getByRole("option", { name: /GitHub repository/ }).click();
+      await t.page.getByRole("button", { name: "Connect GitHub" }).click();
+      await t.page.getByText("not in this test").waitFor();
+      expect(asked).toEqual([{ returnTo: "/projects?new=github", intent: "connect" }]);
+      await t.close();
+      const back = await at("/projects?new=github&connected=1", ready);
+      await back.page.getByText("GitHub connected").waitFor();
+      await box(back).getByRole("textbox", { name: "Search repositories" }).waitFor();
+      expect(back.errors).toEqual([]);
+      await back.close();
+    }, 30_000);
+  });
 });

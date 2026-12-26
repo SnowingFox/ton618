@@ -37,11 +37,53 @@ describe("a list that can be extended", () => {
     expect(ids(l)).toBe("y b c");
   });
 
-  test("the way back", () => {
+  test("one that moves to the place of another stands behind it", () => {
     const l = list();
-    const undo = l.add({ id: "x", replaces: "a" });
-    undo();
-    expect(ids(l)).toBe("a b c");
+    l.add({ id: "x", replaces: "a", order: 20 });
+    expect(ids(l)).toBe("b x c");
+  });
+
+  test("the way back takes out only that entry, and brings back what it replaced", () => {
+    const l = list();
+    const undoX = l.add({ id: "x", replaces: "a" });
+    const undoY = l.add({ id: "y" });
+    undoX();
+    expect(ids(l)).toBe("a b c y");
     expect(l.replacedBy("a")).toEqual([]);
+    undoX();
+    undoY();
+    expect(ids(l)).toBe("a b c");
+  });
+
+  test("the way back of one of two that follow each other", () => {
+    const l = list();
+    const undoX = l.add({ id: "x", replaces: "b" });
+    const undoY = l.add({ id: "y", replaces: "x" });
+    expect(l.replacedBy("y").map((entry) => entry.id)).toEqual(["x", "b"]);
+    undoY();
+    expect(ids(l)).toBe("a x c");
+    undoX();
+    expect(ids(l)).toBe("a b c");
+  });
+
+  test("without a hidden entry, what it replaced is back in its place", () => {
+    const l = list();
+    l.add({ id: "x", replaces: "b" });
+    l.add({ id: "y", replaces: "x" });
+    const without = (...hidden: string[]) => l.without((entry) => hidden.includes(entry.id));
+    expect(ids(without())).toBe("a y c");
+    expect(ids(without("y"))).toBe("a x c");
+    expect(without("y").replacedBy("x").map((entry) => entry.id)).toEqual(["b"]);
+    expect(ids(without("y", "x"))).toBe("a b c");
+    expect(without("y", "x").find("x")).toBeUndefined();
+    expect(ids(without("a", "b"))).toBe("y c"); // b was replaced, so it has no say
+    expect(ids(l)).toBe("a y c");
+  });
+
+  test("a hidden entry with the id of the one it replaces", () => {
+    const l = list();
+    const newer = { id: "b", text: "newer b" };
+    l.add(newer);
+    expect(ids(l.without((entry) => entry === newer))).toBe("a b c");
   });
 });

@@ -1,4 +1,11 @@
-import { integrationMovedTo, integrationNames, integrationSearchRows } from "./integrations/settings-integrations";
+import {
+  integrationAt,
+  integrationMovedTo,
+  integrationNames,
+  integrationPath,
+  integrationSearchRows,
+  type ShownIntegrations,
+} from "./integrations/settings-integrations";
 
 export type SettingsScope = "account" | "workspace";
 
@@ -13,19 +20,22 @@ export const SETTINGS_GROUPS = [
 
 export type SettingsGroupId = (typeof SETTINGS_GROUPS)[number]["id"];
 
+interface SettingsRow {
+  title: string;
+  keywords: readonly string[];
+  path?: string;
+  /** Only on a site with ads. */
+  needsAds?: boolean;
+}
+
 export interface SettingsPageEntry {
   slug: string;
   path: string;
   group: SettingsGroupId;
   title: string;
-  description: string;
-  rows: readonly {
-    title: string;
-    keywords: readonly string[];
-    path?: string;
-    /** Only on a site with ads. */
-    needsAds?: boolean;
-  }[];
+  /** What the search reads of the page. A function where it depends on the integrations that are shown. */
+  description: string | ((integrations?: ShownIntegrations) => string);
+  rows: readonly SettingsRow[] | ((integrations?: ShownIntegrations) => readonly SettingsRow[]);
 }
 
 export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
@@ -46,12 +56,9 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/account/integrations",
     group: "preferences",
     title: "Integrations",
-    get description() {
-      return `Your own ${integrationNames("account")} accounts. Agents working for you clone, push and open pull requests with them.`;
-    },
-    get rows() {
-      return integrationSearchRows("account");
-    },
+    description: (integrations) =>
+      `Your own ${integrationNames("account", integrations)} accounts. Agents working for you clone, push and open pull requests with them.`,
+    rows: (integrations) => integrationSearchRows("account", integrations),
   },
   {
     slug: "general",
@@ -88,12 +95,8 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
     path: "/settings/integrations",
     group: "workspace",
     title: "Integrations",
-    get description() {
-      return `${integrationNames("workspace")}, shared by the workspace.`;
-    },
-    get rows() {
-      return integrationSearchRows("workspace");
-    },
+    description: (integrations) => `${integrationNames("workspace", integrations)}, shared by the workspace.`,
+    rows: (integrations) => integrationSearchRows("workspace", integrations),
   },
   {
     slug: "appearance",
@@ -250,29 +253,38 @@ export const SETTINGS_PAGES: readonly SettingsPageEntry[] = [
 ];
 
 /** Where an older address leads now. `path` is in small letters, without a slash at the end. */
-function movedTo(path: string): string | undefined {
-  return path === "/settings/devboxes" ? "/settings/machines" : integrationMovedTo(path);
+function movedTo(path: string, integrations?: ShownIntegrations): string | undefined {
+  return path === "/settings/devboxes" ? "/settings/machines" : integrationMovedTo(path, integrations);
 }
 
 /** Rewrite only the pathname. Keep raw encoding, repeated parameters and anchors intact. */
-export function legacySettingsRedirect({ pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">) {
-  const target = movedTo(pathname.replace(/\/+$/, "").toLowerCase());
+export function legacySettingsRedirect(
+  { pathname, search, hash }: Pick<URL, "pathname" | "search" | "hash">,
+  integrations?: ShownIntegrations,
+) {
+  const target = movedTo(pathname.replace(/\/+$/, "").toLowerCase(), integrations);
   return target ? { pathname: target, search, hash } : undefined;
 }
 
 /** Nested integration pages and legacy URLs highlight their parent. */
-export function activeSettingsPage(pathname: string): SettingsPageEntry | undefined {
+export function activeSettingsPage(pathname: string, integrations?: ShownIntegrations): SettingsPageEntry | undefined {
   const path = pathname.replace(/\/+$/, "").toLowerCase();
   // The callback must execute in place, even though it highlights Integrations.
-  const target = path === "/settings/github-app/callback" ? "/settings/account/integrations/github" : movedTo(path) ?? path;
+  const integration = integrationAt(path, integrations);
+  const target =
+    path === "/settings/github-app/callback"
+      ? "/settings/account/integrations/github"
+      : integration
+        ? integrationPath(integration)
+        : movedTo(path, integrations) ?? path;
   // The longest match wins: /settings/account/integrations is its own page, not part of Account.
   return SETTINGS_PAGES.filter((page) => target === page.path || target.startsWith(`${page.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
-export function settingsScope(pathname: string, indexScope?: string | null): SettingsScope {
+export function settingsScope(pathname: string, indexScope?: string | null, integrations?: ShownIntegrations): SettingsScope {
   if (/^\/settings\/?$/i.test(pathname) && indexScope === "workspace") return "workspace";
-  const page = activeSettingsPage(pathname);
+  const page = activeSettingsPage(pathname, integrations);
   return SETTINGS_GROUPS.find((group) => group.id === page?.group)?.scope ?? "account";
 }
 
@@ -281,7 +293,7 @@ export function settingsIndex(scope: SettingsScope): string {
 }
 
 /** With a query, group results by destination scope instead of filtering the current sidebar. */
-export function settingsNavigation(scope: SettingsScope, search: string, hasAds = false) {
+export function settingsNavigation(scope: SettingsScope, search: string, hasAds = false, integrations?: ShownIntegrations) {
   const query = search.trim().toLowerCase();
   const groups: { label: string; pages: SettingsPageEntry[] }[] = [];
   const rows: { page: SettingsPageEntry; title: string; path: string; scope: SettingsScope }[] = [];
@@ -291,11 +303,13 @@ export function settingsNavigation(scope: SettingsScope, search: string, hasAds 
     const pages = SETTINGS_PAGES.filter((page) => {
       if (page.group !== group.id) return false;
       if (!query) return true;
-      const hits = page.rows.filter((row) => (hasAds || !row.needsAds) && (matches(row.title) || row.keywords.some(matches)));
+      const pageRows = typeof page.rows === "function" ? page.rows(integrations) : page.rows;
+      const description = typeof page.description === "function" ? page.description(integrations) : page.description;
+      const hits = pageRows.filter((row) => (hasAds || !row.needsAds) && (matches(row.title) || row.keywords.some(matches)));
       for (const row of hits) {
         rows.push({ page, title: row.title, path: row.path ?? page.path, scope: group.scope });
       }
-      return hits.length > 0 || [page.title, page.description, group.label].some(matches);
+      return hits.length > 0 || [page.title, description, group.label].some(matches);
     });
     if (!pages.length) continue;
     const label = query ? (group.scope === "account" ? "Account" : "Workspace") : group.label;

@@ -13,6 +13,11 @@ import { compactPath } from "../common/format";
 /** The id of a source (project-sources.tsx). */
 export type NewProjectSource = "github" | "folder" | "git-url" | "empty" | (string & {});
 
+/** The Projects page with the New project dialog at a source, for example for somebody who comes back from connecting an account. */
+export function newProjectPath(source: NewProjectSource): string {
+  return `/projects?new=${encodeURIComponent(source)}`;
+}
+
 /** Why the machine chooser is open: what picking a machine leads to. */
 export type MachinePurpose =
   /** Folder on a machine: next is the folder browser. */

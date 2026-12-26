@@ -342,6 +342,13 @@ func (l *streamLink) detach() {
 	l.mu.Unlock()
 }
 
+// current is the connection the link runs on, nil while it has none.
+func (l *streamLink) current() frameConn {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.conn
+}
+
 func (l *streamLink) on(conn frameConn) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

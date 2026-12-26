@@ -1,4 +1,4 @@
-import type * as React from "react";
+import * as React from "react";
 import { Inbox, Link2, Monitor } from "lucide-react";
 import { useGitHubBranches, useTargetBranches, type BranchList, type ExecutionTarget } from "@ton618/core";
 import { GitHubLogo } from "@ton618/ui";
@@ -126,5 +126,6 @@ const NO_BRANCHES: SourceBranches = { isPending: false, fetchStatus: "idle" };
 
 /** The branches of a draft. The hook belongs to its source, so whoever calls this has `key={draft.source}`. */
 export function useDraftBranches(draft: NewProjectDraft, target: ExecutionTarget | undefined): SourceBranches {
-  return projectSources.find(draft.source)?.useBranches?.(draft, target) ?? NO_BRANCHES;
+  const [source] = React.useState(() => projectSources.find(draft.source)); // kept, as the dialog keeps its rows
+  return source?.useBranches?.(draft, target) ?? NO_BRANCHES;
 }

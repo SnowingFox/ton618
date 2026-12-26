@@ -13,6 +13,8 @@ import { Button, FlipGroup, Skeleton } from "@ton618/ui";
 import { HeaderSearch, ListEmpty, ListGroup, ListLineSkeleton, ScopeBar } from "../common/scoped-list";
 import { DeviceIllustration } from "../machines/device-illustrations";
 import { useNavigation } from "../navigation";
+import { parseGitHubReturn } from "../settings/integrations/integrations-model";
+import { useGitHubReturn } from "../settings/integrations/use-github-return";
 import { TopBar } from "../shell/topbar";
 import { NewProjectDialog } from "./new-project-dialog";
 import { userCloudReadinessForProject } from "./new-project-model";
@@ -42,10 +44,24 @@ export function ProjectsPage(): React.JSX.Element {
   const { pinnedSet, togglePin } = usePinnedProjects();
 
   const [newOpen, setNewOpen] = React.useState(false);
+  const [newSource, setNewSource] = React.useState<string>();
   const [addFor, setAddFor] = React.useState<Project | null>(null);
   const [search, setSearch] = React.useState<string | null>(null);
   const [active, setActive] = React.useState<ProjectListScope>("All");
   const [selected, setSelected] = React.useState<string | null>(null);
+
+  // newProjectPath: the dialog at a source. What GitHub answered is said first.
+  const wanted = nav.searchParams.get("new");
+  const fromGitHub = wanted === "github" && parseGitHubReturn(nav.searchParams) !== null;
+  useGitHubReturn(fromGitHub);
+  React.useEffect(() => {
+    if (!wanted || fromGitHub) return;
+    setNewSource(wanted);
+    setNewOpen(true);
+    const rest = new URLSearchParams(nav.searchParams);
+    rest.delete("new");
+    nav.replace(`${nav.pathname}${rest.size ? `?${rest}` : ""}`);
+  }, [wanted, fromGitHub, nav]);
 
   const projects = React.useMemo(() => (projectsQuery.data ?? []).filter((p) => !p.archived), [projectsQuery.data]);
   const targetsById = React.useMemo(() => new Map((targetsQuery.data ?? []).map((t) => [t.id, t])), [targetsQuery.data]);
@@ -170,9 +186,11 @@ export function ProjectsPage(): React.JSX.Element {
 
       <NewProjectDialog
         open={newOpen || addFor !== null}
+        source={newSource}
         onOpenChange={(next) => {
           if (!next) {
             setNewOpen(false);
+            setNewSource(undefined);
             setAddFor(null);
           }
         }}
