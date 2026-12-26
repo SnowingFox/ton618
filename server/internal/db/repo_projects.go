@@ -389,39 +389,6 @@ func updateProject(ctx context.Context, q interface {
 	return updated, nil
 }
 
-// DeleteProject removes a project. When it was the workspace's last project on its repository,
-// the repository's cloud snapshots go with it (TON-212): the rows now, the snapshots at their
-// services through the reconciler's delete queue. It is refused with *SharedWorkUnsavedError while work of its threads is only
-// on a disk that several of them share. proofs: the saves of such disks made for this deletion.
-func (d *DB) DeleteProject(ctx context.Context, id string, proofs ...CloudSaveProof) error {
-	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return fmt.Errorf("delete project: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	// First, so that no thread of it joins a sandbox after the look at them (JoinCloudSandbox).
-	if err := tx.QueryRow(ctx, `SELECT id FROM projects WHERE id = $1 FOR UPDATE`, id).Scan(new(string)); err != nil {
-		return mapNotFound(err)
-	}
-	if err := refuseUnsavedSharedWorkTx(ctx, tx, `t.project_id = $1`, id, proofs); err != nil {
-		return err
-	}
-	var workspaceID, repoURL string
-	if err := tx.QueryRow(ctx, `DELETE FROM projects WHERE id = $1 RETURNING workspace_id, repo_url`, id).Scan(&workspaceID, &repoURL); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
-		return fmt.Errorf("delete project: %w", err)
-	}
-	if err := releaseCloudSnapshotsTx(ctx, tx, workspaceID, repoURL, ""); err != nil {
-		return fmt.Errorf("delete project: release cloud snapshots: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("delete project: %w", err)
-	}
-	return nil
-}
-
 // ReorderProjects assigns sort_order 1..n to projectIDs in the given order (one transaction).
 // Projects of the workspace not listed keep their relative order after the listed ones.
 func (d *DB) ReorderProjects(ctx context.Context, workspaceID string, projectIDs []string) error {

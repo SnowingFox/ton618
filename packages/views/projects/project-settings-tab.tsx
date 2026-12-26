@@ -4,8 +4,11 @@ import {
   sameScope,
   sharedWorkUnsaved,
   useAskAboutSharedWork,
+  useAuthMe,
   useCanChangeWorkspaceConfig,
+  useCloudConfig,
   useDeleteProject,
+  useProjectDeletion,
   useUpdateProject,
   type HarnessId,
   type Project,
@@ -24,6 +27,7 @@ import {
   SettingsCard,
   SettingsRow,
   SettingsSection,
+  Skeleton,
   Textarea,
   cn,
   toast,
@@ -32,6 +36,7 @@ import { AdminOnlyNote } from "../common/admin-only-note";
 import { HARNESS_META, HARNESS_ORDER } from "../common/format";
 import { useStartDeletion, type DeletionAttempt } from "../common/deletion-attempt";
 import { ProjectAccessRow } from "./project-access-row";
+import { DELETE_PROJECT_HINT, whatGoesWithProject } from "./project-deletion-model";
 import { ProjectGitAddressRow } from "./project-git-address-row";
 
 const ACCENT_SWATCHES = [
@@ -67,7 +72,15 @@ export function ProjectSettingsTab({
   const startDeletion = useStartDeletion();
   // TON-126: harness, instructions, setup script and delete affect every member's agents here.
   const { canChange: isAdmin } = useCanChangeWorkspaceConfig();
-  const canDelete = isAdmin || Boolean(project.onlyUserId); // no admin sees a project of one person
+  // Admins may always delete it, and so may the person of a personal project, which no admin sees. Whoever made a workspace
+  // project may while nobody else uses it: the server says whether (TON-526).
+  const person = useAuthMe().data?.userId;
+  const always = isAdmin || Boolean(project.onlyUserId);
+  const madeIt = !always && Boolean(person) && project.createdByUserId === person;
+  const deletion = useProjectDeletion(project.id, always || madeIt);
+  const canDelete = deletion.data?.allowed ?? always; // an older server has no answer for an admin
+  const deletionUnknown = !always && deletion.isPending;
+  const cloud = useCloudConfig({ enabled: always || madeIt }).data;
 
   const [name, setName] = useSavedDraft(project.name);
   const [description, setDescription] = useSavedDraft(project.description ?? "");
@@ -76,7 +89,13 @@ export function ProjectSettingsTab({
   const [setupScript, setSetupScript] = useSavedDraft(project.setupScript ?? "");
   const [instructions, setInstructions] = useSavedDraft(project.instructions ?? "");
   const [color, setColor] = useSavedDraft(project.color ?? "");
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = React.useState(false);
+  const [askedAt, setAskedAt] = React.useState(0); // when the question before a deletion was opened, 0 = it isn't
+  const setConfirmDeleteOpen = (open: boolean) => setAskedAt(open ? Date.now() : 0);
+  const confirmDeleteOpen = askedAt > 0;
+  React.useEffect(() => {
+    if (!canDelete) setAskedAt(0); // the row says why
+  }, [canDelete]);
+  const question = React.useRef<HTMLDivElement>(null);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,19 +315,29 @@ export function ProjectSettingsTab({
         </SettingsSection>
       </form>
 
-      {canDelete && (
+      {(always || madeIt) && (
         <SettingsSection title="Danger zone">
           <SettingsCard>
             <SettingsRow
               title="Delete project"
-              description="Removes the project registration from Ton618. Local files and git history on disk are never deleted."
+              description={canDelete ? DELETE_PROJECT_HINT : (
+                <div className="grid grid-cols-[minmax(0,1fr)] *:col-start-1 *:row-start-1">
+                  <span aria-hidden className="invisible">{DELETE_PROJECT_HINT}</span>
+                  {deletionUnknown
+                    ? <Skeleton className="my-1 h-3 w-full max-w-80 rounded-[3px]" />
+                    : <span>{deletion.data?.reason ?? "Couldn't check whether other people use this project"}.</span>}
+                </div>
+              )}
               control={
                 <Button
                   type="button"
                   variant="destructiveGhost"
                   size="sm"
-                  disabled={deleteProject.isPending}
-                  onClick={() => setConfirmDeleteOpen(true)}
+                  disabled={!canDelete || deleteProject.isPending}
+                  onClick={() => {
+                    setConfirmDeleteOpen(true);
+                    void deletion.refetch();
+                  }}
                 >
                   Delete project
                 </Button>
@@ -319,29 +348,22 @@ export function ProjectSettingsTab({
       )}
 
       <Dialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
-        <DialogContent>
+        <DialogContent ref={question} initialFocus={question}>
           <DialogHeader>
             <DialogTitle>Delete {project.name}?</DialogTitle>
             <DialogDescription>
-              Removes this project registration from Ton618. Local files, git
-              history, and existing thread records are never deleted. Its
-              threads' cloud sandboxes are paused and kept for some days.
+              {whatGoesWithProject(
+                deletion.dataUpdatedAt >= askedAt ? deletion.data : undefined,
+                cloud?.enabled ? cloud.limits.pausedRetentionSeconds : undefined,
+              )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button
               type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setConfirmDeleteOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
               variant="destructive"
               size="sm"
-              disabled={deleteProject.isPending}
+              disabled={!canDelete || deleteProject.isPending}
               onClick={() => handleDelete()}
             >
               {deleteProject.isPending ? "Deleting…" : "Delete project"}
