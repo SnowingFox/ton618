@@ -277,7 +277,7 @@ func (k *streamKeeper) offer(id NodeIdentity, daemon string, resumes bool, grace
 		case s.identity != id:
 			s.fail(ErrDeviceRevoked)
 		case !resumes || !s.link.numbered:
-			s.fail(ErrStreamLost)
+			s.fail(s.lostWithConnection())
 		case !s.continuesOn(daemon):
 			s.fail(s.lostOnDevice())
 		default:
@@ -304,6 +304,15 @@ func (s *remoteStream) continuesOn(daemon string) bool {
 		return true
 	}
 	return daemon != "" && s.daemon == daemon
+}
+
+// lostWithConnection is why a stream ends that can't be continued on a new connection. A process that nobody has seen
+// running was lost in its start, as when the connection just ends: whoever started it decides about another start.
+func (s *remoteStream) lostWithConnection() error {
+	if !s.oneShot && !s.begun.Load() {
+		return errRemoteDisconnected
+	}
+	return ErrStreamLost
 }
 
 // lostOnDevice is why a stream the device does not run (any more) ends.

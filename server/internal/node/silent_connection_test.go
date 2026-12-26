@@ -205,6 +205,34 @@ func TestAnOlderDeviceLosesAStartIntoSilence(t *testing.T) {
 	rig.waitDropped(t)
 }
 
+// The same when the device dials again before the server has dropped the silent connection, because something else still
+// runs over it. A process that had begun ends for its own reason, as before.
+func TestAnOlderDeviceDialsAgainDuringAStart(t *testing.T) {
+	rig := startSilentRig(t, oldDevice("device-old-again"))
+	running := <-rig.startInBackground("exec sleep 30")
+	if running.err != nil {
+		t.Fatal(running.err)
+	}
+	rig.way.silence(true)
+	got := rig.startInBackground("exec sleep 30")
+	time.Sleep(600 * time.Millisecond) // asked, no answer, not dropped: a process runs there
+	if _, ok := rig.hub.GetNode(rig.nodeID); !ok {
+		t.Fatal("the connection was dropped, and the running process with it")
+	}
+	rig.way.deviceNotices()
+	select {
+	case r := <-got:
+		if !errors.Is(r.err, target.ErrConnectionLost) || errors.Is(r.err, target.ErrNeverSent) {
+			t.Fatalf("start = %v, want a lost connection", r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no result")
+	}
+	if err := running.proc.Wait(); !errors.Is(err, ErrStreamLost) {
+		t.Fatalf("the running process ended with %v", err)
+	}
+}
+
 // An older daemon stops everything with its connection. While something runs there, a silence that may pass does
 // not end it early; the heartbeats still do.
 func TestSilenceDoesNotEndWorkOnAnOlderDevice(t *testing.T) {
