@@ -48,7 +48,10 @@ export function Hint({ children, text, side = "top", className }: HintProps): Re
               event.stopPropagation()
               setOpen(!wasOpen.current)
             }}
-            onBlur={() => setOpen(false)}
+            onBlur={() => {
+              touched.current = false // the next focus may come from the keyboard
+              setOpen(false)
+            }}
             className={cn(
               "inline-flex min-w-0 max-w-full cursor-help items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/25",
               className

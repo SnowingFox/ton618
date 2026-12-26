@@ -91,11 +91,13 @@ function idleLine(sandbox: CloudSandbox, unsaved: ReturnType<typeof unsavedWork>
     if (unsaved === "unproven") return { text: "Maybe not everything in this sandbox is saved. It stays until you end it." };
   }
   // Also while it is awake: opening the thread wakes it, but only using it moves the date.
-  if (!unsaved && sandbox.used && !sandbox.busy && sandbox.display !== "ended" && sandbox.display !== "failed" && endsSoon(sandbox.keepUntil)) {
-    return { text: `${past ? "This sandbox can be deleted soon." : `This sandbox can be deleted from ${until}.`} A message keeps it longer.` };
-  }
+  const soon = past ? "This sandbox can be deleted soon." : `This sandbox can be deleted from ${until}.`;
   if (sandbox.state === "running" && sandbox.pauseError && sandbox.used) {
-    return { text: "The sandbox can't be paused now, so it runs on", hint: kept ? `It is kept ${kept}.` : undefined };
+    const text = "The sandbox can't be paused now, so it runs on";
+    return !unsaved && endsSoon(sandbox.keepUntil) ? { text: `${text}. ${soon} A message keeps it longer.` } : { text, hint: kept ? `It is kept ${kept}.` : undefined };
+  }
+  if (!unsaved && sandbox.used && !sandbox.busy && sandbox.display !== "ended" && sandbox.display !== "failed" && endsSoon(sandbox.keepUntil)) {
+    return { text: `${soon} A message keeps it longer.` };
   }
   if (sandbox.state === "killed") {
     const pulls = keptInPulls(sandbox.savedPulls);

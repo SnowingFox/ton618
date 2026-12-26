@@ -342,7 +342,7 @@ export function useSideThreadSend({
 
   const handleSubmit = React.useCallback(
     (text: string, meta?: ComposerSubmitMeta) => {
-      if (questionRouting.answerAsOther && questionRouting.submitText(text)) {
+      if (!(allowPlanMode && meta?.planMode) && questionRouting.answerAsOther && questionRouting.submitText(text)) {
         clearDraft(sideThreadId);
         clearReplyTo(sideThreadId);
         return;
@@ -355,7 +355,7 @@ export function useSideThreadSend({
       }));
       sendMessage(text, { fromComposer: true, attachments: skills, planMode: meta?.planMode, intent: meta?.intent, pasted: meta?.pasted });
     },
-    [sendMessage, questionRouting, sideThreadId, clearDraft, clearReplyTo],
+    [sendMessage, questionRouting, allowPlanMode, sideThreadId, clearDraft, clearReplyTo],
   );
 
   const queue = useThreadSteerQueue({

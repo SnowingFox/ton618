@@ -435,6 +435,29 @@ describe.skipIf(!hasChromium())("messages that wait for their turn", () => {
     }
   }, 20_000);
 
+  test("a plan is never the answer to an open question, also when the question came while it was typed", async () => {
+    for (const typedBefore of [true, false]) {
+      let sent;
+      const app = await open({ onSend: (route) => {
+        sent = route.request().postDataJSON();
+        return route.fulfill({ status: 202, json: { queued: waiting("q9", sent.message, { planMode: true }) } });
+      } });
+      try {
+        const box = app.chat.locator("textarea").first();
+        if (typedBefore) await box.fill("/plan Research only");
+        await app.page.evaluate(() => window.tabs.event("th-a", { type: "question_requested", turnId: "turn-1", questionId: "q-1", questions: [{ id: "one", header: "Region", prompt: "Which region?", options: [{ label: "US" }, { label: "EU" }], allowOther: true }] }));
+        await app.page.getByText("Which region?").first().waitFor();
+        if (!typedBefore) await box.fill("/plan Research only");
+        await box.press("Enter");
+        await app.page.waitForTimeout(400);
+        expect([sent?.message, sent?.planMode]).toEqual(["Research only", true]);
+        expect(app.calls.filter((c) => c.endsWith("/answer"))).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    }
+  }, 30_000);
+
   test("a send that turns out to wait keeps its row", async () => {
     const app = await open({ live: false, onSend: (route) => route.fulfill({ status: 202, json: { queued: waiting("q9", route.request().postDataJSON().message, { held: true, createdAt: new Date().toISOString() }) } }) });
     try {

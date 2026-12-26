@@ -72,4 +72,15 @@ describe.skipIf(!hasChromium())("Hint", () => {
     expect(await t.page.getByRole("checkbox").isChecked()).toBe(false);
     await t.close();
   }, 20_000);
+
+  test("after a finger the keyboard still shows it", async () => {
+    const t = await open(true);
+    await t.word.tap();
+    await t.tip.waitFor();
+    await t.page.keyboard.press("Tab");
+    await t.tip.waitFor({ state: "detached" });
+    await t.page.keyboard.press("Shift+Tab");
+    await t.tip.waitFor();
+    await t.close();
+  }, 20_000);
 });

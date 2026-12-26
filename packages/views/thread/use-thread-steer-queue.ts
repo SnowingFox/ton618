@@ -321,7 +321,7 @@ export function useThreadSteerQueue({
     if (
       fromComposer &&
       trimmed &&
-      questionRouting.answerAsOther &&
+      !meta?.planMode && questionRouting.answerAsOther && // a /plan is never an answer
       questionRouting.submitText(trimmed)
     ) {
       clearDraft(targetThreadId);

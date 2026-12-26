@@ -163,6 +163,10 @@ describe("the idle line", () => {
     const running: Partial<CloudSandbox> = { state: "running", display: "running", used: true };
     expect(both({ ...running, keepUntil: DATE, pauseError: "too many paused" })).toEqual(["The sandbox can't be paused now, so it runs on", "It is kept at least until Dec 29, 14:02."]);
     expect(text(running)).toBe("");
+    // Near its date both things matter, so both stand there.
+    expect(text({ ...running, keepUntil: new Date(Date.now() + 2 * 86_400_000).toISOString(), pauseError: "too many paused" })).toMatch(
+      /^The sandbox can't be paused now, so it runs on\. This sandbox can be deleted from \w{3} \d+, \d\d:\d\d\. A message keeps it longer\.$/,
+    );
   });
   test("an ended sandbox reads as before", () => {
     expect(text({ ...KEPT, state: "killed", display: "ended" })).toStartWith("The sandbox ended");
