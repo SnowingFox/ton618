@@ -43,6 +43,38 @@ type Note struct {
 	Within time.Duration
 }
 
+// NoteFacts say whose doing a note is, for whoever decides which turn may read it.
+type NoteFacts struct {
+	Cause      protocol.Cause
+	ServerText protocol.ServerText
+	ForOwner   bool
+}
+
+// TakenNote is a note that a turn has claimed.
+type TakenNote struct {
+	protocol.QueuedMessage
+	ForOwner bool
+}
+
+// Facts are the facts of the note.
+func (n TakenNote) Facts() NoteFacts {
+	f := NoteFacts{Cause: n.Cause(), ForOwner: n.ForOwner}
+	if n.Source != nil {
+		f.ServerText = n.Source.ServerText
+	}
+	return f
+}
+
+// withForOwner reads one more column behind those of a message.
+type withForOwner struct {
+	pgx.CollectableRow
+	forOwner *bool
+}
+
+func (r withForOwner) Scan(dest ...any) error {
+	return r.CollectableRow.Scan(append(dest, r.forOwner)...)
+}
+
 // WaitedNote is the last line of what another person set off and the owner reads later (TON-499). It is part of a
 // query, so it has no quote, % or _ in it.
 const WaitedNote = "[ton618: another person set this off, not your owner. So it started no turn and waited for this one.]"
@@ -155,16 +187,39 @@ func replaceCrewNote(ctx context.Context, tx pgx.Tx, n Note) (outdated bool, err
 
 // TakeNotes claims what waits for the thread's turn turnID, oldest first: what the server or an agent of
 // actingUser sent. Nobody else's words run with that person's rights (TON-107). cause: the turn started by itself, so it
-// takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499).
-func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error) {
-	rows, err := d.pool.Query(ctx, `
-		WITH mine AS (UPDATE thread_notes SET turn_id = $5 WHERE id = ANY(ARRAY(
-			SELECT n.id FROM `+nextNotes+` FOR UPDATE SKIP LOCKED)) RETURNING *)
-		SELECT `+noteCols+` FROM mine n ORDER BY n.seq`, threadID, strings.TrimSpace(actingUser), cause, maxNotesPerTurn, turnID)
-	if err != nil {
-		return nil, fmt.Errorf("take notes: %w", err)
+// takes only what has the same cause ("" = not known) and not what waits for the owner (nil = all, TON-499). stays: what
+// the turn leaves behind (nil = nothing).
+func (d *DB) TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, stays func(NoteFacts) bool) (out []TakenNote, err error) {
+	most := maxNotesPerTurn
+	if stays != nil {
+		most = 2 * MaxNotesPerThread // all: what stays must not keep the ones behind it out
 	}
-	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (protocol.QueuedMessage, error) { return scanQueuedMessage(row) })
+	err = pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+noteCols+`, `+forOwnerNote+` FROM `+nextNotes+` FOR UPDATE SKIP LOCKED`, threadID, strings.TrimSpace(actingUser), cause, most)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (n TakenNote, err error) {
+			n.QueuedMessage, err = scanQueuedMessage(withForOwner{row, &n.ForOwner})
+			return n, err
+		})
+		if err != nil {
+			return err
+		}
+		if stays != nil {
+			out = slices.DeleteFunc(out, func(n TakenNote) bool { return stays(n.Facts()) })
+		}
+		out = out[:min(len(out), maxNotesPerTurn)]
+		ids := make([]string, len(out))
+		for i, n := range out {
+			ids[i] = n.ID
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE thread_notes SET turn_id = $2 WHERE id = ANY($1)`, ids, turnID)
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("take notes: %w", err)
 	}
@@ -301,7 +356,7 @@ func (d *DB) NoteAgain(ctx context.Context, threadID string, ids []string) (rest
 }
 
 // ReasonWaitsUnread is why an automation's run ends without a turn although its message is kept.
-const ReasonWaitsUnread = "It started no turn: it is read with the next message a person writes there"
+const ReasonWaitsUnread = "It started no turn: it waits in the thread until a person reads it"
 
 // PutAside takes messages out of the thread's queue, with their text and attachments as given: they start no turn, and
 // a later one of userID ("" = of anybody) reads them. forOwner: see Note. The automation runs and timers they stand for

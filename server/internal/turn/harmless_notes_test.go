@@ -1,0 +1,184 @@
+package turn_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/SnowingFox/ton618/server/internal/db"
+	"github.com/SnowingFox/ton618/server/internal/protocol"
+	"github.com/SnowingFox/ton618/server/internal/turn"
+)
+
+// What comes along with a person's own message, and what that makes of it (TON-541).
+
+var inTheApp = func(person string) protocol.Cause {
+	return protocol.Cause{By: person, Via: protocol.SignInWeb, Directly: true}
+}
+
+func (e *payEnv) sends(in turn.StartTurnInput) turn.SendResult {
+	e.t.Helper()
+	res, err := e.c.SendOrSteer(context.Background(), e.bot.ID, in)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return res
+}
+
+// says is Alice's own message in the app. The turn that it starts goes on until endTurn.
+func (e *payEnv) says(text string, intent protocol.TurnIntent) (turnID string) {
+	e.t.Helper()
+	e.sends(turn.StartTurnInput{Message: text, UserID: e.alice, Intent: intent}.CausedAs(inTheApp(e.alice)))
+	return e.waitStarted()
+}
+
+func (e *payEnv) cause(turnID string) protocol.Cause {
+	e.t.Helper()
+	tr, err := e.store.GetTurn(context.Background(), turnID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return tr.Cause()
+}
+
+func (e *payEnv) puts(message string, cause protocol.Cause, change func(*db.Note)) {
+	e.t.Helper()
+	n := db.Note{ThreadID: e.bot.ID, WorkspaceID: e.ws, UserID: e.alice, Message: message, CausedBy: cause.By, CausedVia: cause.Via, CausedDirectly: cause.Directly,
+		Source: &protocol.MessageSource{Kind: protocol.MessageSourceThread, ThreadID: e.crew.ID}}
+	if change != nil {
+		change(&n)
+	}
+	if _, err := e.store.PutNote(context.Background(), n); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// staysBehind: two messages of Alice in a row, and neither turn reads any of these.
+func (e *payEnv) staysBehind(texts ...string) {
+	e.t.Helper()
+	for _, message := range []string{"first message", "second message"} {
+		id := e.says(message, "")
+		for _, text := range texts {
+			if told := e.told(id); strings.Contains(told, text) {
+				e.t.Fatalf("%s: the agent was told %q, and %q has to wait", message, told, text)
+			}
+		}
+		if got := e.cause(id); got != inTheApp(e.alice) {
+			e.t.Fatalf("%s: caused by %+v, want it to stay her own", message, got)
+		}
+		e.endTurn(e.c, e.bot.ID)
+	}
+}
+
+// readsNow: Alice presses Read now. A turn of its own reads these, and counts for no more than they do.
+func (e *payEnv) readsNow(texts ...string) {
+	e.t.Helper()
+	id := e.says("Read what is waiting for you.", protocol.TurnIntentReadWaiting)
+	e.reads(id, append([]string{"Read what is waiting for you."}, texts...)...)
+	if got := e.cause(id); got != (protocol.Cause{By: e.alice}) {
+		e.t.Fatalf("caused by %+v, want it to be weaker", got)
+	}
+}
+
+// Rule 1: what Alice's own crew reports, with a sign-in as good as hers now, and what the server wrote itself.
+func TestHarmlessNotesLeaveAMessageItsSignIn(t *testing.T) {
+	for name, needs := range map[string]bool{"any route": false, "a route that needs a person": true} {
+		t.Run(name, func(t *testing.T) {
+			e := newPayEnv(t)
+			if needs {
+				e.needsPerson()
+			}
+			e.puts("msg-hers", inTheApp(e.alice).Follows(), nil)
+			e.puts("msg-server", protocol.Cause{}, func(n *db.Note) {
+				n.Source = &protocol.MessageSource{Kind: protocol.MessageSourceOutcome, ServerText: protocol.ServerTextBudget}
+			})
+			id := e.says("from alice", "")
+			e.reads(id, "from alice", "msg-hers", "msg-server")
+			if got := e.cause(id); got != inTheApp(e.alice) {
+				t.Fatalf("caused by %+v, want it to stay her own", got)
+			}
+		})
+	}
+}
+
+// Rule 2: everything else. Where nothing needs a confirmed person it comes along and weakens the turn. Else it stays behind
+// Alice's messages, however many she writes, until she reads it herself.
+func TestWhatWeakensStaysBehindWhereAPersonIsNeeded(t *testing.T) {
+	for note, put := range map[string]func(e *payEnv){
+		"another person's update": func(e *payEnv) { e.puts("msg-x", protocol.Cause{}, func(n *db.Note) { n.ForOwner = true }) },
+		"a weaker sign-in":        func(e *payEnv) { e.puts("msg-x", protocol.Cause{By: e.alice}, nil) },
+		"text of outsiders": func(e *payEnv) {
+			e.puts("msg-x", protocol.Cause{}, func(n *db.Note) { n.Source = &protocol.MessageSource{Kind: protocol.MessageSourcePullRequest} })
+		},
+		"a kind of the server that is new": func(e *payEnv) {
+			e.puts("msg-x", protocol.Cause{}, func(n *db.Note) {
+				n.Source = &protocol.MessageSource{Kind: "something_new", ServerText: "something_new"}
+			})
+		},
+	} {
+		for where, set := range map[string]func(e *payEnv){
+			"":      func(*payEnv) {},
+			"route": (*payEnv).needsPerson,
+			"a host": func(e *payEnv) {
+				e.c.SetHostNeedsPerson(func(_ context.Context, th protocol.Thread) bool { return th.ID == e.bot.ID })
+			},
+		} {
+			t.Run(note+", needed by: "+where, func(t *testing.T) {
+				e := newPayEnv(t)
+				set(e)
+				put(e)
+				e.puts("msg-hers", inTheApp(e.alice).Follows(), nil)
+				if where == "" {
+					id := e.says("from alice", "")
+					e.reads(id, "from alice", "msg-x", "msg-hers")
+					if got := e.cause(id); got != (protocol.Cause{By: e.alice}) {
+						t.Fatalf("caused by %+v, want it to be weaker", got)
+					}
+					e.endTurn(e.c, e.bot.ID)
+					// The cause is a fact about one turn: the next message is her own again.
+					if got := e.cause(e.says("and now", "")); got != inTheApp(e.alice) {
+						t.Fatalf("the next turn: caused by %+v", got)
+					}
+					return
+				}
+				id := e.says("from alice", "")
+				e.reads(id, "from alice", "msg-hers") // what is harmless comes along, past what waits
+				if told := e.told(id); strings.Contains(told, "msg-x") {
+					t.Fatalf("the agent was told %q", told)
+				}
+				e.endTurn(e.c, e.bot.ID)
+				e.staysBehind("msg-x")
+				e.readsNow("msg-x")
+				e.endTurn(e.c, e.bot.ID)
+				if n := e.count(`read_at IS NULL`); n != 0 {
+					t.Fatalf("%d still wait", n)
+				}
+			})
+		}
+	}
+}
+
+// A turn that runs has taken its notes already. Read now waits for its end, and then reads what waits.
+func TestReadNowGetsATurnOfItsOwn(t *testing.T) {
+	ctx := context.Background()
+	e := newPayEnv(t)
+	e.needsPerson()
+	e.puts("msg-bob", protocol.Cause{By: e.bob, Via: protocol.SignInWeb}, func(n *db.Note) { n.ForOwner = true })
+	first := e.says("from alice", "")
+	if res := e.sends(turn.StartTurnInput{Message: "one more thing", UserID: e.alice}.CausedAs(inTheApp(e.alice))); res.Steer == nil {
+		t.Fatalf("an ordinary message: %+v, want it in her turn", res)
+	}
+	res := e.sends(turn.StartTurnInput{Message: "Read what is waiting for you.", UserID: e.alice, Intent: protocol.TurnIntentReadWaiting}.CausedAs(inTheApp(e.alice)))
+	if res.Queued == nil || res.Steer != nil {
+		t.Fatalf("Read now: %+v, want it behind her turn", res)
+	}
+	e.endTurn(e.c, e.bot.ID)
+	e.c.DrainThreadQueue(ctx, e.bot.ID)
+	e.reads(e.waitStarted(), "Read what is waiting for you.", "msg-bob")
+	if told := e.told(first); strings.Contains(told, "msg-bob") {
+		t.Fatalf("her first turn was told %q", told)
+	}
+	if got := e.cause(first); got != inTheApp(e.alice) {
+		t.Fatalf("her first turn: caused by %+v", got)
+	}
+}

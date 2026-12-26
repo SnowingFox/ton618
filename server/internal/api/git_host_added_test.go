@@ -24,6 +24,7 @@ type madeUpHost struct {
 	ended []string
 	cloud []bool // of every question for access that wants a credential for another computer
 	away  error
+	needs bool // Capabilities.NeedsPerson
 }
 
 const madeUpRepo = "https://code.example.test/team/app.git"
@@ -50,7 +51,9 @@ func (h *madeUpHost) About(githost.RepoRef) githost.Integration {
 	return githost.Integration{Name: "Example Code", Account: "Example Code account", Page: "Settings → Account → Integrations → Example Code",
 		Fix: protocol.CheckoutFixConnectHost, Button: protocol.FixButton{Label: "Connect Example Code", Page: "/settings/account/integrations/example-code"}}
 }
-func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities { return githost.Capabilities{} }
+func (h *madeUpHost) Can(githost.RepoRef) githost.Capabilities {
+	return githost.Capabilities{NeedsPerson: h.needs}
+}
 
 func (h *madeUpHost) Access(_ context.Context, in githost.AccessRequest) (githost.Access, error) {
 	h.note("access %s confirmed=%v turn=%v write=%v", in.ActingUserID, in.Confirmed, in.TurnID != "", in.Write)

@@ -37,7 +37,7 @@ const TellRule = "`ton threads tell --no-reply` for what needs no action (merged
 // NoteStore is the optional Store extension (satisfied by *db.DB) that keeps what waits.
 type NoteStore interface {
 	PutNote(ctx context.Context, n db.Note) (protocol.QueuedMessage, error)
-	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string) ([]protocol.QueuedMessage, error)
+	TakeNotes(ctx context.Context, threadID, turnID, actingUser string, cause *string, stays func(db.NoteFacts) bool) ([]db.TakenNote, error)
 	NotesRead(ctx context.Context, threadID, turnID string) error
 	GiveNotesBack(ctx context.Context, threadID, turnID string) error
 	ToldLately(ctx context.Context, threadID string, crewTurns []string, within time.Duration) (bool, error)
@@ -143,6 +143,8 @@ func (c *Coordinator) putNote(ctx context.Context, ns NoteStore, thread protocol
 	}
 	if q.Waits = protocol.QueuedWaitsNextTurn; wakes {
 		q.Waits = protocol.QueuedWaitsWindow
+	} else {
+		c.showWaiting(ctx, thread, input.UserID)
 	}
 	return SendResult{Queued: &q}, nil
 }
@@ -217,18 +219,23 @@ func (c *Coordinator) queueDueNotes(ctx context.Context) {
 }
 
 // takeNotes adds what waits for the thread to a turn whose agent is about to start, each with its sender. A message that
-// a person writes takes all of it along, a turn that started by itself only what has its cause: the rest waits on
-// (TON-499). A command stays alone: its text is all that the agent may get.
+// a person writes takes all of it along, except what stays behind there (StaysBehind) until they press "Read now". A turn
+// that started by itself takes only what has its cause: the rest waits on (TON-499). A command stays alone: its text is all
+// that the agent may get.
 func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartTurnInput) {
 	ns, ok := c.store.(NoteStore)
 	if !ok || harness.IsSlashCommand(input.Message) {
 		return
 	}
 	var cause *string
+	var stays func(db.NoteFacts) bool
+	now := l.m.causeNow()
 	if !l.m.writtenByPerson(l.input) {
 		cause = &l.m.causedBy
+	} else if l.input.Intent != protocol.TurnIntentReadWaiting && (l.m.needsPerson || c.hostNeedsPerson(ctx, l.thread)) {
+		stays = notHarmlessFor(now)
 	}
-	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause)
+	notes, err := ns.TakeNotes(ctx, l.thread.ID, l.turnRecord.ID, l.m.actingUser, cause, stays)
 	if err != nil {
 		log.Printf("thread %s: its waiting messages can't be read: %s", l.thread.ID, errkind.Of(err))
 		return
@@ -238,6 +245,9 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 	}
 	l.m.tookNotes.Store(true)
 	for _, q := range notes {
+		if cause == nil && harmless(q.Facts(), now) {
+			continue
+		}
 		if err := c.letCauseJoin(ctx, l.m, q.Cause()); err != nil {
 			c.notesUnread(l) // a later turn reads them
 			l.m.tookNotes.Store(false)
@@ -245,7 +255,7 @@ func (c *Coordinator) takeNotes(ctx context.Context, l turnLaunch, input *StartT
 		}
 	}
 	if cause == nil {
-		c.broadcastThreadSnapshot(ctx, l.thread.ID) // nothing waits for its owner any more
+		c.broadcastThreadSnapshot(ctx, l.thread.ID) // what it has taken waits no more
 	}
 	sends := make([]pendingSend, len(notes))
 	for i, q := range notes {

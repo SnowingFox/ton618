@@ -28,7 +28,8 @@ export interface ThreadUsageSummary {
 }
 
 /**
- * Something that another person set off in a captain. It started no turn, and the owner's next message brings it along.
+ * Something that waits for the person who reads the thread. Another person set it off in their captain: it started no turn,
+ * and their next message brings it along. Or it is `readNow`.
  */
 export interface WaitsForOwner {
   id: string;
@@ -37,8 +38,10 @@ export interface WaitsForOwner {
   threadCode?: string;
   /** Of a crew update: completed, failed, question_requested, approval_requested, plan_proposed. */
   status?: string;
-  /** Who set it off. Not there when it is not known. */
+  /** Who set it off. Not there when it is not known, or was the reader. */
   personName?: string;
+  /** Their next message leaves it behind: it waits until they press "Read now" (TurnIntent "read_waiting"). */
+  readNow?: boolean;
 }
 
 export interface ThreadDetail {
@@ -58,7 +61,7 @@ export interface ThreadDetail {
   usageTotals?: ThreadUsageSummary;
   /** Members' messages waiting for another member's turn to end (workstreams, TON-228). */
   queuedMessages?: QueuedMessage[];
-  /** What another person set off in this captain (TON-499). Only its owner gets it. */
+  /** What waits here for the reader (TON-499, TON-541). */
   waitsForOwner?: WaitsForOwner[];
   /** The server says: the caller created this thread and nobody else can see it now. */
   onlyViewer?: boolean;

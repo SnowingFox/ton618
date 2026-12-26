@@ -31,6 +31,13 @@ const (
 	MessageSourcePullRequest MessageSourceKind = "pull_request"
 )
 
+// ServerText names a reminder whose whole text the server made: nothing in it was written by a person, by an agent or on
+// another site. It is set only where that text is made, and the empty value is every other message.
+type ServerText string
+
+// ServerTextBudget: the budget of an outcome is used up. Its code and two amounts.
+const ServerTextBudget ServerText = "outcome_budget"
+
 // CrewReport says whether a crew message to its captain is news for the owner (TON-357).
 type CrewReport string
 
@@ -86,6 +93,9 @@ type MessageSource struct {
 	// the captain set for itself (timer: routine). Empty means that it can't tell: a question or a plan, a
 	// reminder of anybody else, an older message, any other sender.
 	Report CrewReport `json:"report,omitempty"`
+
+	// ServerText: see there.
+	ServerText ServerText `json:"serverText,omitempty"`
 
 	// issue_comment
 	IssueCode   string `json:"issueCode,omitempty"`

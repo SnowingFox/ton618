@@ -228,6 +228,7 @@ func (c *Coordinator) settleUnsent(ctx context.Context, qs WorkstreamQueueStore,
 		if ids, err = ns.NoteAgain(ctx, thread.ID, ids); err == nil && len(ids) == 0 {
 			log.Printf("thread %s: its waiting messages stay for its next turn: %s", thread.ID, errkind.Of(why))
 			c.broadcastQueue(ctx, thread)
+			c.showWaiting(ctx, thread, head.SenderUserID)
 			return true
 		}
 		if err != nil {
