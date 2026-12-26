@@ -14,6 +14,7 @@ func (s *Server) mountSandboxPreviewAPIRoutes(api chi.Router) {
 	api.Get("/previews/{id}", s.handleGetPreview)
 	api.Get("/previews/{id}/status", s.handlePreviewStatus)
 	api.Post("/previews/{id}/wake", s.handleWakePreview)
+	api.Patch("/previews/{id}", s.handleSetPreviewVisibility)
 	api.Delete("/previews/{id}", s.handleRevokePreview)
 	api.Get("/threads/{id}/previews", s.handleListThreadPreviews)
 }

@@ -86,7 +86,7 @@ func TestDiscoverSkillsLocalAndViaExec(t *testing.T) {
 	// Codex system skill.
 	writeFile(filepath.Join(home, ".codex/skills/.system/skill-creator/SKILL.md"), "---\nname: skill-creator\ndescription: Create skills\n---\n")
 
-	claudeSkills := discoverSkillsLocal(proj, home, protocol.HarnessClaudeCode)
+	claudeSkills := discoverSkillsLocal(proj, home, protocol.HarnessClaudeCode, false)
 	if len(claudeSkills) != 3 {
 		t.Fatalf("expected 3 claude skills, got %d: %+v", len(claudeSkills), claudeSkills)
 	}
@@ -103,7 +103,7 @@ func TestDiscoverSkillsLocalAndViaExec(t *testing.T) {
 
 	// Verify DiscoverSkillsViaExec produces matching results via POSIX sh.
 	lt := NewLocalTarget(proj, "", map[string]string{"HOME": home})
-	viaExec, err := DiscoverSkillsViaExec(context.Background(), lt.ExecOnce, proj, protocol.HarnessClaudeCode)
+	viaExec, err := DiscoverSkillsViaExec(context.Background(), lt.ExecOnce, proj, protocol.HarnessClaudeCode, false)
 	if err != nil {
 		t.Fatalf("DiscoverSkillsViaExec: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestDiscoverSkillsLocalAndViaExec(t *testing.T) {
 	}
 
 	// Codex discovers .agents/skills + .codex/skills/.system.
-	codexSkills := discoverSkillsLocal(proj, home, protocol.HarnessCodex)
+	codexSkills := discoverSkillsLocal(proj, home, protocol.HarnessCodex, false)
 	if len(codexSkills) != 2 {
 		t.Fatalf("expected 2 codex skills, got %d: %+v", len(codexSkills), codexSkills)
 	}

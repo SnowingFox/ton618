@@ -273,19 +273,36 @@ func truncateRunes(s string, maxRunes int) string {
 
 // DiscoverSkills locates user-invocable skills on execTarget for the given cwd and harness.
 // Local targets scan the filesystem directly; remote/container targets use a single ExecOnce call.
-func DiscoverSkills(ctx context.Context, execTarget ExecutionTarget, cwd string, harness protocol.HarnessID) ([]protocol.SkillEntry, error) {
+// A skill of the project has to lie in cwd after links are resolved, unless links may lead anywhere (the computer's owner).
+func DiscoverSkills(ctx context.Context, execTarget ExecutionTarget, cwd string, harness protocol.HarnessID, linksAnywhere bool) ([]protocol.SkillEntry, error) {
 	if execTarget == nil {
 		return []protocol.SkillEntry{}, nil
 	}
 	if lt, ok := execTarget.(*LocalTarget); ok {
 		home, _ := os.UserHomeDir()
-		return discoverSkillsLocal(lt.resolveCwd(cwd), home, harness), nil
+		return discoverSkillsLocal(lt.resolveCwd(cwd), home, harness, linksAnywhere), nil
 	}
-	return DiscoverSkillsViaExec(ctx, execTarget.ExecOnce, cwd, harness)
+	return DiscoverSkillsViaExec(ctx, execTarget.ExecOnce, cwd, harness, linksAnywhere)
 }
 
-func discoverSkillsLocal(cwd, home string, harness protocol.HarnessID) []protocol.SkillEntry {
+// skillPlaces says which skill files are shown, by their real paths.
+type skillPlaces struct {
+	cwd, home     string // without links, "" = there is none
+	linksAnywhere bool
+}
+
+func (s skillPlaces) shows(scope, file string) bool {
+	if privatePlace(file, s.home) {
+		return false
+	}
+	return scope != "project" || s.linksAnywhere || (s.cwd != "" && insideFolder(file, s.cwd))
+}
+
+func discoverSkillsLocal(cwd, home string, harness protocol.HarnessID, linksAnywhere bool) []protocol.SkillEntry {
 	cwd = strings.TrimSpace(cwd)
+	places := skillPlaces{linksAnywhere: linksAnywhere}
+	places.cwd, _ = filepath.EvalSymlinks(cwd)
+	places.home, _ = filepath.EvalSymlinks(home)
 	roots := skillRootsForHarness(harness, cwd != "")
 
 	seen := make(map[string]bool)
@@ -337,7 +354,11 @@ func discoverSkillsLocal(cwd, home string, harness protocol.HarnessID) []protoco
 				fallbackName = strings.TrimSuffix(name, filepath.Ext(name))
 			}
 
-			raw, err := readBoundedFile(filePath, maxSkillReadBytes)
+			realPath, err := filepath.EvalSymlinks(filePath)
+			if err != nil || !places.shows(root.scope, realPath) {
+				continue
+			}
+			raw, err := readBoundedFile(realPath, maxSkillReadBytes)
 			if err != nil {
 				continue
 			}
@@ -378,6 +399,31 @@ func readBoundedFile(path string, maxBytes int64) (string, error) {
 	return string(buf), nil
 }
 
+// scanSkillsShellFn prints a record for each skill file and its first lines. A tab ends a field and a line break the record,
+// so a file with one in its path is left out.
+const scanSkillsShellFn = `tab=$(printf '\t')
+skill_record() {
+  [ -f "$4" ] || return 0
+  r=$(real_path "$4")
+  case "$r$4" in *"$tab"*|*"$nl"*) return 0 ;; esac
+  printf '` + skillRecordMarker + `%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$r" "$3" "$4"
+  [ -n "$r" ] && head -n 45 "$r" 2>/dev/null
+  printf '\n'
+}
+scan_skill_dir() {
+  [ -d "$1" ] || return 0
+  for d in "$1"/*; do
+    [ -d "$d" ] && skill_record "$2" "$3" "$(basename "$d")" "$d/SKILL.md"
+  done
+}
+scan_cmd_dir() {
+  [ -d "$1" ] || return 0
+  for f in "$1"/*.md; do
+    skill_record "$2" "$3" "$(basename "$f" .md)" "$f"
+  done
+}
+`
+
 // DiscoverSkillsViaExec discovers skills on any ExecutionTarget (SSH, Docker, remote daemon)
 // using a single POSIX sh ExecOnce invocation with no external dependencies.
 func DiscoverSkillsViaExec(
@@ -385,35 +431,13 @@ func DiscoverSkillsViaExec(
 	execFn func(context.Context, ExecRequest) (*ExecResult, error),
 	cwd string,
 	harness protocol.HarnessID,
+	linksAnywhere bool,
 ) ([]protocol.SkillEntry, error) {
 	cwd = strings.TrimSpace(cwd)
 	roots := skillRootsForHarness(harness, cwd != "")
 
 	var script strings.Builder
-	script.WriteString("scan_skill_dir() {\n")
-	script.WriteString("  dir=\"$1\"; scope=\"$2\"; src=\"$3\"\n")
-	script.WriteString("  [ -d \"$dir\" ] || return 0\n")
-	script.WriteString("  for d in \"$dir\"/*; do\n")
-	script.WriteString("    [ -d \"$d\" ] || continue\n")
-	script.WriteString("    f=\"$d/SKILL.md\"\n")
-	script.WriteString("    [ -f \"$f\" ] || continue\n")
-	script.WriteString("    bn=$(basename \"$d\")\n")
-	script.WriteString("    printf '" + skillRecordMarker + "%s\\t%s\\t%s\\t%s\\n' \"$scope\" \"$src\" \"$bn\" \"$f\"\n")
-	script.WriteString("    head -n 45 \"$f\" 2>/dev/null || true\n")
-	script.WriteString("    printf '\\n'\n")
-	script.WriteString("  done\n")
-	script.WriteString("}\n")
-	script.WriteString("scan_cmd_dir() {\n")
-	script.WriteString("  dir=\"$1\"; scope=\"$2\"; src=\"$3\"\n")
-	script.WriteString("  [ -d \"$dir\" ] || return 0\n")
-	script.WriteString("  for f in \"$dir\"/*.md; do\n")
-	script.WriteString("    [ -f \"$f\" ] || continue\n")
-	script.WriteString("    bn=$(basename \"$f\" .md)\n")
-	script.WriteString("    printf '" + skillRecordMarker + "%s\\t%s\\t%s\\t%s\\n' \"$scope\" \"$src\" \"$bn\" \"$f\"\n")
-	script.WriteString("    head -n 45 \"$f\" 2>/dev/null || true\n")
-	script.WriteString("    printf '\\n'\n")
-	script.WriteString("  done\n")
-	script.WriteString("}\n")
+	script.WriteString(realPathsScript([]string{ShellPathExpr(cwd)}) + scanSkillsShellFn)
 
 	for _, root := range roots {
 		var dirExpr string
@@ -441,10 +465,16 @@ func DiscoverSkillsViaExec(
 		return []protocol.SkillEntry{}, nil
 	}
 
-	return parseSkillScanOutput(res.Stdout), nil
+	places := skillPlaces{linksAnywhere: linksAnywhere}
+	real, home, err := parseRealPaths(res.Stdout, 1)
+	if err != nil {
+		return []protocol.SkillEntry{}, nil
+	}
+	places.cwd, places.home = real[0], home
+	return parseSkillScanOutput(res.Stdout, places), nil
 }
 
-func parseSkillScanOutput(stdout string) []protocol.SkillEntry {
+func parseSkillScanOutput(stdout string, places skillPlaces) []protocol.SkillEntry {
 	seen := make(map[string]bool)
 	out := make([]protocol.SkillEntry, 0, 32)
 
@@ -485,14 +515,14 @@ func parseSkillScanOutput(stdout string) []protocol.SkillEntry {
 		if strings.HasPrefix(line, skillRecordMarker) {
 			flush()
 			header := strings.TrimPrefix(line, skillRecordMarker)
-			parts := strings.SplitN(header, "\t", 4)
-			if len(parts) < 4 {
+			parts := strings.SplitN(header, "\t", 5)
+			if len(parts) < 5 || !places.shows(strings.TrimSpace(parts[0]), parts[2]) {
 				continue
 			}
 			scope = strings.TrimSpace(parts[0])
 			source = strings.TrimSpace(parts[1])
-			fallbackName = strings.TrimSpace(parts[2])
-			filePath = strings.TrimSpace(parts[3])
+			fallbackName = strings.TrimSpace(parts[3])
+			filePath = strings.TrimSpace(parts[4])
 			inRecord = true
 			continue
 		}

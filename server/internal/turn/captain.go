@@ -161,7 +161,7 @@ func BuildWorkspaceCLIBriefWithOptions(thread protocol.Thread, apiURL string, op
 		sb.WriteString(pullRequestUpdatesNote)
 	}
 	sb.WriteString("\n")
-	sb.WriteString("- Devices & browser: `ton devices list|show <id>|wake <id>|keep-awake <id>` (cloud machines and paired devices; alias `ton machines`), `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`); sandbox previews: `ton preview expose --port <n>|--file <path> [--title '...']`, `ton preview ls|rm <id>`.\n")
+	sb.WriteString("- Devices & browser: `ton devices list|show <id>|wake <id>|keep-awake <id>` (cloud machines and paired devices; alias `ton machines`), `ton env show`, `ton billing`; desktop browser: `ton browser open|snapshot|click|fill|read|eval|screenshot|tabs|close` (`--tab <id>`); sandbox previews: `ton preview expose --port <n>|--file <path> [--title '...']`, `ton preview ls|rm <id>` (a port opens only for signed-in people who can open the thread, a file for anyone with the link).\n")
 	sb.WriteString("- If `ton` is not installed: `curl -H \"Authorization: Bearer $TON618_TOKEN\" $TON618_API_URL/api/fleet/summary` (or `/api/threads`).\n")
 	sb.WriteString(ChatImageHint + " Rich chat blocks: fenced ```svg``` (diagrams), ```chart``` (JSON KPI/line/bar), and ```files``` (workspace file list) render inline.\n")
 	if botID := strings.TrimSpace(thread.CaptainID); botID != "" && !thread.IsCaptain {

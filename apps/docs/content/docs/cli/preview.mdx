@@ -31,7 +31,7 @@ Aliases: `previews`.
 | `--port <n>` | Cloud sandbox HTTP service port to expose (80 or 1024-65535) |
 | `--file <path>` | Local HTML file (.html/.htm, max 20 MiB) to snapshot and expose |
 | `--title <text>` | Display title for the preview card and tab |
-| `--visibility <level>` | Access visibility: link (default), workspace, or private |
+| `--visibility <level>` | Who can open it: workspace (people who can open the thread, the default for --port), link (anyone with the link, the default for --file), or private (only its owner). For a port, only a person can choose link |
 | `--thread <id>` | Thread ID to list previews for (ls) |
 | `--all` | Include revoked previews (ls) |
 | `--json` | Output JSON |
@@ -59,4 +59,5 @@ ton preview rm <id>
 
 - `ton preview expose` is agent-only: the server only accepts active turn tokens (`$TON618_TOKEN`) and pins the preview to the turn thread.
 - Served at `<domain>/sandbox-preview/<id>` with `Content-Security-Policy: sandbox ...` (no `allow-same-origin`) so untrusted HTML/JS can never access app cookies, localStorage, or `/api/*`.
+- A port preview is for the people who can open its thread. Its owner, or somebody who can edit the thread, can open it to anyone with the link in the preview's ⋯ menu. An agent can't.
 - When a Cloud sandbox sleeps, only the preview owner can click "Wake machine" (consuming Machine minutes); other viewers can view only while awake.

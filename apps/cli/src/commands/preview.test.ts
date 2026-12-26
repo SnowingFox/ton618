@@ -66,6 +66,32 @@ describe('ton preview', () => {
     );
   });
 
+  test('expose --port says who can open it, and what became of a request for everybody (TON-511)', async () => {
+    const note = "The thread's owner can open it to anyone with the link.";
+    const { runtime, output, requests } = createTestRuntime(
+      ({ body }) => {
+        const asked = (body as Record<string, unknown>).visibility;
+        return {
+          status: 201,
+          body: {
+            id: 'AbCdEfGhIjKlMnOpQrStUvWxYz012345', workspaceId: 'ws-1', threadId: 'th-1', kind: 'port', port: 8787, title: 'Port 8787',
+            visibility: 'workspace', url: '/sandbox-preview/AbCdEfGhIjKlMnOpQrStUvWxYz012345', path: '/sandbox-preview/AbCdEfGhIjKlMnOpQrStUvWxYz012345',
+            state: 'awake', isOwner: false, createdAt: '2026-12-26T00:00:00Z', updatedAt: '2026-12-26T00:00:00Z', ...(asked === 'link' ? { note } : {}),
+          },
+        };
+      },
+      { env: { TON618_THREAD_ID: 'th-1', TON618_TOKEN: 'ton_tt_test' } }
+    );
+    expect(await runPreviewCommand(['expose'], { port: 8787 }, runtime)).toBe(0);
+    expect(requests[0]?.body).toEqual({ kind: 'port', port: 8787 });
+    expect(output.stdout).toContain('Opens: for people who can open this thread');
+    expect(output.stdout).not.toContain(note);
+    expect(await runPreviewCommand(['expose'], { port: 8787, visibility: 'link' }, runtime)).toBe(0);
+    expect(output.stdout).toContain(note);
+    expect(await runPreviewCommand(['expose'], { port: 8787, visibility: 'link', json: true }, runtime)).toBe(0);
+    expect(output.stdout).toContain(`"note":`);
+  });
+
   test('expose --port rejects reserved ports with generic message (L-1)', async () => {
     const { runtime } = createTestRuntime(() => ({ status: 500, body: {} }));
     for (const port of [22, 443, 5900, 6080, 18618, 49983]) {

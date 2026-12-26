@@ -15,6 +15,7 @@ import {
   usePlatform,
   useRevokePreview,
   useSandboxPreview,
+  useSetPreviewVisibility,
   useWakePreview,
   type SandboxPreview,
 } from "@ton618/core";
@@ -24,7 +25,11 @@ import {
   DotGridLoader,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Skeleton,
@@ -64,6 +69,7 @@ export function PreviewTab({
   const previewQuery = useSandboxPreview(previewId, { refetchInterval: 10_000 });
   const wakeMutation = useWakePreview();
   const revokeMutation = useRevokePreview();
+  const visibilityMutation = useSetPreviewVisibility();
   const [zoom, setZoom] = React.useState<number>(100);
   const [reloadNonce, setReloadNonce] = React.useState(0);
   const [copied, setCopied] = React.useState(false);
@@ -113,6 +119,23 @@ export function PreviewTab({
       },
     );
   }, [preview, threadId, revokeMutation, onClose]);
+
+  const handleVisibility = (visibility: SandboxPreview["visibility"]) => {
+    if (!preview || visibility === "private" || visibility === preview.visibility) return;
+    visibilityMutation.mutate(
+      { id: preview.id, visibility },
+      {
+        onSuccess: () => {
+          toast.success(visibility === "link" ? "Anyone with the link can open this preview" : "Only people in this thread can open this preview");
+          // The page in the frame was opened with the link alone: it can load nothing more now.
+          if (visibility !== "link") setReloadNonce((n) => n + 1);
+        },
+        onError: (err) => {
+          toast.error(err.message || "Couldn't change who can open this preview");
+        },
+      },
+    );
+  };
 
   const stepZoom = (delta: -1 | 1) => {
     setZoom((current) => {
@@ -298,12 +321,31 @@ export function PreviewTab({
                   </Button>
                 }
               />
-              <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuContent align="end" className={isHtml ? "w-44" : "w-52"}>
                 <DropdownMenuItem onClick={() => void handleCopyLink(preview)}>
                   <Copy aria-hidden />
                   <span>Copy link</span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
+                {!isHtml && (
+                  <>
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Who can open it</DropdownMenuLabel>
+                      <DropdownMenuRadioGroup value={preview.visibility} onValueChange={handleVisibility}>
+                        {preview.visibility === "private" && (
+                          <DropdownMenuRadioItem value="private">Only its owner</DropdownMenuRadioItem>
+                        )}
+                        <DropdownMenuRadioItem value="workspace" disabled={visibilityMutation.isPending}>
+                          People in this thread
+                        </DropdownMenuRadioItem>
+                        <DropdownMenuRadioItem value="link" disabled={visibilityMutation.isPending}>
+                          Anyone with the link
+                        </DropdownMenuRadioItem>
+                      </DropdownMenuRadioGroup>
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuItem
                   variant="destructive"
                   disabled={revokeMutation.isPending}

@@ -27,6 +27,12 @@ const RESERVED_PREVIEW_PORTS = new Set<number>([22, 5900, 6080, 18443, 18618, 18
 
 const VALID_VISIBILITIES = new Set<SandboxPreviewVisibility>(['link', 'workspace', 'private']);
 
+const WHO_CAN_OPEN: Record<SandboxPreviewVisibility, string> = {
+  workspace: 'for people who can open this thread',
+  link: 'for anyone with the link',
+  private: 'only for its owner',
+};
+
 // Top-level system or multi-user directories that must NEVER be treated as a trusted workspace root (M-5).
 const FORBIDDEN_ROOTS = new Set<string>([
   '/',
@@ -323,6 +329,8 @@ export async function runPreviewCommand(
     writeLine(runtime, `  URL:   ${fullUrl}`);
     writeLine(runtime, `  ID:    ${preview.id}`);
     writeLine(runtime, `  State: ${formatState(preview.state, color)}`);
+    writeLine(runtime, `  Opens: ${WHO_CAN_OPEN[preview.visibility]}`);
+    if (preview.note) writeLine(runtime, preview.note);
     return 0;
   }
 
@@ -376,7 +384,7 @@ export const registerPreviewCommand = (cli: CAC, runtime: TonCommandRuntime): vo
     .option('--port <n>', 'Cloud sandbox HTTP service port to expose (80 or 1024-65535)')
     .option('--file <path>', 'Local HTML file (.html/.htm, max 20 MiB) to snapshot and expose')
     .option('--title <text>', 'Display title for the preview card and tab')
-    .option('--visibility <level>', 'Access visibility: link (default), workspace, or private')
+    .option('--visibility <level>', 'Who can open it: workspace (people who can open the thread, the default for --port), link (anyone with the link, the default for --file), or private (only its owner). For a port, only a person can choose link')
     .option('--thread <id>', 'Thread ID to list previews for (ls)')
     .option('--all', 'Include revoked previews (ls)')
     .option('--json', 'Output JSON')
