@@ -671,6 +671,7 @@ export const CLOUD_END_REASON_LABEL: Record<CloudSandboxEndReason, string> = {
   max_run: "Reached the longest run",
   thread_deleted: "Thread deleted",
   moved: "Thread moved",
+  replaced: "Replaced by a new sandbox",
   template_outdated: "Agent version outdated",
   lost: "Lost by the provider",
   orphan: "Cleaned up",
